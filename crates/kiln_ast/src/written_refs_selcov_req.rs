@@ -35,7 +35,7 @@ use crate::types::{
 
 /// Source ranges `[requires, }]` of all written `RequiresExpr` nodes.
 #[derive(Default)]
-struct RequiresSpans {
+pub(super) struct RequiresSpans {
     /// Merged sorted non-overlapping file spans `(file, lo, hi)`.
     files: Vec<(FileId, u32, u32)>,
     /// Sorted single-macro-expansion spans `(base, lo_raw, hi_raw)`.
@@ -57,6 +57,18 @@ struct SplitSpan {
 }
 
 impl RequiresSpans {
+    /// The one span from `lo` to `hi`; empty when the two are not in one
+    /// file.
+    pub(super) fn of(sm: &SourceManager, lo: Loc, hi: Loc) -> Self {
+        let mut spans = Self::default();
+        spans.push(sm, lo, hi);
+        spans
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.macros.is_empty() && self.splits.is_empty()
+    }
+
     fn push(&mut self, sm: &SourceManager, req_lo: Loc, req_hi: Loc) {
         if !req_lo.is_valid() || !req_hi.is_valid() {
             return;
@@ -118,7 +130,7 @@ impl RequiresSpans {
         self.macros.dedup();
     }
 
-    fn contains(&self, sm: &SourceManager, loc: Loc) -> bool {
+    pub(super) fn contains(&self, sm: &SourceManager, loc: Loc) -> bool {
         if !loc.is_valid() {
             return false;
         }

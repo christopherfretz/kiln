@@ -2237,6 +2237,11 @@ impl Sema<'_, '_> {
                 .arg(message)
                 .emit(self.diags);
         }
+        for (at, message) in refs.selection_key_faults(&self.ast, &index) {
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg(message)
+                .emit(self.diags);
+        }
         for at in refs.instantiation_verdict_faults(&self.ast, &index) {
             self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                 .arg("instantiation witness without an attributed touch")

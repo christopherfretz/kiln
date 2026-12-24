@@ -12,6 +12,8 @@ mod alias;
 mod evidence;
 #[path = "written_refs_instantiation.rs"]
 pub(super) mod instantiation;
+#[path = "written_refs_selcov_keyless.rs"]
+mod keyless;
 #[path = "written_refs_selcov_req.rs"]
 mod requires;
 
@@ -312,6 +314,8 @@ pub struct SelectionCoverageIndex {
     uncovered_holders: FxHashMap<DeclId, Uncovered>,
     /// Entities with a `SpecMiss` at one of their own sites.
     holder_site_misses: FxHashMap<DeclId, u32>,
+    /// Entities with a site closed by a key that has no account.
+    keyless_holders: FxHashMap<DeclId, SubstKeyId>,
     /// Per entry: an unrecorded source covers it; empty when none does.
     unrecorded: Vec<bool>,
     /// Some unrecorded source covers every entry.
@@ -319,6 +323,8 @@ pub struct SelectionCoverageIndex {
     /// Per written declaration: the committed keys over its region whose
     /// account is open.
     open_keys: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>>,
+    /// The names closed by the keys that have no account.
+    keyless: keyless::KeylessNames,
     /// The first miss at each written occurrence and for each owner.
     misses_at: FxHashMap<Loc, u32>,
     misses_of: FxHashMap<DeclId, u32>,
@@ -352,6 +358,7 @@ impl SelectionCoverageIndex {
             + self.unrecorded.capacity()
             + self.constraint_roots.capacity() * size_of::<((DeclId, u32), ExprId)>()
             + self.open_keys.capacity() * size_of::<(DeclId, Vec<(SubstKind, SubstKeyId)>)>()
+            + self.keyless.heap_bytes()
             + self.evidence.heap_bytes()
             + self.instantiation.heap_bytes()
             + self
@@ -364,6 +371,7 @@ impl SelectionCoverageIndex {
             + self.unclassified_holders.capacity() * size_of::<(DeclId, DeclId)>()
             + self.uncovered_holders.capacity() * size_of::<(DeclId, Uncovered)>()
             + self.holder_site_misses.capacity() * size_of::<(DeclId, u32)>()
+            + self.keyless_holders.capacity() * size_of::<(DeclId, SubstKeyId)>()
     }
 
     fn is_image_type_site(&self, refs: &WrittenRefs, id: WrittenRefId) -> bool {
@@ -1314,6 +1322,7 @@ impl WrittenRefs {
                 open_keys.entry(self.subst_region_decl(ast, key)).or_default().push((k.kind, key));
             }
         }
+        let keyless = keyless::build(self, ast, sm, &parts);
         let mut misses_at = FxHashMap::default();
         let mut misses_of = FxHashMap::default();
         let mut unit_miss = None;
@@ -1349,6 +1358,7 @@ impl WrittenRefs {
             unrecorded,
             unrecorded_all,
             open_keys,
+            keyless,
             misses_at,
             misses_of,
             unit_miss,
@@ -1397,6 +1407,9 @@ impl WrittenRefs {
             }
             let Some(owner) = self.site_owner(ast, id) else { continue };
             let entity = entity_of(self, ast, owner);
+            if let Some(key) = index.keyless.key_at(id) {
+                index.keyless_holders.entry(entity).or_insert(key);
+            }
             if is_uncovered_friend_site(self, ast, sm, owner, id, &uncovered_friends_by_record) {
                 index.member_friend[id.index()] = true;
             }
@@ -1977,6 +1990,9 @@ impl WrittenRefs {
         if let Some(index) = ix.applicable_miss(&owners, sites, None) {
             return incomplete(CoverageGap::Miss { index });
         }
+        if let Some(key) = members.iter().find_map(|&m| ix.keyless.key_at(m)) {
+            return incomplete(CoverageGap::KeyAccount { key });
+        }
         for p in &parts {
             let mut open = ix.open_keys.get(&p.decl).into_iter().flatten();
             if let Some(&(_, key)) = open.find(|(k, _)| p.span.part.belongs_to(*k)) {
@@ -2078,6 +2094,11 @@ impl WrittenRefs {
         let extra_miss = ix.holder_site_misses.get(&identity).copied();
         if let Some(index) = ix.applicable_miss(&owners, part_sites, extra_miss) {
             return incomplete(CoverageGap::Miss { index });
+        }
+        let keyless =
+            holders.iter().flat_map(|&r| ix.parts_of(r)).find_map(|p| ix.keyless.key_in(p));
+        if let Some(key) = keyless.or_else(|| ix.keyless_holders.get(&identity).copied()) {
+            return incomplete(CoverageGap::KeyAccount { key });
         }
         let params = decls
             .iter()
@@ -2181,6 +2202,60 @@ impl WrittenRefs {
             return Vec::new();
         }
         evidence::verify_enumeration(self, ast, &ix.evidence)
+    }
+
+    /// Checks that no name is `Complete` that depends on a key with an open
+    /// account or none (WP-5815): a name with a row of such a key, and, for
+    /// a key without an account, a name written in the same constraint as
+    /// one of its rows.
+    pub fn selection_key_faults(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+    ) -> Vec<(Loc, String)> {
+        let mut faults = Vec::new();
+        if self.unit_errors() || ix.unrecorded_all {
+            return faults;
+        }
+        let mut seen: FxHashSet<WrittenRefId> = FxHashSet::default();
+        for (key, k) in self.subst_keys() {
+            if k.unaccounted() == Some(0) {
+                continue;
+            }
+            let mut names: Vec<WrittenRefId> =
+                self.subst_rows(key).iter().map(|row| row.entry).collect();
+            if k.unaccounted().is_none() {
+                let mut clauses: Vec<PatternPart> = names
+                    .iter()
+                    .filter_map(|&id| self.pattern_part_of(ix, id))
+                    .filter(|p| p.span.part == RegionPart::Constraint)
+                    .collect();
+                clauses.dedup();
+                for p in clauses {
+                    names.extend(
+                        (p.span.lo..p.span.hi).map(|i| WrittenRefId::from_index(i as usize)),
+                    );
+                }
+            }
+            for id in names {
+                if seen.insert(id)
+                    && self.selection_coverage(ast, ix, id) == SelectionCoverage::Complete
+                {
+                    let account = match k.unaccounted() {
+                        Some(n) => n.to_string(),
+                        None => "?".to_owned(),
+                    };
+                    faults.push((
+                        self.get(id).range.lo,
+                        format!(
+                            "complete selection coverage depends on key #{} with account {account}",
+                            key.index()
+                        ),
+                    ));
+                }
+            }
+        }
+        faults
     }
 
     /// The answers for every dependent entry, counted by class

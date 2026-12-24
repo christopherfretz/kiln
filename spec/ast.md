@@ -26901,10 +26901,42 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
 | `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
-| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
+| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site. A key without an account (`unaccounted() == None`) is a key with an open account: it closes the names of **Keys without an account** below |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.
+
+**Keys without an account** (WP-5815). An answer that depends on a
+committed key of any kind is `Complete` only when that key has
+`unaccounted() == Some(0)`. A key whose declaration has no region table for
+its kind has no account (§18.14.11), and no declaration's spans lead to it:
+the check of the implicit `==` of a defaulted `<=>`, of an implicit
+deduction guide, of an abbreviated member template, of a lambda's call
+operator or conversion function, and of an explicitly specialized member
+template (which checks the primary's clause). The index reads what such a
+key checked from the AST, so the answer is the same when the key or the
+clause comes from a precompiled header or a module:
+
+- every name with a row of the key is closed;
+- for a `Satisfaction` key, so is every `DEPENDENT` entry inside the source
+  extent of a constraint (head and trailing requires-clauses,
+  type-constraints) of the key's template, of its redeclarations, and of
+  the declarations it was instantiated or built from (a member
+  specialization's pattern, a guide's constructor). The extent is in the
+  order of the unit's text: it holds what an `#include` between its ends
+  brings in;
+- for a constraint whose ends cannot be ordered so, for a key without a
+  constraint, and for a key of another kind, every entry in the parts of
+  the written declaration is closed. A declaration without a part of the
+  key's kind (a lambda, whose clause and body are in a part of the
+  declaration around it) closes its own parts and those of the
+  declarations around it, out to the first that is not a lambda. When
+  there is none, every entry of the unit is closed.
+
+A closed member answers `KeyAccount{key}`, and so does the holder query for
+an entity with a closed name in its parts or of which it is the site owner.
+The rule refuses more than an account would: a name whose lookups are all
+rows of the key is closed too, until the key has an account.
 
 **Substitution evidence.** `Complete` is never the answer to missing
 evidence. Each member entry of the group is classified by its innermost
@@ -26998,7 +27030,7 @@ known), then `coverage-census  <class>  <count>` lines.
 **Verify.** Under `KILN_VERIFY_WRITTEN_REFS=1`, a dependent entry located
 between the `<` and `>` of a recorded argument list written in the same
 file must have its id in [*lo*, *hi*); with keys on, the end of the unit
-adds four further checks, each fault a `drv_verify_written_refs`:
+adds five further checks, each fault a `drv_verify_written_refs`:
 
 1. *Partition.* No two spans of one declaration overlap without nesting,
    and every covered `DEPENDENT` entry whose owner has more than one
@@ -27019,6 +27051,9 @@ adds four further checks, each fault a `drv_verify_written_refs`:
    compiled unit's declarations, keys, and caches untouched. Replays that
    cannot recover the original context do not establish a mismatch.
 4. *Quiet windows.* `suspended_instantiations() == 0`.
+5. *Open keys* (WP-5815). No entry with a row of a key whose
+   `unaccounted()` is not `Some(0)` is `Complete`; for a key without an
+   account, no entry of a `Constraint` part that holds one of its rows is.
 
 **Cost and carriage.** Keys off, nothing is recorded; the one new branch
 is the quiet-window test on an instantiation frame push and a cache fill.
