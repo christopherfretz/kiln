@@ -1,0 +1,10 @@
+inline int n = 7;
+template<class U> int probe();
+template<> int probe<int>();
+template<class T> struct K { friend __attribute__((constructor)) int probe<int>(); };
+int touch(...);
+namespace acme { int touch(const K<int> &); }
+namespace acme { struct E { int v; }; }
+constexpr int x = sizeof(touch(acme::E{}));
+template<> int probe<int>() { n = 50; return 1; }
+int main() { return n; }

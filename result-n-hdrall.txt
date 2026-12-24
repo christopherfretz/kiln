@@ -1,0 +1,35 @@
+libstdc++13-c++17	errors=0	rows=0	entities=0
+libstdc++14-c++17	errors=0	rows=0	entities=0
+libstdc++16-c++17	errors=0	rows=0	entities=0
+libc++22-c++17	errors=0	rows=75	entities=75
+libstdc++13-c++20	errors=0	rows=0	entities=0
+libstdc++14-c++20	errors=0	rows=0	entities=0
+libstdc++16-c++20	errors=0	rows=0	entities=0
+libc++22-c++20	errors=0	rows=184	entities=184
+libstdc++13-c++23	errors=0	rows=0	entities=0
+libstdc++14-c++23	errors=0	rows=0	entities=0
+libstdc++16-c++23	errors=0	rows=0	entities=0
+libc++22-c++23	errors=0	rows=238	entities=238
+libstdc++13-c++26	errors=0	rows=0	entities=0
+libstdc++14-c++26	errors=0	rows=0	entities=0
+libstdc++16-c++26	errors=0	rows=0	entities=0
+libc++22-c++26	errors=0	rows=244	entities=244
+---- totals
+16	units
+33	block-scope redeclarations
+11196	friends
+0	units with errors
+741	unit x entity with the bit
+4	units with the bit
+18	unit x entity, real redeclaration
+18	same, not a friend with its own body
+18	5	system	copied by instantiation	friend	visibility	fn	only declaration	defines	not-defined	['- /usr/lib/llvm-22/bin/../include/c++/v1/__random/uniform_int_distribution.h:157:39', '- /usr/lib/llvm-22/bin/../include/c++/v1/__random/uniform_int_distribution.h:160:39', '- /usr/lib/llvm-22/bin/../include/c++/v1/__random/uniform_int_distribution.h:199:3']
+6	4	system	plain	friend	visibility	fn	has others	no-body	defined-here	['- /usr/lib/llvm-22/bin/../include/c++/v1/__thread/id.h:57:37', '- /usr/lib/llvm-22/bin/../include/c++/v1/__thread/id.h:59:37', '- /usr/lib/llvm-22/bin/../include/c++/v1/__thread/id.h:61:48']
+8	3	system	plain	friend	visibility	fn	has others	no-body	not-defined	['__get_sp_mut /usr/lib/llvm-22/bin/../include/c++/v1/__memory/shared_ptr.h:1449:46', 'current_exception /usr/lib/llvm-22/bin/../include/c++/v1/__exception/exception_ptr.h:107:50', 'rethrow_exception /usr/lib/llvm-22/bin/../include/c++/v1/__exception/exception_ptr.h:108:41']
+105	36	system	plain	friend	visibility	fn	only declaration	defines	defined-here	['- /usr/lib/llvm-22/bin/../include/c++/v1/__compare/ordering.h:104:3', '- /usr/lib/llvm-22/bin/../include/c++/v1/__compare/ordering.h:109:3', '- /usr/lib/llvm-22/bin/../include/c++/v1/__compare/ordering.h:140:47']
+12	4	system	plain	friend	visibility	fn	only declaration	defines	not-defined	['- /usr/lib/llvm-22/bin/../include/c++/v1/__charconv/to_chars_result.h:28:37', '- /usr/lib/llvm-22/bin/../include/c++/v1/__compare/ordering.h:138:47', '- /usr/lib/llvm-22/bin/../include/c++/v1/__compare/ordering.h:214:47']
+2	1	system	templated	friend	visibility	fn	has others	no-body	defined-here	['__make_exception_ptr_explicit /usr/lib/llvm-22/bin/../include/c++/v1/__exception/exception_ptr.h:74:46']
+2	1	system	templated	friend	visibility	fn	has others	no-body	not-defined	['getline /usr/lib/llvm-22/bin/../include/c++/v1/streambuf:424:3']
+562	213	system	templated	friend	visibility	fn	only declaration	defines	defined-here	['- /usr/lib/llvm-22/bin/../include/c++/v1/__bit_reference:409:3', '- /usr/lib/llvm-22/bin/../include/c++/v1/__bit_reference:414:3', '- /usr/lib/llvm-22/bin/../include/c++/v1/__bit_reference:423:3']
+8	2	system	templated	friend	visibility	fn	only declaration	no-body	defined-here	['__count_bool /usr/lib/llvm-22/bin/../include/c++/v1/__bit_reference:547:3', '__equal_iter_impl /usr/lib/llvm-22/bin/../include/c++/v1/__bit_reference:517:67']
+18	5	system	templated	friend	visibility	fn	only declaration	no-body	not-defined	['- /usr/lib/llvm-22/bin/../include/c++/v1/__iterator/istream_iterator.h:77:37', '- /usr/lib/llvm-22/bin/../include/c++/v1/__thread/id.h:66:3', '- /usr/lib/llvm-22/bin/../include/c++/v1/string:2573:3']

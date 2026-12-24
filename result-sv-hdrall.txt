@@ -1,0 +1,22 @@
+libstdc++13-c++17 0 0
+libstdc++14-c++17 0 0
+libstdc++16-c++17 0 0
+libc++22-c++17 0 0
+libstdc++13-c++20 0 0
+libstdc++14-c++20 0 0
+libstdc++16-c++20 0 0
+libc++22-c++20 0 0
+libstdc++13-c++23 0 0
+libstdc++14-c++23 0 0
+libstdc++16-c++23 0 0
+libc++22-c++23 0 0
+libstdc++13-c++26 0 0
+libstdc++14-c++26 0 0
+libstdc++16-c++26 0 0
+libc++22-c++26 0 0
+---- totals
+16	units
+0	variables kiln
+0	variables clang
+0	start functions kiln
+0	start functions clang

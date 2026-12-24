@@ -1,0 +1,1094 @@
+542 programs, 87 where kiln != clang (object or IR)
+== section.fn.block-between ['22', '19']
+   kiln22 _Z3fnqi:GLOBAL:DEFAULT:sec_a
+   clang22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqi:GLOBAL:DEFAULT:sec_a
+   clang19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++16 _Z3fnqi:GLOBAL:DEFAULT:.text
+   IR kiln : define i32 @_Z3fnqi(i32 )  section "sec_a"
+   IR clang: define i32 @_Z3fnqi(i32 )
+   IR kiln : define i32 @_Z3fnqi(i32 )  section "sec_a"
+   IR clang: define i32 @_Z3fnqi(i32 )
+== section.fn.friend-between ['22', '19']
+   kiln22 _Z3fnqi:GLOBAL:DEFAULT:sec_a
+   clang22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqi:GLOBAL:DEFAULT:sec_a
+   clang19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqi:GLOBAL:DEFAULT:sec_a
+   g++16 _Z3fnqi:GLOBAL:DEFAULT:sec_a
+   IR kiln : define i32 @_Z3fnqi(i32 )  section "sec_a"
+   IR clang: define i32 @_Z3fnqi(i32 )
+   IR kiln : define i32 @_Z3fnqi(i32 )  section "sec_a"
+   IR clang: define i32 @_Z3fnqi(i32 )
+== section.member-fn-of-template.out-of-line ['22', '19']
+   kiln22 _ZN1SIiE3fnqEv:WEAK:DEFAULT:.text
+   clang22 _ZN1SIiE3fnqEv:WEAK:DEFAULT:sec_a
+   kiln19 _ZN1SIiE3fnqEv:WEAK:DEFAULT:.text
+   clang19 _ZN1SIiE3fnqEv:WEAK:DEFAULT:sec_a
+   g++14 _ZN1SIiE3fnqEv:WEAK:DEFAULT:sec_a
+   g++16 _ZN1SIiE3fnqEv:WEAK:DEFAULT:sec_a
+   IR kiln : define weak_odr i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  comdat align 2
+   IR clang: define weak_odr i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  section "sec_a" comdat align 2
+   IR kiln : define weak_odr i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  comdat align 2
+   IR clang: define weak_odr i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  section "sec_a" comdat align 2
+== section.var.block-between ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:sec_a
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:sec_a
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 error: section attribute cannot be specified for local variables
+   g++16 error: section attribute cannot be specified for local variables
+   IR kiln : @vrq = global i32 1, section "sec_a", align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @vrq = global i32 1, section "sec_a", align 4
+   IR clang: @vrq = global i32 1, align 4
+== section.var-template.primary-first ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:sec_a
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:sec_a
+   g++14 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   g++16 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, section "sec_a", comdat, align 4
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, section "sec_a", comdat, align 4
+== section.var-template.primary-implicit-inst ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:sec_a
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:sec_a
+   g++14 _Z3vrqIiE:UNIQUE:DEFAULT:sec_a
+   g++16 _Z3vrqIiE:UNIQUE:DEFAULT:sec_a
+   IR kiln : @_Z3vrqIiE = linkonce_odr global i32 1, comdat, align 4
+   IR clang: @_Z3vrqIiE = linkonce_odr global i32 1, section "sec_a", comdat, align 4
+   IR kiln : @_Z3vrqIiE = linkonce_odr global i32 1, comdat, align 4
+   IR clang: @_Z3vrqIiE = linkonce_odr global i32 1, section "sec_a", comdat, align 4
+== section.static-member-of-template.out-of-line ['22', '19']
+   kiln22 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   clang22 _ZN1SIiE3vrqE:WEAK:DEFAULT:sec_a
+   kiln19 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   clang19 _ZN1SIiE3vrqE:WEAK:DEFAULT:sec_a
+   g++14 _ZN1SIiE3vrqE:UNIQUE:DEFAULT:sec_a
+   g++16 _ZN1SIiE3vrqE:UNIQUE:DEFAULT:sec_a
+   IR kiln : @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+   IR clang: @_ZN1SIiE3vrqE = weak_odr global i32 1, section "sec_a", comdat, align 4
+   IR kiln : @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+   IR clang: @_ZN1SIiE3vrqE = weak_odr global i32 1, section "sec_a", comdat, align 4
+== weak.fn.block-between ['22', '19']
+   kiln22 _Z3fnqi:WEAK:DEFAULT:.text
+   clang22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqi:WEAK:DEFAULT:.text
+   clang19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++16 _Z3fnqi:GLOBAL:DEFAULT:.text
+   IR kiln : define weak i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+   IR kiln : define weak i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+== weak.fn.friend-between ['22', '19']
+   kiln22 _Z3fnqi:WEAK:DEFAULT:.text
+   clang22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqi:WEAK:DEFAULT:.text
+   clang19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqi:WEAK:DEFAULT:.text
+   g++16 _Z3fnqi:WEAK:DEFAULT:.text
+   IR kiln : define weak i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+   IR kiln : define weak i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+== weak.var.block-between ['22', '19']
+   kiln22 vrq:WEAK:DEFAULT:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:WEAK:DEFAULT:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @vrq = weak global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @vrq = weak global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== weak.var-template.primary-first ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   g++14 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   g++16 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR clang: @_Z3vrqIiE = weak global i32 1, comdat, align 4
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR clang: @_Z3vrqIiE = weak global i32 1, comdat, align 4
+== weak.var-template.primary-implicit-inst ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   g++14 _Z3vrqIiE:UNIQUE:DEFAULT:.data
+   g++16 _Z3vrqIiE:UNIQUE:DEFAULT:.data
+   IR kiln : @_Z3vrqIiE = linkonce_odr global i32 1, comdat, align 4
+   IR clang: @_Z3vrqIiE = weak global i32 1, comdat, align 4
+   IR kiln : @_Z3vrqIiE = linkonce_odr global i32 1, comdat, align 4
+   IR clang: @_Z3vrqIiE = weak global i32 1, comdat, align 4
+== visibility.fn.block-between ['22', '19']
+   kiln22 _Z3fnqi:GLOBAL:HIDDEN:.text
+   clang22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqi:GLOBAL:HIDDEN:.text
+   clang19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++16 _Z3fnqi:GLOBAL:DEFAULT:.text
+   IR kiln : define hidden i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+   IR kiln : define hidden i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+== visibility.fn.friend-between ['22', '19']
+   kiln22 _Z3fnqi:GLOBAL:HIDDEN:.text
+   clang22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqi:GLOBAL:HIDDEN:.text
+   clang19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqi:GLOBAL:HIDDEN:.text
+   g++16 _Z3fnqi:GLOBAL:HIDDEN:.text
+   IR kiln : define hidden i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+   IR kiln : define hidden i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+== visibility.member-fn-of-template.out-of-line ['22', '19']
+   kiln22 _ZN1SIiE3fnqEv:WEAK:HIDDEN:.text
+   clang22 _ZN1SIiE3fnqEv:WEAK:DEFAULT:.text
+   kiln19 _ZN1SIiE3fnqEv:WEAK:HIDDEN:.text
+   clang19 _ZN1SIiE3fnqEv:WEAK:DEFAULT:.text
+   g++14 _ZN1SIiE3fnqEv:WEAK:HIDDEN:.text
+   g++16 _ZN1SIiE3fnqEv:WEAK:HIDDEN:.text
+   IR kiln : define weak_odr hidden i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  comdat align 2
+   IR clang: define weak_odr i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  comdat align 2
+   IR kiln : define weak_odr hidden i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  comdat align 2
+   IR clang: define weak_odr i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  comdat align 2
+== visibility.var.after-def ['22', '19']
+   kiln22 vrq:GLOBAL:HIDDEN:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:HIDDEN:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:HIDDEN:.data
+   g++16 vrq:GLOBAL:HIDDEN:.data
+   IR kiln : @vrq = hidden global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @vrq = hidden global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== visibility.var.block-between ['22', '19']
+   kiln22 vrq:GLOBAL:HIDDEN:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:HIDDEN:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @vrq = hidden global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @vrq = hidden global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== visibility.var.block-after ['22', '19']
+   kiln22 vrq:GLOBAL:HIDDEN:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:HIDDEN:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @vrq = hidden global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @vrq = hidden global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== section.inline-fn.friend-between ['22', '19']
+   kiln22 _Z3fnqi:WEAK:DEFAULT:sec_a
+   clang22 _Z3fnqi:WEAK:DEFAULT:.text
+   kiln19 _Z3fnqi:WEAK:DEFAULT:sec_a
+   clang19 _Z3fnqi:WEAK:DEFAULT:.text
+   g++14 _Z3fnqi:WEAK:DEFAULT:sec_a
+   g++16 _Z3fnqi:WEAK:DEFAULT:sec_a
+   IR kiln : define linkonce_odr i32 @_Z3fnqi(i32 )  section "sec_a" comdat
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+   IR kiln : define linkonce_odr i32 @_Z3fnqi(i32 )  section "sec_a" comdat
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+== visibility.inline-fn.friend-between ['22', '19']
+   kiln22 _Z3fnqi:WEAK:HIDDEN:.text
+   clang22 _Z3fnqi:WEAK:DEFAULT:.text
+   kiln19 _Z3fnqi:WEAK:HIDDEN:.text
+   clang19 _Z3fnqi:WEAK:DEFAULT:.text
+   g++14 _Z3fnqi:WEAK:HIDDEN:.text
+   g++16 _Z3fnqi:WEAK:HIDDEN:.text
+   IR kiln : define linkonce_odr hidden i32 @_Z3fnqi(i32 )  comdat
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+   IR kiln : define linkonce_odr hidden i32 @_Z3fnqi(i32 )  comdat
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+== weak.inline-fn.friend-between ['22', '19']
+   kiln22 _Z3fnqi:WEAK:DEFAULT:.text
+   clang22 _Z3fnqi:WEAK:DEFAULT:.text
+   kiln19 _Z3fnqi:WEAK:DEFAULT:.text
+   clang19 _Z3fnqi:WEAK:DEFAULT:.text
+   g++14 _Z3fnqi:WEAK:DEFAULT:.text
+   g++16 _Z3fnqi:WEAK:DEFAULT:.text
+   IR kiln : define weak i32 @_Z3fnqi(i32 )  comdat
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+   IR kiln : define weak i32 @_Z3fnqi(i32 )  comdat
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+== used.internal-var.first ['22', '19']
+   kiln22 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   clang22 
+   kiln19 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   clang19 
+   g++14 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   g++16 _ZN12_GLOBAL__N_1L3vrqE:LOCAL:DEFAULT:.data
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+== used.internal-var.middle ['22', '19']
+   kiln22 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   clang22 
+   kiln19 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   clang19 
+   g++14 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   g++16 _ZN12_GLOBAL__N_1L3vrqE:LOCAL:DEFAULT:.data
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+== used.internal-var.block-before ['22', '19']
+   kiln22 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   clang22 
+   kiln19 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   clang19 
+   g++14 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   g++16 _ZN12_GLOBAL__N_1L3vrqE:LOCAL:DEFAULT:.data
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+== used.internal-var.block-between ['22', '19']
+   kiln22 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   clang22 
+   kiln19 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   clang19 
+   g++14 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   g++16 _ZN12_GLOBAL__N_1L3vrqE:LOCAL:DEFAULT:.data
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+== used.var.first ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== used.var.middle ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== used.var.block-before ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== used.var.block-between ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== used.var-template.primary-first ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   g++14 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   g++16 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+== used.var-template.primary-def ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   g++14 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   g++16 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+== used.static-member.in-class ['22', '19']
+   kiln22 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   clang22 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   kiln19 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   clang19 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   g++14 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   g++16 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   IR kiln : @_ZN1S3vrqE = global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN1S3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1S3vrqE = global i32 1, align 4
+   IR kiln : @_ZN1S3vrqE = global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN1S3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1S3vrqE = global i32 1, align 4
+== used.static-member-of-template.in-class ['22', '19']
+   kiln22 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   clang22 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   kiln19 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   clang19 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   g++14 _ZN1SIiE3vrqE:UNIQUE:DEFAULT:.data
+   g++16 _ZN1SIiE3vrqE:UNIQUE:DEFAULT:.data
+   IR kiln : @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_ZN1SIiE3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+   IR kiln : @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_ZN1SIiE3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+== retain.var.first ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data+R
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data+R
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== retain.var.middle ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data+R
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data+R
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== retain.var.block-before ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data+R
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data+R
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== retain.var.block-between ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data+R
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data+R
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== retain.var-template.primary-first ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data+R
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data+R
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   g++14 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   g++16 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+== retain.var-template.primary-def ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data+R
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data+R
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   g++14 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   g++16 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+== retain.static-member.in-class ['22', '19']
+   kiln22 _ZN1S3vrqE:GLOBAL:DEFAULT:.data+R
+   clang22 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   kiln19 _ZN1S3vrqE:GLOBAL:DEFAULT:.data+R
+   clang19 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   g++14 _ZN1S3vrqE:GLOBAL:DEFAULT:.data+R
+   g++16 _ZN1S3vrqE:GLOBAL:DEFAULT:.data+R
+   IR kiln : @_ZN1S3vrqE = global i32 1, align 4
+             @llvm.used =   [ptr @_ZN1S3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1S3vrqE = global i32 1, align 4
+   IR kiln : @_ZN1S3vrqE = global i32 1, align 4
+             @llvm.used =   [ptr @_ZN1S3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1S3vrqE = global i32 1, align 4
+== retain.static-member-of-template.in-class ['22', '19']
+   kiln22 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data+R
+   clang22 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   kiln19 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data+R
+   clang19 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   g++14 _ZN1SIiE3vrqE:UNIQUE:DEFAULT:.data+R
+   g++16 _ZN1SIiE3vrqE:UNIQUE:DEFAULT:.data+R
+   IR kiln : @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+             @llvm.used =   [ptr @_ZN1SIiE3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+   IR kiln : @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+             @llvm.used =   [ptr @_ZN1SIiE3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+== used,retain.internal-var.first ['22', '19']
+   kiln22 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data+R
+   clang22 
+   kiln19 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data+R
+   clang19 
+   g++14 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   g++16 _ZN12_GLOBAL__N_1L3vrqE:LOCAL:DEFAULT:.data
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+== used,retain.internal-var.middle ['22', '19']
+   kiln22 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data+R
+   clang22 
+   kiln19 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data+R
+   clang19 
+   g++14 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   g++16 _ZN12_GLOBAL__N_1L3vrqE:LOCAL:DEFAULT:.data
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+== used,retain.internal-var.block-before ['22', '19']
+   kiln22 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data+R
+   clang22 
+   kiln19 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data+R
+   clang19 
+   g++14 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   g++16 _ZN12_GLOBAL__N_1L3vrqE:LOCAL:DEFAULT:.data
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+== used,retain.internal-var.block-between ['22', '19']
+   kiln22 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data+R
+   clang22 
+   kiln19 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data+R
+   clang19 
+   g++14 _ZN12_GLOBAL__N_13vrqE:LOCAL:DEFAULT:.data
+   g++16 _ZN12_GLOBAL__N_1L3vrqE:LOCAL:DEFAULT:.data
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+   IR kiln : @_ZN12_GLOBAL__N_13vrqE = internal global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN12_GLOBAL__N_13vrqE],  "llvm.metadata"
+   IR clang: 
+== used,retain.var.first ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data+R
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data+R
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== used,retain.var.middle ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data+R
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data+R
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== used,retain.var.block-before ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data+R
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data+R
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== used,retain.var.block-between ['22', '19']
+   kiln22 vrq:GLOBAL:DEFAULT:.data+R
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 vrq:GLOBAL:DEFAULT:.data+R
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @llvm.compiler.used =   [ptr @vrq],  "llvm.metadata"
+             @llvm.used =   [ptr @vrq],  "llvm.metadata"
+             @vrq = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== used,retain.var-template.primary-first ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data+R
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data+R
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   g++14 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   g++16 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+             @llvm.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+             @llvm.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+== used,retain.var-template.primary-def ['22', '19']
+   kiln22 _Z3vrqIiE:WEAK:DEFAULT:.data+R
+   clang22 _Z3vrqIiE:WEAK:DEFAULT:.data
+   kiln19 _Z3vrqIiE:WEAK:DEFAULT:.data+R
+   clang19 _Z3vrqIiE:WEAK:DEFAULT:.data
+   g++14 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   g++16 error: explicit instantiation of ‘vrq<int>’ but no definition available [-fpermissive]
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+             @llvm.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+   IR kiln : @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+             @llvm.used =   [ptr @_Z3vrqIiE],  "llvm.metadata"
+   IR clang: @_Z3vrqIiE = weak_odr global i32 1, comdat, align 4
+== used,retain.static-member.in-class ['22', '19']
+   kiln22 _ZN1S3vrqE:GLOBAL:DEFAULT:.data+R
+   clang22 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   kiln19 _ZN1S3vrqE:GLOBAL:DEFAULT:.data+R
+   clang19 _ZN1S3vrqE:GLOBAL:DEFAULT:.data
+   g++14 _ZN1S3vrqE:GLOBAL:DEFAULT:.data+R
+   g++16 _ZN1S3vrqE:GLOBAL:DEFAULT:.data+R
+   IR kiln : @_ZN1S3vrqE = global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN1S3vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN1S3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1S3vrqE = global i32 1, align 4
+   IR kiln : @_ZN1S3vrqE = global i32 1, align 4
+             @llvm.compiler.used =   [ptr @_ZN1S3vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN1S3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1S3vrqE = global i32 1, align 4
+== used,retain.static-member-of-template.in-class ['22', '19']
+   kiln22 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data+R
+   clang22 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   kiln19 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data+R
+   clang19 _ZN1SIiE3vrqE:WEAK:DEFAULT:.data
+   g++14 _ZN1SIiE3vrqE:UNIQUE:DEFAULT:.data+R
+   g++16 _ZN1SIiE3vrqE:UNIQUE:DEFAULT:.data+R
+   IR kiln : @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_ZN1SIiE3vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN1SIiE3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+   IR kiln : @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+             @llvm.compiler.used =   [ptr @_ZN1SIiE3vrqE],  "llvm.metadata"
+             @llvm.used =   [ptr @_ZN1SIiE3vrqE],  "llvm.metadata"
+   IR clang: @_ZN1SIiE3vrqE = weak_odr global i32 1, comdat, align 4
+== gnu_inline.inline-fn.friend-between ['22', '19']
+   kiln22 _Z3fnqi:GLOBAL:DEFAULT:UND
+   clang22 _Z3fnqi:WEAK:DEFAULT:.text
+   kiln19 _Z3fnqi:GLOBAL:DEFAULT:UND
+   clang19 _Z3fnqi:WEAK:DEFAULT:.text
+   g++14 error: ‘int fnq(int)’ redeclared inline with ‘gnu_inline’ attribute
+   g++16 error: ‘int fnq(int)’ redeclared inline with ‘gnu_inline’ attribute
+   IR kiln : 
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+   IR kiln : 
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+== gnu_inline.member-fn-of-template.in-class ['22', '19']
+   kiln22 
+   clang22 _ZN1SIiE3fnqEv:WEAK:DEFAULT:.text
+   kiln19 
+   clang19 _ZN1SIiE3fnqEv:WEAK:DEFAULT:.text
+   g++14 
+   g++16 
+   IR kiln : 
+   IR clang: define weak_odr i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  comdat align 2
+   IR kiln : 
+   IR clang: define weak_odr i32 @_ZN1SIiE3fnqEv(ptr nonnull align 1 dereferenceable(1) )  comdat align 2
+== gnu_inline.fn-template.primary-first ['22', '19']
+   kiln22 
+   clang22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text
+   kiln19 
+   clang19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text
+   g++14 error: ‘template<class T> int fnq(T)’ redeclared inline without ‘gnu_inline’ attribute
+   g++16 error: ‘template<class T> int fnq(T)’ redeclared inline without ‘gnu_inline’ attribute
+   IR kiln : 
+   IR clang: define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR kiln : 
+   IR clang: define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+== gnu_inline.fn-template.primary-def ['22', '19']
+   kiln22 
+   clang22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text
+   kiln19 
+   clang19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text
+   g++14 error: ‘template<class T> int fnq(T)’ redeclared inline with ‘gnu_inline’ attribute
+   g++16 error: ‘template<class T> int fnq(T)’ redeclared inline with ‘gnu_inline’ attribute
+   IR kiln : 
+   IR clang: define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR kiln : 
+   IR clang: define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+== gnu_inline.fn-template.on-explicit-inst ['22', '19']
+   kiln22 
+   clang22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text
+   kiln19 
+   clang19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text
+   g++14 
+   g++16 
+   IR kiln : 
+   IR clang: define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR kiln : 
+   IR clang: define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+== constructor.fn.block-between ['22', '19']
+   kiln22 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array
+   clang22 _Z3fnqv:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array
+   clang19 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++16 _Z3fnqv:GLOBAL:DEFAULT:.text
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+== constructor.fn.friend-between ['22', '19']
+   kiln22 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array
+   clang22 _Z3fnqv:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array
+   clang19 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array
+   g++16 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+== constructor.inline-fn.friend-between ['22', '19']
+   kiln22 _Z3fnqv:WEAK:DEFAULT:.text arr=.init_array
+   clang22 
+   kiln19 _Z3fnqv:WEAK:DEFAULT:.text arr=.init_array
+   clang19 
+   g++14 _Z3fnqv:WEAK:DEFAULT:.text arr=.init_array
+   g++16 _Z3fnqv:WEAK:DEFAULT:.text arr=.init_array
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define linkonce_odr void @_Z3fnqv()  comdat
+   IR clang: 
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define linkonce_odr void @_Z3fnqv()  comdat
+   IR clang: 
+== constructor.fn-template.on-explicit-inst ['22', '19']
+   kiln22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array.0
+   clang22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array
+   kiln19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array.0
+   clang19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array
+   g++14 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array
+   g++16 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 0, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR clang: @llvm._ctors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 0, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR clang: @llvm._ctors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+== destructor.fn.block-between ['22', '19']
+   kiln22 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array
+   clang22 _Z3fnqv:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array
+   clang19 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++16 _Z3fnqv:GLOBAL:DEFAULT:.text
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+== destructor.fn.friend-between ['22', '19']
+   kiln22 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array
+   clang22 _Z3fnqv:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array
+   clang19 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array
+   g++16 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+== destructor.inline-fn.friend-between ['22', '19']
+   kiln22 _Z3fnqv:WEAK:DEFAULT:.text arr=.fini_array
+   clang22 
+   kiln19 _Z3fnqv:WEAK:DEFAULT:.text arr=.fini_array
+   clang19 
+   g++14 _Z3fnqv:WEAK:DEFAULT:.text arr=.fini_array
+   g++16 _Z3fnqv:WEAK:DEFAULT:.text arr=.fini_array
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define linkonce_odr void @_Z3fnqv()  comdat
+   IR clang: 
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqv, ptr null }]
+             define linkonce_odr void @_Z3fnqv()  comdat
+   IR clang: 
+== destructor.fn-template.on-explicit-inst ['22', '19']
+   kiln22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array.0
+   clang22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array
+   kiln19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array.0
+   clang19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array
+   g++14 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array
+   g++16 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 0, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR clang: @llvm._dtors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 0, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR clang: @llvm._dtors =   [{ i32, ptr, ptr } { i32 65535, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+== constructor(200).fn.block-between ['22', '19']
+   kiln22 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array.200
+   clang22 _Z3fnqv:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array.200
+   clang19 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++16 _Z3fnqv:GLOBAL:DEFAULT:.text
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+== constructor(200).fn.friend-between ['22', '19']
+   kiln22 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array.200
+   clang22 _Z3fnqv:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array.200
+   clang19 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array
+   g++16 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.init_array
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+== constructor(200).inline-fn.friend-between ['22', '19']
+   kiln22 _Z3fnqv:WEAK:DEFAULT:.text arr=.init_array.200
+   clang22 
+   kiln19 _Z3fnqv:WEAK:DEFAULT:.text arr=.init_array.200
+   clang19 
+   g++14 _Z3fnqv:WEAK:DEFAULT:.text arr=.init_array
+   g++16 _Z3fnqv:WEAK:DEFAULT:.text arr=.init_array
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define linkonce_odr void @_Z3fnqv()  comdat
+   IR clang: 
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define linkonce_odr void @_Z3fnqv()  comdat
+   IR clang: 
+== constructor(200).fn-template.on-explicit-inst ['22', '19']
+   kiln22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array.2
+   clang22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array.200
+   kiln19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array.2
+   clang19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array.200
+   g++14 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array.00200
+   g++16 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.init_array.00200
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 2, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR clang: @llvm._ctors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR kiln : @llvm._ctors =   [{ i32, ptr, ptr } { i32 2, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR clang: @llvm._ctors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+== destructor(200).fn.block-between ['22', '19']
+   kiln22 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array.200
+   clang22 _Z3fnqv:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array.200
+   clang19 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++16 _Z3fnqv:GLOBAL:DEFAULT:.text
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+== destructor(200).fn.friend-between ['22', '19']
+   kiln22 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array.200
+   clang22 _Z3fnqv:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array.200
+   clang19 _Z3fnqv:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array
+   g++16 _Z3fnqv:GLOBAL:DEFAULT:.text arr=.fini_array
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define void @_Z3fnqv()
+   IR clang: define void @_Z3fnqv()
+== destructor(200).inline-fn.friend-between ['22', '19']
+   kiln22 _Z3fnqv:WEAK:DEFAULT:.text arr=.fini_array.200
+   clang22 
+   kiln19 _Z3fnqv:WEAK:DEFAULT:.text arr=.fini_array.200
+   clang19 
+   g++14 _Z3fnqv:WEAK:DEFAULT:.text arr=.fini_array
+   g++16 _Z3fnqv:WEAK:DEFAULT:.text arr=.fini_array
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define linkonce_odr void @_Z3fnqv()  comdat
+   IR clang: 
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqv, ptr null }]
+             define linkonce_odr void @_Z3fnqv()  comdat
+   IR clang: 
+== destructor(200).fn-template.on-explicit-inst ['22', '19']
+   kiln22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array.2
+   clang22 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array.200
+   kiln19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array.2
+   clang19 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array.200
+   g++14 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array.00200
+   g++16 _Z3fnqIiEiT_:WEAK:DEFAULT:.text arr=.fini_array.00200
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 2, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR clang: @llvm._dtors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR kiln : @llvm._dtors =   [{ i32, ptr, ptr } { i32 2, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+   IR clang: @llvm._dtors =   [{ i32, ptr, ptr } { i32 200, ptr @_Z3fnqIiEiT_, ptr null }]
+             define weak_odr i32 @_Z3fnqIiEiT_(i32 )  comdat
+== internal_linkage.fn.block-before ['22', '19']
+   kiln22 _Z3fnqi:LOCAL:DEFAULT:.text
+   clang22 _ZL3fnqi:LOCAL:DEFAULT:.text
+   kiln19 _Z3fnqi:LOCAL:DEFAULT:.text
+   clang19 _ZL3fnqi:LOCAL:DEFAULT:.text
+   g++14 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++16 _Z3fnqi:GLOBAL:DEFAULT:.text
+   IR kiln : define internal i32 @_Z3fnqi(i32 )
+   IR clang: define internal i32 @_ZL3fnqi(i32 )
+   IR kiln : define internal i32 @_Z3fnqi(i32 )
+   IR clang: define internal i32 @_ZL3fnqi(i32 )
+== internal_linkage.var.block-before ['22', '19']
+   kiln22 _Z3vrq:LOCAL:DEFAULT:.data
+   clang22 _ZL3vrq:LOCAL:DEFAULT:.data
+   kiln19 _Z3vrq:LOCAL:DEFAULT:.data
+   clang19 _ZL3vrq:LOCAL:DEFAULT:.data
+   g++14 vrq:GLOBAL:DEFAULT:.data
+   g++16 vrq:GLOBAL:DEFAULT:.data
+   IR kiln : @_Z3vrq = internal global i32 1, align 4
+   IR clang: @_ZL3vrq = internal global i32 1, align 4
+   IR kiln : @_Z3vrq = internal global i32 1, align 4
+   IR clang: @_ZL3vrq = internal global i32 1, align 4
+== tls_model-initial-exec.var.block-between ['22', '19']
+   kiln22 _ZTW3vrq:WEAK:HIDDEN:.text vrq:GLOBAL:DEFAULT:.tdata tls=GOTTPOFF
+   clang22 _ZTW3vrq:WEAK:HIDDEN:.text vrq:GLOBAL:DEFAULT:.tdata tls=TLSGD
+   kiln19 _ZTW3vrq:WEAK:HIDDEN:.text vrq:GLOBAL:DEFAULT:.tdata tls=GOTTPOFF
+   clang19 _ZTW3vrq:WEAK:HIDDEN:.text vrq:GLOBAL:DEFAULT:.tdata tls=TLSGD
+   g++14 vrq:GLOBAL:DEFAULT:.tdata tls=TLSGD
+   g++16 vrq:GLOBAL:DEFAULT:.tdata tls=TLSGD
+   IR kiln : @vrq = thread_local(initialexec) global i32 1, align 4
+             define weak_odr hidden ptr @_ZTW3vrq()  comdat
+   IR clang: @vrq = thread_local global i32 1, align 4
+             define weak_odr hidden ptr @_ZTW3vrq()  comdat
+   IR kiln : @vrq = thread_local(initialexec) global i32 1, align 4
+             define weak_odr hidden ptr @_ZTW3vrq()  comdat
+   IR clang: @vrq = thread_local global i32 1, align 4
+             define weak_odr hidden ptr @_ZTW3vrq()  comdat
+== tls_model-local-exec.var.block-between ['22', '19']
+   kiln22 _ZTW3vrq:WEAK:HIDDEN:.text vrq:GLOBAL:DEFAULT:.tdata tls=TPOFF32
+   clang22 _ZTW3vrq:WEAK:HIDDEN:.text vrq:GLOBAL:DEFAULT:.tdata tls=TLSGD
+   kiln19 _ZTW3vrq:WEAK:HIDDEN:.text vrq:GLOBAL:DEFAULT:.tdata tls=TPOFF32
+   clang19 _ZTW3vrq:WEAK:HIDDEN:.text vrq:GLOBAL:DEFAULT:.tdata tls=TLSGD
+   g++14 vrq:GLOBAL:DEFAULT:.tdata tls=TLSGD
+   g++16 vrq:GLOBAL:DEFAULT:.tdata tls=TLSGD
+   IR kiln : @vrq = thread_local(localexec) global i32 1, align 4
+             define weak_odr hidden ptr @_ZTW3vrq()  comdat
+   IR clang: @vrq = thread_local global i32 1, align 4
+             define weak_odr hidden ptr @_ZTW3vrq()  comdat
+   IR kiln : @vrq = thread_local(localexec) global i32 1, align 4
+             define weak_odr hidden ptr @_ZTW3vrq()  comdat
+   IR clang: @vrq = thread_local global i32 1, align 4
+             define weak_odr hidden ptr @_ZTW3vrq()  comdat
+== asm-label.fn.after-def ['22', '19']
+   kiln22 lab_q:GLOBAL:DEFAULT:.text
+   clang22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   kiln19 lab_q:GLOBAL:DEFAULT:.text
+   clang19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++14 lab_q:GLOBAL:DEFAULT:.text
+   g++16 lab_q:GLOBAL:DEFAULT:.text
+   IR kiln : define i32 @lab_q(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+   IR kiln : define i32 @lab_q(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+== asm-label.fn.block-between ['22', '19']
+   kiln22 lab_q:GLOBAL:DEFAULT:.text
+   clang22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   kiln19 lab_q:GLOBAL:DEFAULT:.text
+   clang19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++14 lab_q:GLOBAL:DEFAULT:.text
+   g++16 lab_q:GLOBAL:DEFAULT:.text
+   IR kiln : define i32 @lab_q(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+   IR kiln : define i32 @lab_q(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+== asm-label.fn.block-after ['22', '19']
+   kiln22 lab_q:GLOBAL:DEFAULT:.text
+   clang22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   kiln19 lab_q:GLOBAL:DEFAULT:.text
+   clang19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++14 lab_q:GLOBAL:DEFAULT:.text
+   g++16 lab_q:GLOBAL:DEFAULT:.text
+   IR kiln : define i32 @lab_q(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+   IR kiln : define i32 @lab_q(i32 )
+   IR clang: define i32 @_Z3fnqi(i32 )
+== asm-label.fn.friend ['22', '19']
+   kiln22 _Z3fnqi:GLOBAL:DEFAULT:.text
+   clang22 lab_q:GLOBAL:DEFAULT:.text
+   kiln19 _Z3fnqi:GLOBAL:DEFAULT:.text
+   clang19 lab_q:GLOBAL:DEFAULT:.text
+   g++14 _Z3fnqi:GLOBAL:DEFAULT:.text
+   g++16 _Z3fnqi:GLOBAL:DEFAULT:.text
+   IR kiln : define i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @lab_q(i32 )
+   IR kiln : define i32 @_Z3fnqi(i32 )
+   IR clang: define i32 @lab_q(i32 )
+== asm-label.inline-fn.after-def ['22', '19']
+   kiln22 lab_q:WEAK:DEFAULT:.text
+   clang22 _Z3fnqi:WEAK:DEFAULT:.text
+   kiln19 lab_q:WEAK:DEFAULT:.text
+   clang19 _Z3fnqi:WEAK:DEFAULT:.text
+   g++14 *lab_q:LOCAL:DEFAULT:.group lab_q:WEAK:DEFAULT:.text
+   g++16 *lab_q:LOCAL:DEFAULT:.group lab_q:WEAK:DEFAULT:.text
+   IR kiln : define linkonce_odr i32 @lab_q(i32 )  comdat
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+   IR kiln : define linkonce_odr i32 @lab_q(i32 )  comdat
+   IR clang: define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+== asm-label.inline-fn.friend ['22', '19']
+   kiln22 _Z3fnqi:WEAK:DEFAULT:.text
+   clang22 lab_q:WEAK:DEFAULT:.text
+   kiln19 _Z3fnqi:WEAK:DEFAULT:.text
+   clang19 lab_q:WEAK:DEFAULT:.text
+   g++14 _Z3fnqi:WEAK:DEFAULT:.text
+   g++16 _Z3fnqi:WEAK:DEFAULT:.text
+   IR kiln : define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+   IR clang: define linkonce_odr i32 @lab_q(i32 )  comdat
+   IR kiln : define linkonce_odr i32 @_Z3fnqi(i32 )  comdat
+   IR clang: define linkonce_odr i32 @lab_q(i32 )  comdat
+== asm-label.var.after-def ['22', '19']
+   kiln22 lab_q:GLOBAL:DEFAULT:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 lab_q:GLOBAL:DEFAULT:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 lab_q:GLOBAL:DEFAULT:.data
+   g++16 lab_q:GLOBAL:DEFAULT:.data
+   IR kiln : @lab_q = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @lab_q = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== asm-label.var.block-between ['22', '19']
+   kiln22 lab_q:GLOBAL:DEFAULT:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 lab_q:GLOBAL:DEFAULT:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 lab_q:GLOBAL:DEFAULT:.data
+   g++16 lab_q:GLOBAL:DEFAULT:.data
+   IR kiln : @lab_q = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @lab_q = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+== asm-label.var.block-after ['22', '19']
+   kiln22 lab_q:GLOBAL:DEFAULT:.data
+   clang22 vrq:GLOBAL:DEFAULT:.data
+   kiln19 lab_q:GLOBAL:DEFAULT:.data
+   clang19 vrq:GLOBAL:DEFAULT:.data
+   g++14 lab_q:GLOBAL:DEFAULT:.data
+   g++16 lab_q:GLOBAL:DEFAULT:.data
+   IR kiln : @lab_q = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4
+   IR kiln : @lab_q = global i32 1, align 4
+   IR clang: @vrq = global i32 1, align 4

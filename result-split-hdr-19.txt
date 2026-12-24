@@ -1,0 +1,24 @@
+686	675	derived: fn derived | Virtual	['_ZN10__cxxabiv115__forced_unwindD1Ev', '_ZNKSt10bad_typeid4whatEv', '_ZNKSt10filesystem7__cxx1116filesystem_error4whatEv', '_ZNKSt11logic_error4whatEv']
+194		direct: Named	[]
+78		direct: Implicit+Virtual	[]
+77		direct: Named+Virtual	[]
+39		direct: Implicit	[]
+33		direct: Named+PatternInstantiated+Pattern	[]
+16	12	derived: fn derived | ClassAllocation	['_ZdaPvRKSt9nothrow_t', '_ZdaPvSt11align_val_t', '_ZdaPvSt11align_val_tRKSt9nothrow_t', '_ZdaPvm']
+12		direct: Named+Pattern	[]
+6	5	derived: fn derived | ClassAllocation+Pattern	['_ZdaPv', '_ZdaPvm', '_Znam', '_ZnwmRKSt9nothrow_t']
+5		direct: Implicit+ClassAllocation	[]
+4		direct: Named+Virtual+Pattern	[]
+3		direct: Implicit+Pattern	[]
+3		direct: Implicit+PatternInstantiated+Pattern	[]
+2		direct: Named+Implicit+ClassAllocation+PatternInstantiated+Pattern	[]
+2		direct: Named+ClassAllocation	[]
+2	2	derived: fn derived | Virtual+Pattern	['_ZNKSt3__119__shared_weak_count13__get_deleterERKSt9type_info', '_ZNSt7__cxx1119basic_ostringstreamIcSt11char_traitsIcESaIcEED1Ev']
+1		direct: Implicit+ClassAllocation+Pattern	[]
+1		direct: Named+Implicit+Pattern	[]
+1	1	derived: fn derived | PatternUnheld+Pattern	['_ZNSt6chrono10time_pointINS_3_V212system_clockENS_8durationIlSt5ratioILl86400ELl1EEEEEC1Ev']
+1		direct: Named+Implicit+Virtual	[]
+units 2 direct 455 derived 711 with Virtual 688
+direct median 287 max 287
+derived median 394 max 394
+virtual median 386 max 386

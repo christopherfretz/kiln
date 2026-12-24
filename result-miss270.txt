@@ -1,0 +1,936 @@
+lib-Support-Error	has an entry (a)	_ZN4llvm11raw_ostream14flush_nonemptyEv
+lib-Support-Error	has an entry (a)	_ZN4llvm11raw_ostream16SetBufferAndModeEPcmNS0_10BufferKindE
+lib-Support-Error	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+lib-Support-Error	has an entry (a)	_ZN4llvm11raw_ostreamD2Ev
+lib-Support-Error	has an entry (a)	_ZN4llvm11raw_ostreamlsEm
+lib-Support-Error	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE13mallocForGrowEPvmmRm
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+lib-Support-Error	has an entry (a)	_ZN4llvm18report_fatal_errorERKNS_5TwineEb
+lib-Support-Error	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+lib-Support-Error	has an entry (a)	_ZNK4llvm5Twine3strB5cxx11Ev
+lib-Support-Error	has an entry (a)	_ZNK4llvm5Twine5printERNS_11raw_ostreamE
+lib-Support-Error	has an entry (a)	_ZNKSt3_V214error_category10_M_messageB5cxx11Ei
+lib-Support-Error	has an entry (a)	_ZNKSt3_V214error_category10equivalentERKSt10error_codei
+lib-Support-Error	has an entry (a)	_ZNKSt3_V214error_category10equivalentEiRKSt15error_condition
+lib-Support-Error	has an entry (a)	_ZNKSt3_V214error_category23default_error_conditionEi
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13get_allocatorEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4sizeEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5c_strEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5emptyEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE8capacityEv
+lib-Support-Error	has an entry (a)	_ZNSt3_V214error_categoryD2Ev
+lib-Support-Error	has an entry (a)	_ZNSt3_V215system_categoryEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE11_M_capacityEm
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12_Alloc_hiderC1EPcRKS3_
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_local_dataEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_set_lengthEm
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_S_copy_charsEPcPKcS7_
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendEPKcm
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEPc
+lib-Support-Error	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEm
+lib-Support-Error	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERmm
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS3_
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS4_
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1Ev
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+lib-Support-Error	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEpLERKS4_
+lib-Support-Error	has an entry (a)	_ZSt17__throw_bad_allocv
+lib-Support-Error	has an entry (a)	_ZSt19__throw_logic_errorPKc
+lib-Support-Error	has an entry (a)	_ZSt20__throw_length_errorPKc
+lib-Support-Error	has an entry (a)	_ZSt28__throw_bad_array_new_lengthv
+lib-Support-Error	has an entry (a)	_ZSt9terminatev
+lib-Support-Error	NO ROW	_ZTINSt3_V214error_categoryE
+lib-Support-Error	NO ROW	_ZTVN10__cxxabiv117__class_type_infoE
+lib-Support-Error	NO ROW	_ZTVN10__cxxabiv120__si_class_type_infoE
+lib-Support-Error	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm11raw_ostreamE
+lib-Support-Error	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm18raw_string_ostreamE
+lib-Support-Error	has an entry (a)	_ZdaPv
+lib-Support-Error	has an entry (a)	_ZdlPvm
+lib-Support-Error	has an entry (a)	_Znam
+lib-Support-Error	has an entry (a)	_Znwm
+lib-Support-Error	NO ROW	__cxa_atexit
+lib-Support-Error	NO ROW	__cxa_begin_catch
+lib-Support-Error	NO ROW	__cxa_end_catch
+lib-Support-Error	NO ROW	__cxa_guard_acquire
+lib-Support-Error	NO ROW	__cxa_guard_release
+lib-Support-Error	NO ROW	__cxa_pure_virtual
+lib-Support-Error	NO ROW	__cxa_rethrow
+lib-Support-Error	NO ROW	__cxa_throw_bad_array_new_length
+lib-Support-Error	NO ROW	__dso_handle
+lib-Support-Error	NO ROW	__gxx_personality_v0
+lib-Support-Error	has an entry (a)	free
+lib-Support-Error	LLVM intrinsic	llvm.experimental.noalias.scope.decl
+lib-Support-Error	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-Support-Error	LLVM intrinsic	llvm.memset.p0.i64
+lib-Support-Error	LLVM intrinsic	llvm.trap
+lib-Support-Error	has an entry (a)	strlen
+lib-Support-Locale	has an entry (a)	_ZN4llvm3sys7unicode11isPrintableEi
+lib-Support-Locale	has an entry (a)	_ZN4llvm3sys7unicode15columnWidthUTF8ENS_9StringRefE
+lib-Support-Locale	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm11raw_ostream13write_escapedENS_9StringRefEb
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm11raw_ostream5writeEh
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm11raw_ostreamlsERKNS_14FormattedBytesE
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm11raw_ostreamlsERKNS_18format_object_baseE
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm11raw_ostreamlsEl
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm11raw_ostreamlsEm
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm11raw_ostreamlsEx
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm11raw_ostreamlsEy
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE8grow_podEPvmm
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm18format_object_base4homeEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json5Value7destroyEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json5Value8moveFromEOKS1_
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json6isUTF8ENS_9StringRefEPm
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7OStream10arrayBeginEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7OStream11objectBeginEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7OStream11rawValueEndEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7OStream12attributeEndEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7OStream13rawValueBeginEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7OStream14attributeBeginENS_9StringRefE
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7OStream5valueERKNS0_5ValueE
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7OStream8arrayEndEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7OStream9objectEndEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZN4llvm4json7fixUTF8B5cxx11ENS_9StringRefE
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE5emptyEv
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+lib-Support-ScopedPrinter	has an entry (a)	_ZNK4llvm5APInt5printERNS_11raw_ostreamEb
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEv
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE11_M_capacityEm
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12_Alloc_hiderC1EPcRKS3_
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_local_dataEv
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_set_lengthEm
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_S_copy_charsEPcS5_S5_
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEPc
+lib-Support-ScopedPrinter	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERmm
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS4_
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+lib-Support-ScopedPrinter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEOS4_
+lib-Support-ScopedPrinter	has an entry (a)	_ZSt9terminatev
+lib-Support-ScopedPrinter	NO ROW	_ZTIN4llvm18format_object_baseE
+lib-Support-ScopedPrinter	NO ROW	_ZTVN10__cxxabiv117__class_type_infoE
+lib-Support-ScopedPrinter	NO ROW	_ZTVN10__cxxabiv120__si_class_type_infoE
+lib-Support-ScopedPrinter	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm18format_object_baseE
+lib-Support-ScopedPrinter	has an entry (a)	_ZdlPvm
+lib-Support-ScopedPrinter	NO ROW	__cxa_begin_catch
+lib-Support-ScopedPrinter	NO ROW	__gxx_personality_v0
+lib-Support-ScopedPrinter	has an entry (a)	free
+lib-Support-ScopedPrinter	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-Support-ScopedPrinter	LLVM intrinsic	llvm.memmove.p0.p0.i64
+lib-Support-ScopedPrinter	LLVM intrinsic	llvm.memset.p0.i64
+lib-Support-ScopedPrinter	has an entry (a)	snprintf
+lib-Support-ScopedPrinter	has an entry (a)	strlen
+lib-Support-Unicode	has an entry (a)	_ZN4llvm18ConvertUTF8toUTF32EPPKhS1_PPjS3_NS_15ConversionFlagsE
+lib-Support-Unicode	has an entry (a)	_ZN4llvm18getNumBytesForUTF8Eh
+lib-Support-Unicode	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-Support-Unicode	LLVM intrinsic	llvm.is.constant.i64
+lib-Support-Unicode	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm11raw_ostream5writeEh
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE8grow_podEPvmm
+lib-TableGen-TableGenBackend	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+lib-TableGen-TableGenBackend	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm2cl18GenericOptionValue6anchorEv
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm2cl18getGeneralCategoryEv
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm2cl6Option11addArgumentEv
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm2cl6Option13addOccurrenceEjNS_9StringRefES2_b
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm2cl6Option5errorERKNS_5TwineENS_9StringRefERNS_11raw_ostreamE
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm2cl6Option6anchorEv
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm3sys4path8filenameENS_9StringRefENS1_5StyleE
+lib-TableGen-TableGenBackend	has an entry (a)	_ZN4llvm4errsEv
+lib-TableGen-TableGenBackend	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-TableGen-TableGenBackend	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+lib-TableGen-TableGenBackend	has an entry (a)	_ZNK4llvm2cl19generic_parser_base14getOptionWidthERKNS0_6OptionE
+lib-TableGen-TableGenBackend	has an entry (a)	_ZNK4llvm2cl19generic_parser_base15printOptionInfoERKNS0_6OptionEm
+lib-TableGen-TableGenBackend	has an entry (a)	_ZNK4llvm2cl19generic_parser_base22printGenericOptionDiffERKNS0_6OptionERKNS0_18GenericOptionValueES7_m
+lib-TableGen-TableGenBackend	has an entry (a)	_ZNK4llvm5Twine5printERNS_11raw_ostreamE
+lib-TableGen-TableGenBackend	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+lib-TableGen-TableGenBackend	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5emptyEv
+lib-TableGen-TableGenBackend	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+lib-TableGen-TableGenBackend	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS4_
+lib-TableGen-TableGenBackend	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+lib-TableGen-TableGenBackend	has an entry (a)	_ZSt25__throw_bad_function_callv
+lib-TableGen-TableGenBackend	has an entry (a)	_ZSt9terminatev
+lib-TableGen-TableGenBackend	NO ROW	_ZTIN4llvm2cl18GenericOptionValueE
+lib-TableGen-TableGenBackend	NO ROW	_ZTIN4llvm2cl19generic_parser_baseE
+lib-TableGen-TableGenBackend	NO ROW	_ZTIN4llvm2cl6OptionE
+lib-TableGen-TableGenBackend	NO ROW	_ZTVN10__cxxabiv117__class_type_infoE
+lib-TableGen-TableGenBackend	NO ROW	_ZTVN10__cxxabiv120__si_class_type_infoE
+lib-TableGen-TableGenBackend	NO ROW	_ZTVN10__cxxabiv121__vmi_class_type_infoE
+lib-TableGen-TableGenBackend	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm2cl18GenericOptionValueE
+lib-TableGen-TableGenBackend	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm2cl19generic_parser_baseE
+lib-TableGen-TableGenBackend	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm2cl6OptionE
+lib-TableGen-TableGenBackend	has an entry (a)	_ZdlPvm
+lib-TableGen-TableGenBackend	has an entry (a)	_Znwm
+lib-TableGen-TableGenBackend	NO ROW	__cxa_begin_catch
+lib-TableGen-TableGenBackend	NO ROW	__gxx_personality_v0
+lib-TableGen-TableGenBackend	has an entry (a)	free
+lib-TableGen-TableGenBackend	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-TableGen-TableGenBackend	LLVM intrinsic	llvm.memset.p0.i64
+lib-TableGen-TableGenBackend	has an entry (a)	memcmp
+lib-TableGen-TableGenBackend	has an entry (a)	strlen
+lib-IR-Assumptions	has an entry (a)	_ZN4llvm12DenseMapInfoINS_9StringRefEvE12getHashValueES1_
+lib-IR-Assumptions	has an entry (a)	_ZN4llvm13StringMapImpl11RehashTableEj
+lib-IR-Assumptions	has an entry (a)	_ZN4llvm13StringMapImpl15LookupBucketForENS_9StringRefEj
+lib-IR-Assumptions	has an entry (a)	_ZN4llvm13StringMapImpl4hashENS_9StringRefE
+lib-IR-Assumptions	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+lib-IR-Assumptions	has an entry (a)	_ZN4llvm15allocate_bufferEmm
+lib-IR-Assumptions	has an entry (a)	_ZN4llvm17deallocate_bufferEPvmm
+lib-IR-Assumptions	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-IR-Assumptions	has an entry (a)	_ZN4llvm8Function9addFnAttrENS_9AttributeE
+lib-IR-Assumptions	has an entry (a)	_ZN4llvm9Attribute3getERNS_11LLVMContextENS_9StringRefES3_
+lib-IR-Assumptions	has an entry (a)	_ZNK4llvm13AttributeList19addAttributeAtIndexERNS_11LLVMContextEjNS_9AttributeE
+lib-IR-Assumptions	has an entry (a)	_ZNK4llvm13AttributeList19getAttributeAtIndexEjNS_9StringRefE
+lib-IR-Assumptions	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-IR-Assumptions	has an entry (a)	_ZNK4llvm5Value10getContextEv
+lib-IR-Assumptions	has an entry (a)	_ZNK4llvm8CallBase25getFnAttrOnCalledFunctionINS_9StringRefEEENS_9AttributeET_
+lib-IR-Assumptions	has an entry (a)	_ZNK4llvm8Function10getContextEv
+lib-IR-Assumptions	has an entry (a)	_ZNK4llvm8Function14getFnAttributeENS_9StringRefE
+lib-IR-Assumptions	has an entry (a)	_ZNK4llvm9Attribute16getValueAsStringEv
+lib-IR-Assumptions	has an entry (a)	_ZNK4llvm9StringRef5splitERNS_15SmallVectorImplIS0_EES0_ib
+lib-IR-Assumptions	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+lib-IR-Assumptions	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+lib-IR-Assumptions	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE8capacityEv
+lib-IR-Assumptions	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendEPKcm
+lib-IR-Assumptions	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEm
+lib-IR-Assumptions	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1Ev
+lib-IR-Assumptions	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+lib-IR-Assumptions	has an entry (a)	_ZSt9terminatev
+lib-IR-Assumptions	NO ROW	__cxa_atexit
+lib-IR-Assumptions	NO ROW	__cxa_begin_catch
+lib-IR-Assumptions	NO ROW	__dso_handle
+lib-IR-Assumptions	NO ROW	__gxx_personality_v0
+lib-IR-Assumptions	has an entry (a)	free
+lib-IR-Assumptions	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-IR-Assumptions	LLVM intrinsic	llvm.memset.p0.i64
+lib-IR-Assumptions	has an entry (a)	memcmp
+lib-IR-Assumptions	has an entry (a)	strlen
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm11Instruction13getOpcodeNameEj
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm11LLVMContext8diagnoseERKNS_14DiagnosticInfoE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm11raw_ostream14flush_nonemptyEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm11raw_ostream16SetBufferAndModeEPcmNS0_10BufferKindE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm11raw_ostream5writeEh
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm11raw_ostreamD2Ev
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm11raw_ostreamlsEd
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm11raw_ostreamlsEm
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE13mallocForGrowEPvmmRm
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseImEC2EPvm
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm3sys4path11is_absoluteERKNS_5TwineENS1_5StyleE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm3sys4path23remove_leading_dotslashENS_9StringRefENS1_5StyleE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm3sys4path6appendERNS_15SmallVectorImplIcEERKNS_5TwineES7_S7_S7_
+lib-IR-DiagnosticInfo	has an entry (a)	_ZN4llvm8demangleB5cxx11ESt17basic_string_viewIcSt11char_traitsIcEE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm11Instruction15getMetadataImplENS_9StringRefE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm11LLVMContext17getDiagHandlerPtrEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm15InstructionCost5printERNS_11raw_ostreamE
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseImE4sizeEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm4Type5printERNS_11raw_ostreamEbb
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm5Twine3strB5cxx11Ev
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm5Twine5printERNS_11raw_ostreamE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm5Value14printAsOperandERNS_11raw_ostreamEbPKNS_6ModuleE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm5Value17stripPointerCastsEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm5Value7getNameEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm8DebugLoc3getEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm8DebugLoc6getColEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm8DebugLoc7getLineEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm8Function10getContextEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm8Function13getSubprogramEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm8Function14getFnAttributeENS_9StringRefE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm8Function14hasFnAttributeENS_9StringRefE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm8MDString9getStringEv
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNK4llvm9Attribute16getValueAsStringEv
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEv
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE11_M_capacityEm
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12_Alloc_hiderC1EPcRKS3_
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12__sv_wrapperC1ESt17basic_string_viewIcS2_E
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_local_dataEv
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_set_lengthEm
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_S_copy_charsEPcPKcS7_
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_S_copy_charsEPcS5_S5_
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE17_S_to_string_viewESt17basic_string_viewIcS2_E
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6assignEPKcm
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEPc
+lib-IR-DiagnosticInfo	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERmm
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EPKcmRKS3_
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1Ev
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC2ENS4_12__sv_wrapperERKS3_
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEOS4_
+lib-IR-DiagnosticInfo	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEPKc
+lib-IR-DiagnosticInfo	has an entry (a)	_ZSt19__throw_logic_errorPKc
+lib-IR-DiagnosticInfo	has an entry (a)	_ZSt9terminatev
+lib-IR-DiagnosticInfo	NO ROW	_ZTVN10__cxxabiv117__class_type_infoE
+lib-IR-DiagnosticInfo	NO ROW	_ZTVN10__cxxabiv120__si_class_type_infoE
+lib-IR-DiagnosticInfo	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm11raw_ostreamE
+lib-IR-DiagnosticInfo	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm18raw_string_ostreamE
+lib-IR-DiagnosticInfo	has an entry (a)	_ZdlPvm
+lib-IR-DiagnosticInfo	NO ROW	__cxa_begin_catch
+lib-IR-DiagnosticInfo	NO ROW	__cxa_end_catch
+lib-IR-DiagnosticInfo	NO ROW	__cxa_pure_virtual
+lib-IR-DiagnosticInfo	NO ROW	__cxa_rethrow
+lib-IR-DiagnosticInfo	NO ROW	__gxx_personality_v0
+lib-IR-DiagnosticInfo	has an entry (a)	free
+lib-IR-DiagnosticInfo	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-IR-DiagnosticInfo	LLVM intrinsic	llvm.memset.p0.i64
+lib-IR-DiagnosticInfo	LLVM intrinsic	llvm.trap
+lib-IR-DiagnosticInfo	has an entry (a)	memcmp
+lib-IR-DiagnosticInfo	has an entry (a)	strlen
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm12DenseMapInfoINS_9StringRefEvE12getHashValueES1_
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm13StringMapImpl11RehashTableEj
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm13StringMapImpl15LookupBucketForENS_9StringRefEj
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm13StringMapImpl4hashENS_9StringRefE
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE8grow_podEPvmm
+lib-IR-MemoryModelRelaxationAnnotations	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+lib-IR-MemoryModelRelaxationAnnotations	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm15allocate_bufferEmm
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm17deallocate_bufferEPvmm
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm4dbgsEv
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm7MDTuple7getImplERNS_11LLVMContextENS_8ArrayRefIPNS_8MetadataEEENS4_11StorageTypeEb
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZN4llvm8MDString3getERNS_11LLVMContextENS_9StringRefE
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZNK4llvm11Instruction16mayWriteToMemoryEv
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZNK4llvm11Instruction17mayReadFromMemoryEv
+lib-IR-MemoryModelRelaxationAnnotations	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-IR-MemoryModelRelaxationAnnotations	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZNK4llvm5Value15getMetadataImplEj
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZNK4llvm8CallBase16getMemoryEffectsEv
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZNK4llvm8MDString9getStringEv
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	_ZSt9terminatev
+lib-IR-MemoryModelRelaxationAnnotations	NO ROW	__cxa_begin_catch
+lib-IR-MemoryModelRelaxationAnnotations	NO ROW	__gxx_personality_v0
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	free
+lib-IR-MemoryModelRelaxationAnnotations	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-IR-MemoryModelRelaxationAnnotations	has an entry (a)	memcmp
+lib-IR-MemoryModelRelaxationAnnotations	fn Elsewhere(NoDefinition) NOT marked used	strlen
+lib-IR-Type	has an entry (a)	_ZN4llvm10hash_valueENS_9StringRefE
+lib-IR-Type	has an entry (a)	_ZN4llvm11APFloatBase10IEEEdoubleEv
+lib-IR-Type	has an entry (a)	_ZN4llvm11APFloatBase10IEEEsingleEv
+lib-IR-Type	has an entry (a)	_ZN4llvm11APFloatBase15PPCDoubleDoubleEv
+lib-IR-Type	has an entry (a)	_ZN4llvm11APFloatBase17x87DoubleExtendedEv
+lib-IR-Type	has an entry (a)	_ZN4llvm11APFloatBase6BFloatEv
+lib-IR-Type	has an entry (a)	_ZN4llvm11APFloatBase8IEEEhalfEv
+lib-IR-Type	has an entry (a)	_ZN4llvm11APFloatBase8IEEEquadEv
+lib-IR-Type	has an entry (a)	_ZN4llvm11raw_ostream14flush_nonemptyEv
+lib-IR-Type	has an entry (a)	_ZN4llvm11raw_ostream16SetBufferAndModeEPcmNS0_10BufferKindE
+lib-IR-Type	has an entry (a)	_ZN4llvm11raw_ostreamD2Ev
+lib-IR-Type	has an entry (a)	_ZN4llvm11raw_ostreamlsEm
+lib-IR-Type	has an entry (a)	_ZN4llvm13StringMapImpl11RehashTableEj
+lib-IR-Type	has an entry (a)	_ZN4llvm13StringMapImpl15LookupBucketForENS_9StringRefEj
+lib-IR-Type	has an entry (a)	_ZN4llvm13StringMapImpl4hashENS_9StringRefE
+lib-IR-Type	has an entry (a)	_ZN4llvm13StringMapImpl9RemoveKeyEPNS_18StringMapEntryBaseE
+lib-IR-Type	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE8grow_podEPvmm
+lib-IR-Type	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+lib-IR-Type	has an entry (a)	_ZN4llvm15SmallVectorBaseImE8grow_podEPvmm
+lib-IR-Type	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseImE8set_sizeEm
+lib-IR-Type	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseImEC2EPvm
+lib-IR-Type	has an entry (a)	_ZN4llvm15allocate_bufferEmm
+lib-IR-Type	has an entry (a)	_ZN4llvm17UniqueStringSaver4saveENS_9StringRefE
+lib-IR-Type	has an entry (a)	_ZN4llvm17deallocate_bufferEPvmm
+lib-IR-Type	has an entry (a)	_ZN4llvm19SmallPtrSetImplBase14insert_imp_bigEPKv
+lib-IR-Type	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-IR-Type	has an entry (a)	_ZN4llvm5APInt12initSlowCaseEmb
+lib-IR-Type	has an entry (a)	_ZN4llvm6detail13DoubleAPFloat8makeZeroEb
+lib-IR-Type	has an entry (a)	_ZN4llvm6detail13DoubleAPFloatC1ERKNS_12fltSemanticsENS_11APFloatBase16uninitializedTagE
+lib-IR-Type	has an entry (a)	_ZN4llvm6detail9IEEEFloat8makeZeroEb
+lib-IR-Type	has an entry (a)	_ZN4llvm6detail9IEEEFloatC1ERKNS_12fltSemanticsENS_11APFloatBase16uninitializedTagE
+lib-IR-Type	has an entry (a)	_ZN4llvm6detail9IEEEFloatD1Ev
+lib-IR-Type	has an entry (a)	_ZNK4llvm13StringMapImpl7FindKeyENS_9StringRefEj
+lib-IR-Type	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-IR-Type	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+lib-IR-Type	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseImE4sizeEv
+lib-IR-Type	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseImE8capacityEv
+lib-IR-Type	has an entry (a)	_ZNK4llvm8Constant13getSplatValueEb
+lib-IR-Type	has an entry (a)	_ZNK4llvm8Constant16getUniqueIntegerEv
+lib-IR-Type	has an entry (a)	_ZSt9terminatev
+lib-IR-Type	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm11raw_ostreamE
+lib-IR-Type	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm17raw_pwrite_streamE
+lib-IR-Type	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm19raw_svector_ostreamE
+lib-IR-Type	has an entry (a)	_ZdaPvm
+lib-IR-Type	NO ROW	__cxa_begin_catch
+lib-IR-Type	NO ROW	__cxa_guard_abort
+lib-IR-Type	NO ROW	__cxa_guard_acquire
+lib-IR-Type	NO ROW	__cxa_guard_release
+lib-IR-Type	NO ROW	__gxx_personality_v0
+lib-IR-Type	has an entry (a)	free
+lib-IR-Type	LLVM intrinsic	llvm.ctlz.i64
+lib-IR-Type	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-IR-Type	LLVM intrinsic	llvm.memmove.p0.p0.i64
+lib-IR-Type	LLVM intrinsic	llvm.memset.p0.i64
+lib-IR-Type	has an entry (a)	memcmp
+lib-IR-Type	fn Elsewhere(NoDefinition) NOT marked used	strlen
+lib-MC-MCAsmInfoDarwin	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-MC-MCAsmInfoDarwin	has an entry (a)	_ZN4llvm9MCAsmInfoC2Ev
+lib-MC-MCAsmInfoDarwin	has an entry (a)	_ZN4llvm9MCAsmInfoD2Ev
+lib-MC-MCAsmInfoDarwin	has an entry (a)	_ZNK4llvm9MCAsmInfo16isAcceptableCharEc
+lib-MC-MCAsmInfoDarwin	has an entry (a)	_ZNK4llvm9MCAsmInfo19getExprForFDESymbolEPKNS_8MCSymbolEjRNS_10MCStreamerE
+lib-MC-MCAsmInfoDarwin	has an entry (a)	_ZNK4llvm9MCAsmInfo19isValidUnquotedNameENS_9StringRefE
+lib-MC-MCAsmInfoDarwin	has an entry (a)	_ZNK4llvm9MCAsmInfo26shouldOmitSectionDirectiveENS_9StringRefE
+lib-MC-MCAsmInfoDarwin	has an entry (a)	_ZNK4llvm9MCAsmInfo27getExprForPersonalitySymbolEPKNS_8MCSymbolEjRNS_10MCStreamerE
+lib-MC-MCAsmInfoDarwin	NO ROW	_ZTIN4llvm9MCAsmInfoE
+lib-MC-MCAsmInfoDarwin	NO ROW	_ZTVN10__cxxabiv120__si_class_type_infoE
+lib-MC-MCAsmInfoDarwin	has an entry (a)	_ZdlPvm
+lib-MC-MCAsmInfoDarwin	NO ROW	__gxx_personality_v0
+lib-MC-MCAsmInfoDarwin	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-MC-MCAsmInfoDarwin	has an entry (a)	memcmp
+lib-MC-MCAsmInfoDarwin	fn Elsewhere(NoDefinition) NOT marked used	strlen
+lib-MC-MCInstrDesc	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-MC-MCInstrDesc	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-MC-MCInstrDesc	LLVM intrinsic	llvm.experimental.noalias.scope.decl
+lib-MC-MCInstrDesc	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-MC-MCInstrDesc	LLVM intrinsic	llvm.memset.p0.i64
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm11raw_ostream14flush_nonemptyEv
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm11raw_ostream16SetBufferAndModeEPcmNS0_10BufferKindE
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm11raw_ostream5writeEh
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm11raw_ostreamD2Ev
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm11raw_ostreamlsEm
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm12MCBinaryExpr6createENS0_6OpcodeEPKNS_6MCExprES4_RNS_9MCContextENS_5SMLocE
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm14MCConstantExpr6createElRNS_9MCContextEbj
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm15CodeViewContext16recordFunctionIdEj
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm15CodeViewContext17getCVFunctionInfoEj
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm15CodeViewContext23recordInlinedCallSiteIdEjjjjj
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm15CodeViewContext7addFileERNS_10MCStreamerEjNS_9StringRefENS_8ArrayRefIhEEh
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm15MCSymbolRefExpr6createEPKNS_8MCSymbolENS0_11VariantKindERNS_9MCContextENS_5SMLocE
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE8grow_podEPvmm
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm15SmallVectorBaseImE8grow_podEPvmm
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseImE8set_sizeEm
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseImEC2EPvm
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm15allocate_bufferEmm
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm16StoreIntToMemoryERKNS_5APIntEPhj
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm17deallocate_bufferEPvmm
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm18report_fatal_errorEPKcb
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm23MCPseudoProbeInlineTree14addPseudoProbeERKNS_13MCPseudoProbeERKNS_11SmallVectorISt5tupleIJmjEELj8EEE
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm5APInt12initSlowCaseERKS0_
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm5nullsEv
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm8MCSymbol16setVariableValueEPKNS_6MCExprE
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm8MCSymbol22AbsolutePseudoFragmentE
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm9MCContext11reportErrorENS_5SMLocERKNS_5TwineE
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm9MCContext12getCVContextEv
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm9MCContext12getDwarfFileENS_9StringRefES1_jSt8optionalINS_3MD59MD5ResultEES2_IS1_Ej
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm9MCContext14getCOFFSectionENS_9StringRefEjS1_ij
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm9MCContext16createTempSymbolERKNS_5TwineEb
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm9MCContext16createTempSymbolEv
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm9MCContext17getOrCreateSymbolERKNS_5TwineE
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm9MCContext25getAssociativeCOFFSectionEPNS_13MCSectionCOFFEPKNS_8MCSymbolEj
+lib-MC-MCStreamer	has an entry (a)	_ZN4llvm9MCSection12getEndSymbolERNS_9MCContextE
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm14MCRegisterInfo12getSEHRegNumENS_10MCRegisterE
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE5emptyEv
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseImE4sizeEv
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseImE8capacityEv
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm5APInt25countLeadingZerosSlowCaseEv
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm5APInt8byteSwapEv
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm5Twine3strB5cxx11Ev
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm5Twine8toVectorERNS_15SmallVectorImplIcEE
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm6MCExpr18evaluateAsAbsoluteERlPKNS_11MCAssemblerE
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm6MCExpr22findAssociatedFragmentEv
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm6MCExpr5printERNS_11raw_ostreamEPKNS_9MCAsmInfoEb
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm6Triple12getOSVersionEv
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm6Triple13getiOSVersionEv
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm6Triple16getMacOSXVersionERNS_12VersionTupleE
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm6Triple17getWatchOSVersionEv
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm6Triple19getDriverKitVersionEv
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm6Triple28getMinimumSupportedOSVersionEv
+lib-MC-MCStreamer	has an entry (a)	_ZNK4llvm9StringRef4findES0_m
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+lib-MC-MCStreamer	has an entry (a)	_ZNKSt8__detail20_Prime_rehash_policy14_M_need_rehashEmmm
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12__sv_wrapperC1ESt17basic_string_viewIcS2_E
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE17_S_to_string_viewESt17basic_string_viewIcS2_E
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS4_
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1Ev
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC2ENS4_12__sv_wrapperERKS3_
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+lib-MC-MCStreamer	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEOS4_
+lib-MC-MCStreamer	has an entry (a)	_ZSt17__throw_bad_allocv
+lib-MC-MCStreamer	has an entry (a)	_ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base
+lib-MC-MCStreamer	has an entry (a)	_ZSt18_Rb_tree_incrementPSt18_Rb_tree_node_base
+lib-MC-MCStreamer	has an entry (a)	_ZSt20__throw_length_errorPKc
+lib-MC-MCStreamer	has an entry (a)	_ZSt28__throw_bad_array_new_lengthv
+lib-MC-MCStreamer	has an entry (a)	_ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_
+lib-MC-MCStreamer	has an entry (a)	_ZSt9terminatev
+lib-MC-MCStreamer	NO ROW	_ZTVN10__cxxabiv117__class_type_infoE
+lib-MC-MCStreamer	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm11raw_ostreamE
+lib-MC-MCStreamer	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm17raw_pwrite_streamE
+lib-MC-MCStreamer	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm19raw_svector_ostreamE
+lib-MC-MCStreamer	has an entry (a)	_ZdaPv
+lib-MC-MCStreamer	has an entry (a)	_ZdlPvm
+lib-MC-MCStreamer	has an entry (a)	_Znwm
+lib-MC-MCStreamer	NO ROW	__cxa_begin_catch
+lib-MC-MCStreamer	NO ROW	__cxa_end_catch
+lib-MC-MCStreamer	NO ROW	__cxa_pure_virtual
+lib-MC-MCStreamer	NO ROW	__cxa_rethrow
+lib-MC-MCStreamer	NO ROW	__gxx_personality_v0
+lib-MC-MCStreamer	has an entry (a)	free
+lib-MC-MCStreamer	LLVM intrinsic	llvm.assume
+lib-MC-MCStreamer	LLVM intrinsic	llvm.bswap.i64
+lib-MC-MCStreamer	LLVM intrinsic	llvm.ctlz.i64
+lib-MC-MCStreamer	LLVM intrinsic	llvm.experimental.noalias.scope.decl
+lib-MC-MCStreamer	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-MC-MCStreamer	LLVM intrinsic	llvm.memmove.p0.p0.i64
+lib-MC-MCStreamer	LLVM intrinsic	llvm.memset.p0.i64
+lib-MC-MCStreamer	LLVM intrinsic	llvm.trap
+lib-MC-MCStreamer	fn Elsewhere(NoDefinition) NOT marked used	strlen
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm11raw_ostream11write_zerosEj
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm12DenseMapInfoINS_9StringRefEvE12getHashValueES1_
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm14MCObjectWriter5resetEv
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm14MCObjectWriterD2Ev
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE13mallocForGrowEPvmmRm
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE8grow_podEPvmm
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm15allocate_bufferEmm
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm17deallocate_bufferEPvmm
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm18StringTableBuilder3addENS_19CachedHashStringRefE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm18StringTableBuilder5clearEv
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm18StringTableBuilder8finalizeEv
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm18StringTableBuilderC1ENS0_4KindENS_5AlignE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm18StringTableBuilderD1Ev
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm18report_fatal_errorEPKcb
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm11MCAssembler15getSymbolOffsetERKNS_8MCSymbolE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm11MCAssembler16writeSectionDataERNS_11raw_ostreamEPKNS_9MCSectionE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm11MCAssembler17getFragmentOffsetERKNS_10MCFragmentE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm11MCAssembler21getSectionAddressSizeERKNS_9MCSectionE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm13MCSymbolXCOFF19getRepresentedCsectEv
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm14MCObjectWriter38isSymbolRefDifferenceFullyResolvedImplERKNS_11MCAssemblerERKNS_8MCSymbolERKNS_10MCFragmentEbb
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE5emptyEv
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm18StringTableBuilder5writeERNS_11raw_ostreamE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm18StringTableBuilder9getOffsetENS_19CachedHashStringRefE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm6MCExpr22findAssociatedFragmentEv
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm9StringRef21ends_with_insensitiveES0_
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNK4llvm9StringRef5rfindES0_
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4sizeEv
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5emptyEv
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEv
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE11_M_capacityEm
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12_Alloc_hiderC1EPcRKS3_
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_local_dataEv
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_set_lengthEm
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_S_copy_charsEPcPKcS7_
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEPc
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERmm
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EPKcmRKS3_
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS4_
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1Ev
+lib-MC-XCOFFObjectWriter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZSt17__throw_bad_allocv
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZSt18_Rb_tree_incrementPSt18_Rb_tree_node_base
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZSt19__throw_logic_errorPKc
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZSt20__throw_length_errorPKc
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZSt28__throw_bad_array_new_lengthv
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZSt9terminatev
+lib-MC-XCOFFObjectWriter	NO ROW	_ZTIN4llvm14MCObjectWriterE
+lib-MC-XCOFFObjectWriter	NO ROW	_ZTVN10__cxxabiv117__class_type_infoE
+lib-MC-XCOFFObjectWriter	NO ROW	_ZTVN10__cxxabiv120__si_class_type_infoE
+lib-MC-XCOFFObjectWriter	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm14MCObjectWriterE
+lib-MC-XCOFFObjectWriter	has an entry (a)	_ZdlPvm
+lib-MC-XCOFFObjectWriter	has an entry (a)	_Znwm
+lib-MC-XCOFFObjectWriter	NO ROW	__cxa_begin_catch
+lib-MC-XCOFFObjectWriter	NO ROW	__cxa_end_catch
+lib-MC-XCOFFObjectWriter	NO ROW	__cxa_rethrow
+lib-MC-XCOFFObjectWriter	NO ROW	__gxx_personality_v0
+lib-MC-XCOFFObjectWriter	has an entry (a)	free
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.assume
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.bswap.i32
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.bswap.i64
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.ctlz.i32
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.ctlz.i64
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.experimental.noalias.scope.decl
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.is.constant.i64
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.memmove.p0.p0.i64
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.memset.p0.i64
+lib-MC-XCOFFObjectWriter	LLVM intrinsic	llvm.trap
+lib-MC-XCOFFObjectWriter	has an entry (a)	memcmp
+lib-MC-XCOFFObjectWriter	fn Elsewhere(NoDefinition) NOT marked used	strlen
+lib-MC-XCOFFObjectWriter	has an entry (a)	strncpy
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm10MCStreamerD2Ev
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm11LLVMContext8diagnoseERKNS_14DiagnosticInfoE
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm11MCAsmParser15setTargetParserERNS_17MCTargetAsmParserE
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm12MemoryBuffer12getMemBufferENS_9StringRefES1_b
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm14RecordStreamer13symverAliasesEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm14RecordStreamer21flushSymverDirectivesEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm14RecordStreamer3endEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm14RecordStreamer5beginEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm14RecordStreamerC1ERNS_9MCContextERKNS_6ModuleE
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm14TargetRegistry12lookupTargetENS_9StringRefERNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm15MCTargetOptionsC1Ev
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE8grow_podEPvmm
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm15allocate_bufferEmm
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm16MCObjectFileInfo20initMCObjectFileInfoERNS_9MCContextEbb
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm17createMCAsmParserERNS_9SourceMgrERNS_9MCContextERNS_10MCStreamerERKNS_9MCAsmInfoEj
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm17deallocate_bufferEPvmm
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm6Module13global_valuesEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm6TripleC1ERKNS_5TwineE
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm9MCContextC1ERKNS_6TripleEPKNS_9MCAsmInfoEPKNS_14MCRegisterInfoEPKNS_15MCSubtargetInfoEPKNS_9SourceMgrEPKNS_15MCTargetOptionsEbNS_9StringRefE
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm9MCContextD1Ev
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm9SourceMgr9SrcBufferC1EOS1_
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZN4llvm9SourceMgr9SrcBufferD1Ev
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZNK4llvm11GlobalValue13isDeclarationEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZNK4llvm11GlobalValue16getAliaseeObjectEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZNK4llvm11LLVMContext17getDiagHandlerPtrEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZNK4llvm12GlobalObject14getSectionImplEv
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZNK4llvm5Value7getNameEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZNK4llvm6Module12getCodeModelEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZNK4llvm6Module13getSDKVersionEv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZNK4llvm7Mangler17getNameWithPrefixERNS_11raw_ostreamEPKNS_11GlobalValueEb
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12__sv_wrapperC1ESt17basic_string_viewIcS2_E
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE17_S_to_string_viewESt17basic_string_viewIcS2_E
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1Ev
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC2ENS4_12__sv_wrapperERKS3_
+lib-Object-ModuleSymbolTable	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZSt17__throw_bad_allocv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZSt20__throw_length_errorPKc
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZSt28__throw_bad_array_new_lengthv
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZSt9terminatev
+lib-Object-ModuleSymbolTable	NO ROW	_ZTVN10__cxxabiv117__class_type_infoE
+lib-Object-ModuleSymbolTable	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm14DiagnosticInfoE
+lib-Object-ModuleSymbolTable	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm14RecordStreamerE
+lib-Object-ModuleSymbolTable	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm16MCObjectFileInfoE
+lib-Object-ModuleSymbolTable	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm20DiagnosticInfoSrcMgrE
+lib-Object-ModuleSymbolTable	has an entry (a)	_ZdlPvm
+lib-Object-ModuleSymbolTable	has an entry (a)	_Znwm
+lib-Object-ModuleSymbolTable	NO ROW	__cxa_begin_catch
+lib-Object-ModuleSymbolTable	NO ROW	__cxa_end_catch
+lib-Object-ModuleSymbolTable	NO ROW	__cxa_rethrow
+lib-Object-ModuleSymbolTable	NO ROW	__gxx_personality_v0
+lib-Object-ModuleSymbolTable	has an entry (a)	free
+lib-Object-ModuleSymbolTable	LLVM intrinsic	llvm.ctlz.i64
+lib-Object-ModuleSymbolTable	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+lib-Object-ModuleSymbolTable	LLVM intrinsic	llvm.memset.p0.i64
+lib-Object-ModuleSymbolTable	LLVM intrinsic	llvm.trap
+lib-Object-ModuleSymbolTable	has an entry (a)	memcmp
+lib-Object-ModuleSymbolTable	fn Elsewhere(NoDefinition) NOT marked used	strlen
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm10PrintErrorEPKNS_6RecordERKNS_5TwineE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm10StringInit3getERNS_12RecordKeeperENS_9StringRefENS0_12StringFormatE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm11raw_ostream14flush_nonemptyEv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm11raw_ostream16SetBufferAndModeEPcmNS0_10BufferKindE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm11raw_ostream5writeEh
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm11raw_ostreamD2Ev
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm11raw_ostreamlsEl
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm11raw_ostreamlsEm
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm12RecordKeeperC1Ev
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm12RecordKeeperD1Ev
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm13CodeGenTarget34reverseBitsForLittleEndianEncodingEv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm13CodeGenTargetC1ERNS_12RecordKeeperE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm13CodeGenTargetD1Ev
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm14CodeGenHwModes15DefaultModeNameE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE13mallocForGrowEPvmmRm
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm20EncodingInfoByHwModeC1EPNS_6RecordERKNS_14CodeGenHwModesE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm20emitSourceFileHeaderENS_9StringRefERNS_11raw_ostreamERKNS_12RecordKeeperE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm21emitVarLenCodeEmitterERNS_12RecordKeeperERNS_11raw_ostreamE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm2cl16AddLiteralOptionERNS0_6OptionENS_9StringRefE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm2cl18GenericOptionValue6anchorEv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm5APInt12initSlowCaseEmb
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm8TableGen7Emitter11OptCreatorT4callEv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm8TableGen7Emitter6ActionE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvm9PrintNoteERKNS_5TwineE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZN4llvmlsERNS_11raw_ostreamERKNS_6RecordE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm12RecordKeeper24getAllDerivedDefinitionsENS_9StringRefE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm13CodeGenTarget16ReadInstructionsEv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm13CodeGenTarget19ComputeInstrsByEnumEv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm13CodeGenTarget7getNameEv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm14CGIOperandList15hasOperandNamedENS_9StringRefERj
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm14CGIOperandList18hasSubOperandAliasENS_9StringRefERSt4pairIjjE
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm17ManagedStaticBase21RegisterManagedStaticEPFPvvEPFvS1_E
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm5Twine3strB5cxx11Ev
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm6Record13getValueAsBitENS_9StringRefE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm6Record16getValueAsStringENS_9StringRefE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm6Record18getValueAsBitsInitENS_9StringRefE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm7VarInit7getNameEv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNK4llvm9RecordVal7getNameEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13get_allocatorEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4sizeEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5c_strEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5emptyEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7compareERKS4_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE8capacityEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE11_M_capacityEm
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12_Alloc_hiderC1EPcRKS3_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12__sv_wrapperC1ESt17basic_string_viewIcS2_E
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_local_dataEv
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_set_lengthEm
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_S_copy_charsEPcPKcS7_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_S_copy_charsEPcS5_S5_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE17_S_to_string_viewESt17basic_string_viewIcS2_E
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendEPKc
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendEPKcm
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendERKS4_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6insertEmPKc
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6insertEmRKS4_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6resizeEm
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEPc
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEm
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERmm
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS3_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS4_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1Ev
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC2ENS4_12__sv_wrapperERKS3_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEOS4_
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEpLEPKc
+utils-TableGen-CodeEmitterGen	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEpLERKS4_
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZSt17__throw_bad_allocv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZSt18_Rb_tree_incrementPKSt18_Rb_tree_node_base
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZSt18_Rb_tree_incrementPSt18_Rb_tree_node_base
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZSt19__throw_logic_errorPKc
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZSt20__throw_length_errorPKc
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZSt28__throw_bad_array_new_lengthv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZSt9terminatev
+utils-TableGen-CodeEmitterGen	NO ROW	_ZTIN4llvm2cl18GenericOptionValueE
+utils-TableGen-CodeEmitterGen	NO ROW	_ZTVN10__cxxabiv120__si_class_type_infoE
+utils-TableGen-CodeEmitterGen	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm11raw_ostreamE
+utils-TableGen-CodeEmitterGen	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm18raw_string_ostreamE
+utils-TableGen-CodeEmitterGen	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm2cl18GenericOptionValueE
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZdaPv
+utils-TableGen-CodeEmitterGen	has an entry (a)	_ZdlPvm
+utils-TableGen-CodeEmitterGen	has an entry (a)	_Znwm
+utils-TableGen-CodeEmitterGen	NO ROW	__cxa_begin_catch
+utils-TableGen-CodeEmitterGen	NO ROW	__cxa_end_catch
+utils-TableGen-CodeEmitterGen	NO ROW	__cxa_rethrow
+utils-TableGen-CodeEmitterGen	NO ROW	__gxx_personality_v0
+utils-TableGen-CodeEmitterGen	has an entry (a)	free
+utils-TableGen-CodeEmitterGen	LLVM intrinsic	llvm.experimental.noalias.scope.decl
+utils-TableGen-CodeEmitterGen	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+utils-TableGen-CodeEmitterGen	LLVM intrinsic	llvm.memset.p0.i64
+utils-TableGen-CodeEmitterGen	LLVM intrinsic	llvm.trap
+utils-TableGen-CodeEmitterGen	has an entry (a)	memcmp
+utils-TableGen-CodeEmitterGen	has an entry (a)	strlen
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm11raw_ostream13write_escapedENS_9StringRefEb
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm11raw_ostream5writeEPKcm
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm11raw_ostream5writeEh
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm11raw_ostreamlsEl
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm11raw_ostreamlsEm
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm12DenseMapInfoINS_9StringRefEvE12getHashValueES1_
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm12RecordKeeperC1Ev
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm12RecordKeeperD1Ev
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE13mallocForGrowEPvmmRm
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE8grow_podEPvmm
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm15SmallVectorBaseImE8grow_podEPvmm
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseImE8set_sizeEm
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseImEC2EPvm
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm15allocate_bufferEmm
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm17deallocate_bufferEPvmm
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm20CompareOptionRecordsEPKPNS_6RecordES3_
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm20emitSourceFileHeaderENS_9StringRefERNS_11raw_ostreamERKNS_12RecordKeeperE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm2cl16AddLiteralOptionERNS0_6OptionENS_9StringRefE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm2cl18GenericOptionValue6anchorEv
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm8TableGen7Emitter11OptCreatorT4callEv
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZN4llvm8TableGen7Emitter6ActionE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm12RecordKeeper24getAllDerivedDefinitionsENS_9StringRefE
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE5emptyEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseImE4sizeEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseImE5emptyEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseImE8capacityEv
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm17ManagedStaticBase21RegisterManagedStaticEPFPvvEPFvS1_E
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm5Twine3strB5cxx11Ev
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm6Record12getValueInitENS_9StringRefE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm6Record13getValueAsBitENS_9StringRefE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm6Record13getValueAsDefENS_9StringRefE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm6Record13getValueAsIntENS_9StringRefE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm6Record16getValueAsStringENS_9StringRefE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm6Record18getValueAsListInitENS_9StringRefE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm6Record20getValueAsListOfDefsENS_9StringRefE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm6Record23getValueAsListOfStringsENS_9StringRefE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNK4llvm6Record24getValueAsOptionalStringENS_9StringRefE
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE11_M_capacityEm
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12_Alloc_hiderC1EPcRKS3_
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12__sv_wrapperC1ESt17basic_string_viewIcS2_E
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_local_dataEv
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_set_lengthEm
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_S_copy_charsEPcPKcS7_
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE17_S_to_string_viewESt17basic_string_viewIcS2_E
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendEPKc
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEPc
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERmm
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EPKcmRKS3_
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS4_
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1Ev
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC2ENS4_12__sv_wrapperERKS3_
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+utils-TableGen-OptParserEmitter	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEOS4_
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZSt17__throw_bad_allocv
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZSt18_Rb_tree_incrementPSt18_Rb_tree_node_base
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZSt19__throw_logic_errorPKc
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZSt20__throw_length_errorPKc
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZSt28__throw_bad_array_new_lengthv
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZSt9terminatev
+utils-TableGen-OptParserEmitter	NO ROW	_ZTIN4llvm2cl18GenericOptionValueE
+utils-TableGen-OptParserEmitter	NO ROW	_ZTVN10__cxxabiv120__si_class_type_infoE
+utils-TableGen-OptParserEmitter	vt Elsewhere(KeyFunctionElsewhere) NOT marked used	_ZTVN4llvm2cl18GenericOptionValueE
+utils-TableGen-OptParserEmitter	has an entry (a)	_ZdlPvm
+utils-TableGen-OptParserEmitter	has an entry (a)	_Znwm
+utils-TableGen-OptParserEmitter	NO ROW	__cxa_begin_catch
+utils-TableGen-OptParserEmitter	NO ROW	__cxa_end_catch
+utils-TableGen-OptParserEmitter	NO ROW	__cxa_rethrow
+utils-TableGen-OptParserEmitter	NO ROW	__gxx_personality_v0
+utils-TableGen-OptParserEmitter	has an entry (a)	free
+utils-TableGen-OptParserEmitter	LLVM intrinsic	llvm.experimental.noalias.scope.decl
+utils-TableGen-OptParserEmitter	LLVM intrinsic	llvm.is.constant.i64
+utils-TableGen-OptParserEmitter	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+utils-TableGen-OptParserEmitter	LLVM intrinsic	llvm.memmove.p0.p0.i64
+utils-TableGen-OptParserEmitter	LLVM intrinsic	llvm.memset.p0.i64
+utils-TableGen-OptParserEmitter	LLVM intrinsic	llvm.trap
+utils-TableGen-OptParserEmitter	fn Elsewhere(NoDefinition) NOT marked used	memchr
+utils-TableGen-OptParserEmitter	has an entry (a)	memcmp
+utils-TableGen-OptParserEmitter	has an entry (a)	qsort
+utils-TableGen-OptParserEmitter	has an entry (a)	strlen
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm10StringInit3getERNS_12RecordKeeperENS_9StringRefENS0_12StringFormatE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm13StringMapImpl11RehashTableEj
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm13StringMapImpl15LookupBucketForENS_9StringRefEj
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm13StringMapImpl4hashENS_9StringRefE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm15PrintFatalErrorENS_8ArrayRefINS_5SMLocEEERKNS_5TwineE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm15SmallVectorBaseIjE8grow_podEPvmm
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjE8set_sizeEm
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZN4llvm15SmallVectorBaseIjEC2EPvm
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm15allocate_bufferEmm
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm17deallocate_bufferEPvmm
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm24DisableABIBreakingChecksE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZN4llvm8getTokenENS_9StringRefES0_
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm13CodeGenTarget14getRegisterVTsEPNS_6RecordE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm13StringMapImpl7FindKeyENS_9StringRefEj
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE4sizeEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE5emptyEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNK4llvm15SmallVectorBaseIjE8capacityEv
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm6Record13getValueAsBitENS_9StringRefE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm6Record13getValueAsDagENS_9StringRefE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm6Record16getValueAsStringENS_9StringRefE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm6Record20getValueAsBitOrUnsetENS_9StringRefERb
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm6Record20getValueAsListOfDefsENS_9StringRefE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm6Record24getValueAsOptionalStringENS_9StringRefE
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm9StringRef12find_last_ofES0_m
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm9StringRef13find_first_ofES0_m
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm9StringRef17find_first_not_ofES0_m
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNK4llvm9StringRef4findES0_m
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13get_allocatorEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4sizeEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5c_strEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5emptyEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7compareERKS4_
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE11_M_capacityEm
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12_Alloc_hiderC1EPcRKS3_
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12__sv_wrapperC1ESt17basic_string_viewIcS2_E
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_local_dataEv
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_M_set_lengthEm
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13_S_copy_charsEPcPKcS7_
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE17_S_to_string_viewESt17basic_string_viewIcS2_E
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendEPKcm
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendERKS4_
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6assignEPKcm
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7_M_dataEPc
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEm
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERmm
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS3_
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1ERKS4_
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1Ev
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC2ENS4_12__sv_wrapperERKS3_
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEOS4_
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEPKc
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(ExplicitInstDeclaration) used	_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSERKS4_
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZSt17__throw_bad_allocv
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZSt19__throw_logic_errorPKc
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZSt20__throw_length_errorPKc
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZSt28__throw_bad_array_new_lengthv
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZSt9terminatev
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_ZdlPvm
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	_Znwm
+utils-TableGen-Common-CodeGenInstruction	NO ROW	__cxa_begin_catch
+utils-TableGen-Common-CodeGenInstruction	NO ROW	__cxa_end_catch
+utils-TableGen-Common-CodeGenInstruction	NO ROW	__cxa_rethrow
+utils-TableGen-Common-CodeGenInstruction	NO ROW	__gxx_personality_v0
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	free
+utils-TableGen-Common-CodeGenInstruction	LLVM intrinsic	llvm.experimental.noalias.scope.decl
+utils-TableGen-Common-CodeGenInstruction	LLVM intrinsic	llvm.memcpy.p0.p0.i64
+utils-TableGen-Common-CodeGenInstruction	LLVM intrinsic	llvm.memmove.p0.p0.i64
+utils-TableGen-Common-CodeGenInstruction	LLVM intrinsic	llvm.memset.p0.i64
+utils-TableGen-Common-CodeGenInstruction	LLVM intrinsic	llvm.trap
+utils-TableGen-Common-CodeGenInstruction	fn Elsewhere(NoDefinition) NOT marked used	memchr
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	memcmp
+utils-TableGen-Common-CodeGenInstruction	has an entry (a)	strlen

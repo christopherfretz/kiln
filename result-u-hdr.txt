@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "PROBES/undef.py", line 23, in <module>
+    miss=o2-names(un); T['A direct, undefined in the module']+=hit(use); T['A derived, undefined in the module']+=hit(der); T['module undefined']+=len(o2); T['module undefined without entry']+=len(miss)
+            ~~~~~^^^^
+  File "PROBES/undef.py", line 20, in <lambda>
+    names=lambda l: {s for x in l for s in x[5].split(' ')}
+                                           ~^^^
+IndexError: list index out of range

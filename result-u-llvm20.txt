@@ -1,0 +1,37 @@
+lib-Support-ABIBreak	direct=0 derived=0	in module: direct 0 derived 0 of 0, without entry 0 []
+lib-Support-COM	direct=0 derived=0	in module: direct 0 derived 0 of 0, without entry 0 []
+lib-Support-Error	direct=191 derived=104	in module: direct 29 derived 0 of 58, without entry 29 ['_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm', '_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13get_allocatorEv']
+lib-Support-Locale	direct=110 derived=87	in module: direct 2 derived 0 of 2, without entry 0 []
+lib-Support-ScopedPrinter	direct=249 derived=115	in module: direct 32 derived 0 of 51, without entry 19 ['_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE5emptyEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv']
+lib-Support-Unicode	direct=126 derived=107	in module: direct 3 derived 0 of 3, without entry 0 []
+lib-TableGen-TableGenBackend	direct=256 derived=241	in module: direct 23 derived 0 of 32, without entry 9 ['_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5emptyEv']
+lib-IR-Assumptions	direct=436 derived=110	in module: direct 22 derived 0 of 31, without entry 9 ['_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE8capacityEv', '_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendEPKcm']
+lib-IR-DiagnosticInfo	direct=804 derived=194	in module: direct 40 derived 0 of 68, without entry 28 ['_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm', '_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZN4llvm15SmallVectorBaseImEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv']
+lib-IR-MemoryModelRelaxationAnnotations	direct=430 derived=110	in module: direct 20 derived 0 of 25, without entry 5 ['_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv', 'strlen']
+lib-IR-Type	direct=728 derived=176	in module: direct 36 derived 0 of 44, without entry 8 ['_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseImE8set_sizeEm', '_ZN4llvm15SmallVectorBaseImEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv', '_ZNK4llvm15SmallVectorBaseImE4sizeEv']
+lib-MC-MCAsmInfoDarwin	direct=151 derived=118	in module: direct 10 derived 0 of 11, without entry 1 ['strlen']
+lib-MC-MCInstrDesc	direct=138 derived=107	in module: direct 1 derived 0 of 2, without entry 1 ['_ZNK4llvm15SmallVectorBaseIjE4sizeEv']
+lib-MC-MCStreamer	direct=303 derived=175	in module: direct 61 derived 0 of 81, without entry 20 ['_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZN4llvm15SmallVectorBaseImE8set_sizeEm', '_ZN4llvm15SmallVectorBaseImEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE5emptyEv']
+lib-MC-XCOFFObjectWriter	direct=206 derived=123	in module: direct 41 derived 0 of 65, without entry 24 ['_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm', '_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE5emptyEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv']
+lib-Object-ModuleSymbolTable	direct=545 derived=345	in module: direct 40 derived 0 of 52, without entry 12 ['_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6lengthEv', '_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12__sv_wrapperC1ESt17basic_string_viewIcS2_E']
+utils-TableGen-CodeEmitterGen	direct=291 derived=241	in module: direct 57 derived 0 of 95, without entry 38 ['_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm', '_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13get_allocatorEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4dataEv']
+utils-TableGen-OptParserEmitter	direct=271 derived=241	in module: direct 47 derived 0 of 79, without entry 32 ['_ZN4llvm15SmallVectorBaseIjE20set_allocation_rangeEPvm', '_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZN4llvm15SmallVectorBaseImE8set_sizeEm', '_ZN4llvm15SmallVectorBaseImEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv']
+utils-TableGen-Common-CodeGenInstruction	direct=256 derived=186	in module: direct 36 derived 0 of 71, without entry 35 ['_ZN4llvm15SmallVectorBaseIjE8set_sizeEm', '_ZN4llvm15SmallVectorBaseIjEC2EPvm', '_ZNK4llvm15SmallVectorBaseIjE4sizeEv', '_ZNK4llvm15SmallVectorBaseIjE5emptyEv', '_ZNK4llvm15SmallVectorBaseIjE8capacityEv', '_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE13get_allocatorEv']
+allstd-26-libc++	direct=266 derived=352	in module: direct 0 derived 0 of 0, without entry 0 []
+---- totals
+3132	A derived only
+0	A derived, undefined in the module
+5757	A direct
+500	A direct, undefined in the module
+770	module undefined
+270	module undefined without entry
+585	no body: builtin not-used
+1410	no body: builtin used by a use, USED flag
+124	no body: implicit not-used
+197133	no body: not-used
+501	no body: pure not-used
+10	no body: pure used by a use, USED flag
+5747	no body: used by a use, USED flag
+3132	no body: used derived only
+20	units
+171047	with a definition here
