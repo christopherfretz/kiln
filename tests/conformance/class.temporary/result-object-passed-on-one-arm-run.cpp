@@ -19,6 +19,8 @@
 //@ stdout: nested arms 1/1/0 0/1/0
 //@ stdout: nested arms, one bound 0/1/0 1/1/0
 //@ stdout: parenthesized arm 1/1/0 0/1/0
+//@ stdout: comma arm l0/1/0 1/1/0
+//@ stdout: comma arm, second 1/1/0 l0/1/0
 //@ stdout: throw arm 0/1/0 t0/0/0
 //@ stdout: throw arm, one bound 0/0/0 1/1/0
 //@ stdout: v({ce()}) 0/1/0 0/1/0
@@ -74,6 +76,8 @@ int main() {
   T("nested arms", Y{k ? mk() : q ? ce() : ce()})
   T("nested arms, one bound", Y{k ? (q ? mk() : ce()) : q ? ce() : mk()})
   T("parenthesized arm", Y{k ? mk() : (0, (ce()))})
+  T("comma arm", (void)Y{k ? (printf("l"), ce()) : mk()})
+  T("comma arm, second", v(Y{k ? mk() : (printf("l"), ce())}))
   T("throw arm", Y{k ? ce() : throw 1})
   T("throw arm, one bound", if (!k) Y{q ? throw 1 : !q ? mk() : ce()})
   T("v({ce()})", v({ce()}))
