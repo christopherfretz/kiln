@@ -1,0 +1,66 @@
+mapping-argument-unsatisfied-run.cpp 22 0:
+mapping-argument-unsatisfied-run.cpp 19 0:
+mapping-failure-alias-guide-clang19.cpp 22 2: 11 11
+mapping-failure-alias-guide-clang19.cpp 19 0:
+mapping-failure-alias-guide-reject-clang19.cpp 22 2: 16 16
+mapping-failure-alias-guide-reject-clang19.cpp 19 1: 16
+mapping-failure-chain-depth.cpp 22 0:
+mapping-failure-chain-depth.cpp 19 0:
+mapping-failure-clang19-twice.cpp 22 1: 14
+mapping-failure-clang19-twice.cpp 19 0:
+mapping-failure-constants-clang19.cpp 22 2: 14 23
+mapping-failure-constants-clang19.cpp 19 0:
+mapping-failure-constants-reject.cpp 22 2: 20 29
+mapping-failure-constants-reject.cpp 19 0:
+mapping-failure-deduction-guides-clang19.cpp 22 6: 11 11 11 11 11 11
+mapping-failure-deduction-guides-clang19.cpp 19 0:
+mapping-failure-deduction-guides-reject-clang19.cpp 22 1: 13
+mapping-failure-deduction-guides-reject-clang19.cpp 19 1: 13
+mapping-failure-deduction-guides-reject.cpp 22 8: 28 28 28 28 28 28 28 28
+mapping-failure-deduction-guides-reject.cpp 19 2: 28 28
+mapping-failure-fold.cpp 22 0:
+mapping-failure-fold.cpp 19 0:
+mapping-failure-function-templates-clang19.cpp 22 20: 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+mapping-failure-function-templates-clang19.cpp 19 0:
+mapping-failure-function-templates-reject-clang19.cpp 22 2: 15 15
+mapping-failure-function-templates-reject-clang19.cpp 19 2: 15 15
+mapping-failure-function-templates-reject.cpp 22 22: 57 57 57 57 57 57 57 57 57 57 57 57 57 57 57 57 57 57 57 57 57 57
+mapping-failure-function-templates-reject.cpp 19 2: 57 57
+mapping-failure-guide-clang19-deviation.cpp 22 1: 18
+mapping-failure-guide-clang19-deviation.cpp 19 1: 18
+mapping-failure-mappings-clang19.cpp 22 4: 12 12 32 40
+mapping-failure-mappings-clang19.cpp 19 0:
+mapping-failure-mappings-reject-clang19.cpp 22 6: 20 22 28 30 36 45
+mapping-failure-mappings-reject-clang19.cpp 19 6: 20 22 28 30 36 45
+mapping-failure-mappings-reject.cpp 22 10: 29 31 37 39 27 27 63 71 79 88
+mapping-failure-mappings-reject.cpp 19 6: 29 31 37 39 79 88
+mapping-failure-mappings.cpp 22 0:
+mapping-failure-mappings.cpp 19 0:
+mapping-failure-members-clang19.cpp 22 20: 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+mapping-failure-members-clang19.cpp 19 0:
+mapping-failure-members-reject-clang19.cpp 22 2: 15 15
+mapping-failure-members-reject-clang19.cpp 19 2: 15 15
+mapping-failure-members-reject.cpp 22 24: 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61
+mapping-failure-members-reject.cpp 19 2: 61 61
+mapping-failure-members.cpp 22 0:
+mapping-failure-members.cpp 19 0:
+mapping-failure-not-checked.cpp 22 0:
+mapping-failure-not-checked.cpp 19 0:
+mapping-failure-partial-specializations-clang19.cpp 22 10: 11 11 11 11 11 11 11 11 11 79
+mapping-failure-partial-specializations-clang19.cpp 19 0:
+mapping-failure-partial-specializations-reject-clang19.cpp 22 4: 18 18 18 40
+mapping-failure-partial-specializations-reject-clang19.cpp 19 4: 18 18 18 40
+mapping-failure-partial-specializations-reject.cpp 22 14: 38 38 38 38 38 38 38 38 38 38 38 124 38 132
+mapping-failure-partial-specializations-reject.cpp 19 4: 38 38 38 132
+mapping-failure-partial-specializations.cpp 22 0:
+mapping-failure-partial-specializations.cpp 19 0:
+mapping-failure-redeclarations-clang19.cpp 22 4: 11 11 11 11
+mapping-failure-redeclarations-clang19.cpp 19 0:
+mapping-failure-redeclarations-reject.cpp 22 4: 20 20 20 20
+mapping-failure-redeclarations-reject.cpp 19 0:
+mapping-failure-short-circuit.cpp 22 0:
+mapping-failure-short-circuit.cpp 19 0:
+mapping-failure-unused-partial-specialization.cpp 22 2: 18 19
+mapping-failure-unused-partial-specialization.cpp 19 0:
+mapping-unused-argument-clang19-deviation.cpp 22 0:
+mapping-unused-argument-clang19-deviation.cpp 19 0:
