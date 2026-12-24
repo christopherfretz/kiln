@@ -378,6 +378,7 @@ impl Compiler<'_> {
             match self.ast().exprs.cast_kind(e) {
                 CastKind::LValueToRValue => {
                     let p = self.lv_mem(op, Access::Read);
+                    self.unsized_read(op);
                     return self.load_lanes(p, ty, ak::READ, op);
                 }
                 CastKind::NoOp if !node.value_category().is_glvalue() => {

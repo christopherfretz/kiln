@@ -771,9 +771,12 @@ fn unsized_extent(
 /// [`Oven::ptr_add_op`] refused: no constant expression, but a fold goes on,
 /// trusting the index (clang `LValueDesignator::adjustIndex`, the `CCEDiag`
 /// `note_constexpr_unsized_array_indexed`). An access through the result still
-/// fails. Not memoized: the bound may come later.
+/// fails. Not memoized: the bound may come later. The strict evaluation of
+/// a static variable that is not folded again otherwise goes on too
+/// (`extension`), and its result is noted, not constant.
 #[cold]
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn unsized_add(
     types: &mut Types,
     mem: &Memory,
@@ -782,8 +785,9 @@ fn unsized_add(
     raw: u64,
     i: i128,
     elem: OTy,
+    extension: bool,
 ) -> Option<u64> {
-    if run.fold == 0 {
+    if run.fold == 0 && !extension {
         return None;
     }
     let (start, n, cur) = unsized_extent(types, mem, b, raw, elem)?;
@@ -794,8 +798,10 @@ fn unsized_add(
     let off = new.checked_mul(types.size(elem))?.checked_add(start)?;
     let off = u32::try_from(off).ok()?;
     run.impure += 1;
-    if run.fold == 1 {
-        run.rejected |= crate::FoldFlags::NON_CONSTANT_OP;
+    match run.fold {
+        0 => run.rejected |= crate::FoldFlags::FOLD_EXTENSION,
+        1 => run.rejected |= crate::FoldFlags::NON_CONSTANT_OP,
+        _ => {}
     }
     Some(Ptr::with_off(raw, u64::from(off), n == Some(new)))
 }
@@ -3035,6 +3041,12 @@ impl Oven {
                 }
                 pc += 4;
             }
+            Op::Cce if aux == cce::UNSIZED => {
+                if self.run.lax {
+                    fail!(Fault::Trap(arg!(2) as u32));
+                }
+                pc += 4;
+            }
             Op::Cce => {
                 if self.run.fold == 0 {
                     fail!(Fault::Trap(arg!(2) as u32));
@@ -3699,7 +3711,8 @@ impl Oven {
         let raw = ptr as u64;
         let p = self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(ptr)).or_else(|f| {
             let i = Self::ptr_add_index(v, aux);
-            unsized_add(&mut self.types, &self.mem, &mut self.run, b, raw, i, elem).ok_or(f)
+            let ext = self.fold_float_ub;
+            unsized_add(&mut self.types, &self.mem, &mut self.run, b, raw, i, elem, ext).ok_or(f)
         })?;
         Ok(u128::from(p) | udesig::desig_bits(ptr))
     }

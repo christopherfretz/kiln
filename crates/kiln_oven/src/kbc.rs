@@ -367,7 +367,8 @@ ops! {
     // `dst` = `src` pointing at nothing (`mem::NOWHERE`; null stays
     // null); `cce::INT_TO_PTR`: `dst` = the integer `src` as a pointer;
     // `cce::PTR_TO_INT`: `dst` = the integer of such a pointer (any other
-    // pointer fails).
+    // pointer fails). `cce::UNSIZED` is the reverse: it fails in a lax fold
+    // and does nothing else.
     Cce = 3,
     // [dst, x, k, kind]: a C static initializer's integer arithmetic on
     // an address an integer holds (`kind` `addr_int::CAST`, `ADD`, `SUB`:
@@ -522,6 +523,11 @@ pub(crate) mod cce {
     /// `ADDR_INT`, which stores it as a pointer (an integer load of it
     /// fails: no arithmetic ever sees the tag).
     pub const ADDR_INT: u32 = 4;
+    /// The scalar read next is an element of an array named with unknown
+    /// bound (`note_constexpr_access_unsized_array`): clang's fold has no
+    /// value then, also where the array is complete by now (spec/oven.md
+    /// "Lax folds").
+    pub const UNSIZED: u32 = 5;
 }
 
 /// Bits 64.. of an integer register holding an address ([`cce::ADDR_INT`]):

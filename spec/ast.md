@@ -29749,9 +29749,19 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   does not accept it as a constant expression: `&a[1] - a` is *early
   static*, and `__builtin_constant_p(&a[1] - a)` is true, also inside a
   constant expression. Kiln does the same (spec/oven.md "Lax folds"). g++
-  waits for the bound, so a call `f(&a[1], a)` runs at start-up there. An
-  order comparison of two such addresses and the value of an element do
-  not fold before the array is completed: *dynamic*.
+  waits for the bound, so a call `f(&a[1], a)` runs at start-up there. So
+  an address with an index in it (`a + 1`, `&a[1]`, a reference to `a[1]`)
+  is *early static*: noted, and folded again. An
+  order comparison of two such addresses does not fold before the array is
+  completed: *dynamic*. The value of an element is read through the type
+  the array has where the expression is written, as in clang
+  (`ArrayExprEvaluator` has no bound for it): `int v = a[1];` is *dynamic*
+  also when it is folded after the array is completed, and so is a call of
+  a function that was written before that, whereas `*r` through `const int
+  &r = a[1];` reads the value then. An array whose definition is
+  `constexpr` differs: kiln reads its element in a constant expression that
+  is evaluated after the definition, wherever it was written (clang and
+  g++ reject it: known difference).
 - **The limit.** The word is the verdict at the variable's declaration.
   A variable implicitly instantiated at the end of the unit is declared
   there: a static data member of a class template and a variable
@@ -29924,11 +29934,11 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   aggregate that folds at the end of its namespace is not emitted; clang
   emits it. (3) An index before the start of an array of unknown bound
   (`&a[-1] - a`) does not fold in kiln, nor does one past the bound of a
-  completed array, which clang folds too: *dynamic* (WP-4443). An
-  element of an array completed later is read by the fold at the end of
-  the unit in kiln: `inline H *g() { static H p(a[1]); return &p; }`
-  after `extern const int a[];` is *early static*, where clang keeps the
-  type without a bound and starts `p`, with the same value. (4) A class
+  completed array, which clang folds too: *dynamic* (WP-4443). In a
+  function template, or a member of a class template, instantiated after
+  an array is completed kiln reads the element (`template <class T> int
+  g() { static int v = a[1]; return v; }` is *early static*), where clang
+  keeps the type without a bound and starts `v`, with the same value. (4) A class
   object initialized through a constructor whose initializer fails as a
   constant expression for another reason than those above (it reads a
   `const` object that is not usable in constant expressions, or

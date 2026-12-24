@@ -297,6 +297,7 @@ impl Compiler<'_> {
                         // The read is noted at the operand's begin, as a
                         // narrow load's (`v[2]`: at `v`).
                         let a = self.wide_place(op);
+                        self.unsized_read(op);
                         let at = self.begin(e);
                         self.wide_loc(wide::MOV | init, 0, [p, a, 0], ty, 0, e, at);
                     }

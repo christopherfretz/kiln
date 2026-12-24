@@ -3282,7 +3282,10 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `unsized_add`, `unsized_sub`; clang `CheckArraySize`, which only notes
   `note_constexpr_unsized_array_indexed` and goes on). The fold is impure
   (never memoized: the bound can come later), and a strict evaluation
-  still fails on an index. A negative index fails in both. The difference
+  still fails on an index, except the one that decides how a static
+  variable is initialized: it goes on and records that it relied on the
+  index (`FoldFlags::FOLD_EXTENSION`), so that the variable is noted and
+  folded again (spec/ast.md §25.1). A negative index fails in both. The difference
   of two equal addresses needs no bound and is accepted strictly
   (`a - a`). An order comparison within such an object fails if an offset
   is not 0, as clang's `LValue` has no known size to compare in.
@@ -3290,6 +3293,12 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   fail in both (`Fault::PtrZeroCmp`; the array could have no elements,
   clang `isZeroSized`). `__builtin_object_size` of type 1 or 3 of a
   subobject of an element does not need the bound (`unsized_object_size`).
+  A read whose lvalue indexes an array that has no bound where the
+  expression is written (`compile.rs` `unsized_read`: `a[1]`, `*a`,
+  `*(a + 1)`, not a member of such an element) fails in a fold also after the
+  array is completed (`Op::Cce` with `cce::UNSIZED`), as clang's designator
+  has no extent to check the read against; a strict evaluation does not
+  look at it.
   `crates/kiln_driver/tests/late_definition_init`
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
