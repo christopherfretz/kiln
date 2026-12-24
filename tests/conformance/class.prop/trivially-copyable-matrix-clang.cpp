@@ -1,5 +1,5 @@
 // The trivially copyable / trivial matrix (WP-1452), part 2: rows where
-// clang 19/22 and kiln agree and GCC 16.1 differs. A `volatile` (or
+// clang 19/22 follow the text and GCC 16.1 does not. A `volatile` (or
 // `const volatile`) member of class type `I` deletes all four copy/move
 // members ([class.copy.ctor]/10, [class.copy.assign]/7: no constructor or
 // assignment of `I` takes a volatile `I`), so none is eligible
@@ -9,11 +9,7 @@
 // `UC` (C++26, P3074R7 removed the all-const-union bullet of
 // [class.default.ctor]/2) and `N` are trivial and POD by the text; clang
 // agrees for its own reason (it counts the deleted members as trivial).
-// In the block "As clang" GCC 16.1 follows the text and clang does not: a deleted
-// assignment operator (a const member of class type) or a deleted variadic
-// copy constructor is not eligible, but clang counts it as non-trivial.
-// kiln follows clang (WP-6272, trivially-copyable-const-member.cpp).
-//@ skip(gcc): GCC 16.1 judges deleted copy and move members differently
+//@ skip(gcc): GCC 16.1 counts deleted copy and move members as eligible
 //@ strict-diags
 #include "Inputs/trivially-copyable-classes.h"
 
@@ -21,11 +17,6 @@
 static_assert(!TC(C5)); static_assert(!TC(CV)); static_assert(!TC(Arr));
 static_assert(!TC(Arr1)); static_assert(!TC(VArr));
 static_assert(!TC(DefDelCopy)); static_assert(!TC(CB)); static_assert(!TC(UV));
-
-// As clang, not by the text.
-static_assert(!TC(C1)); static_assert(!TC(CVM)); static_assert(!TC(VarDel));
-static_assert(!TC(KV)); static_assert(!TRIV(C1)); static_assert(!TRIV(KV));
-static_assert(!POD(C1)); static_assert(!POD(KV));
 
 // TRIV: __is_trivial(T) ([class.prop]/2)
 static_assert(!TRIV(C5)); static_assert(!TRIV(Arr)); static_assert(TRIV(UC));

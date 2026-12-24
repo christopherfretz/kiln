@@ -69,8 +69,7 @@ ABI_SHAPE_PRVALUE(DCopyDefMove)
 // No eligible copy or move constructor (each is deleted, or ineligible as
 // `K2<true>`'s unconstrained one): passed indirectly, although `AllDel`,
 // `AllDel4`, `B9`, `M9`, `OnlyMoveDel`, `OMA` and `K2<true>` are trivially
-// copyable (WP-6272). `C1` and `CVM` above are the reverse: not trivially
-// copyable and passed in registers.
+// copyable (WP-6272).
 struct C5 { volatile I i; };
 struct CV { const volatile I i; };
 struct Arr { C5 a[2]; };

@@ -73,19 +73,16 @@ pub(crate) fn needs_ovl_from(bits: DefinitionBits, k: SpecialKind) -> bool {
     }
 }
 
-/// `bits` with `TRIVIALLY_COPYABLE` recomputed from the triviality bits
-/// ([class.prop]/1; clang `isTriviallyCopyable`): no non-trivial copy or
-/// move constructor or assignment operator (`NONTRIVIAL_*`: every
-/// eligible one trivial, or deleted and trivial) and a trivial
-/// destructor.
+/// `bits` with `TRIVIALLY_COPYABLE` recomputed from the triviality bits, as
+/// clang decides it. [`Sema::finish_special_members`] adds the classes for
+/// which the wording decides.
 pub(crate) fn with_trivially_copyable(bits: DefinitionBits) -> DefinitionBits {
     use DefinitionBits as B;
-    let copyable = !bits.contains(B::NONTRIVIAL_COPY_CTOR)
-        && !bits.contains(B::NONTRIVIAL_MOVE_CTOR)
-        && !bits.contains(B::NONTRIVIAL_COPY_ASSIGN)
-        && !bits.contains(B::NONTRIVIAL_MOVE_ASSIGN)
-        && bits.contains(B::TRIVIAL_DTOR);
-    if copyable { bits.with(B::TRIVIALLY_COPYABLE) } else { bits.without(B::TRIVIALLY_COPYABLE) }
+    if bits.copies_trivially_in_clang() {
+        bits.with(B::TRIVIALLY_COPYABLE)
+    } else {
+        bits.without(B::TRIVIALLY_COPYABLE)
+    }
 }
 
 /// What the scan of a class's declared special members found.
@@ -1409,6 +1406,9 @@ impl Sema<'_, '_> {
                     self.declare_implicit(r, k);
                 }
             }
+            if !self.is_trivially_copyable_class(r) && self.wording_decides_copyable(r) {
+                self.set_finishing_bits(r, |x| x.with(DefinitionBits::TRIVIALLY_COPYABLE));
+            }
         }
         self.special.finishing.pop().map_or(bits, |x| x.1)
     }
@@ -1519,8 +1519,7 @@ impl Sema<'_, '_> {
     /// `c` without a trivial copy member gives none, and for a `const` field
     /// of a class with one no overload resolution is done. Otherwise the
     /// selected member decides, deleted or not. An ambiguous selection
-    /// counts as trivial; for no viable member see
-    /// [`Sema::missing_member_counts_trivial`].
+    /// counts as trivial, and no viable member as not trivial.
     #[allow(clippy::too_many_arguments, reason = "one subobject, taken apart by the caller")]
     fn subobject_call_trivial(
         &mut self,
@@ -1551,7 +1550,7 @@ impl Sema<'_, '_> {
                 self.ast.decls.function(m).is_some_and(|x| x.spec.is_trivial())
             }
             Selected::Ambiguous => true,
-            Selected::Missing => self.missing_member_counts_trivial(c, k, q),
+            Selected::Missing => false,
         }
     }
 

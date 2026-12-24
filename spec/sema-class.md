@@ -1775,16 +1775,17 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
 `tests/codegen/abi_matrix_eligible.cpp`.
 
 #### 4.7.3 Trivially copyable and trivial classes ([class.prop]/1-2; WP-1452, WP-6272)
-- **Trivially copyable** (`is_trivially_copyable_class`) is decided as clang
-  of the level does, not by the wording. [class.prop]/1 asks for at least
-  one *eligible* copy or move constructor or assignment operator, all of
-  them trivial, and a trivial, non-deleted destructor; by [special]/6 a
-  deleted member is not eligible. For clang and kiln a deleted member counts
-  by its triviality. The reason is the ABI: libstdc++'s `std::function`
-  stores a trivially copyable callable in place and any other on the heap,
-  in inline functions that object files of different compilers share. The
-  class bits (`TRIVIAL_*`, `NONTRIVIAL_*`, `TRIVIALLY_COPYABLE`) hold the
-  answer, which is:
+- **Trivially copyable** (`is_trivially_copyable_class`). [class.prop]/1 asks
+  for at least one *eligible* copy or move constructor or assignment
+  operator, all of them trivial, and a trivial, non-deleted destructor; by
+  [special]/6 a deleted member is not eligible. clang counts a deleted
+  member by its triviality, and g++ mostly does. The answer is part of the
+  ABI: libstdc++'s `std::function` stores a trivially copyable callable in
+  place and any other on the heap, in inline functions that object files of
+  different compilers share. So kiln answers as clang, except where clang
+  alone says no. The bit `TRIVIALLY_COPYABLE` holds the answer; the bits
+  `TRIVIAL_*` and `NONTRIVIAL_*` of the members are clang's
+  (`DefinitionBits::copies_trivially_in_clang`). clang's answer is:
   1. The destructor is trivial (deleted or not).
   2. The class has no non-trivial copy or move constructor or assignment
      operator. Members that §4.7.2 rules out (constraints, a more
@@ -1800,20 +1801,29 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
        member, without overload resolution;
      - else overload resolution decides: the triviality of the selected
        function, deleted or not; ambiguous counts as trivial; **no viable
-       function counts as non-trivial** (`missing_member_counts_trivial`).
-     The implicit move assignment operator of `struct { const E e; }` has no
-     viable function, so the class is not trivially copyable, for any `E`.
-     A class that holds such a class is, when `E` is: a deleted implicit
-     move member does not take part in overload resolution, and the copy
-     member's `const` rule applies.
+       function counts as non-trivial**.
   4. A closure type has no implicit move assignment operator
      ([expr.prim.lambda.closure]/13), so a captured `const` object counts
      like any other, by its class.
+
+  **Where the wording decides** (`wording_decides_copyable`, asked at the `}`
+  when clang's answer is no): the classes of all bases and members are
+  trivially copyable, and the class has no user-provided copy or move member
+  that could be selected (deleted, or §4.7.2). Then nothing but a deleted or
+  unselected member makes the class non-trivial for clang, and the class is
+  trivially copyable if [class.prop]/1 says so. Examples: `struct C { const E
+  e; };` with a trivially copyable `E` (no function to call for the implicit
+  move assignment), a deleted `T(const T &, ...)` or `operator=(T)`, a copy
+  member whose constraints are not satisfied, and a class with such a base or
+  member. g++ 13, 14 and 16.1 agree. A `const std::pair` member is not such a
+  case: `std::pair` has a user-provided assignment operator, is not trivially
+  copyable, and clang and g++ both say no, against the wording.
 - All readers take this one answer: `__is_trivially_copyable`,
   `std::meta::is_trivially_copyable_type`, `__builtin_bit_cast`, the atomic
   builtins, `__builtin_clear_padding`, the constant evaluator's `memcpy`,
-  code generation, debug info (`DIFlagNonTrivial`) and the note that
-  explains a failed `is_trivially_copyable` requirement. Where a byte copy
+  code generation and the note that explains a failed
+  `is_trivially_copyable` requirement. Debug info (`DIFlagNonTrivial`) reads
+  clang's answer. Where a byte copy
   replaces a call (a defaulted copy or assignment), the called member's own
   triviality decides.
 - **Trivial** (`is_trivial_class`, `__is_trivial`): trivially copyable and
@@ -1843,10 +1853,12 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
   deleted is passed indirectly, whatever its assignment operators, and one
   that is not trivially copyable because of its assignment operators is
   passed in registers.
-Where the wording and GCC differ: docs/status/deviations.md. Tests:
+Where kiln and the wording, clang or GCC differ: docs/status/deviations.md. Tests:
 `class.prop/trivially-copyable-table.cpp` (all forms),
-`class.prop/trivially-copyable-const-member.cpp` (the forms where clang and
-the wording differ), `class.prop/trivially-copyable-const-capture-cxx*.cpp`,
+`class.prop/trivially-copyable-const-member-cxx*.cpp`, `-controls.cpp` (holders
+that must not be) and
+`class.prop/const-class-member-trivially-copyable.cpp` (where the wording
+decides and clang says no), `class.prop/trivially-copyable-const-capture-cxx*.cpp`,
 `class.prop/trivially-copyable-const-member-function-run.cpp`,
 `class.prop/trivially-copyable-matrix*.cpp`,
 `class.prop/no-eligible-copy-not-trivially-copyable.cpp`,

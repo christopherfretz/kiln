@@ -2,21 +2,21 @@
 //! standard defines by them: trivially copyable ([class.prop]/1) and
 //! trivial ([class.prop]/2) classes (spec/sema-class.md §4.7.3).
 //!
-//! Trivially copyable follows clang, not the wording: a deleted copy or move
-//! member or destructor counts by its triviality, although it is not eligible.
-//! The answer decides layouts (libstdc++'s `std::function` stores a trivially
-//! copyable callable in place), so it is part of the ABI that object files of
-//! kiln and clang share. The class bits hold it
-//! (`TRIVIAL_*`, `NONTRIVIAL_*`, `TRIVIALLY_COPYABLE`), and every reader
+//! Trivially copyable follows clang where a member of the class decides: a
+//! deleted copy or move member or destructor counts by its triviality,
+//! although it is not eligible. The answer decides layouts (libstdc++'s
+//! `std::function` stores a trivially copyable callable in place), so it is
+//! part of the ABI that object files of kiln, clang and g++ share. It follows
+//! the wording where clang alone says no: [`Sema::wording_decides_copyable`].
+//! One class bit (`TRIVIALLY_COPYABLE`) holds the answer, and every reader
 //! takes it from there: the traits, the checks of `std::bit_cast` and the
-//! atomic builtins, the constant evaluator, code generation and debug info
-//! (WP-6272). Passing in registers is another question
-//! (`kiln_abi::call::can_pass_in_registers`).
+//! atomic builtins, the constant evaluator and code generation (WP-6272).
+//! Debug info asks for clang's own answer. Passing in registers is another
+//! question (`kiln_abi::call::can_pass_in_registers`).
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::{DeclKind, DefinitionBits};
+use kiln_ast::decl::{DeclKind, Defaulted, DefinitionBits};
 use kiln_ast::names::{DeclName, OverloadedOperator};
-use kiln_ast::types::Quals;
 
 use super::SpecialKind;
 use crate::Sema;
@@ -102,41 +102,106 @@ impl Sema<'_, '_> {
         out
     }
 
-    /// Whether a copy/move call for a subobject of class `c` that finds no
-    /// viable member of kind `k` leaves the containing class's member
-    /// trivial (that member is deleted then). An example is the move
-    /// assignment operator of `struct { const E e; }`, for any class `E`.
-    ///
-    /// clang says no (`findTrivialSpecialMember`), so such a class is not
-    /// trivially copyable. By the wording it is one: [class.prop]/1 counts
-    /// eligible members only, and [special]/6 makes a deleted one
-    /// ineligible. This function is the only place of that choice; the
-    /// other answer is `q == Quals::CONST && self.all_trivial(c, k)`, with
-    /// the qualifiers `q` of the subobject. Tests:
-    /// class.prop/trivially-copyable-const-member.cpp (WP-6272,
-    /// docs/status/deviations.md).
-    #[allow(clippy::unused_self, reason = "the other answer reads the class")]
-    pub(super) fn missing_member_counts_trivial(
-        &self,
-        _c: DeclId,
-        _k: SpecialKind,
-        _q: Quals,
-    ) -> bool {
-        false
+    /// Whether complete class `r` has a trivial, non-deleted destructor
+    /// ([class.prop]/1, [class.dtor]/8; access does not matter).
+    fn has_trivial_nondeleted_dtor(&self, r: DeclId) -> bool {
+        let d = self.class_def(r);
+        if !self.defn_bits(d).contains(DefinitionBits::TRIVIAL_DTOR) {
+            return false;
+        }
+        match self.ast.destructor(d) {
+            Some(dt) => !self.is_deleted_fn(dt),
+            None => !self.known_deleted(d, SpecialKind::Dtor),
+        }
     }
 
-    /// Whether complete class `r` is trivially copyable as clang decides it
-    /// ([class.prop]/1, but a deleted member counts by its triviality): no
-    /// non-trivial copy or move constructor or assignment operator, and a
-    /// trivial destructor.
+    /// Whether finishing class `d`, which clang does not count as trivially
+    /// copyable, is so all the same, by the wording. An example is
+    /// `struct { const E e; }` for a trivially copyable `E`: its move
+    /// assignment operator finds nothing to call and is deleted. clang
+    /// counts it as non-trivial; by [special]/6 it is not eligible, so
+    /// [class.prop]/1 does not ask about it.
+    ///
+    /// The wording decides when the classes of all bases and members are
+    /// trivially copyable and `d` has no user-provided copy or move member
+    /// of its own that could be selected. Elsewhere clang and g++ agree
+    /// against the wording (a `const std::pair` member), and kiln follows
+    /// them. This function is the only place of that choice; without its one
+    /// call the answer is clang's. Tests:
+    /// class.prop/trivially-copyable-const-member-cxx20.cpp and
+    /// -controls.cpp (WP-6272, docs/status/deviations.md).
+    pub(super) fn wording_decides_copyable(&mut self, d: DeclId) -> bool {
+        use SpecialKind as K;
+        const KINDS: [K; 4] = [K::CopyCtor, K::MoveCtor, K::CopyAssign, K::MoveAssign];
+        let bits = self.defn_bits(d);
+        if bits.contains(DefinitionBits::POLYMORPHIC)
+            || bits.contains(DefinitionBits::HAS_VIRTUAL_BASES)
+            || !self.has_trivial_nondeleted_dtor(d)
+            || !self.subobjects_trivially_copyable(d)
+        {
+            return false;
+        }
+        // An explicitly defaulted member is checked for deletion only after
+        // the class is complete (`check_pending_defaulted`), so ask here.
+        if let Some(dt) = self.ast.destructor(d)
+            && self.fn_spec(dt).defaulted() == Defaulted::Explicit
+            && self.should_delete(dt, K::Dtor)
+        {
+            return false;
+        }
+        let own: Vec<(DeclId, K)> = self
+            .ast
+            .own_members(d)
+            .filter_map(|m| Some((m, self.special_kind_of(m)?)))
+            .filter(|&(m, k)| KINDS.contains(&k) && self.is_eligible_special(m))
+            .collect();
+        let mut any = false;
+        for (m, k) in own {
+            if self.fn_spec(m).defaulted() == Defaulted::Explicit && self.should_delete(m, k) {
+                continue;
+            }
+            if !self.fn_spec(m).is_trivial() {
+                return false;
+            }
+            any = true;
+        }
+        // The implicit members not declared yet.
+        for k in KINDS {
+            if self.needs_implicit(d, k) && !self.known_deleted(d, k) {
+                if !self.has_trivial(d, k) {
+                    return false;
+                }
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Whether the class of every base and class-type member of `d` is
+    /// trivially copyable.
+    fn subobjects_trivially_copyable(&self, d: DeclId) -> bool {
+        let copyable = |c: DeclId| self.is_trivially_copyable_class(c);
+        self.ast.decls.bases(d, &self.ast.lists).filter_map(|b| self.base_class(b)).all(copyable)
+            && self
+                .special_fields_iter(d)
+                .filter_map(|f| self.ast.decls.get(f).ty())
+                .filter(|&t| !self.ast.types.is_reference(t))
+                .filter_map(|t| self.element_class(t))
+                .all(copyable)
+    }
+
+    /// Whether complete class `r` is trivially copyable ([class.prop]/1):
+    /// as clang decides it, or by the wording where
+    /// [`Sema::wording_decides_copyable`].
     pub(crate) fn is_trivially_copyable_class(&self, r: DeclId) -> bool {
         self.defn_bits(r).contains(DefinitionBits::TRIVIALLY_COPYABLE)
     }
 
-    /// [class.prop]/2: complete class `r` is trivial: trivially copyable (as
-    /// clang decides it), with one or more eligible default constructors, all
-    /// trivial. The
-    /// implicit default constructor is declared first when it decides the
+    /// [class.prop]/2: complete class `r` is trivial: trivially copyable
+    /// (as above), with one or more eligible default constructors, all
+    /// trivial.
+    ///
+    /// The implicit default constructor is declared first when it decides the
     /// answer (whether it is deleted, [class.default.ctor]/2, needs
     /// overload resolution on the subobjects). Its declaration is read
     /// exactly then, whoever declared it (spec/ast.md §18.14.11, WP-5033

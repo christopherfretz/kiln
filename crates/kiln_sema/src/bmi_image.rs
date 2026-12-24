@@ -318,8 +318,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 270 (WP-6272) keeps the layout. The triviality bits of a class
 /// and of its implicit copy and move members are clang's: a member whose
 /// call for a base or member finds no viable function is not trivial. Older
-/// images hold it as trivial, so a class with a `const` member of class type
-/// can be trivially copyable there.
+/// images hold it as trivial, and the class bit `TRIVIALLY_COPYABLE` can
+/// differ there, as for a class with a `const std::pair` member.
 pub const IMAGE_VERSION: u32 = 270;
 
 /// "None" in an index or offset field.

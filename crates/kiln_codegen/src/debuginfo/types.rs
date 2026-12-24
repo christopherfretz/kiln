@@ -886,7 +886,7 @@ impl<'a> Cg<'a> {
         } else {
             "DIFlagTypePassByReference"
         }];
-        if !(bits.contains(B::TRIVIAL_DEFAULT_CTOR) && bits.contains(B::TRIVIALLY_COPYABLE)) {
+        if !(bits.contains(B::TRIVIAL_DEFAULT_CTOR) && bits.copies_trivially_in_clang()) {
             flags.push("DIFlagNonTrivial");
         }
         if bits.contains(B::ANONYMOUS) {
@@ -1044,7 +1044,7 @@ impl<'a> Cg<'a> {
         let bits = self.class_bits(rd);
         let def = self.class_def(rd);
         if def.is_none()
-            || !(bits.contains(B::TRIVIAL_DEFAULT_CTOR) && bits.contains(B::TRIVIALLY_COPYABLE))
+            || !(bits.contains(B::TRIVIAL_DEFAULT_CTOR) && bits.copies_trivially_in_clang())
         {
             flags.push("DIFlagNonTrivial");
         }

@@ -1,44 +1,44 @@
 // WP-6272: which classes are trivially copyable, as clang 22 and 19 decide it
-// and as `__is_trivially_copyable` answers. The rule, from the forms below: the
-// destructor is trivial, and no copy or move constructor or assignment
-// operator is non-trivial, DELETED ONES INCLUDED. An implicit member is
-// non-trivial when a member or base gives it a non-trivial function or none.
-// [class.prop]/1 counts eligible members only ([special]/6: not deleted, not
-// constrained away), and wants a destructor that is not deleted. So the
-// wording differs in both directions: a class whose copy and move members are
-// all deleted, or whose destructor is, is trivially copyable for every
-// compiler asked, and a deleted non-trivial assignment operator makes the
-// class not trivially copyable for every one.
+// and, but for the letter c below, as `__is_trivially_copyable` answers. The
+// rule, from the forms below: the destructor is trivial, and no copy or move
+// constructor or assignment operator is non-trivial, DELETED ONES INCLUDED. An
+// implicit member is non-trivial when a member or base gives it a non-trivial
+// function or none. [class.prop]/1 counts eligible members only ([special]/6:
+// not deleted, not constrained away), and wants a destructor that is not
+// deleted. So the wording differs in both directions: a class whose copy and
+// move members are all deleted, or whose destructor is, is trivially copyable
+// for every compiler asked, and a deleted non-trivial assignment operator makes
+// the class not trivially copyable for every one.
 //
 // In a row, 1 and 0 are the common answer of clang 22 and 19 and g++ 13, 14
-// and 16.1; y and n are clang's yes and no where g++ says the opposite:
-//  - a `const` or `volatile` member (or array) of class type: g++ looks at
-//    the member's class alone. For `const` see
-//    trivially-copyable-const-member.cpp;
-//  - `deep`, `deepref`: a class that holds such a class.
+// and 16.1. The other letters are:
+//  - c: clang alone says no. The wording and g++ say yes, and so does kiln: a
+//    `const` member (or array) of class type, and a class that holds such a
+//    class as `const` (trivially-copyable-const-member-cxx20.cpp);
+//  - y and n: clang's yes and no where g++ says the opposite, and kiln answers
+//    as clang. n: every copy and move member is deleted (a `volatile` member,
+//    a `const` one of a class that is not copyable), so the wording says no.
 //@ std: c++20
 //@ strict-diags
 
 #include "Inputs/trivially-copyable-members.h"
 
+#if defined(__clang__) && !defined(__KILN__)
+constexpr bool only_clang_says_no(bool b) { return !b; }
+#else
+constexpr bool only_clang_says_no(bool b) { return b; }
+#endif
 template <class T> struct Tc { static constexpr char v = __is_trivially_copyable(T) ? '1' : '0'; };
-static_assert(around<Tc, X_triv>("11n1n1011nn111111"));
-static_assert(around<Tc, X_DC_n>("11n1n1011nn111111"));
-static_assert(around<Tc, X_DC_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_DC_p>("11n1n1011nn111111"));
-static_assert(around<Tc, X_CC_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_MC_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_CA_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_MA_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_DT_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_CC_MC_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_CA_MA_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_CC_CA_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_MC_MA_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_all4_x>("11n1n1011nn111111"));
-static_assert(around<Tc, X_only_CC_d>("11n1n1011nn111111"));
-static_assert(around<Tc, X_moveonly_d>("11n1n1011nn111111"));
-static_assert(around<Tc, X_only_MC_d>("11n1n1011nn111111"));
+static_assert(around<Tc, X_triv>("11c1c1011nn111111"));
+static_assert(around<Tc, X_DC_n>("11c1c1011nn111111"));
+static_assert(around<Tc, X_DC_x>("11c1c1011nn111111"));
+static_assert(around<Tc, X_DC_p>("11c1c1011nn111111"));
+static_assert(around<Tc, X_MC_x>("11c1c1011nn111111"));
+static_assert(around<Tc, X_CA_x>("11c1c1011nn111111"));
+static_assert(around<Tc, X_MA_x>("11c1c1011nn111111"));
+static_assert(around<Tc, X_CA_MA_x>("11c1c1011nn111111"));
+static_assert(around<Tc, X_MC_MA_x>("11c1c1011nn111111"));
+static_assert(around<Tc, X_only_CC_d>("11c1c1011nn111111"));
 static_assert(around<Tc, X_CC_n>("00000000000010000"));
 static_assert(around<Tc, X_CC_p>("00000000000010000"));
 static_assert(around<Tc, X_CA_n>("00000000000010000"));
@@ -52,6 +52,13 @@ static_assert(around<Tc, X_all4_n>("00000000000010000"));
 static_assert(around<Tc, X_only_CC_n>("00000000000010000"));
 static_assert(around<Tc, X_only_CA_n>("00000000000010000"));
 static_assert(around<Tc, X_pair>("00000000000010000"));
+static_assert(around<Tc, X_CC_x>("11n1n1011nn111111"));
+static_assert(around<Tc, X_DT_x>("11n1n1011nn111111"));
+static_assert(around<Tc, X_CC_MC_x>("11n1n1011nn111111"));
+static_assert(around<Tc, X_CC_CA_x>("11n1n1011nn111111"));
+static_assert(around<Tc, X_all4_x>("11n1n1011nn111111"));
+static_assert(around<Tc, X_moveonly_d>("11n1n1011nn111111"));
+static_assert(around<Tc, X_only_MC_d>("11n1n1011nn111111"));
 static_assert(around<Tc, X_MC_n>("000000000000100y0"));
 static_assert(around<Tc, X_MC_MA_n>("000000000000100y0"));
 static_assert(around<Tc, X_moveonly_n>("000000000000100y0"));
@@ -136,18 +143,12 @@ static_assert(__is_trivially_copyable(s3::T));
 namespace s4 { struct T { int i; T(const T &) = default; T &operator=(T); }; }
 static_assert(!__is_trivially_copyable(s4::T));
 namespace s5 { struct T { int i; T(const T &) = default; T &operator=(T) = delete; }; }
-#ifdef __clang__
-static_assert(!__is_trivially_copyable(s5::T));
-#endif
+static_assert(only_clang_says_no(__is_trivially_copyable(s5::T)));
 namespace s6 { struct T { int i; T(const T &, ...) = delete; T(T &&) = default; }; }
-#ifdef __clang__
-static_assert(!__is_trivially_copyable(s6::T));
-#endif
+static_assert(only_clang_says_no(__is_trivially_copyable(s6::T)));
 namespace s7 { struct T { int i; T(const T &, int = 0) = delete; T(T &&) = default; T
     &operator=(T &&) = default; }; }
-#ifdef __clang__
-static_assert(!__is_trivially_copyable(s7::T));
-#endif
+static_assert(only_clang_says_no(__is_trivially_copyable(s7::T)));
 namespace s8 { struct T { int i; T(const T &) = default; T &operator=(const T &) = default; T
     &operator=(const volatile T &) = delete; }; }
 static_assert(__is_trivially_copyable(s8::T));
@@ -222,17 +223,13 @@ static_assert(!__is_trivially_copyable(s34::T));
 // Constrained members.
 namespace s101 { template <class Z> struct Q { int i; Q(const Q &) = default; Q &operator=(const
     Q &) requires false; }; using T = Q<int>; }
-#ifdef __clang__
-static_assert(!__is_trivially_copyable(s101::T));
-#endif
+static_assert(only_clang_says_no(__is_trivially_copyable(s101::T)));
 namespace s102 { template <class Z> struct Q { int i; Q(const Q &) = default; Q &operator=(const
     Q &) requires false; Q &operator=(const Q &) = default; }; using T = Q<int>; }
 static_assert(__is_trivially_copyable(s102::T));
 namespace s103 { template <class Z> struct Q { int i; Q(const Q &) = default; Q &operator=(const
     Q &) requires false = default; }; using T = Q<int>; }
-#ifdef __clang__
-static_assert(!__is_trivially_copyable(s103::T));
-#endif
+static_assert(only_clang_says_no(__is_trivially_copyable(s103::T)));
 namespace s104 { template <class Z> struct Q { int i; Q(const Q &) = default; Q &operator=(const
     Q &) requires false = default; Q &operator=(const Q &); }; using T = Q<int>; }
 static_assert(!__is_trivially_copyable(s104::T));
@@ -263,9 +260,7 @@ static_assert(__is_trivially_copyable(s111::T));
 #endif
 namespace s112 { template <class Z> struct Q { int i; Q(const Q &) requires false = default; };
     using T = Q<int>; }
-#ifdef __clang__
-static_assert(!__is_trivially_copyable(s112::T));
-#endif
+static_assert(only_clang_says_no(__is_trivially_copyable(s112::T)));
 namespace s113 { template <class Z> struct Q { int i; Q(const Q &) requires false = default; Q(Q
     &&) requires false = default; Q &operator=(const Q &) requires false = default; Q
     &operator=(Q &&) requires false = default; }; using T = Q<int>; }
@@ -293,15 +288,11 @@ static_assert(__is_trivially_copyable(s119::T));
 namespace s120 { template <class Z> struct XX { int i; XX(const XX &) = default; XX
     &operator=(const XX &); XX &operator=(const XX &) requires true = default; }; using X =
     XX<int>; struct T { const X m; }; }
-#ifdef __clang__
-static_assert(!__is_trivially_copyable(s120::T));
-#endif
+static_assert(only_clang_says_no(__is_trivially_copyable(s120::T)));
 namespace s121 { template <class Z> struct XX { int i; XX(const XX &) = default; XX
     &operator=(const XX &) requires false; XX &operator=(const XX &) = default; }; using X =
     XX<int>; struct T { const X m; }; }
-#ifdef __clang__
-static_assert(!__is_trivially_copyable(s121::T));
-#endif
+static_assert(only_clang_says_no(__is_trivially_copyable(s121::T)));
 namespace s122 { template <class Z> struct Q { int i; Q(const Q &) = default; Q &operator=(const
     Q &) = default; Q &operator=(Q &) requires true; }; using T = Q<int>; }
 static_assert(!__is_trivially_copyable(s122::T));

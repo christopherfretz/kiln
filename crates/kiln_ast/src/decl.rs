@@ -1526,6 +1526,17 @@ impl DefinitionBits {
     pub const fn without(self, f: DefinitionBits) -> Self {
         DefinitionBits(self.0 & !f.0)
     }
+    /// clang's `isTriviallyCopyable`: no non-trivial copy or move constructor
+    /// or assignment operator, deleted or not, and a trivial destructor.
+    /// `TRIVIALLY_COPYABLE` holds kiln's answer, which is by the wording for
+    /// some classes (spec/sema-class.md §4.7.3); debug info reads this one.
+    pub const fn copies_trivially_in_clang(self) -> bool {
+        !self.contains(Self::NONTRIVIAL_COPY_CTOR)
+            && !self.contains(Self::NONTRIVIAL_MOVE_CTOR)
+            && !self.contains(Self::NONTRIVIAL_COPY_ASSIGN)
+            && !self.contains(Self::NONTRIVIAL_MOVE_ASSIGN)
+            && self.contains(Self::TRIVIAL_DTOR)
+    }
     /// A dynamic class: polymorphic or with virtual bases (clang
     /// `isDynamicClass`; not stored, spec/sema-class.md §2.9).
     pub const fn is_dynamic(self) -> bool {

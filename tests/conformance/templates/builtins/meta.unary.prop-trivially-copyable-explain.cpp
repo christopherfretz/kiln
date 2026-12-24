@@ -2,7 +2,7 @@
 // [class.prop]/1: clang 22 explains a failed __is_trivially_copyable,
 // std::is_trivially_copyable_v or std::is_trivially_copyable::value
 // requirement: bases, members, user-provided special members, references, the
-// definition.
+// definition. U declares operator= or it would be trivially copyable (WP-1452).
 //@ expect: compile-fail
 //@ strict-diags
 //@ requires: clang>=22

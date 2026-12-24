@@ -2,8 +2,9 @@
 //! keeps the callable. libstdc++ stores a trivially copyable callable in
 //! place and any other on the heap, in inline functions, of which the
 //! linker keeps one copy. So the answer of `__is_trivially_copyable` for the
-//! callables below is part of the ABI: the same for kiln, clang and g++, and
-//! the same for two language standards. (A `const std::pair` member differs
+//! callables below is part of the ABI: the same for kiln, clang and g++ (but
+//! `Plain`, where kiln follows the wording and g++, not clang), and the same
+//! for two language standards. (A `const std::pair` member differs
 //! between C++20 and C++23 in what assigns it: C++23 added assignment
 //! operators that are `const` member functions.)
 //!
@@ -46,7 +47,7 @@ inline F make(int shape, int i) {
   case 1: return Deleted(i);
   case 2: return closure(Assign(i));
   case 3: return Scalar{i};
-#ifndef WITH_GXX // trivially copyable for g++, not for clang and kiln
+#ifndef WITH_CLANG // trivially copyable by the wording, not for clang
   case 4: return Plain{{i}};
 #endif
   }
@@ -128,7 +129,7 @@ fn two_standards() {
     pair("tc-objects-std", (&k, &["-std=c++20"]), (&k, &["-std=c++23"]), &[]);
 }
 
-/// kiln with clang of the level it follows.
+/// kiln with clang of the level it follows, for the callables they agree on.
 #[test]
 fn with_clang() {
     let k = kilnpp();
@@ -140,11 +141,11 @@ fn with_clang() {
         }
         let name = format!("tc-objects-{clang}");
         let c = Path::new(clang);
-        pair(&name, (&k, &["-std=c++20", level]), (c, &["-std=c++20"]), &[]);
+        pair(&name, (&k, &["-std=c++20", level]), (c, &["-std=c++20"]), &["-DWITH_CLANG"]);
     }
 }
 
-/// kiln with g++, for the callables g++ and clang agree on.
+/// kiln with g++.
 #[test]
 fn with_gxx() {
     let k = kilnpp();
@@ -153,5 +154,5 @@ fn with_gxx() {
         eprintln!("skipped: no g++");
         return;
     }
-    pair("tc-objects-gxx", (&k, &["-std=c++20"]), (g, &["-std=c++20"]), &["-DWITH_GXX"]);
+    pair("tc-objects-gxx", (&k, &["-std=c++20"]), (g, &["-std=c++20"]), &[]);
 }

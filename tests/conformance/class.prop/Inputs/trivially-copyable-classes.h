@@ -1,7 +1,7 @@
 // The classes of the trivially copyable / trivial matrix (WP-1452,
 // class.prop/trivially-copyable-matrix*.cpp), with what [special]/6 makes
-// eligible. "del" = deleted, hence not eligible (for clang, and so for
-// kiln's `__is_trivially_copyable`, it still counts: WP-6272).
+// eligible. "del" = deleted, hence not eligible (though it still counts
+// where clang and GCC agree on that: WP-6272).
 #ifndef TRIVIALLY_COPYABLE_CLASSES_H
 #define TRIVIALLY_COPYABLE_CLASSES_H
 

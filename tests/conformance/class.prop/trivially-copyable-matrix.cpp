@@ -6,8 +6,7 @@
 // trivially copyable = at least one eligible copy/move constructor or
 // assignment operator, each eligible one trivial, and a trivial,
 // non-deleted destructor. [class.prop]/2: trivial = trivially copyable
-// with one or more eligible default constructors, all trivial. kiln
-// decides "trivially copyable" as clang does (WP-6272).
+// with one or more eligible default constructors, all trivial (WP-6272).
 // [depr.meta.types]/4: POD = trivial and standard-layout. The
 // expression-based traits ([meta.unary.prop]: overload resolution selects
 // the member) and the legacy `__has_trivial_*` (GCC's documented

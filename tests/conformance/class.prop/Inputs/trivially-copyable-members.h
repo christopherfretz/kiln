@@ -9,6 +9,11 @@ constexpr bool same(const char *want, const char *got) {
 #else
     if (w == 'y' || w == 'n') continue;
 #endif
+#if defined(__clang__) && !defined(__KILN__)
+    if (w == 'c') w = '0';
+#else
+    if (w == 'c') w = '1';
+#endif
     if (w != *got) return false;
   }
   return !*got;

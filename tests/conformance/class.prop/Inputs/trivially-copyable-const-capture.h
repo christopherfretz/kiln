@@ -3,7 +3,7 @@
 // closure with a capture has a deleted copy assignment operator and no move
 // assignment operator ([expr.prim.lambda.closure]/13), so only the class of
 // the captured object decides here, unlike in an ordinary class with a
-// `const` member (trivially-copyable-const-member.cpp).
+// `const` member (trivially-copyable-const-member.h).
 #include <utility>
 
 struct Triv { int i; };
