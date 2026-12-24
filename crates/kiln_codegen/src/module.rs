@@ -1702,12 +1702,6 @@ impl<'a> Cg<'a> {
         if ast.decls.get(d).misc().expl_inst_directive() {
             return Ok(());
         }
-        // [temp.inst]/7: a specialization this unit only declares has no
-        // initializer yet, so a definition of it would be an empty copy
-        // the linker can keep (WP-5674).
-        if self.is_declared_only_var_spec(d) {
-            return Ok(());
-        }
         // clang `EmitGlobal`: a weak reference produces no output by
         // itself; a use names its target ([`Cg::get_gvar`]).
         if ast.weakref_target(d).is_some() {
@@ -2062,11 +2056,7 @@ impl<'a> Cg<'a> {
             }
             _ => false,
         };
-        if !instantiated
-            || self.is_explicit_inst_declaration(first)
-            || self.held.contains(&first)
-            || self.is_declared_only_var_spec(first)
-        {
+        if !instantiated || self.is_explicit_inst_declaration(first) || self.held.contains(&first) {
             return None;
         }
         ast.redecls_of(first).find(|&r| {
@@ -2084,12 +2074,6 @@ impl<'a> Cg<'a> {
                     .var(r)
                     .is_some_and(|v| !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))))
         })
-    }
-
-    /// [`Ast::is_declared_only_var_spec`]: `d` is never defined here, and
-    /// a reference to it names the external symbol.
-    pub(crate) fn is_declared_only_var_spec(&self, d: DeclId) -> bool {
-        self.ast.is_declared_only_var_spec(d, &self.handed_over_vars)
     }
 
     /// [`Emit::fn_is_inline`] (spec/abi.md "Emission query").

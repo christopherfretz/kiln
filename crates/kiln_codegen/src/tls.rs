@@ -67,13 +67,9 @@ impl Cg<'_> {
     /// The defining declaration of namespace-scope or static data member
     /// variable `first` (clang `getInitializingDeclaration`'s candidate):
     /// one with an initializer, or one that is not `extern` and, in a
-    /// class, `inline`; none for a variable template specialization that
-    /// is only declared here.
+    /// class, `inline`.
     fn tls_var_def(&self, first: DeclId) -> Option<DeclId> {
         let ast = self.ast;
-        if self.is_declared_only_var_spec(first) {
-            return None;
-        }
         ast.redecls_of(first).find(|&r| {
             let Some(v) = ast.decls.var(r) else { return false };
             if v.init.is_some() {

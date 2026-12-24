@@ -94,3 +94,9 @@ pub use ns_lookup::{
     ns_closure, ns_rename_merges, rename_rewrites, resolve_ns_path,
 };
 pub use templates::SpecWrittenArgs;
+
+/// Mutant selector (throwaway).
+pub fn m5674(k: &str) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| std::env::var("K5674M").unwrap_or_default()) == k
+}

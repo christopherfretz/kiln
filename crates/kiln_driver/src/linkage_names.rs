@@ -561,9 +561,9 @@ impl Record<'_> {
                 })
             }),
             LinkageKind::Class | LinkageKind::Enum => ast.definition(d),
-            // `Cg::emit_global_var` skips a specialization that is only
-            // declared here (WP-5674).
-            _ if ast.is_declared_only_var_spec(d, &self.handed_over_vars) => None,
+            // A specialization that is only named has no definition here
+            // (`Cg::var_must_emit`, WP-5674).
+            _ if ast.is_uninstantiated_var_spec(d, &self.handed_over_vars) => None,
             _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
         }
     }

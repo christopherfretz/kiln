@@ -47,20 +47,16 @@ impl Record<'_> {
         }
         let inst = self.emit.var_instantiation_linkage(d);
         if self.emit.discardable_var(def) {
-            // As `Cg::var_must_emit`, a specialization that is only named
-            // is not retained (WP-5674).
-            let named_only = ast.is_uninstantiated_var_spec(d, &self.handed_over_vars);
-            let retained = !named_only
-                && (ast.inherited_attr(def, AttrKind::USED).is_some()
-                    || ast.static_init_fact(def).is_some_and(|fact| {
-                        fact.destruction == Some(StaticDestruction::Registered)
-                            || fact.init == StaticInit::Dynamic
-                                && ast
-                                    .decls
-                                    .var(def)
-                                    .and_then(|v| v.init)
-                                    .is_some_and(|i| self.emit.may_have_side_effects(i))
-                    }));
+            let retained = ast.inherited_attr(def, AttrKind::USED).is_some()
+                || ast.static_init_fact(def).is_some_and(|fact| {
+                    fact.destruction == Some(StaticDestruction::Registered)
+                        || fact.init == StaticInit::Dynamic
+                            && ast
+                                .decls
+                                .var(def)
+                                .and_then(|v| v.init)
+                                .is_some_and(|i| self.emit.may_have_side_effects(i))
+                });
             return if retained {
                 Emission::Always(Always::Retained)
             } else if inst.is_some() {

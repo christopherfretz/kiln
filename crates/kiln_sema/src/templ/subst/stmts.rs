@@ -836,6 +836,7 @@ impl Substituter<'_, '_, '_> {
                         (me.sema.ast.stmts.get(x).loc(), me.sema.uninit_stmt_end(x))
                     });
                     me.discarded.push((l, r));
+                    if !kiln_ast::m5674("drop2") { me.sema.drop_template_arg_uses(l, r); }
                     me.sema.act_on_compound(&[], l, r)
                 };
                 let then = match d.then {

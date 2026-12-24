@@ -148,7 +148,7 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// The source ranges of the discarded branches of constexpr `if`
     /// statements this substitution skipped ([stmt.if]/2): template
     /// arguments named there are not odr-used
-    /// (`Sema::mark_template_arg_uses`).
+    /// (`Sema::drop_template_arg_uses`).
     pub(crate) discarded: Vec<(Loc, Loc)>,
     /// A `return` of the lambda body being rebuilt failed in a call
     /// operator with a placeholder return type: the lambda-expression

@@ -3408,6 +3408,9 @@ impl Sema<'_, '_> {
                 let kind = self.odr_name_kind();
                 self.note_odr_pattern(d, at, kind);
             }
+            if self.unevaluated == 0 {
+                self.note_use_in_template_head(d, at);
+            }
             self.exc_spec_needed(d, at);
             if let Some(ule) = self.deferring_template_id_use {
                 if self.unevaluated == 0 && self.in_template() {
