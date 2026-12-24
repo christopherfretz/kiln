@@ -619,8 +619,9 @@ fn check_action(args: &Args, drv: &DiagEngine<'_>) {
     }
 }
 
-/// Writes the main output and the side dependency files; returns the exit
-/// status.
+/// Writes the main output (to `-o` only with `to_output`, see
+/// [`output_input::writes_output`]) and the side dependency files; returns
+/// the exit status.
 fn write_results(
     args: &Args,
     diag_opts: &DiagOptions,
@@ -628,9 +629,12 @@ fn write_results(
     output: &str,
     errors: u32,
     side_deps: Vec<(String, String)>,
+    to_output: bool,
 ) -> i32 {
     let mut status = i32::from(errors > 0);
-    let out_path = if args.deps.only.is_some() {
+    let out_path = if !to_output {
+        None
+    } else if args.deps.only.is_some() {
         args.deps.file.as_deref().or(args.output.as_deref())
     } else if args.action == Action::Precompile {
         // `-o` names the module file, written by the job.
@@ -1625,6 +1629,7 @@ fn run_jobs(
         return codegen_cmd::compile(args, tc, &inputs, stdin_text.as_deref(), diag_opts, io);
     }
 
+    let to_output = output_input::writes_output(args, &inputs);
     let mut output = String::new();
     let mut errors = 0u32;
     let mut side_deps: Vec<(String, String)> = Vec::new();
@@ -1768,7 +1773,7 @@ fn run_jobs(
         }
     }
 
-    write_results(args, diag_opts, io, &output, errors, side_deps)
+    write_results(args, diag_opts, io, &output, errors, side_deps, to_output)
 }
 
 /// A module file input (spec/modules.md §11.6): a `.pcm` with no `-x`

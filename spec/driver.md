@@ -4399,9 +4399,13 @@ its functions to bytecode.
   count: `-x c++ /dev/null -o /dev/null` works. The inputs are the command
   line's input files, with a `-fmodule-header=user|system` header as it is
   found; included headers, `-include` files, imported module files and
-  standard input are not compared. clang overwrites the input (under
-  `-fsyntax-only` it ignores `-o`, where kiln makes an empty file); g++ has
-  the error for `-o` (`tests/output_paths.rs`).
+  standard input are not compared. clang overwrites the input; g++ has the
+  error for `-o` (`tests/output_paths.rs`).
+- `-fsyntax-only` leaves the `-o` path alone, as clang: nothing is opened,
+  created or cut (WP-6019; before, the file was made empty). Two cases
+  have text for `-o` and write there, with the error above when it is an
+  input: a dump option (`-fdump-ast`, `-fkiln-dump-cfg`, ...) and a `.S`
+  input, whose preprocessed text clang writes there too.
 
 Driver diagnostics, in clang's wording:
 

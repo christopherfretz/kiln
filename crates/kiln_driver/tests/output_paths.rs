@@ -418,12 +418,15 @@ fn every_way_to_name_an_input_as_an_output_is_an_error() {
     // (the file, the output, the input as reported, the command line)
     #[rustfmt::skip]
     let forms: &[(&str, &str, &str, &[&str])] = &[
-        ("a.cpp", "a.cpp", "a.cpp", &["-fsyntax-only", "a.cpp", "-o", "a.cpp"]),
+        ("a.cpp", "a.cpp", "a.cpp", &["-fsyntax-only", "-fdump-ast", "a.cpp", "-o", "a.cpp"]),
+        ("p.S", "p.S", "p.S", &["-fsyntax-only", "p.S", "-o", "p.S"]),
         ("a.cpp", "./a.cpp", "a.cpp", &["-c", "a.cpp", "-o", "./a.cpp"]),
         ("b.cpp", "b.cpp", "b.cpp", &["-c", "a.cpp", "b.cpp", "-MJ", "b.cpp"]),
         ("b.cpp", "b.cpp", "b.cpp", &["-c", "a.cpp", "b.cpp", "-MD", "-MF", "b.cpp"]),
         ("b.cpp", "b.cpp", "b.cpp", &["-E", "a.cpp", "b.cpp", "-o", "b.cpp"]),
+        ("p.S", "p.S", "p.S", &["-S", "p.S", "-o", "p.S"]),
         ("b.o", "b.o", "b.o", &["a.cpp", "b.o", "-o", "b.o"]),
+        ("b.o", "b.o", "b.o", &["-c", "a.cpp", "b.o", "-o", "b.o"]),
         ("b.o", "b.o", "b.o", &["b.o", "-o", "b.o"]),
         ("a.out", "a.out", "a.out", &["-x", "c++", "a.out"]),
         ("d.o", "d.o", "d.o", &["-c", "-x", "c++", "d.o"]),
@@ -480,12 +483,15 @@ fn an_input_that_no_job_writes_to_is_no_error() {
     sources(&d);
     let kiln = |args: &[&str]| output(in_dir(Command::new(kilnpp()), &d).args(args));
     let text = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
+    std::fs::write(d.join("s.o"), "unused").unwrap();
     assert!(kiln(&["-std=c++20", "--precompile", "m.cppm"]).status.success());
     let pcm = std::fs::read(d.join("m.pcm")).unwrap();
     for args in [
         &["-S", "-emit-llvm", "m.pcm", "-fmodule-output", "-std=c++20"][..],
         &["-S", "-emit-llvm", "m.pcm", "-fmodule-output=m.pcm", "-std=c++20"],
         &["-S", "s.s"],
+        &["-S", "s.s", "-o", "s.s"],
+        &["-c", "s.o", "-o", "s.o"],
         &["-S", "-emit-llvm", "a.cpp", "-MF", "a.cpp"],
         &["-S", "-emit-llvm", "-x", "c++", "/dev/null", "-o", "null.ll"],
         // The output is there from the run before.
@@ -496,6 +502,7 @@ fn an_input_that_no_job_writes_to_is_no_error() {
         assert!(o.status.success(), "{args:?}: {}", text(&o));
     }
     assert!(std::fs::read(d.join("m.pcm")).unwrap() == pcm);
+    assert_eq!(std::fs::read(d.join("s.o")).unwrap(), b"unused");
     let before = tree(&d);
     let o = kiln(&["-c", "none.cpp", "-o", "a.cpp"]);
     assert!(text(&o).contains("no such file or directory: 'none.cpp'"), "{}", text(&o));
@@ -559,4 +566,34 @@ fn a_failed_write_leaves_no_part_of_a_file() {
             assert_eq!(temporaries(at), [""; 0], "{}", k.name);
         }
     }
+}
+
+/// `-fsyntax-only` without a dump writes nothing to `-o`, as clang: no new
+/// file, a file or the source itself there stays, with one input and with
+/// two. A dump, and the text of a `.S`, go to it.
+#[test]
+fn a_syntax_check_does_not_touch_the_output_path() {
+    let d = scratch::scratch("out-syntax");
+    sources(&d);
+    std::fs::write(d.join("b.cpp"), "int h();\n").unwrap();
+    std::fs::write(d.join("p.S"), "#define X 1\n.long X\n").unwrap();
+    std::fs::write(d.join("old"), "OLD").unwrap();
+    symlink("a.cpp", d.join("T")).unwrap();
+    symlink("none", d.join("dangling")).unwrap();
+    let kiln = |args: &[&str]| {
+        let o = output(in_dir(Command::new(kilnpp()), &d).arg("-fsyntax-only").args(args));
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(o.stdout.is_empty(), "{args:?}");
+    };
+    let before = tree(&d);
+    for out in ["new", "old", "a.cpp", "T", "dangling", "no-dir/new"] {
+        kiln(&["a.cpp", "-o", out]);
+        kiln(&["a.cpp", "b.cpp", "-o", out]);
+        assert!(tree(&d) == before, "-o {out}");
+    }
+    kiln(&["a.cpp", "-fdump-ast", "-o", "old"]);
+    let dump = std::fs::read_to_string(d.join("old")).unwrap();
+    assert!(dump.contains("FunctionDecl"), "{dump}");
+    kiln(&["p.S", "-o", "new"]);
+    assert!(std::fs::read_to_string(d.join("new")).unwrap().contains(".long 1"));
 }

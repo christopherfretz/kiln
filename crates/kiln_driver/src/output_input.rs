@@ -10,7 +10,7 @@ use crate::codegen_cmd::{self, Phase};
 use crate::constexpr_opts::ProfileOut;
 use crate::deps::{DepDest, dep_destination};
 use crate::toolchain::Toolchain;
-use crate::{pch, pp_cmd, time_trace};
+use crate::{pch, pch_snapshot, pp_cmd, time_trace};
 
 /// What tells two files apart: a regular file's device and inode.
 #[cfg(unix)]
@@ -69,9 +69,21 @@ pub(crate) fn clash(args: &Args, tc: &Toolchain, inputs: &[&Input]) -> Option<(S
     None
 }
 
+/// Whether a run that is not compiled (`-E`, `-M`, `-fsyntax-only`, ...)
+/// writes to `-o`: `-fsyntax-only` only a dump or the text of a `.S`. A
+/// plain one leaves the path alone, as clang.
+pub(crate) fn writes_output(args: &Args, inputs: &[&Input]) -> bool {
+    args.action != Action::SyntaxOnly
+        || args.deps.only.is_some()
+        || pch_snapshot::dump_option(args).is_some()
+        || inputs.iter().any(|i| i.asm == Some(AsmKind::Cpp))
+}
+
 /// The paths the jobs of `inputs` write to, named on the command line or
 /// derived from it.
 fn outputs(args: &Args, inputs: &[&Input]) -> Vec<String> {
+    let compiles =
+        matches!(args.action, Action::Compile | Action::Link) && args.deps.only.is_none();
     // `-MJ -` is a file of that name; elsewhere `-` is standard output.
     let mut out: Vec<String> = args.deps.cdb_fragment.iter().cloned().collect();
     let mut add = |path: String| {
@@ -83,7 +95,10 @@ fn outputs(args: &Args, inputs: &[&Input]) -> Vec<String> {
         if let Some(path) = args.deps.file.as_ref().or(args.output.as_ref()) {
             add(path.clone());
         }
-    } else if let Some(path) = &args.output {
+    } else if let Some(path) = args.output.as_ref().filter(|_| !compiles)
+        && writes_output(args, inputs)
+    {
+        // `-c` and a link: below.
         add(path.clone());
     }
     if let Some(path) = &args.constexpr.report {
@@ -92,15 +107,13 @@ fn outputs(args: &Args, inputs: &[&Input]) -> Vec<String> {
     if let Some(ProfileOut::File(path)) = &args.constexpr.profile {
         add(path.clone());
     }
-    let compiles =
-        matches!(args.action, Action::Compile | Action::Link) && args.deps.only.is_none();
     let phase = Phase::of(args);
     let is_unit = |i: &Input| compiles && args.header_unit_of(i).is_some();
     let links = compiles
         && phase == Phase::Link
         && inputs.iter().any(|i| !is_unit(i) && !pch::is_producer(args, i));
-    if links && args.output.is_none() {
-        add("a.out".to_owned());
+    if links {
+        add(args.output.clone().unwrap_or_else(|| "a.out".to_owned()));
     }
     let traces = time_trace::settings(args).ok().flatten().is_some();
     for input in inputs {
@@ -108,6 +121,7 @@ fn outputs(args: &Args, inputs: &[&Input]) -> Vec<String> {
         let producer = !unit && pch::is_producer(args, input);
         let source = compiles && !unit && !producer;
         if source && !codegen_cmd::is_source(input) {
+            // `-c a.o -o a.o`: unused, nothing is written.
             continue;
         }
         // The job's main output, as `time_trace::path` wants it; written
@@ -119,10 +133,11 @@ fn outputs(args: &Args, inputs: &[&Input]) -> Vec<String> {
             (!is_module_file(args, input)).then(|| pp_cmd::precompile_output(args, &input.path))
         } else if producer {
             Some(pch::output_path(args, input, links))
-        } else if !source || input.asm.is_some() && !matches!(phase, Phase::Object | Phase::Link) {
-            // `-E`, `-fsyntax-only`, and an assembly input that is at most
-            // preprocessed: to `-o`, added above, or standard output.
+        } else if !source {
             None
+        } else if input.asm.is_some() && matches!(phase, Phase::IrText | Phase::Assembly) {
+            // Preprocessed (`.S`) or unused (`.s`).
+            args.output.clone().filter(|_| input.asm == Some(AsmKind::Cpp))
         } else if phase == Phase::Link {
             Some(codegen_cmd::default_output(&input.path, Phase::Object))
         } else {
@@ -168,4 +183,21 @@ fn outputs(args: &Args, inputs: &[&Input]) -> Vec<String> {
 fn is_module_file(args: &Args, input: &Input) -> bool {
     Path::new(&input.path).extension().is_some_and(|e| e == "pcm")
         && crate::is_module_file_input(args, input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Configure scripts compile the null device onto itself: it is no
+    /// input that an output could overwrite.
+    #[test]
+    fn only_regular_files_are_compared() {
+        assert_eq!(regular_file(Path::new("/dev/null")), None);
+        assert_eq!(regular_file(Path::new(env!("CARGO_MANIFEST_DIR"))), None);
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(regular_file(&file).is_some());
+        let again = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/../Cargo.toml");
+        assert_eq!(regular_file(&file), regular_file(&again));
+    }
 }
