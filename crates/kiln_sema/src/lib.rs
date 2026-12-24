@@ -3015,3 +3015,16 @@ fn is_sfinae_failure(id: DiagId) -> bool {
 fn is_failure_diag(id: DiagId) -> bool {
     id.class() == DiagClass::Error || id.is_default_error() || is_sfinae_failure(id)
 }
+
+/// Throwaway mark: entries into WP-5845's new path.
+pub static NEW_PATH_MARKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Throwaway mark: one line per unit that reached its end.
+pub fn log_new_path_marks() {
+    use std::io::Write;
+    if let Some(p) = std::env::var_os("KILN_MARK_LOG") {
+        let n = NEW_PATH_MARKS.load(std::sync::atomic::Ordering::SeqCst);
+        let mut f = std::fs::OpenOptions::new().append(true).create(true).open(p).unwrap();
+        f.write_all(format!("end {} entered={n}\n", std::env::var("KILN_MARK_ID").unwrap_or_default()).as_bytes()).unwrap();
+    }
+}

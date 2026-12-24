@@ -232,6 +232,7 @@ impl Parser<'_, '_> {
         // Instantiation never stops without a fatal error on the engine
         // (spec/driver.md "Front-end library entry", WP-5444).
         self.s.report_unreported_instantiation_stop();
+        kiln_sema::log_new_path_marks();
         if self.s.diags.has_fatal() {
             self.unit_stop =
                 Some(crate::UnitStop { in_parse: stopped_in_parse, instantiation_cut });

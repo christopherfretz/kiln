@@ -700,6 +700,9 @@ impl Sema<'_, '_> {
         // nothing may be stored or read under the key for it.
         let as_written =
             self.clang_compat < 22 && self.holds_inst_dependent_value(conv.sugared, conv.canonical);
+        if as_written {
+            crate::NEW_PATH_MARKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         if as_written && let Some(u) = self.alias_type_by_value(name, tmpl, conv, loc) {
             if check_availability
                 && let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern)
