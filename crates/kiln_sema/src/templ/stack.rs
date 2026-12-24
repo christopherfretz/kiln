@@ -847,6 +847,32 @@ impl Sema<'_, '_> {
         self.push_inst_frame_with_owner(FrameKind::ConstraintSubstitution, tu, tu, poi, true)
     }
 
+    /// Reports that the frame given exceeds the depth limit and stops
+    /// instantiation.
+    pub(crate) fn stop_at_depth_limit(
+        &mut self,
+        kind: FrameKind,
+        entity: DeclId,
+        template: DeclId,
+        poi: Loc,
+        sfinae: Option<bool>,
+    ) {
+        // As clang, the frame that exceeds the limit is part of the
+        // backtrace (`R<1024>` with the default depth).
+        self.inst.stack.push(InstFrame::shown(kind, entity, template, poi, sfinae));
+        let note = self.diag(DiagId::note_template_recursion_depth, poi);
+        let d = self
+            .diag(DiagId::sema_template_recursion_depth, poi)
+            .arg(self.inst.limits.depth)
+            .with_note(note);
+        // Instantiation stops here whatever happens to the error, so
+        // nothing may hold it back (WP-5444).
+        self.emit_stopping_fatal(d);
+        let _ = self.inst.stack.pop();
+        self.inst.fatal = true;
+        self.ast.written_refs.note_instantiation_gap();
+    }
+
     fn push_inst_frame_with_owner(
         &mut self,
         kind: FrameKind,
@@ -897,20 +923,7 @@ impl Sema<'_, '_> {
             kind.is_instantiation() && self.inst.stack.depth() >= self.inst.limits.depth
         };
         if over {
-            // As clang, the frame that exceeds the limit is part of the
-            // backtrace (`R<1024>` with the default depth).
-            self.inst.stack.push(InstFrame::shown(kind, entity, template, poi, sfinae));
-            let note = self.diag(DiagId::note_template_recursion_depth, poi);
-            let d = self
-                .diag(DiagId::sema_template_recursion_depth, poi)
-                .arg(self.inst.limits.depth)
-                .with_note(note);
-            // Instantiation stops here whatever happens to the error, so
-            // nothing may hold it back (WP-5444).
-            self.emit_stopping_fatal(d);
-            let _ = self.inst.stack.pop();
-            self.inst.fatal = true;
-            self.ast.written_refs.note_instantiation_gap();
+            self.stop_at_depth_limit(kind, entity, template, poi, sfinae);
             return false;
         }
         self.record_instantiation_frame(kind, entity, template, local_trial);
@@ -1498,21 +1511,27 @@ mod tests {
         assert!(stack.set_aside(4).is_empty());
     }
 
-    /// WP-5802: a normalization after instantiation stopped leaves the state
-    /// it began with and keeps no answer; one asked for while it is being
-    /// formed fails without an answer kept.
+    /// WP-5802: a normal form asked for while it is being formed is formed
+    /// again and not kept, as often as the depth limit allows; then
+    /// instantiation stops with the limit's error. A normalization after that
+    /// leaves the state it began with and keeps no answer.
     #[test]
-    fn a_stopped_normal_form_keeps_nothing() {
+    fn a_normal_form_formed_inside_itself_is_not_kept() {
         use crate::templ::concepts::NormalForm;
-        with_depth(0, |s, engine| {
+        with_depth(3, |s, engine| {
             let key = s.ast.tu;
             let e = s.act_on_bool_literal(true, Loc::INVALID);
             s.inst.concepts.forming.push(key);
+            for runs in 1..=3 {
+                assert!(matches!(s.normal_form(key, &[e]), NormalForm::Form(_)));
+                assert_eq!(s.inst.concepts.unkept_forms, runs);
+                assert_eq!(s.inst.concepts.forming, [key]);
+                assert!(!s.inst.concepts.normal_forms.contains_key(&key));
+            }
+            assert!(!engine.has_fatal());
             assert_eq!(s.normal_form(key, &[e]), NormalForm::Failed);
-            assert_eq!(s.inst.concepts.forming, [key]);
-            s.inst.concepts.forming.clear();
-            assert!(!s.push_inst_frame(FrameKind::ConceptCheck, key, key, Loc::INVALID));
             assert!(engine.has_fatal());
+            s.inst.concepts.forming.clear();
             s.ast.templates.dependent_depth = 3;
             s.inst.suppress_access.set(true);
             assert_eq!(s.normal_form(key, &[e]), NormalForm::Failed);

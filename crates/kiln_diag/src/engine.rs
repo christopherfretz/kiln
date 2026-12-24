@@ -349,6 +349,12 @@ impl<'sm> DiagEngine<'sm> {
         self.errors.load(Ordering::Acquire) + self.held_count(0)
     }
 
+    /// Errors printed so far (fatal errors included): those a capture holds
+    /// are not counted, they may never be printed.
+    pub fn printed_error_count(&self) -> u32 {
+        self.errors.load(Ordering::Acquire)
+    }
+
     /// Errors emitted so far whose id is an error by default (fatal
     /// errors included): clang `hasUncompilableErrorOccurred`. A warning
     /// promoted by `-Werror` counts for the exit status
