@@ -4,7 +4,7 @@
 // as soon as the closure type is complete (WP-5832); no move assignment
 // operator is declared, so moving into one is ill-formed too. The copy and
 // move constructors stay.
-//@ std: c++14..
+//@ std: c++20
 //@ expect: compile-ok
 //@ strict-diags
 struct N { // non-trivial, not deleted

@@ -8,6 +8,16 @@
 //@ strict-diags
 //@ args: -Wall
 //@ skip(clang): clang diagnoses the error at the template's definition
+//@ diag: 71:25 warning "implicit conversion from 'int' to 'unsigned char' changes value from 301 to 45"
+//@ diag: 70:36 note "in instantiation of default member initializer 'Warned<Later2, Old>::k' requested here"
+//@ diag: 75:32 note "in evaluation of exception specification for 'Warned<Later2, Old>::Warned' needed here"
+//@ diag: 78:3 note "in evaluation of exception specification for 'W::W' needed here"
+//@ diag: 72:14 warning "'old' is deprecated: x"
+//@ diag: 70:36 note "in instantiation of default member initializer 'Warned<Later2, Old>::m' requested here"
+//@ diag: 68:16 note "'old' has been explicitly marked deprecated here"
+//@ diag: 73:14 warning "'old' is deprecated: x"
+//@ diag: 70:36 note "in instantiation of default member initializer 'Warned<Later2, Old>::n' requested here"
+//@ diag: 68:16 note "'old' has been explicitly marked deprecated here"
 struct No {};
 template <class T, bool B> struct S { static constexpr int v = 1; };
 
@@ -58,7 +68,7 @@ struct Later2;
 struct Old { [[deprecated("x")]] static constexpr int old = 1; };
 template <class U> struct Q { Q() noexcept(sizeof(U) == 4) {} };
 template <class U, class O> struct Warned {
-  unsigned char k = noexcept(Q<U>()) + 300;
+  unsigned char k = 300 + noexcept(Q<U>());
   int m = O::old + noexcept(Q<U>());
   int n = O::old;
 };

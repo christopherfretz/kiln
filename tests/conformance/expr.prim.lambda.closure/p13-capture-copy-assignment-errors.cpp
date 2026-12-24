@@ -1,7 +1,7 @@
 // [expr.prim.lambda.closure]/13: assigning to a closure whose capture has a
 // class with a non-trivial copy assignment operator, or to a class that
 // holds one, is ill-formed (WP-5832; p13-capture-copy-assignment.cpp).
-//@ std: c++17..
+//@ std: c++20
 //@ expect: compile-fail
 //@ strict-diags
 //@ diag: 42:33 error "object of type 'L' (aka '(lambda at tests/conformance/expr.prim.lambda.closure/p13-capture-copy-assignment-errors.cpp:37:10)') cannot be assigned because its copy assignment operator is implicitly deleted"

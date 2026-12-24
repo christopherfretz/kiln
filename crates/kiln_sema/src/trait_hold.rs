@@ -115,15 +115,21 @@ impl Sema<'_, '_> {
     }
 
     /// Whether what would be computed now belongs to a computation that
-    /// has failed: no one reads it.
+    /// has failed: no one reads it. Asked before a step begins, where the
+    /// trait's own SFINAE context can still be the innermost one.
     pub(crate) fn trait_computation_void(&self) -> bool {
-        self.trait_error_held() && self.trait_hold_covers()
+        self.trait_error_held() && self.trait_hold_reaches()
     }
 
-    /// Whether the open trait hold covers an error raised now: it belongs
-    /// to the computation of an implicit exception specification, and
-    /// each step open within it can be put back.
+    /// Whether the open trait hold covers an error raised now. One in the
+    /// trait's own SFINAE context answers the trait.
     pub(crate) fn trait_hold_covers(&self) -> bool {
+        !self.sfinae_traps() && self.trait_hold_reaches()
+    }
+
+    /// Whether the open trait hold is in the computation of an implicit
+    /// exception specification of which each open step can be put back.
+    fn trait_hold_reaches(&self) -> bool {
         let l = self.subst_ledger.borrow();
         let Some(h) = &l.trait_hold else { return false };
         let captured = self
@@ -137,7 +143,6 @@ impl Sema<'_, '_> {
             return false;
         };
         !captured
-            && !self.sfinae_traps()
             && self.inst.stack.frames.iter().enumerate().skip(h.frames).all(|(i, f)| {
                 matches!(f.kind, FrameKind::ExceptionSpec | FrameKind::Nsdmi)
                     || (i < first.inst_depth && f.sfinae == Some(true))
