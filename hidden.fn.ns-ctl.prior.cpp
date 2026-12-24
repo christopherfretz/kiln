@@ -1,0 +1,3 @@
+int f();
+__attribute__((visibility("hidden"))) int f();
+int f() { return 1; }

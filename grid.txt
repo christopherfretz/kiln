@@ -1,0 +1,121 @@
+program                                    kiln22    clang22   kiln19    clang19   g++13     g++14     g++16    
+section.fn.block.prior                     yes       yes       yes       yes       no        no        no       
+section.fn.block.no-prior                  yes       yes       yes       yes       no        no        no       
+section.fn.block-unused-tmpl.prior         yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-unused-tmpl.no-prior      no        no        no        no        no        no        no       
+section.fn.block-inst-tmpl.prior           yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-inst-tmpl.no-prior        yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-no-use.prior              yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-no-use.no-prior           yes       yes       yes       yes       no        no        no       
+section.fn.block-inst-tmpl-no-use.prior    yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-inst-tmpl-no-use.no-prior yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.friend.prior                    yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+section.fn.friend.no-prior                 yes       yes       yes       yes       yes       yes       yes      
+section.fn.friend-unused-tmpl.prior        no        no        no        no        no        no        no       
+section.fn.friend-unused-tmpl.no-prior     no        no        no        no        no        no        no       
+section.fn.friend-inst-tmpl.prior          yes       no        yes       no        no        yes       yes       DIFF22 DIFF19
+section.fn.friend-inst-tmpl.no-prior       yes       yes       yes       yes       no        yes       yes      
+section.fn.ns-ctl.prior                    yes       yes       yes       yes       yes       yes       yes      
+section.fn.ns-ctl.no-prior                 yes       yes       yes       yes       yes       yes       yes      
+section.var.block.prior                    yes       yes       yes       yes       rej       rej       rej      
+section.var.block.no-prior                 yes       yes       yes       yes       rej       rej       rej      
+section.var.block-unused-tmpl.prior        yes       no        yes       no        rej       rej       rej       DIFF22 DIFF19
+section.var.block-unused-tmpl.no-prior     no        no        no        no        rej       rej       rej      
+section.var.block-inst-tmpl.prior          yes       no        yes       no        rej       rej       rej       DIFF22 DIFF19
+section.var.block-inst-tmpl.no-prior       no        no        no        no        rej       rej       rej      
+section.var.block-no-use.prior             yes       no        yes       no        rej       rej       rej       DIFF22 DIFF19
+section.var.block-no-use.no-prior          yes       yes       yes       yes       rej       rej       rej      
+section.var.block-inst-tmpl-no-use.prior   yes       no        yes       no        rej       rej       rej       DIFF22 DIFF19
+section.var.block-inst-tmpl-no-use.no-prior no        no        no        no        rej       rej       rej      
+section.var.ns-ctl.prior                   yes       yes       yes       yes       yes       yes       yes      
+section.var.ns-ctl.no-prior                yes       yes       yes       yes       yes       yes       yes      
+weak.fn.block.prior                        yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block.no-prior                     yes       yes       yes       yes       yes       yes       yes      
+weak.fn.block-unused-tmpl.prior            yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-unused-tmpl.no-prior         no        no        no        no        no        no        no       
+weak.fn.block-inst-tmpl.prior              yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-inst-tmpl.no-prior           yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-no-use.prior                 yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-no-use.no-prior              yes       yes       yes       yes       yes       yes       yes      
+weak.fn.block-inst-tmpl-no-use.prior       yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-inst-tmpl-no-use.no-prior    yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.friend.prior                       yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+weak.fn.friend.no-prior                    yes       yes       yes       yes       yes       yes       yes      
+weak.fn.friend-unused-tmpl.prior           no        no        no        no        no        no        no       
+weak.fn.friend-unused-tmpl.no-prior        no        no        no        no        no        no        no       
+weak.fn.friend-inst-tmpl.prior             yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+weak.fn.friend-inst-tmpl.no-prior          yes       yes       yes       yes       yes       yes       yes      
+weak.fn.ns-ctl.prior                       yes       yes       yes       yes       yes       yes       yes      
+weak.fn.ns-ctl.no-prior                    yes       yes       yes       yes       yes       yes       yes      
+weak.var.block.prior                       yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block.no-prior                    yes       yes       yes       yes       yes       yes       yes      
+weak.var.block-unused-tmpl.prior           yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block-unused-tmpl.no-prior        no        no        no        no        no        no        no       
+weak.var.block-inst-tmpl.prior             yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block-inst-tmpl.no-prior          no        no        no        no        no        no        no       
+weak.var.block-no-use.prior                yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block-no-use.no-prior             yes       yes       yes       yes       yes       yes       yes      
+weak.var.block-inst-tmpl-no-use.prior      yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block-inst-tmpl-no-use.no-prior   no        no        no        no        no        no        no       
+weak.var.ns-ctl.prior                      yes       yes       yes       yes       yes       yes       yes      
+weak.var.ns-ctl.no-prior                   yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.block.prior                      yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block.no-prior                   yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.block-unused-tmpl.prior          yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block-unused-tmpl.no-prior       no        no        no        no        yes       yes       yes      
+hidden.fn.block-inst-tmpl.prior            yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block-inst-tmpl.no-prior         no        no        no        no        yes       yes       yes      
+hidden.fn.block-no-use.prior               yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block-no-use.no-prior            yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.block-inst-tmpl-no-use.prior     yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block-inst-tmpl-no-use.no-prior  no        no        no        no        yes       yes       yes      
+hidden.fn.friend.prior                     yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+hidden.fn.friend.no-prior                  yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.friend-unused-tmpl.prior         no        no        no        no        no        no        no       
+hidden.fn.friend-unused-tmpl.no-prior      no        no        no        no        no        no        no       
+hidden.fn.friend-inst-tmpl.prior           no        no        no        no        no        no        no       
+hidden.fn.friend-inst-tmpl.no-prior        yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.ns-ctl.prior                     yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.ns-ctl.no-prior                  yes       yes       yes       yes       yes       yes       yes      
+hidden.var.block.prior                     yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block.no-prior                  yes       yes       yes       yes       yes       yes       yes      
+hidden.var.block-unused-tmpl.prior         yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-unused-tmpl.no-prior      no        no        no        no        yes       yes       yes      
+hidden.var.block-inst-tmpl.prior           yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-inst-tmpl.no-prior        no        no        no        no        yes       yes       yes      
+hidden.var.block-no-use.prior              yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-no-use.no-prior           yes       yes       yes       yes       yes       yes       yes      
+hidden.var.block-inst-tmpl-no-use.prior    yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-inst-tmpl-no-use.no-prior no        no        no        no        yes       yes       yes      
+hidden.var.ns-ctl.prior                    yes       yes       yes       yes       yes       yes       yes      
+hidden.var.ns-ctl.no-prior                 yes       yes       yes       yes       yes       yes       yes      
+asm.fn.block.prior                         yes       yes       yes       yes       yes       yes       yes      
+asm.fn.block.no-prior                      yes       yes       yes       yes       yes       yes       yes      
+asm.fn.block-unused-tmpl.prior             yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.fn.block-unused-tmpl.no-prior          no        no        no        no        no        no        no       
+asm.fn.block-inst-tmpl.prior               yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.fn.block-inst-tmpl.no-prior            yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.fn.block-no-use.prior                  yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-no-use.no-prior               yes       yes       yes       yes       yes       yes       yes      
+asm.fn.block-inst-tmpl-no-use.prior        yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.fn.block-inst-tmpl-no-use.no-prior     yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.fn.friend.prior                        no        no        no        no        no        no        no       
+asm.fn.friend.no-prior                     no        yes       no        yes       no        no        no        DIFF22 DIFF19
+asm.fn.friend-unused-tmpl.prior            no        no        no        no        no        no        no       
+asm.fn.friend-unused-tmpl.no-prior         no        no        no        no        no        no        no       
+asm.fn.friend-inst-tmpl.prior              no        no        no        no        no        no        no       
+asm.fn.friend-inst-tmpl.no-prior           no        yes       no        yes       no        no        no        DIFF22 DIFF19
+asm.fn.ns-ctl.prior                        yes       yes       yes       yes       yes       yes       yes      
+asm.fn.ns-ctl.no-prior                     yes       yes       yes       yes       yes       yes       yes      
+asm.var.block.prior                        yes       yes       yes       yes       yes       yes       yes      
+asm.var.block.no-prior                     yes       yes       yes       yes       yes       yes       yes      
+asm.var.block-unused-tmpl.prior            yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.var.block-unused-tmpl.no-prior         no        no        no        no        no        no        no       
+asm.var.block-inst-tmpl.prior              yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.var.block-inst-tmpl.no-prior           yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.var.block-no-use.prior                 yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-no-use.no-prior              yes       yes       yes       yes       yes       yes       yes      
+asm.var.block-inst-tmpl-no-use.prior       yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.var.block-inst-tmpl-no-use.no-prior    yes       no        yes       no        no        no        no        DIFF22 DIFF19
+asm.var.ns-ctl.prior                       yes       yes       yes       yes       yes       yes       yes      
+asm.var.ns-ctl.no-prior                    yes       yes       yes       yes       yes       yes       yes      
