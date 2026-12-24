@@ -1478,6 +1478,30 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// -Wshadow for the init-captures of lambda `id`. clang checks them
+    /// first, then the parameters (`ActOnLambdaExpressionAfterIntroducer`,
+    /// `ActOnStartOfLambdaDefinition`).
+    fn check_init_capture_shadow(&mut self, id: LambdaId) {
+        if !self.diags.is_enabled(DiagId::sema_decl_shadow) {
+            return;
+        }
+        // Out of scope while checked: each is found by lookup from
+        // its introducer on.
+        let vars = self
+            .lambdas
+            .iter_mut()
+            .rev()
+            .find(|s| s.id == id)
+            .map(|s| std::mem::take(&mut s.init_cap_vars))
+            .unwrap_or_default();
+        for &(name, v) in &vars {
+            self.check_shadow(v, name);
+        }
+        if let Some(s) = self.lambdas.iter_mut().rev().find(|s| s.id == id) {
+            s.init_cap_vars = vars;
+        }
+    }
+
     /// Opens the body of call operator `f`: the enclosing function's
     /// state and the current full-expression's are saved, the
     /// parameters enter a new function scope.
@@ -1545,27 +1569,8 @@ impl Sema<'_, '_> {
             .function(f)
             .map(|x| self.ast.lists.iter::<DeclId>(x.params).collect())
             .unwrap_or_default();
-        // clang checks the init-captures for shadowing first, then the
-        // parameters (`ActOnLambdaExpressionAfterIntroducer`,
-        // `ActOnStartOfLambdaDefinition`).
-        if let Some(id) = id
-            && self.diags.is_enabled(DiagId::sema_decl_shadow)
-        {
-            // Out of scope while checked: each is found by lookup from
-            // its introducer on.
-            let vars = self
-                .lambdas
-                .iter_mut()
-                .rev()
-                .find(|s| s.id == id)
-                .map(|s| std::mem::take(&mut s.init_cap_vars))
-                .unwrap_or_default();
-            for &(name, v) in &vars {
-                self.check_shadow(v, name);
-            }
-            if let Some(s) = self.lambdas.iter_mut().rev().find(|s| s.id == id) {
-                s.init_cap_vars = vars;
-            }
+        if let Some(id) = id {
+            self.check_init_capture_shadow(id);
         }
         for p in params {
             if let Some(sym) = self.ast.decls.get(p).name().as_ident() {
