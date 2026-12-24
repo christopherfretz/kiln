@@ -1,6 +1,7 @@
 //! Variable linkage decisions shared with object generation.
+use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclKind, TemplLinkKind, TlsKind};
-use kiln_ast::expr::{CastKind, ExprKind};
+use kiln_ast::expr::{CastKind, ExprKind, ValueCategory};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{DeclId, ExprId};
@@ -151,11 +152,17 @@ impl Emit<'_> {
         }
     }
 
-    /// Whether the initializer has a possible side effect before constant folding.
+    /// Whether the initializer has a possible side effect before constant
+    /// folding (clang `Expr::HasSideEffects` with possible effects). A
+    /// default member initializer, a default argument and a lambda's
+    /// captures are evaluated where they are used, although the using
+    /// expression does not own them ([`kiln_ast::expr::ExprArena::children`]).
     pub fn may_have_side_effects(&self, e: ExprId) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let mut stack = vec![e];
+        // A field's initializer is shared by its uses: looked at once.
+        let mut fields: Vec<DeclId> = Vec::new();
         while let Some(x) = stack.pop() {
             match exprs.get(x).kind() {
                 ExprKind::UnaryOperator if exprs.unary_op(x).is_inc_dec() => return true,
@@ -164,10 +171,51 @@ impl Emit<'_> {
                 {
                     return true;
                 }
+                // A call to a `const` or `pure` function has the effects of
+                // its operands.
                 ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral
+                | ExprKind::UserDefinedLiteral => {
+                    if kiln_ast::side_effects::callee_decl(ast, x).is_none_or(|f| {
+                        ast.inherited_attr(f, AttrKind::CONST).is_none()
+                            && ast.inherited_attr(f, AttrKind::PURE).is_none()
+                    }) {
+                        return true;
+                    }
+                    exprs.children_into(x, &ast.lists, &mut stack);
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    let field = exprs.default_init_field(x);
+                    if fields.contains(&field) {
+                        continue;
+                    }
+                    fields.push(field);
+                    match ast.decls.field(field).and_then(|f| f.init) {
+                        Some(init) => stack.push(init),
+                        None => return true,
+                    }
+                }
+                ExprKind::CXXDefaultArgExpr => {
+                    match ast.decls.param(exprs.default_arg_param(x)).and_then(|p| p.default_arg) {
+                        Some(arg) => stack.push(arg),
+                        None => return true,
+                    }
+                }
+                ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
+                    match exprs.selected_operand(x) {
+                        Some(chosen) => stack.push(chosen),
+                        None => return true,
+                    }
+                }
+                // [expr.dynamic.cast]/9: a failed cast to a reference throws.
+                ExprKind::CXXDynamicCastExpr
+                    if exprs.cast_kind(x) == CastKind::Dynamic
+                        && exprs.get(x).value_category() != ValueCategory::PRValue =>
+                {
+                    return true;
+                }
+                ExprKind::StmtExpr
                 | ExprKind::CXXNewExpr
                 | ExprKind::CXXDeleteExpr
                 | ExprKind::AtomicExpr
@@ -201,9 +249,11 @@ impl Emit<'_> {
                 {
                     return true;
                 }
+                // Not evaluated (a `CXXTypeidExpr` here is not potentially
+                // evaluated); the body of a lambda is not either.
                 ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
-                | ExprKind::LambdaExpr
+                | ExprKind::CXXTypeidExpr
                 | ExprKind::RequiresExpr => {}
                 _ => exprs.children_into(x, &ast.lists, &mut stack),
             }
