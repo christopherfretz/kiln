@@ -395,3 +395,116 @@ fn variable_template_defined_after_its_use() {
         ],
     );
 }
+
+/// WP-5674: a variable specialization named in a template without depending
+/// on the template's parameters starts when the template is instantiated,
+/// never without that: the 14 forms by 3 kinds of variable of
+/// `tests/conformance/temp.inst/Inputs/var-template-start-forms.h`, with the
+/// templates in the unit itself, a precompiled header, a replayed module and
+/// a declaration image, and the instantiations in the unit. Checked for each
+/// start call in the IR, and for the facts.
+#[test]
+fn variable_template_starts() {
+    let inputs =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/temp.inst/Inputs");
+    let input = |name: &str| std::fs::read_to_string(inputs.join(name)).unwrap();
+    let (forms, uses) = (input("var-template-start-forms.h"), input("var-template-start-check.h"));
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for target in ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-unknown-linux-gnu"] {
+            let s = Scratch::new("starts");
+            let run = |args: &[&str]| {
+                let mut c = Command::new(kiln());
+                c.args(["-std=c++20", "-w", "-v", level, target]).args(args);
+                let o = c.output().unwrap();
+                let err = String::from_utf8_lossy(&o.stderr).into_owned();
+                assert!(o.status.success(), "{args:?}: {err}");
+                err
+            };
+            let on = "-fkiln-static-init-facts";
+            let image = "-fkiln-bmi-image";
+            let header = s.write("forms.h", &forms);
+            let interface = format!("export module forms;\n#define EXPORT export\n{forms}");
+            let interface = s.write("forms.cppm", &interface);
+            let (pch, pcm, ipcm) = (s.path("f.pch"), s.path("m.pcm"), s.path("i.pcm"));
+            run(&[on, "-x", "c++-header", &header, "-o", &pch]);
+            run(&["--precompile", &interface, "-o", &pcm]);
+            run(&[image, "--precompile", &interface, "-o", &ipcm]);
+            let text = s.write("text.cpp", &format!("{forms}{uses}"));
+            let restored = s.write("restored.cpp", &uses);
+            let import = s.write("import.cpp", &format!("import forms;\n{uses}"));
+            let (module, from_image) =
+                (format!("-fmodule-file=forms={pcm}"), format!("-fmodule-file=forms={ipcm}"));
+            for (route, args, main, note) in [
+                ("text", &[][..], &text, ""),
+                ("pch", &["-include-pch", pch.as_str()][..], &restored, "snapshot matches"),
+                ("module", &[module.as_str()][..], &import, ""),
+                (
+                    "image",
+                    &[image, from_image.as_str()][..],
+                    &import,
+                    "imported 'forms' from its declaration image",
+                ),
+            ] {
+                let ir = |facts: &[&str]| {
+                    let out = s.path("out.ll");
+                    let err =
+                        run(&[args, facts, &["-S", "-emit-llvm", main.as_str(), "-o", &out]]
+                            .concat());
+                    assert!(err.contains(note), "{route}: {err}");
+                    std::fs::read_to_string(out).unwrap()
+                };
+                let with = ir(&[on]);
+                assert_eq!(with, ir(&[]), "{route} {level} {target}");
+                let mut starts: Vec<(u32, u32)> = with
+                    .lines()
+                    .filter(|l| l.contains(" call ") && l.contains("5startii("))
+                    .map(|l| {
+                        let args = l.rsplit_once('(').unwrap().1;
+                        let args = args.split_once(')').unwrap().0;
+                        let n: Vec<u32> = args
+                            .split(", ")
+                            .map(|a| a.rsplit_once(' ').unwrap().1.parse().unwrap())
+                            .collect();
+                        (n[0], n[1])
+                    })
+                    .collect();
+                starts.sort_unstable();
+                let want: Vec<_> = (0..3).flat_map(|k| (21..=34).map(move |f| (k, f))).collect();
+                assert_eq!(starts, want, "{route} {level} {target}");
+                // The entry takes no precompiled header; the IR above is
+                // made from its facts.
+                if route == "pch" {
+                    continue;
+                }
+                let mut cl: Vec<String> =
+                    ["-fsyntax-only", "-std=c++20", "-w", level, target].map(str::to_owned).into();
+                cl.extend(args.iter().map(|&a| a.to_owned()));
+                cl.push(main.clone());
+                let mut o = FrontEndOptions::default();
+                o.static_init_facts = true;
+                let r = run_front_end("kiln++", &cl, o, |fe| {
+                    let mut n: BTreeMap<(String, bool), u32> = BTreeMap::new();
+                    for d in fe.ast.decls.ids() {
+                        let name = ident(fe.ast, d);
+                        if !matches!(name, "m" | "v") {
+                            continue;
+                        }
+                        if let Some(f) = fe.ast.static_init_fact(d) {
+                            let started = f == fact(Dynamic, Trivial);
+                            assert!(started || f == fact(Constant, Trivial), "{name}: {f:?}");
+                            *n.entry((name.to_owned(), started)).or_default() += 1;
+                        }
+                    }
+                    n
+                });
+                // Of the 14 that start, `X`'s member has a fact on both of
+                // its declarations, `I`'s on one. Of the others only the
+                // variable template has one, that of a specialization that
+                // is named and not defined.
+                let want = [("m", true, 14 * 3), ("v", false, 14), ("v", true, 14)]
+                    .map(|(name, started, n)| ((name.to_owned(), started), n));
+                assert_eq!(r.unwrap().value.unwrap(), want.into(), "{route} {level} {target}");
+            }
+        }
+    }
+}
