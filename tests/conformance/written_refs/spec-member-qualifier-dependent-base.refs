@@ -1,0 +1,100 @@
+11:13-11:15  base  'B1' -> B1@9:8 in=X1@11:8 routes=ord(::->B1@9:8)
+11:28-11:30  type  'B1' -> B1@9:8 found=B1@9:8 in=X1::A@11:24 how=injected
+11:53-11:55  type  'B1' -> B1@9:8 found=B1@9:8 in=X1::M::Q@11:49 how=injected
+12:13-12:15  base  'B2' -> B2@10:8 in=X2@12:8 routes=ord(::->B2@10:8)
+12:26-12:28  type  'B2' -> B2@10:8 found=B2@10:8 in=X2::A@12:29 how=injected
+12:53-12:55  type  'B2' -> B2@10:8 found=B2@10:8 in=X2::M::Q@12:49 how=injected
+13:31-13:32  base  'T' -> T@13:17 in=C@13:27
+15:11-15:12  type  'C' -> C@13:27 in=p@15:14 how=injected
+16:12-16:13  type  'C' -> C@13:27 in=o@16:15 how=injected
+17:3-17:4  type  'C' -> C@13:27 in=C::operator->@17:6 how=injected
+18:13-18:14  type  'C' -> C@13:27 in=c@18:16 how=injected
+14:32-14:33  nns  'A' -> (dependent) in=C::by_this@14:7
+14:32-14:33  nns  'A' -> X1::A@11:24 spec=C<X1>::by_this@14:7
+14:32-14:33  nns  'A' -> X2::A@12:29 spec=C<X2>::by_this@14:7
+14:35-14:36  member  'm' -> (dependent) q=14:32 in=C::by_this@14:7
+14:35-14:36  member  'm' -> B1::m@9:17 spec=C<X1>::by_this@14:7
+14:35-14:36  member  'm' -> B2::m@10:17 spec=C<X2>::by_this@14:7
+15:26-15:27  expr  'p' -> p@15:14 in=C::two@15:7
+15:29-15:30  nns  'M' -> (dependent) in=C::two@15:7
+15:29-15:30  nns  'M' -> X1::M@11:39 spec=C<X1>::two@15:7
+15:29-15:30  nns  'M' -> X2::M@12:39 spec=C<X2>::two@15:7
+15:32-15:33  nns  'Q' -> (dependent) q=15:29 in=C::two@15:7
+15:32-15:33  nns  'Q' -> X1::M::Q@11:49 spec=C<X1>::two@15:7
+15:32-15:33  nns  'Q' -> X2::M::Q@12:49 spec=C<X2>::two@15:7
+15:35-15:36  member  'm' -> (dependent) q=15:32 in=C::two@15:7
+15:35-15:36  member  'm' -> B1::m@9:17 spec=C<X1>::two@15:7
+15:35-15:36  member  'm' -> B2::m@10:17 spec=C<X2>::two@15:7
+16:27-16:28  expr  'o' -> o@16:15 in=C::data@16:7
+16:29-16:30  nns  'A' -> (dependent) in=C::data@16:7
+16:29-16:30  nns  'A' -> X1::A@11:24 spec=C<X1>::data@16:7
+16:32-16:33  member  'd' -> (dependent) q=16:29 in=C::data@16:7
+16:32-16:33  member  'd' -> B1::d@9:26 spec=C<X1>::data@16:7
+18:28-18:29  expr  'c' -> c@18:16 in=C::arrow@18:7
+18:31-18:32  nns  'A' -> (dependent) in=C::arrow@18:7
+18:31-18:32  nns  'A' -> X1::A@11:24 spec=C<X1>::arrow@18:7
+18:34-18:35  member  'm' -> (dependent) q=18:31 in=C::arrow@18:7
+18:34-18:35  member  'm' -> B1::m@9:17 spec=C<X1>::arrow@18:7
+18:29-18:31  operator  '->' -> (dependent) in=C::arrow@18:7 search=operator->:per-instantiation(member)
+18:29-18:31  operator  '->' -> C<X1>::operator->@17:6 spec=C<X1>::arrow@18:7 how=member routes=none search=operator->:member
+19:55-19:56  nns  'A' -> (dependent) in=C::lambda()::(lambda)::operator()@19:25
+19:55-19:56  nns  'A' -> X1::A@11:24 spec=C<X1>::lambda@19:7
+19:58-19:59  member  'm' -> (dependent) q=19:55 in=C::lambda()::(lambda)::operator()@19:25
+19:58-19:59  member  'm' -> B1::m@9:17 spec=C<X1>::lambda@19:7
+19:64-19:65  expr  'a' -> a@19:37 in=C::lambda()::(lambda)::operator()@19:25
+19:62-19:63  operator  '+' -> (dependent) in=C::lambda()::(lambda)::operator()@19:25 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+19:62-19:63  operator  '+' -> (builtin) spec=C<X1>::lambda()::(lambda)::operator()<int>@19:25 how=builtin routes=none
+19:68-19:69  operator  '(' -> (dependent) close=19:70 in=C::lambda@19:7 search=operator():per-instantiation(member,conversions)
+19:68-19:69  operator  '(' -> C<X1>::lambda()::(lambda)::operator()<int>@19:25 found=C<X1>::lambda()::(lambda)::operator()@19:25 spec=C<X1>::lambda@19:7 how=member routes=none search=operator():member+conversions
+20:30-20:37  nns  'Nowhere' -> (dependent) in=C::never@20:7
+20:39-20:40  member  'm' -> (dependent) q=20:30 in=C::never@20:7
+23:29-23:30  type  'T' -> T@23:17 in=P@23:27
+23:27-23:28  spec-target  'P' -> P@22:27 in=P@23:27
+23:36-23:37  base  'T' -> T@23:17 in=P@23:27
+23:63-23:64  nns  'A' -> (dependent) in=P::f@23:44
+23:63-23:64  nns  'A' -> X1::A@11:24 spec=P<X1 *>::f@23:44
+23:66-23:67  member  'm' -> (dependent) q=23:63 in=P::f@23:44
+23:66-23:67  member  'm' -> B1::m@9:17 spec=P<X1 *>::f@23:44
+25:31-25:32  type  'T' -> T@25:17 in=t@25:34
+25:46-25:47  expr  't' -> t@25:34 in=object@25:24
+25:48-25:54  nns  'Hidden' -> (dependent) in=object@25:24
+25:48-25:54  nns  'Hidden' -> X3::Hidden@26:24 spec=object<X3>@25:24
+25:56-25:57  member  'm' -> (dependent) q=25:48 in=object@25:24
+25:56-25:57  member  'm' -> B1::m@9:17 spec=object<X3>@25:24
+26:13-26:15  base  'B1' -> B1@9:8 in=X3@26:8 routes=ord(::->B1@9:8)
+26:33-26:35  type  'B1' -> B1@9:8 found=B1@9:8 in=X3::Hidden@26:24 how=injected
+27:11-27:13  type  'X1' -> X1@11:8 in=a@27:5 routes=ord(::->X1@11:8)
+27:9-27:10  template  'C' -> C@13:27 in=a@27:5 routes=ord(::->C@13:27)
+27:17-27:24  member  'by_this' -> C<X1>::by_this@14:7 in=a@27:5
+27:31-27:33  type  'X2' -> X2@12:8 in=a@27:5 routes=ord(::->X2@12:8)
+27:29-27:30  template  'C' -> C@13:27 in=a@27:5 routes=ord(::->C@13:27)
+27:37-27:44  member  'by_this' -> C<X2>::by_this@14:7 in=a@27:5
+27:51-27:53  type  'X1' -> X1@11:8 in=a@27:5 routes=ord(::->X1@11:8)
+27:49-27:50  template  'C' -> C@13:27 in=a@27:5 routes=ord(::->C@13:27)
+27:57-27:64  member  'by_this' -> C<X1>::by_this@14:7 in=a@27:5
+28:9-28:11  type  'X1' -> X1@11:8 in=c@28:13 routes=ord(::->X1@11:8)
+28:7-28:8  template  'C' -> C@13:27 in=c@28:13 routes=ord(::->C@13:27)
+28:18-28:20  type  'X2' -> X2@12:8 in=d@28:22 routes=ord(::->X2@12:8)
+28:16-28:17  template  'C' -> C@13:27 in=d@28:22 routes=ord(::->C@13:27)
+28:34-28:35  expr  'c' -> c@28:13 in=b@28:5
+28:36-28:39  member  'two' -> C<X1>::two@15:7 in=b@28:5
+28:41-28:42  expr  'c' -> c@28:13 in=b@28:5
+28:40-28:41  operator  '&' -> (builtin) in=b@28:5 how=builtin adl-ns=:: adl-cls=C@13:27,X1@11:8,B1@9:8 adl-bring=::<-C@13:27,X1@11:8,B1@9:8 routes=none search=operator&:member+unqualified+adl()
+28:46-28:47  expr  'd' -> d@28:22 in=b@28:5
+28:48-28:51  member  'two' -> C<X2>::two@15:7 in=b@28:5
+28:53-28:54  expr  'd' -> d@28:22 in=b@28:5
+28:52-28:53  operator  '&' -> (builtin) in=b@28:5 how=builtin adl-ns=:: adl-cls=C@13:27,X2@12:8,B2@10:8 adl-bring=::<-C@13:27,X2@12:8,B2@10:8 routes=none search=operator&:member+unqualified+adl()
+28:58-28:59  expr  'c' -> c@28:13 in=b@28:5
+28:60-28:64  member  'data' -> C<X1>::data@16:7 in=b@28:5
+28:65-28:66  expr  'c' -> c@28:13 in=b@28:5
+28:70-28:71  expr  'c' -> c@28:13 in=b@28:5
+28:72-28:77  member  'arrow' -> C<X1>::arrow@18:7 in=b@28:5
+28:78-28:79  expr  'c' -> c@28:13 in=b@28:5
+28:83-28:84  expr  'c' -> c@28:13 in=b@28:5
+28:85-28:91  member  'lambda' -> C<X1>::lambda@19:7 in=b@28:5
+29:11-29:13  type  'X1' -> X1@11:8 in=c@29:5 routes=ord(::->X1@11:8)
+29:9-29:10  template  'P' -> P@22:27 in=c@29:5 routes=ord(::->P@22:27)
+29:19-29:20  member  'f' -> P<X1 *>::f@23:44 in=c@29:5
+30:7-30:9  type  'X3' -> X3@26:8 in=x@30:11 routes=ord(::->X3@26:8)
+30:23-30:29  expr  'object' -> object<X3>@25:24 found=object@25:24 in=d@30:5 how=both adl-ns=:: adl-cls=X3@26:8,B1@9:8 adl-bring=::<-X3@26:8,B1@9:8 routes=ord(::->object@25:24),adl-ns(::->object@25:24)
+30:30-30:31  expr  'x' -> x@30:11 in=d@30:5

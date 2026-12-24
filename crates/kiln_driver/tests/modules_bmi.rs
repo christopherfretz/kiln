@@ -362,6 +362,52 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     }
 }
 
+/// [temp.dep.type]/5.4, WP-5817: a qualifier that names nothing where the
+/// template is defined is looked up in the class of the importer's
+/// instantiation, read from the source in the file and from its declaration
+/// image.
+#[test]
+fn unknown_member_qualifier_from_image() {
+    let source = "export module m;\n\
+        int A;\n\
+        export struct B2 { int d = 2; constexpr int m() const { return d; } };\n\
+        export template <class T> struct C : T {\n\
+        constexpr int f() const { return this->A::m(); }\n\
+        constexpr const C *operator->() const { return this; }\n\
+        constexpr int g(const C &c) const { return c->M::Q::m(); }\n\
+        constexpr int h() const { return [this](auto a) { return this->A::d + a; }(0); }\n\
+        template <class U> static constexpr bool has = requires(const C &c, U) { c.A::m(); };\n\
+        template <class U> static constexpr bool no = requires(const C &c, U) { c.Zq::m(); }; };\n\
+        export template <class T> constexpr int k(const T &t) { return t.A::m(); }\n";
+    let user = "import m;\n\
+        struct X : B2 { using A = B2; struct M { using Q = B2; }; };\n\
+        constexpr C<X> c;\n\
+        static_assert(c.f() == 2 && c.g(c) == 2 && c.h() == 2 && k(c) == 2);\n\
+        static_assert(C<X>::has<int> && !C<X>::no<int>);\n";
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [false, true] {
+            let d = scratch(&format!("unknown-member-qualifier-{}-{image}", &compat[15..]));
+            std::fs::write(d.join("m.cppm"), source).unwrap();
+            std::fs::write(d.join("u.cpp"), user).unwrap();
+            let with = |rest: &[&'static str]| {
+                let mut a = vec![compat];
+                a.extend(image.then_some("-fkiln-bmi-image"));
+                a.extend_from_slice(rest);
+                a
+            };
+            ok(&d, &with(&["--precompile", "m.cppm", "-o", "m.pcm"]));
+            let o = kiln(&d, &with(&["-v", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]));
+            assert_eq!(o.code, 0, "{compat} {image}: {}", o.stderr);
+            assert_eq!(
+                o.stderr.contains("imported 'm' from its declaration image"),
+                image,
+                "{compat}: {}",
+                o.stderr
+            );
+        }
+    }
+}
+
 /// [basic.lookup.qual.general]/2-3, WP-5792. A module file or declaration
 /// image of a kiln that kept the definition's answer has the same layout: the
 /// value of a constant whose member access has a qualifier, and a destructor

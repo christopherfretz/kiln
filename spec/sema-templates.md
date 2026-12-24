@@ -5304,6 +5304,27 @@ here because the GCC cases reaching them are template tests:
      ambiguity and access are diagnosed there. When it has none, the
      definition's `N` stands (clang's `FirstQualifierInScope`).
   3. The definition's answer is final when the class was not open.
+  4. When the definition finds no `N` that is a namespace or a type, `N::`
+     is dependent if an instantiation can find `N` in the object's class
+     (`Sema::object_class_can_gain_member`, WP-5817; [temp.dep.type]/5.4):
+     for an object of a dependent type (`T`, or a class of the template
+     that is not the current instantiation, a complete local class too),
+     and for an object of the current instantiation when the class has a
+     dependent base (`this->N::f()` in `struct S : T`), also in a friend
+     or a nested class. The instantiation looks `N` up in the class of the
+     substituted object, for `x->` after its `operator->`, and only there
+     (`Substituter::member_nns`): a namespace declared since is not found.
+     Otherwise `N` is an error at the definition ("use of undeclared
+     identifier"): also in a member or local class without a base inside a
+     template that has one. A base that is itself the current
+     instantiation (`struct L : S` in `S`) is dependent for clang 19; at
+     level 22 its own bases decide.
+     What cannot stand before `::` is not found: a variable, a function,
+     an enumerator, a concept, or such a member of `S`
+     ([basic.lookup.qual.general]/1). A class or alias template or a
+     template template parameter named `N` still ends the search for an
+     object whose class is known (`N::` lacks its arguments); for an
+     object of type `T` the class of the instantiation is asked first.
 
   An object's class is open when an instantiation can find another
   member `N` in it:
@@ -5340,6 +5361,9 @@ here because the GCC cases reaching them are template tests:
   `struct L { S *p; } l;`. clang 19 and 22 look `N` up again for these
   seven; g++ 13, 14 and 16.1 keep the definition's
   (docs/status/deviations.md).
+  Such an object is dependent for all of them, also when `S` has no
+  base: `h.p->N::m()` with an `N` that nothing declares is accepted until
+  it is instantiated, and an error at the definition in kiln.
 
   *How the instantiation tells.* Nothing is stored at the definition. The
   substitution compares the type that the pattern's object has with the

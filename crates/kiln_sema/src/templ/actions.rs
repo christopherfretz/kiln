@@ -567,17 +567,19 @@ impl Sema<'_, '_> {
 
     /// The first component `name::` of a member access's qualifier in
     /// object scope `scope`: a type or template found in the object's
-    /// class; for a dependent object, a name found nowhere is a
-    /// dependent `name::` (clang's `ActOnCXXNestedNameSpecifier` with a
-    /// dependent object type). `None` to use ordinary lookup, `Err`
-    /// after diagnosing.
+    /// class; a name that neither the class nor the context has before
+    /// `::` is a dependent `name::` for a dependent object, and for a
+    /// known class in which an instantiation can find it
+    /// ([temp.dep.type]/5.4, [`Sema::object_class_can_gain_member`],
+    /// WP-5817; clang's `ActOnCXXNestedNameSpecifier`). `None` to use
+    /// ordinary lookup, `Err` after diagnosing.
     fn member_qualifier_first(
         &mut self,
         scope: MemberScope,
         name: Symbol,
         loc: Loc,
     ) -> Option<Result<(DeclId, NnsId), ()>> {
-        let dependent_class = match scope {
+        let current = match scope {
             MemberScope::Class(c) => {
                 let found = self.lookup_in_class(c, name, LookupKind::Nested);
                 if !found.decls.is_empty() {
@@ -597,14 +599,26 @@ impl Sema<'_, '_> {
                     );
                     return Some(r.ok_or(()));
                 }
-                self.is_dependent_type(self.tag_type(c))
+                if !self.object_class_can_gain_member(c) {
+                    return None;
+                }
+                self.is_current_object_class(c)
             }
-            MemberScope::Dependent => true,
+            MemberScope::Dependent => false,
         };
-        if !dependent_class
-            || !self.lookup_name(name, LookupKind::Nested).decls.is_empty()
-            || !self.lookup_name(name, LookupKind::Ordinary).decls.is_empty()
-        {
+        // A template name without arguments cannot be the qualifier: the
+        // instantiation's class is asked first, unless the object is of the
+        // current instantiation (as clang).
+        let found = self.lookup_name(name, LookupKind::Nested);
+        let is_template = |&d: &DeclId| {
+            matches!(
+                self.kind_of(self.ast.strip_shadow(d)),
+                DeclKind::ClassTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::TemplateTemplateParm
+            )
+        };
+        if !found.decls.is_empty() && (current || !found.decls.iter().all(is_template)) {
             return None;
         }
         let n = self.ast.types.nns(Nns::Identifier { prefix: None, name });

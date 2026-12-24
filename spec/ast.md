@@ -15257,6 +15257,12 @@ classification for the supported patterns.
   `t->acme::B::~B()`: `acme`, the first `B` (resolved entries) and the
   destroyed type `B` (WP-5792;
   `tests/conformance/written_refs/spec-member-qualifier-open-class.cpp`).
+  A first name that the definition does not find, on an object of a
+  dependent type or of the current instantiation with a dependent base
+  (`this->A::B::m()` with `A` in the base only), has a dependent pattern
+  entry for each component and the member; every specialization adds a row
+  for each, one never instantiated none (WP-5817;
+  `tests/conformance/written_refs/spec-member-qualifier-dependent-base.cpp`).
 - **The first component found again as the same entity.** When the open
   class has the name `N` and it names what the definition found (`l.B1::m()`
   with `B1` the injected-class-name of a base), the first component gets a

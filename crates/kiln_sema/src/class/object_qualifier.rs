@@ -271,6 +271,50 @@ impl Sema<'_, '_> {
         self.has_open_base(def, depth)
     }
 
+    /// Whether class `c`, the class of a member access's object, is the
+    /// current instantiation ([temp.dep.type]/1), or its declarator is being
+    /// parsed.
+    pub(crate) fn is_current_object_class(&self, c: DeclId) -> bool {
+        self.is_template_pattern_class(c)
+            || self.encloses(c, self.ctx)
+            || self.in_declarator_scope_of(c)
+    }
+
+    /// Whether an instantiation can find, in the class `c` of a member
+    /// access's object, a name that the definition does not find there
+    /// ([temp.dep.type]/5.2, /5.4; clang's `computeDeclContext` and
+    /// `hasAnyDependentBases`): the current instantiation only through a
+    /// dependent base, any other class of a template always (a complete
+    /// local class too, as clang).
+    pub(crate) fn object_class_can_gain_member(&self, c: DeclId) -> bool {
+        if self.is_current_object_class(c) {
+            self.has_unknown_base(c, 0)
+        } else {
+            self.is_dependent_type(self.tag_type(c))
+        }
+    }
+
+    /// Whether class `c` has, at any depth, a dependent base. A base that is
+    /// itself the current instantiation (`struct L : C` in `C`) counts for
+    /// clang 19; clang 22 looks at the bases it has.
+    fn has_unknown_base(&self, c: DeclId, depth: u32) -> bool {
+        if self.clang_compat < 22 {
+            return self.has_dependent_bases(c);
+        }
+        if depth > 64 {
+            return true;
+        }
+        let Some(def) = self.ast.definition(c) else { return false };
+        self.ast.decls.bases(def, &self.ast.lists).any(|b| {
+            match self.current_instantiation_record(b.ty) {
+                Some(r) if !self.is_dependent_type(b.ty) || self.encloses(r, def) => {
+                    self.has_unknown_base(r, depth + 1)
+                }
+                _ => self.is_dependent_type(b.ty),
+            }
+        })
+    }
+
     /// Whether `c` is the pattern of a class template or of a class template
     /// partial specialization.
     pub(crate) fn is_template_pattern_class(&self, c: DeclId) -> bool {
