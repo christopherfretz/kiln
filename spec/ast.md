@@ -20795,6 +20795,25 @@ Over-reporting is acceptable; under-reporting is a defect.
     extent (an extent holds no delegation), still misses there. Thus
     `optional<T>`'s base clause, which reads `__and_v<is_copy_constructible<T>,
     is_copy_assignable<T>>` and its move counterpart, certifies.
+  - **Counted record (`VarInit` of a variable template, `P<T>`; WP-5820):**
+    an initializer that is, but for parentheses, one template-id naming a
+    variable template at the definition (an `UnresolvedLookupExpr` whose
+    declarations are variable templates) is not one of the closed forms, so
+    its key is charged one miss like every other form. The key is not
+    withheld, though: it commits with that count and any other of its own
+    (`unaccounted` is at least 1, so `cert=0`), also where the variable
+    template has partial specializations but the primary template was used,
+    and has a delegation to the
+    `PartialMatch` key of every partial specialization tried for the
+    specialization it names. A reader that can hold a delegation takes one
+    to this key in place of the count for this read, and gets `cert=0` through
+    it; an entity extent is charged, as the key is not certified. An
+    initializer that only forwards to a concept (WP-4629) has no such key: its
+    reader keeps the delegation to the `Satisfaction` key. The count
+    stays because the keys below it do not count every read of a
+    specialization's definition. A specialization made from a partial
+    specialization and an explicit specialization have no such key, and their
+    readers are charged as before.
   - **Shared closed-grammar predicates:**
     - `inert_type(t, own, q)` (depth `<= 32`, rejecting `Invalid` and
       error-flagged types): accepts `Builtin`/`BitInt`, non-dependent
@@ -20887,11 +20906,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   `constexpr_body_key_identity`) rejects explicit specializations,
   `instantiated_from(info.template).is_some()` (member function/variable
   templates of class template specializations and friend function templates),
-  variable templates with partial specializations or partial-derived
+  variable templates with partial specializations (except for a counted
+  record, WP-5820, above) or partial-derived
   specializations, member-class parents that are member class template
   specializations or have an accepted partial with a miss, and nesting deeper
   than one non-template member class. A `VarInit` or `ConstexprBody` key
-  commits only when its own completeness account is `0` (withheld otherwise),
+  commits only when its own completeness account is `0` (withheld otherwise,
+  except for a counted record),
   and is never treated as `linked-trivial`; any enclosing `Satisfaction`,
   `PartialMatch`, `DefaultArg`, `NttpType`, `BaseClause`, `VarInit`, or
   `ConstexprBody` key (including accepted omitted function-template defaults

@@ -1108,6 +1108,10 @@ pub(crate) struct KeyScope {
     pub(crate) mode: KeyMode,
     /// A definition-time default substitution with dependent prior arguments.
     dependent_args: bool,
+    /// Set by [`Sema::close_var_init_scope`]: the `VarInit` key commits
+    /// although its account is not zero (WP-5820), so its reader has an
+    /// edge to a counted key where it had only a count of its own.
+    counted_record: bool,
     /// Verifier-only shadow recording of a `Skip` repeat of a committed
     /// dependent-argument identity (WP-4815): checks repeated rows/root
     /// without bumping parse-local census counters.
@@ -2848,6 +2852,7 @@ impl Sema<'_, '_> {
             home_ctx: self.ctx,
             mode,
             dependent_args,
+            counted_record: false,
             shadow_dependent,
             shadow_failed,
             deferred_parent: None,
@@ -2952,6 +2957,7 @@ impl Sema<'_, '_> {
             home_ctx: self.ctx,
             mode: KeyMode::Record,
             dependent_args: false,
+            counted_record: false,
             shadow_dependent: false,
             shadow_failed: false,
             deferred_parent: None,
@@ -16106,7 +16112,10 @@ impl Sema<'_, '_> {
                 || ast
                     .instantiated_from(info.template)
                     .is_some_and(|p| ast.first(p) != ast.first(info.template))
-                || !ast.templates.partials_of(ast.first(info.template)).is_empty()
+                || (!ast.templates.partials_of(ast.first(info.template)).is_empty()
+                    && !self.names_var_template_id(
+                        pattern.or_else(|| self.var_pattern_def(var)).unwrap_or(info.from),
+                    ))
             {
                 return None;
             }
@@ -16128,6 +16137,33 @@ impl Sema<'_, '_> {
         }
         let (_, args) = self.base_clause_key_identity(parent)?;
         Some((ast.first(pat), args))
+    }
+
+    /// Whether the written initializer of variable template pattern `pattern`
+    /// is one template-id of a variable template (WP-5820).
+    fn names_var_template_id(&self, pattern: DeclId) -> bool {
+        self.ast
+            .redecls_of(pattern)
+            .find_map(|d| self.ast.decls.var(d)?.init)
+            .is_some_and(|init| self.is_var_template_id(init))
+    }
+
+    /// Whether `e` is, but for parentheses, a template-id that names a
+    /// variable template at its definition: `V<T>`, `N::V<T>`.
+    fn is_var_template_id(&self, mut e: ExprId) -> bool {
+        let ex = &self.ast.exprs;
+        while ex.get(e).kind() == ExprKind::ParenExpr {
+            e = ex.operand(e);
+        }
+        let n = ex.get(e);
+        if n.kind() != ExprKind::UnresolvedLookupExpr
+            || self.ast.templates.expr_targs.get(e).is_none()
+        {
+            return false;
+        }
+        let mut found = self.ast.lists.iter::<DeclId>(ListId::new(n.b())).peekable();
+        found.peek().is_some()
+            && found.all(|d| self.kind_of(self.ast.strip_shadow(d)) == DeclKind::VarTemplate)
     }
 
     pub(crate) fn var_init_key_identity(&self, var: DeclId) -> Option<(DeclId, ArgListId)> {
@@ -16233,6 +16269,55 @@ impl Sema<'_, '_> {
         }
         if !self.is_pure_dependent_value_expr(init, Some(concrete), None, 0, Some(ks)) {
             self.key_scopes.scopes[ks].misses = self.key_scopes.scopes[ks].misses.saturating_add(1);
+            self.record_var_template_id_init(scope, var, init, concrete);
+        }
+    }
+
+    /// WP-5820: the initializer of variable template specialization `var` is
+    /// one template-id of a variable template. Its key commits with the miss
+    /// [`Self::close_var_init_scope`] counted, and has an edge to the key of
+    /// every partial specialization tried for the specialization it names.
+    /// The count stays: the keys below do not count every read of a
+    /// specialization's definition yet, so nothing certifies through this key.
+    fn record_var_template_id_init(
+        &mut self,
+        scope: KeyScopeId,
+        var: DeclId,
+        init: ExprId,
+        concrete: ExprId,
+    ) {
+        if self.ast.spec_info(var).is_none() || !self.is_var_template_id(init) {
+            return;
+        }
+        let concrete = self.ignore_paren_full_imp_casts(concrete);
+        if self.ast.exprs.get(concrete).kind() != ExprKind::DeclRefExpr {
+            return;
+        }
+        // An initializer that only forwards to a concept links its reader to
+        // the concept's key (WP-4629), which can be certified.
+        let source = self.ignore_paren_full_imp_casts(init);
+        if self.initializer_concept_account(source, concrete).is_some() {
+            return;
+        }
+        let named = self.ast.first(self.ast.exprs.decl(concrete));
+        let Some((_, info)) =
+            self.ast.spec_info(named).filter(|_| self.kind_of(named) == DeclKind::Var)
+        else {
+            return;
+        };
+        self.key_scopes.scopes[scope.0 as usize].counted_record = true;
+        if info.kind == SpecKind::ExplicitSpecialization {
+            return;
+        }
+        self.ensure_spec_partial_keys_cached(named);
+        for key in self.key_scopes.spec_partial_keys.get(&named).cloned().unwrap_or_default() {
+            let k = *self.ast.written_refs.subst_key(key);
+            let role = if k.outcome == SubstOutcome::Substituted {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
+            };
+            self.key_scope_delegate_to_as(scope, k.kind, k.template, k.args, 0, role);
         }
     }
 
@@ -19369,6 +19454,7 @@ impl Sema<'_, '_> {
         if complete {
             let pre_withheld = !s.dependent_args
                 && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
+                && !s.counted_record
                 && s.has_miss();
             self.charge_key_values(s, !pre_withheld);
             if pre_withheld {
@@ -19409,6 +19495,7 @@ impl Sema<'_, '_> {
                         withheld && account.unaccounted == 0 && !drops_unmirrored_bound;
                 } else if matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
                     && account.unaccounted != 0
+                    && !(s.counted_record && account.unaccounted != SUBST_NO_ACCOUNT)
                 {
                     withheld = true;
                 }

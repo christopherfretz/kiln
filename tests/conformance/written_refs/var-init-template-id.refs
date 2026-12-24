@@ -1,0 +1,154 @@
+17:36-17:37  type  'T' -> T@17:17 in=S@17:28
+17:32-17:35  concept  'Any' -> Any@16:28 in=S@17:28 routes=ord(::->Any@16:28)
+17:51-17:52  type  'T' -> T@17:17 in=S@17:28
+17:61-17:62  expr  't' -> t@17:54 in=S@17:28
+17:64-17:65  type  'T' -> T@17:17 tilde=17:63 in=S@17:28
+19:33-19:34  type  'T' -> T@19:17 in=Y@19:27
+19:31-19:32  base  'Q' -> Q@18:27 in=Y@19:27 routes=ord(::->Q@18:27)
+21:31-21:32  type  'T' -> T@21:17 in=P@21:49
+21:29-21:30  concept  'S' -> S@17:28 in=P@21:49 routes=ord(::->S@17:28)
+21:51-21:52  type  'T' -> T@21:17 in=P@21:49
+21:49-21:50  spec-target  'P' -> P@20:35 in=P@21:49
+23:41-23:42  type  'T' -> T@23:17 in=D@23:35
+23:39-23:40  expr  'P' -> P@20:35 in=D@23:35 routes=ord(::->P@20:35)
+24:37-24:38  type  'T' -> T@24:17 in=D@24:35
+24:35-24:36  spec-target  'D' -> D@23:35 in=D@24:35
+25:42-25:43  type  'T' -> T@25:17 in=N@25:35
+25:40-25:41  expr  'P' -> P@20:35 in=N@25:35 routes=ord(::->P@20:35)
+27:37-27:38  type  'T' -> T@27:17 in=F@27:35
+27:35-27:36  spec-target  'F' -> F@26:35 in=F@27:35
+27:46-27:47  type  'T' -> T@27:17 in=F@27:35
+27:44-27:45  expr  'P' -> P@20:35 in=F@27:35 routes=ord(::->P@20:35)
+28:41-28:42  type  'T' -> T@28:17 in=X@28:35
+28:39-28:40  expr  'P' -> P@20:35 in=X@28:35 routes=ord(::->P@20:35)
+29:28-29:29  spec-target  'X' -> X@28:35 in=X@29:28
+30:41-30:42  type  'T' -> T@30:17 in=W@30:35
+30:39-30:40  expr  'P' -> P@20:35 in=W@30:35 routes=ord(::->P@20:35)
+30:44-30:46  operator  '&&' -> (dependent) in=W@30:35 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+30:44-30:46  operator  '&&' -> (builtin) spec=W<Y<int>>@30:35 how=builtin routes=none
+31:41-31:42  type  'T' -> T@31:17 in=R@31:35
+31:39-31:40  expr  'D' -> D@23:35 in=R@31:35 routes=ord(::->D@23:35)
+37:38-37:39  type  'T' -> T@37:17 in=detail::impl@37:84
+37:48-37:49  expr  't' -> t@37:41 in=detail::impl@37:84
+37:51-37:52  type  'T' -> T@37:17 tilde=37:50 in=detail::impl@37:84
+37:89-37:90  type  'T' -> T@37:17 in=detail::impl@37:84
+37:84-37:88  spec-target  'impl' -> detail::impl@36:35 in=detail::impl@37:84
+38:55-38:56  type  'T' -> T@38:17 in=detail::destructible@38:35
+38:50-38:54  expr  'impl' -> detail::impl@36:35 in=detail::destructible@38:35 routes=ord(detail@35:11->detail::impl@36:35)
+39:48-39:49  type  'T' -> T@39:17 in=detail::destructible@39:35
+39:35-39:47  spec-target  'destructible' -> detail::destructible@38:35 in=detail::destructible@39:35
+40:71-40:72  type  'T' -> T@40:17 in=detail::destructible@40:58
+40:73-40:74  expr  'N' -> N@40:40 in=detail::destructible@40:58
+40:58-40:70  spec-target  'destructible' -> detail::destructible@38:35 in=detail::destructible@40:58
+40:92-40:93  type  'T' -> T@40:17 in=detail::destructible@40:58
+40:79-40:91  expr  'destructible' -> detail::destructible@38:35 in=detail::destructible@40:58 routes=ord(detail@35:11->detail::destructible@38:35)
+43:43-43:49  nns  'detail' -> detail@35:11 in=Destructible@43:28 routes=ord(::->detail@35:11)
+43:64-43:65  type  'T' -> T@43:17 in=Destructible@43:28
+43:51-43:63  expr  'destructible' -> detail::destructible@38:35 q=43:43 in=Destructible@43:28 routes=qual(detail@35:11->detail::destructible@38:35)
+44:35-44:36  type  'T' -> T@44:17 in=CD@44:28
+44:33-44:34  expr  'D' -> D@23:35 in=CD@44:28 routes=ord(::->D@23:35)
+45:35-45:36  type  'T' -> T@45:17 in=CN@45:28
+45:33-45:34  expr  'N' -> N@25:35 in=CN@45:28 routes=ord(::->N@25:35)
+46:35-46:36  type  'T' -> T@46:17 in=CF@46:28
+46:33-46:34  expr  'F' -> F@26:35 in=CF@46:28 routes=ord(::->F@26:35)
+47:35-47:36  type  'T' -> T@47:17 in=CX@47:28
+47:33-47:34  expr  'X' -> X@28:35 in=CX@47:28 routes=ord(::->X@28:35)
+48:35-48:36  type  'T' -> T@48:17 in=CW@48:28
+48:33-48:34  expr  'W' -> W@30:35 in=CW@48:28 routes=ord(::->W@30:35)
+49:35-49:36  type  'T' -> T@49:17 in=CR@49:28
+49:33-49:34  expr  'R' -> R@31:35 in=CR@49:28 routes=ord(::->R@31:35)
+51:19-51:20  template  'Y' -> Y@19:27 in=static_assert@51:1 routes=ord(::->Y@19:27)
+51:16-51:18  concept  'CD' -> CD@44:28 in=static_assert@51:1 routes=ord(::->CD@44:28)
+52:19-52:20  template  'Y' -> Y@19:27 in=static_assert@52:1 routes=ord(::->Y@19:27)
+52:16-52:18  concept  'CN' -> CN@45:28 in=static_assert@52:1 routes=ord(::->CN@45:28)
+53:19-53:20  template  'Y' -> Y@19:27 in=static_assert@53:1 routes=ord(::->Y@19:27)
+53:16-53:18  concept  'CF' -> CF@46:28 in=static_assert@53:1 routes=ord(::->CF@46:28)
+54:15-54:17  concept  'CX' -> CX@47:28 in=static_assert@54:1 routes=ord(::->CX@47:28)
+55:19-55:20  template  'Y' -> Y@19:27 in=static_assert@55:1 routes=ord(::->Y@19:27)
+55:16-55:18  concept  'CW' -> CW@48:28 in=static_assert@55:1 routes=ord(::->CW@48:28)
+56:19-56:20  template  'Y' -> Y@19:27 in=static_assert@56:1 routes=ord(::->Y@19:27)
+56:16-56:18  concept  'CR' -> CR@49:28 in=static_assert@56:1 routes=ord(::->CR@49:28)
+57:29-57:30  template  'Y' -> Y@19:27 in=static_assert@57:1 routes=ord(::->Y@19:27)
+57:16-57:28  concept  'Destructible' -> Destructible@43:28 in=static_assert@57:1 routes=ord(::->Destructible@43:28)
+keys  key=partial:F@27:35<Y<int> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:F@27:35<Y<int> *> place=subst:sat:CF@46:28<Y<int>>
+keys  key=partial:F@27:35<Y<int> *> root[0]=Y<int> *
+keys  key=partial:P@21:49<Y<int>> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:P@21:49<Y<int>> fail=constraint
+keys  key=partial:P@21:49<Y<int>> delegation=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>>
+keys  key=partial:P@21:49<Y<int>> place=spec-entry:expr@23:39 in=D<Y<int>>@23:35
+keys  key=partial:P@21:49<Y<int>> place=spec-entry:expr@25:40 in=N<Y<int>>@25:35
+keys  key=partial:P@21:49<Y<int>> place=spec-entry:expr@27:44 in=F<Y<int> *>@27:35
+keys  key=partial:P@21:49<Y<int>> place=spec-entry:expr@30:39 in=W<Y<int>>@30:35
+keys  key=partial:P@21:49<Y<int>> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@21:49<Y<int>> root[0]=Y<int>
+keys  key=partial:detail::impl@37:84<Y<int>> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:detail::impl@37:84<Y<int>> fail=constraint
+keys  key=partial:detail::impl@37:84<Y<int>> place=spec-entry:expr@38:50 in=detail::destructible<Y<int>>@38:35
+keys  key=partial:detail::impl@37:84<Y<int>> place=unplaced reason=unrecorded-selection
+keys  key=partial:detail::impl@37:84<Y<int>> root[0]=Y<int>
+keys  key=sat:CD@44:28<Y<int>> rows=0 unaccounted=0 unsatisfied cert=0
+keys  key=sat:CD@44:28<Y<int>> delegation=partial:P@21:49<Y<int>>
+keys  key=sat:CD@44:28<Y<int>> delegation=var-init:D@23:35<Y<int>>
+keys  key=sat:CD@44:28<Y<int>> place=written:concept@51:16
+keys  key=sat:CD@44:28<Y<int>> root[0]=D
+keys  key=sat:CF@46:28<Y<int>> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:CF@46:28<Y<int>> delegation=partial:P@21:49<Y<int>>
+keys  key=sat:CF@46:28<Y<int>> place=written:concept@53:16
+keys  key=sat:CF@46:28<Y<int>> root[0]=F
+keys  key=sat:CF@46:28<Y<int>> unaccounted-misses=1
+keys  key=sat:CN@45:28<Y<int>> rows=0 unaccounted=0 unsatisfied cert=0
+keys  key=sat:CN@45:28<Y<int>> delegation=partial:P@21:49<Y<int>>
+keys  key=sat:CN@45:28<Y<int>> delegation=var-init:N@25:35<Y<int>>
+keys  key=sat:CN@45:28<Y<int>> place=written:concept@52:16
+keys  key=sat:CN@45:28<Y<int>> root[0]=N
+keys  key=sat:CR@49:28<Y<int>> rows=0 unaccounted=0 unsatisfied cert=0
+keys  key=sat:CR@49:28<Y<int>> delegation=partial:P@21:49<Y<int>>
+keys  key=sat:CR@49:28<Y<int>> delegation=var-init:R@31:35<Y<int>>
+keys  key=sat:CR@49:28<Y<int>> place=written:concept@56:16
+keys  key=sat:CR@49:28<Y<int>> root[0]=R
+keys  key=sat:CW@48:28<Y<int>> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:CW@48:28<Y<int>> delegation=partial:P@21:49<Y<int>>
+keys  key=sat:CW@48:28<Y<int>> place=written:concept@55:16
+keys  key=sat:CW@48:28<Y<int>> root[0]=W
+keys  key=sat:CW@48:28<Y<int>> unaccounted-misses=1
+keys  key=sat:CX@47:28<char> rows=0 unaccounted=0 cert=1
+keys  key=sat:CX@47:28<char> place=written:concept@54:15
+keys  key=sat:CX@47:28<char> root[0]=X
+keys  key=sat:Destructible@43:28<Y<int>> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Destructible@43:28<Y<int>> delegation=partial:detail::impl@37:84<Y<int>>
+keys  key=sat:Destructible@43:28<Y<int>> delegation=var-init:detail::destructible@38:35<Y<int>>
+keys  key=sat:Destructible@43:28<Y<int>> place=written:concept@57:16
+keys  key=sat:Destructible@43:28<Y<int>> root[0]=detail::destructible
+keys  key=sat:Destructible@43:28<Y<int>> unaccounted-misses=1
+keys  key=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>> delegation=sat:S@17:28<Y<int>>
+keys  key=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>> place=spec-entry:expr@23:39 in=D<Y<int>>@23:35
+keys  key=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>> place=spec-entry:expr@25:40 in=N<Y<int>>@25:35
+keys  key=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>> place=spec-entry:expr@27:44 in=F<Y<int> *>@27:35
+keys  key=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>> place=spec-entry:expr@30:39 in=W<Y<int>>@30:35
+keys  key=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>> root[0]=S<Y<int>>
+keys  key=sat:S@17:28<Y<int>> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:S@17:28<Y<int>> place=subst:sat:P@21:49<type-parameter-0-0>@21:49<Y<int>>
+keys  key=sat:S@17:28<Y<int>> root[0]=Any<Y<int>>
+keys  key=sat:S@17:28<Y<int>> root[1]=requires (Y<int> &t) { }
+keys  key=var-init:D@23:35<Y<int>> rows=0 unaccounted=1 cert=0
+keys  key=var-init:D@23:35<Y<int>> delegation=partial:P@21:49<Y<int>>
+keys  key=var-init:D@23:35<Y<int>> delegation=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>>
+keys  key=var-init:D@23:35<Y<int>> place=spec-entry:expr@31:39 in=R<Y<int>>@31:35
+keys  key=var-init:D@23:35<Y<int>> place=subst:sat:CD@44:28<Y<int>>
+keys  key=var-init:D@23:35<Y<int>> unaccounted-misses=1
+keys  key=var-init:N@25:35<Y<int>> rows=0 unaccounted=1 cert=0
+keys  key=var-init:N@25:35<Y<int>> delegation=partial:P@21:49<Y<int>>
+keys  key=var-init:N@25:35<Y<int>> delegation=sat:P@21:49<type-parameter-0-0>@21:49<Y<int>>
+keys  key=var-init:N@25:35<Y<int>> place=subst:sat:CN@45:28<Y<int>>
+keys  key=var-init:N@25:35<Y<int>> unaccounted-misses=1
+keys  key=var-init:R@31:35<Y<int>> rows=0 unaccounted=1 cert=0
+keys  key=var-init:R@31:35<Y<int>> delegation=partial:P@21:49<Y<int>>
+keys  key=var-init:R@31:35<Y<int>> delegation=var-init:D@23:35<Y<int>>
+keys  key=var-init:R@31:35<Y<int>> place=subst:sat:CR@49:28<Y<int>>
+keys  key=var-init:R@31:35<Y<int>> unaccounted-misses=1
+keys  key=var-init:detail::destructible@38:35<Y<int>> rows=0 unaccounted=2 cert=0
+keys  key=var-init:detail::destructible@38:35<Y<int>> delegation=partial:detail::impl@37:84<Y<int>>
+keys  key=var-init:detail::destructible@38:35<Y<int>> place=subst:sat:Destructible@43:28<Y<int>>
+keys  key=var-init:detail::destructible@38:35<Y<int>> unaccounted-misses=2
