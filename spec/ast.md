@@ -19873,9 +19873,9 @@ or not, has a row only when the unit records substitution keys (§18.14.3):
 without them the rows of the failed trial are dropped, and the candidates
 with them.
 
-**An incomplete set** says so in its flags, and `incomplete()` returns
-the causes; a consumer that finds one must not conclude from what is
-absent.
+**An incomplete set** says so in its flags, except in the four shapes
+under "Limits" below, and `incomplete()` returns the causes; a consumer
+that finds one must not conclude from what is absent.
 
 - `FOUND_INCOMPLETE_UNMAPPED`: a module image does not carry a candidate,
   or the importer has no declaration for it. The set keeps the others.
@@ -19915,7 +19915,9 @@ absent.
     `friend int o::touch(E)`: /4.2 finds it ("are declared as a friend of
     any class with a reachable definition in the set of associated
     entities"), of the compilers g++ 16.1 alone does
-    (`a_friend_of_another_namespace_is_marked`);
+    (`a_friend_of_another_namespace_is_marked`). In a module the friend
+    of an exported class can also be missed in a namespace that is
+    associated; clang 22 finds it there, see the limits below;
   - an argument has the closure type of a lambda in an alias template:
     g++ associates the namespace of the alias template, clang and kiln
     that of the place where the alias is used
@@ -19926,6 +19928,33 @@ absent.
     select another function (WP-6086; the same test).
 - For a dependent call also `FOUND_DEPENDENT_BASE` and
   `FOUND_UNRESOLVED_USING` of its definition-context set (§18.12).
+
+Only for a friend: when the lookups found the befriended function already,
+no mark is set. The other causes are marked whether or not the unsearched
+place holds a function of the name.
+
+**Limits.** In four known shapes a candidate is missing and the row has no
+mark (WP-6193). Each has an `xfail(kiln)` test in `written_refs/` whose golden
+states the mark the row should have:
+
+- An argument has the closure type of a lambda inside the lambda of an
+  alias template: `LL<int>{}()` with
+  `template <class T> using LL = decltype([] { return [] {}; });`. g++ 13,
+  14 and 16.1 search the namespace of the alias template; clang 19 and 22
+  do not
+  (`call-candidates-limit-nested-lambda.cpp`).
+- An argument's class is derived from the closure type of a lambda that
+  stands before an `auto` parameter. g++ 13, 14 and 16.1 and clang 19 and
+  22 search the function's namespace
+  (`call-candidates-limit-closure-base.cpp`).
+- That closure type is an explicit template argument of the function named
+  as the argument, `f(h<C>)`. g++ 13, 14 and 16.1 search the namespace;
+  clang 19 and 22 do not (`call-candidates-limit-closure-argument.cpp`).
+- An exported class of a module befriends a function that is not exported,
+  in an associated namespace: the class's own, or one that another argument
+  associates. clang 22 finds it, clang 19 does not; g++ 14 and 16.1 try it
+  when the namespace is the class's own, and g++ 16.1 also in the other
+  case (`call-candidates-limit-module-friend.cpp`).
 
 `incomplete_candidate_rows()` counts the rows per cause
 (`FOUND_INCOMPLETE_CAUSES`). The flags of a found set are one byte, and
