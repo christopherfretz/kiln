@@ -1227,14 +1227,20 @@ fn kind2_declaration_image_static_assert_in_template() {
 
 /// WP-5769, [dcl.fct.default]/4: the friend of an imported class template
 /// adds a default argument to a function (template) declared elsewhere in
-/// the module, by the importer or in a global module fragment. Replay and
-/// declaration image agree, at both levels, and a friend whose class no
-/// one completes is not diagnosed.
+/// the module or by the importer. Replay and declaration image agree, at
+/// both levels, and a friend whose class no one completes is not diagnosed.
+/// Every cell asserts how the importer got the module. The two that merge
+/// the friend of two copies of a header cannot use an image: a module with
+/// a global module fragment has none, and an importer that has seen the
+/// class replays; "completed" meets one friend twice through the image.
 #[test]
 fn friend_default_argument_added_to_an_imported_declaration() {
     const ADDED: &str = "default arguments cannot be added to a function template that has already";
     const ONLY: &str = "friend declaration specifying a default argument must be the only";
     const FOREIGN: &str = "declaration of 'probe' in module m follows declaration in the global";
+    const IMAGE: &str = "note: imported 'm' from its declaration image";
+    const SEEN: &str = "note: replayed 'm': its image declares 'K', already seen";
+    const FRAGMENT: &str = "(no declaration image: a global module fragment)";
     // The declaration `probe` and the friend, as a template and as a function.
     let forms = [
         (
@@ -1247,50 +1253,82 @@ fn friend_default_argument_added_to_an_imported_declaration() {
     for (decl, friend, added) in forms {
         let class = format!("template <class T> struct K {{ {friend} }};");
         let purview = format!("export module m;\nexport {class}\n");
-        let global = "module;\n#include \"k.h\"\nexport module m;\nexport using ::K;\n\
-                      export inline K<int> m;\n"
+        let linkage = format!("export module m;\nextern \"C++\" {{ export {class} }}\n");
+        let fragment = "module;\n#include \"k.h\"\nexport module m;\nexport using ::K;\n\
+                        export inline K<int> m;\n"
             .to_owned();
         let use_k = "import m;\nK<int> k;\n".to_owned();
-        // The module, the importer, the errors expected.
-        let cells: [(&str, String, String, &[&str]); 7] = [
-            ("exported", format!("{purview}export {decl}\n"), use_k.clone(), &[added]),
-            ("reachable", format!("{purview}{decl}\n"), use_k.clone(), &[added]),
+        let after_header = "#include \"k.h\"\nK<int> a;\nimport m;\nK<int> b;\n".to_owned();
+        // The module, the importer, the errors expected, and how an importer
+        // of the module written with an image gets it.
+        let cells: [(&str, String, String, &[&str], &str); 9] = [
+            ("exported", format!("{purview}export {decl}\n"), use_k.clone(), &[added], IMAGE),
+            ("reachable", format!("{purview}{decl}\n"), use_k.clone(), &[added], IMAGE),
             (
                 "language-linkage",
-                format!("export module m;\nextern \"C++\" {{ export {class} }}\n"),
+                linkage.clone(),
                 format!("import m;\n{decl}\nK<int> k;\n"),
                 &[added],
+                IMAGE,
             ),
             // Another entity's declaration: the one error about that.
-            ("attached", purview.clone(), format!("import m;\n{decl}\nK<int> k;\n"), &[FOREIGN]),
-            ("no-other", purview.clone(), use_k.clone(), &[]),
-            ("uncompleted", format!("{purview}{decl}\n"), "import m;\n".to_owned(), &[]),
-            // One friend from two copies of the header is one declaration.
             (
-                "merged",
-                global,
-                "#include \"k.h\"\nK<int> a;\nimport m;\nK<int> b;\n".to_owned(),
-                &[],
+                "attached",
+                purview.clone(),
+                format!("import m;\n{decl}\nK<int> k;\n"),
+                &[FOREIGN],
+                IMAGE,
             ),
+            ("no-other", purview.clone(), use_k.clone(), &[], IMAGE),
+            ("uncompleted", format!("{purview}{decl}\n"), "import m;\n".to_owned(), &[], IMAGE),
+            ("completed", format!("{purview}export inline K<int> i;\n"), use_k, &[], IMAGE),
+            ("merged", fragment, after_header.clone(), &[], FRAGMENT),
+            ("seen", format!("{linkage}export inline K<int> i;\n"), after_header, &[], SEEN),
         ];
-        for (name, module, user, expected) in cells {
+        for (name, module, user, expected, route) in cells {
             let d = scratch("friend-default-argument");
             std::fs::write(d.join("k.h"), format!("#pragma once\n{class}\n")).unwrap();
             std::fs::write(d.join("m.cppm"), module).unwrap();
             std::fs::write(d.join("u.cpp"), user).unwrap();
             for level in ["-fclang-compat=22", "-fclang-compat=19"] {
                 for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
-                    ok(&d, &[level, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+                    let cell = format!("{name} {level} {image} {decl}");
+                    let w =
+                        kiln(&d, &[level, image, "-v", "--precompile", "m.cppm", "-o", "m.pcm"]);
+                    assert_eq!(w.code, 0, "{cell}\n{}", w.stderr);
                     let e = kiln(
                         &d,
-                        &[level, image, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"],
+                        &[level, image, "-v", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"],
+                    );
+                    let imported: Vec<&str> = e
+                        .stderr
+                        .lines()
+                        .filter(|l| {
+                            l.starts_with("note: imported '") || l.starts_with("note: replayed '")
+                        })
+                        .collect();
+                    let with_image = image == "-fkiln-bmi-image";
+                    let notes: &[&str] =
+                        if with_image && route != FRAGMENT { &[route] } else { &[] };
+                    assert_eq!(imported, notes, "{cell}");
+                    assert_eq!(
+                        w.stderr.contains("with a declaration image of "),
+                        !notes.is_empty(),
+                        "{cell}\n{}",
+                        w.stderr
+                    );
+                    assert_eq!(
+                        w.stderr.contains(FRAGMENT),
+                        with_image && route == FRAGMENT,
+                        "{cell}\n{}",
+                        w.stderr
                     );
                     let errors: Vec<&str> =
                         e.stderr.lines().filter(|l| l.contains(" error: ")).collect();
                     let as_expected = errors.len() == expected.len()
                         && errors.iter().zip(expected).all(|(l, x)| l.contains(x));
-                    assert!(as_expected, "{name} {level} {image} {decl}\n{}", e.stderr);
-                    assert_eq!(e.code, i32::from(!expected.is_empty()), "{}", e.stderr);
+                    assert!(as_expected, "{cell}\n{}", e.stderr);
+                    assert_eq!(e.code, i32::from(!expected.is_empty()), "{cell}\n{}", e.stderr);
                 }
             }
         }
