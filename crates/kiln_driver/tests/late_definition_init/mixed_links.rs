@@ -255,3 +255,113 @@ fn a_thread_local_known_late_is_guarded() {
         assert!(m.contains(" static-init=early-static"), "{level}: {m}");
     }
 }
+
+/// An executable by kiln and a shared library by clang, or the reverse. The
+/// library's start finds the executable's variable, which is read-only data
+/// when kiln wrote it, and its guard, which says "started".
+#[test]
+fn a_shared_library_shares_the_variable() {
+    const OPEN: &str = "extern \"C\" void *dlopen(const char *, int);\n\
+        extern \"C\" void *dlsym(void *, const char *);\n\
+        extern \"C\" int printf(const char *, ...);\nint one(); const void *at_one();\n\
+        int main() { void *l = dlopen(\"libtwo.so\", 2); if (!l) return 1;\n\
+        int b = ((int (*)())dlsym(l, \"two\"))();\n\
+        const void *p = ((const void *(*)())dlsym(l, \"at_two\"))();\n\
+        int a = one(); printf(\"%d %d%s\\n\", a, b, p == at_one() ? \" one\" : \"\"); }\n";
+    const LINKED: &str = "extern \"C\" int printf(const char *, ...);\n\
+        extern \"C\" int two(); extern \"C\" const void *at_two(); int one(); const void *at_one();\n\
+        int main() { int b = two(); int a = one();\n\
+        printf(\"%d %d%s\\n\", a, b, at_two() == at_one() ? \" one\" : \"\"); }\n";
+    let kinds = [
+        ("inline", "inline const int m = v + 1; int Q() { return m; }", "m"),
+        ("inline_double", "inline const double m = v + 1; int Q() { return (int)m; }", "m"),
+        (
+            "member",
+            "template <class T> struct C { static const int m; };\n\
+             template <class T> const int C<T>::m = v + 1; static int q = C<int>::m + 1;",
+            "C<int>::m",
+        ),
+        (
+            "template",
+            "template <class T> const int m = v + 1; static int q = m<int> + 1;",
+            "m<int>",
+        ),
+        ("thread_local", "inline thread_local const int m = v + 1; int Q() { return m; }", "m"),
+    ];
+    let mut wrong = Vec::new();
+    for (name, form, read) in kinds {
+        let dir = scratch::scratch(&format!("mixed_links_library_{name}"));
+        let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let header = format!("{V}{form}{V4}");
+        w(
+            "one.cpp",
+            &format!(
+                "#define Q q1\n{header}int one() {{ return {read}; }}\n\
+                 const void *at_one() {{ return &{read}; }}\n"
+            ),
+        );
+        w(
+            "two.cpp",
+            &format!(
+                "#define Q q2\n{header}#define E extern \"C\" __attribute__((visibility(\"default\")))\n\
+                 E int two() {{ return {read}; }}\nE const void *at_two() {{ return &{read}; }}\n"
+            ),
+        );
+        w("open.cpp", OPEN);
+        w("linked.cpp", LINKED);
+        for main in ["open", "linked"] {
+            let source = format!("{main}.cpp");
+            run(&dir, "kiln++", &["-c", &source, "-o", &format!("{main}.o")]).unwrap();
+        }
+        for (level, clang) in LEVEL_CLANG {
+            for o in ["-O0", "-O2"] {
+                for (exe, lib) in [("kiln++", clang), (clang, "kiln++")] {
+                    // The options of both objects and of the library's link,
+                    // and whether the two share one variable.
+                    for (options, link, shared) in [
+                        (&[][..], &[][..], true),
+                        (&["-fvisibility=hidden"], &[], false),
+                        (&[], &["-Wl,-Bsymbolic"], false),
+                    ] {
+                        let object = |compiler: &str, args: &[&str]| {
+                            let level = if compiler == "kiln++" { &[level][..] } else { &[] };
+                            let flags = ["-std=c++20", "-w", o, "-c"];
+                            run(&dir, compiler, &[&flags[..], level, options, args].concat())
+                        };
+                        let (one, two) =
+                            (["one.cpp", "-o", "one.o"], ["two.cpp", "-fPIC", "-o", "two.o"]);
+                        if object(exe, &one).is_none() || object(lib, &two).is_none() {
+                            eprintln!("skipping: {clang} not found");
+                            continue;
+                        }
+                        let so = ["-shared", "two.o", "-o", "libtwo.so"];
+                        run(&dir, "kiln++", &[&so[..], link].concat()).unwrap();
+                        let here = "-Wl,-rpath,$ORIGIN";
+                        for (main, args, want) in [
+                            (
+                                "linked.o",
+                                vec!["-L.", "-ltwo", here],
+                                if shared { "5 5 one" } else { "5 5" },
+                            ),
+                            ("open.o", vec!["-ldl", here], "5 5"),
+                            (
+                                "open.o",
+                                vec!["-ldl", here, "-rdynamic"],
+                                if shared { "5 5 one" } else { "5 5" },
+                            ),
+                        ] {
+                            let got = printed(&dir, &[&["one.o", main][..], &args].concat());
+                            if got != want {
+                                wrong.push(format!(
+                                    "{name} {level} {o} {exe} loads {lib}, {options:?} {link:?}, \
+                                     {main} {args:?}: {got}, not {want}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

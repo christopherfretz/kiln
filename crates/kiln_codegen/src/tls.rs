@@ -104,7 +104,7 @@ impl Cg<'_> {
 
     /// Whether thread-local variable `d` is `thread_local` (clang
     /// `TLS_Dynamic`) rather than `__thread` / `_Thread_local`.
-    fn is_dynamic_tls(&self, d: DeclId) -> bool {
+    pub(crate) fn is_dynamic_tls(&self, d: DeclId) -> bool {
         self.ast.decls.var(d).is_some_and(|v| v.spec.tls() == TlsKind::Dynamic)
     }
 
@@ -165,20 +165,24 @@ impl Cg<'_> {
             .is_some_and(|i| self.folds.get_var(ast, first, i).is_none())
     }
 
-    /// Whether `first` is a namespace-scope or member `thread_local` variable
-    /// that has no value at its declaration and that other object files can
-    /// define too (spec/ast.md §25.1 "What is final and what is folded again",
-    /// WP-5804). Where its storage folds, clang has data in one object file
-    /// and a start in another: that depends on the reads before the definition
-    /// its initializer waits for. Only one object file's storage is linked, and
-    /// clang's objects reach it in the way their own needs. kiln's form is
-    /// right with either: the data has a guard that says "started"
-    /// ([`Self::started_guard`]), and every access goes through the wrapper,
-    /// which runs the start of another object file where there is one.
-    pub(crate) fn late_shared_tls(&self, first: DeclId) -> bool {
-        self.is_dynamic_tls(first)
-            && self.ast.is_init_final(first)
-            && !mangle::is_internal_symbol(self.ast, first)
+    /// Whether namespace-scope or member variable `first` has no value at its
+    /// declaration and other object files can define it too (spec/ast.md
+    /// §25.1 "What is final and what is folded again", WP-5804). Where its
+    /// storage folds, clang has data in one object file and a start in
+    /// another: that depends on the reads before the definition its
+    /// initializer waits for. So the data has a guard that says "started"
+    /// ([`Self::started_guard`]).
+    pub(crate) fn late_shared(&self, first: DeclId) -> bool {
+        self.ast.is_init_final(first) && !mangle::is_internal_symbol(self.ast, first)
+    }
+
+    /// The `thread_local` variables of [`Self::late_shared`]. Only one object
+    /// file's storage is linked, and clang's objects reach it in the way
+    /// their own needs. kiln's form is right with either: the guard is for
+    /// the start that clang's object brings, and every access goes through
+    /// the wrapper, which runs that start where there is one.
+    fn late_shared_tls(&self, first: DeclId) -> bool {
+        self.is_dynamic_tls(first) && self.late_shared(first)
     }
 
     /// `Builder.CreateThreadLocalAddress(g)` in the current function:

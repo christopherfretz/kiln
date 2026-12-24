@@ -722,12 +722,19 @@ impl Cg<'_> {
         guard
     }
 
-    /// `thread_local` variable `first` has data in `g` here and needs no code:
-    /// where another object file may start it all the same
-    /// ([`Cg::late_shared_tls`]), its guard says that it is started. The guard
-    /// is in the variable's comdat, so it comes and goes with the data.
+    /// Namespace-scope or member variable `first` has data in `g` here and
+    /// needs no code: where another object file may start it all the same
+    /// ([`Cg::late_shared`]), its guard says that it is started. The guard is
+    /// writable data in the variable's comdat, so it comes and goes with the
+    /// data. In one link the linker drops the start with the storage it does
+    /// not keep, unless the variable is `thread_local`, but a shared library
+    /// runs its own start on the executable's variable, which can be read-only
+    /// data.
     pub(crate) fn started_guard(&mut self, first: DeclId, g: GlobalId) -> R<()> {
-        if self.m.global(g).comdat.is_none() || !self.late_shared_tls(first) {
+        if self.m.global(g).comdat.is_none()
+            || !self.late_shared(first)
+            || self.var_is_tls(first) && !self.is_dynamic_tls(first)
+        {
             return Ok(());
         }
         let guard = self.guard_var(first, g, false, LTy::I64, 8);

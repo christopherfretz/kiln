@@ -29986,19 +29986,22 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     object, an array and a static local are not affected by reads. Two units can
     differ in these reads and share the variable, so no rule of this kind
     makes all objects of a program agree, clang's own included.
-  - *The form that is right with either* (`kiln_codegen` `Cg::late_shared_tls`).
-    In one link the
+  - *The form that is right with either* (`kiln_codegen` `Cg::late_shared`).
+    The data has a guard that says "started": `_ZGV<name>`, an `i64` 1,
+    writable, in the variable's comdat and in `@llvm.used`. In one link the
     linker keeps the start with the storage it belongs to, and nothing more is
     needed, except for a `thread_local` variable: there each object reaches the
     storage in the way its own needs. So every access, taking the address
     included, goes through the wrapper `_ZTW<name>`, which calls `_ZTH<name>`
-    if some object defines it, and the data has a guard that says "started":
-    `_ZGV<name>`, an `i64` 1 in the variable's comdat and in `@llvm.used`
-    (spec/codegen.md §7p). With clang's object first
+    if some object defines it (spec/codegen.md §7p). With clang's object first
     the storage is started before it is read; with kiln's first clang's start
     finds the guard set. The price is a call for each access at -O0 (at -O1 and
     more the wrapper is inlined, and a test of `_ZTH<name>` remains), and an IR
-    that is not clang's. Nothing here applies to a variable whose
+    that is not clang's. For the others the guard is for a shared library: its
+    start runs on the executable's variable, which can be read-only data. *Not
+    cured:* the reverse, a library of kiln that reads such a variable while it
+    starts, where the executable is clang's and starts it later: it reads zero
+    (docs/status/deviations.md). Nothing here applies to a variable whose
     initializer has a value at its declaration, to one of this unit only, or to
     a static local.
   - *The fact* (§25.2) is that of the storage: *early static* where the
