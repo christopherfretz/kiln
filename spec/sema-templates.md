@@ -5352,10 +5352,15 @@ here because the GCC cases reaching them are template tests:
      `x` only; `Sema::member_qualifier_first`). It is known for `this`, a
      cast, a new object, a variable and a member of the class itself (or
      of an anonymous union in it) with a written type, and for `*`, `++`,
-     `--`, an element and a statement expression on these; not for what a
-     call, `&`, `p + 0`, a comma, a conditional or a member of another
-     class gives, for an element at such an index, nor with `auto` or
-     `decltype` (`Sema::is_own_arrow_object`): there the instantiation's
+     `--`, an element, a statement expression and what `_Generic` or
+     `__builtin_choose_expr` selects on these; not for what a call, `&`,
+     `p + 0`, a comma, a conditional or a member of another class gives,
+     nor with `auto` or `decltype`. The index of an element and the
+     controlling expression of `_Generic` count: one operand, condition or
+     argument in them, at any depth, whose type is not known in this sense
+     or is dependent makes the whole unknown. A cast to a written type,
+     `sizeof` and `noexcept` have a known type whatever they hold
+     (`Sema::is_own_arrow_object`). Where it is not known the instantiation's
      class is asked first, as for `T`. For a template template parameter
      `N` the error comes in the instantiation, for `this->` too; clang
      gives it at the definition.

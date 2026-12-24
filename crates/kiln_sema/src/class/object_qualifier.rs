@@ -405,58 +405,124 @@ impl Sema<'_, '_> {
 
     /// Whether `x` in `x->N::m()` is an object of the current instantiation
     /// for clang, so that its own `operator->` gives the object: its type is
-    /// that class, and is not `<dependent type>` for clang. `this`, a cast, a
-    /// new object, a variable or a member of the current instantiation
-    /// declared without `auto` or `decltype`, and parentheses, `*`, `++`,
-    /// `--`, an element and a statement expression on these have the type
-    /// written; what a call, `&`, a binary or conditional operator or a
-    /// member of another class gives has not. `decltype(e)` and
-    /// `__typeof__(e)` are dependent types here too, so no current record.
+    /// that class, and clang knows it ([`Sema::has_known_type`]).
+    /// `decltype(e)` and `__typeof__(e)` are dependent types here too, so no
+    /// current record.
     pub(crate) fn is_own_arrow_object(&self, x: ExprId) -> bool {
-        if self.is_err_expr(x)
-            || !self
+        !self.is_err_expr(x)
+            && self
                 .current_instantiation_record(self.ety(x))
                 .is_some_and(|c| self.is_current_object_class(self.ast.definition(c).unwrap_or(c)))
-        {
-            return false;
-        }
+            && self.has_known_type(x)
+    }
+
+    /// Whether the type of `x` is not `<dependent type>` for clang. kiln has
+    /// the type of some expressions for which clang has not: `h.z` with a
+    /// member class `H`, a call of a member function, what is made from
+    /// these.
+    ///
+    /// By default an expression has a known type if each operand has one that
+    /// is not dependent, so one such operand, condition or argument, at any
+    /// depth, makes the whole unknown. The exceptions are the arms:
+    ///
+    /// - what names its type, or has the same type whatever the operand is
+    ///   (`this`, a cast, a new object, `sizeof`, `noexcept`);
+    /// - what has the type of an operand, the class itself included
+    ///   (parentheses, `*`, `++`, `--`, an element, a statement expression,
+    ///   the selected operand of `_Generic` and `__builtin_choose_expr`);
+    /// - a name, if it is not declared with `auto`, and a member of such an
+    ///   object if its class is the current instantiation or not dependent;
+    /// - a call: always unknown here, so that nothing is an error that clang
+    ///   accepts. clang knows a call of a function that is no overloaded
+    ///   member if the arguments are known.
+    fn has_known_type(&self, x: ExprId) -> bool {
         let ex = &self.ast.exprs;
-        let mut e = x;
-        loop {
-            e = match ex.get(e).kind() {
-                k if k.is_explicit_cast() => return true,
+        let t = &self.ast.types;
+        // The expressions left, and whether a dependent type is enough to
+        // make the one around it unknown.
+        let mut todo = vec![(x, false)];
+        let mut kids = Vec::new();
+        while let Some((e, operand)) = todo.pop() {
+            if operand && t.is_dependent(self.ety(e)) {
+                return false;
+            }
+            match ex.get(e).kind() {
+                k if k.is_explicit_cast() => {}
                 ExprKind::CXXThisExpr
                 | ExprKind::CXXNewExpr
                 | ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
                 | ExprKind::CXXScalarValueInitExpr
-                | ExprKind::CXXUnresolvedConstructExpr => return true,
-                ExprKind::DeclRefExpr => return self.is_declared_with_type(ex.decl(e)),
-                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => ex.operand(e),
-                ExprKind::UnaryOperator if ex.unary_op(e) != UnaryOp::AddrOf => ex.operand(e),
-                ExprKind::ArraySubscriptExpr => {
-                    let [a, b] = ex.operands(e);
-                    let t = &self.ast.types;
-                    let is_index = |i| !t.is_pointer(self.ety(i)) && !t.is_array(self.ety(i));
-                    let (array, index) = if is_index(a) { (b, a) } else { (a, b) };
-                    if !self.is_settled_index(index) {
+                | ExprKind::CXXUnresolvedConstructExpr
+                | ExprKind::CompoundLiteralExpr
+                | ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::CXXTypeidExpr
+                | ExprKind::OffsetOfExpr => {}
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr => return false,
+                ExprKind::DeclRefExpr => {
+                    if !self.is_declared_with_type(ex.decl(e)) {
                         return false;
                     }
-                    array
+                }
+                ExprKind::MemberExpr => {
+                    let b = ex.operand(e);
+                    if !self.is_declared_with_type(ex.decl(e))
+                        || t.is_dependent(self.ety(b))
+                            && !self.is_member_of_current(e)
+                            && !self.is_member_of_anonymous(e)
+                    {
+                        return false;
+                    }
+                    todo.push((b, false));
+                }
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => {
+                    todo.push((ex.operand(e), false));
+                }
+                ExprKind::UnaryOperator => {
+                    let same = matches!(
+                        ex.unary_op(e),
+                        UnaryOp::Deref
+                            | UnaryOp::PreInc
+                            | UnaryOp::PreDec
+                            | UnaryOp::PostInc
+                            | UnaryOp::PostDec
+                            | UnaryOp::Extension
+                    );
+                    todo.push((ex.operand(e), !same));
+                }
+                ExprKind::ArraySubscriptExpr => {
+                    let [a, b] = ex.operands(e);
+                    let is_index = |i| !t.is_pointer(self.ety(i)) && !t.is_array(self.ety(i));
+                    let (array, index) = if is_index(a) { (b, a) } else { (a, b) };
+                    todo.extend([(array, false), (index, true)]);
                 }
                 ExprKind::StmtExpr => match self.stmt_expr_result(ex.stmt_expr_body(e)) {
-                    Some(r) => r,
+                    Some(r) => todo.push((r, false)),
                     None => return false,
                 },
-                ExprKind::MemberExpr
-                    if self.is_declared_with_type(ex.decl(e))
-                        && (self.is_member_of_current(e) || self.is_member_of_anonymous(e)) =>
-                {
-                    ex.operand(e)
+                ExprKind::GenericSelectionExpr | ExprKind::ChooseExpr => {
+                    let Some(r) = ex.selected_operand(e) else { return false };
+                    todo.push((r, false));
+                    // The controlling expression or condition; a type operand is
+                    // no child.
+                    ex.children_into(e, &self.ast.lists, &mut kids);
+                    if !ex.get(e).has(ExprFlags::ARG_IS_TYPE) {
+                        todo.extend(kids.first().map(|&c| (c, true)));
+                    }
+                    kids.clear();
                 }
-                _ => return false,
-            };
+                // An operand's type is checked above; this is `x` itself.
+                _ if t.is_dependent(self.ety(e)) => return false,
+                _ => {
+                    ex.children_into(e, &self.ast.lists, &mut kids);
+                    todo.extend(kids.drain(..).map(|c| (c, true)));
+                }
+            }
         }
+        true
     }
 
     /// Whether the member access `e` names a member of an anonymous union or
@@ -466,42 +532,10 @@ impl Sema<'_, '_> {
         class.is_some_and(|c| self.ast.is_anonymous_record(c))
     }
 
-    /// Whether the index `i` of an element has a type for clang that is not
-    /// `<dependent type>`. kiln has the type of some for which clang has not:
-    /// a member of a member class, a call of a member function, `auto`.
-    fn is_settled_index(&self, i: ExprId) -> bool {
-        let ex = &self.ast.exprs;
-        let t = &self.ast.types;
-        !t.is_dependent(self.ety(i))
-            && match ex.get(i).kind() {
-                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr | ExprKind::UnaryOperator => {
-                    self.is_settled_index(ex.operand(i))
-                }
-                ExprKind::BinaryOperator => {
-                    ex.operands(i).into_iter().all(|o| self.is_settled_index(o))
-                }
-                ExprKind::ConditionalOperator => {
-                    ex.cond_arms(i).into_iter().all(|o| self.is_settled_index(o))
-                }
-                ExprKind::MemberExpr => {
-                    !t.is_dependent(self.ety(ex.operand(i))) || self.is_member_of_current(i)
-                }
-                ExprKind::DeclRefExpr => self
-                    .ast
-                    .decls
-                    .var(ex.decl(i))
-                    .is_none_or(|v| v.spec.placeholder() == VarPlaceholder::None),
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr => false,
-                _ => true,
-            }
-    }
-
-    /// Whether `d` is a variable or data member whose type is not deduced.
+    /// Whether `d` is not a variable declared with `auto` or a name of a
+    /// structured binding.
     fn is_declared_with_type(&self, d: DeclId) -> bool {
-        matches!(self.kind_of(d), DeclKind::Var | DeclKind::ParmVar | DeclKind::Field)
-            // A safeguard: a type deduced from a dependent one is dependent.
+        self.kind_of(d) != DeclKind::Binding
             && self.ast.decls.var(d).is_none_or(|v| v.spec.placeholder() == VarPlaceholder::None)
     }
 
