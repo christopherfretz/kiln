@@ -7,7 +7,7 @@
 // (WP-6009).
 //@ expect: run
 //@ std: c++20
-//@ stdout: 2 2 2 2 2 2 2
+//@ stdout: 2 2 2 2 2 2 2 5
 extern "C" int printf(const char *, ...);
 #define T(M) template<class U> M& operator=(const U&) noexcept { k = 99; return *this; }
 struct A { T(A) int k; };
@@ -24,11 +24,17 @@ class ZD { friend constexpr D::~D(); };
 // Both a member template and the implicit operator befriended by one class.
 struct E { T(E) int k; };
 class ZE { template<class U> friend E& E::operator=(const U&) noexcept; friend constexpr E& E::operator=(const E&) noexcept; };
+// The befriended specialization keeps its access.
+struct G { template<class U> constexpr G& operator=(const U&) noexcept; int k; };
+class ZG { static constexpr int p = 5; friend constexpr G& G::operator=<G>(const G&) noexcept; };
+template<class U> constexpr G& G::operator=(const U&) noexcept { k = ZG::p; return *this; }
 struct S { int i; S& operator=(const S& o) noexcept { i = o.i; return *this; } };
 struct I { T(I) class Z { friend I& I::operator=(const I&) noexcept; }; int k; S s; };
 template<class M> int copy() { M a{1}; const M b{2}; a = b; return a.k; }
 int main() {
   B a{1}, b{2};
   a = static_cast<B&&>(b);
-  printf("%d %d %d %d %d %d %d\n", copy<A>(), a.k, copy<C>(), copy<MT<int>>(), copy<D>(), copy<E>(), copy<I>());
+  G g{1};
+  g.operator=<G>(g);
+  printf("%d %d %d %d %d %d %d %d\n", copy<A>(), a.k, copy<C>(), copy<MT<int>>(), copy<D>(), copy<E>(), copy<I>(), g.k);
 }
