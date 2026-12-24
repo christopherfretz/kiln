@@ -9022,8 +9022,11 @@ under its own name, the same signature, gating and codegen
       its class is `C` or derived from it, as an lvalue of `T` for
       `std::reference_wrapper<T>`, else as `*t1`; a data member takes no
       further argument. The nothrow form also needs the expression not to
-      throw. Every operand must be complete, `void` or an array of unknown
-      bound ("incomplete type 'X' used in type trait expression"); a
+      throw. A call whose result is a prvalue of an abstract class answers
+      false for both ([basic.lval]), as in GCC 16.1, though kiln accepts the
+      call itself, as clang does (WP-5869, WP-6046;
+      `is-invocable-abstract-result.cpp`). Every operand must be complete,
+      `void` or an array of unknown bound ("incomplete type 'X' used in type trait expression"); a
       `void` or abominable-function operand answers false. Both are
       identifiers unless followed by `(` (libstdc++ 14 names class
       templates `std::__is_invocable`), and `__has_builtin` answers 0, as
