@@ -27,3 +27,13 @@ int b = C<Val *>().f();
 int c = O<Val>::N<int>().f();
 int d = fr(&f);
 int e = outside(&p);
+// Not of the current instantiation, and the object's class names the same
+// `Base`: a row for the known class (`L`, here through an array), none for a
+// dependent object (`T`).
+struct Same : Base { using AL = Base; };
+template <class T> int known(int n) {
+  struct L : T {} l[1];
+  return l->AL::m() + n;
+}
+template <class T> int unknown(T t) { return t.AL::m(); }
+int g = known<Same>(1) + unknown(Same());
