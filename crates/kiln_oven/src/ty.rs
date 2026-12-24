@@ -140,50 +140,32 @@ pub(crate) struct FieldInfo {
 }
 
 /// The union subobjects of an object ([`Types::unions`]), by offset: the
-/// `list` of the class at the end of its array types, once for the element
-/// `now` is in and once for each of the `left` ones after it, `stride` bytes
-/// apart.
-#[derive(Clone, Debug)]
+/// `list` of the class at the end of its array types, once for each of the
+/// `count` elements, `stride` bytes apart.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Unions<'a> {
-    now: std::slice::Iter<'a, (u64, OTy)>,
     list: &'a [(u64, OTy)],
-    base: u64,
+    count: u64,
     stride: u64,
-    left: u64,
 }
 
-impl Iterator for Unions<'_> {
-    /// The offset and the type of the union.
-    type Item = (u64, OTy);
-
+impl<'a> Unions<'a> {
+    /// Calls `f` with the offset and the type of each: two plain loops, for
+    /// the walks of every copy and every end of a lifetime.
     #[inline]
-    fn next(&mut self) -> Option<(u64, OTy)> {
-        loop {
-            if let Some(&(o, u)) = self.now.next() {
-                return Some((self.base + o, u));
+    pub fn each(self, mut f: impl FnMut(u64, OTy)) {
+        let mut base = 0;
+        for _ in 0..self.count {
+            for &(o, u) in self.list {
+                f(base + o, u);
             }
-            self.left = self.left.checked_sub(1)?;
-            self.base += self.stride;
-            self.now = self.list.iter();
+            base += self.stride;
         }
     }
 
-    /// Two plain loops, for the walks of every copy and every end of a
-    /// lifetime (`for_each`).
-    #[inline]
-    fn fold<B, F: FnMut(B, (u64, OTy)) -> B>(self, init: B, mut f: F) -> B {
-        let mut acc = init;
-        for &(o, u) in self.now {
-            acc = f(acc, (self.base + o, u));
-        }
-        let mut base = self.base;
-        for _ in 0..self.left {
-            base += self.stride;
-            for &(o, u) in self.list {
-                acc = f(acc, (base + o, u));
-            }
-        }
-        acc
+    pub fn iter(self) -> impl Iterator<Item = (u64, OTy)> + 'a {
+        (0..self.count)
+            .flat_map(move |k| self.list.iter().map(move |&(o, u)| (k * self.stride + o, u)))
     }
 }
 
@@ -713,8 +695,7 @@ impl Types {
         if matches!(i.kind, TyKind::Array { .. }) {
             return self.unions_of_array(t);
         }
-        let list = &self.union_pos[i.upos.0 as usize..i.upos.1 as usize];
-        Unions { now: list.iter(), list: &[], base: 0, stride: 0, left: 0 }
+        Unions { list: self.stored_unions(i), count: 1, stride: 0 }
     }
 
     fn unions_of_array(&self, mut t: OTy) -> Unions<'_> {
@@ -724,12 +705,13 @@ impl Types {
             t = elem;
         }
         let i = self.info(t);
-        let list = match count {
-            0 => &[][..],
-            _ => &self.union_pos[i.upos.0 as usize..i.upos.1 as usize],
-        };
-        let left = if list.is_empty() { 0 } else { count - 1 };
-        Unions { now: list.iter(), list, base: 0, stride: i.size, left }
+        let list = self.stored_unions(i);
+        Unions { list, count: if list.is_empty() { 0 } else { count }, stride: i.size }
+    }
+
+    /// The stored list of a type that is no array.
+    fn stored_unions(&self, i: &TyInfo) -> &[(u64, OTy)] {
+        &self.union_pos[i.upos.0 as usize..i.upos.1 as usize]
     }
 
     /// The scalar class of `t`, if it is a scalar.
@@ -1576,7 +1558,7 @@ impl Types {
             has_mutable |= bi.has_mutable;
             has_volatile |= bi.has_volatile;
             has_const |= bi.has_const;
-            upos.extend(self.unions(bty).map(|(o, u)| (off + o, u)));
+            upos.extend(self.unions(bty).iter().map(|(o, u)| (off + o, u)));
             fields.push(FieldInfo {
                 decl: rd,
                 ty: bty,
@@ -1600,7 +1582,7 @@ impl Types {
             has_const |= konst || fi.has_const;
             has_ptr |= fi.has_ptr || matches!(fi.kind, TyKind::Ptr(_) | TyKind::NullPtr);
             if fi.has_union {
-                upos.extend(self.unions(fty).map(|(o, u)| (bits / 8 + o, u)));
+                upos.extend(self.unions(fty).iter().map(|(o, u)| (bits / 8 + o, u)));
             }
             match w {
                 Some(w) => fields.push(FieldInfo {
@@ -1692,7 +1674,7 @@ impl Types {
                 has_mutable |= vi.has_mutable;
                 has_volatile |= vi.has_volatile;
                 has_const |= vi.has_const;
-                upos.extend(self.unions(vty).map(|(o, u)| (off + o, u)));
+                upos.extend(self.unions(vty).iter().map(|(o, u)| (off + o, u)));
                 fields.push(FieldInfo {
                     decl: vd,
                     ty: vty,

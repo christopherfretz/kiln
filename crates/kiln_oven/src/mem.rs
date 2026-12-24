@@ -1260,7 +1260,7 @@ impl Memory {
             a.live = false;
             if a.flags & flags::HAS_UNION != 0 {
                 let key = u64::from(s) | u64::from(a.generation) << 22;
-                types.unions(a.ty).for_each(|(o, ut)| {
+                types.unions(a.ty).each(|o, ut| {
                     let mut gone = self.unions.remove(&UKey::new(key, o, ut)).is_some();
                     if !self.union_alts.is_empty() {
                         gone |= self.union_alts.remove(&UKey::new(key, o, ut)).is_some();
@@ -1456,7 +1456,7 @@ impl Memory {
         let a = *a;
         if a.flags & flags::HAS_UNION != 0 {
             let key = Ptr::alloc_key(p);
-            types.unions(a.ty).for_each(|(o, ut)| {
+            types.unions(a.ty).each(|o, ut| {
                 let a = self.unions.remove(&UKey::new(key, o, ut)).is_some();
                 if self.union_alts.remove(&UKey::new(key, o, ut)).is_some() || a {
                     self.union_epoch += 1;
@@ -1961,7 +1961,7 @@ impl Memory {
         }
         if a.flags & flags::HAS_UNION != 0 {
             let key = Ptr::alloc_key(raw);
-            types.unions(a.ty).for_each(|(o, ut)| {
+            types.unions(a.ty).each(|o, ut| {
                 self.union_put(UKey::new(key, o, ut), None);
             });
         }
