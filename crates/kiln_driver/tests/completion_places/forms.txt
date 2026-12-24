@@ -1,0 +1,301 @@
+# members, declarations before, parameters, body, the places of the choice as
+# written, the places in a function template (`-`: not compiled). A place is the
+# row and, in brackets, the token at it. Tab-separated.
+int x;		C *p	++p;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	p++;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	--p;	tokenless:type-query[--], unplaced reason=unrecorded-selection	tokenless:type-query[--], unplaced reason=unrecorded-selection
+int x;		C *p	p--;	tokenless:type-query[--], unplaced reason=unrecorded-selection	tokenless:type-query[--], unplaced reason=unrecorded-selection
+int x;		C *p	p += 1;	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p	p -= 1;	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p	(void)(p + 1);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p	(void)(1 + p);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p	(void)(p - 1);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p, C *q	(void)(p - q);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p, C *q	(void)(p != q);		
+int x;		C *p, C *q	(void)(p < q);		
+int x;		C *p	(void)p[1];	tokenless:type-query[[], unplaced reason=unrecorded-selection	tokenless:type-query[[], unplaced reason=unrecorded-selection
+int x;		C *p	(void)1[p];	tokenless:type-query[[], unplaced reason=unrecorded-selection	tokenless:type-query[[], unplaced reason=unrecorded-selection
+int x;		C (*a)[3]	(void)(*a)[0];	tokenless:type-query[[], unplaced reason=unrecorded-selection	tokenless:type-query[[], unplaced reason=unrecorded-selection
+int x;	extern C ar[3];		(void)ar[0];	tokenless:type-query[[], unplaced reason=unrecorded-selection	tokenless:type-query[[], unplaced reason=unrecorded-selection
+int x;		C (*a)[3]	++a;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	(void)*p;		
+int x;		C *p	(void)p->x;	written:member[x]	spec-entry:member[x], unplaced reason=unrecorded-selection
+int x;		C &r	(void)r.x;	written:member[x]	spec-entry:member[x], unplaced reason=unrecorded-selection
+int x;		C *p, int C::*m	(void)(p->*m);		
+int x;		C &r, int C::*m	(void)(r.*m);		
+int x;	struct V { C *begin(); C *end(); };	V &v	for (auto &e : v) (void)&e;	tokenless:range-begin[for], written:operator[&]	spec-entry:operator[&], tokenless:decl-init[:], tokenless:range-begin[for], written:operator[&]
+int x;		C (&a)[3]	for (auto &e : a) (void)&e;	tokenless:range-begin[for], unplaced reason=unswept:hook, written:operator[&]	spec:operator[&], tokenless:range-begin[for], unplaced reason=unswept:hook
+int *begin(); int *end();		C &r	for (int e : r) (void)e;	tokenless:range-begin[for], tokenless:range-end[for]	tokenless:range-begin[for], tokenless:range-end[for]
+int x;			(void)sizeof(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C *p	(void)sizeof(*p);	tokenless:type-query[sizeof], unplaced reason=unrecorded-selection	tokenless:type-query[sizeof], unplaced reason=unrecorded-selection
+int x;		C &r	(void)sizeof(r);	tokenless:type-query[sizeof], unplaced reason=unrecorded-selection	tokenless:type-query[sizeof], unplaced reason=unrecorded-selection
+int x;			(void)alignof(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)sizeof(C[2]);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__builtin_offsetof(C, x);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			alignas(C) int i; (void)i;	unplaced reason=unswept:type-head	unplaced reason=unswept:spec-replay
+		C *p	Bs *b = p; (void)b;	unplaced reason=unrecorded-selection, written:type[Bs]	spec-entry:type[Bs], unplaced reason=unrecorded-selection
+		C &r	Bs &b = r; (void)b;	unplaced reason=unrecorded-selection, written:type[Bs]	spec-entry:type[Bs], unplaced reason=unrecorded-selection
+	void g(Bs *); void g(int *);	C *p	g(p);	written:expr[g]	spec-entry:type[Bs], spec:expr[g]
+		Bs *b	(void)static_cast<C *>(b);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+		C *p	(void)static_cast<Bs *>(p);	unplaced reason=unrecorded-selection, written:type[Bs]	spec-entry:type[Bs], unplaced reason=unrecorded-selection
+int x;	struct Pv { virtual ~Pv(); };	Pv *b	(void)dynamic_cast<C *>(b);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+virtual ~uf();		C *b	(void)dynamic_cast<void *>(b);	unplaced reason=unswept:type-head	unplaced reason=unswept:type-head
+		Bs *b	(void)(C *)b;	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+		int Bs2::*m	int C::*n = m; (void)n;	tokenless:decl-init[n], unplaced reason=unrecorded-selection	tokenless:decl-init[n], unplaced reason=unrecorded-selection
+		C *p, Bs *b	(void)(p == b);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+		C *p, Bs *b, bool c	(void)(c ? p : b);	tokenless:type-query[?], unplaced reason=unrecorded-selection	tokenless:type-query[?], unplaced reason=unrecorded-selection
+int x;			try { } catch (C &) { }	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			try { } catch (C) { }	tokenless:selected-ctor[C], written:type[C]	spec-entry:template[uf], tokenless:selected-ctor[uf]
+int x;			try { } catch (C *) { }	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C *p	throw *p;	tokenless:throw-init[throw], unplaced reason=unrecorded-selection	tokenless:throw-init[throw], unplaced reason=unrecorded-selection
+int x;		C *p	throw p;	tokenless:throw-init[throw], unplaced reason=unrecorded-selection	tokenless:throw-init[throw], unplaced reason=unrecorded-selection
+int x;		C *p	delete p;	written:operator[delete]	spec:operator[delete]
+int x;		C *p	delete[] p;	written:operator[delete]	spec:operator[delete]
+int x;			(void)new C;	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		int n	(void)new C[n];	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;	void *operator new(__SIZE_TYPE__, void *) noexcept;	void *v	(void)::new (v) C;	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			C c; (void)c;	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C &r	C c[] = {r, r}; (void)c;	tokenless:selected-ctor[C], written:type[C]	spec-entry:template[uf], tokenless:selected-ctor[uf]
+int x;			C c[2]; (void)c;	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			static C c; (void)c;	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)C();	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)C{};	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C &r	C c = r; (void)c;	tokenless:selected-ctor[C], written:type[C]	spec-entry:template[uf], tokenless:selected-ctor[uf]
+int x;	void g(C);	C &r	g(r);	written:expr[g]	spec-entry:type[C], spec:expr[g]
+int x;	C g();		g();	written:expr[g]	written:expr[g]
+int x;	C g();		using D = decltype(g()); D *d = 0; (void)d;		
+int x;	void g(C = {});		g();	unplaced reason=unrecorded-selection, written:type[C]	unplaced reason=unrecorded-selection, written:type[C]
+int x;		C (*f)()	f();	written:expr[f]	spec-entry:expr[f], unplaced reason=unrecorded-selection
+int x;	void g(int, ...);	C &r	g(0, r);	written:expr[g]	spec-entry:expr[g], spec:expr[g]
+uf(int);	void g(const C &);		g(1);	tokenless:converting-ctor[1]	tokenless:converting-ctor[1]
+uf(int);	void g(const C &); void g(void *);		g(1);	tokenless:converting-ctor[1], written:expr[g]	tokenless:converting-ctor[1], written:expr[g]
+operator int();		C &r	int i = r; (void)i;	tokenless:conversion-function[r]	tokenless:conversion-function[r]
+explicit operator bool();		C &r	if (r) { }	tokenless:conversion-function[r]	tokenless:conversion-function[r]
+operator int();		C &r	switch (r) { default:; }	tokenless:type-query[switch], unplaced reason=unrecorded-selection	tokenless:type-query[switch], unplaced reason=unrecorded-selection
+int operator+(int);		C &r	(void)(r + 1);	written:operator[+]	spec:operator[+]
+friend int operator+(uf &, int) { return 0; }		C &r	(void)(r + 1);	written:operator[+]	spec:operator[+]
+int x;	struct E { }; bool operator==(E, C &);	C &r, E e	(void)(e == r);	written:operator[==]	spec:operator[==]
+int operator-();		C &r	(void)-r;	written:operator[-]	spec:operator[-]
+uf *operator->(); int x;		C &r	(void)r->x;	written:member[x], written:operator[->]	spec-entry:member[x], spec:operator[->]
+void operator()();		C &r	r();	written:operator[(]	spec:operator[(]
+int operator[](int);		C &r	(void)r[0];	written:operator[[]	spec:operator[[]
+int x;		C &r	(void)&r;	written:operator[&]	spec:operator[&]
+int x;		C &r, C &q	r = q;	written:operator[=]	spec:operator[=]
+friend void h(uf &) { }		C &r	h(r);	written:expr[h]	spec:expr[h]
+friend void h(uf *) { }		C *p	h(p);	written:expr[h]	spec:expr[h]
+int x;	namespace std { class type_info; }		(void)typeid(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;	namespace std { class type_info; }	C &r	(void)typeid(r);	tokenless:type-query[typeid], unplaced reason=unrecorded-selection	tokenless:type-query[typeid], unplaced reason=unrecorded-selection
+int x;			(void)noexcept(C());	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C *p	(void)noexcept(++p);	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;			(void)__is_empty(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_polymorphic(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_trivially_copyable(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_final(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_aggregate(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_abstract(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_standard_layout(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_literal_type(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__has_unique_object_representations(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_class(C);		
+int x;			(void)__is_constructible(C, int);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_assignable(C &, int);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_convertible(int, C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_convertible(C, int);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+			(void)__is_base_of(Bs, C);	unplaced reason=unrecorded-selection, written:type[Bs]	spec-entry:type[Bs], unplaced reason=unrecorded-selection
+			(void)__is_convertible(C *, Bs *);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_destructible(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C &r	auto &[a] = r; (void)a;	tokenless:decl-init[[], unplaced reason=unrecorded-selection	tokenless:decl-init[[], unplaced reason=unrecorded-selection
+bool await_ready(); void await_suspend(std::coroutine_handle<>); void await_resume();		C &r	co_await r;	tokenless:await-ready[co_await], tokenless:await-resume[co_await], tokenless:await-suspend[co_await], tokenless:operator-co-await[co_await], tokenless:type-query[co_await]	tokenless:await-ready[co_await], tokenless:await-resume[co_await], tokenless:await-suspend[co_await], tokenless:operator-co-await[co_await], tokenless:type-query[co_await]
+int x;		C &r	co_yield r;	tokenless:type-query[co_yield], unplaced reason=unrecorded-selection	tokenless:type-query[co_yield], unplaced reason=unrecorded-selection
+int x;		C &r	(void)requires { r.x; };	written:member[x]	spec-entry:member[x], unplaced reason=unrecorded-selection
+int x;		C *p	(void)requires { ++p; };	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;			(void)requires { sizeof(C); };	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;	template <class T> concept K = requires(T &t) { t.x; };		(void)K<C>;	subst	subst
+int x;	template <class T> concept K = requires(T t) { ++t; };		(void)K<C *>;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+using t = int;			typename C::t i = 0; (void)i;	unplaced reason=unrecorded-selection, written:nns[C]	spec-entry:nns[uf], unplaced reason=unrecorded-selection
+static const int v = 1;			(void)C::v;	unplaced reason=unrecorded-selection, written:nns[C]	spec-entry:nns[uf], unplaced reason=unrecorded-selection
+int x;			(void)&C::x;	unplaced reason=unrecorded-selection, written:nns[C]	spec-entry:nns[uf], unplaced reason=unrecorded-selection
+int x;		C &r	auto l = [r] { }; (void)l;	tokenless:lambda-capture#0[r], unplaced reason=unrecorded-selection	tokenless:lambda-capture#0[r], unplaced reason=unrecorded-selection
+int x;		C &r	auto l = [c = r] { }; (void)l;	tokenless:lambda-capture#0[c], unplaced reason=unrecorded-selection	tokenless:lambda-capture#0[c], unplaced reason=unrecorded-selection
+int x;			auto l = [](C) { }; (void)l;	unplaced reason=unrecorded-selection, written:type[C]	unplaced reason=unswept:type-head
+int x;		C *p	auto l = [&] { ++p; }; l();	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	auto l = [](auto q) { ++q; }; l(p);	spec-entry:operator[++], unplaced reason=unrecorded-selection	spec-entry:operator[++], unplaced reason=unrecorded-selection
+int x;		C &r	(void)__builtin_bit_cast(int, r);	unplaced reason=unswept:type-head	unplaced reason=unswept:type-head
+int x;		C **p	(void)__atomic_fetch_add(p, 1, 0);		
+int x;		C *p	(void)__builtin_launder(p);	written:expr[__builtin_launder]	spec-entry:expr[__builtin_launder], unplaced reason=unrecorded-selection
+int x;		__builtin_va_list v	(void)__builtin_va_arg(v, C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C *p	constexpr C *z = nullptr; (void)(z + 0);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		volatile C *p	*p;	tokenless:type-query[*], unplaced reason=unrecorded-selection	tokenless:type-query[*], unplaced reason=unrecorded-selection
+int x;		C &r	r, 0;	written:operator[,]	spec:operator[,]
+int x;		C *p	(void)&p[1];	tokenless:type-query[[], written:operator[&]	spec:operator[&], tokenless:type-query[[]
+int x;		C *p	if (++p) { }	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	(void)&*p;	written:operator[&]	spec:operator[&]
+int x;		C *p, C *e	for (; p != e; ++p) { }	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+	void g(Bs *); void g(void *);	C *p	g(p);	written:expr[g]	spec-entry:type[Bs], spec:expr[g]
+int x;		C &r	auto c = r; (void)c;	tokenless:decl-init[c], unplaced reason=unrecorded-selection	tokenless:decl-init[c], unplaced reason=unrecorded-selection
+int x; bool operator==(const uf &) const = default;		C &r	(void)(r == r);	written:operator[==]	spec:operator[==]
+int x;		int C::*m	(void)!m;		
+int x;		int C::*m, int C::*n	(void)(m == n);		
+int x;		C *p	(void)reinterpret_cast<char *>(p);		
+int x;		C *p	(void)p--;	tokenless:type-query[--], unplaced reason=unrecorded-selection	tokenless:type-query[--], unplaced reason=unrecorded-selection
+int x;		C *p	(void)*p++;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	using D = decltype(++p); D d = p; (void)d;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	(void)sizeof(++p);	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p, int i	(void)__builtin_bit_cast(C, i);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C *p	(void)__builtin_assume_aligned(p, 8);		
+int x;		C *p	__builtin_clear_padding(p);	written:expr[__builtin_clear_padding]	spec-entry:expr[__builtin_clear_padding], unplaced reason=unrecorded-selection
+int x;		C *p	__builtin_memset((void *)p, 0, 4);		
+int x;		C *p, C *q	__builtin_memcpy(p, q, 4);		
+int x;		C &r	(void)__builtin_addressof(r);		
+int x;		int C::*m	(void)__builtin_is_pointer_interconvertible_with_class(m);	written:expr[__builtin_is_pointer_interconvertible_with_class]	spec-entry:expr[__builtin_is_pointer_interconvertible_with_class], unplaced reason=unrecorded-selection
+int x;		int C::*m, int C::*n	(void)__builtin_is_corresponding_member(m, n);	written:expr[__builtin_is_corresponding_member]	spec-entry:expr[__builtin_is_corresponding_member], unplaced reason=unrecorded-selection
+int x;		C *p	(void)__builtin_object_size(p, 0);		
+int x;		C *p, C *q	__atomic_load(p, q, 0);	written:expr[__atomic_load]	spec-entry:expr[__atomic_load], unplaced reason=unrecorded-selection
+int x;		C **p	(void)__atomic_exchange_n(p, nullptr, 0);		
+int x;		_Atomic(C *) *p	(void)__c11_atomic_fetch_add(p, 1, 0);	written:expr[__c11_atomic_fetch_add]	spec-entry:expr[__c11_atomic_fetch_add], unplaced reason=unrecorded-selection
+int x;		C &r	_Atomic(C) *a = 0; (void)a;		
+int x;		C **p	(void)__atomic_add_fetch(p, 1, 0);		
+int x;		C *p	(void)__builtin_choose_expr(1, p, 0);		
+int x;		C &r	(void)({ r; });	tokenless:return-init[r], unplaced reason=unrecorded-selection	tokenless:return-init[r], unplaced reason=unrecorded-selection
+int x;			(void)(C){};	unplaced reason=unrecorded-selection, written:type[C]	unplaced reason=unswept:type-head
+int x;		C *p	__typeof__(++p) q = p; (void)q;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	while (p++) { }	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	if (p += 1) { }	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p, C &r	p[1] = r;	tokenless:type-query[[], written:operator[=]	spec:operator[=], tokenless:type-query[[]
+int x;		C *p	(void)p[1].x;	tokenless:type-query[[], written:member[x]	spec-entry:member[x], tokenless:type-query[[], unplaced reason=unrecorded-selection
+int x;		C *p	(void)(p + 1)->x;	unplaced reason=unswept:hook, written:member[x]	spec-entry:member[x], unplaced reason=unswept:hook
+int x;		C *p	(void)*(p + 1);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p, C &r	*p++ = r;	tokenless:type-query[++], written:operator[=]	spec:operator[=], tokenless:type-query[++]
+int x;		C *p	(void)&*p++;	tokenless:type-query[++], written:operator[&]	spec:operator[&], tokenless:type-query[++]
+int x;		C (&a)[3]	(void)(a + 1);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C (&a)[3]	(void)*a;		
+int x;		C (&a)[3], C *p	(void)(p - a);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p	(void)+p;		
+int x;		C *p	(void)!p;		
+int x;		volatile C *p	(void)*p;	tokenless:type-query[*], unplaced reason=unrecorded-selection	tokenless:type-query[*], unplaced reason=unrecorded-selection
+int x;		C *p	*p;		
+int x;		C &r	r;		
+int x;		volatile C &r	static_cast<void>(r);	written:expr[r]	tokenless:type-query[r], unplaced reason=unrecorded-selection
+int x;		C *p, C *q	(void)(p == q);		
+int x;		C *p, C *q	(void)(p >= q);		
+		int C::*m	(void)static_cast<int Bs2::*>(m);	unplaced reason=unswept:type-head	unplaced reason=unswept:type-head
+		int C::*m, int Bs2::*n	(void)(m == n);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+		int C::*m, int Bs2::*n, bool c	(void)(c ? m : n);	tokenless:type-query[?], unplaced reason=unrecorded-selection	tokenless:type-query[?], unplaced reason=unrecorded-selection
+		C &r, Bs &b, bool c	(void)(c ? r : b);	tokenless:builtin-conversion[r]	tokenless:builtin-conversion[r]
+int x;		C &r, bool c	(void)(c ? r : r);		
+		C *p	auto l = [&]() -> Bs * { return p; }; l();	tokenless:return-init[return], unplaced reason=unrecorded-selection	tokenless:return-init[return], unplaced reason=unrecorded-selection
+		C *p	try { throw p; } catch (Bs *) { }	tokenless:throw-init[throw], unplaced reason=unrecorded-selection	tokenless:throw-init[throw], unplaced reason=unrecorded-selection
+		C *p, Bs *b	(void)(p == b || b == p);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p	Bs *b = p; delete b;	unplaced reason=unrecorded-selection, written:type[Bs]	spec-entry:type[Bs], unplaced reason=unrecorded-selection
+		Bs *b	(void)reinterpret_cast<C *>(b);		
+int x;		const C *p	(void)const_cast<C *>(p);		
+int x;		C *p	Bs *b{p}; (void)b;	unplaced reason=unrecorded-selection, written:type[Bs]	spec-entry:type[Bs], unplaced reason=unrecorded-selection
+int x;		C *p	Bs *b[2] = {p, p}; (void)b;	unplaced reason=unrecorded-selection, written:type[Bs]	spec-entry:type[Bs], unplaced reason=unrecorded-selection
+		C *p	struct G { Bs *b; } g{p}; (void)g;	tokenless:decl-init[g], unplaced reason=unrecorded-selection	tokenless:decl-init[g], unplaced reason=unrecorded-selection
+		C *p, Bs *b	b = p;	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+		C *p	auto l = [](Bs *) { }; l(p);	written:operator[(]	spec:operator[(]
+int x;		C *p	asm("" : : "r"(p));		
+int x;		C &r	asm("" : : "m"(r));	tokenless:type-query[asm], unplaced reason=unrecorded-selection	tokenless:type-query[asm], unplaced reason=unrecorded-selection
+int x;	void cl(void *);	C *p	__attribute__((cleanup(cl))) C *q = p; (void)q;		-
+int x;	namespace std { template <class T> class initializer_list { const T *b; __SIZE_TYPE__ n; }; } void g(std::initializer_list<C>);		g({});		
+int x;	namespace std { template <class T> class initializer_list { const T *b; __SIZE_TYPE__ n; }; } void g(std::initializer_list<C>);	C &r	g({r, r});	written:expr[g]	spec-entry:expr[g], unplaced reason=unrecorded-selection
+int x;			if constexpr (sizeof(C) > 0) { }	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C (&a)[2]	for (int i = 0; auto &e : a) (void)i;	tokenless:range-begin[for], unplaced reason=unswept:hook	tokenless:range-begin[for], unplaced reason=unswept:hook
+int x;	struct V { C *begin(); C *end(); };	V &v	for (auto e : v) { }	tokenless:decl-init[e], tokenless:range-begin[for]	tokenless:decl-init[:], tokenless:decl-init[e], tokenless:range-begin[for]
+int x;	struct Sen { }; bool operator!=(C *, Sen); struct V { C *begin(); Sen end(); };	V &v	for (auto &e : v) { }	tokenless:range-begin[for], tokenless:range-ne[for]	tokenless:decl-init[:], tokenless:range-begin[for], tokenless:range-ne[for]
+int x;	struct V { C *begin(); C *end(); };	V &v	auto l = [&] { for (auto &e : v) { } }; l();	tokenless:range-begin[for]	tokenless:decl-init[:], tokenless:range-begin[for]
+int x;	struct G { C (&a)[2]; };	G &g	for (auto &e : g.a) { }	tokenless:range-begin[for], unplaced reason=unswept:hook	tokenless:decl-init[:], tokenless:range-begin[for], unplaced reason=unswept:hook
+bool await_ready(); template <class P> void await_suspend(std::coroutine_handle<P>); void await_resume();		C &r	co_await r;	tokenless:await-ready[co_await], tokenless:await-resume[co_await], tokenless:await-suspend[co_await], tokenless:operator-co-await[co_await], tokenless:type-query[co_await]	tokenless:await-ready[co_await], tokenless:await-resume[co_await], tokenless:await-suspend[co_await], tokenless:operator-co-await[co_await], tokenless:type-query[co_await]
+int x;		C *p	++p; co_return;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *p	(void)noexcept(p[1]);	tokenless:type-query[[], unplaced reason=unrecorded-selection	tokenless:type-query[[], unplaced reason=unrecorded-selection
+int x;			(void)__is_nothrow_constructible(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_trivially_constructible(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_trivially_destructible(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__reference_binds_to_temporary(const C &, C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_layout_compatible(C, C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+			(void)__is_pointer_interconvertible_base_of(Bs, C);	unplaced reason=unrecorded-selection, written:type[Bs]	spec-entry:type[Bs], unplaced reason=unrecorded-selection
+int x;			(void)__builtin_is_cpp_trivially_relocatable(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__is_same(C, int);		
+int x;			(void)__is_convertible(C &, bool);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;			(void)__datasizeof(C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
+int x;		C *p	(void)__alignof__(*p);	tokenless:type-query[__alignof__], unplaced reason=unrecorded-selection	tokenless:type-query[__alignof__], unplaced reason=unrecorded-selection
+int x;		C *p, long n	p + n;	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p, long n	(void)(n + p);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p, long n	(void)p[n];	tokenless:type-query[[], unplaced reason=unrecorded-selection	tokenless:type-query[[], unplaced reason=unrecorded-selection
+int x;	enum E { e0 };	C *p, E e	(void)p[e];	tokenless:type-query[[], unplaced reason=unrecorded-selection	tokenless:type-query[[], unplaced reason=unrecorded-selection
+int x;		C *p, long n	p -= n;	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;		C *p	(void)&++p;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C *&p	++p;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;	struct H { C *p; };	H &h	++h.p;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C **p	++p[0];	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C **p	++*p;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C (*p)[2]	++p;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
+int x;		C (*p)[2]	(void)p[1][0];	tokenless:type-query[[], unplaced reason=unrecorded-selection	tokenless:type-query[[], unplaced reason=unrecorded-selection
+int x;		C (*p)[2]	(void)(p + 1);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+int x;			constexpr int z = [] { C c[2] = {}; C *p = c; ++p; return 0; }(); (void)z;	tokenless:type-query[++], unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], tokenless:type-query[++], unplaced reason=unrecorded-selection
+			constexpr Bs *b = static_cast<C *>(nullptr); (void)b;	unplaced reason=unrecorded-selection, written:type[Bs]	spec-entry:type[Bs], unplaced reason=unrecorded-selection
+int x;	extern C c0; C c0;			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	extern C c0;				-
+int x;	extern C &r0; C c0[] = {r0};			tokenless:selected-ctor[C], written:type[C]	-
+int x;	int s0 = sizeof(C);			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	static_assert(sizeof(C) > 0);			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	void g0(C) { }			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	C g0() { throw 1; }			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	C g0(C);				-
+int x;	struct H { C c; };			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	struct H { C c[2]; };			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	struct H { static C c; };				-
+int x;	struct H : C { };			unplaced reason=unrecorded-selection, written:base[C]	-
+int x;	extern C *p0; struct H { C *q = ++p0; }; H h0;			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	struct H { int q = sizeof(C); };			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	extern C *p0; void g0(C * = ++p0); void g1() { g0(); }			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	void g0() noexcept(sizeof(C) > 0);			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	void g0() noexcept(noexcept(C()));			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	extern C *p0; C *q0 = ++p0;			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	extern C *p0; C *q0 = p0 + 1;			unplaced reason=unswept:hook	-
+int x;	constexpr C *q0 = nullptr; constexpr C *q1 = q0 + 0;			unplaced reason=unswept:hook	-
+int x;	enum E0 { e0 = sizeof(C) };			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	struct H { int b : sizeof(C); };			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	extern int a0[sizeof(C)];			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	alignas(C) extern int i0;			unplaced reason=unswept:type-head	-
+int x;	template struct uf<int *>;			unplaced reason=unrecorded-selection, written:spec-target[uf]	-
+int x;	struct Bv { virtual Bs *f(); }; struct Dv : Bv { C *f() override; };			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	struct H { C *q; H(C *p) : q(++p) { } };			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	template <int N> struct G; using G0 = G<sizeof(C)>;			unplaced reason=unrecorded-selection, written:type[C]	-
+void m();	struct H { friend void C::m(); };			unplaced reason=unrecorded-selection, written:nns[C]	-
+int x;	extern C *p0; using T0 = decltype(p0[1]);			tokenless:type-query[[], unplaced reason=unrecorded-selection	-
+int x;	template <class T> requires (sizeof(C) > 0) void g0(T); void g1() { g0(1); }			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	template <class T> struct W { W(T *); }; template <class T> W(T *) -> W<T>; extern C *p0; W w0(p0);				-
+int x;	void g0(C *p) { asm("" : : "m"(p->x)); }			written:member[x]	-
+int x;	void g0() try { } catch (C &) { }			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	extern C a0[2][2]; auto *z0 = &a0[1];			tokenless:type-query[[], unplaced reason=unrecorded-selection	-
+int x;	__attribute__((aligned(sizeof(C)))) int i0;			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	constexpr C c0{};			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	inline C c0;			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	thread_local C c0;			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	union U0 { C c; int i; };			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	struct H { struct { C c; }; };			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	template <C c> struct G; 			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	template <C c> struct G { }; G<C{}> g0;			unplaced reason=unrecorded-selection, written:template[G], written:type[C]	-
+int x;	template <C *p> struct G { }; G<nullptr> g0;				-
+int x;	template <class T> struct Q0 { using t = decltype(T{}[1]); }; Q0<C *>::t z0(); 			tokenless:type-query[[], unplaced reason=unrecorded-selection	-
+int x;	template <class T, class = decltype(++*(T *)0)> int h0(T); int z0 = h0((C *)0);			tokenless:type-query[++], written:expr[h0]	-
+int x;	template <class T> auto h0(T t) -> decltype((void)t[1], 0); int z0 = h0((C *)0);			tokenless:type-query[[], written:expr[h0]	-
+int x;	template <class T> auto h0(T t) -> decltype(t + 1); auto z0 = h0((C *)0);			written:expr[h0]	-
+int x;	template <class T> struct J { T *p; void m() { ++p; } }; template struct J<C>;			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	extern C *p0; template <class T> struct J { T *p = ++p0; }; J<C> j0;			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	extern C *p0; template <class T> struct J { static T *p; }; template <class T> T *J<T>::p = ++p0; template struct J<C>;			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	template <class T> void h0(T *p) { ++p; } template void h0(C *); template void h0(uf<char *> *);			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	void h0(auto *p) { ++p; } template void h0(C *);			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	template <class V> void h0(V &v) { for (auto &e : v) { } } struct V1 { C *begin(); C *end(); }; template void h0(V1 &);			tokenless:range-begin[for]	-
+int x;	template <class I> void h0(I a, I b) { for (; a != b; ++a) (void)*a; } template void h0(C *, C *);			spec-entry:operator[++], unplaced reason=unrecorded-selection	-
+int x;	template <class T> void h0(T p) { if constexpr (requires { ++p; }) { } } template void h0(C *);			spec-entry:operator[++], unplaced reason=unrecorded-selection	-
+int x;	enum class E0 : int { a = sizeof(C[2]) };			unplaced reason=unrecorded-selection, written:type[C]	-
+int x;	struct H { C *p; ~H() { delete p; } };			written:operator[delete]	-
+int x;	struct H { C *p; void m() { ++p; } };			tokenless:type-query[++], unplaced reason=unrecorded-selection	-
+int x;	struct H { C *begin(); C *end(); void m() { for (auto &e : *this) { } } };			tokenless:range-begin[for]	-
+int x;	struct H { operator C *(); }; void g0(H h) { (void)(h + 1); }			unplaced reason=unswept:hook	-
+int x;	struct H { operator C *(); }; void g0(H h) { (void)h[1]; }			tokenless:type-query[[], unplaced reason=unrecorded-selection	-
+int x;	C *k0(); void g0() { (void)k0()[1]; }			tokenless:type-query[[], unplaced reason=unrecorded-selection	-
+int x;	constexpr C *n0 = nullptr; static_assert(n0 + 0 == nullptr);			unplaced reason=unswept:hook	-
+int x;	consteval int k0() { C *p = nullptr; return p == nullptr; } int z0 = k0();				-

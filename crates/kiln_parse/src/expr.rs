@@ -1382,11 +1382,16 @@ impl Parser<'_, '_> {
             n += 1;
         }
         let ty_loc = self.peek(n).span.lo;
-        let ty = self.parse_type_id();
+        let ty = self.parse_type_id_headed();
         let ok = self.at(Punct::RParen);
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-        let (e, ty) = (e?, ty?);
-        ok.then(|| self.s.act_on_va_arg(e, ty, ty_loc, loc, rparen))
+        let (e, (ty, head)) = (e?, ty?);
+        let place = self.s.performer_from_type_head(head);
+        ok.then(|| {
+            let r = self.s.act_on_va_arg(e, ty, ty_loc, place, loc, rparen);
+            self.s.note_expr_type_place(r, place);
+            r
+        })
     }
 
     /// GCC's `__builtin_has_attribute ( type-id-or-expression ,
@@ -1674,9 +1679,9 @@ impl Parser<'_, '_> {
             return None;
         };
         let saved = self.offsetof_at.replace(loc);
-        let ty = self.parse_type_id();
+        let ty = self.parse_type_id_headed();
         self.offsetof_at = saved;
-        let Some(ty) = ty else {
+        let Some((ty, head)) = ty else {
             self.skip_until(&[Punct::RParen], true, true);
             return None;
         };
@@ -1708,7 +1713,12 @@ impl Parser<'_, '_> {
             } else {
                 let ok = self.at(Punct::RParen);
                 let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-                return ok.then(|| self.s.act_on_builtin_offsetof(loc, ty, &comps, rparen));
+                let place = self.s.performer_from_type_head(head);
+                return ok.then(|| {
+                    let r = self.s.act_on_builtin_offsetof(loc, ty, place, &comps, rparen);
+                    self.s.note_expr_type_place(r, place);
+                    r
+                });
             }
         }
     }

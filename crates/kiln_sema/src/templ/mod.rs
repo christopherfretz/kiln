@@ -1307,7 +1307,12 @@ impl Sema<'_, '_> {
 
     /// A non-type template parameter ([temp.param]/2) declared like a
     /// function parameter `p`; `pack` for `T... N`.
-    pub fn act_on_non_type_template_param(&mut self, p: &ParamInfo, pack: bool) -> DeclId {
+    pub fn act_on_non_type_template_param(
+        &mut self,
+        p: &ParamInfo,
+        pack: bool,
+        place: Option<crate::performer::Performer>,
+    ) -> DeclId {
         // [dcl.attr.annotation]/1: not on a template parameter.
         self.reject_annotations_in(&p.attrs, Some("a template parameter"));
         let h = self.param_head(p.name, p.loc);
@@ -1336,7 +1341,9 @@ impl Sema<'_, '_> {
             self.diagnose_unexpanded_declarator(ty, "non-type template parameter type", at)
         };
         self.declarator_type_invalid = false;
-        if unexpanded || !self.check_nttp_type(p.ty, p.loc) {
+        let valid = !unexpanded
+            && self.completing_in(place, p.type_loc, |s| s.check_nttp_type(p.ty, p.loc));
+        if !valid {
             self.invalidate(d);
         } else {
             self.attach_nttp_type_constraint(d, adj_ty, p.type_loc, pack);
