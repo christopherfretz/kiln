@@ -47,13 +47,15 @@ impl Record<'_> {
         }
         let inst = self.emit.var_instantiation_linkage(d);
         if self.emit.discardable_var(def) {
-            // Code generation gets an implicitly instantiated member only
-            // when a use instantiates its definition, although Sema has the
-            // initializer of an `auto` member with a lambda in it before.
-            // The same for what an imported unit instantiated.
+            // Code generation gets an implicit instantiation where a use
+            // instantiates its definition and where its walk of the unit
+            // finds one. Neither holds for an `auto` member of a class
+            // template instance whose initializer Sema has, for the lambda
+            // in it, before any use. The same for what an imported unit
+            // instantiated.
             let handed_over = inst != Some(VariableInstantiation::Implicit)
-                || !is_member(ast, d)
-                || self.instantiated_vars.contains(&d);
+                || self.instantiated_vars.contains(&d)
+                || self.emit.walk_reaches_var(d);
             let retained = ast.inherited_attr(def, AttrKind::USED).is_some()
                 || handed_over
                     && ast.static_init_fact(def).is_some_and(|fact| {

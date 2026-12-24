@@ -1,5 +1,5 @@
 //! Variable linkage decisions shared with object generation.
-use kiln_ast::decl::{DeclKind, TemplLinkKind, TlsKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, TemplLinkKind, TlsKind};
 use kiln_ast::expr::{CastKind, ExprKind, ValueCategory};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
@@ -117,6 +117,34 @@ impl Emit<'_> {
         self.var_is_inline(d) || inst == Some(VariableInstantiation::Implicit)
     }
 
+    /// Whether code generation's walk of the translation unit reaches a
+    /// definition of variable `d` (`Cg::emit_members`,
+    /// `Cg::emit_class_members`), used or not. An implicit specialization of
+    /// a class template is in no member list, so its members are reached
+    /// only where they are defined outside it.
+    pub fn walk_reaches_var(&self, d: DeclId) -> bool {
+        self.ast.redecls_of(d).any(|r| self.ast.is_var_definition(r) && self.listed(r))
+    }
+
+    /// Whether `d` and each context around it is in its context's member
+    /// list, up to the translation unit.
+    fn listed(&self, d: DeclId) -> bool {
+        let decls = &self.ast.decls;
+        let mut at = d;
+        while let Some(ctx) = decls.lexical_ctx(at) {
+            let n = decls.get(at);
+            if n.has(DeclFlags::INVALID)
+                || n.has(DeclFlags::DEPENDENT_CTX)
+                || n.next().is_none()
+                    && decls.member_list(ctx).and_then(|members| members.last) != Some(at)
+            {
+                return false;
+            }
+            at = ctx;
+        }
+        true
+    }
+
     /// The variable instantiation kind used to choose object linkage.
     pub fn var_instantiation_linkage(&self, first: DeclId) -> Option<VariableInstantiation> {
         let ast = self.ast;
@@ -223,7 +251,8 @@ impl Emit<'_> {
                 // drops a variable initialized by one, but which declaration
                 // the attribute is from is not decided well enough here to
                 // lose an initialization over it.
-                ExprKind::CallExpr
+                ExprKind::VAArgExpr
+                | ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
                 | ExprKind::UserDefinedLiteral
@@ -241,6 +270,15 @@ impl Emit<'_> {
                     exprs.children_into(x, &ast.lists, &mut stack);
                 }
                 ExprKind::ExprWithCleanups if exprs.cleanups_have_side_effects(x) => return true,
+                // The temporary is destroyed. An array compound literal is
+                // bound to none (clang binds it).
+                ExprKind::CXXBindTemporaryExpr => return true,
+                ExprKind::CompoundLiteralExpr
+                    if exprs.get(x).value_category() == ValueCategory::PRValue
+                        && ast.needs_destruction(exprs.get(x).ty()) =>
+                {
+                    return true;
+                }
                 ExprKind::CXXTypeidExpr if exprs.typeid_potentially_evaluated(x) => return true,
                 // A volatile read is a side effect ([intro.execution]/7):
                 // `static int d = src;` with `extern volatile int src;`

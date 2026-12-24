@@ -253,3 +253,163 @@ fn an_importer_retains_the_members_the_interface_instantiated() {
         }
     }
 }
+
+/// Declarations and uses, the symbol, and whether the object defines it. The
+/// walk of the unit finds the instances listed in a class or a namespace, also
+/// those no use hands over (WP-5909).
+const INSTANCES: &[(&str, &str, bool)] = &[
+    (
+        "struct S { template <class T> static inline auto v = e(); };\n\
+      inline void u() { (void)&S::v<int>; }",
+        "_ZN1S1vIiEE",
+        true,
+    ),
+    (
+        "struct S { template <class T> static inline const auto v = e(); };\n\
+      inline void u() { (void)&S::v<int>; }",
+        "_ZN1S1vIiEE",
+        true,
+    ),
+    (
+        "struct S { template <class T> static inline thread_local int v = e(); };\n\
+      inline void u() { (void)&S::v<int>; }",
+        "_ZN1S1vIiEE",
+        true,
+    ),
+    (
+        "struct S { template <class T> static inline RD v{1}; };\n\
+      inline void u() { (void)&S::v<int>; }",
+        "_ZN1S1vIiEE",
+        true,
+    ),
+    (
+        "struct S { template <class T> static inline int v = 1;\n\
+      template <class T> static inline int v<T *> = e(); };\n\
+      inline void u() { (void)&S::v<int *>; }",
+        "_ZN1S1vIPiEE",
+        true,
+    ),
+    (
+        "struct S { template <class T> static inline auto v = e(); };\n\
+      int u() { return S::v<int>; }",
+        "_ZN1S1vIiEE",
+        true,
+    ),
+    (
+        "struct S { template <class T> static inline auto v = e(); };\n\
+      int u = S::v<int>;",
+        "_ZN1S1vIiEE",
+        true,
+    ),
+    (
+        "struct S { struct N { template <class T> static inline auto v = e(); }; };\n\
+      inline void u() { (void)&S::N::v<int>; }",
+        "_ZN1S1N1vIiEE",
+        true,
+    ),
+    (
+        "struct S { template <class T> static inline auto v = 3; };\n\
+      inline void u() { (void)&S::v<int>; }",
+        "_ZN1S1vIiEE",
+        false,
+    ),
+    // Only measured.
+    (
+        "template <class T> struct S { static int v[]; };\n\
+      template <class T> int S<T>::v[] = {e(), e()};\n\
+      int size = sizeof(S<int>::v);",
+        "_ZN1SIiE1vE",
+        true,
+    ),
+    (
+        "template <class T> struct S { static int v[]; };\n\
+      template <class T> int S<T>::v[] = {1, 2};\n\
+      int size = sizeof(S<int>::v);",
+        "_ZN1SIiE1vE",
+        false,
+    ),
+    // The definition a use instantiated at once ([temp.inst]/7): in no list.
+    (
+        "template <class T> struct S { static inline const int v = e(); };\n\
+      inline int u() { return S<int>::v; }",
+        "_ZN1SIiE1vE",
+        true,
+    ),
+    (
+        "template <class T> struct S { static inline const int v = e(); };\n\
+      S<int> s;",
+        "_ZN1SIiE1vE",
+        false,
+    ),
+    (
+        "template <class T> struct S { static const int v; };\n\
+      template <class T> const int S<T>::v = e();\n\
+      inline int u() { return S<int>::v; }",
+        "_ZN1SIiE1vE",
+        true,
+    ),
+];
+
+/// The object against the query for each symbol of an instance, guards
+/// included, on the host and on aarch64.
+#[test]
+fn an_instance_is_retained_where_the_object_has_it() {
+    let dir = scratch::scratch("abi-instances");
+    let path = dir.join("a.cpp");
+    let obj = dir.join("a.o");
+    for &(text, symbol, by_object) in INSTANCES {
+        let source = format!("{COMMON}{text}\n");
+        std::fs::write(&path, &source).unwrap();
+        for compat in [19, 22] {
+            for target in ["x86_64-linux-gnu", "aarch64-linux-gnu"] {
+                let target = format!("--target={target}");
+                let clang = format!("clang++-{compat}");
+                let level = format!("-fclang-compat={compat}");
+                let object = |compiler: &str, args: &[&str]| {
+                    run(Command::new(compiler)
+                        .args(["-std=c++20", "-w", "-c", &target])
+                        .args(args)
+                        .arg(&path)
+                        .arg("-o")
+                        .arg(&obj));
+                    nm(&obj)
+                };
+                if Command::new(&clang).arg("--version").output().is_ok() {
+                    let defined = object(&clang, &[]);
+                    assert_eq!(
+                        defined.contains_key(symbol),
+                        by_object,
+                        "{clang} {target}:\n{source}"
+                    );
+                }
+                let defined = object(env!("CARGO_BIN_EXE_kiln"), &[&level]);
+                assert_eq!(defined.contains_key(symbol), by_object, "kiln {target}:\n{source}");
+                let more = ["-w".to_owned(), target.clone()];
+                let tu = parse(&path, compat, None, &more, |fe| linkage_names(fe, None));
+                let entity = tu
+                    .entities
+                    .iter()
+                    .find(|e| {
+                        e.symbols.as_ref().is_ok_and(|s| s.iter().any(|s| &*s.name == symbol))
+                    })
+                    .unwrap_or_else(|| panic!("no {symbol} at {compat} {target}:\n{source}"));
+                let guard = symbol.replacen("_Z", "_ZGV", 1);
+                for s in entity.symbols.as_deref().unwrap() {
+                    if *s.name == *symbol || *s.name == *guard {
+                        assert_eq!(
+                            s.emission == Emission::Always(Always::Retained),
+                            defined.contains_key(&*s.name),
+                            "query for {} at {compat} {target}:\n{source}",
+                            s.name
+                        );
+                    }
+                }
+                assert_eq!(
+                    names(entity).contains(&*guard),
+                    defined.contains_key(&guard),
+                    "guard at {compat} {target}:\n{source}"
+                );
+            }
+        }
+    }
+}

@@ -339,9 +339,12 @@ impl Cg<'_> {
             StmtKind::ExprStmt => vec![st.expr_stmt_expr(s)],
             StmtKind::ReturnStmt => st.return_value(s).into_iter().collect(),
             StmtKind::IndirectGotoStmt => vec![st.indirect_goto_target(s)],
-            StmtKind::DeclStmt => {
-                self.ast.lists.iter::<DeclId>(st.decl_stmt_decls(s)).filter_map(init).collect()
-            }
+            StmtKind::DeclStmt => self
+                .ast
+                .lists
+                .iter::<DeclId>(st.decl_stmt_decls(s))
+                .flat_map(|d| self.declared_bounds(d).into_iter().chain(init(d)))
+                .collect(),
             StmtKind::IfStmt => {
                 let d = st.if_data(s);
                 d.cond_var.and_then(init).into_iter().chain(d.cond).collect()
@@ -357,6 +360,32 @@ impl Cg<'_> {
             StmtKind::GCCAsmStmt => st.asm_operands(s).iter().map(|o| o.expr).collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// The variable length array bounds in the type of the variable or
+    /// typedef `d`, as clang's `StmtIterator` visits them: of an array
+    /// written there, not through a pointer and not behind a type's name.
+    fn declared_bounds(&self, d: DeclId) -> Vec<ExprId> {
+        let decls = &self.ast.decls;
+        let mut ty = match decls.get(d).kind() {
+            DeclKind::Var => decls.get(d).ty(),
+            DeclKind::Typedef | DeclKind::TypeAlias => decls.typedef(d).map(|t| t.underlying),
+            _ => None,
+        };
+        let mut bounds = Vec::new();
+        while let Some(q) = ty {
+            use kiln_ast::types::TypeView as V;
+            ty = match self.ast.types.view(q.ty()) {
+                V::VariableArray { elem, size } => {
+                    bounds.push(size);
+                    Some(elem)
+                }
+                V::ConstantArray(a) => Some(a.elem),
+                V::IncompleteArray(elem) => Some(elem),
+                _ => None,
+            };
+        }
+        bounds
     }
 
     /// Whether `d` defines a variable whose destructor runs.
