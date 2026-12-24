@@ -21,8 +21,9 @@ use kiln_ast::static_init::{StaticDestruction, StaticInit};
 use kiln_diag::{DiagId, Level};
 use kiln_driver::front_end::{
     DiagRecord, FrontEndOptions, ParsedUnit, STATIC_INIT_FACTS_VERSION, StartEmission, StartPhase,
-    StartupRefusal, StaticInitFacts, run_front_end, run_front_end_unit,
+    StartupRefusal, StaticInitFacts, VariableStartup, run_front_end, run_front_end_unit,
 };
+use kiln_driver::{DesignatorOptions, designator_lookup};
 use kiln_sema::stack_guard::{RED_ZONE, StackGuard};
 
 fn kiln() -> PathBuf {
@@ -126,7 +127,46 @@ fn ask(cl: &[String], option: bool) -> Seen {
     run_front_end_unit("kiln++", cl, o, seen).unwrap().value.unwrap()
 }
 
-/// `src`'s answer, the same with the option on and off, and its IR.
+/// Whether the call's answer `call` keeps the contract against the
+/// option's (spec/ast.md §25.7): every field equal but the mark `late`,
+/// whose set is a superset. The rows only the call marks, else what is
+/// wrong.
+fn agree(call: &Seen, option: &Seen) -> Result<Vec<DeclId>, String> {
+    let (Ok(c), Ok(o)) = (&call.answer, &option.answer) else {
+        return if call == option { Ok(Vec::new()) } else { Err("another refusal".to_owned()) };
+    };
+    let mut marked = o.clone();
+    let mut more = Vec::new();
+    for (row, by_call) in marked.variables.iter_mut().zip(&c.variables) {
+        if row.late && !by_call.late {
+            return Err(format!("{:?} is marked by the option alone", row.decl));
+        }
+        if by_call.late && by_call.init != StaticInit::Constant {
+            return Err(format!("{:?} is marked and not constant", row.decl));
+        }
+        if by_call.late && !row.late {
+            more.push(row.decl);
+        }
+        row.late = by_call.late;
+    }
+    if marked == *c && call.order == option.order {
+        Ok(more)
+    } else {
+        Err("a field other than `late` differs".to_owned())
+    }
+}
+
+/// The call's answer for `cl`, checked against the option's.
+fn ask_both(cl: &[String]) -> Seen {
+    let off = ask(cl, false);
+    let on = ask(cl, true);
+    if let Err(e) = agree(&off, &on) {
+        panic!("{cl:?}: {e}\n call   {off:?}\n option {on:?}");
+    }
+    off
+}
+
+/// `src`'s answer, the call's checked against the option's, and its IR.
 fn unit_and_ir(name: &str, src: &str, extra: &[&str]) -> (Seen, String) {
     let s = scratch::scratch(name);
     let main = write(&s, "main.cpp", src);
@@ -135,8 +175,7 @@ fn unit_and_ir(name: &str, src: &str, extra: &[&str]) -> (Seen, String) {
 
 /// [`unit_and_ir`] of the file `main`, with `s` for its output.
 fn file_and_ir(s: &Path, main: &str, extra: &[&str]) -> (Seen, String) {
-    let off = ask(&cl(extra, main), false);
-    assert_eq!(off, ask(&cl(extra, main), true));
+    let off = ask_both(&cl(extra, main));
     let out = s.join("out.ll");
     // In a debug build the option also turns on code generation's own check
     // of the order.
@@ -421,6 +460,119 @@ fn rows_without_a_place() {
     assert!(none.order.is_empty(), "{:?}", none.order);
 }
 
+/// The two marks. Each `m` is instantiated at the end of the unit and is
+/// constant there. The initializer of `X<int>::m` calls a function defined
+/// after its first use, where g++ decides it and starts it dynamically: the
+/// option marks it and so does the call. That of `Y<int>::m` can reach
+/// nothing later: the option, which saw the first use, does not mark it;
+/// the call did not see it and does. A variable decided at its declaration
+/// is marked by neither.
+const LATE: &str = "constexpr int f();\n\
+     template <class T> struct X { static int m; };\n\
+     template <class T> int X<T>::m = f();\n\
+     template <class T> struct Y { static int m; };\n\
+     template <class T> int Y<T>::m = 5;\n\
+     int x = X<int>::m + Y<int>::m;\n\
+     constexpr int f() { return 7; }\n\
+     int early = f();\n\
+     int main() { return x; }\n";
+
+#[test]
+fn the_call_marks_what_the_option_marks_and_more() {
+    let s = scratch::scratch("startup-late");
+    let main = write(&s, "main.cpp", LATE);
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let line = cl(&["-std=c++20", level], &main);
+        let rows = |option| {
+            let mut o = FrontEndOptions::default();
+            o.static_init_facts = option;
+            let r = run_front_end_unit("kiln++", &line, o, |unit| {
+                let names: BTreeMap<DeclId, String> = {
+                    let ast = unit.front_end().ast;
+                    let mut anon = AnonIds::default();
+                    let vars = ast.decls.ids().filter(|&d| ast.decls.var(d).is_some());
+                    vars.map(|d| (d, mangle_decl(ast, &mut anon, d))).collect()
+                };
+                let facts = unit.into_static_init_facts().unwrap();
+                let row = |v: &VariableStartup| (names[&v.decl].clone(), (v.init, v.late));
+                facts.variables.iter().map(row).collect::<BTreeMap<_, _>>()
+            });
+            r.unwrap().value.unwrap()
+        };
+        let want = |y| {
+            [
+                ("_ZN1XIiE1mE", (StaticInit::Constant, true)),
+                ("_ZN1YIiE1mE", (StaticInit::Constant, y)),
+                ("early", (StaticInit::Constant, false)),
+                ("x", (StaticInit::Dynamic, false)),
+            ]
+            .map(|(n, r)| (n.to_owned(), r))
+            .into()
+        };
+        assert_eq!(rows(true), want(false), "{level}: the option");
+        assert_eq!(rows(false), want(true), "{level}: the call");
+        let (call, option) = (ask(&line, false), ask(&line, true));
+        assert_eq!(agree(&call, &option).unwrap().len(), 1, "{level}");
+        // The other way round it is no superset.
+        assert!(agree(&option, &call).unwrap_err().contains("the option alone"));
+    }
+}
+
+/// The variables an ordinary parse notes as decided at the end of the unit
+/// keep no query session from being made: it is a snapshot of the finished
+/// unit, written and read back.
+#[test]
+fn late_variables_keep_the_queries() {
+    let s = scratch::scratch("startup-late-queries");
+    let main = write(&s, "main.cpp", LATE);
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let line = cl(&["-std=c++20", level], &main);
+        for option in [false, true] {
+            let mut o = FrontEndOptions::default();
+            o.static_init_facts = option;
+            let r = run_front_end_unit("kiln++", &line, o, |unit| {
+                let found = {
+                    let view = unit.front_end();
+                    designator_lookup(&view, "early", DesignatorOptions::default())
+                        .map(|d| d.len())
+                };
+                let marks = unit.into_static_init_facts().unwrap();
+                (found, marks.variables.iter().filter(|v| v.late).count())
+            });
+            let (found, marks) = r.unwrap().value.unwrap();
+            assert_eq!(found, Ok(1), "{level}, option {option}");
+            assert_eq!(marks, if option { 1 } else { 2 }, "{level}, option {option}");
+        }
+    }
+}
+
+/// Nor a precompiled header from carrying its snapshot, which the unit that
+/// includes it restores.
+#[test]
+fn late_variables_keep_the_snapshot() {
+    let s = scratch::scratch("startup-late-pch");
+    let header = LATE.replace("int main() { return x; }\n", "");
+    let header = write(&s, "h.h", &header);
+    let main = write(&s, "main.cpp", "int main() { return x; }\n");
+    let pch = s.join("h.pch").to_str().unwrap().to_owned();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for option in [&[][..], &["-fkiln-static-init-facts"][..]] {
+            let run = |args: &[&str]| {
+                let mut c = Command::new(kiln());
+                let o = c.args(["-v", "-std=c++20", level]).args(option).args(args);
+                let o = o.output().unwrap();
+                let err = String::from_utf8_lossy(&o.stderr).into_owned();
+                assert!(o.status.success(), "{level} {option:?}: {err}");
+                err
+            };
+            let err = run(&["-x", "c++-header", "-emit-pch", &header, "-o", &pch]);
+            assert!(err.contains("snapshot written"), "{level} {option:?}: {err}");
+            let err = run(&["-fsyntax-only", "-include-pch", &pch, &main]);
+            assert!(err.contains("restoring it"), "{level} {option:?}: {err}");
+        }
+    }
+}
+
 /// An importable module unit runs its unordered variables before its own
 /// initializer, which holds every priority; its importer's list has the
 /// importer's variables and the discardable ones of the module, not those
@@ -471,8 +623,7 @@ fn module_unit_and_importer(flags: &[&str], image: bool) {
     assert_eq!(from_image.unwrap().value, Some(image), "{flags:?}");
     let order = |extra: &[&str], main: &str| {
         let extra = [flags, extra].concat();
-        let off = ask(&cl(&extra, main), false);
-        assert_eq!(off, ask(&cl(&extra, main), true), "{flags:?}");
+        let off = ask_both(&cl(&extra, main));
         let short = |(s, p, e): (String, _, _)| {
             let known = ["ordered", "priority", "in", "own"];
             (known.into_iter().find(|k| s.ends_with(k)).expect("a name"), p, e)
@@ -667,7 +818,8 @@ fn cpp_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The call and the option give the same answer, or the same refusal, on
+/// The call and the option give the same answer but for marks that only
+/// the call sets (`agree`), or the same refusal, on
 /// the code generation corpus and the start-up chapters of the conformance
 /// corpus; `KILN_STARTUP_CORPUS=all` takes the whole of the latter, and
 /// `KILN_STARTUP_UNITS` names a file of more units, a command line each.
@@ -701,6 +853,7 @@ fn the_call_answers_as_the_option_does() {
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let (answered, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let marks = AtomicUsize::new(0);
     let work = || {
         while let Some((name, line)) = lines.get(next.fetch_add(1, Ordering::Relaxed)) {
             let run = |option| {
@@ -720,8 +873,15 @@ fn the_call_answers_as_the_option_does() {
                 Ok(Some(s)) if s.answer.is_ok() => _ = answered.fetch_add(1, Ordering::Relaxed),
                 _ => _ = refused.fetch_add(1, Ordering::Relaxed),
             }
-            if off != on {
-                let text = format!("{name}:\n call   {off:?}\n option {on:?}");
+            let same = match (&off, &on) {
+                (Ok(Some(call)), Ok(Some(option))) => agree(call, option).map(|more| {
+                    marks.fetch_add(more.len(), Ordering::Relaxed);
+                }),
+                _ if off == on => Ok(()),
+                _ => Err("another outcome".to_owned()),
+            };
+            if let Err(e) = same {
+                let text = format!("{name}: {e}\n call   {off:?}\n option {on:?}");
                 failures.lock().unwrap().push(text);
             }
         }
@@ -734,6 +894,7 @@ fn the_call_answers_as_the_option_does() {
     let failures = failures.into_inner().unwrap();
     assert!(failures.is_empty(), "{} differ:\n{}", failures.len(), failures.join("\n"));
     let (answered, refused) = (answered.into_inner(), refused.into_inner());
-    println!("{answered} units answered, {refused} refused");
+    let marks = marks.into_inner();
+    println!("{answered} units answered, {refused} refused, {marks} rows only the call marks");
     assert!(answered >= 600, "only {answered} units answered");
 }
