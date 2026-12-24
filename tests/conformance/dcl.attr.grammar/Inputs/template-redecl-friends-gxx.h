@@ -118,7 +118,6 @@ extern Named<int> *named;
 template <> struct Named<char> { char c; int i; };
 template <class T> struct Named<T *> { char c; int i; };
 CHECK(Named<char>, 8, 4);
-Named<char *> partial;
 CHECK(Named<char *>, 8, 4);
 struct F8 { template <class T> friend struct PACKED Named; };
 CHECK(Named<int>, 5, 1);
