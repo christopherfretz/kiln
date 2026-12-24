@@ -2178,6 +2178,8 @@ impl Sema<'_, '_> {
             #[cfg(debug_assertions)]
             self.report_stray_trait_reads();
             #[cfg(debug_assertions)]
+            self.report_ungated_lookups();
+            #[cfg(debug_assertions)]
             self.report_stray_naming_reads();
             self.report_unbound_holders();
             let open = self.open_extent_count();

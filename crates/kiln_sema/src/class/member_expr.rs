@@ -3728,7 +3728,8 @@ impl Sema<'_, '_> {
             return self.recover_err(&[l, r], loc);
         };
         let class = conv::scs::class_decl(self, class);
-        let class = class.map(|c| self.ast.definition(c).unwrap_or(c));
+        // Two names of one class are the same definition; it is not read here.
+        let class = class.map(|c| self.ast.definition_unaudited(c).unwrap_or(c));
         let l2 = if arrow { conv::decay(self, l) } else { l };
         let lt = self.ety(l2);
         let obj_ty = if arrow {
@@ -3738,7 +3739,7 @@ impl Sema<'_, '_> {
         };
         let obj = obj_ty.and_then(|t| {
             let c = self.ast.types.as_record(t)?;
-            Some((t, self.ast.definition(c).unwrap_or(c)))
+            Some((t, self.ast.definition_unaudited(c).unwrap_or(c)))
         });
         let (Some((obj_ty, mut obj_class)), Some(class)) = (obj, class) else {
             return self.ptrmem_lhs_error(spelling, arrow, l, r, loc);

@@ -13,6 +13,7 @@
 #[path = "written_refs_subst_closed.rs"]
 mod closed;
 
+use super::super::selcov::names_member_template;
 use super::SubstDelegation;
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, TemplLink};
@@ -73,7 +74,7 @@ pub(super) fn constraints_can_select(
     if work.is_empty() {
         return named != Named::Read;
     }
-    if args.have_open_enumeration() {
+    if args.have_open(Open::Enumeration) {
         return true;
     }
     let mut seen = 0;
@@ -170,13 +171,7 @@ struct Arguments<'a> {
 
 impl<'a> Arguments<'a> {
     fn of(ast: &'a Ast, key: SubstDelegation, lists: &[TemplateParamListId]) -> Self {
-        let mut found = Arguments {
-            ast,
-            own: Vec::new(),
-            depth: 0,
-            key,
-            rest: OnceCell::new(),
-        };
+        let mut found = Arguments { ast, own: Vec::new(), depth: 0, key, rest: OnceCell::new() };
         if let [list] = *lists {
             let args = ast.types.args(key.args);
             let params = ast.templates.param_list(list).params;
@@ -207,12 +202,12 @@ impl<'a> Arguments<'a> {
         own.map_or(Known::Open, |(a, known)| *known.get_or_init(|| arg_known(self.ast, *a, 0)))
     }
 
-    /// Whether an argument, or one of a class around the declaration, has an
-    /// enumeration made from a template, or those are not found.
-    fn have_open_enumeration(&self) -> bool {
-        has_open_enumeration(self.ast, self.key.args, 0)
+    /// Whether an argument, or one of a class around the declaration, is made
+    /// of a type that is `open`, or those are not found.
+    fn have_open(&self, open: Open) -> bool {
+        args_open(self.ast, self.key.args, open, 0)
             || enclosing_args(self.ast, self.key.template)
-                .is_none_or(|all| all.into_iter().any(|l| has_open_enumeration(self.ast, l, 0)))
+                .is_none_or(|all| all.into_iter().any(|l| args_open(self.ast, l, open, 0)))
     }
 }
 
@@ -226,8 +221,11 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
         // Their statements are not walked.
         ExprKind::LambdaExpr | ExprKind::StmtExpr => true,
         // What it asks of a class reads the definition, and the key keeps an
-        // edge to each definition it read.
-        ExprKind::RequiresExpr => false,
+        // edge to each definition it read. The specializations of a member
+        // template of the argument have no edge.
+        ExprKind::RequiresExpr => {
+            names_member_template(ast, e) && args.have_open(Open::AnyClass)
+        }
         _ if !n.is_instantiation_dependent() => names_unclosed(ast, e),
         _ if named == Named::Read => false,
         ExprKind::IntegerLiteral
@@ -244,7 +242,9 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
         | ExprKind::ConstantExpr
         | ExprKind::ImplicitCastExpr
         | ExprKind::PackExpansionExpr
-        | ExprKind::CXXNoexceptExpr => false,
+        | ExprKind::CXXNoexceptExpr
+        // A class has one destructor, and the key has an edge to the class.
+        | ExprKind::CXXPseudoDestructorExpr => false,
         // Between operands of known type an operator, a conditional and a
         // cast are the built-in ones. So is a cast of a number or a pointer
         // to a number, and one to a reference to the operand's own type
@@ -274,12 +274,6 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
         ExprKind::CallExpr => {
             let callee = ex.first_child(e, &ast.lists).map(|x| ex.get(x).kind());
             callee != Some(ExprKind::CXXPseudoDestructorExpr)
-        }
-        ExprKind::CXXPseudoDestructorExpr => {
-            let (object, _, destroyed) = ex.pseudo_destructor(e);
-            [destroyed, ex.get(object).ty()]
-                .into_iter()
-                .any(|t| known(ast, t, args) < Known::OpenPointer)
         }
         ExprKind::UnaryExprOrTypeTraitExpr => {
             let sized = |t| can_complete(ast, t) && known(ast, t, args) < Known::Laid;
@@ -635,13 +629,22 @@ enum TraitReads {
     Functions,
 }
 
-/// Whether a type that one of `args` is made of has an enumeration that is
-/// made from a template. A class has its own edge; an enumeration has none,
-/// and its values and its underlying type are read without a gate.
-fn has_open_enumeration(ast: &Ast, args: ArgListId, depth: u32) -> bool {
+/// What an argument is searched for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Open {
+    /// An enumeration made from a template. A class has its own edge; an
+    /// enumeration has none, and its values and its underlying type are read
+    /// without a gate.
+    Enumeration,
+    /// Also a class written outside templates that a template has a say in.
+    AnyClass,
+}
+
+/// Whether a type that one of `args` is made of is `open`.
+fn args_open(ast: &Ast, args: ArgListId, open: Open, depth: u32) -> bool {
     ast.types.args(args).iter().any(|&a| match a.view() {
-        ArgView::Type(t) | ArgView::Value { ty: t, .. } => made_of_open_enumeration(ast, t, depth),
-        ArgView::Pack(l) => depth > 8 || has_open_enumeration(ast, l, depth + 1),
+        ArgView::Type(t) | ArgView::Value { ty: t, .. } => type_open(ast, t, open, depth),
+        ArgView::Pack(l) => depth > 8 || args_open(ast, l, open, depth + 1),
         // The key names the template, and an argument whose own substitution
         // failed (`(no value)`) is no type.
         ArgView::Template(_) | ArgView::Null => false,
@@ -649,9 +652,9 @@ fn has_open_enumeration(ast: &Ast, args: ArgListId, depth: u32) -> bool {
     })
 }
 
-/// [`has_open_enumeration`] for one type. A specialization is named by the
+/// [`args_open`] for one type. A specialization is named by the
 /// key, its arguments and those of the classes around it are read.
-fn made_of_open_enumeration(ast: &Ast, mut t: QualType, depth: u32) -> bool {
+fn type_open(ast: &Ast, mut t: QualType, open: Open, depth: u32) -> bool {
     if depth > 8 {
         return true;
     }
@@ -659,11 +662,14 @@ fn made_of_open_enumeration(ast: &Ast, mut t: QualType, depth: u32) -> bool {
         t = match ast.types.view(ast.types.canonical(t).ty()) {
             TypeView::Builtin(_) | TypeView::BitInt { .. } => return false,
             TypeView::Enum(d) => return !closed::enumeration_closed(ast, d),
+            TypeView::Record(d) if open == Open::AnyClass && written_outside_templates(ast, d) => {
+                return !closed::closed(ast, t, Need::All);
+            }
             TypeView::Record(mut d) => {
                 for _ in 0..64 {
                     if ast
                         .spec_info(d)
-                        .is_some_and(|(_, s)| has_open_enumeration(ast, s.args, depth + 1))
+                        .is_some_and(|(_, s)| args_open(ast, s.args, open, depth + 1))
                     {
                         return true;
                     }
@@ -676,13 +682,13 @@ fn made_of_open_enumeration(ast: &Ast, mut t: QualType, depth: u32) -> bool {
             }
             TypeView::Function(p) => {
                 let types = &ast.types;
-                if types.params(&p).iter().any(|&t| made_of_open_enumeration(ast, t, depth + 1)) {
+                if types.params(&p).iter().any(|&t| type_open(ast, t, open, depth + 1)) {
                     return true;
                 }
                 p.ret()
             }
             TypeView::MemberPointer { pointee, class } => {
-                if made_of_open_enumeration(ast, class.into(), depth + 1) {
+                if type_open(ast, class.into(), open, depth + 1) {
                     return true;
                 }
                 pointee

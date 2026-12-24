@@ -401,7 +401,8 @@ impl Sema<'_, '_> {
         if depth > 64 {
             return false;
         }
-        let Some(def) = self.ast.definition(c) else { return false };
+        // Only whether `c` depends on a parameter is read.
+        let Some(def) = self.ast.definition_unaudited(c) else { return false };
         if !self.ast.decls.get(def).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
             return false;
         }

@@ -211,6 +211,8 @@ struct ReqWalk<'a> {
     stmt_stack: Vec<StmtId>,
     type_stack: Vec<TypeId>,
     kids: Vec<ExprId>,
+    /// A member template of a dependent class was named with its arguments.
+    member_template: bool,
 }
 
 impl<'a> ReqWalk<'a> {
@@ -226,6 +228,7 @@ impl<'a> ReqWalk<'a> {
             stmt_stack: Vec::new(),
             type_stack: Vec::new(),
             kids: Vec::new(),
+            member_template: false,
         }
     }
 
@@ -328,6 +331,7 @@ impl<'a> ReqWalk<'a> {
                     tn = underlying;
                 }
                 TemplateName::DependentIdentifier { nns, .. } => {
+                    self.member_template = true;
                     self.walk_nns(nns);
                     break;
                 }
@@ -591,6 +595,10 @@ impl<'a> ReqWalk<'a> {
             self.walk_args(args);
         }
         if let Some(&args) = ast.templates.expr_targs.get(e) {
+            self.member_template |= matches!(
+                n.kind(),
+                ExprKind::DependentScopeDeclRefExpr | ExprKind::CXXDependentScopeMemberExpr
+            );
             self.walk_args(args);
         }
         if let Some(&q) = ast.templates.expr_nns.get(e) {
@@ -921,6 +929,7 @@ impl<'a> ReqWalk<'a> {
             }
             TypeView::DependentName { nns, .. } => self.walk_nns(nns),
             TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                self.member_template = true;
                 self.walk_nns(nns);
                 self.walk_args(args);
             }
@@ -961,6 +970,16 @@ fn enclosed_in_requires_body(ast: &Ast, mut d: DeclId) -> bool {
         d = next;
     }
     false
+}
+
+/// Whether the `requires`-expression `e` names a member template of a dependent
+/// class with template arguments.
+pub(in crate::written_refs) fn names_member_template(ast: &Ast, e: ExprId) -> bool {
+    let Some(&rd) = ast.requires_of(e) else { return false };
+    let mut walk = ReqWalk::new(ast);
+    walk.walk_requires(rd);
+    walk.drain();
+    walk.member_template
 }
 
 /// Per-entry bitmap: whether dependent entry `id` lies inside a

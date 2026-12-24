@@ -2,7 +2,7 @@
 //! declarators ([except.spec]) and the `noexcept` operator
 //! ([expr.unary.noexcept]) (spec/sema.md §5.3).
 
-use kiln_ast::decl::{DeclFlags, DefinitionBits};
+use kiln_ast::decl::{DeclFlags, Defaulted, DefinitionBits};
 use kiln_ast::expr::{CastKind, ExprDeps, ExprKind};
 use kiln_ast::types::{
     BuiltinType, ExcSpec, FuncInfo, FuncProto, NoexceptValue, Quals, TypeFlags, TypeKind, TypeList,
@@ -435,6 +435,13 @@ impl Sema<'_, '_> {
             exprs.children_into(x, &self.ast.lists, &mut stack);
         }
         for f in fns {
+            // What a function that nobody wrote throws comes from the bases
+            // and members of its class (WP-5834).
+            if self.fn_spec(f).defaulted() != Defaulted::No
+                || self.ast.decls.get(f).has(DeclFlags::IMPLICIT)
+            {
+                self.note_function_read(f);
+            }
             self.resolve_exc_for_type(f, loc);
             if self.in_template() && !self.exc_unparsed(f) {
                 let first = self.ast.first(f);

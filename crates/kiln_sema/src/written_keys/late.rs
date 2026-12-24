@@ -143,11 +143,18 @@ pub(crate) fn push_edge(list: &mut Vec<LateEdge>, e: LateEdge) {
     }
 }
 
-/// `list` sorted and deduplicated.
+/// `list` sorted and deduplicated. A reader that found a class undefined and
+/// then had it defined (a trait asks for the definition after it looked) read
+/// the definition.
 fn normalized(list: &[LateEdge]) -> Vec<LateEdge> {
     let mut v = list.to_vec();
     v.sort_unstable();
     v.dedup();
+    if v.iter().any(|e| matches!(e, LateEdge::Undefined(_))) {
+        let all = v.clone();
+        let read = |d| all.binary_search(&LateEdge::Class(d)).is_ok();
+        v.retain(|e| !matches!(*e, LateEdge::Undefined(d) if read(d)));
+    }
     v
 }
 
@@ -540,7 +547,7 @@ impl Sema<'_, '_> {
                     return;
                 }
                 let entry = self.templ.late.keys.entry(identity).or_default();
-                for &e in list {
+                for e in normalized(list) {
                     if e != own {
                         push_edge(entry, e);
                     }
@@ -603,18 +610,27 @@ impl Sema<'_, '_> {
     /// The innermost holder read the definition of class `d` (spec/ast.md
     /// §18.14.11, WP-5834): it keeps an edge to it. Which classes need a
     /// record is decided at the end of the unit
-    /// ([`WrittenRefs::class_needs_record`]).
-    pub(super) fn late_class_read(&self, d: DeclId) {
+    /// ([`WrittenRefs::class_needs_record`]). `requested`: the read is the
+    /// request that defines it.
+    pub(super) fn late_class_read(&self, d: DeclId, requested: bool) {
+        if self.kind_of(d) != DeclKind::CXXRecord {
+            return;
+        }
+        let first = self.ast.first(d);
+        #[cfg(debug_assertions)]
+        kiln_ast::trait_read_audit::note_gate(first);
         if self.key_scopes.reads_muted.get() != 0
             || !self.late_recording()
-            || self.kind_of(d) != DeclKind::CXXRecord
             || self.no_extent_holder_open()
         {
             return;
         }
-        let first = self.ast.first(d);
         let Some(def) = self.ast.definition_unaudited(first) else {
-            self.late_read_edge(LateEdge::Undefined(first));
+            self.late_read_edge(if requested {
+                LateEdge::Class(first)
+            } else {
+                LateEdge::Undefined(first)
+            });
             return;
         };
         if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
@@ -640,7 +656,8 @@ impl Sema<'_, '_> {
             return (true, waits);
         }
         let ast = &self.ast;
-        let Some(def) = ast.definition_unaudited(c) else { return (true, waits) };
+        // A completion that failed: the request linked what it selected.
+        let Some(def) = ast.definition_unaudited(c) else { return (false, waits) };
         if ast.decls.get(def).has(DeclFlags::INVALID)
             || !ast.decls.record(def).is_some_and(|x| x.defn.contains(DefinitionBits::COMPLETE))
         {

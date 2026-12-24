@@ -48,6 +48,8 @@ use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
+#[cfg(debug_assertions)]
+mod definition_audit;
 mod late;
 mod skips;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
@@ -2048,6 +2050,10 @@ pub(crate) struct KeyScopes {
     /// trait's location (WP-5055 §3.5; reported at the end of the unit).
     #[cfg(debug_assertions)]
     stray_trait_reads: Vec<(Loc, DeclId)>,
+    /// The classes whose definition a key looked up past the gate, and where
+    /// in kiln's source (WP-5834; reported at the end of the unit).
+    #[cfg(debug_assertions)]
+    ungated_lookups: Vec<definition_audit::Ungated>,
     /// Debug-only row-funnel naming audit state (spec/ast.md §18.14.11,
     /// WP-5093). Wrapped in a `RefCell` because member-bit lookup hooks take
     /// `&Sema`.
@@ -2928,6 +2934,8 @@ impl Sema<'_, '_> {
             miss_walk_seen: FxHashMap::default(),
             late: Vec::new(),
         });
+        #[cfg(debug_assertions)]
+        self.audit_key_opens();
         self.charge_key_for_template_extent(KeyScopeId(id), template);
         if mode == KeyMode::Record
             && !shadow_failed
@@ -3035,6 +3043,8 @@ impl Sema<'_, '_> {
             miss_walk_seen: FxHashMap::default(),
             late: Vec::new(),
         });
+        #[cfg(debug_assertions)]
+        self.audit_key_opens();
         self.link_pattern_bit(template, region_decl);
         Some(KeyScopeId(id))
     }
@@ -3439,6 +3449,8 @@ impl Sema<'_, '_> {
         let shadow =
             s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
         self.settle_made_by(&s.events, owner_key, shadow);
+        #[cfg(debug_assertions)]
+        self.audit_key_closes(s.serial, owner_key);
         let attempt_keys = std::mem::take(&mut s.attempt_keys);
         let sfinae_attempt_keys = std::mem::take(&mut s.sfinae_attempt_keys);
         let open_collector = s.open_collector;
@@ -6308,7 +6320,7 @@ impl Sema<'_, '_> {
         }
         // G4 (spec/ast.md §18.14.11, WP-5055): a requested completion is
         // read.
-        self.note_class_read(spec);
+        self.note_completion_read(spec);
         self.dm_use_class(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
@@ -6690,6 +6702,8 @@ impl Sema<'_, '_> {
         let shadow =
             s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
         self.settle_made_by(&s.events, key, shadow);
+        #[cfg(debug_assertions)]
+        self.audit_key_closes(s.serial, key);
         if key.is_none() {
             self.pass_exempt(&s);
         }
@@ -8590,6 +8604,8 @@ impl Sema<'_, '_> {
             late: Vec::new(),
         });
         #[cfg(debug_assertions)]
+        self.audit_extent_opens(serial);
+        #[cfg(debug_assertions)]
         self.sync_read_audit();
         true
     }
@@ -9146,6 +9162,8 @@ impl Sema<'_, '_> {
     /// (a pattern's specializations are what complete); `link` also links
     /// each as a completion of the holder. Whether a walk missed.
     fn drain_class_reads(&mut self, reads: &mut Vec<DeclId>, link: bool) -> bool {
+        // Each read had its gate; the walks here look for its misses.
+        let _quiet = kiln_ast::ast::audit_quiet();
         for d in reads.iter_mut() {
             *d = self.ast.first(*d);
         }
@@ -9153,7 +9171,8 @@ impl Sema<'_, '_> {
         reads.dedup();
         let mut missed = false;
         for &c in reads.iter() {
-            let Some(def) = self.ast.definition(c) else { continue };
+            // The read had its gate.
+            let Some(def) = self.ast.definition_unaudited(c) else { continue };
             if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
                 continue;
             }
@@ -9303,6 +9322,7 @@ impl Sema<'_, '_> {
             // The enclosing initialization reads this variable's value.
             self.charge_var_init_reads();
         }
+        let _quiet = kiln_ast::ast::audit_quiet();
         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
         let missed = self.drain_class_reads(&mut reads, false) || charged || also(self);
         let holder = self.extent_holder();
@@ -9904,7 +9924,7 @@ impl Sema<'_, '_> {
         } else if !self.no_extent_holder_open()
             && let Some(r) = self.class_read_through(q)
         {
-            self.late_class_read(r);
+            self.late_class_read(r, false);
         }
     }
 
@@ -9956,6 +9976,21 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The context enters the scope of class `d`: the open trait evaluations
+    /// read it. A key does so only by a lookup there, which has a gate.
+    pub(crate) fn note_entered_class(&self, d: DeclId) {
+        self.push_trait_read(d);
+    }
+
+    /// [`Self::note_class_read`] for a completion that is requested: the
+    /// class gets its definition now, if it ever does.
+    fn note_completion_read(&self, d: DeclId) {
+        if self.class_reads_noted() {
+            self.late_class_read(d, true);
+            self.push_trait_read(d);
+        }
+    }
+
     /// Whether anything open takes note of a class read.
     #[inline]
     fn class_reads_noted(&self) -> bool {
@@ -9963,7 +9998,11 @@ impl Sema<'_, '_> {
     }
 
     fn push_class_read(&self, d: DeclId) {
-        self.late_class_read(d);
+        self.late_class_read(d, false);
+        self.push_trait_read(d);
+    }
+
+    fn push_trait_read(&self, d: DeclId) {
         if self.key_scopes.class_read_depth.get() == 0 {
             return;
         }
@@ -10345,6 +10384,9 @@ impl Sema<'_, '_> {
     /// (debug-only, WP-5093).
     #[cfg(debug_assertions)]
     fn finish_naming_audit_holder(&mut self, h: NamingAuditHolder, aborted: bool) {
+        if let NamingAuditHolder::Extent(serial) = h {
+            let _ = kiln_ast::trait_read_audit::close_holder((false, serial));
+        }
         let (pending, probed) = {
             let mut audit = self.key_scopes.naming_audit.borrow_mut();
             (audit.pending.remove(&h), audit.probed.remove(&h))

@@ -1131,10 +1131,14 @@ impl Types {
         true
     }
 
+    // The lookups that build a slot are not logged as reads of the class: a
+    // slot is made for a class behind a pointer too, and what an evaluation
+    // reads in it had its gate in sema (spec/ast.md §18.14.11).
+
     /// Whether class `d` has no definition or is still being defined
     /// (`kiln_abi::ensure_layout` refuses it).
     pub(crate) fn incomplete(ast: &Ast, d: DeclId) -> bool {
-        ast.definition(d).is_none_or(|def| {
+        ast.definition_unaudited(d).is_none_or(|def| {
             ast.decls
                 .record(def)
                 .is_none_or(|r| !r.defn.contains(kiln_ast::decl::DefinitionBits::COMPLETE))
@@ -1168,7 +1172,7 @@ impl Types {
         if Self::incomplete(ast, d) {
             return self.provisional_slot(c, ast.first(d), slot);
         }
-        let Some(def) = ast.definition(d) else {
+        let Some(def) = ast.definition_unaudited(d) else {
             return self.simple(c, 0, 1, TyKind::Opaque);
         };
         let union = ast.decls.record(def).is_some_and(|r| r.tag == kiln_ast::decl::TagKind::Union);
@@ -1186,7 +1190,7 @@ impl Types {
             .filter(|b| !b.is_virtual)
             .filter_map(|b| {
                 let rd = ast.types.as_record(b.ty)?;
-                let rdef = ast.definition(rd)?;
+                let rdef = ast.definition_unaudited(rd)?;
                 let empty = ast
                     .decls
                     .record(rdef)
@@ -1241,7 +1245,7 @@ impl Types {
         let vdecls: Vec<(DeclId, QualType, u64)> = vlist
             .iter()
             .filter_map(|&(v, off)| {
-                let vdef = ast.definition(v)?;
+                let vdef = ast.definition_unaudited(v)?;
                 let r = ast.decls.record(vdef)?;
                 if r.defn.contains(kiln_ast::decl::DefinitionBits::EMPTY) {
                     return None;
@@ -1363,7 +1367,7 @@ impl Types {
                 let all: Vec<(QualType, u64)> = vlist
                     .iter()
                     .filter_map(|&(v, off)| {
-                        let vdef = ast.definition(v)?;
+                        let vdef = ast.definition_unaudited(v)?;
                         Some((ast.decls.get(vdef).ty()?, off))
                     })
                     .collect();

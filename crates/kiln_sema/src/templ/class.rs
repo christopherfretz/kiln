@@ -156,8 +156,9 @@ impl Sema<'_, '_> {
                 DeclKind::CXXRecord => {
                     // A class whose scope the context enters is read
                     // (trait read sets, spec/ast.md §18.14.11).
-                    self.note_class_read(x);
-                    Scope::new(ScopeKind::Record, Some(self.ast.definition(x).unwrap_or(x)))
+                    self.note_entered_class(x);
+                    let def = self.ast.definition_unaudited(x).unwrap_or(x);
+                    Scope::new(ScopeKind::Record, Some(def))
                 }
                 DeclKind::Namespace => Scope::new(ScopeKind::Namespace, Some(x)),
                 DeclKind::LinkageSpec | DeclKind::Export => {
