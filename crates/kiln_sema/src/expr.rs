@@ -2175,7 +2175,8 @@ impl Sema<'_, '_> {
     }
 
     pub(crate) fn find_attr(&self, d: DeclId, kind: AttrKind) -> Option<AttrId> {
-        let mut cur = Some(d);
+        let own = self.ast.class_keeps_own_attrs(d);
+        let mut cur = Some(if own { self.ast.definition(d).unwrap_or(d) } else { d });
         let mut n = 0;
         while let Some(x) = cur {
             if let Some(a) = self
@@ -2187,7 +2188,7 @@ impl Sema<'_, '_> {
                 return Some(a);
             }
             n += 1;
-            if n > 4096 {
+            if own || n > 4096 {
                 break;
             }
             cur = self.ast.prev(x);

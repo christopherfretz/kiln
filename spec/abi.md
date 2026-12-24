@@ -206,7 +206,10 @@ An `ALIGNED` `AttrNode` stores its argument in two fields:
 its own alignment attributes and those of the declarations before it
 (`Ast::self_and_prev`; clang `mergeAlignedAttrs` copies the strictest
 earlier request onto each redeclaration), never a later declaration's,
-so no layout depends on when it is first computed. Each user asks one
+so no layout depends on when it is first computed. An explicit or
+partial specialization of a class template has its definition's alone
+(`Ast::attr_self_and_prev`; spec/sema-templates.md "Attributes of a
+specialization", WP-5800). Each user asks one
 declaration: a class's layout its definition (`struct
 __attribute__((aligned(16))) C;` after a definition with `aligned(8)`
 leaves `alignof(C) == 8`); an enumeration its definition, else its

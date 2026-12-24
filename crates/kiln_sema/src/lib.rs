@@ -28,6 +28,7 @@ mod asm;
 pub mod attr_args;
 mod attr_cond;
 mod attr_index;
+mod attr_merge;
 mod attr_subjects;
 pub mod attr_triage;
 mod availability;
