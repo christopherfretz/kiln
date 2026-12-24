@@ -3299,7 +3299,7 @@ mod tests {
     type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
 
     /// Validation failures of the table of accounts: region span out of
-    /// range, bad delegation span, zero foreign, out-of-range outer_bound
+    /// range, bad delegation span, zero foreign, out-of-range `outer_bound`
     /// entry.
     const ACCOUNT_CORRUPTIONS: &[Corrupt] = &[
         ("region span hi > entries", |s| s.subst_region_spans[0].hi = 99),

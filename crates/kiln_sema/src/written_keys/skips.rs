@@ -443,7 +443,7 @@ impl Sema<'_, '_> {
                 && around.contains(&(r.range.lo, r.role == RefRole::Operator))
         };
         let mut left: FxHashSet<WrittenRefId> = FxHashSet::default();
-        for (&w, slot) in names.iter_mut() {
+        for (&w, slot) in &mut names {
             if !slot.1 && slot.0 == SkipReason::Unknown && needs_failed(w) {
                 slot.0 = SkipReason::NeedsFailedOperand;
                 left.insert(w);
