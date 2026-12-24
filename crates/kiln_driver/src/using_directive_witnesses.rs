@@ -557,7 +557,12 @@ impl<'a> UsingDirectiveWitnessIndex<'a> {
             // place that holds it, or has no position, and names its
             // trait by index (WP-5437).
             TokenLessRole::TypeQuery => {
-                type_query(r.kept_type_query_keyword().or_else(|| word_at(self.sm, r.loc)))
+                let word = r.kept_type_query_keyword().or_else(|| word_at(self.sm, r.loc));
+                if word.is_none() && completing_punctuator_at(self.sm, r.loc) {
+                    Anchor::Clear
+                } else {
+                    type_query(word)
+                }
             }
             _ => Anchor::No,
         }
@@ -1690,7 +1695,10 @@ const EXPANSION_OPERATORS: &[OverloadedOperator] = &[
 /// their non-member operators from the translation unit, and so do
 /// `__is_invocable` and `__is_nothrow_invocable` for the `*t1` of a
 /// pointer to member whose object is not of its class ([func.require]/1.3,
-/// /1.6). Any other keyword is read as a lookup of any name.
+/// /1.6). `switch`, `asm`, a coroutine keyword, `__builtin_offsetof` and
+/// `__builtin_va_arg` have a row only for the class they complete, or for
+/// the promise's initialization, which looks up class members only
+/// (WP-5819). Any other keyword is read as a lookup of any name.
 #[allow(clippy::too_many_lines)] // One line per trait.
 fn type_query(word: Option<&str>) -> Anchor {
     let Some(word) = word else { return Anchor::No };
@@ -1704,6 +1712,16 @@ fn type_query(word: Option<&str>) -> Anchor {
             | "__datasizeof"
             | "vec_step"
             | "typeid"
+            | "switch"
+            | "asm"
+            | "__asm"
+            | "__asm__"
+            | "co_await"
+            | "co_yield"
+            | "co_return"
+            | "decltype"
+            | "__builtin_offsetof"
+            | "__builtin_va_arg"
     ) {
         return Anchor::Clear;
     }
@@ -1808,6 +1826,18 @@ fn type_query(word: Option<&str>) -> Anchor {
         | TypeTrait::StructuredBindingSize => return Anchor::Clear,
     };
     operator_names(operator).map_or(Anchor::No, Anchor::Operators)
+}
+
+/// Whether the operator spelled at `loc` is one whose `type-query` row
+/// only completes the class behind a pointer or of an operand (`++`, `--`,
+/// `[]`, `?:`, a discarded `*p`; WP-5819): the built-in operator looks up
+/// nothing, and an overloaded one has an operator row.
+fn completing_punctuator_at(sm: &SourceManager, loc: Loc) -> bool {
+    let at = || {
+        let (file, offset) = sm.offset_of(sm.spelling_loc(loc))?;
+        sm.text(file).get(offset as usize..)
+    };
+    at().is_some_and(|t| ["++", "--", "[", "<:", "?", "*"].iter().any(|p| t.starts_with(p)))
 }
 
 /// The identifier or keyword spelled at `loc`.

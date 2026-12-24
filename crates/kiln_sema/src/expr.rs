@@ -4507,7 +4507,7 @@ impl Sema<'_, '_> {
             return self.recover_err(&[e], loc);
         }
         if self.ast.types.is_pointer(t) {
-            if !self.check_pointer_arith(t, loc) {
+            if !self.completing_at(loc, |s| s.check_pointer_arith(t, loc)) {
                 return self.recover_err(&[e], loc);
             }
         } else if self.ast.types.as_complex(t).is_some() {
@@ -4538,6 +4538,10 @@ impl Sema<'_, '_> {
         }
         self.mark_bitfield_if(r, e);
         r
+    }
+
+    fn count_place<R>(&mut self, on: bool, loc: Loc, f: impl FnOnce(&mut Self) -> R) -> R {
+        if on { self.completing_at(loc, f) } else { f(self) }
     }
 
     /// Pointer arithmetic needs a pointer to a complete object type
@@ -4748,15 +4752,15 @@ impl Sema<'_, '_> {
         let out = match res {
             OperResult::Done(e) => e,
             OperResult::Builtin => {
-                self.with_selection_place(unswept_builtin, |s| s.builtin_binary(op, l, r, loc))
+                self.count_place(unswept_builtin.is_some(), loc, |s| s.builtin_binary(op, l, r, loc))
             }
             OperResult::Converted(v) => self
-                .with_selection_place(unswept_builtin, |s| s.builtin_binary(op, v[0], v[1], loc)),
+                .count_place(unswept_builtin.is_some(), loc, |s| s.builtin_binary(op, v[0], v[1], loc)),
             OperResult::BuiltinNotes(notes) => {
                 *self.trailing_notes.borrow_mut() = notes;
                 self.trailing_subject.set(Some((loc, op.spelling())));
                 let e =
-                    self.with_selection_place(unswept_builtin, |s| s.builtin_binary(op, l, r, loc));
+                    self.count_place(unswept_builtin.is_some(), loc, |s| s.builtin_binary(op, l, r, loc));
                 self.trailing_notes.borrow_mut().clear();
                 self.trailing_subject.set(None);
                 e
@@ -6548,7 +6552,7 @@ impl Sema<'_, '_> {
         }
         let t2 = conv::decay(self, t);
         let f2 = conv::decay(self, f);
-        if let Some((t3, f3, ty)) = self.composite_pointer(t2, f2) {
+        if let Some((t3, f3, ty)) = self.completing_at(loc, |s| s.composite_pointer(t2, f2)) {
             return self.builder().conditional(c2, t3, f3, ty, loc);
         }
         // [expr.cond]/7.2 (P2996): two `std::meta::info` arms.
@@ -6908,7 +6912,7 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_c_subscript_void_pointer, loc);
             return self.builder().subscript(b, i, elem, loc);
         }
-        if !self.require_complete(elem, loc) {
+        if !self.completing_at(loc, |s| s.require_complete(elem, loc)) {
             // clang `err_subscript_incomplete_or_sizeless_type`.
             let msg = self.diag(DiagId::sema_subscript_incomplete_type, loc).arg(self.ty_arg(elem));
             self.emit(self.incomplete_note(msg, elem));
@@ -7242,7 +7246,10 @@ impl Sema<'_, '_> {
             && let Some(id) = self.ast.decls.builtin_id(b)
             && kiln_ast::decl::builtin::is_custom(id)
         {
-            return self.builtin_custom_call(callee, b, id, args, &braced, loc, rparen);
+            let place = self.expr_row_performer(callee);
+            return self.with_selection_place(place, |s| {
+                s.builtin_custom_call(callee, b, id, args, &braced, loc, rparen)
+            });
         }
         // A member function named by a member access with no overload set
         // to resolve (`x.f()`): a placeholder return type is deduced first,

@@ -420,6 +420,19 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Closes the collector of one operator of a range-`for` head
+    /// ([`Self::push_completion_collector`]) into the head's attempts.
+    fn finish_range_operator(
+        &mut self,
+        collecting: bool,
+        range_attempts: &mut crate::written_keys::AttemptBuf,
+    ) {
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.merge_attempts(range_attempts, attempts);
+        }
+    }
+
     /// clang `BuildCXXForRangeStmt` for a statement without `__begin`
     /// and `__end` yet: `parts.range` is the initialized `__range`.
     fn build_for_range(&mut self, parts: &Parts) -> Option<RangeForHead> {
@@ -623,6 +636,9 @@ impl Sema<'_, '_> {
         head.begin = Some(begin_var);
         head.end = Some(end_var);
         let oper_set = parts.oper_set;
+        // The head holds what its operators complete: the class behind an
+        // iterator that is a pointer (WP-5819).
+        let collecting_ops = self.push_completion_collector();
         // `__begin != __end`, contextually converted to `bool`.
         let (cond_pair, stash) = self.capturing(|s| {
             let b = s.build_decl_ref(begin_var, colon);
@@ -644,6 +660,7 @@ impl Sema<'_, '_> {
                 }
             }
         });
+        self.finish_range_operator(collecting_ops, range_attempts);
         let Some((ne_expr, cond)) = cond_pair else {
             let mut notes = vec![self.invalid_iterator_note(range_loc, 0, range_nonref)];
             notes.extend(self.begin_end_note(begin_expr, Bef::Begin));
@@ -655,6 +672,7 @@ impl Sema<'_, '_> {
         };
         self.release(stash, Vec::new());
         // `++__begin`.
+        let collecting_ops = self.push_completion_collector();
         let (inc, stash) = self.capturing(|s| {
             let b = s.build_decl_ref(begin_var, colon);
             let prev = s.oper_override.take();
@@ -665,6 +683,7 @@ impl Sema<'_, '_> {
             s.oper_override = prev;
             if s.is_err_expr(inc) { None } else { Some(s.act_on_full_expr(inc)) }
         });
+        self.finish_range_operator(collecting_ops, range_attempts);
         let Some(inc) = inc else {
             let mut notes = vec![self.invalid_iterator_note(range_loc, 2, range_nonref)];
             notes.extend(self.begin_end_note(begin_expr, Bef::Begin));

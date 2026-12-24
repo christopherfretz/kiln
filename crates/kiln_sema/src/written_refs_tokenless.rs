@@ -2858,6 +2858,19 @@ impl Sema<'_, '_> {
             }
         };
         self.note_token_less_udir_candidates(id, loc, TokenLessRole::OperatorCoAwait, false);
+        // With no `operator co_await` the operand is the awaiter: what the
+        // lookup completed is held on it (WP-5819).
+        let attempts = self.take_expr_attempts(awaiter);
+        if !attempts.is_unused() {
+            let role = TokenLessRole::OperatorCoAwait;
+            let perf = id
+                .map(|tl| crate::performer::Performer::hook(tl, loc))
+                .or_else(|| self.existing_token_less_performer(loc, role));
+            match perf {
+                Some(perf) => self.attach_selection_attempts(perf, attempts),
+                None => self.propagate_selection_attempts(attempts),
+            }
+        }
         self.note_token_less_coro_member(cause, loc, TokenLessRole::AwaitReady, ready);
         // `suspend` may wrap `await_suspend(h).address()` for symmetric transfer;
         // unwrap `.address()` to reach `await_suspend`.

@@ -400,6 +400,35 @@ bool tc = __is_trivially_copyable(decltype(val2(g())));
     assert_eq!(answer, "Exact\n");
 }
 
+/// A token that completes a class no type names (`++`, `[`, `?`, `switch`,
+/// `__builtin_offsetof`, WP-5819): the built-in operation looks up nothing.
+#[test]
+fn clears_the_anchors_of_completing_tokens() {
+    let (answer, rows) = type_queries(
+        "wp5819-completing",
+        "template <class T> struct Box<T *> : Z { T x; operator int() const; };
+",
+        "void a(Box<int *> *p) { ++p; }
+void b(Box<long *> *p) { p--; }
+void c(Box<char *> *p) { (void)p[1]; }
+void d(Box<short *> *p, Z *z) { (void)(z ? p : z); }
+void e(Box<bool *> &r) { switch (r) { } }
+void f(Box<int **> *p) { for (; p; ++p) { } }
+",
+    );
+    for row in [
+        "type-query@use.cpp:13:25",
+        "type-query@use.cpp:14:27",
+        "type-query@use.cpp:15:33",
+        "type-query@use.cpp:16:42",
+        "type-query@use.cpp:17:26",
+        "type-query@use.cpp:18:36",
+    ] {
+        has_row(&rows, row);
+    }
+    assert_eq!(answer, "Exact\n");
+}
+
 /// `__is_trivially_equality_comparable` forms `==` from the translation
 /// unit, and `__builtin_lt_synthesizes_from_spaceship` forms `<` and
 /// `<=>`, with no row of their own: the directive can bring a moved
