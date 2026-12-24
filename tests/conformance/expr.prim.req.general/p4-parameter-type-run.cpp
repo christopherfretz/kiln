@@ -40,6 +40,10 @@ template <class T, class P> concept Is = requires(T t) { requires same<decltype(
 static_assert(Is<int[3], int *> && !Is<int[3], int[3]> && Is<int[], int *> && Is<int[2][3], int (*)[3]>);
 static_assert(Is<const int[3], const int *> && Is<int(char), int (*)(char)> && Is<const int, const int>);
 static_assert(Is<int (&)[3], int (&)[3]>);
+// a written const: on the parameter itself, on the elements of an array
+template <class T, class E> concept ConstIs = requires(const T t) { requires same<decltype((t)), E>; };
+static_assert(ConstIs<int, const int &> && ConstIs<int[3], const int *&> && ConstIs<Incomplete, const Incomplete &>);
+static_assert(ConstIs<Incomplete[2], const Incomplete *&> && ConstIs<int(), int (*&)()>);
 template <class T> concept Increments = requires(T t) { ++t; };
 static_assert(Increments<int[3]> && Increments<int[]> && !Increments<int (&)[3]> && !Increments<int()>);
 template <class T> concept TakesNull = requires(T t) { t = nullptr; };
