@@ -10,6 +10,7 @@ use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind, FnStorage, VarStorage};
 use kiln_ast::modules::{Owner, UnitInfo, UnitKind};
 use kiln_ast::names::DeclName;
+use kiln_ast::templates::SpecKind;
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
@@ -1171,28 +1172,88 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::module_redecl_candidate`] for a block-scope function or
-    /// `extern` variable declaration `d` ([`Sema::local_externs`]): one
-    /// attached to another named module declares an entity with module
-    /// linkage there, which only that module redeclares. An instantiated
-    /// declaration, `d` or the new one, counts as written where its template
-    /// is ([temp.friend]/1, [`Sema::module_check_links`]).
+    /// `extern` variable declaration `d` ([`Sema::local_externs`]), as clang
+    /// finds it: in the module being compiled, in the global module, in an
+    /// exported function, or in an instantiation (spec/sema.md "Block-scope
+    /// `extern` declarations"). What an instantiation declares also sees the
+    /// unit of its template.
     pub(crate) fn module_local_extern_candidate(&self, d: DeclId) -> bool {
         let mt = &self.ast.modules;
         if !mt.active {
             return true;
         }
-        let d = self.ast.instantiated_from(d).unwrap_or(d);
-        let o = mt.owner(d);
-        let same = if let Some(f) = self.inst.stack.frames.last() {
-            let at = f.template;
-            mt.owner(at).unit == o.unit
-                || mt.purview_module(d).is_some_and(|m| mt.purview_module(at) == Some(m))
-        } else {
-            let at = &self.ambient().module_ambient;
-            at.cur() == o.unit || at.same.get(usize::from(o.unit)).copied().unwrap_or(false)
+        let written = self.local_extern_written(d);
+        let o = mt.owner(written);
+        let at = &self.ambient_of_pattern().module_ambient;
+        o.unit == at.cur()
+            || at.same.get(usize::from(o.unit)).copied().unwrap_or(false)
+            || self.inst.stack.frames.last().is_some_and(|f| mt.owner(f.template).unit == o.unit)
+            || !internal(self, d)
+                && (o.exported || written != d || self.ast.module_attachment(written).is_none())
+    }
+
+    /// The declaration whose place in a module unit is `d`'s: what `d` was
+    /// instantiated from; for a block-scope `extern` variable, which has no
+    /// such link, what an enclosing function, class or variable was.
+    pub(crate) fn local_extern_written(&self, d: DeclId) -> DeclId {
+        let from = |d: DeclId| {
+            self.ast.instantiated_from(d).or_else(|| {
+                let (_, s) = self.ast.spec_info(self.ast.first(d))?;
+                (s.kind != SpecKind::ExplicitSpecialization).then_some(s.template)
+            })
         };
-        same || !internal(self, d)
-            && (self.ast.module_attachment(d).is_none() || self.ast.entity_is_exported(d))
+        let block = self.ast.is_block_scope_extern(d);
+        let mut c = d;
+        for _ in 0..10_000 {
+            if let Some(p) = from(c) {
+                return p;
+            }
+            match self.ast.closure_owner(c).or_else(|| self.ast.semantic_parent(c)) {
+                Some(p)
+                    if block
+                        && !matches!(
+                            self.kind_of(p),
+                            DeclKind::Namespace | DeclKind::TranslationUnit
+                        ) =>
+                {
+                    c = p;
+                }
+                _ => break,
+            }
+        }
+        d
+    }
+
+    /// Whether a friend declared in class `c` does not see the block-scope
+    /// declaration `d` and so does not conflict with it, as in clang: `d` is
+    /// attached to a module in a unit that the current one does not see, or
+    /// the friend is attached to a module and `d` is a declaration of the
+    /// global module, not exported, in neither the current unit nor that of
+    /// the friend's template.
+    pub(crate) fn local_extern_unseen(&self, c: DeclId, d: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        let at = &self.ambient_of_pattern().module_ambient;
+        let is = |v: &[bool], u: u16| v.get(usize::from(u)).copied().unwrap_or(false);
+        let written = self.local_extern_written(d);
+        if self.ast.module_attachment(written).is_some() {
+            let unit = mt.owner(d).unit;
+            return unit != at.cur() && !is(&at.same, unit) && !is(&at.visible, unit);
+        }
+        let class = self.ast.instantiated_from(c).unwrap_or(c);
+        let o = mt.owner(written);
+        self.ast.module_attachment(class).is_some()
+            && ![at.cur(), mt.owner(class).unit].contains(&o.unit)
+            && !o.exported
+    }
+
+    /// Whether a friend declared in class `c` and the block-scope
+    /// declaration `d` are attached to the same module ([module.unit]/7): a
+    /// friend is attached as its class, an instantiated one as its template.
+    pub(crate) fn friend_attached_as(&self, c: DeclId, d: DeclId) -> bool {
+        let c = self.ast.instantiated_from(c).unwrap_or(c);
+        !self.ast.modules.active
+            || self.ast.module_attachment(c)
+                == self.ast.module_attachment(self.local_extern_written(d))
     }
 
     /// A redeclaration in the current unit of `prev`, an entity of the

@@ -1730,6 +1730,13 @@ fn friend_after_block_declaration_of_an_imported_module() {
         ),
         ("ut.cpp", "import t;\nSet<A> s;\nint z = hook(s);\n"),
         (
+            "n.cppm",
+            "export module n;\nexport struct A {};\n\
+             int other() { int hook(A) __asm__(\"lab\"); return hook(A()); }\n\
+             export template <class T> struct Set : A { friend int hook(T); };\n",
+        ),
+        ("un.cpp", "import n;\nSet<A> s;\nint z = hook(s);\n"),
+        (
             "g.cppm",
             "export module g;\n\
              extern \"C++\" { int other() { int hook(int) __asm__(\"lab\"); return hook(0); } }\n\
@@ -1743,7 +1750,7 @@ fn friend_after_block_declaration_of_an_imported_module() {
         std::fs::write(dir.join(file), text).unwrap();
     }
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        for (m, main) in [("t", "ut.cpp"), ("g", "ug.cpp")] {
+        for (m, main) in [("t", "ut.cpp"), ("n", "un.cpp"), ("g", "ug.cpp")] {
             let (cppm, pcm) = (format!("{m}.cppm"), format!("{m}.pcm"));
             let (code, _, err) =
                 kiln(&dir, &["-std=c++20", compat, "--precompile", &cppm, "-o", &pcm]);
@@ -1757,6 +1764,115 @@ fn friend_after_block_declaration_of_an_imported_module() {
                 assert_eq!(code, 0, "{err}");
                 assert!(out.contains("call noundef i32 @lab("), "{compat} {file}\n{out}");
             }
+        }
+    }
+}
+
+/// [basic.lookup.argdep]/4.2 (WP-5751): argument-dependent lookup finds a
+/// qualified friend whose only earlier declaration is at block scope, also
+/// when both come from a precompiled header or a module (which then has no
+/// declaration image).
+#[test]
+fn qualified_friend_after_block_declaration_is_found_after_pch_and_module() {
+    let dir = scratch("qualified-friend-after-block");
+    let header = "struct A {};\ninline int other() { int hook(A); return 1; }\n\
+                  struct S : A { friend int ::hook(A); };\n\
+                  template <class T> struct R : A { friend int ::hook(A); };\n";
+    let user = "int y = hook(S());\nint z = hook(R<int>());\n";
+    std::fs::write(dir.join("p.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), user).unwrap();
+    std::fs::write(
+        dir.join("m.cppm"),
+        format!("export module m;\nexport extern \"C++\" {{\n{header}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("um.cpp"), format!("import m;\n{user}")).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |args: &[&str]| {
+            let (code, out, err) = kiln(&dir, &[&["-std=c++20", compat, "-v"], args].concat());
+            assert_eq!(code, 0, "{err}");
+            (out, err)
+        };
+        let calls = |out: &str| out.matches("call noundef i32 @_Z4hook1A(").count();
+        let ir = ["-S", "-emit-llvm", "-o", "-"];
+        run(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+        let (out, err) = run(&[&ir[..], &["-include-pch", "p.pch", "use.cpp"]].concat());
+        assert!(err.contains("snapshot-timing: restore"), "{err}");
+        assert_eq!(calls(&out), 2, "{out}");
+
+        let (_, err) = run(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert!(err.contains("no declaration image: "), "{err}");
+        for file in ["-fmodule-file=m=m.pcm", "-fmodule-file=m=m.cppm"] {
+            let (out, _) = run(&[&ir[..], &["-fkiln-bmi-image", file, "um.cpp"]].concat());
+            assert_eq!(calls(&out), 2, "{file}\n{out}");
+        }
+    }
+}
+
+/// [basic.link]/8, [module.unit]/7 (WP-5751): the friend that an instantiation
+/// of a named module's class template declares is attached to the module, so
+/// it does not redeclare a block-scope declaration in the importer, whether
+/// the template comes from the module's declaration image or its source; a
+/// declaration in an exported function is found by the importer's. The friend
+/// does redeclare one in its own module, in a function that is not exported:
+/// another return type is an error (clang 19; not clang 22, docs/status/deviations.md).
+#[test]
+fn block_declaration_and_friend_of_two_modules() {
+    let dir = scratch("block-and-friend-of-two-modules");
+    for (file, text) in [
+        (
+            "m.cppm",
+            "export module m;\nexport template <class T> struct R { friend int hook(T); };\n",
+        ),
+        ("um.cpp", "import m;\nvoid f() { int hook(int); }\nR<int> r;\n"),
+        ("e.cppm", "export module e;\nexport inline int f() { int hook(int); return hook(1); }\n"),
+        ("ue.cpp", "import e;\nint hook(int);\n"),
+        (
+            "n.cppm",
+            "export module n;\ninline void f() { long hook(int); }\n\
+             export template <class T> struct R { friend int hook(T); };\n",
+        ),
+        ("un.cpp", "import n;\nR<int> r;\n"),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |args: &[&str]| {
+            kiln(&dir, &[&["-std=c++20", compat, "-v", "-fkiln-bmi-image"], args].concat())
+        };
+        for m in ["m", "e", "n"] {
+            let (cppm, pcm) = (format!("{m}.cppm"), format!("{m}.pcm"));
+            let (code, _, err) = run(&["--precompile", &cppm, "-o", &pcm]);
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(err.contains("with a declaration image of "), m == "m", "{err}");
+        }
+        for file in ["m.pcm", "m.cppm"] {
+            let import = format!("-fmodule-file=m={file}");
+            let dump = "-fdump-ast=ids,all-files";
+            let (code, out, err) = run(&["-fsyntax-only", dump, &import, "um.cpp"]);
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(
+                err.contains("imported 'm' from its declaration image"),
+                file == "m.pcm",
+                "{err}"
+            );
+            assert_eq!(function_chains(&out, &["hook"]), ["-", "-", "-"], "{file}\n{out}");
+        }
+        for file in ["e.pcm", "e.cppm"] {
+            let (code, _, err) =
+                run(&["-fsyntax-only", &format!("-fmodule-file=e={file}"), "ue.cpp"]);
+            assert_eq!(code, 1, "{err}");
+            let want = "ue.cpp:2:5: error: declaration of 'hook' in the global module follows \
+                        declaration in module e";
+            assert!(err.contains(want), "{file}\n{err}");
+        }
+        for file in ["n.pcm", "n.cppm"] {
+            let (code, _, err) =
+                run(&["-fsyntax-only", &format!("-fmodule-file=n={file}"), "un.cpp"]);
+            assert_eq!(code, 1, "{file}\n{err}");
+            let want =
+                "error: functions that differ only in their return type cannot be overloaded";
+            assert!(err.contains(want), "{file}\n{err}");
         }
     }
 }

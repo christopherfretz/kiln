@@ -4402,12 +4402,22 @@ impl Sema<'_, '_> {
             return Some(p);
         }
         if let Some(q) = qualifier {
-            // A block-scope declaration ([basic.link]/8, WP-5751).
-            return self
-                .local_extern_redecl_set_qualified(q, DeclName::ident(name))
-                .into_iter()
-                .rev()
-                .find(|&d| !self.primary_template_head() && !self.is_invalid_decl(d));
+            // A block-scope declaration ([basic.link]/8, WP-5751). Those of
+            // two entities, in two namespaces of the inline namespace set,
+            // are no previous declaration (clang, GCC), nor is one that an
+            // instantiation of another module's template made here.
+            if self.primary_template_head() {
+                return None;
+            }
+            let mut local = self.local_extern_redecl_set_qualified(q, DeclName::ident(name));
+            local.retain(|&d| {
+                let written = self.local_extern_written(d);
+                !self.is_invalid_decl(d)
+                    && self.ast.module_attachment(d) == self.ast.module_attachment(written)
+            });
+            let last = local.pop()?;
+            let entity = self.ast.first(last);
+            return local.iter().all(|&d| self.ast.first(d) == entity).then_some(last);
         }
         let ns = self.enclosing_namespace()?;
         if self.in_local_scope()
@@ -4423,12 +4433,7 @@ impl Sema<'_, '_> {
         if self.primary_template_head() {
             return None;
         }
-        let ns = self.ast.first(ns);
-        self.local_externs
-            .iter()
-            .rev()
-            .find(|&&(n, s, d)| n == ns && s == name && !self.is_invalid_decl(d))
-            .map(|x| x.2)
+        self.local_externs_named(ns, name).rev().find(|&d| !self.is_invalid_decl(d))
     }
 
     /// The previous declaration a function declaration `new` redeclares
@@ -7289,7 +7294,8 @@ impl Sema<'_, '_> {
                 if non_dep && !invalid_redecl {
                     pattern_prev = self.pattern_friend_prev(ctx, dname, new_fn);
                     if pattern_prev.is_none() {
-                        let local = self.local_extern_redecl_set(ctx, dname);
+                        let mut local = self.local_extern_redecl_set(ctx, dname);
+                        local.retain(|&x| self.friend_attached_as(lexical, x));
                         pattern_prev = self.pick_pattern_friend_prev(&local, new_fn);
                     }
                 }
@@ -7336,8 +7342,18 @@ impl Sema<'_, '_> {
             // Else the entity's block-scope declaration, which only this
             // lookup sees ([basic.link]/8, WP-5751).
             if prev.is_none() && !invalid_redecl {
-                let local = self.local_extern_redecl_set(ctx, dname);
-                self.pick_prev_function(&local, new_fn)
+                let (own, other): (Vec<DeclId>, Vec<DeclId>) = self
+                    .local_extern_redecl_set(ctx, dname)
+                    .into_iter()
+                    .partition(|&x| self.friend_attached_as(lexical, x));
+                // One attached to another module declares another function,
+                // unless the friend conflicts with it (clang).
+                self.pick_prev_function(&own, new_fn).or_else(|| {
+                    let p = self.pick_prev_function(&other, new_fn)?;
+                    let pty = self.declared_fn_type(p)?;
+                    (!self.same_ignoring_exc_spec(pty, ty) && !self.local_extern_unseen(lexical, p))
+                        .then_some(p)
+                })
             } else {
                 prev
             }
@@ -7346,7 +7362,7 @@ impl Sema<'_, '_> {
             && let Some(q) = d.qualifier
             && matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
         {
-            match self.match_qualified_ns_friend(q, dname, new_fn, d.name_loc()) {
+            match self.match_qualified_ns_friend(q, dname, new_fn, lexical, d.name_loc()) {
                 QualifiedFriendMatch::Matched(p) => Some(p),
                 QualifiedFriendMatch::None => None,
                 QualifiedFriendMatch::Diagnosed => {
@@ -8147,8 +8163,18 @@ impl Sema<'_, '_> {
         if friend {
             // [namespace.memdef]/3: visible to ordinary lookup only if
             // declared outside the class (before or after).
+            // A qualified friend redeclares a declaration that the namespace
+            // already has, except one at block scope, which no lookup sees:
+            // the friend is then what argument-dependent lookup finds.
             let visible = prev_ok.is_some_and(|p| self.visible_to_ordinary(decl_ctx, dname, p));
-            let k = if visible || d.qualifier.is_some() && !quiet_friend {
+            let only_local = || {
+                prev_ok.is_some_and(|p| {
+                    self.ast.redecls_of(p).all(|r| {
+                        self.ast.is_block_scope_extern(r) || self.is_dependent_friend_fn(r)
+                    })
+                })
+            };
+            let k = if visible || d.qualifier.is_some() && !quiet_friend && !only_local() {
                 FriendKind::Declared
             } else {
                 FriendKind::Undeclared
@@ -9628,10 +9654,7 @@ impl Sema<'_, '_> {
                     .decls
                     .iter()
                     .any(|&d| matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function))
-                    || {
-                        let ns = self.ast.first(ns);
-                        self.local_externs.iter().any(|&(n, s, _)| n == ns && s == name)
-                    }
+                    || self.local_externs_named(ns, name).next().is_some()
             })
         };
         let msg = if outer_linkage {
@@ -11847,6 +11870,7 @@ impl Sema<'_, '_> {
         q: DeclId,
         dname: DeclName,
         new_fn: NewFn,
+        class: DeclId,
         loc: Loc,
     ) -> QualifiedFriendMatch {
         // [namespace.udecl]/10, [dcl.meaning.general]/2: a qualified friend
@@ -11953,8 +11977,11 @@ impl Sema<'_, '_> {
             return QualifiedFriendMatch::Matched(m);
         }
         // Last, a block-scope declaration of the entity, which only this
-        // lookup sees ([basic.link]/8, WP-5751).
-        let local = self.local_extern_redecl_set_qualified(q, dname);
+        // lookup sees ([basic.link]/8, WP-5751): one attached to the
+        // friend's module before others, and of two in sibling namespaces
+        // the first, as clang (GCC: ambiguous).
+        let mut local = self.local_extern_redecl_set_qualified(q, dname);
+        local.sort_by_key(|&x| !self.friend_attached_as(class, x));
         self.pick_prev_function_first(&direct, new_fn)
             .or_else(|| self.pick_prev_function_first(&hidden, new_fn))
             .or_else(|| self.pick_prev_function_first(&local, new_fn))
