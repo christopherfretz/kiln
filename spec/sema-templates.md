@@ -2468,7 +2468,8 @@ the running `Substituter` instead.
      against the parameter type (`Z<CI{}>` with `operator int` to `bool`,
      "evaluates to 2, which cannot be narrowed"; clang `getNarrowingKind`
      on `ICS.UserDefined.After`). A braced-init-list argument (P2308,
-     a DR) copy-list-initializes the parameter
+     a DR) is a constant-expression, inside an unevaluated operand too, and
+     copy-list-initializes the parameter
      (`act_on_braced_template_arg`): narrowing is an error, a class type
      is aggregate- or constructor-initialized, a placeholder type is
      deduced from the list (CTAD for a class template; plain `auto` is

@@ -1812,8 +1812,13 @@ impl Parser<'_, '_> {
             t
         } else if self.at(Punct::LBrace) {
             // P2308R1 ([temp.arg.nontype]/1): a braced-init-list
-            // initializes the template parameter.
-            let l = self.parse_init_list().ok()?;
+            // initializes the template parameter, in a constant-expression:
+            // potentially evaluated in an unevaluated operand too
+            // (`decltype(Num<{X<int>::n}>())` needs the initializer of `n`).
+            let unevaluated = self.s.enter_constant_expression();
+            let l = self.parse_init_list();
+            self.s.exit_constant_expression(None, unevaluated);
+            let l = l.ok()?;
             let e = self.s.act_on_braced_template_arg(&l);
             self.s.builder().template_arg_expr(e)
         } else {
