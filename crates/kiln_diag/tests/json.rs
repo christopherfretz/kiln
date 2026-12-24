@@ -3,8 +3,12 @@
 mod common;
 
 use common::{at, json, mac, source, sp, sub};
-use kiln_diag::{Diag, DiagId, FixIt, escape_json};
-use kiln_source::Span;
+use kiln_diag::{
+    Diag, DiagEngine, DiagId, DiagOptions, FixIt, InclusionEnd, MemorySink, diag_records,
+    escape_json,
+};
+use kiln_source::hash::content_hash;
+use kiln_source::{LazyFile, Span};
 
 // spec: diag.md §10.2 (string escaping)
 #[test]
@@ -178,4 +182,50 @@ fn inclusions() {
             r#"[],"inclusion_end":"unknown"}"#,
         ]
     );
+}
+
+// spec: diag.md §10.1, §10.7 (a file that changed since it was recorded has
+// no position, so no chain either, although its `#include` is known)
+#[test]
+fn a_changed_file_has_no_chain() {
+    let dir = std::env::temp_dir().join(format!("kiln-diag-changed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("h.h");
+    let (old, new) = ("struct A { int m; };\n", "struct A { int M; };\n");
+    std::fs::write(&path, new).unwrap();
+    let (sm, main) = source("m.c", "#include \"h.h\"\nstruct A;\n");
+    let s = &sm;
+    s.set_main_file(main);
+    let hash = content_hash(old.as_bytes());
+    let LazyFile::Added(h) = s.add_lazy_file("h.h", &path, old.len() as u32, hash, None) else {
+        panic!("the lazy buffer was not added")
+    };
+    let lo = s.add_inclusion(h, at(s, main, 1, 10)).unwrap().with_offset(7);
+    let emit = |e: &DiagEngine<'_>| {
+        Diag::new(DiagId::pp_macro_redefined, sp(s, main, 2, 8, 1))
+            .arg("A")
+            .note(DiagId::note_previous_definition, Span::new(lo, lo.with_offset(1)))
+            .emit(e);
+    };
+    let lines = json(s, &[], emit);
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    let note = concat!(
+        r#""notes":[{"id":"note_previous_definition","severity":"note","file":null,"line":null,"#,
+        r#""col":null,"message":"previous definition is here","group":null,"option":null,"#,
+        r#""spans":[],"fixits":[],"inclusions":[],"inclusion_end":"no_location"}]"#,
+    );
+    assert!(lines[0].contains(note), "{}", lines[0]);
+    assert!(lines[0].ends_with(r#""inclusions":[],"inclusion_end":"main_file"}"#), "{}", lines[0]);
+
+    let opts = DiagOptions::default();
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(s, &opts, sink.clone());
+    emit(&engine);
+    let records = diag_records(s, &opts, &sink.take());
+    let note = &records[0].notes[0];
+    assert_eq!(note.location, None);
+    assert_eq!(note.inclusions, []);
+    assert_eq!(note.inclusion_end, InclusionEnd::NoLocation);
+    let _ = std::fs::remove_dir_all(&dir);
 }

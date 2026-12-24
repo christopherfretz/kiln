@@ -59,6 +59,19 @@ impl Scratch {
         assert_eq!(code, 0, "{args:?}:\n{err}");
     }
 
+    /// Replaces the text of `name` and keeps the file's time: a change that
+    /// nothing but reading the file finds.
+    fn edit_unseen(&self, name: &str, text: &str) {
+        let path = self.0.join(name);
+        let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, text).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_modified(time))
+            .unwrap();
+    }
+
     /// The diagnostics of `args`, checked against the JSON output and the
     /// preprocessing record.
     fn records(&self, args: &[&str]) -> Vec<DiagRecord> {
@@ -766,19 +779,38 @@ fn a_lost_includer_cuts_the_chain() {
                 assert_eq!(s.chain(&s.records(&a)[0].notes[0]), "unknown", "{a:?}");
             }
         }
-        // A PCH: the change is one that nothing but reading the file finds.
+        // A PCH.
         let s = Scratch::new("lostpch", &files);
         s.ok(&[level, "-x", "c++-header", "pch.h", "-o", "p.pch"]);
         let a = [level, "-fno-validate-pch", "-include-pch", "p.pch", "a.cpp"];
         assert_eq!(s.json_chains(&a), [["mid.h:1 < pch.h:1 < command_line pch.h", "main_file"]]);
-        let path = s.0.join("mid.h");
-        let time = std::fs::metadata(&path).unwrap().modified().unwrap();
-        std::fs::write(&path, "#include \"leaf.H\"\n").unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&path)
-            .and_then(|f| f.set_modified(time))
-            .unwrap();
+        s.edit_unseen("mid.h", "#include \"leaf.H\"\n");
         assert_eq!(s.json_chains(&a), [["unknown", "main_file"]]);
+    }
+}
+
+/// A file of a PCH that itself changed has no position any more, so its note
+/// has no chain either, although its includer is as it was.
+#[test]
+fn a_changed_file_has_no_chain() {
+    let files = [
+        ("leaf.h", "struct A { int m; };\n"),
+        ("pch.h", "#include \"leaf.h\"\n"),
+        ("a.cpp", "struct A { int n; };\n"),
+    ];
+    for level in LEVELS {
+        let s = Scratch::new("changed", &files);
+        s.ok(&[level, "-x", "c++-header", "pch.h", "-o", "p.pch"]);
+        let a = [level, "-fno-validate-pch", "-include-pch", "p.pch", "a.cpp"];
+        assert_eq!(s.json_chains(&a), [["pch.h:1 < command_line pch.h", "main_file"]]);
+        s.edit_unseen("leaf.h", "struct A { int M; };\n");
+        // The second diagnostic says that the file was modified.
+        let want: [&[&str]; 2] = [&["no_location", "main_file"], &["no_location"]];
+        assert_eq!(s.json_chains(&a), want);
+        let mut json = vec!["-fsyntax-only", "-fdiagnostics-format=json"];
+        json.extend(a);
+        let (_, err) = s.run(&json);
+        let note = "\"severity\":\"note\",\"file\":null,\"line\":null,\"col\":null,";
+        assert!(err.contains(note), "{err}");
     }
 }

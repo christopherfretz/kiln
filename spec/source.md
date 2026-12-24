@@ -239,13 +239,16 @@ Inclusion chains (WP-6058, `src/manager/inclusions.rs`):
   recorded `#`. It is read back from the line before the header name when
   that line is nothing but blanks, whole comments, `#`, `include`,
   `include_next` or `import`, and blanks, and does not continue a spliced
-  line. Otherwise the chain is cut there and ends `Unknown`.
+  line. Otherwise the chain is cut there and ends `Unknown`. A leading
+  UTF-8 byte order mark is none of these, so a directive on the first line
+  of such a file cuts the chain too (WP-6140).
 - Reading it back is the only file access of `inclusion_chain`: an includer
-  that is a lazy buffer nothing has read yet is read then, once. If the
-  file is gone or no longer has the recorded length and hash, the chain is
-  cut there, and the buffer stays unread: it does not become one of the
-  `lazy_fallbacks`, so asking for a chain reports nothing and cannot fail
-  a compile.
+  that is a lazy buffer nothing has read yet is read then, once per run if
+  it still matches. If the file is gone or no longer has the recorded length
+  and hash, the chain is cut there, and the buffer stays unread: it does not
+  become one of the `lazy_fallbacks`, so asking for a chain reports nothing
+  and cannot fail a compile. Such a file is read again for each chain that
+  reaches it, so for each diagnostic and note below it (WP-6140).
 - A chain that stops in a module file's unit ends `Unknown`; so does a
   location in a virtual buffer that is not the main file, and an invalid
   one.

@@ -1411,10 +1411,11 @@ caret on its bytes is at the directive.
 Nothing is added to a PCH or a module file. They hold where each header
 name is, and the `#` is read back from the text; a directive whose line
 does not show its `#` without doubt (spec/source.md "Inclusion chains")
-cuts the chain there, with `Unknown`. This is the one difference left
-between the two roads of a PCH: with the snapshot restored such a chain is
-cut, while a run that reads the header as text saw the directive and gives
-the whole chain.
+cuts the chain there, with `Unknown`. One on the first line of a file that
+starts with a UTF-8 byte order mark is such a directive too (WP-6140).
+This is the one difference left between the two roads of a PCH: with the
+snapshot restored such a chain is cut, while a run that reads the header as
+text saw the directive and gives the whole chain.
 
 For files the run itself included, nothing is read back or compared: the
 chain is that of the text that was loaded, an overlay's included
@@ -1428,10 +1429,11 @@ looking at the overlay: a change that lifts one of these refusals must make
 it look at the overlay first.
 
 A record or JSON object can read a file from disk in one case: an includer
-restored from a PCH or a module file, once per run, when the first
-diagnostic or note below it is made. The text format never does this. An
-includer that was removed or changed cuts the chain (`Unknown`); it adds no
-diagnostic and does not change the exit status.
+restored from a PCH or a module file, when a diagnostic or note below it is
+made. An includer that still matches is read once per run. One that changed
+or is gone cuts the chain (`Unknown`) and is read again for each diagnostic
+and note below it (WP-6140); it adds no diagnostic and does not change the
+exit status. The text format never reads a file for this.
 
 Tests: `crates/kiln_driver/tests/diag_inclusions.rs`,
 `crates/kiln_diag/tests/json.rs` and
