@@ -14687,6 +14687,128 @@ of one entity have one entity id however many redeclarations there are.
 `Redecl` is new in stage 3; `RefRole`'s other values were reserved by
 stage 1.
 
+#### 18.4.1 The operand of `^^` (WP-5560)
+
+The last name of a reflection operand ([expr.reflect]) has one entry,
+like every written name. A type-id operand is parsed as every other
+type-id and its names are the stage-2 entries. For the other operands
+(an identifier, an operator-, conversion- or literal-operator-function-id,
+a destructor name, a template-id, each with or without a qualifier),
+`parse_reflect_expr` measures the name and links the qualifier's last
+component, and `Sema::act_on_reflect_name`, `act_on_reflect_dependent`,
+`act_on_reflect_template_id` and `act_on_reflect_destructor` record it
+(`kiln_sema::written_refs::reflect`).
+
+Rule: the entry has the entity, `found`, routes, qualifier, flags and
+enclosing declaration of the same name written without `^^` in the same
+scope. The routes are those of the operand's own lookup; no second
+lookup runs for them. The entity is what lookup found, as in every
+row: it is compared with what the reflection holds through
+`Ast::reflected_key`, and for a type `TypeEntity::is_named_by`
+(§18.12.11), never by its raw id.
+
+| operand | role | entity |
+|---|---|---|
+| function, variable, enumerator, data member, member function, parameter, structured binding | `expr` | what lookup finds |
+| operator, conversion and literal operator function | `expr` | the function |
+| destructor `^^S::~S` | `expr`, with a companion `type` entry (as `p->S::~S()`) | the destructor; the type-name |
+| function or variable template `^^ft`, `^^vt` | `expr` | the template: the reflection holds it, so there is no `found` |
+| `^^ft<int>`, `^^vt<int>` | `expr` | as `&ft<int>`, `vt<int>`; through a using-declaration with `found` and the route through it |
+| class or alias template, template template parameter | `template` | the template |
+| concept | `concept` | the concept |
+| namespace, namespace alias | `nns` | the namespace, or the alias (not what it names) |
+| a type kept off the type-id path | `type` | the type's declaration |
+
+`^^::` writes no name and has no entry, and `^^[: r :]` is ill-formed and
+has only the entries of `r`. `^^f` performs no argument-dependent lookup,
+so its control is `&f`, not a call. `^^` never has a target type: an
+overload set is resolved only by explicit template arguments.
+
+An ill-formed operand has the entity when lookup found exactly one
+(an inaccessible member, a non-type template parameter, a function
+found by a using-declaration, with `found`), else the entry is
+`UNRESOLVED` (an overload set, an undeclared name, a constructor name).
+
+**Dependent operands.** `^^T::a` is `DEPENDENT` in the pattern, keyed by
+its `DependentScopeDeclRefExpr`, and every specialization that
+substitutes it has its entry (§18.9.4, `note_written_spec_reflect`) with
+the entity the operand's lookup finds there. For `^^T::M` without
+`typename`, where `M` is a type, the operand is ill-formed and the
+entry names `M`. A template-id operand that fails in an instantiation
+(`^^TB<T>::template tf<T>` with an unsatisfied constraint or two viable
+templates; ill-formed) has only its dependent entry, as the same
+template-id behind `&`. An operand that fails in the immediate context of a
+substitution names nothing (§18.9.3): its entry is `(unresolved)`, and in
+a failed attempt it says what lookup found (`found`, §18.14.12). Member
+names of the current instantiation are resolved in the pattern, as the
+control's. `^^D::a`, where a dependent base of `D` would declare `a`, is
+rejected at the definition and has an `UNRESOLVED` entry; accepting it is
+WP-5654.
+
+**Keys.** A key whose pattern holds a dependent operand lists the
+operand's entry. A key that needs the value of the reflection (`auto R =
+^^T::a` as a default argument, `requires (^^T::a != ^^int)`) is not
+certified (§18.14.11): one unaccounted miss stays, as for the type-id
+operand `^^typename T::M`. A key that needs only its type (`requires {
+^^T::a; }`, `decltype(^^T::a)`) is. A deduction or a partial
+specialization that fails on the operand commits its `Failed` key with
+the operand's row (§18.14.12), as over the same name without `^^`. In
+the row of a substitution, a function template-id that names no
+specialization has the routes of its name's lookup, as in the row of a
+failed call; a row written outside a substitution (`^^bf<int>`) has none,
+as that of `&bf<int>`. The key of a constraint that is unsatisfied for its
+operand (`sizeof(^^T::zz) > 0`) has the operand's row as well, but an
+`(unresolved)` row of a satisfaction key has no `found`: one inaccessible
+member, or one found by a using-declaration, reads there as no member
+does. An operand
+that names an overload set, which no row lists, charges the key a miss, in
+a failed attempt and in a constraint; so does a function template-id that
+names no specialization, and in a failed attempt an operand that recorded
+nothing. A requirement that fails on the operand is not certified.
+
+**Splices.** The operand of a splice is an ordinary constant expression,
+so `[: ^^X :]` has the entry of `^^X`, whatever the splice stands for: a
+base, a member, a namespace, a using-directive's operand.
+`using enum [: ^^E :];` has no `using-decl` entry, since no name is
+written there but the operand's.
+
+**The mark.** The entry that names the operand is marked:
+`WrittenRefs::is_reflect_operand(id)`, `reflect_operands()`, ` op=^^` in
+the dump. It is a flag beside the entry and not a role, so a reader that
+looks at the role, entity and routes alone reads the entry as its
+control's. The marked entry is the operand's last name, or for a type-id
+the name of its type-specifier (`S` in `^^S const *`, and in
+`^^int (S)` none). Not marked are a qualifier's components, template
+arguments, a destructor's companion `type` entry, and names in the
+operand of a splice other than an operand's own. A per-specialization
+entry has the mark of its pattern's (`SpecRef::entry`).
+
+The reason is that lookup differs with the mark, the entry being
+otherwise the same:
+
+```cpp
+namespace q { namespace n { int x; } int n(); }
+int &a = q::n::x;          // `n` before `::`: the namespace
+constexpr auto r = ^^q::n; // the function
+```
+
+A nested-name-specifier and the target of a namespace alias consider
+only the declarations that can stand there ([basic.lookup.qual.general]/1,
+[basic.lookup.udir]/1); `^^` finds what an expression would, so a function or a
+variable hides the namespace. Nor does `^^` see through a using-declaration
+([expr.reflect]/5), and a namespace alias and its namespace are two
+reflections. The requalification queries read the mark:
+
+- a namespace operand is looked up a second time as `^^` does; any
+  result but namespaces refuses, and for an alias any result but the
+  same alias;
+- a respelling that reaches the entity through a using-declaration, be it
+  written or left behind by the edit itself, refuses;
+- the in-place queries take the qualifier of a marked entry as read by
+  code they cannot see, unless the operand is a type-id: a retained
+  `[: ^^legacy::detail :]::x` or `^^legacy::detail::f` refuses the split of
+  `legacy::detail`.
+
 ### 18.5 Speculation, macros, templates, PCH
 
 - **Speculation.** kiln's parser never re-parses consumed tokens:
@@ -14811,7 +14933,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [dtor-of=<role>@<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [dtor-of=<role>@<line>:<col>] [op=^^] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -14831,7 +14953,8 @@ the first token of a `decltype(...)::` or splice specifier (WP-2828),
 and `tilde=` gives the `~` of a destructor name; `dtor-of=<role>@<pos>`
 links a companion destructor `type` row to its primary `member` or
 `expr` destructor row (absent on genuine pseudo-destructors, §18.4,
-WP-4721); `expr=` the
+WP-4721); `op=^^` marks the name of a reflection operand (§18.4.1);
+`expr=` the
 expression's location of an entry whose range was mapped into one
 location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
 of a subscript or call operator entry, `would-be-dep` an entry carrying
@@ -16645,13 +16768,12 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   uses its guide template as described in §18.9.2.
   `at` is the written occurrence (or the substitution's anchor if no occurrence
   is available). The name of a dependent reflect-expression's operand
-  (`size` of `^^T::size`) has no entry, so its concrete resolution is a
-  miss, and a failed attempt that ends on it counts one too, at the name, with
-  keys on and off, also when the name fails in a requirement (WP-5613). The
-  miss of a completed partial match is at the partial's template-id, whether or
-  not the name is in a requirement. A key counts one miss for all the reflected
-  names it resolved, and none when it has another miss: the value of an
-  expression that reads the name is one. A translation-unit miss with neither
+  (`size` of `^^T::size`) has an entry and a row (§18.4.1, WP-5560), so
+  resolving it is no miss, and a failure on it is accounted as for the name
+  without `^^`, except where a key would have the header of another
+  (§18.14.3). The miss of a completed partial match is at the partial's
+  template-id, whether or not the name is in a requirement (WP-5613). A
+  translation-unit miss with neither
   takes the nearest frame's valid point of instantiation, if any. An overload set awaits concrete
   selection before its pending miss is recorded. A module declaration image
   writes a miss (frame `instantiation`) for a row of a complete class
@@ -17094,14 +17216,16 @@ names to be carried.
   (sorted `[companion, primary]` pairs linking companion destructor
   `type` rows to their primary `member`/`expr` destructor rows, §18.4,
   WP-4721, `IMAGE_VERSION` 172, validated for ordering, range, roles,
-  and `tilde` leads on import), and `pseudo_dtors` (`[expr, component,
+  and `tilde` leads on import), `pseudo_dtors` (`[expr, component,
   name]` of each pseudo-destructor of the image's bodies written with a
   qualifier, §18.11.1, WP-5579, `IMAGE_VERSION` 259, validated for
   ordering, expression kind, range, roles and the `tilde` lead on import;
   one the unit holds elsewhere, as in a type's expression,
   `decltype(p->B::~B())`, or in the body of a function that is not
   inline, or whose names are the preamble's, fails the image, so the
-  importer replays the unit: spec/modules.md §11.11, version 259). The
+  importer replays the unit: spec/modules.md §11.11, version 259), and `reflect_operands` (the marks
+  of the `^^` operands' entries, §18.4.1, WP-5560, `IMAGE_VERSION` 267,
+  validated for ordering, range and roles on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
@@ -20921,11 +21045,11 @@ replace its `SpecMiss` with a keyed row for the same resolution or a miss
 on its `PartialMatch` key (§18.14.11). The `discarded-no-key` miss of a
 failed function template deduction or partial specialization match may be
 replaced in the same way when the attempt commits a `Failed` key: by a keyed
-row for the same occurrence or, when the name that failed has no entry
-(`size` of `^^T::size`), by a miss that the key counts. The key gives no
-position for it, and the count is a lower bound: it is at least 1 whenever
-such a name failed, and several such names that fail in requirements of one
-attempt may be counted once. An attempt that commits no key keeps its
+row for the same occurrence or, when the name that failed has no entry (a
+destructor name that fails in a requirement), by a miss that the key counts.
+The key gives no position for it, and the count is a lower bound: it is at
+least 1 whenever such a name failed, and several such names that fail in
+requirements of one attempt may be counted once. An attempt that commits no key keeps its
 `SpecMiss` (WP-5613). A lookup with an ordinary row owner retains its
 `SpecMiss` even if a substitution key counts it.
 For a retained `SpecMiss` at the same `(spec, at)`, turning keys on may
@@ -22501,8 +22625,10 @@ no key when it names nothing.
   applied to the extent at the end of the decl-specifiers, before an initializer and at the end of
   each declarator, so it charges the part that made it. A use charges where it names
   such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
-  an overload candidate, a concept-id, an alias template-id, and a typedef or alias written as a
-  nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it
+  an overload candidate, a concept-id, an alias template-id, the operand of `^^` where a key's own
+  pattern writes it (WP-5560; for a class template, which `^^C` does not specialize, what the head reads;
+  `^^TT` reads the template that `TT` stands for; see below for what is not covered), and a typedef or
+  alias written as a nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it
   at the `::`; every typedef or alias in the component's sugar chain is read, and one named through a
   using-declaration charges too, though only the shadow is diagnosed for deprecation): an enumerator reads its enumeration (whose
   range gives its promoted type), a structured binding reads its decomposition variable (whose
@@ -22534,6 +22660,19 @@ no key when it names nothing.
   declaration (type-name, nested-name-specifier component, id-expression, using-declaration, overload
   candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
   non-dependent function body under a written return type (outside a `constexpr` body extent).
+  Three reads are not charged, so a certificate says nothing about them ((1) and (2): WP-5985, (3):
+  WP-6251). (1) The entity of a
+  reflection that is a template argument: `A<^^d>` is certified whatever `d` reads, while `A<&d>` is
+  charged. (2) What the initializer of a variable template or of a static data member of a class
+  template names, when the initializer is not value-dependent: a key that reads a variable
+  initialized with `sizeof(^^ft<T>)` is certified whatever `ft` reads, and so is, without `^^`, one
+  initialized with `sizeof(((void)&ft<T>, 1ul))`. (3) What a partial specialization of a member
+  template (class or variable, at any depth) reads through a parameter of an enclosing template, in its
+  arguments or in the primary template's parameter types: they are substituted when the enclosing class
+  is instantiated, and no key is open then. In `template<template<class, int> class TT> struct S`, the
+  key of `template<class U> struct X<U, P<sizeof(^^TT)>>` is certified whatever the head of the template
+  that `TT` stands for reads, and so it is, without `^^`, for `sizeof(TT<int, 2> *)`; `^^hd` written in
+  the place of `^^TT` is charged.
   Template patterns are held through pattern bits (WP-5068, WP-5089, WP-5106, WP-5125, WP-5095):
   class-template member declarations (each member declaration's own extent, including hidden friends
   and member templates), function-template and member-function default arguments (per-parameter
@@ -24254,7 +24393,7 @@ special-member, type-trait, and partial-specialization match attempts:
   (`O<T>::template in<T>::v`) and a partial specialization of it is rejected
   on a name (`in<U, decltype((void)U::na)>`): the row is at the name `in`, the
   head at the keyword. With `^^U::na` it fails since WP-5613, which commits
-  the `Failed` key (`rows=0 unaccounted=1 failed cert=0`);
+  the `Failed` key;
   (4) zero dangling `expr_attempts` hand-overs at home exit or end-of-TU; and
   (5) completeness (every committed key, of every kind since WP-4981, has
   either at least one linked selection place with no `Unplaced` flag, or an

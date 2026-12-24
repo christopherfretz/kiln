@@ -168,7 +168,8 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// WP-5745's `entity_dump`, `key_skips`, `skipped_names` and `key_exempt`
 /// fields on `SubstTable`, all empty (+102 bytes on all four), and WP-5613's
 /// `attempts` field on `SubstTable`, whose maps are empty on all four
-/// (+214 bytes in `refs.lines` on each).
+/// (+214 bytes in `refs.lines` on each), and WP-5560's `reflect_operands`
+/// field, empty here (+26 bytes on all four units).
 /// `KILN_CUT_ROWS_BLESS=1` rewrites the file. The target is pinned: the
 /// tables' debug text holds
 /// declaration ids, which follow the target's predeclared entities, so the

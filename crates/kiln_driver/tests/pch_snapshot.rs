@@ -700,9 +700,9 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
-    /// WP-5613: a snapshot of an earlier producer says of a name in a
-    /// reflect-expression neither that it has no row nor that the key of the
-    /// match misses it. It is replayed, with and without keys.
+    /// WP-5613: the keys of a snapshot of an earlier producer do not count a
+    /// name that has no row. It is replayed, with and without keys, and the
+    /// name in a reflect-expression has its rows (WP-5560).
     #[test]
     fn old_written_reference_misses_replay() {
         let d = scratch("old-written-misses");
@@ -731,9 +731,10 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let has = |start: &str, end: &str| {
                     o.stdout.lines().any(|l| l.starts_with(start) && l.ends_with(end))
                 };
-                assert!(has("spec-miss  h.h:6:", "frame=instantiation"), "{}", o.stdout);
+                assert!(!o.stdout.contains("spec-miss  "), "{}", o.stdout);
+                assert!(has("h.h:6:", " 'size' -> S::size@h.h:1:16 spec=whole<S>@h.h:6:34"));
                 assert_eq!(
-                    has("keys  key=partial:P@h.h:3:26<S, void> ", " unaccounted=1 cert=0"),
+                    has("keys  key=partial:P@h.h:3:26<S, void> ", " unaccounted=0 cert=1"),
                     written == "-fkiln-written-ref-keys",
                     "{}",
                     o.stdout
@@ -1048,6 +1049,38 @@ static_assert(alignof(typename [: saved :]) == 16);
             replayed.stderr
         );
         assert_eq!(lines, want);
+    }
+
+    /// WP-5560: a snapshot of format 362 or before says nothing of the
+    /// operands of `^^` (362 is the last one written without them). It is
+    /// refused, and the header processed again has their entries.
+    #[test]
+    fn snapshot_without_reflection_operands_is_refused() {
+        let d = scratch("snapshot-operands");
+        std::fs::write(d.join("h.h"), "int f();\nextern int hf[sizeof(^^f)];\n").unwrap();
+        std::fs::write(d.join("t.cpp"), "int n = sizeof(hf);\n").unwrap();
+        let flags = ["-std=c++26", "-freflection", "-fkiln-written-refs", "-v"];
+        let run = |rest: &[&str]| ok(&d, &[&flags, rest].concat());
+        let o = run(&["-fkiln-pch-snapshot", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        assert_eq!(note(&o), "written", "{}", o.stderr);
+        let read = |file: &str| {
+            run(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include-pch", file, "t.cpp"])
+        };
+        let row = "h.h:2:24-2:25  expr  'f' -> f@h.h:1:5 op=^^ ";
+        let current = read("h.pch");
+        assert_eq!(note(&current), USED, "{}", current.stderr);
+        assert!(current.stdout.contains(row), "{}", current.stdout);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        for older in [353u32, 362] {
+            let edited = with_section(&pch, |b: &[u8]| {
+                [&b[..8], &older.to_le_bytes()[..], &b[12..]].concat()
+            });
+            std::fs::write(d.join("older.pch"), edited).unwrap();
+            let o = read("older.pch");
+            let why = format!("not used: its section has format version {older}, expected ");
+            assert!(note(&o).starts_with(&why), "{}", o.stderr);
+            assert!(o.stdout.contains(row), "{}", o.stdout);
+        }
     }
 
     /// WP-1397 (spec/pch.md "Format versioning"): a PCH from another

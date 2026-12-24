@@ -571,9 +571,29 @@ impl Sema<'_, '_> {
         if r.flags & REF_DEPENDENT == 0 {
             return false;
         }
+        let target = self.written_target(rebuilt);
+        let nns = self.written_expr_qualifier(rebuilt);
+        self.note_written_spec_target(w, pattern, rebuilt, target, nns, fallback_nns, carry_mark)
+    }
+
+    /// Records that the dependent name of entry `w`, whose node is
+    /// `pattern`, was rebuilt as `rebuilt` with qualifier `nns` and names
+    /// `target` in the current specialization
+    /// ([`Self::note_written_spec_expr`]).
+    #[allow(clippy::too_many_arguments, reason = "the parts of one rebuilt name")]
+    pub(crate) fn note_written_spec_target(
+        &mut self,
+        w: WrittenRefId,
+        pattern: ExprId,
+        rebuilt: ExprId,
+        target: Target,
+        nns: Option<NnsId>,
+        fallback_nns: Option<NnsId>,
+        carry_mark: CarryLookupMark,
+    ) -> bool {
+        let r = *self.ast.written_refs.get(w);
         let node = PatternNode::Expr(pattern);
         let peeled = self.written_target_peeled(rebuilt);
-        let target = self.written_target(rebuilt);
         if self
             .written_current_instantiation_rebuild()
             .is_some_and(|scope| scope.entries.contains(&w.index()))
@@ -596,7 +616,6 @@ impl Sema<'_, '_> {
         let keys = self.written_row_keys(w, Some(node));
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
         let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
-        let nns = self.written_expr_qualifier(rebuilt);
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
         match target {
             Target::Dependent(_) => unreachable!("handled above"),
@@ -1192,7 +1211,7 @@ impl Sema<'_, '_> {
     /// Sema-synthesized non-written lookup nodes (UDL suffixes, multi-arg
     /// subscript `operator[]`) are excluded, as is a failure inside a SFINAE
     /// context (§18.9.3).
-    fn maybe_note_expr_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
+    pub(crate) fn maybe_note_expr_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
         if !self.ast.written_refs.records_pattern_nodes() || self.key_scopes.image_builds != 0 {
             return;
         }
@@ -1244,21 +1263,10 @@ impl Sema<'_, '_> {
     /// without a specialization-row owner only needs the keyed count.
     /// A guide transform can record a miss before a specialization forms.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
-        self.note_written_spec_miss_of(at, concrete, false);
-    }
-
-    /// [`Self::note_written_spec_miss`] for the name at `at` of a dependent
-    /// reflection (`size` of `^^T::size`), which resolved: no row can say
-    /// to what.
-    pub(crate) fn note_reflected_name_miss(&mut self, at: Loc) {
-        self.note_written_spec_miss_of(at, true, true);
-    }
-
-    fn note_written_spec_miss_of(&mut self, at: Loc, concrete: bool, reflected: bool) {
         if !self.records_written_refs() || self.key_scopes.replaying_alias_root.is_some() {
             return;
         }
-        let key = concrete.then(|| self.note_key_scope_miss_of(reflected)).flatten();
+        let key = concrete.then(|| self.note_key_scope_miss()).flatten();
         if concrete && (key.is_none() || key == Some(SubstKind::Deduction)) {
             self.note_deduced_default_miss();
         }
@@ -2748,6 +2756,9 @@ impl Sema<'_, '_> {
     /// failed: its entry stays unresolved, and an unqualified implicit-`this`
     /// member call records an empty `Complete` route set (or `Incomplete` when
     /// a dependent base may affect lookup; spec/ast.md §18.16.1, C1).
+    /// The function template-id `x` of a `^^` operand that names no
+    /// specialization is failed here too: unqualified, a row of its
+    /// substitution has the routes of the pattern's lookup.
     pub(crate) fn fail_written_member_call(
         &mut self,
         x: ExprId,
@@ -2796,7 +2807,7 @@ impl Sema<'_, '_> {
             } else {
                 self.propagate_selection_attempts(attempts);
             }
-            if unqual_implicit && name != DeclName::EMPTY {
+            if name != DeclName::EMPTY {
                 let entry = match (p.spec, p.key) {
                     (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
                     (None, Some((k, i))) => self.key_scopes.row(k, i).map(|r| r.entry),
@@ -2805,18 +2816,22 @@ impl Sema<'_, '_> {
                 if let Some(entry) = entry {
                     let pat = *self.ast.written_refs.get(entry);
                     if pat.qualifier.link() == QualLink::None && pat.flags & REF_MEMBER == 0 {
-                        self.ast.written_refs.note_failed_unqual_member_call(entry);
-                        let rs = self.implicit_member_pattern_routes(entry, name);
+                        let routes = if unqual_implicit {
+                            self.ast.written_refs.note_failed_unqual_member_call(entry);
+                            Some(self.implicit_member_pattern_routes(entry, name))
+                        } else {
+                            self.failed_pattern_call_routes(entry, name, None)
+                        };
                         if let Some(old) = p.spec {
                             let id = self.ast.written_refs.update_spec(old, |r| {
-                                r.routes = Some(rs);
+                                r.routes = routes;
                             });
                             self.rekey_scope_twin(old, id);
                             self.capture_written_memo_row(id);
                         }
                         if let Some((k, i)) = p.key {
                             let _ = self.key_scope_update(k, i, |r| {
-                                r.routes = Some(rs);
+                                r.routes = routes;
                             });
                         }
                     }

@@ -856,7 +856,6 @@ pub(crate) struct KeyScopeMark {
     pending_len: usize,
     call_args_len: usize,
     misses: u16,
-    name_misses: u16,
     undelivered_misses: u32,
     given_len: usize,
 }
@@ -1048,7 +1047,6 @@ pub(crate) struct KeyedAtom {
     events: Vec<ScopeEvent>,
     delegations: Vec<(SubstDelegation, DelegationRole)>,
     misses: u16,
-    name_misses: u16,
 }
 
 #[derive(Default)]
@@ -1181,10 +1179,6 @@ pub(crate) struct KeyScope {
     /// The part of `misses` counted for looked up occurrences without a row
     /// when the attempt closed.
     uncovered_misses: u16,
-    /// Names the pattern reflects (`size` of `^^T::size`) that resolved,
-    /// which have no entry. The key counts one miss for them, and none
-    /// when it has another ([`Self::count_name_misses`]).
-    name_misses: u16,
     /// Deduplicated concrete qualifying row writes absorbed by `rows` so Check 5
     /// can count concrete keyed rows directly from the row store (WP-4761 F1).
     pub(crate) concrete_dedup_hits: u32,
@@ -1521,22 +1515,6 @@ impl KeyScope {
     /// `misses != 0` the eager propagation (before WP-5039) read at this point.
     fn has_miss(&self) -> bool {
         self.misses != 0 || self.undelivered_misses != 0
-    }
-
-    /// Every miss of the scope, the names it reflects included.
-    fn all_misses(&self) -> u16 {
-        self.misses.saturating_add(self.name_misses)
-    }
-
-    /// Counts the reflected names without an entry: one miss, or none when
-    /// the scope already has one. The value of an expression that reads a
-    /// name depends on it, so the miss of the value stands for the name
-    /// (§18.9.4 "Misses", WP-5613).
-    fn count_name_misses(&mut self) {
-        // A scope with two misses keeps both.
-        if std::mem::take(&mut self.name_misses) != 0 && !self.has_miss() {
-            self.misses = 1;
-        }
     }
 
     /// Pushes `deleg` with `role` onto `self.delegations` / `self.delegation_roles`
@@ -2952,7 +2930,6 @@ impl Sema<'_, '_> {
             sig_seen: false,
             misses: 0,
             uncovered_misses: 0,
-            name_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -3063,7 +3040,6 @@ impl Sema<'_, '_> {
             sig_seen: false,
             misses: 0,
             uncovered_misses: 0,
-            name_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -3128,7 +3104,7 @@ impl Sema<'_, '_> {
         self.key_scopes.scopes.get(id.0 as usize).is_some_and(|s| {
             !s.rows.is_empty()
                 || !s.delegations.is_empty()
-                || s.all_misses() != 0
+                || s.misses != 0
                 || s.poisoned
                 || !s.inst_given.is_empty()
         })
@@ -3175,7 +3151,7 @@ impl Sema<'_, '_> {
         // one.
         let has_evidence = !s.rows.is_empty()
             || !s.delegations.is_empty()
-            || s.all_misses() != 0
+            || s.misses != 0
             || !s.inst_given.is_empty();
         let dependent = args.is_some_and(|a| {
             self.ast
@@ -3592,7 +3568,6 @@ impl Sema<'_, '_> {
             && owner_key.is_none()
             && charges_constant_evaluation(s.kind)
             && (s.has_miss()
-                || s.name_misses != 0
                 || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_))));
         // WP-4981: a key of another kind than an attempt is placed where it
         // was substituted, from the home the closed scope leaves.
@@ -6763,13 +6738,12 @@ impl Sema<'_, '_> {
             && self.key_scopes.shadow_alias_replays == 0
             && s.mode == KeyMode::Record;
         let handed_delegations = if handed { s.delegations.clone() } else { Vec::new() };
-        let handed_misses = handed && s.all_misses() != 0;
+        let handed_misses = handed && s.misses != 0;
         let key = match close {
             DeductionClose::Succeeded => None,
             DeductionClose::Aborted => {
-                // The names too. Only the statistics count it.
                 if self.key_scopes.shadow_alias_replays == 0
-                    && (!s.rows.is_empty() || !s.delegations.is_empty() || s.all_misses() != 0)
+                    && (!s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0)
                 {
                     self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
                 }
@@ -7080,7 +7054,6 @@ impl Sema<'_, '_> {
                 self.find_memo_deduction_key(s.template, canonical, step, extra, outcome).is_some()
             });
         self.add_deduction_value_misses(s, step, canonical, memoized);
-        s.count_name_misses();
         let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
         let Some(extra) = DeductionExtra::try_new(step, explicit_count, index) else {
             if !shadow_replay && has_evidence {
@@ -8656,9 +8629,7 @@ impl Sema<'_, '_> {
         if let Some(atom) = replayed
             && let Some(id) = self.written_key_scope()
         {
-            // The names too, as for the run that made the atom.
             let replayed_miss = atom.misses != 0
-                || atom.name_misses != 0
                 || atom.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
             if replayed_miss {
                 if set {
@@ -12955,8 +12926,7 @@ impl Sema<'_, '_> {
         match self.extent_holder() {
             ExtentHolder::Key(id) => {
                 let s = &self.key_scopes.scopes[id.0 as usize];
-                // The names too: their miss is counted when the scope closes.
-                (s.all_misses() != 0, s.delegations.len())
+                (s.misses != 0, s.delegations.len())
             }
             ExtentHolder::Extent => (self.key_scopes.extents.last().is_some_and(|e| e.missed), 0),
             ExtentHolder::Attempt => {
@@ -19500,7 +19470,7 @@ impl Sema<'_, '_> {
         debug_assert_eq!(s.inst_materialized, s.inst_given.len(), "a failed key has no queue");
         // Nothing on record: an attempt that did not match stays without a
         // key, one that an error ended is looked at below.
-        let bare = s.rows.is_empty() && s.delegations.is_empty() && s.all_misses() == 0;
+        let bare = s.rows.is_empty() && s.delegations.is_empty() && s.misses == 0;
         if s.poisoned
             || self.inst.fatal
             || self.diags.error_count() != s.errors
@@ -19546,7 +19516,6 @@ impl Sema<'_, '_> {
             self.add_constexpr_lookup_misses(s);
         }
         self.add_default_arg_delegation_miss(s);
-        s.count_name_misses();
         let prefix = if entry.is_some()
             || child != SubstFail::NO_CHILD
             || !matches!(reason, FailReason::MISMATCH | FailReason::CONSTRAINT)
@@ -19693,13 +19662,10 @@ impl Sema<'_, '_> {
         let mut omit_parent_edge = false;
         let mut key = None;
         if complete {
-            // For the names too: the value is withheld below as well, but its
-            // reads would be charged first.
             let pre_withheld = !s.dependent_args
                 && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
-                && (s.has_miss() || s.name_misses != 0);
+                && s.has_miss();
             self.charge_key_values(s, !pre_withheld);
-            s.count_name_misses();
             if pre_withheld {
                 withheld = true;
             } else {
@@ -20669,21 +20635,13 @@ impl Sema<'_, '_> {
     /// A recording scope stages the miss for commit. An already committed key
     /// keeps the account from its first completed run (§18.14.3).
     pub(crate) fn note_key_scope_miss(&mut self) -> Option<SubstKind> {
-        self.note_key_scope_miss_of(false)
-    }
-
-    /// [`Self::note_key_scope_miss`], for a reflected name when
-    /// `reflected`: the key counts it only without another miss
-    /// ([`KeyScope::count_name_misses`]).
-    pub(crate) fn note_key_scope_miss_of(&mut self, reflected: bool) -> Option<SubstKind> {
         let id = self.written_key_owner()?;
         if id.0 < self.key_scopes.silenced() {
             return None;
         }
         let scope = &mut self.key_scopes.scopes[id.0 as usize];
         if scope.mode == KeyMode::Record {
-            let count = if reflected { &mut scope.name_misses } else { &mut scope.misses };
-            *count = count.saturating_add(1);
+            scope.misses = scope.misses.saturating_add(1);
             scope.events.push(ScopeEvent::Unrecorded);
             return Some(scope.kind);
         }
@@ -20797,7 +20755,6 @@ impl Sema<'_, '_> {
             pending_len: s.pending_exprs.len(),
             call_args_len: s.call_args.len(),
             misses: s.misses,
-            name_misses: s.name_misses,
             undelivered_misses: s.undelivered_misses,
             given_len: s.inst_given.len(),
         }
@@ -21800,9 +21757,6 @@ impl Sema<'_, '_> {
                 .zip(s.delegation_roles[mark.delegations_len..].iter().copied())
                 .collect(),
             misses,
-            // Kept apart, so that the scope that replays the atom counts them
-            // as the one that made it.
-            name_misses: s.name_misses.saturating_sub(mark.name_misses),
         })
     }
 
@@ -21820,7 +21774,6 @@ impl Sema<'_, '_> {
             s.push_delegation(delegation, role);
         }
         s.misses = s.misses.saturating_add(atom.misses);
-        s.name_misses = s.name_misses.saturating_add(atom.name_misses);
     }
 
     /// Truncates the scope captured by `mark` back to its pre-probe state when
@@ -21846,8 +21799,6 @@ impl Sema<'_, '_> {
         }
         s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
-        // The probe's names go with its misses; it runs again for the pack.
-        s.name_misses = m.name_misses;
         s.undelivered_misses = m.undelivered_misses;
         if s.inst_given.len() > m.given_len {
             for (k, range) in
@@ -22100,6 +22051,17 @@ impl Sema<'_, '_> {
                 serial: s.serial,
                 flags: 0,
             })
+        })
+    }
+
+    /// Whether the active recording key scope is the satisfaction of a
+    /// constraint, outside the requirements of a `requires`-expression: a
+    /// failure there makes the constraint unsatisfied.
+    pub(crate) fn in_constraint_scope(&self) -> bool {
+        self.written_key_scope().is_some_and(|id| {
+            let s = &self.key_scopes.scopes[id.0 as usize];
+            let scope = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
+            s.kind == SubstKind::Satisfaction && !self.in_requirement_for_scope(scope)
         })
     }
 
@@ -22601,7 +22563,7 @@ impl Sema<'_, '_> {
         if !self.records_failed_attempt_lookup(scope) {
             return None;
         }
-        Some((id, s.serial, s.events.len(), s.all_misses(), s.poisoned))
+        Some((id, s.serial, s.events.len(), s.misses, s.poisoned))
     }
 
     /// True if the active failed-attempt key scope recorded at least one new
@@ -22620,7 +22582,7 @@ impl Sema<'_, '_> {
             return false;
         }
         s.poisoned != poisoned
-            || s.all_misses() > misses
+            || s.misses > misses
             || s.events[events.min(s.events.len())..]
                 .iter()
                 .any(|ev| matches!(ev, ScopeEvent::FailedLookup(_) | ScopeEvent::FailedChild(_)))

@@ -248,6 +248,15 @@ impl RefRole {
         matches!(self, Self::Member | Self::Expr)
     }
 
+    /// Whether this role can name the operand of a `^^` (spec/ast.md
+    /// §18.4.1, WP-5560).
+    pub const fn names_reflect_operand(self) -> bool {
+        matches!(
+            self,
+            Self::Expr | Self::Type | Self::Template | Self::Nns | Self::Concept | Self::Elaborated
+        )
+    }
+
     /// The role as the dump spells it.
     pub const fn spelling(self) -> &'static str {
         match self {
@@ -1904,6 +1913,10 @@ pub struct WrittenRefs {
     /// `CXXPseudoDestructorExpr`, strictly sorted by expression (§18.11.1,
     /// WP-5579): empty, and never allocated, when off.
     pseudo_dtors: pseudo_dtor::PseudoDtorTable,
+    /// The entries that name the operand of a `^^` ([`Self::is_reflect_operand`],
+    /// spec/ast.md §18.4.1, WP-5560), strictly ascending. Empty (0 bytes)
+    /// when recording is off or the unit has no `^^`.
+    reflect_operands: Vec<WrittenRefId>,
     /// The location of every leading `::` handed out as a link
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
@@ -4616,6 +4629,37 @@ impl WrittenRefs {
             if prev_ok && next_ok {
                 self.dtor_companions.insert(at, (companion, primary));
             }
+        }
+    }
+
+    /// True when entry `id` names the operand of a `^^`: its last name, or
+    /// the name of its type-specifier when the operand is a type-id
+    /// (spec/ast.md §18.4.1, WP-5560). The role, entity and routes of the
+    /// entry are those of the name without the `^^`; its lookup is that of
+    /// [expr.reflect]: a function or variable hides a namespace, and a
+    /// using-declaration is not reflected. An entry per specialization has
+    /// the mark of its pattern's entry ([`SpecRef::entry`]).
+    #[inline]
+    pub fn is_reflect_operand(&self, id: WrittenRefId) -> bool {
+        self.reflect_operands.binary_search(&id).is_ok()
+    }
+
+    /// Every entry that names the operand of a `^^`, ascending.
+    pub fn reflect_operands(&self) -> &[WrittenRefId] {
+        &self.reflect_operands
+    }
+
+    /// Marks `id` as the name of a `^^` operand. No-op when recording is off
+    /// or the entry's role names no operand ([`RefRole::names_reflect_operand`]).
+    pub fn set_reflect_operand(&mut self, id: WrittenRefId) {
+        let valid = self.entries.get(id.index()).is_some_and(|r| r.role.names_reflect_operand());
+        if !self.on || !valid {
+            return;
+        }
+        if self.reflect_operands.last().is_none_or(|&l| l < id) {
+            self.reflect_operands.push(id);
+        } else if let Err(at) = self.reflect_operands.binary_search(&id) {
+            self.reflect_operands.insert(at, id);
         }
     }
 
@@ -7449,6 +7493,8 @@ impl WrittenRefs {
             self.dtor_companions.truncate(k);
         }
         self.truncate_pseudo_dtors(n);
+        let k = self.reflect_operands.partition_point(|id| id.index() < n);
+        self.reflect_operands.truncate(k);
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
@@ -7714,6 +7760,7 @@ impl WrittenRefs {
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
                 + self.dtor_companions.len() as u64 * dtor_comp
+                + self.reflect_operands.len() as u64 * size_of::<WrittenRefId>() as u64
                 + self.colons.len() as u64 * colon
                 + (self.specifier_namespaces.len() + self.specifier_classes.len()) as u64 * spec_ns
                 + self.dependent_type_qualifiers.len() as u64 * type_qual
@@ -7734,6 +7781,7 @@ impl WrittenRefs {
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
                 + self.dtor_companions.capacity() as u64 * dtor_comp
+                + self.reflect_operands.capacity() as u64 * size_of::<WrittenRefId>() as u64
                 + self.colons.capacity() as u64 * colon
                 + (self.specifier_namespaces.capacity() + self.specifier_classes.capacity()) as u64
                     * spec_ns
@@ -7994,6 +8042,9 @@ impl WrittenRefs {
             out.push_str(p.role.spelling());
             out.push('@');
             out.push_str(&pos(p.range.lo));
+        }
+        if self.is_reflect_operand(id) {
+            out.push_str(" op=^^");
         }
         if let Some(e) = self.expr_lo(id) {
             out.push_str(" expr=");
@@ -10096,6 +10147,28 @@ mod tests {
         if let Some(after) = crate::expr::search_steps() {
             assert_eq!(after - before, 50, "missed replace_token_less_cause must be O(1)");
         }
+    }
+
+    #[test]
+    fn reflect_operand_marks_and_truncate() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let mk = |role: RefRole| WrittenRef { role, ..entry(None) };
+        let roles = [RefRole::Nns, RefRole::Member, RefRole::Type, RefRole::Expr];
+        let [nns, member, ty, expr] = roles.map(|r| t.push(mk(r)).unwrap());
+        // A type-id's name is marked after the names of its arguments.
+        for id in [nns, expr, ty, member, ty] {
+            t.set_reflect_operand(id);
+        }
+        t.set_reflect_operand(WrittenRefId::from_index(99));
+        assert_eq!(t.reflect_operands(), &[nns, ty, expr]);
+        assert!(t.is_reflect_operand(ty) && !t.is_reflect_operand(member));
+        let m = t.mark(0);
+        let last = t.push(mk(RefRole::Concept)).unwrap();
+        t.set_reflect_operand(last);
+        assert_eq!(t.reflect_operands(), &[nns, ty, expr, last]);
+        t.truncate(m);
+        assert_eq!(t.reflect_operands(), &[nns, ty, expr]);
     }
 
     #[test]

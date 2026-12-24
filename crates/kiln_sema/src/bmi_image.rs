@@ -319,7 +319,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// of a bare missing place in its key's account (spec/ast.md §18.14.12). An
 /// older image can hold such a key with an account of zero, which is malformed
 /// here: its source capsule is replayed instead.
-pub const IMAGE_VERSION: u32 = 262;
+/// Version 267 (WP-5560) carries the entries of `^^` operands and their
+/// marks (`reflect_operands`, after `dtor_companions`) in `refs`. An older
+/// image has neither: its importer would read a name after `^^` as absent.
+pub const IMAGE_VERSION: u32 = 267;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

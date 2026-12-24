@@ -1,43 +1,76 @@
-spec-miss  16:34 spec=value@16:63 frame=instantiation
-spec-miss  19:35 spec=both@19:82 frame=instantiation
-spec-miss  19:61 spec=both@19:82 frame=instantiation
-spec-miss  22:48 spec=C@22:28 frame=instantiation
-spec-miss  26:41 spec=size@26:78 frame=instantiation
-spec-miss  29:46 spec=al@29:26 frame=instantiation
-spec-miss  29:57 spec=al@29:26 frame=instantiation
 14:19-14:23  type  'info' -> info@10:7 in=(anonymous)@14:23 routes=ord(::->info@10:7)
 16:31-16:32  nns  'T' -> T@16:17 in=value@16:63
+16:34-16:38  expr  'size' -> (dependent) q=16:31 op=^^ in=value@16:63 dep-lookup=type-member
+16:34-16:38  expr  'size' -> S::size@12:7 spec=value@16:63
+16:34-16:38  expr  'size' -> S::size@12:7 key=sat:value@16:63<S>
 16:69-16:70  type  'T' -> T@16:17 in=(anonymous)@16:70
 17:15-17:20  expr  'value' -> value<S>@16:63 found=value@16:63 in=static_assert@17:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->value@16:63),adl-ns(::->value@16:63)
 17:21-17:22  type  'S' -> S@11:8 in=static_assert@17:1 routes=ord(::->S@11:8)
 19:32-19:33  nns  'T' -> T@19:17 in=both@19:82
+19:35-19:39  expr  'size' -> (dependent) q=19:32 op=^^ in=both@19:82 dep-lookup=type-member
+19:35-19:39  expr  'size' -> S::size@12:7 spec=both@19:82
+19:35-19:39  expr  'size' -> S::size@12:7 key=sat:both@19:82<S>
 19:53-19:55  expr  'ok' -> ok@14:16 in=both@19:82 adl-ns= routes=ord(::->ok@14:16)
 19:58-19:59  nns  'T' -> T@19:17 in=both@19:82
+19:61-19:65  expr  'size' -> (dependent) q=19:58 op=^^ in=both@19:82 dep-lookup=type-member
+19:61-19:65  expr  'size' -> S::size@12:7 spec=both@19:82
+19:61-19:65  expr  'size' -> S::size@12:7 key=sat:both@19:82<S>
 19:87-19:88  type  'T' -> T@19:17 in=(anonymous)@19:88
 20:15-20:19  expr  'both' -> both<S>@19:82 found=both@19:82 in=static_assert@20:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->both@19:82),adl-ns(::->both@19:82)
 20:20-20:21  type  'S' -> S@11:8 in=static_assert@20:1 routes=ord(::->S@11:8)
 22:45-22:46  nns  'T' -> T@22:17 in=C@22:28
+22:48-22:52  expr  'size' -> (dependent) q=22:45 op=^^ in=C@22:28 dep-lookup=type-member
+22:48-22:52  expr  'size' -> S::size@12:7 spec=C@22:28
+22:48-22:52  expr  'size' -> (unresolved) key=sat:C@22:28<int> unsatisfied
+22:48-22:52  expr  'size' -> S::size@12:7 key=sat:C@22:28<S>
 23:17-23:18  type  'S' -> S@11:8 in=static_assert@23:1 routes=ord(::->S@11:8)
 23:15-23:16  concept  'C' -> C@22:28 in=static_assert@23:1 routes=ord(::->C@22:28)
 24:16-24:17  concept  'C' -> C@22:28 in=static_assert@24:1 routes=ord(::->C@22:28)
 26:38-26:39  nns  'T' -> T@26:17 in=size@26:78
+26:41-26:45  expr  'size' -> (dependent) q=26:38 op=^^ in=size@26:78 dep-lookup=type-member
+26:41-26:45  expr  'size' -> S::size@12:7 spec=size@26:78
+26:41-26:45  expr  'size' -> S::size@12:7 key=sat:size@26:78<S>
 26:57-26:61  type  'info' -> info@10:7 in=size@26:78 routes=ord(::->info@10:7)
 26:83-26:84  type  'T' -> T@26:17 in=(anonymous)@26:84
 27:15-27:19  expr  'size' -> size<S>@26:78 found=size@26:78 in=static_assert@27:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->size@26:78),adl-ns(::->size@26:78)
 27:20-27:21  type  'S' -> S@11:8 in=static_assert@27:1 routes=ord(::->S@11:8)
 29:43-29:44  nns  'T' -> T@29:17 in=al@29:26
+29:46-29:50  expr  'size' -> (dependent) q=29:43 op=^^ in=al@29:26 dep-lookup=type-member
+29:46-29:50  expr  'size' -> S::size@12:7 spec=al@29:26
+29:46-29:50  expr  'size' -> S::size@12:7 key=alias:al@29:26<S>
 29:54-29:55  nns  'T' -> T@29:17 in=al@29:26
+29:57-29:61  expr  'size' -> (dependent) q=29:54 op=^^ in=al@29:26 dep-lookup=type-member
+29:57-29:61  expr  'size' -> S::size@12:7 spec=al@29:26
+29:57-29:61  expr  'size' -> S::size@12:7 key=alias:al@29:26<S>
 30:25-30:26  type  'S' -> S@11:8 in=static_assert@30:1 routes=ord(::->S@11:8)
 30:22-30:24  template  'al' -> al@29:26 in=static_assert@30:1 routes=ord(::->al@29:26)
 30:39-30:43  type  'info' -> info@10:7 in=static_assert@30:1 routes=ord(::->info@10:7)
-keys  key=sat:both@19:82<S> rows=0 unaccounted=1 cert=0
-keys  key=sat:both@19:82<S> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=alias:al@29:26<S> rows=2 unaccounted=0 cert=1
+keys  key=alias:al@29:26<S> place=written:template@30:22
+keys  key=alias:al@29:26<S> made=spec:29:46-29:50 expr 'size' -> S::size@12:7 spec=al@29:26
+keys  key=alias:al@29:26<S> made=spec:29:57-29:61 expr 'size' -> S::size@12:7 spec=al@29:26
+keys  key=alias:al@29:26<S> root[0]=decltype((... , ...))
+keys  key=sat:C@22:28<S> rows=1 unaccounted=0 cert=1
+keys  key=sat:C@22:28<S> place=written:concept@23:15
+keys  key=sat:C@22:28<S> made=spec:22:48-22:52 expr 'size' -> S::size@12:7 spec=C@22:28
+keys  key=sat:C@22:28<S> root[0]=requires { }
+keys  key=sat:C@22:28<int> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C@22:28<int> place=written:concept@24:16
+keys  key=sat:C@22:28<int> root[0]=requires { }
+keys  key=sat:C@22:28<int> unaccounted-misses=1
+keys  key=sat:both@19:82<S> rows=2 unaccounted=1 cert=0
 keys  key=sat:both@19:82<S> place=written:expr@20:15
+keys  key=sat:both@19:82<S> made=spec:19:35-19:39 expr 'size' -> S::size@12:7 spec=both@19:82
+keys  key=sat:both@19:82<S> made=spec:19:61-19:65 expr 'size' -> S::size@12:7 spec=both@19:82
 keys  key=sat:both@19:82<S> root[0]=... != ...
 keys  key=sat:both@19:82<S> root[1]=ok(...)
 keys  key=sat:both@19:82<S> unaccounted-misses=1
-keys  key=sat:value@16:63<S> rows=0 unaccounted=1 cert=0
-keys  key=sat:value@16:63<S> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=sat:size@26:78<S> rows=1 unaccounted=0 cert=1
+keys  key=sat:size@26:78<S> place=written:expr@27:15
+keys  key=sat:size@26:78<S> made=spec:26:41-26:45 expr 'size' -> S::size@12:7 spec=size@26:78
+keys  key=sat:size@26:78<S> root[0]=sizeof (...) == sizeof(info)
+keys  key=sat:value@16:63<S> rows=1 unaccounted=1 cert=0
 keys  key=sat:value@16:63<S> place=written:expr@17:15
+keys  key=sat:value@16:63<S> made=spec:16:34-16:38 expr 'size' -> S::size@12:7 spec=value@16:63
 keys  key=sat:value@16:63<S> root[0]=... != ...
 keys  key=sat:value@16:63<S> unaccounted-misses=1

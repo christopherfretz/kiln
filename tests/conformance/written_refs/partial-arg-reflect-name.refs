@@ -1,7 +1,11 @@
 spec-miss  43:57 spec=f@44:34 frame=discarded-no-key
 spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
+spec-miss  59:72 spec=pack@59:16 frame=discarded-no-key
 16:29-16:30  type  'T' -> T@16:17 in=P@16:27
 16:49-16:50  nns  'T' -> T@16:17 in=P@16:27
+16:52-16:56  expr  'size' -> (dependent) q=16:49 op=^^ in=P@16:27 dep-lookup=type-member
+16:52-16:56  expr  'size' -> (unresolved) key=partial:P@16:27<int, void> failed
+16:52-16:56  expr  'size' -> S::size@11:7 key=partial:P@16:27<S, void>
 16:27-16:28  spec-target  'P' -> P@15:41 in=P@16:27
 17:17-17:18  type  'S' -> S@10:8 in=static_assert@17:1 routes=ord(::->S@10:8)
 17:15-17:16  nns  'P' -> P@15:41 in=static_assert@17:1 routes=ord(::->P@15:41)
@@ -10,7 +14,7 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 18:23-18:24  expr  'v' -> P<int>::v@15:66 q=18:15 in=static_assert@18:1
 21:36-21:37  type  'T' -> T@21:17 in=V@21:34
 21:65-21:66  nns  'T' -> T@21:17 in=V@21:34
-21:68-21:72  type  'type' -> (dependent) q=21:65 in=V@21:34 dep-lookup=type-member
+21:68-21:72  type  'type' -> (dependent) q=21:65 op=^^ in=V@21:34 dep-lookup=type-member
 21:68-21:72  type  'type' -> (unresolved) key=partial:V@21:34<int, void> failed
 21:68-21:72  type  'type' -> S::type@12:9 key=partial:V@21:34<S, void>
 21:34-21:35  spec-target  'V' -> V@20:48 in=V@21:34
@@ -22,6 +26,8 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 28:47-28:51  type  'type' -> (dependent) q=28:44 in=Q@28:27 dep-lookup=type-member
 28:47-28:51  type  'type' -> S::type@12:9 key=partial:Q@28:27<S, void> failed
 28:64-28:65  nns  'T' -> T@28:17 in=Q@28:27
+28:67-28:71  expr  'nope' -> (dependent) q=28:64 op=^^ in=Q@28:27 dep-lookup=type-member
+28:67-28:71  expr  'nope' -> (unresolved) key=partial:Q@28:27<S, void> naming=S@10:8 failed
 28:32-28:34  template  'vt' -> vt@26:27 in=Q@28:27 routes=ord(::->vt@26:27)
 28:27-28:28  spec-target  'Q' -> Q@27:41 in=Q@28:27
 29:17-29:18  type  'S' -> S@10:8 in=static_assert@29:1 routes=ord(::->S@10:8)
@@ -29,6 +35,9 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 29:21-29:22  expr  'v' -> Q<S>::v@27:66 q=29:15 in=static_assert@29:1
 34:10-34:11  type  'T' -> T@33:17 in=R@34:8
 34:52-34:53  nns  'T' -> T@33:17 in=R@34:8
+34:55-34:59  expr  'size' -> (dependent) q=34:52 op=^^ in=R@34:8 dep-lookup=type-member
+34:55-34:59  expr  'size' -> (unresolved) key=partial:R@34:8<int, void> failed
+34:55-34:59  expr  'size' -> S::size@11:7 key=partial:R@34:8<S, void>
 34:8-34:9  spec-target  'R' -> R@32:41 in=R@34:8
 37:17-37:18  type  'S' -> S@10:8 in=static_assert@37:1 routes=ord(::->S@10:8)
 37:15-37:16  nns  'R' -> R@32:41 in=static_assert@37:1 routes=ord(::->R@32:41)
@@ -37,7 +46,9 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 38:23-38:24  expr  'v' -> R<int>::v@32:66 q=38:15 in=static_assert@38:1
 41:20-41:21  type  'T' -> T@41:17 in=dv@41:22
 43:54-43:55  nns  'T' -> T@42:17 in=(lambda)::operator()@43:28
+43:57-43:61  expr  'size' -> (dependent) q=43:54 op=^^ in=(lambda)::operator()@43:28 dep-lookup=type-member
 43:74-43:75  nns  'T' -> T@42:17 in=(lambda)::operator()@43:28
+43:77-43:81  expr  'size' -> (dependent) q=43:74 op=^^ in=(lambda)::operator()@43:28 dep-lookup=type-member
 43:88-43:89  type  'T' -> T@42:17 in=al@43:7
 43:85-43:87  expr  'dv' -> (dependent) in=al@43:7 held def=1+adl
 43:85-43:87  expr  'dv' def=dv@41:22
@@ -47,6 +58,9 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 46:15-46:16  expr  'f' -> f<int>@45:34 found=f@45:34 in=static_assert@46:1 adl-ns= routes=ord(::->f@45:34)
 51:32-51:33  type  'U' -> U@51:19 in=M::in@51:29
 51:52-51:53  nns  'U' -> U@51:19 in=M::in@51:29
+51:55-51:59  expr  'size' -> (dependent) q=51:52 op=^^ in=M::in@51:29 dep-lookup=type-member
+51:55-51:59  expr  'size' -> (unresolved) key=partial:M<S>::in@51:29<int, void> failed
+51:55-51:59  expr  'size' -> S::size@11:7 key=partial:M<S>::in@51:29<S, void>
 51:29-51:31  spec-target  'in' -> M::in@50:43 in=M::in@51:29
 53:17-53:18  type  'S' -> S@10:8 in=static_assert@53:1 routes=ord(::->S@10:8)
 53:15-53:16  nns  'M' -> M@49:27 in=static_assert@53:1 routes=ord(::->M@49:27)
@@ -63,6 +77,7 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 59:48-59:51  expr  'any' def=any@57:15
 59:53-59:55  type  'Ts' -> Ts@58:29 in=pack@59:16
 59:69-59:70  nns  'T' -> T@58:17 in=pack@59:16
+59:72-59:76  expr  'nope' -> (dependent) q=59:69 op=^^ in=pack@59:16 dep-lookup=type-member
 59:78-59:79  operator  '+' -> (dependent) in=pack@59:16 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 59:78-59:79  operator  '+' -> (builtin) spec=pack<S>@59:16 how=builtin
 59:84-59:85  operator  '+' -> (dependent) in=pack@59:16 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
@@ -71,60 +86,44 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 61:21-61:22  type  'S' -> S@10:8 in=static_assert@61:1 routes=ord(::->S@10:8)
 62:15-62:19  expr  'pack' -> pack@60:15 in=static_assert@62:1 how=both adl-ns=:: adl-cls=S@10:8 adl-bring=::<-S@10:8 routes=ord(::->pack@60:15),adl-ns(::->pack@60:15)
 62:21-62:22  type  'S' -> S@10:8 in=static_assert@62:1 routes=ord(::->S@10:8)
-keys  key=partial:M<S>::in@51:29<S, void> rows=0 unaccounted=1 cert=0
-keys  key=partial:M<S>::in@51:29<S, void> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=partial:M<S>::in@51:29<S, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:M<S>::in@51:29<S, void> place=written:nns@53:21
 keys  key=partial:M<S>::in@51:29<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:M<S>::in@51:29<S, void> root[0]=S
 keys  key=partial:M<S>::in@51:29<S, void> root[1]=decltype((void)...)
-keys  key=partial:M<S>::in@51:29<S, void> unaccounted-misses=1
-keys  key=partial:M<S>::in@51:29<int, void> rows=0 unaccounted=1 failed cert=0
-keys  key=partial:M<S>::in@51:29<int, void> skipped=0 unrecorded=1 text-only=0 through=0
-keys  key=partial:M<S>::in@51:29<int, void> fail=sema_nested_name_spec_non_tag
+keys  key=partial:M<S>::in@51:29<int, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:M<S>::in@51:29<int, void> fail=sema_nested_name_spec_non_tag at=51:55
 keys  key=partial:M<S>::in@51:29<int, void> place=written:nns@54:21
 keys  key=partial:M<S>::in@51:29<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:M<S>::in@51:29<int, void> root[0]=int
 keys  key=partial:M<S>::in@51:29<int, void> root[1]=failed
-keys  key=partial:M<S>::in@51:29<int, void> unaccounted-misses=1
-keys  key=partial:P@16:27<S, void> rows=0 unaccounted=1 cert=0
-keys  key=partial:P@16:27<S, void> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=partial:P@16:27<S, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:P@16:27<S, void> place=written:nns@17:15
 keys  key=partial:P@16:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@16:27<S, void> root[0]=S
 keys  key=partial:P@16:27<S, void> root[1]=decltype((void)...)
-keys  key=partial:P@16:27<S, void> unaccounted-misses=1
-keys  key=partial:P@16:27<int, void> rows=0 unaccounted=2 failed cert=0
-keys  key=partial:P@16:27<int, void> skipped=1 unrecorded=1 text-only=0 through=0
-keys  key=partial:P@16:27<int, void> skipped-reason=unknown:1
-keys  key=partial:P@16:27<int, void> skipped-at=16:29 reason=unknown
-keys  key=partial:P@16:27<int, void> fail=sema_nested_name_spec_non_tag
+keys  key=partial:P@16:27<int, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:P@16:27<int, void> fail=sema_nested_name_spec_non_tag at=16:52
 keys  key=partial:P@16:27<int, void> place=written:nns@18:15
 keys  key=partial:P@16:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@16:27<int, void> root[0]=int
 keys  key=partial:P@16:27<int, void> root[1]=failed
-keys  key=partial:P@16:27<int, void> unaccounted-misses=1
-keys  key=partial:Q@28:27<S, void> rows=1 unaccounted=2 failed cert=0
-keys  key=partial:Q@28:27<S, void> skipped=1 unrecorded=1 text-only=0 through=0
-keys  key=partial:Q@28:27<S, void> skipped-reason=unknown:1
-keys  key=partial:Q@28:27<S, void> skipped-at=28:29 reason=unknown
-keys  key=partial:Q@28:27<S, void> fail=sema_no_member
+keys  key=partial:Q@28:27<S, void> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:Q@28:27<S, void> fail=sema_no_member at=28:67
 keys  key=partial:Q@28:27<S, void> place=written:nns@29:15
 keys  key=partial:Q@28:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Q@28:27<S, void> root[0]=S
 keys  key=partial:Q@28:27<S, void> root[1]=failed
-keys  key=partial:Q@28:27<S, void> unaccounted-misses=1
-keys  key=partial:R@34:8<S, void> rows=0 unaccounted=1 cert=0
-keys  key=partial:R@34:8<S, void> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=partial:R@34:8<S, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:R@34:8<S, void> place=written:nns@37:15
 keys  key=partial:R@34:8<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:R@34:8<S, void> root[0]=S
 keys  key=partial:R@34:8<S, void> root[1]=decltype((void)sizeof(int[1]))
 keys  key=partial:R@34:8<S, void> unaccounted-misses=1
-keys  key=partial:R@34:8<int, void> rows=0 unaccounted=3 failed cert=0
-keys  key=partial:R@34:8<int, void> skipped=2 unrecorded=0 text-only=0 through=0
-keys  key=partial:R@34:8<int, void> skipped-reason=unknown:2
+keys  key=partial:R@34:8<int, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:R@34:8<int, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:R@34:8<int, void> skipped-reason=unknown:1
 keys  key=partial:R@34:8<int, void> skipped-at=34:10 reason=unknown
-keys  key=partial:R@34:8<int, void> skipped-at=34:52 reason=unknown
 keys  key=partial:R@34:8<int, void> fail=sema_typecheck_negative_array_size
 keys  key=partial:R@34:8<int, void> place=written:nns@38:15
 keys  key=partial:R@34:8<int, void> place=unplaced reason=unrecorded-selection

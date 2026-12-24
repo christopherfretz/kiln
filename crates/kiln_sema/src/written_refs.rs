@@ -6,8 +6,10 @@
 
 mod declarative_verify;
 mod inst_verify;
+mod reflect;
 mod selection_verify;
 mod template_id;
+pub use reflect::ReflectName;
 pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
@@ -263,6 +265,24 @@ impl Sema<'_, '_> {
             }
             t => t,
         };
+        self.note_written_name_target(e, target, resolved_dep_node, at, role, q, member)
+    }
+
+    /// Records the name at `at`, which built `e` and names `target`
+    /// ([`Self::note_written_name`]; the operand of `^^`, whose `e` does
+    /// not hold the name expression, says what its lookup found).
+    #[allow(clippy::too_many_arguments, reason = "the parts of one written name")]
+    fn note_written_name_target(
+        &mut self,
+        e: Option<ExprId>,
+        target: Target,
+        resolved_dep_node: Option<ExprId>,
+        at: MeasuredName,
+        role: RefRole,
+        q: RefQualifier,
+        member: bool,
+    ) -> Option<WrittenRefId> {
+        let range = at.written;
         let role = match target {
             Target::Concept(_) => RefRole::Concept,
             Target::Type(_) => RefRole::Type,
@@ -557,6 +577,26 @@ impl Sema<'_, '_> {
         else {
             return;
         };
+        let dep_object =
+            ExprId::try_new(base_raw).is_some_and(|b| self.ast.types.is_dependent(self.ety(b)));
+        self.push_written_dtor_type(destroyed, lookup, dep_object, member_id, at, q, tilde);
+    }
+
+    /// Records the type-name of a destructor name written at `at`, which
+    /// names `destroyed`, beside the destructor's own entry `member_id`
+    /// (spec/ast.md §18.11.2). `lookup` says where the type-name was
+    /// found, `dep_object` that the object expression is dependent.
+    #[allow(clippy::too_many_arguments, reason = "the parts of a destructor name")]
+    fn push_written_dtor_type(
+        &mut self,
+        destroyed: QualType,
+        lookup: Option<crate::lookup::DtorTypeLookup>,
+        dep_object: bool,
+        member_id: WrittenRefId,
+        at: MeasuredName,
+        q: RefQualifier,
+        tilde: Loc,
+    ) {
         let (entity, found) = match self.written_type_entity(destroyed, 0) {
             Some((d, f)) => {
                 let f = f.or_else(|| lookup.and_then(|l| l.shadow)).filter(|&f| f != d);
@@ -581,8 +621,7 @@ impl Sema<'_, '_> {
             crate::lookup::DtorLookupOrigin::InObjectClass => (RefQualifier::NONE, REF_MEMBER),
             crate::lookup::DtorLookupOrigin::Lexical => (RefQualifier::NONE, 0),
         };
-        let dep_member_dtor = origin == crate::lookup::DtorLookupOrigin::Lexical
-            && ExprId::try_new(base_raw).is_some_and(|b| self.ast.types.is_dependent(self.ety(b)));
+        let dep_member_dtor = dep_object && origin == crate::lookup::DtorLookupOrigin::Lexical;
         let prev_member_class = if dep_member_dtor {
             Some(std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, true))
         } else {

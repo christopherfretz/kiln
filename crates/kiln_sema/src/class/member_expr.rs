@@ -2352,7 +2352,11 @@ impl Sema<'_, '_> {
         e
     }
 
-    fn found_using_shadow(&self, found: &crate::lookup::Found, entity: DeclId) -> Option<DeclId> {
+    pub(crate) fn found_using_shadow(
+        &self,
+        found: &crate::lookup::Found,
+        entity: DeclId,
+    ) -> Option<DeclId> {
         let key = self.ast.first(self.ast.strip_shadow(entity));
         found.found.first().copied().filter(|&s| {
             self.kind_of(s) == DeclKind::UsingShadow

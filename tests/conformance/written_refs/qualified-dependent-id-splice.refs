@@ -12,7 +12,7 @@
 24:87-24:91  type  'type' -> (dependent) q=24:61 in=(anonymous)@24:94 dep-lookup=type-member
 26:30-26:39  expr  'cls_plain' -> lib::cls_plain@25:5 in=lib::use_cls_plain@26:5 adl-ns= routes=ord(lib@12:11->lib::cls_plain@25:5)
 28:35-28:36  type  'C' -> C@28:17 in=(anonymous)@28:39
-28:55-28:56  type  'O' -> lib::O@14:8 in=(anonymous)@28:103 routes=ord(lib@12:11->lib::O@14:8)
+28:55-28:56  type  'O' -> lib::O@14:8 op=^^ in=(anonymous)@28:103 routes=ord(lib@12:11->lib::O@14:8)
 28:82-28:83  nns  'C' -> C@28:17 in=(anonymous)@28:103
 28:85-28:93  type  'iterator' -> (dependent) q=28:82 in=(anonymous)@28:103 dep-lookup=type-member
 28:85-28:93  type  'iterator' -> (unresolved) key=deduce:lib::cls_splice(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
@@ -29,7 +29,7 @@
 32:97-32:101  type  'type' -> (dependent) q=32:71 in=(anonymous)@32:104 dep-lookup=type-member
 34:32-34:43  expr  'chain_plain' -> lib::chain_plain@33:5 in=lib::use_chain_plain@34:5 adl-ns= routes=ord(lib@12:11->lib::chain_plain@33:5)
 36:37-36:38  type  'C' -> C@36:17 in=(anonymous)@36:41
-36:57-36:58  type  'O' -> lib::O@14:8 in=(anonymous)@36:113 routes=ord(lib@12:11->lib::O@14:8)
+36:57-36:58  type  'O' -> lib::O@14:8 op=^^ in=(anonymous)@36:113 routes=ord(lib@12:11->lib::O@14:8)
 36:63-36:69  nns  'Nested' -> lib::O::Nested@15:10 q=specifier:36:52 in=(anonymous)@36:113 routes=member(lib::O@14:8->lib::O::Nested@15:10)
 36:92-36:93  nns  'C' -> C@36:17 in=(anonymous)@36:113
 36:95-36:103  type  'iterator' -> (dependent) q=36:92 in=(anonymous)@36:113 dep-lookup=type-member
@@ -46,6 +46,7 @@
 40:88-40:92  type  'type' -> (dependent) q=40:62 in=(anonymous)@40:95 dep-lookup=type-member
 42:29-42:37  expr  'ns_plain' -> lib::ns_plain@41:5 in=lib::use_ns_plain@42:5 adl-ns= routes=ord(lib@12:11->lib::ns_plain@41:5)
 44:34-44:35  type  'C' -> C@44:17 in=(anonymous)@44:38
+44:54-44:57  nns  'lib' -> lib@23:11 op=^^ in=(anonymous)@44:104 routes=ord(::->lib@23:11)
 44:83-44:84  nns  'C' -> C@44:17 in=(anonymous)@44:104
 44:86-44:94  type  'iterator' -> (dependent) q=44:83 in=(anonymous)@44:104 dep-lookup=type-member
 44:86-44:94  type  'iterator' -> (unresolved) key=deduce:lib::ns_splice(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
@@ -61,6 +62,7 @@
 48:93-48:97  type  'type' -> (dependent) q=48:67 in=(anonymous)@48:100 dep-lookup=type-member
 50:32-50:43  expr  'alias_plain' -> lib::alias_plain@49:5 in=lib::use_alias_plain@50:5 adl-ns= routes=ord(lib@12:11->lib::alias_plain@49:5)
 52:37-52:38  type  'C' -> C@52:17 in=(anonymous)@52:41
+52:57-52:62  nns  'alias' -> alias@21:11 op=^^ in=(anonymous)@52:109 routes=ord(::->alias@21:11)
 52:88-52:89  nns  'C' -> C@52:17 in=(anonymous)@52:109
 52:91-52:99  type  'iterator' -> (dependent) q=52:88 in=(anonymous)@52:109 dep-lookup=type-member
 52:91-52:99  type  'iterator' -> (unresolved) key=deduce:lib::alias_splice(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
@@ -76,6 +78,7 @@
 56:94-56:98  type  'type' -> (dependent) q=56:68 in=(anonymous)@56:101 dep-lookup=type-member
 58:30-58:39  expr  'tid_plain' -> lib::tid_plain@57:5 in=lib::use_tid_plain@58:5 adl-ns= routes=ord(lib@12:11->lib::tid_plain@57:5)
 60:35-60:36  type  'C' -> C@60:17 in=(anonymous)@60:39
+60:64-60:67  template  'Box' -> lib::Box@18:27 op=^^ in=(anonymous)@60:119 routes=ord(lib@12:11->lib::Box@18:27)
 60:98-60:99  nns  'C' -> C@60:17 in=(anonymous)@60:119
 60:101-60:109  type  'iterator' -> (dependent) q=60:98 in=(anonymous)@60:119 dep-lookup=type-member
 60:101-60:109  type  'iterator' -> (unresolved) key=deduce:lib::tid_splice(type-parameter-0-0 &&, typename lib::Box<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed

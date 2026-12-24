@@ -5483,6 +5483,7 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            proto_params:n (ctx owner loc name: u32*4, ty:qref, index:u16 flags:u16)*  since WP-4702 (IMAGE_VERSION 170)
            (dtor_companions)
            pseudo_dtors:n (expr:u32 component:u32 name:u32)*    since WP-5579 (IMAGE_VERSION 259)
+           reflect_operands:n entry:u32*                        since WP-5560 (IMAGE_VERSION 267)
            (stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
            place_attempts:n (place_kind:u8, place_idx:u32, [spec:u32 if kind==4], key_idx:u32)*  since WP-4790 (IMAGE_VERSION 188; any key kind since 190)
            place_incomplete:n (key_idx:u32, reason:u8)*         since WP-4790 (IMAGE_VERSION 188; any key kind and tag 8 since 190)
@@ -6308,7 +6309,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 260 (WP-5693) keeps the layout:
+**Versioning and the fingerprint.** Version 267 (WP-5560) carries the
+marks of the entries that name the operand of a `^^` (`reflect_operands`,
+after `dtor_companions`) in `refs` (spec/ast.md §18.4.1). A previous image
+has neither the marks nor the entries of operands that are no type-id.
+Version 260 (WP-5693) keeps the layout:
 the `order_dependent` flag of a key's spelling record compares template
 parameters by identity and not by name (spec/ast.md §18.14.13), and an older
 image can lack the flag for two parameters of one name.
