@@ -1118,9 +1118,19 @@ namespace G2 {
                 &[],
             );
 
+            // The shadow of `using enum SE;` in the namespace, as for `using SE::SEV;` (WP-5587).
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 31, RefRole::Expr, "SEV"),
+                "G2",
+                "G2::SEV",
+                false,
+                &[],
+            );
+
             // Group 2 negatives (must stay NotInScope):
             // static data member, class-member unscoped enumerator, lambda init-capture, param, local,
-            // block-scope `extern int gvar;`, `using enum SE;` scoped enumerator `SEV`.
+            // block-scope `extern int gvar;`.
             assert_eq!(
                 refs.route_state(find_row(ast, sm, 17, RefRole::Expr, "sdm")),
                 RouteState::NotInScope
@@ -1143,10 +1153,6 @@ namespace G2 {
             );
             assert_eq!(
                 refs.route_state(find_row(ast, sm, 30, RefRole::Expr, "gvar")),
-                RouteState::NotInScope
-            );
-            assert_eq!(
-                refs.route_state(find_row(ast, sm, 31, RefRole::Expr, "SEV")),
                 RouteState::NotInScope
             );
 
