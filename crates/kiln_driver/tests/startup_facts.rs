@@ -462,13 +462,13 @@ fn module_unit_and_importer(flags: &[&str], image: bool) {
     let object = s.join("out.ll").to_str().unwrap().to_owned();
     run(&["-S", "-emit-llvm", &interface, "-o", &object]);
     let err = run(&["-S", "-emit-llvm", &import, &user, "-o", &object]);
-    let used = err.contains("imported 'm' from its declaration image");
-    assert_eq!(used, image, "{flags:?}: {err}");
+    let from_image = err.contains("imported 'm' from its declaration image");
+    assert_eq!(from_image, image, "{flags:?}: {err}");
     let line = cl(&[flags, &[&import]].concat(), &user);
-    let used = run_front_end("kiln++", &line, FrontEndOptions::default(), |view| {
+    let from_image = run_front_end("kiln++", &line, FrontEndOptions::default(), |view| {
         view.pp.image_imports().iter().any(|i| i.key == "m" && i.replayed.is_none())
     });
-    assert_eq!(used.unwrap().value, Some(image), "{flags:?}");
+    assert_eq!(from_image.unwrap().value, Some(image), "{flags:?}");
     let order = |extra: &[&str], main: &str| {
         let extra = [flags, extra].concat();
         let off = ask(&cl(&extra, main), false);
