@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 344)
+u32 FORMAT_VERSION                      little-endian (now 386)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -566,6 +566,9 @@ Version 351 (WP-5450) adds the formed-type record of class and alias
 template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
+
+Version 386 (WP-5928) adds the `sema_friend_spec_requires_clause`
+diagnostic id, which changes `DiagId`'s schema hash.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

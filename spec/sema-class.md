@@ -262,7 +262,12 @@ A friend declaration that names a function template *specialization*
 ([temp.friend]/1.2, /1.3) does not take part in that agreement: it neither
 gives the specialization `constexpr` or `consteval` nor takes one away,
 whatever it writes, and the specialization has what its template (or its
-explicit specialization) declares (WP-5928). That holds for a template-id
+explicit specialization) declares (WP-5928). The reason is [temp.friend]/8:
+such a friend shall not use `inline`, `constexpr` or `consteval` at all, so
+leaving the template's specifier out is the only form the text allows. A
+friend that repeats or adds `constexpr` or `consteval` is ill-formed by the
+text and accepted, as in clang and GCC (docs/status/deviations.md). That
+holds for a template-id
 (`friend int f<T>(T);`, `friend int B::f<int>(int);`) and for a member,
 constructor or conversion function specialization the friend's type deduces
 (`friend int B::f(int);`, `friend B::B(int);`), in an ordinary class and in a
@@ -280,14 +285,17 @@ One friend that names a specialization is compared
 (`friend_specifier_compared`): in a class that is no part of a template (an
 explicit specialization of a class template is none either), one that names an
 *explicit specialization declared before it* writes what that declares, as
-clang and GCC require:
+clang and GCC require. There [dcl.constexpr]/1 (every declaration of the
+function has the specifier) and [temp.friend]/8 (this one shall not use it)
+contradict each other when the explicit specialization is `constexpr`; kiln
+follows /1 with both compilers:
 
 ```cpp
 template <class T> constexpr int f(T x) { return x; }
 struct A { friend int f<int>(int); };        // valid
 template <> constexpr int f<int>(int x) { return x + 1; }
 struct B { friend int f<int>(int); };        // error
-template <class T> struct C { friend int f<int>(int); }; // valid
+template <class T> struct C { friend int f<int>(int); }; // accepted
 ```
 
 Deviations (docs/status/deviations.md): clang accepts the friend and takes its
@@ -317,9 +325,9 @@ declaration". Lookup is the qualified declarator's
 a friend declaration introduced are seen, using-directives and
 using-declarations are not. Two templates of which neither is more
 specialized are the error "ambiguously refers to more than one function
-template" alone. The friend is checked against the specialization: exception
-specification, calling convention, `= 0`, default arguments, and that it
-defines nothing. Only that specialization gets access. An attribute after
+template" alone. The friend defines nothing; it is checked as every friend
+that names a specialization (below) and, for a namespace, for another calling
+convention and `= 0`. Only that specialization gets access. An attribute after
 the declarator-id appertains to the function ([dcl.meaning.general]/1), so
 the friend need not be a definition ([dcl.attr.grammar]/7); it has no effect
 on the specialization.
@@ -329,11 +337,56 @@ is matched for each specialization of the class, among the functions and
 templates declared by then. One whose type does not is matched at the
 definition, and an error is given there without an instantiation; for a
 namespace it is matched again in each specialization
-(`instantiate_deduced_spec_friend`), for a class the member's specialization
+(`instantiate_deduced_spec_friend`), and its exception specification compared
+with the function found there, for a class the member's specialization
 stays the friend. GCC 13, 14 and 16.1 accept the friends of a class template
 and give them no access. Tests:
 `temp.friend/qualified-friend-deduced-specialization-*.cpp`,
 `temp.friend/qualified-friend-class-and-class-template-{run,denied}.cpp`.
+
+A friend that names a function template specialization, by a template-id or by
+deduction, is checked further, whatever its specifiers
+(`check_friend_spec_written`, `check_friend_spec_access`; WP-5928):
+
+- a default argument is an error ([temp.friend]/8, [dcl.fct.default]/4), "must
+  be the only declaration", or "must be a definition" when the friend depends
+  on a template parameter;
+- a trailing requires-clause is an error ([temp.friend]/9): "friend
+  specialization cannot have a trailing requires clause unless it declares a
+  function template" for a template-id or a member of a class template
+  specialization, otherwise the error of a non-templated function or, in a
+  class template, of a friend that must be a definition. The friend is
+  dropped, except one that names a special member;
+- its exception specification must match the specialization's
+  ([except.spec]/4), a dependent one in each instantiation;
+- a member's specialization must be accessible ([class.friend]/9): where the
+  friend is written when it depends on nothing, and in each instantiation of
+  its class.
+
+The last two do not apply to a friend whose class depends on a template
+parameter (`friend int O<T>::I::m(T);`, `friend O<T>::O(T);`): kiln, like
+clang, asks for no access there and does not compare the exception
+specification of a member template's specialization that the type deduces
+(deviation, docs/status/deviations.md). What is still checked: the access to a
+non-template member function with an ordinary name (`friend int O<T>::g(T);`;
+not to a constructor, destructor or conversion function), and the exception
+specification of a non-template member, of a special member and of a
+template-id. clang checks the access and the exception specification of a
+specialization of `O<T>`'s own member template, `friend int O<T>::m(T);`, and
+the access to `O<T>`'s own conversion function, `friend O<T>::operator int();`
+(GCC too), which kiln does not, and does not compare the exception
+specification of a friend `O<T>::O(T)`, which kiln does. A friend `friend int
+O<int>::I::m(T);` names a class that depends on nothing and is checked.
+
+All four apply to a friend that names a non-template constructor, destructor
+or conversion function too. A friend that depends on a template parameter only
+in its `noexcept` is compared in each instantiation; clang rejects it at the
+definition whatever the value, and misses a difference in a friend `B::m(T *)`
+whose `noexcept` reads `T`. Tests:
+`class.friend/friend-spec-{default-arg,default-arg-ctor,requires}.cpp`,
+`class.friend/friend-spec-{exception-spec,exception-spec-dependent}.cpp`,
+`class.friend/friend-spec-{private,private-ok}.cpp`,
+`class.friend/friend-spec-{dependent-class,dependent-class-member,concrete-class}.cpp`.
 
 `constinit` on any function or friend function declaration is diagnosed with
 clang's `"constinit can only be used in variable declarations"` ([dcl.constinit]/1,

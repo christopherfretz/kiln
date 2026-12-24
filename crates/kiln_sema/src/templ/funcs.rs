@@ -1379,7 +1379,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         strict: bool,
     ) -> Option<ExcSpec> {
-        if !self.in_template() {
+        if !self.in_template() || self.exc_resolvable_in_template(s) {
             self.resolve_exception_spec(s, loc);
         }
         let sty = self.declared_fn_type(s)?;

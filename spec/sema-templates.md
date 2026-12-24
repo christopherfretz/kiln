@@ -12242,7 +12242,7 @@ requires-clause scope.**
   class `A` declares no non-template `f` of that type but a member
   function template whose specialization the type deduces
   ([temp.friend]/1.2, [temp.deduct.decl]) befriends that one
-  specialization (`declare_member_template_spec_friend`); a matching
+  specialization (`declare_deduced_spec_friend`); a matching
   non-template member wins. A non-dependent friend specialization of a
   class member, with or without template arguments, is access-checked
   ([class.friend]/9), the "declared private here" note at the friend as

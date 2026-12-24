@@ -20,7 +20,7 @@ use crate::declspec::{DeclSpec, Declarator, DefaultArg, SpecialName};
 use crate::local_friend::LocalFriendMember;
 use crate::lookup::{Found, LookupKind};
 use crate::overload::redecl::NewFn;
-use crate::templ::funcs::{SpecMatch, SpecMiss};
+use crate::templ::funcs::SpecMiss;
 use crate::templ::pack::PackOperand;
 
 /// Which special member a friend of a class template's pattern names
@@ -40,6 +40,16 @@ pub(crate) enum SpecialFriendKind {
 /// candidate (spec/ast.md §23.3).
 #[derive(Clone, Copy)]
 struct PerSpec(Option<DeclId>);
+
+/// How a special member friend is checked against the member it names.
+#[derive(Clone, Copy)]
+struct SpecialFriendChecks {
+    /// Its exception specification is compared once it is parsed, at the
+    /// end of the class.
+    late_exc: bool,
+    /// The member must be accessible.
+    access: bool,
+}
 
 /// Outcome of attempting to match `friend R A::f(params)` against a
 /// specialization of a function template of the class or namespace `A`.
@@ -202,10 +212,7 @@ impl Sema<'_, '_> {
     /// is reported by `act_on_function`). Checked as written, not on
     /// instantiation; an invalid redeclaration was already reported.
     fn check_friend_default_args(&mut self, f: DeclId, d: &Declarator, def: bool) {
-        let has_default = d
-            .function_params()
-            .is_some_and(|ps| ps.iter().any(|p| !matches!(p.default_arg, DefaultArg::None)));
-        if !has_default || self.ast.decls.get(f).has(kiln_ast::decl::DeclFlags::INVALID) {
+        if !has_default_arg(d) || self.ast.decls.get(f).has(kiln_ast::decl::DeclFlags::INVALID) {
             return;
         }
         if let Some(p) = self.ast.prev(f) {
@@ -214,6 +221,92 @@ impl Sema<'_, '_> {
             self.emit(msg);
         } else if !def {
             self.error(DiagId::sema_friend_decl_with_def_arg_must_be_def, d.name_loc());
+        }
+    }
+
+    /// A friend declaration `d` that names a function template
+    /// specialization by a template-id or by deduction (`friend int
+    /// f<int>(int);`, `friend int B::m(int);`, `friend B::B(int);`), or a
+    /// special member by its type, is no definition, so it has neither a
+    /// default argument ([temp.friend]/8, [dcl.fct.default]/4) nor a
+    /// trailing requires-clause ([temp.friend]/9). Checked as written, not
+    /// on instantiation. `matched`: the function it named already; one
+    /// that depends on a template parameter has named none, and clang words
+    /// its default argument differently. False after a requires-clause,
+    /// after which clang checks nothing else of the friend.
+    pub(super) fn check_friend_spec_written(
+        &mut self,
+        ds: &DeclSpec,
+        d: &Declarator,
+        matched: Option<DeclId>,
+    ) -> bool {
+        if !self.inst.stack.is_empty() {
+            return true;
+        }
+        if let Some(r) = d.trailing_requires.filter(|&r| !self.is_err_expr(r)) {
+            let at = self.begin_loc(r);
+            // clang: a template-id, or a member of a class template
+            // specialization (`O<int>::m`), is a "friend specialization".
+            let special = d.spec_id.is_some()
+                || d.qualifier.is_some_and(|c| {
+                    self.kind_of(c) == DeclKind::CXXRecord && self.member_of_class_spec(c)
+                });
+            let e = if special {
+                self.diag(DiagId::sema_friend_spec_requires_clause, at)
+            } else if self.in_template() {
+                // Each declarator is reported at the same place, as in
+                // `check_constrained_friend_def`.
+                self.diag(
+                    DiagId::sema_non_temp_friend_decl_with_requires_clause_must_be_def,
+                    ds.lead_cxx11.unwrap_or(ds.loc),
+                )
+                .allow_duplicate()
+            } else {
+                self.diag(DiagId::sema_trailing_requires_non_template, at)
+            };
+            self.emit(e);
+            return false;
+        }
+        if has_default_arg(d) {
+            let loc = d.name_loc();
+            if let Some(f) = matched {
+                // clang moves an implicit specialization to the friend.
+                let implicit = self.ast.spec_info(f).is_some_and(|(_, i)| {
+                    i.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
+                });
+                let at = if implicit { loc } else { self.ast.decls.get(f).loc() };
+                let note = self.diag(DiagId::note_previous_declaration, at);
+                let e = self
+                    .diag(DiagId::sema_friend_decl_with_def_arg_redeclared, loc)
+                    .with_note(note);
+                self.emit(e);
+            } else {
+                self.error(DiagId::sema_friend_decl_with_def_arg_must_be_def, loc);
+            }
+        }
+        true
+    }
+
+    /// Whether class `c` is a class template specialization or a member of
+    /// one that depends on no template parameter (`O<int>`, `O<int>::I`).
+    fn member_of_class_spec(&self, c: DeclId) -> bool {
+        !self.in_dependent_class(c)
+            && std::iter::successors(Some(c), |&x| self.declaring_class(x))
+                .any(|x| self.ast.spec_info(x).is_some())
+    }
+
+    /// [class.friend]/9: the function template specialization or special
+    /// member `spec` a friend at `loc` names must be accessible (clang
+    /// `CheckFriendAccess`): where the friend is written, and again in each
+    /// instantiation of the class it is in, whose own access may differ
+    /// (the same error at the same place is given once).
+    pub(crate) fn check_friend_spec_access(&mut self, spec: DeclId, loc: Loc) {
+        if !self.ast.decls.get(spec).has(kiln_ast::decl::DeclFlags::INVALID)
+            && self.declaring_class(spec).is_some_and(|c| !self.in_dependent_class(c))
+        {
+            // clang moves a deduced specialization to the friend.
+            let note_at = self.ast.spec_info(spec).is_some().then_some(loc);
+            self.check_friend_access_noted(spec, loc, note_at);
         }
     }
 
@@ -2014,29 +2107,13 @@ impl Sema<'_, '_> {
             self.record_special_friend_form(fd, ds, d, (kind, head), None);
             return Some(fd);
         }
-        if head.is_some() || !concrete || self.ast.types.is_dependent(ty) {
-            // A member of the current instantiation (`friend M::M(T);`
-            // for a member class `M`) also befriends the pattern's member,
-            // for the access checks in the template definition.
-            let pattern = if self.kind_of(class) != DeclKind::CXXRecord {
-                None
-            } else if let Some(h) = head {
-                self.match_special_template(class, kind, ty, h)
-            } else {
-                self.match_special_member(class, kind, ty, at, false).ok()
-            };
-            // The friend keeps its type, matched per specialization from
-            // its row (spec/ast.md §23); the pattern's member is its
-            // candidate.
-            let fd = self.builder().friend(record, at, FriendTarget::Type { ty, owned_tag: None });
-            if let Some(p) = pattern {
-                let first = self.ast.first(p);
-                self.push_friend(first);
-            }
-            let entity = pattern.map(|p| self.ast.first(p));
-            self.record_friend_binding(fd, FriendBindingRule::Qualified, entity, false);
-            self.record_special_friend_form(fd, ds, d, (kind, head), Some(PerSpec(entity)));
-            return Some(fd);
+        let per_spec = !concrete || self.ast.types.is_dependent(ty);
+        let def = self.templ.fn_def_next && self.inst.stack.is_empty();
+        if per_spec && head.is_none() && !def && !self.check_friend_spec_written(ds, d, None) {
+            return None;
+        }
+        if head.is_some() || per_spec {
+            return Some(self.befriend_special_per_spec(record, ds, d, (kind, head), class, ty));
         }
         let fd = self.befriend_special_member_inner(
             record,
@@ -2044,10 +2121,54 @@ impl Sema<'_, '_> {
             (kind, Some(constexpr)),
             ty,
             at,
-            d.late_noexcept.is_some(),
+            SpecialFriendChecks { late_exc: d.late_noexcept.is_some(), access: true },
         )?;
+        if !def {
+            let member = match self.ast.decls.friend_target(fd) {
+                FriendTarget::Decl(m) => Some(m),
+                FriendTarget::Type { .. } => None,
+            };
+            let _ = self.check_friend_spec_written(ds, d, member);
+        }
         self.record_special_friend_form(fd, ds, d, (kind, None), None);
         Some(fd)
+    }
+
+    /// The friend `d` of special member `kind` (own head `head`) of `class`
+    /// that is matched in each specialization of the class template it is
+    /// in, by its type `ty`.
+    fn befriend_special_per_spec(
+        &mut self,
+        record: DeclId,
+        ds: &DeclSpec,
+        d: &Declarator,
+        (kind, head): (SpecialFriendKind, Option<TemplateParamListId>),
+        class: DeclId,
+        ty: QualType,
+    ) -> DeclId {
+        let at = d.name_loc();
+        // A member of the current instantiation (`friend M::M(T);`
+        // for a member class `M`) also befriends the pattern's member,
+        // for the access checks in the template definition.
+        let pattern = if self.kind_of(class) != DeclKind::CXXRecord {
+            None
+        } else if let Some(h) = head {
+            self.match_special_template(class, kind, ty, h)
+        } else {
+            self.match_special_member(class, kind, ty, at, false).ok()
+        };
+        // The friend keeps its type, matched per specialization from
+        // its row (spec/ast.md §23); the pattern's member is its
+        // candidate.
+        let fd = self.builder().friend(record, at, FriendTarget::Type { ty, owned_tag: None });
+        if let Some(p) = pattern {
+            let first = self.ast.first(p);
+            self.push_friend(first);
+        }
+        let entity = pattern.map(|p| self.ast.first(p));
+        self.record_friend_binding(fd, FriendBindingRule::Qualified, entity, false);
+        self.record_special_friend_form(fd, ds, d, (kind, head), Some(PerSpec(entity)));
+        fd
     }
 
     /// The row of special member friend `fd` of `kind` with own head
@@ -2103,8 +2224,10 @@ impl Sema<'_, '_> {
         (kind, cx): (SpecialFriendKind, Option<ConstexprKind>),
         ty: QualType,
         at: Loc,
+        dependent_class: bool,
     ) -> Option<DeclId> {
-        self.befriend_special_member_inner(record, class, (kind, cx), ty, at, false)
+        let checks = SpecialFriendChecks { late_exc: false, access: !dependent_class };
+        self.befriend_special_member_inner(record, class, (kind, cx), ty, at, checks)
     }
 
     fn befriend_special_member_inner(
@@ -2114,21 +2237,17 @@ impl Sema<'_, '_> {
         (kind, cx): (SpecialFriendKind, Option<ConstexprKind>),
         ty: QualType,
         at: Loc,
-        late_exc: bool,
+        checks: SpecialFriendChecks,
     ) -> Option<DeclId> {
         let (found, name) = match self.match_special_member(class, kind, ty, at, true) {
             Ok(target) => {
-                // [class.friend]/9: the member itself, not a redeclaration,
-                // so checked in a class template's definition too (clang);
-                // a deduced specialization is noted at the friend.
-                if self.inst.stack.is_empty()
-                    && !self.ast.decls.get(target).has(kiln_ast::decl::DeclFlags::INVALID)
-                    && self.declaring_class(target).is_some_and(|c| !self.in_dependent_class(c))
-                {
-                    let note_at = self.ast.spec_info(target).is_some().then_some(at);
-                    self.check_friend_access_noted(target, at, note_at);
+                // The member itself, not a redeclaration, so checked in a
+                // class template's definition too (clang).
+                if checks.access {
+                    self.check_friend_spec_access(target, at);
                 }
-                let missing_exc = !late_exc && self.check_friend_exc_spec(target, kind, ty, at);
+                let missing_exc =
+                    !checks.late_exc && self.check_friend_exc_spec(target, kind, ty, at);
                 if let Some(cx) = cx
                     && !missing_exc
                     && self.friend_specifier_compared(target)
@@ -2194,6 +2313,22 @@ impl Sema<'_, '_> {
         missing && error
     }
 
+    /// [except.spec]/4: the exception specification of `ty`, the type of a
+    /// friend at `loc`, against the one of the function `target`, a
+    /// specialization or not, that an instantiation matched the friend to
+    /// ([`Self::instantiate_deduced_spec_friend`]).
+    pub(crate) fn compare_rematched_friend_exc(&mut self, target: DeclId, ty: QualType, loc: Loc) {
+        if self.is_function_spec(target) {
+            let _ = self.check_spec_exc_spec(target, ty, loc, None);
+            return;
+        }
+        self.resolve_exc_for_type(target, loc);
+        if let Some(pty) = self.declared_fn_type(target) {
+            let name = self.decl_name(target);
+            let _ = self.check_special_redecl_exc((target, pty, ty), false, (loc, &name, None));
+        }
+    }
+
     /// [dcl.constexpr]/1: a friend redeclaring function, function template, or
     /// special member `target` with the `constexpr` or `consteval` specifier
     /// `cx` agrees with it; an implicitly-declared or defaulted member that is
@@ -2225,12 +2360,14 @@ impl Sema<'_, '_> {
 
     /// Whether a friend's `constexpr` or `consteval` is compared with those
     /// of the function `target` it names ([dcl.constexpr]/1). A friend that
-    /// names a function template specialization is not: it neither gives the
-    /// specialization a specifier nor takes one away, whatever it writes
-    /// (WP-5928; clang and GCC accept it in a class template, and
-    /// libstdc++'s `<experimental/simd>` relies on that). The exception is
-    /// an explicit specialization declared before the friend of a class that
-    /// is no part of a template: clang and GCC reject a friend that differs.
+    /// names a function template specialization is not: [temp.friend]/8
+    /// forbids it the specifier, so it cannot repeat the template's, and one
+    /// that writes it all the same is accepted, as in clang and GCC. It
+    /// neither gives the specialization a specifier nor takes one away
+    /// (WP-5928; libstdc++'s `<experimental/simd>` relies on that). The
+    /// exception is an explicit specialization declared before the friend of
+    /// a class that is no part of a template: there clang and GCC follow
+    /// [dcl.constexpr]/1 against /8 and reject a friend that differs.
     fn friend_specifier_compared(&self, target: DeclId) -> bool {
         self.ast.spec_info(target).is_none_or(|(_, info)| {
             info.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
@@ -2864,6 +3001,10 @@ impl Sema<'_, '_> {
             self.note_written_spec_template(id, m.template);
         }
         let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
+        if !self.check_friend_spec_written(ds, d, Some(m.spec)) {
+            self.discard_resolved_nttp_exprs(&sid.args);
+            return None;
+        }
         if d.late_noexcept.is_none() {
             if !self.check_spec_exc_spec(m.spec, ty, loc, fix_at) {
                 self.discard_resolved_nttp_exprs(&sid.args);
@@ -2878,13 +3019,7 @@ impl Sema<'_, '_> {
             self.resolve_exception_spec(m.spec, loc);
         }
         self.check_friend_spec_constexpr(m.spec, ds, loc);
-        // [class.friend]/9: the specialization befriended must be
-        // accessible (clang `CheckFriendAccess`).
-        if let Some(class) = d.qualifier
-            && self.kind_of(class) == DeclKind::CXXRecord
-        {
-            self.check_friend_access_noted(m.spec, loc, Some(loc));
-        }
+        self.check_friend_spec_access(m.spec, loc);
         let fd = self.befriend_spec(record, m.spec, loc);
         self.write_friend_binding(
             fd,
@@ -2941,6 +3076,19 @@ impl Sema<'_, '_> {
         if self.reject_friend_spec_def(d, loc) {
             self.discard_resolved_nttp_exprs(&sid.args);
             return None;
+        }
+        if !self.check_friend_spec_written(ds, d, matched.as_ref().map(|m| m.spec)) {
+            self.discard_resolved_nttp_exprs(&sid.args);
+            return None;
+        }
+        if let Some(m) = &matched {
+            let spec = m.spec;
+            let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
+            if d.late_noexcept.is_none() && !self.check_spec_exc_spec(spec, ty, loc, fix_at) {
+                self.discard_resolved_nttp_exprs(&sid.args);
+                return None;
+            }
+            self.check_friend_spec_access(spec, loc);
         }
         let target = FriendTarget::Type { ty, owned_tag: None };
         let fd = self.builder().friend(record, loc, target);
@@ -3036,6 +3184,15 @@ impl Sema<'_, '_> {
         if late_exc && !self.in_template() {
             self.resolve_exception_spec(m.spec, loc);
         }
+        // No access to a member of a class that depends on a template
+        // parameter is asked for (docs/status/deviations.md).
+        let dependent_class =
+            self.ast.decls.friend_form_row(pattern).and_then(|r| r.qualifier).is_some_and(|n| {
+                self.ast.types.nns_flags(n).intersects(kiln_ast::types::TypeFlags::DEPENDENT)
+            });
+        if !dependent_class {
+            self.check_friend_spec_access(m.spec, loc);
+        }
         let fd = self.befriend_spec(record, m.spec, loc);
         let binding = self.ast.friend_binding(pattern);
         let via = binding.via.or_else(|| self.friend_overload_via(pattern, templates, m.template));
@@ -3094,7 +3251,7 @@ impl Sema<'_, '_> {
                 return TemplateSpecFriend::NoMatch;
             }
             self.function_templates_in(&found)
-        } else if ds.invalid || d.invalid || d.trailing_requires.is_some() {
+        } else if ds.invalid || d.invalid {
             Vec::new()
         } else {
             let new = self.friend_new_fn(ty, d);
@@ -3123,27 +3280,32 @@ impl Sema<'_, '_> {
             return TemplateSpecFriend::Rejected;
         }
         let spec = m.spec;
+        let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
+        // Neither the access nor the exception specification of a member
+        // of a class that depends on a template parameter
+        // (docs/status/deviations.md).
+        let compared = !d.dependent_friend_class;
         if class.is_none() {
             // The type depends on nothing here, so neither does the
             // specialization, in a class template's pattern either.
             self.resolve_exception_spec(spec, loc);
-            if d.late_noexcept.is_none() {
-                // [except.spec]/5, as for a template-id.
-                let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
-                if !self.check_spec_exc_spec(spec, ty, loc, fix_at) {
-                    self.templ.cur = None;
-                    return TemplateSpecFriend::Rejected;
-                }
-            }
-            self.check_spec_friend_declarator(m, ty, d);
+        }
+        if !self.check_friend_spec_written(ds, d, Some(spec))
+            || compared
+                && d.late_noexcept.is_none()
+                && !self.check_spec_exc_spec(spec, ty, loc, fix_at)
+        {
+            self.templ.cur = None;
+            return TemplateSpecFriend::Rejected;
+        }
+        if class.is_none() {
+            self.check_spec_friend_declarator(spec, ty, d);
         } else if d.late_noexcept.is_some() && !self.in_template() {
+            // Compared once replayed (`act_on_friend_exception_spec`).
             self.resolve_exception_spec(spec, loc);
         }
-        if let Some(def) = class
-            && self.inst.stack.is_empty()
-            && !self.in_dependent_class(def)
-        {
-            self.check_friend_access_noted(spec, loc, Some(loc));
+        if compared {
+            self.check_friend_spec_access(spec, loc);
         }
         self.check_friend_spec_constexpr(spec, ds, loc);
         self.templ.cur = None;
@@ -3158,25 +3320,14 @@ impl Sema<'_, '_> {
     }
 
     /// What declarator `d` (type `ty`) of a friend that names the
-    /// specialization `m` of a namespace's function template may not
-    /// write: another calling convention, a pure-specifier
-    /// ([class.mem.general]/1) and, as it is no definition, a default
-    /// argument ([dcl.fct.default]/4; clang names the template as the
-    /// previous declaration).
-    fn check_spec_friend_declarator(&mut self, m: SpecMatch, ty: QualType, d: &Declarator) {
-        self.check_spec_friend_cc(m.spec, ty, d.name_loc());
+    /// specialization `spec` of a namespace's function template may not
+    /// write beside what `check_friend_spec_written` reports: another
+    /// calling convention and a pure-specifier ([class.mem.general]/1).
+    fn check_spec_friend_declarator(&mut self, spec: DeclId, ty: QualType, d: &Declarator) {
+        self.check_spec_friend_cc(spec, ty, d.name_loc());
         if d.pure.is_some() && self.inst.stack.is_empty() {
             self.error(DiagId::sema_pure_friend, d.name_loc());
         }
-        let has_default = d
-            .function_params()
-            .is_some_and(|ps| ps.iter().any(|p| !matches!(p.default_arg, DefaultArg::None)));
-        if !has_default || !self.inst.stack.is_empty() {
-            return;
-        }
-        let msg = self.diag(DiagId::sema_friend_decl_with_def_arg_redeclared, d.name_loc());
-        let msg = self.note_prev(msg, m.template, false);
-        self.emit(msg);
     }
 
     /// The calling convention of a friend's type `ty`, written at `loc`,
@@ -3246,9 +3397,7 @@ impl Sema<'_, '_> {
     /// [`Self::check_friend_constexpr_redecl`] of a friend written with
     /// `ds` that names the function template specialization `spec`.
     fn check_friend_spec_constexpr(&mut self, spec: DeclId, ds: &DeclSpec, at: Loc) {
-        if self.friend_specifier_compared(spec)
-            && !self.ast.decls.get(spec).has(kiln_ast::decl::DeclFlags::INVALID)
-        {
+        if self.friend_specifier_compared(spec) {
             self.check_friend_constexpr_redecl(spec, friend_decl_specs(ds).0.constexpr_kind(), at);
         }
     }
@@ -3390,4 +3539,10 @@ impl Sema<'_, '_> {
             c.friends.push(d);
         }
     }
+}
+
+/// Whether function declarator `d` writes a default argument.
+fn has_default_arg(d: &Declarator) -> bool {
+    d.function_params()
+        .is_some_and(|ps| ps.iter().any(|p| !matches!(p.default_arg, DefaultArg::None)))
 }

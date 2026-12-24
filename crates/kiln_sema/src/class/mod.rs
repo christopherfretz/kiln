@@ -622,64 +622,39 @@ impl Sema<'_, '_> {
         {
             self.builder().set_written_decl_type(fd, nty);
         }
-        // In a class template's pattern, a friend whose type depends on
-        // nothing but which names a function template's specialization:
-        // checked now, and one that writes a dependent `noexcept(...)`
-        // matches no known one (clang; as for a non-template function).
-        let loc = self.ast.decls.get(fd).loc();
-        if self.in_template()
-            && let Some(target) = target_decl
-            && self.kind_of(target) == DeclKind::Function
-            && self.is_function_spec(target)
-        {
-            if matches!(
-                spec,
-                ExcSpec::DependentNoexcept(_)
-                    | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
-            ) {
-                let e = self
-                    .diag(DiagId::sema_exception_spec_mismatch, loc)
-                    .with_note(self.diag(DiagId::note_previous_declaration, loc));
-                self.emit(e);
-            } else {
-                let _ = self.check_spec_exc_spec(target, nty, loc, None);
-            }
-        }
-        if !self.in_template()
+        // In a class template a friend that depends on none of its
+        // parameters is compared too; the instantiation keeps its target.
+        let dependent = matches!(
+            spec,
+            ExcSpec::Deferred(_)
+                | ExcSpec::DependentNoexcept(_)
+                | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
+        );
+        if (!self.in_template() || !dependent && !self.ast.types.is_dependent(nty))
             && let Some(target) = target_decl
         {
-            match self.kind_of(target) {
-                DeclKind::CXXConstructor => {
-                    let _ = self.check_friend_exc_spec(
-                        target,
-                        friend::SpecialFriendKind::Ctor,
-                        nty,
-                        loc,
-                    );
-                }
-                DeclKind::CXXDestructor => {
-                    let _ = self.check_friend_exc_spec(
-                        target,
-                        friend::SpecialFriendKind::Dtor,
-                        nty,
-                        loc,
-                    );
-                }
-                DeclKind::CXXConversion => {
-                    let _ = self.check_friend_exc_spec(
-                        target,
-                        friend::SpecialFriendKind::Conversion,
-                        nty,
-                        loc,
-                    );
-                }
-                _ if self.is_function_spec(target) => {
-                    let _ = self.check_spec_exc_spec(target, nty, loc, None);
-                }
-                _ => {}
-            }
+            self.compare_friend_exc_spec(target, nty, self.ast.decls.get(fd).loc());
         }
         fd
+    }
+
+    /// [except.spec]/4: the exception specification of `ty`, the type a
+    /// friend declaration at `loc` writes, against the one of the special
+    /// member or function template specialization `target` it names. Any
+    /// other function is compared as a redeclaration.
+    pub(crate) fn compare_friend_exc_spec(&mut self, target: DeclId, ty: QualType, loc: Loc) {
+        let kind = match self.kind_of(target) {
+            DeclKind::CXXConstructor => friend::SpecialFriendKind::Ctor,
+            DeclKind::CXXDestructor => friend::SpecialFriendKind::Dtor,
+            DeclKind::CXXConversion => friend::SpecialFriendKind::Conversion,
+            _ => {
+                if self.is_function_spec(target) {
+                    let _ = self.check_spec_exc_spec(target, ty, loc, None);
+                }
+                return;
+            }
+        };
+        let _ = self.check_friend_exc_spec(target, kind, ty, loc);
     }
 
     /// Starts recording the first `this` used (the trailing return type

@@ -1,7 +1,7 @@
-// [temp.friend]/1.3: a friend that names a function template specialization
-// and does not repeat the template's `constexpr` or `consteval`, or adds
-// one: valid, and the program runs (clang 19/22, GCC 13/14/16). The first
-// is the form of libstdc++'s <experimental/simd>
+// [temp.friend]/8: a friend that names a function template specialization
+// uses no `constexpr` or `consteval`, so leaving out the template's is valid;
+// one that adds it is accepted (clang 19/22, GCC 13/14/16 run the program).
+// The first is the form of libstdc++'s <experimental/simd>
 // (the driver test `experimental_simd`). WP-5928.
 //@ args: -std=c++20
 //@ strict-diags
