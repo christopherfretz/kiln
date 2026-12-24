@@ -17,7 +17,7 @@ use std::process::Command;
 use kiln_ast::Ast;
 use kiln_ast::consts::{ConstValue, PtrBase, Scalar};
 use kiln_ast::ids::DeclId;
-use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
+use kiln_ast::static_init::{StaticDestruction, StaticInit, StaticInitFact};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 /// A fresh temporary directory, removed when dropped.
