@@ -746,11 +746,10 @@ before. Tested by
   alignment are read without asking whether they are current, so an entry
   that copies them from a type that may still change is provisional too,
   and is rebuilt in place right after that type's slot
-  (`Types::rebuild_arrays`): an array of known or unknown bound, of any
-  depth. No other entry copies
-  the layout of an incomplete type: a pointer, a reference and a pointer to
-  member have their own size, and `_Atomic`, vectors, `_Complex` and
-  members need a complete type.
+  (`Types::rebuild_derived`): an array of known or unknown bound, of any
+  depth, and `_Atomic(T)`. No other entry copies the layout of an
+  incomplete type: a pointer, a reference and a pointer to member have
+  their own size, and vectors, `_Complex` and members need a complete type.
 - **Enumerations** are provisional until their definition is complete: one
   without a fixed underlying type gets it at `}` (`enum E { A, B = ((E *)0
   == nullptr), C = 1LL << 40 };`), and an opaque one may be defined with an

@@ -183,8 +183,8 @@ pub(crate) struct Types {
     provisional: FxHashMap<DeclId, OTy>,
     /// The provisional slots, for [`Types::intern`]'s membership test:
     /// those of `provisional`, and the arrays of known and unknown bound
-    /// over one of them (their size and alignment are the element's;
-    /// [`Types::rebuild_arrays`]).
+    /// and the `_Atomic` types over one of them (their size and alignment
+    /// come from it; [`Types::rebuild_derived`]).
     provisional_slots: FxHashSet<OTy>,
     /// How many entries of `DeclArena::completed_records` (the AST's
     /// completion log: its length is the completion epoch) refresh has
@@ -692,12 +692,12 @@ impl Types {
 
     /// Whether `t` is a record with no layout (`provisional_slots`: incomplete
     /// or declined by a client bridge's `ensure_layout`) or an array thereof,
-    /// of known or unknown bound.
+    /// of known or unknown bound, or its `_Atomic` type.
     pub fn has_missing_layout(&self, ast: &Ast, t: OTy) -> bool {
         if self.provisional_slots.is_empty() {
             return false;
         }
-        let base = self.array_base(ast, t);
+        let base = self.layout_base(ast, t);
         self.kind(base) == TyKind::Opaque && self.provisional_slots.contains(&base)
     }
 
@@ -1010,9 +1010,7 @@ impl Types {
                 let info = self.array_info(c, elem, a.size);
                 let t = self.push(info);
                 let _ = self.const_arrays.insert((elem, a.size), t);
-                if self.provisional_slots.contains(&self.array_base(bridge.ast(), elem)) {
-                    self.provisional_slots.insert(t);
-                }
+                self.mark_provisional(bridge.ast(), t, elem);
                 t
             }
             // Incomplete: no size and no value, but the element type's
@@ -1020,9 +1018,7 @@ impl Types {
             TypeView::IncompleteArray(elem) => {
                 let elem = self.intern(bridge, elem);
                 let t = self.simple(c, 0, self.info(elem).align, TyKind::Opaque);
-                if self.provisional_slots.contains(&self.array_base(bridge.ast(), elem)) {
-                    self.provisional_slots.insert(t);
-                }
+                self.mark_provisional(bridge.ast(), t, elem);
                 t
             }
             TypeView::Function(_) => self.simple(c, 1, 1, TyKind::Func),
@@ -1043,15 +1039,10 @@ impl Types {
             // 128).
             TypeView::Atomic(v) => {
                 let inner = self.intern(bridge, v);
-                let mut info = *self.info(inner);
-                info.q = c;
-                if info.size == 0 {
-                    info.size = 1;
-                } else if info.size <= 16 {
-                    info.size = info.size.next_power_of_two();
-                    info.align = info.size as u32;
-                }
-                self.push(info)
+                let info = self.atomic_info(c, inner);
+                let t = self.push(info);
+                self.mark_provisional(bridge.ast(), t, inner);
+                t
             }
             // A GNU/clang vector (WP-173) is stored as an array of its
             // elements, padded to the vector's own size and alignment (an
@@ -1111,52 +1102,80 @@ impl Types {
         }
     }
 
-    /// The element type of array type `t`, of known or unknown bound.
-    fn array_elem(&self, ast: &Ast, t: OTy) -> Option<OTy> {
-        match self.kind(t) {
-            TyKind::Array { elem, .. } => Some(elem),
-            TyKind::Opaque => match ast.types.canonical_view(self.info(t).q) {
-                TypeView::IncompleteArray(e) => {
-                    self.lookup(ast.types.canonical_unspaced(e).without_quals())
-                }
-                _ => None,
-            },
+    /// The entry of `_Atomic(T)`, named `q`, over `T`'s entry `inner`.
+    fn atomic_info(&self, q: QualType, inner: OTy) -> TyInfo {
+        let mut info = *self.info(inner);
+        info.q = q;
+        if info.size == 0 {
+            info.size = 1;
+        } else if info.size <= 16 {
+            info.size = info.size.next_power_of_two();
+            info.align = info.size as u32;
+        }
+        info
+    }
+
+    /// The type whose size and alignment `t`'s entry copies: the element
+    /// type of an array of known or unknown bound, `T` of `_Atomic(T)`.
+    fn layout_source(&self, ast: &Ast, t: OTy) -> Option<OTy> {
+        if let TyKind::Array { elem, .. } = self.kind(t) {
+            return Some(elem);
+        }
+        match ast.types.canonical_view(self.info(t).q) {
+            TypeView::IncompleteArray(e) | TypeView::Atomic(e) => {
+                self.lookup(ast.types.canonical_unspaced(e).without_quals())
+            }
             _ => None,
         }
     }
 
-    /// The innermost element type of `t`, itself when it is no array.
-    fn array_base(&self, ast: &Ast, mut t: OTy) -> OTy {
-        while let Some(e) = self.array_elem(ast, t) {
+    /// The type at the end of `t`'s [`Self::layout_source`] chain, `t`
+    /// itself when it copies nothing.
+    fn layout_base(&self, ast: &Ast, mut t: OTy) -> OTy {
+        while let Some(e) = self.layout_source(ast, t) {
             t = e;
         }
         t
     }
 
-    /// Rebuilds in place every provisional array over `base`, whose slot
-    /// was rebuilt. An array's slot is younger than its element's, so the
-    /// inner arrays come first.
-    fn rebuild_arrays(&mut self, ast: &Ast, base: OTy) {
-        // One slot per class or enumeration: with no more, none is an array.
+    /// Marks new entry `t`, which copies `from`'s layout, provisional if
+    /// `from` is.
+    fn mark_provisional(&mut self, ast: &Ast, t: OTy, from: OTy) {
+        if !self.provisional_slots.is_empty()
+            && self.provisional_slots.contains(&self.layout_base(ast, from))
+        {
+            self.provisional_slots.insert(t);
+        }
+    }
+
+    /// Rebuilds in place every provisional entry that copies the layout of
+    /// `base`, whose slot was rebuilt. An entry's slot is younger than that
+    /// of its [`Self::layout_source`], so ascending order suffices.
+    fn rebuild_derived(&mut self, ast: &Ast, base: OTy) {
+        // One slot per class or enumeration: with no more, none is derived.
         if self.provisional_slots.len() <= self.provisional.len() {
             return;
         }
-        let mut arrays: Vec<OTy> = self
+        let mut derived: Vec<OTy> = self
             .provisional_slots
             .iter()
             .copied()
-            .filter(|&t| t.0 > base.0 && self.array_base(ast, t) == base)
+            .filter(|&t| t.0 > base.0 && self.layout_base(ast, t) == base)
             .collect();
-        arrays.sort_unstable_by_key(|t| t.0);
-        for &t in &arrays {
-            let elem = self.array_elem(ast, t).expect("an array has an element type");
+        derived.sort_unstable_by_key(|t| t.0);
+        for &t in &derived {
+            let from = self.layout_source(ast, t).expect("a derived entry copies another");
+            let q = self.info(t).q;
             self.infos[t.0 as usize] = match self.kind(t) {
-                TyKind::Array { n, .. } => self.array_info(self.info(t).q, elem, n),
-                _ => TyInfo { align: self.info(elem).align, ..*self.info(t) },
+                TyKind::Array { n, .. } => self.array_info(q, from, n),
+                _ if matches!(ast.types.canonical_view(q), TypeView::Atomic(_)) => {
+                    self.atomic_info(q, from)
+                }
+                _ => TyInfo { align: self.info(from).align, ..*self.info(t) },
             };
             self.provisional_slots.remove(&t);
         }
-        if !arrays.is_empty() {
+        if !derived.is_empty() {
             self.paths.clear();
             self.rebuilt = self.rebuilt.wrapping_add(1);
         }
@@ -1164,12 +1183,12 @@ impl Types {
 
     /// Rebuilds provisional slot `t` in place if its class or enumeration
     /// is complete now; whether it did (it is then no longer provisional).
-    /// Of an array, the slot of its innermost element type and with it
-    /// every array over that type.
+    /// Of an entry that copies another's layout, the slot of its
+    /// [`Self::layout_base`] and with it every entry derived from that.
     fn upgrade(&mut self, bridge: &mut dyn SemaBridge, t: OTy) -> bool {
         let ast = bridge.ast();
-        let t = self.array_base(ast, t);
-        // Else it is being rebuilt just now, and its arrays follow.
+        let t = self.layout_base(ast, t);
+        // Else it is being rebuilt just now, and its derived entries follow.
         if !self.provisional_slots.contains(&t) {
             return false;
         }
@@ -1193,7 +1212,7 @@ impl Types {
             self.paths.clear();
             self.rebuilt = self.rebuilt.wrapping_add(1);
         }
-        self.rebuild_arrays(bridge.ast(), t);
+        self.rebuild_derived(bridge.ast(), t);
         true
     }
 
