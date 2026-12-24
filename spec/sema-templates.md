@@ -496,11 +496,12 @@ waits until that is known, and a failure is then one of substitution. So
 do three arguments that kiln does not yet read as clang and GCC do, and
 that are valid there: a dependent braced list (`C<{N}> T`, WP-6285); for a
 template template parameter, the injected-class-name of a specialization,
-inside it or inherited from it (WP-6286); and for a constant or a template,
-`E<U>::D` or `E<U>::template D` without `typename`, where `D` is also a
-class template in scope, which is read as a type (WP-6284). The constrained
-type is always dependent, but a parameter whose type does not name it is
-not held back by it. The check is an ordinary one, in no
+inside it or inherited from it (WP-6286); and `E<U>::D` for a constant or
+`E<U>::template D` for a template, where `D` is also a class template in
+scope: it is read as a type (WP-6284). `E<U>::D` for a template, an error
+there, cannot be told from the last and is no error until it is used. The
+constrained type is always dependent, but a parameter whose type does not
+name it is not held back by it. The check is an ordinary one, in no
 instantiation frame: so its access checks wait for the declarator like
 those of the other names of the template-head (`template <S<Q{}> T> int
 Host::m(T) {...}` may use what `Host` may, [class.access.general]/6), and
