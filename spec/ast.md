@@ -2973,11 +2973,15 @@ architecture enforcing **Invariant I**:
        C++26 `std::meta::info` values across `P` and `P'` under `R` (`Null`,
        `Type` preserving top-level alias/typedef identity per `[expr.reflect]/6`,
        `Decl`/`Namespace`/`NamespaceAlias`, `Template`, `Value`/`Object`,
-       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and populated
-       `DataMemberSpec`), failing closed (`ReferentUnmapped`) only for
-       unpopulated Oven-only `DataMemberSpec` handles (not mirrored into
-       `ReflectionTable::dms` under `-fsyntax-only`) and base-specifier or
-       unattached `Annotation` handles.
+       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and
+       `DataMemberSpec`), failing closed (`ReferentUnmapped`) for an entity
+       `R` does not map, a base-specifier, unattached or unevaluated
+       `Annotation`, nesting past the depth cap, and a `DataMemberSpec`
+       whose description is not in `ReflectionTable::dms`. Every finished
+       parse has all its descriptions there: under `-fsyntax-only`, with
+       errors, after a PCH restore and in an importer (WP-5663,
+       `crates/kiln_driver/tests/reflected_entity.rs`). The table is empty
+       only while a parse runs, or after a caller replaced it.
     2. **`R-layout` (`SealedLayoutCache` + trait evaluator + `layout_lint`):**
        `Sema`'s `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs`
        behind one private wrapper (`SealedLayoutCache`, transparent `Snap` impl
@@ -7487,18 +7491,29 @@ and braced initialization. The only qualifying uses are the following.
   stream selects the standard non-member template taking
   `std::basic_ostream<char, std::char_traits<char>>&` and `const char*`
   and returning the same stream reference. Every declaration of
-  `operator<<` in the translation unit must come from namespace `std`
-  in a system header, including member declarations and hidden friends.
-  This conservative check can reject unrelated overloads.
+  `operator<<` and every function-targeting `Friend` declaration naming
+  `operator<<` in the translation unit must come from top-level namespace
+  `std` in a system header at both expansion and spelling locations,
+  including member declarations and hidden friends. This conservative
+  check can reject unrelated overloads. A friend is trusted like the standard
+  library, whatever attributes it carries, when its class is enclosed at any
+  depth by top-level namespace `std` (a member of `std` or of an inline or
+  nested namespace of it, a nested class, a local class of a function there,
+  or a specialization, also when defined from outside `namespace std { }`)
+  and its befriended name lies in a system header at both its expansion and
+  its spelling location.
 - **D3**. A diagnostic helper may qualify under D1. A directly constructed
   temporary may also qualify when its non-template class has just one
-  user-declared constructor. That constructor must meet the same function
+  user-declared constructor, with no friend declaration naming the class's
+  constructor (WP-5580). That constructor must meet the same function
   restrictions and take a pointer to const char at this position.
   Implicit converting constructors do not qualify.
 
 There is no attempt to predict overload selection at the new bound.
-All other uses refuse. The caller remains responsible for changes in
-runtime output and computations that examine the message contents.
+All other uses refuse. The certificate is defined only for translation
+units parsed without errors (in an errored unit a friend declaration or
+candidate may be missing from the AST). The caller remains responsible for
+changes in runtime output and computations that examine the message contents.
 
 WP-5503 adds the per-owner query `stringized_literal_kind_in(session, holder, literal)`
 and marks `StringizedKind` `#[non_exhaustive]` with a new variant `Deferred`.
@@ -7832,9 +7847,9 @@ module image, or AST format change:
   `i - 1` is a fixed, non-dependent `const char*` (so the literal takes no part
   in template argument deduction; a fixed `const char*` before a trailing
   parameter pack qualifies, while a literal in a pack or dependent parameter
-  position refuses). A friend declaration anywhere that names a specialization
-  of the member-template `operator()` unconditionally marks that specialization
-  with `other_written_attrs`, which refuses when selected (WP-5543). For a
+  position refuses). A friend declaration anywhere that names the class's
+  `operator()` (or a base's `operator()`, or whose class qualifier is
+  dependent or unresolvable) refuses the class (WP-5580). For a
   class template specialization (such as `G<const char*>`), the pattern is read
   from the specialization's member template, where class-template parameters
   are already substituted while member-template parameters remain dependent.
@@ -7874,9 +7889,11 @@ module image, or AST format change):
       function of that name in the unit taking `const char*` / `const void*` or
       a variadic `...` position (D1, requiring plain arguments when
       unqualified), a sole user-declared constructor on a direct temporary
-      taking `const char*` (D3), or a sole canonical `operator()` across a
-      complete non-dependent non-lambda class hierarchy with no surrogate
-      conversion functions or conversion templates (R2 non-template taking
+      taking `const char*` with no friend declaration naming the class's
+      constructor (D3), or a sole canonical `operator()` across a complete
+      non-dependent non-lambda class hierarchy with no surrogate conversion
+      functions or conversion templates and no friend declaration naming
+      `operator()` on the class or any base (R2 non-template taking
       `const char*`, or R3 unconstrained member template taking a fixed
       non-dependent `const char*` parameter with no explicit template
       arguments). Because no competing overload or literal-deduced template
@@ -7893,9 +7910,18 @@ module image, or AST format change):
       (`SpecKind != ExplicitSpecialization`, allowing implicit instantiations
       and explicit instantiation declarations such as `extern template
       operator<<`), taking `basic_ostream<char, char_traits<char>>&` and
-      `const char*`, AND every `operator<<` declaration anywhere in the
-      translation unit resides in `::std` in a system header (excluding all
-      user-defined `operator<<` overloads, templates, and hidden friends).
+      `const char*`, AND every `operator<<` declaration and every
+      function-targeting `Friend` declaration naming `operator<<` anywhere in
+      the translation unit resides under top-level `::std` in a system header
+      at both expansion and spelling locations (excluding all user-defined
+      `operator<<` overloads, templates, hidden friends, and non-`std` or
+      user-macro-spelled friend declarations). A friend is trusted like the
+      standard library, whatever attributes it carries, when its class is
+      enclosed at any depth by top-level namespace `std` (a member of `std` or
+      of an inline or nested namespace of it, a nested class, a local class of
+      a function there, or a specialization, also when defined from outside
+      `namespace std { }`) and its befriended name lies in a system header at
+      both its expansion and its spelling location.
       Although the rvalue stream inserter (`[ostream.rvalue]`,
       `template<class Ostream, class T> Ostream&& operator<<(Ostream&&, const
       T&)`) passes the all-in-`::std` screen and deduces `T = char[N]`, D2
@@ -7913,8 +7939,10 @@ module image, or AST format change):
       or static member function template of a non-template class whose uniform
       overload set takes exact non-dependent `const char*` at that position
       with no explicit specialization of any member template of that name, no
-      disallowed or parameter attributes across the set, and no friend
-      declaration naming the selected specialization. Changing `literal`'s
+      disallowed or parameter attributes across the set, and no function friend
+      declaration anywhere in the unit naming that class's member (whole name,
+      selected or not; or with a dependent/unresolvable class qualifier).
+      Changing `literal`'s
       array length cannot alter overload resolution, template deduction, a
       type, a `sizeof`/array-reference binding, or constant-expression
       evaluation anywhere in this translation unit.
@@ -7936,7 +7964,10 @@ module image, or AST format change):
     pastes/evaluates `x` outside `literal` (to certify an edit across every
     landing of a macro argument, use `stringized_argument_certificate` /
     `respell_stringized_argument_admissible`, or check every delivered fate in
-    `fates_of_made`); (3) uses in other translation units.
+    `fates_of_made`); (3) uses in other translation units; (4) units parsed
+    with errors — the certificate is defined only for translation units parsed
+    without errors (in an errored unit a friend declaration or overload
+    candidate may be missing from the AST).
 
 WP-5543 extends the `CallExpr` decay rule (shared across
 `stringized_literal_kind`, `stringized_literal_kind_in`, and
@@ -7969,30 +8000,46 @@ the literal's argument position `i`:
      name, selected or not). A friend declaration in `C` that declares a
      namespace-scope function or function template of that name (as well as any
      using-declaration, using-shadow, unresolved using-declaration, or
-     non-function member of that name in `C`) refuses; friend declarations
-     naming a member of another class, `C`'s own member, or a specialization of
-     a namespace-scope template are not candidates of `C::name` and do not
-     refuse; and a friend declaration anywhere that names a specialization of a
-     member template of the name unconditionally marks that specialization with
-     `other_written_attrs`, which refuses when selected. Because every
-     candidate in `C`'s overload set takes the same non-dependent `const char*`
-     at position `i`, carries no viability-altering attribute such as
-     `enable_if`, has no explicit specialization, and no befriended
-     specialization is selected, position `i` does not participate in template
+     non-function member of that name in `C`) refuses; any function friend
+     declaration anywhere in the unit that names `C::name` (target, bound
+     entity, an entity it found, or its written qualifier) refuses the whole
+     name, selected or not; a friend whose class is dependent refuses the name
+     in every class (WP-5580; the same session-wide friend index also gates
+     constructors for `C`'s constructor name, `operator()` on `C` and its bases
+     under R2/R3, and standard stream inserters for any `Friend` naming
+     `operator<<` that is not under top-level `::std` in a system header at
+     both expansion and spelling locations). Friend declarations naming a member of
+     an unrelated class do not refuse `C::name` (a friend inside `C` declaring
+     a namespace-scope function or template of that name refuses, as stated
+     above). Because
+     every candidate in `C`'s overload set takes the same non-dependent
+     `const char*` at position `i`, carries no viability-altering attribute
+     such as `enable_if`, has no explicit specialization, and no friend
+     declaration names `C::name`, position `i` does not participate in template
      argument deduction and undergoes the same array-to-pointer conversion for
      every candidate and every string literal, so changing the literal's bound
      or content cannot alter overload viability, selection, or deduction.
   3. The selected function (and, when instantiated from a function template,
      its primary `FunctionTemplate` and pattern, across all redeclarations)
      passes the non-`constexpr`, non-`consteval`, non-immediate, non-deleted,
-     and attribute checks above (including refusing any befriended
-     specialization and any explicit specialization).
+     and attribute checks above (including refusing any explicit
+     specialization; an explicit instantiation without a written attribute does
+     not refuse. An attribute written before its declarator that attaches to
+     the specialization, such as `diagnose_if`, `enable_if`, or `noinline`,
+     refuses as `Unknown`; `visibility` on an explicit instantiation definition
+     that is the only explicit instantiation of the specialization, an
+     attribute the compiler ignores as unknown, and an attribute after the
+     declarator (which clang ignores) do not; `visibility` on an
+     `extern template` declaration, or together with a second explicit
+     instantiation, refuses).
   4. Out of scope (answered `Unknown`): namespace-scope function templates,
      member templates of class templates, non-static member calls with a
      written object, unqualified calls inside `C` or a derived class, calls
      with explicit template arguments, and calls through a base class's
      using-declaration or a derived-class qualifier naming a base member.
-  Tests: `crates/kiln_driver/tests/ns_requal/wp5543.rs`.
+  The certificate is defined only for translation units parsed without errors.
+  Tests: `crates/kiln_driver/tests/ns_requal/wp5543.rs`,
+  `crates/kiln_driver/tests/ns_requal/wp5580.rs`.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
@@ -9895,16 +9942,57 @@ Ownership projection fails closed:
   `respell_admissible_projected`, including `RefRole::Nns` prefix rows
   delegating to their member step), when a `RouteKind::Qualified` or
   `RouteKind::Ordinary` route (or a `closed_qualified_call` element) finds a
-  namespace-scope `UsingShadow` whose owning `Using` or `UsingEnum` declaration
-  moves with a renamed, re-homed, or split namespace in the session (including
-  inside an inline or nested namespace of a renamed, re-homed, or split
-  namespace), ownership follows that `using`-declaration's projected semantic
-  namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
-  `[namespace.def]/inline`, WP-5242), while still failing closed if the
-  underlying target entity itself is split or unanswerable, if the
-  `using`-declaration's owning namespace does not move, or if the shadow is
-  class-scope (including inherited constructors `ConstructorUsingShadow`) or
-  block-scope.
+  namespace-scope or translation-unit-scope `UsingShadow` whose target is an
+  enumerator that is not a namespace member in the original program (scoped or
+  class-scope enumerator, including under `-std=c++17` extensions; WP-5578),
+  the answer is the namespace in which the `using`-declarations of that name
+  and enumerator written in the found shadow's namespace are placed in the
+  edited view (after rename and re-home; in an opening split, the namespace of
+  each one's segment): one namespace answers it, more than one refuses with
+  `QualifierUnstable`. In a session with any `NsCounterfactual::remove` or
+  `add` entry such a row never has an owner: removal and addition are not
+  modelled for these names, and whether the session removes or adds one of the
+  `using`-declarations, using-directives, or enumerations involved is not
+  consulted for them. The row refuses with `QualifierUnstable` (WP-5642) when
+  its routes, compared as in any other session, reach two namespaces, where the
+  place of such a shadow is the edited namespace of its `using`-declaration if
+  a rename or re-home moves that namespace (a namespace that keeps its path has
+  moved too when the edited view merges it with others under another
+  representative, as when one namespace is re-homed to that path and another is
+  renamed to it); when the declarations that its own `using`-declaration
+  introduces have no common namespace (a type and an enumerator of one name;
+  the type follows its own `remove` / `add` entries); or when the edited view
+  itself refuses with that reason (an inline-namespace collision). In every
+  other case, a `NoEvidence` of the edited view included, it refuses with
+  `NotNamespaceMember`, unless a route recorded before the first such shadow
+  refuses, which gives its own reason. Stated limit: the comparison takes the
+  routes in recorded order and ends with `NotNamespaceMember` at the first such
+  shadow whose namespace stays in place (a translation unit always does), so
+  with two moved routes and an unmoved one the refusal depends on whether the
+  unmoved one is recorded last. The answer states membership at the end of the
+  unit, not visibility at the row. Shadows of namespace members
+  keep the moved-shadow rule of WP-5242: when the owning `Using` or `UsingEnum`
+  declaration moves with a renamed, re-homed, or split namespace in the session
+  (including inside an inline or nested namespace of a renamed, re-homed, or
+  split namespace), ownership follows that `using`-declaration's projected
+  semantic namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
+  `[namespace.def]/inline`), and otherwise follows the target entity. In
+  sessions without `remove` / `add`, a chained own `RefRole::UsingDecl` row
+  (`using p::a;` where `p::a` targets a non-namespace-member enumerator)
+  likewise follows `p`'s projected namespace (along with its `RefRole::Nns`
+  prefix row when delegated). When distinct routes find shadows whose own
+  namespace is the answer (moved, or targeting a non-namespace-member
+  enumerator) in different namespaces, `projected_ref_owner` refuses with
+  `QualifierUnstable` (two routes through unmoved shadows naming a namespace
+  member keep that member's namespace); for a chained `RefRole::UsingDecl` row
+  whose route finds a namespace-scope shadow targeting a non-namespace-member
+  enumerator, every shadow introduced by that `Using` declaration must target a
+  non-namespace-member enumerator through a namespace-scope `using`-declaration.
+  For a shadow of a namespace member, the row refuses with the target entity's
+  own reason when the edited view gives the target no single namespace (for
+  example, it is split or removed), whether or not the shadow moves; otherwise
+  an unmoved shadow keeps the target's owner. A route-found block-scope shadow
+  follows the target entity, and a route-found class-scope shadow refuses.
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
@@ -11552,6 +11640,195 @@ terminating `;`) are specified in §26 (WP-3702).
 | `CoreturnStmt` (WP-351) | `a` = the operand as written (`coreturn_operand`, `None` for `co_return;`), `b` = the promise call `return_value(e)`/`return_void()` as a full-expression (`coreturn_promise_call`, `None` in a template pattern), `aux` bit 0 = the implicit `co_return;` that ends the body (`coreturn_is_implicit`) |
 | `GCCAsmStmt` | side record: template `StringLitId`, outputs/inputs `ListId` of `(constraint StringLitId, ExprId)`, clobbers, labels; volatile/goto bits |
 | `ContractAssertStmt` (P2900, WP-706) | one contract assertion: a `contract_assert` statement or one `pre`/`post` of a function (spec/contracts.md §4). `a` = the predicate (`contract_cond`), `b` = a postcondition's `ContractResultName` (`contract_result_name`, 0 = none), `aux` bits 0-1 = `ContractKind` (assert/pre/post, `contract_kind`), bits 2-3 = the evaluation-semantic slot (`contract_semantic_slot`; 0 = the translation unit's `Ast::contract_semantic`) |
+
+### 6.1 Lexical lists (WP-5596)
+
+A class first declared by an elaborated-type-specifier inside another
+declaration (`struct Q *p;`) has as its semantic context (`ctx`) the
+nearest namespace or block ([dcl.type.elab]/3), whatever it is written in.
+In C++ only class, struct and union can be first declared this way; an
+elaborated enum specifier must name an earlier enumeration
+([dcl.type.elab]/4), and an opaque `enum E : int;` is a declaration of its
+own. In C an undeclared `enum E` is listed the same way.
+
+There are two sets of lists:
+
+| the compiler's | lexical | of |
+|---|---|---|
+| `Ast::members(c)` | `Ast::lexical_members(c)` | a class, enumeration, namespace, linkage-specification, `export` block or the translation unit |
+| `DeclArena::lexical_ctx(d)` | `Ast::lexical_owner(d)` | a declaration |
+| `StmtArena::decl_stmt_decls(s)` | `Ast::stmt_lexical_decls(s)` | a `DeclStmt` |
+| | `Ast::stmt_declared_classes(s)` | any other statement: the classes first declared inside it (`all_stmt_declared_classes()` has all of them) |
+
+**The compiler's lists** hold such a class where its semantic context has it:
+in the member list of its namespace, or nowhere at block scope. Everything in
+the compiler reads them: lookup, the namespace views (§4.3), requalification,
+reflection, layout, code generation, the odr-use records, module images and
+the textual dump. **The lexical lists** hold it where it is written. Each is
+complete, not only what it adds, and in the order of the points of
+declaration. `namespace n { struct S { struct Q *p; }; }` has `members(n)` =
+`S, Q`, `members(S)` = `p`, and the lexical members `S` and `Q, p`.
+
+**The rule** (`kiln_sema::lexical_owner`). The lexical containers are:
+
+- the translation unit;
+- a **block**: a namespace definition (each opening, and each component of
+  `namespace a::b {`), a linkage-specification and an `export` declaration,
+  both with or without braces;
+- a **class body**, from its `{` to its `}`, and again while the delayed parts
+  of its members are parsed. The classes of the delayed parts (default
+  arguments, default member initializers, exception specifications, contracts)
+  come after all members, in replay order;
+- a **statement**, also one that is an init-statement, a handler or a compound
+  statement. A constructor's mem-initializers and a function-try-block's
+  handlers belong to the body statement.
+
+An enumerator-list, a parameter list, a template parameter list, a
+requires-expression and a lambda-expression outside its body are not
+containers. The parser keeps the containers open around the token it is at,
+innermost last (`Sema::lexical_owners`; with none open it is at the translation
+unit). A class or enumeration the text declares joins the innermost one when it
+is declared. If that is a scope and the compiler's own list of the class
+(`lexical_ctx`) is another's, the lexical lists have it in that scope after the
+last member the scope then has. If it is a statement, the class joins the list
+of the statement when that is built: that of a `DeclStmt`, or the side list.
+Nothing else is read, the semantic context least of all.
+
+`void f() { struct Q *p; void g(struct P *); int n = sizeof(struct R *); }` has
+the lists `Q, p`, `P, g` and `n, R`; `if (struct Q *p = v)` has `Q` in the side
+list of the `IfStmt`. In `namespace n { struct S { static int x; }; } int
+n::S::x = sizeof(struct Q *);` the translation unit lists `Q` before `x`, though
+`ctx(Q)` is `n`; written in a second block of `n`, that block lists both.
+`friend struct Y;` (§4.4) places nothing: the compiler's list of the class has
+`Y` before its `Friend` declaration. Nor does an instantiation: the
+instantiated class and the instantiated statement have their own declarations
+only.
+
+A class first declared after the `}` of a class, in an attribute (`struct S { }
+__attribute__((aligned(sizeof(struct Q *))));`), is in the list around `S`,
+because its text is outside the braces. This departs from clang on purpose:
+clang's dump has `Q` inside `S`.
+
+In C the compiler's lists hold a tag where it is written: a file-scope
+prototype's `struct P` at the translation unit, a member's in its struct, that
+of an attribute after a struct's `}` in the list around the struct. One
+exception: a tag first declared in an enumerator (`enum E { A = sizeof(struct P
+*) };`) is listed by the enumeration, though an enumerator-list is no
+container. Block-scope lists are as in C++.
+
+**Owner and context.** `lexical_owner(d)` answers for every declaration and is
+`lexical_ctx(d)` but for a class this section places. For one placed in a class
+body `lexical_owner(d) != ctx(d)`: its semantic context is the namespace and
+its owner the class, as a member defined out of line has the class as context
+and the namespace as owner. At block scope both are the function, and the
+statement's list is what says where it is.
+`Ast::is_lexically_placed_tag(d)` is true exactly for a placed class: its
+`lexical_owner` is not its `lexical_ctx`, or a statement lists it that no
+`DeclStmt` declares.
+
+`lexical_owner(d) != ctx(d)` has other reasons too: a friend, a declaration in a
+second block of its namespace or in a linkage-specification, a tag in a C
+struct, and a declaration written out of line. The last has a query of its own,
+`Ast::is_written_out_of_line(d)`: the text declares `d` by a qualified name (it
+has a `decl_qualifier`, §4) in a declaration that is no friend and no
+using-declaration. It is about the name and not the place, so it is true for
+`namespace n { void n::f() { } }` and `void ::g() { }` too. It answers for what a
+module image restored as well.
+
+**Storage.** The compiler's lists and the nodes are as they were. The overlay
+`LexicalLists` has an entry per placed class and nothing for any other
+declaration: `owners` (class to lexical owner), `members` (owner, class, the
+last member the owner had when the class was declared) and `stmt_tags`
+(statement, class). The lexical lists are computed from these and the
+compiler's. `restored` has the id range of every module declaration image
+built, `reopened` the restored classes whose body the unit's own text has.
+
+**Snapshots** (§ "Snapshots") carry the overlay (`FORMAT_VERSION` 363): a unit
+after a precompiled header has the lists of the textual unit. So has an
+importer that replays a module's source. **A module's declaration image** does
+not carry them, and is unchanged. For what an image restored, `lexical_members`,
+`lexical_owner`, `stmt_lexical_decls` and `stmt_declared_classes` answer
+`Err(NotRecorded)`, and `is_lexically_placed_tag` is false;
+`Ast::has_lexical_lists(d)` asks for one declaration. A list belongs to its
+scope or statement: a scope the importer's own text opens (its translation
+unit, its own part of a namespace) is recorded, and its list has the
+declarations an image restored into it where `members` has them, each with a
+`NotRecorded` owner; a namespace part the image restored is not recorded. An
+explicit specialization is the declaration its first mention made. If a module
+mentions `X<int>` and the importer defines it
+(`template<> struct X<int> { ... };`), the class and its members are the
+importer's text and recorded.
+
+**Verification.** `KILN_VERIFY_LEXICAL_LISTS=1` checks at the end of the unit
+(`Ast::verify_lexical_lists`), over the arenas and not by a walk from the
+translation unit:
+
+- no declaration is in two lexical lists or side lists, or twice in one;
+- a declaration in none is of a kind in the table below; any other is a fault.
+  A class or enumeration the unit writes, placed or not, is of none of them
+  (a template's pattern counts through its template), so it is in exactly one;
+- every `d` in `lexical_members(s)` has `lexical_owner(d) == s`;
+- a lexical list differs from the compiler's by placed classes only, and every
+  class `is_lexically_placed_tag` names is such a difference;
+- in each list what is before an entry was declared before it and what is after
+  it later. Explicit specializations and explicit instantiations are left out
+  of this comparison, as entry and as neighbour, because each is listed where
+  it is written while its id is from its first mention (`template<class T>
+  struct X; X<int> *a; struct M {}; template<> struct X<int> {};`);
+- every class and enumeration the unit's text declares is in the list of the
+  innermost container around it **in the text** (`kiln_ast::lexical_text`). The
+  parser notes the braces of every class, namespace, linkage-specification,
+  `export` declaration and function, and the extent of the forms without braces,
+  at other places than it opens the containers of the rule; compound statements
+  have theirs in the node. Friend declarations and specializations are included.
+
+| In no lexical list (`lexical_lists::Unlisted`) | Why |
+|---|---|
+| `TemplateParameter` | its template's parameter list has it |
+| `TemplatePattern` | its template is listed (a friend template's too, by the class) |
+| `FunctionTypeParameter`: `using F = void(int a);` | a parameter of a type, not of a function |
+| `RequiresBody` | its requires-expression has it |
+| `FunctionOwned`: parameters, bindings, labels, handler, condition and range-`for` variables, init-captures, using-shadows, indirect fields | the owner has no member list and no `DeclStmt` declares it |
+| `ClosureType` | its lambda-expression has it |
+| `ImplicitSpecialization` | named or instantiated implicitly, not written as a declaration |
+| `Instantiated` | made by an instantiation and not listed by what it made: the pattern of a member template, a class first declared by an elaborated-type-specifier (instantiations add nothing) |
+| `FormedGuide` | a deduction guide the compiler forms from a constructor or another guide, and its template |
+| `CompilerMade` | the text has no such declaration: a built-in template, a compound literal's variable, a lifetime-extended temporary, a template parameter object |
+
+Two kinds are written by the unit and in no list all the same. They are
+limits (WP-5646), in the compiler's lists too:
+
+| Gap | Form |
+|---|---|
+| `ExternTemplateFunction` | the explicit instantiation of a function that `extern template void f(int);` declares first, with a later `template void f(int);` or without. Without the `extern template` it is listed, and an unlisted one is a fault: the check tells them apart by the number of recorded explicit instantiations (`TemplateTables::explicit_inst_qualifiers`) |
+| `UsingIfExists` | a using-declaration with `using_if_exists` that finds nothing |
+
+`Ast::check_lexical_lists` counts the declarations of each kind, and
+`-fdump-ast=lexical` prints the counts.
+
+The comparison with the text leaves out, and counts (`TextSkip`):
+
+| Not compared | Why |
+|---|---|
+| `SameExpansion` | the class and a brace next to or around it are tokens of one macro expansion, which are all at one place |
+| `BeforeParse` | declared in the precompiled header, which was checked when it was made |
+| `Restored` | restored from a module's declaration image |
+| `Unliftable` | it has no location |
+| `ExplicitInstantiation` | `template struct A<int>;` or `extern template struct A<int>;`, each one written: the class has one location, that of its first mention |
+| `CEnumerator` | C's exception above |
+| `UnitErrors` | the unit has an error |
+
+In a unit with an error the lexical lists are best effort; no declaration is in
+two of them. Recovery drops declarations and statements, so there only the first
+and third point are checked, and nothing is compared with the text.
+`-fdump-ast=lexical` prints how many classes were compared and the counts of the
+others. `KILN_FAULT_LEXICAL_LISTS=<name>` leaves one class out of the overlay, to
+test that a fault is found (driver.md).
+
+None of this holds for what a module's declaration image restored, which the
+check leaves out. A fault is the error `drv_verify_lexical_lists`. `cargo xtask
+test` sets the variable for every compile with kiln++. `-fdump-ast=lexical`
+prints the lists that differ (ast-dump.md §1).
 
 ## 7. Attributes
 `AttrNode { kind: AttrKind /*u16*/, syntax: u8 /*[[ ]], GNU, keyword, declspec*/, flags: u8, loc, a, b }`
@@ -14647,7 +14924,15 @@ After `exp=` (§18.6), in this order and each only when present:
   for an empty complete route set (member or built-in selection), or
   comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
   (a directive chain joined by `>`, §18.16.4, WP-3961),
-  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`.
+  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`;
+- `def-only=<site>,base=<answer>:<routes>` (§18.16.9, WP-5764): the entry's
+  definition-only routes. `<site>` is `dependent-object`,
+  `templated-class` or `dependent-base`; `<answer>`, whether the object's
+  class has a dependent base, is `yes`, `no` or `unknown`; `<routes>` is
+  spelled like the
+  value of `routes=` (`incomplete`, `none`, or `ord(...)` / `qual(...)`
+  items). No line has both fields, and the field never contains the text
+  `routes=`.
 
 #### 18.7.6 Cost
 
@@ -18342,6 +18627,136 @@ reasons in the driver's `written_ref_keys` unit tests; the formed record's
 rollback, drop path and validation in `kiln_ast`
 (`formed_records_follow_rollback_drop_and_validate`) and its module image
 carriage in `kiln_sema` (`formed_records_round_trip_and_validate`).
+
+#### 18.12.11 The entity of a reflection value (WP-5663)
+
+`Ast::reflected_entity(id) -> ReflectedEntity` gives what a reflection
+value designates ([expr.reflect]; spec/reflection.md §2.2), as identities
+a client can compare with a row (§18.2) or write. The id comes from a
+`Scalar::Reflection`: a template argument (`Gen<^^legacy::T>`), a
+`constexpr std::meta::info` variable, an element of a constant. It reads
+the finished tables only: nothing is recorded for it, and no PCH or
+module image format knows it.
+
+| answer | for |
+|---|---|
+| `Entity { entity, template }` | a declaration, namespace, namespace alias (the alias), template or concept; `^^::` is the translation unit. `template` is the primary template when `entity` is a function or variable template specialization, a partial specialization's or an explicit one included |
+| `Type(q)` | every type, as the reflection holds it: a top-level alias is kept |
+| `Part { owner, part }` | `Base(i)`: a direct base-specifier of the class; `Param(i)`: a parameter of the function (`parameters_of`), pack elements counted one by one in an instance; `Annotation { on, ordinal }`: an annotation `on` the owner itself (`Entity`), its `Base(i)` or its `Param(i)`, at `ordinal` among those of that place over all declarations of the owner, first to latest |
+| `Value(c)` | `reflect_constant` of a value: the constant |
+| `Object(c)` | an object: the pointer constant that designates it. `reflect_object(v)`, `reflect_constant(&v)` and `^^v` are three reflections and have three answers |
+| `MemberSpec(m)` | a `data_member_spec` result: `reflections.dms(m)` has the type, name (`None`: an unnamed bit-field), alignment, width, `[[no_unique_address]]` and annotations |
+| `Null` | the null reflection, or an id the table did not hand out |
+
+`Ast::type_entity(q) -> Option<TypeEntity>` gives the declaration a type
+names, qualifiers ignored: the class, enumeration or class template
+specialization, with its `template`; for an alias the alias, never its
+target; for an alias template specialization, which has no declaration,
+the alias template in both fields. `None` for `int`, `S *`, `S &`, arrays
+and function types, and for a dependent type that is no alias and not the
+injected-class-name: `T`, `typename T::x`, `TO<T>`.
+
+**Comparing with a row.** Every `DeclId` in an answer is an entity key
+(§4.4, "The entity key"). A row's `entity` and `found` are what lookup
+found: `ff` in `ff(1)` may name a later redeclaration, or the entity's
+key may be a friend of a class template that declared it first (three
+different ids for one function), `&O::ua` names an anonymous union's
+member through its `IndirectField` while the reflection holds the member,
+and a row that redeclares or befriends a template (`template<class T>
+struct TO;`, `template<class U> friend struct TO;`, `template<class T>
+void ft(T) { }`, `template<class T> int S::sv = 0;`, a repeated
+`template<class T> using AT = ...;`) has the template's pattern as its
+entity while the reflection holds the template. Compare through
+`Ast::reflected_key(d)`, which looks through all of these, never the raw
+row id.
+
+An answer computed in a template's own body from
+`std::meta::access_context::current()` can have the template's pattern, or
+a class template partial specialization, as its `entity` or `owner`. No
+`^^` gives either: in a template's body `^^ft` is the template, and `^^W`
+of the class's own name is dependent and has no value. That scope is not
+dependent: in `template<class T> void ft(int p)` it is the pattern of
+`ft`, and the first of its `parameters_of` has that pattern as its
+`owner`. It is another reflection than `^^ft`, so the answer keeps the
+pattern. A row names the template for both, so to compare an answer with a
+row pass its `entity` and `owner` through `reflected_key` as well. No
+other answer is changed by that.
+
+**Comparing two answers.** `reflected_key` is for a comparison with a row
+only. Two answers are compared with each other, and an answer is written,
+by their fields as they are, unmapped: `reflected_key` gives a class
+template and all its partial specializations one identity. With
+`template<class T> struct W : B`, `struct W<T *> : B` and
+`struct W<T &> : B2`, the first base of each is `Base(0)` of three
+different `owner`s, which `reflected_key` would make one; the same holds
+for the annotations of partial specializations. No row names a base or an
+annotation, so no row rule below maps the `owner` of either.
+
+In the row rules below, `entity` and `owner` stand for the mapped ones:
+
+- `Entity`: `entity == reflected_key(row.entity)`, and with a `template`
+  also `template == reflected_key(row.found)`. A row that targets a
+  specialization of a function or variable template (`template<> void
+  ft<char>(char);`, `template void ft<int>(int);`, `friend void
+  ft<int>(int);`, `template<> int vt<char>;`) has the template as its
+  entity and no `found`: `template == reflected_key(row.entity)` says that
+  it names the template, not which specialization;
+- `Type(q)`: `type_entity(q).is_named_by(reflected_key(row.entity))`. This
+  is the one rule for types: true when the row names the type's entity or
+  its template. Neither the row's role nor its `found` tells which of the
+  two a row has, the spelling does: with template arguments it is the
+  template (`TO<int>::s`, `struct B : TO<int>`), as the
+  injected-class-name the specialization (`D::TO::s` with `struct D :
+  TO<int>`, `struct B : D::TO`, `^^TO` inside `struct Z : TO<int>` or
+  inside `template<> struct TO<char>`), and both occur under the roles
+  `Base`, `MemInit`, `Nns`, `Elaborated` and `UsingDecl`. A match on the
+  template says "this row names the type's template": the arguments, like
+  the qualifiers, are compared through `q`. The injected-class-name inside
+  the primary template or a partial specialization (`template<class T>
+  struct TO<T &> { TO *self; };`) names the template `TO` in this sense,
+  not which partial specialization. The type of `self` is the pattern's or
+  the partial specialization's own, and `type_entity` gives it that
+  template too, through the same lookup as `reflected_key`. Two types are
+  compared with each other by `q`: two specializations of one alias
+  template have equal `type_entity`s, as do `S` and `const S`;
+- `Param(i)` of `owner`: each declaration of a function has its own
+  `ParmVar`s and a row names one of them, so the way is from the row to
+  the part: row entity `p` is that parameter when `decls.param(p).index`
+  is `i` and `reflected_key` of its context is `owner`. Rows of a template's
+  pattern name the pattern's parameters, which a pack shifts. The other
+  parts have no row.
+
+A row in a template's pattern names the pattern's entities, an argument
+of an instance the instance's. An entity nobody wrote (`^^::`, an unnamed
+class, an implicit member, a result of `substitute`) has an answer and no
+row. The key is for identity only: linkage, attachment and the other
+properties are those of the redeclaration chain (`Ast::first`, §4.4).
+
+**Limits.**
+
+- An alias under a qualifier of its own is not kept
+  (`Ast::reflection_type`): with `using TS = S;`, the row of `^^const TS`
+  names `TS` and the answer's type entity is `S`.
+- A row on a constructor's or destructor's name (`using TO<int>::TO;`,
+  `p->~TO()`) has that function as its entity and does not name the type.
+  A destructor's name has a second row of role `Type` that does (§18.4).
+- An attribute before several declarators (`[[=1]] int a, b;`) is one
+  annotation. Its `owner` is the entity of the first declarator, also when
+  it is an element of `annotations_of(^^b)`.
+- Two refusals: `dms(m) == None` (a query while the parse runs, or a
+  table a caller replaced), and an annotation with ordinal `None`: it is
+  in no list, because an explicit specialization dropped or replaced the
+  annotations instantiated from the pattern after it was reflected. A
+  parameter's annotation is replaced: `annotations_of` of the parameter
+  then lists a new one with the same value, so the refusal does not say
+  that the place has no annotation.
+- No id in an answer is stable across parses. Declarations have
+  `decl_identity_key` (§18.12.10); constants, types and descriptions are
+  written by their content.
+- Constant time without allocation, except that an annotation is searched
+  for among those of its owner's declarations, bases or parameters.
+
+Tests: `crates/kiln_driver/tests/reflected_entity.rs`.
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
@@ -24674,7 +25089,8 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 `token-less-conversions`, `token-less-new-delete`,
 `token-less-coroutines`, `token-less-defaulted-cmp`; holders and
 defaulted-comparison routes, WP-3957: `token-less-holders`,
-`token-less-cmp-routes`, `token-less-cmp-using-decl-enum`, and the PCH
+`token-less-cmp-routes`, `token-less-cmp-using-decl-enum`,
+`token-less-cmp-template`, `token-less-cmp-template-out-of-line`, and the PCH
 pair `token-less-pch` / `token-less-pch-include`).
 
 ### 18.16 Lookup routes (WP-3885, WP-4142)
@@ -24728,7 +25144,12 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   scanned/failed nested-name-specifier entries all retain the recorded
   `UsingShadow` in `found`), concept names (concept-ids and type-constraints
   retain the recorded `UsingShadow` in `found`), and unscoped enumerators
-  (WP-4536, WP-5214, WP-5497);
+  (WP-4536, WP-5214, WP-5497). A `using enum` shadow ([enum.udecl]/1) that
+  is a member of a scope the unqualified walk visits is a route like a
+  using-declaration's, whether its enumeration is scoped, unscoped or a
+  class member: `Route::found` is the shadow, and the scope, steps and
+  flags are those of `using E::a;` in its place, at block scope too
+  (WP-5587);
 - a resolved, unqualified, non-member, non-built-in written name in role
   `Type`, `Nns` (type or template component), `Template`, `Base`, `Concept`,
   `MemInit`, or `Expr` naming a namespace-scope variable (`Var`), namespace-scope
@@ -24864,10 +25285,12 @@ although a `Complete` route on such a qualifier does not imply that
 requalification certifies the row when the access itself stays dependent —
 while names inside a member-access qualifier's template-argument list or
 `decltype(...)` specifier and `::`-rooted qualifiers after `.`/`->` keep
-their routes; WP-5523),
+their routes; WP-5523; the components that lost their routes by this rule
+have definition-only routes instead, §18.16.9),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
-(including `using enum` of a scoped enumeration) stay `NotInScope`.
+that are named through the enumeration (`E::a`), inside its own definition, or
+by class lookup through a member `using enum`, stay `NotInScope`.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -25377,13 +25800,22 @@ also for the implicit `==` of a defaulted `<=>`, which shares the
 argument-dependent lookup alone (with clang, a candidate ordinary lookup
 finds there is the best match without rewriting, which deletes the
 function, [class.compare.secondary]/2), so its routes are `adl-*`.
-A class template specialization's defaulted comparison is analyzed
-inside its instantiation, whose ordinary walk runs in the template's
-scopes, and gets its routes from that walk as before. Fail closed: a
+A comparison made by a template instantiation (a class template's, a
+member template's, a local class's of a template, or one defaulted
+outside its class template) uses the lookups of its pattern's
+`= default` and no walk of its own (sema-class.md §4.12, WP-5557). Its
+row takes the pattern's routes: `Sema::cmp_ord_routes_of` finds them
+through `Ast::instantiated_from`, so they are stored once however many
+specializations there are, and maps the key of a block-scope operator
+declaration to the function it became in the instantiation (the same
+place in both `lookups`). The route items stay the pattern's, as in the
+row of an operator expression in that block. Fail closed: a
 capture made with written references off (a prefix built without them)
 or carried in a module image (`ord_routes` is not in the image) leaves
-the row `routes=incomplete`, as does a winner the stored walk did not
-find. A dependent range-for's operators (`OperSetId` of the
+the row `routes=incomplete`, a specialization's row too, as does a
+winner the stored walk did not find. The rows of a specialization the image
+carries come with their routes, and the importer keeps no second one
+(modules.md §11.11 "Defaulted comparisons"). A dependent range-for's operators (`OperSetId` of the
 definition, no walk provenance) still fail closed in its
 specializations.
 
@@ -25398,7 +25830,8 @@ specializations.
   cached in `WrittenRefs::spec_ord_routes` so template instantiations can
   combine them with live ADL routes without re-walking the wrong scope;
   a defaulted comparison's in `CompareState::ord_routes` (§18.16.4,
-  WP-3957).
+  WP-3957), under the comparison that was written, not its
+  specializations (WP-5557).
 - **Public API.** On `WrittenRefs`: `lookup_names`, `routes`,
   `route_flags`, `routes_complete`, `route_state` (WP-3959, §18.16.1),
   plus `spec_*`, `subst_*`, and
@@ -25552,7 +25985,14 @@ performs lookup or instantiates a declaration.
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
   A `using enum` introducer ([enum.udecl]) has no declaration identity
-  key, so a binding through it is `Unknown`.
+  key, so a binding through it is `Unknown`. The reasons are:
+
+  | reason | when |
+  |---|---|
+  | `NoBinding` | the row has no recorded binding, or its tokens are inexact |
+  | `MissingOrigin` | the lookup kept no route to the raw declaration, as for a class member that class lookup found |
+  | `Ambiguous` | the recorded lookup was ambiguous |
+  | `Unkeyable(d)` | `d`, a declaration on the route, has no identity key; for a name that an unqualified or qualified namespace lookup or a block found through `using enum`, `d` is the using-enum-declaration (WP-5587) |
 
 Every name role uses complete, unambiguous route evidence for the
 winner. Ordinary unqualified lookup and qualified lookup can both find
@@ -26225,6 +26665,168 @@ runs on a shared host, and 10 to 66 ms with an empty set. All four
 answered `No`.
 
 The tests are in `using_declaration_routes/stay_declarations.rs`.
+
+#### 18.16.9 Definition-only routes (WP-5764)
+
+The first name of a member-access qualifier (`this->legacy::B::m()`) is
+looked up in the class of the object first ([basic.lookup.qual.general]/2).
+Where that class is dependent or can get members from a dependent base, a
+specialization can find something else there than the definition context
+found, so neither that component nor one behind it has lookup routes
+(§18.16.1, WP-5523). `WrittenRefs::def_only_routes(id)` returns what the
+definition context did find, for a client that wants to propose a new
+spelling:
+
+```rust
+pub struct DefOnlyRoutes {
+    pub site: DefOnlySite,           // why the routes are not proven
+    pub object_dependent_base: DependentBaseAnswer, // Unknown, Yes or No
+    pub complete: bool,              // else a route could not be computed
+    pub ambiguous: bool,             // `routes` lead to different entities
+    pub routes: Box<[DefOnlyRoute]>, // in lookup order; empty unless complete
+}
+pub struct DefOnlyRoute {
+    pub found: DeclId,               // as lookup returned it, like Route::found
+    pub scope: DeclId,               // first component: where `found` appears, a
+                                     // namespace or, for a block, the function;
+                                     // later ones: the namespace before it
+    pub steps: Box<[QualStep]>,      // the namespace steps from scope to found
+}
+```
+
+**What they say.** The target is what lookup in the definition context
+finds, nothing else: it is no statement about any specialization, and no
+guess at one. In
+
+```cpp
+namespace legacy { struct B { int m(); }; }
+namespace AL = legacy;
+template <class T> int g(T t) { return t.AL::B::m(); }
+```
+
+the definition-only route of `AL` is the namespace alias also where `T` has
+a member `AL` and `g<T>` calls a member of that. A client proves the
+result of an edit some other way, per specialization.
+
+**Which entries.** Those whose routes WP-5523 removed, with the one
+exception named below: the unrooted
+first component of a qualifier after `.` or `->` for which one of the forms
+below holds and which lookup outside the object's class found at namespace
+scope or in a block, and every component rooted at it that a namespace holds.
+
+In a block these are a namespace alias
+(`namespace Z = legacy; this->Z::B::m()`) and a using-declaration of a class,
+a typedef, a type alias, a class template or an alias template
+(`using legacy::AL; this->AL::m()`); `scope` is then the function, not a
+namespace. Two forms in a block give no record:
+
+- A typedef or an alias declaration written in the block itself
+  (`using X = legacy::B; this->X::m()`). A reference to a type that a block
+  declares has no routes in any position (§18.16.1).
+- A using-declaration of a name that the object's class finds itself, such as
+  the injected-class-name of its base `legacy::B` in
+  `using legacy::B; this->B::m()`, or a typedef, a type alias or an alias
+  template that the class has as a member, its own or a base's
+  (`using legacy::AL; this->AL::m()` with a member `AL` of the class). The
+  object's class is searched first, so the lookup does not use the block's
+  declaration.
+
+Known limit (WP-5949): for a class template that the object's class finds as
+an injected-class-name
+(`using legacy::TB; this->TB<int>::m()` with the base `legacy::TB<int>`) the
+record has the route through the using-declaration all the same, although the
+lookup took the template from the object's class, as g++ does. For an object
+whose class has a dependent base clang takes the block's declaration.
+
+A first component that names a namespace or a namespace alias has a record in
+each form. One that names a type or a template (`this->AL::m()` with
+`using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
+object's class is not a dependent type, which is so for the pattern of a
+class template and not for an object of dependent type (`t.AL::m()`) or a
+member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
+condition of WP-5497, under which such a component had a route until
+WP-5523. The other ones had none, with one exception that has no record: a
+class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
+holds a qualified name or a `decltype` had a route, while `t.X<Tag>::k()` had
+none. That was an accident of how the argument is spelled. The form is
+decided once, for the first component, and is the same for all components
+behind it. Where several hold, the first in this order is recorded:
+
+- `DependentObject`: the object's type is dependent and not the current
+  instantiation (`t.legacy::B::m()`);
+- `TemplatedClass`: the object's class is declared in a dependent context
+  and is not the current instantiation: a local class of a template, or a
+  nested, sibling or not yet defined member class. A local class with a
+  dependent base, used outside its own members, has this form;
+- `DependentBase`: the object's class is the current instantiation and has a
+  base of dependent type, itself or through a base (`this->`, `(*this).`).
+
+**Whether the object's class has a dependent base**
+(`object_dependent_base`). `site` does not say it: `TemplatedClass` covers a
+local `struct L : T, legacy::B {}` and a local `struct L : legacy::B {}`. In
+the first one a specialization can find `legacy` in `T`, so `l.legacy::B::m()`
+can call another function than the definition's (clang calls `T`'s, g++ the
+definition's); in the second one it cannot. Only `No` says that no dependent
+base is written, `Unknown` is to be read like `Yes`, and `No` speaks of the
+template's definition: an explicit specialization of a member class
+(`template <> struct A<int>::P { ... };`) can have other bases and members. A
+local class cannot be specialized.
+
+- `Yes`: the class, or a base of it at any depth, has a base of dependent
+  type. The type is read as written: a member or local class of the template
+  is a dependent type ([temp.dep.type]), and `A<T>` in the base clause of
+  `template <class T> struct A<T>::O : A<T>` is one too, so `struct R : P {}`
+  in a class template answers `Yes` also where the member class `P` has no
+  dependent base.
+- `No`: every base at every depth is recorded, and none is of dependent type.
+- `Unknown`: the object's type is dependent (`DependentObject` always), or the
+  class or a base has no definition yet, is still being defined, or is
+  invalid.
+
+The answer is decided with the site form, for the first component, and is the
+same for all components behind it. An incomplete record has it too.
+
+A component that the object's class itself provided (an
+injected-class-name, a member type) has no definition-only routes, like it
+has no routes for a concrete object. A `::`-rooted qualifier, a name inside
+a template argument list or a `decltype(...)` specifier, and a qualifier on
+an object that is none of the three have proven routes and no
+definition-only ones.
+
+**Ambiguous lookup.** A record with `ambiguous` set is complete and lists the
+routes of every candidate, so `complete` alone does not say that they lead to
+one entity. It exists only in an ill-formed program, for a component behind a
+namespace that has an entry although its name is ambiguous. Examples are a
+class template (`t.both::TT<int>::m()`) and a class name before a destructor
+(`t->both::B::~B()`), where two using-directives of `both`, or two inline
+namespaces in it, hold different ones. Any other ambiguous component has an
+incomplete record or none. Several routes to one entity are not ambiguous. The
+dump does not print the flag.
+
+**Kept apart from proven routes.** The records have their own table, types
+and storage. For such an entry `routes(id)` is empty, `route_set_id(id)` is
+`None` and `route_state(id)` is `NotInScope`, so invariant P, the
+requalification queries and their certificates, the using-declaration and
+using-directive evidence, and the accounts of keys answer as if there were
+no record. No entry has both kinds. Computing a definition-only route
+interns nothing in the pools of the proven routes: the ids of every other
+row, route and key do not depend on it.
+
+**Carriage.** PCH snapshots carry the table (`WrittenRefsSection::def_only`,
+`FORMAT_VERSION` 362) and module declaration images do (`def_only` in
+`refs`, `IMAGE_VERSION` 238); a replayed module records it again. A
+section with an entry out of range or out of order, an entry that also has
+routes, an unknown site form or dependent-base answer, or an incomplete record with routes is
+refused. A record naming a declaration that the image does not carry is
+written as incomplete, and never makes the image unavailable.
+
+Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
+`crates/kiln_ast/src/written_refs_carry.rs`
+(`def_only_routes_stay_apart_and_validate`, `def_only_routes_intern_nothing`,
+`def_only_enums_refuse_unknown_values`),
+`crates/kiln_sema/src/bmi_image/refs.rs`
+(`def_only_routes_round_trip_and_validate`,
+`def_only_flags_survive_writer_and_importer`).
 
 ### 18.17 Lookup-time marks (WP-3918)
 
