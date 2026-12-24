@@ -2433,6 +2433,28 @@ impl Ast {
         self.decls.members(ctx)
     }
 
+    /// Whether `d`, listed in the lexical member list of a class
+    /// ([`Ast::members`]), is declared by a *member-declaration* of that
+    /// class and so is its member. A friend declaration of a function is
+    /// listed too, but names no member of the class ([class.friend]/6,
+    /// [class.mem.general]/3): its function belongs to a namespace or to
+    /// another class. The declaration a friend declaration adds has the
+    /// friend mark or, a template or an elaborated-type-specifier's tag, a
+    /// semantic context other than the list's owner.
+    pub fn is_own_member(&self, d: DeclId) -> bool {
+        let n = self.decls.get(d);
+        n.misc().friend() == crate::decl::FriendKind::None && !n.has(DeclFlags::HAS_LEXICAL_CTX)
+    }
+
+    /// The members of class definition `class` in declaration order:
+    /// [`Ast::members`] without the declarations that are only lexically
+    /// in it ([`Ast::is_own_member`]). Whatever derives a property of the
+    /// class from its member functions (its layout, triviality, vtable,
+    /// key function, special members, debug info) walks this list.
+    pub fn own_members(&self, class: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        self.members(class).filter(|&d| self.is_own_member(d))
+    }
+
     /// Whether `d` belongs to a failed silent substitution of one of the
     /// no-entity kinds (1, 2, 3, 5: `FunctionSignature`, `ExplicitSpecifier`,
     /// `VariablePartialAmbiguity`, `LocalOfFailedSignature`; spec/ast.md

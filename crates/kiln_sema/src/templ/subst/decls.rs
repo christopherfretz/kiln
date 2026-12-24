@@ -1353,7 +1353,9 @@ impl Substituter<'_, '_, '_> {
             }
             // The pure-specifier: declared again so the instantiation is
             // created pure (`is_pure` is not a late bit; [class.abstract]/2).
-            if s.is_pure() {
+            // A friend declaration has no pure-specifier of its own: its
+            // bit is the one of the member it redeclares.
+            if s.is_pure() && friend.is_none() {
                 dr.pure = Some(loc);
             }
         }
