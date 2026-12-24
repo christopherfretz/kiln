@@ -3476,11 +3476,11 @@ impl Sema<'_, '_> {
     fn is_relooked_region_entry(
         &self,
         id: kiln_ast::written_refs::SubstKeyId,
-        entry: kiln_ast::written_refs::WrittenRefId,
+        entry: WrittenRefId,
     ) -> bool {
         let refs = &self.ast.written_refs;
         let e = *refs.get(entry);
-        let of_member = |m, member: &kiln_ast::written_refs::WrittenRef| {
+        let of_member = |m, member: &WrittenRef| {
             let dtor = refs.tilde(m).is_some();
             if !dtor && member.flags & REF_MEMBER == 0 {
                 return false;
