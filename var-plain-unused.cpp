@@ -1,0 +1,3 @@
+template <class...> using V = void; struct A { int x; };
+template <bool B, class T> requires (!B) constexpr int C = 1;
+template <class T> decltype(C<true, long>) f(T);
