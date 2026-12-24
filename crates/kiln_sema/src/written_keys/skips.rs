@@ -864,7 +864,7 @@ impl Sema<'_, '_> {
     /// type, and nothing but one of its template type parameters (or its expansion)
     /// with `const`, `volatile`, `*`, `&` and `&&` around it: substituting it
     /// looks up no name and instantiates nothing.
-    fn is_parameter_only(&self, decl: DeclId, part: RegionPart, index: u16) -> bool {
+    pub(super) fn is_parameter_only(&self, decl: DeclId, part: RegionPart, index: u16) -> bool {
         let ast = &self.ast;
         let own = self.template_param_depth(decl);
         let Some(pattern) = ast.template_info(decl).and_then(|i| i.pattern) else { return false };

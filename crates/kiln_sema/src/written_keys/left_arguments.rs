@@ -1,13 +1,13 @@
 //! The arguments of a call that a failed satisfaction left out (spec/ast.md
 //! §18.14.15, "What was reached" and `parameter-only`, WP-6247).
 
-use kiln_ast::decl::ParamData;
+use kiln_ast::decl::{DeclKind, ParamData};
 use kiln_ast::expr::{ExprKind, ValueCategory};
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeView};
 use kiln_ast::written_refs::{
-    QualLink, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefRole, RouteKind, SkipReason,
-    SubstKind, SubstRef, WrittenRefId,
+    QualLink, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefRole, RegionPart, RouteKind,
+    SkipReason, SubstKind, SubstRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::{Loc, Span};
@@ -158,9 +158,8 @@ impl Sema<'_, '_> {
     /// Whether overload resolution of the call `call` failed after every
     /// argument was substituted, by the row `row` of a qualified name: its
     /// lookup at the definition found functions and function templates
-    /// alone, and no template among them can take that many arguments. One
-    /// that can may have a constraint that a level checks or leaves out
-    /// without a record.
+    /// alone, and each template among them is out by the number of the
+    /// arguments ([`Self::is_out_by_count`]).
     pub(super) fn is_failed_qualified_call(&self, row: &SubstRef, call: ExprId) -> bool {
         let ast = &self.ast;
         let refs = &ast.written_refs;
@@ -187,8 +186,27 @@ impl Sema<'_, '_> {
                 let kind = self.kind_of(ast.strip_shadow(route.found));
                 matches!(route.kind, RouteKind::Qualified { .. })
                     && (kind.is_function()
-                        || (kind == kiln_ast::decl::DeclKind::FunctionTemplate
-                            && self.arity_discards_candidate(route.found, nargs)))
+                        || (kind == DeclKind::FunctionTemplate
+                            && self.is_out_by_count(ast.strip_shadow(route.found), nargs)))
+            })
+    }
+
+    /// Whether function template `template` cannot take `nargs` arguments,
+    /// and no compiler looks at anything of a call with that many before it
+    /// sees that. A template that can take them may have a constraint that a
+    /// level checks or leaves out without a record. And g++ 13 deduces from
+    /// the arguments before it counts them, which completes the class of an
+    /// argument for a parameter `Z<T>`: each parameter has to be nothing but
+    /// a type parameter ([`Self::is_parameter_only`]) or not dependent.
+    fn is_out_by_count(&self, template: DeclId, nargs: u32) -> bool {
+        let ast = &self.ast;
+        let Some(f) = self.templated_function(template).and_then(|f| ast.decls.function(f)) else {
+            return false;
+        };
+        self.arity_discards_candidate(template, nargs)
+            && ast.lists.iter::<DeclId>(f.params).zip(0..).all(|(p, i)| {
+                ast.decls.get(p).ty().is_some_and(|t| !ast.types.is_dependent(t))
+                    || self.is_parameter_only(template, RegionPart::ParamType, i)
             })
     }
 }

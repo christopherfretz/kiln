@@ -25426,14 +25426,18 @@ where kiln sees that it is there (**Known false certificates**, points 1 and 2).
   qualified name without template arguments (WP-6247), when the row of the
   name has all the functions and function templates that the lookup at the
   definition found, no function template among them can take that many
-  arguments, and no argument is a pack expansion. A template that can take
-  them may have a constraint that one level checks before the signature and
-  another does not, and that is in no line of the key: the arguments count
-  then, although they were substituted. They count too in a call of a static
-  member function, whose row does not say what was found. An argument is
-  substituted as a whole, whatever its type depends on. This ground does not
-  rest on an order the language leaves open, and it is the only one inside a
-  requirement of a constraint.
+  arguments, every function parameter of such a template is nothing but a
+  parameter (as for `parameter-only`) or not dependent, and no argument is a
+  pack expansion. Otherwise the arguments count, although they were
+  substituted: a template that can take them may have a constraint that one
+  level checks before the signature and another does not, and that is in no
+  line of the key; and g++ 13 deduces from the arguments before it counts
+  them, so for a parameter `Z<T>` it completes the class of the argument,
+  which g++ 14 and 16.1, clang 19 and 22 and kiln do not. They count too in a
+  call of a static member function, whose row does not say what was found. An
+  argument is substituted as a whole, whatever its type depends on. This
+  ground does not rest on an order the language leaves open, and it is the
+  only one inside a requirement of a constraint.
 - *It stands in an earlier requirement*, or in the parameters, of the
   requires-expression that failed. A requirement of another
   requires-expression is judged there.

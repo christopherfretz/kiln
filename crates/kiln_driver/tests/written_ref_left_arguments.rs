@@ -36,6 +36,14 @@ template <class T> int fv(T *, T, ...);
 int fp(char *, float);
 template <class T, class... R> int fp(T *, T, R...);
 template <class T> int g(T, float);
+int z1(char *, float);
+template <class T> int z1(Y<T>, int, int, int);
+int z2(char *, float);
+template <class T> int z2(const Y<T> &);
+int z3(char *, float);
+template <class T> int z3(int, int, Y<T> *);
+int z4(char *, float);
+template <class T> int z4(Same<T> *, const T &, T &&, Y<int>);
 struct M { static int s(float); static int s(double); template <class T> static int t(T, float, int); };
 }
 namespace u { using n::f; using n::f2; }
@@ -120,6 +128,12 @@ const NO_CANDIDATE_FITS: &[Form] = &[
     ("requires(T t, U u) { n::g(u, t); }", "int *, char *", COUNTS),
     ("requires(T t, U u) { n::g<U>(u, t, t); }", "int *, char *", COUNTS),
     ("requires(T t, U u) { n::M::t(u, t); }", "int *, char *", COUNTS),
+    // g++ 13 deduces from the arguments before it counts them: a parameter
+    // that names a class template completes the class of an argument.
+    ("requires(T t, U u) { n::z1(u, t); }", "int *, X<int>", COUNTS),
+    ("requires(T t, U u) { n::z2(u, t); }", "int *, X<int>", COUNTS),
+    ("requires(T t, U u) { n::z3(u, t); }", "int *, X<int>", COUNTS),
+    ("requires(T t, U u) { n::z4(u, t); }", "int *, X<int>", NONE),
     // The row of a failed call of a class member does not say what was found.
     ("requires(T t, U u) { n::M::s(t); }", "int *, char *", COUNTS),
     // The failure is another one.
