@@ -22,7 +22,7 @@ template <class T> struct G { int i = g<T>(); };
 
 struct Unused {
   int argument = g<Id<1>>() + gd(Id<2>()) + g<Id<3>>();
-  int member = g<Id<4>>() + (G<Id<5>>{}, 0) + g<Id<6>>();
+  int member = g<Id<4>>() + G<Id<5>>{}.i + g<Id<6>>();
 };
 void unused(int = g<Id<7>>() + gd(Id<8>()) + g<Id<9>>());
 struct Used {
