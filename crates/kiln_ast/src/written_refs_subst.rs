@@ -54,6 +54,28 @@ fn sub_unaccounted(key: &mut SubstKey, min: u16, delta: u16) {
     }
 }
 
+impl super::SubstTable {
+    /// Whether key `id` has a bare missing place, which its account holds a
+    /// charge for (§18.14.12, WP-5838).
+    pub(super) fn place_charged(&self, id: SubstKeyId) -> bool {
+        static BASE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("KILN_WALK_BASE").is_some());
+        !*BASE && self.key_place_incomplete.get(&id).is_some_and(|r| !r.is_exempt())
+    }
+
+    /// The part of key `id`'s account that no later commit takes back.
+    fn account_floor(&self, id: SubstKeyId) -> u16 {
+        u16::from(self.key_diverged.contains(&id)) + u16::from(self.place_charged(id))
+    }
+
+    /// Keeps the strongest of `reason` and key `key`'s present mark.
+    fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
+        self.key_place_incomplete
+            .entry(key)
+            .and_modify(|cur| *cur = (*cur).min(reason))
+            .or_insert(reason);
+    }
+}
+
 impl WrittenRefs {
     /// True when substitution keys are recorded: the sub-switch is on and
     /// so is the table.
@@ -196,7 +218,7 @@ impl WrittenRefs {
             && let Some(waiters) = self.subst.unlinked_waiters.remove(&identity)
         {
             for caller in waiters {
-                let min = u16::from(self.subst.key_diverged.contains(&caller));
+                let min = self.subst.account_floor(caller);
                 sub_unaccounted(&mut self.subst.keys[caller.index()], min, 1);
             }
             self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
@@ -712,14 +734,35 @@ impl WrittenRefs {
     /// ([`Self::subst_late_charges`]).
     pub fn mark_subst_diverged(&mut self, id: SubstKeyId) {
         if self.subst.key_diverged.insert(id) {
-            add_unaccounted(&mut self.subst.keys[id.index()], 1);
-            self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
-            if !self.subst.conserved_certified.is_empty()
-                && self.subst.conserved_certified.contains(&self.subst.keys[id.index()].identity())
-            {
-                self.subst.late_charges = self.subst.late_charges.saturating_add(1);
-            }
+            self.charge_committed_key(id);
         }
+    }
+
+    /// Charges the account of committed key `id` by one for a mark it just
+    /// got (`diverged`, or a bare missing place). A key some extent already
+    /// conserved as certified counts as a late charge.
+    fn charge_committed_key(&mut self, id: SubstKeyId) {
+        add_unaccounted(&mut self.subst.keys[id.index()], 1);
+        self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+        if !self.subst.conserved_certified.is_empty()
+            && self.subst.conserved_certified.contains(&self.subst.keys[id.index()].identity())
+        {
+            self.subst.late_charges = self.subst.late_charges.saturating_add(1);
+        }
+    }
+
+    /// Whether key `id`'s account holds the charge of a bare missing place
+    /// (`place=unplaced` without a reason, §18.14.12, WP-5838).
+    pub fn subst_place_charged(&self, id: SubstKeyId) -> bool {
+        self.subst.place_charged(id)
+    }
+
+    /// Whether key `id`'s account is zero apart from the charge of a bare
+    /// missing place: every name of its region, every delegation and every
+    /// repeat is accounted for, though the key does not say where it was
+    /// substituted. For the checks that ask about the key's rows alone.
+    pub fn subst_rows_accounted(&self, id: SubstKeyId) -> bool {
+        self.subst.keys[id.index()].unaccounted() == Some(u16::from(self.subst.place_charged(id)))
     }
 
     /// Records that an extent conserved committed key `id` as certified
@@ -784,11 +827,12 @@ impl WrittenRefs {
     }
 
     /// Adjusts key `id`'s numeric unaccounted count by `delta`, clamped to
-    /// `[min, SUBST_UNACCOUNTED_MAX]` where `min` is 1 for a diverged key and
-    /// 0 otherwise. No-op when `id` has no numeric account.
+    /// `[min, SUBST_UNACCOUNTED_MAX]` where `min` counts the charges that no
+    /// later commit takes back: one for a diverged key, one for a bare missing
+    /// place. No-op when `id` has no numeric account.
     #[doc(hidden)]
     pub fn adjust_subst_unaccounted(&mut self, id: SubstKeyId, delta: i32) {
-        let min = i32::from(u16::from(self.subst.key_diverged.contains(&id)));
+        let min = i32::from(self.subst.account_floor(id));
         let key = &mut self.subst.keys[id.index()];
         if let Some(count) = key.unaccounted() {
             let next = (i32::from(count) + delta).clamp(min, i32::from(SUBST_UNACCOUNTED_MAX));
@@ -1911,6 +1955,12 @@ impl WrittenRefs {
     /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide <
     /// ClassDefinition`)
     /// so an exemption never hides a stronger reason.
+    ///
+    /// The first reason that is not exempt (a bare `place=unplaced`) also
+    /// charges the key's account by one, once per key (WP-5838): a reader of
+    /// the account alone then sees that a place is missing. The mark is never
+    /// taken back, and neither is the charge: a place linked at another site
+    /// does not say where the lost one was.
     pub fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
         if !self.subst_keys_on() {
             return;
@@ -1918,15 +1968,44 @@ impl WrittenRefs {
         if key.index() >= self.subst.keys.len() {
             return;
         }
-        self.subst
-            .key_place_incomplete
-            .entry(key)
-            .and_modify(|cur| {
-                if reason < *cur {
-                    *cur = reason;
-                }
-            })
-            .or_insert(reason);
+        let was_charged = self.subst.place_charged(key);
+        self.subst.note_place_incomplete(key, reason);
+        if !was_charged && self.subst.place_charged(key) {
+            self.charge_committed_key(key);
+        }
+    }
+
+    /// Loader-only: gives key `key`, committed from a module image with the
+    /// account the image stores, the mark the image stores for it. That
+    /// account already holds the charge of a bare missing place, so nothing
+    /// is added, unless it is zero (an unknown reason byte, which fails
+    /// closed to [`PlaceIncomplete::Unplaced`]).
+    pub fn restore_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
+        if !self.subst_keys_on() || key.index() >= self.subst.keys.len() {
+            return;
+        }
+        self.subst.note_place_incomplete(key, reason);
+        if self.subst.place_charged(key) && self.subst.keys[key.index()].unaccounted() == Some(0) {
+            self.charge_committed_key(key);
+        }
+    }
+
+    /// Marks every committed key that has neither a place nor a reason
+    /// [`PlaceIncomplete::Unplaced`] (§18.14.12, WP-5838), at the end of the
+    /// unit, when no key can get a place any more. Nothing when a prefix or a
+    /// module unit left its keys unrecorded.
+    pub fn mark_keys_without_a_place(&mut self) {
+        if !self.subst_keys_on() || !self.subst_keys_complete() {
+            return;
+        }
+        for i in 0..self.subst.keys.len() {
+            let id = SubstKeyId::from_index(i);
+            if !self.subst.places_by_attempt.contains_key(&id)
+                && !self.subst.key_place_incomplete.contains_key(&id)
+            {
+                self.note_place_incomplete(id, PlaceIncomplete::Unplaced);
+            }
+        }
     }
 
     /// The `PLACE_INCOMPLETE` reason for `key`, if any (§18.14.12).
@@ -3621,8 +3700,15 @@ impl WrittenRefs {
                     if misses != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-misses={misses}");
                     }
+                    let place = self.subst_place_charged(id);
+                    if place {
+                        let _ = writeln!(body, "keys  {key} unaccounted-place=1");
+                    }
                     let remainder = usize::from(count).saturating_sub(
-                        named + usize::from(misses) + usize::from(self.subst_diverged(id)),
+                        named
+                            + usize::from(misses)
+                            + usize::from(self.subst_diverged(id))
+                            + usize::from(place),
                     );
                     if remainder != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-other={remainder}");
@@ -3997,6 +4083,84 @@ impl WrittenRefs {
         out
     }
 
+    fn walk_report(&self, ast: &crate::Ast, names: &crate::diag_names::DiagNames<'_>, out: &mut String) {
+        let n = self.subst.keys.len();
+        let cert = self.subst_certified(ast);
+        // The client's walk: unaccounted() == 0, not diverged, every keyless edge trivial, over subst_delegations only.
+        let control = std::env::var_os("KILN_WALK_CONTROL").is_some();
+        let mut kinds: BTreeMap<(&str, &str), [usize; 4]> = BTreeMap::new();
+        let (mut att, mut att_only, mut att_bad) = (0usize, 0usize, 0usize);
+        let mut why = vec![""; n];
+        let mut rel: Vec<Vec<u32>> = vec![Vec::new(); n];
+        for (id, k) in self.subst_keys() {
+            let i = id.index();
+            match k.unaccounted() { None => why[i] = "no-account", Some(0) => {} Some(_) => why[i] = "charged" }
+            if self.subst_diverged(id) { why[i] = "diverged"; }
+            for &t in self.subst_attempts_at(SelectionPlace::Subst(id)) {
+                if t == id || self.subst_key(t).kind == SubstKind::BaseClause { continue; }
+                att += 1;
+                let only = !self.subst_delegations(id).iter().any(|&d| self.subst_delegation_key(d) == Some(t));
+                let e = kinds.entry((k.kind.spelling(), self.subst_key(t).kind.spelling())).or_insert([0usize; 4]);
+                e[0] += 1; e[1] += usize::from(only); e[2] += usize::from(!cert[t.index()]); e[3] += usize::from(only && !cert[t.index()]);
+                if !self.subst_delegations(id).iter().any(|&d| self.subst_delegation_key(d) == Some(t)) {
+                    att_only += 1;
+                    if !cert[t.index()] { att_bad += 1; let _ = writeln!(out, "walk attempt-only-uncertified {}#{} -> {}#{}", k.kind.spelling(), i, self.subst_key(t).kind.spelling(), t.index()); }
+                }
+            }
+            if control { continue; }
+            for &d in self.subst_delegations(id) {
+                match self.subst_delegation_key(d) {
+                    Some(t) => rel[t.index()].push(i as u32),
+                    None => if !self.is_delegation_trivial(ast, d) && why[i].is_empty() { why[i] = "keyless"; }
+                }
+            }
+        }
+        let own: Vec<bool> = why.iter().map(|w| w.is_empty()).collect();
+        let mut walk = own.clone();
+        let mut work: Vec<usize> = (0..n).filter(|&i| !walk[i]).collect();
+        while let Some(t) = work.pop() {
+            for &r in &rel[t] { let r = r as usize; if walk[r] { walk[r] = false; work.push(r); } }
+        }
+        let fam = |i: usize| {
+            let k = self.subst_key(SubstKeyId::from_index(i));
+            format!("{}:{}#{}{}", k.kind.spelling(), Self::census_template_family(ast, names, k.template), i, k.outcome.suffix().replace(' ', "/"))
+        };
+        let (mut a0, mut a, mut af, mut b, mut div0, mut pair0) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        for i in 0..n {
+            let id = SubstKeyId::from_index(i);
+            if self.subst_diverged(id) && self.subst_key(id).unaccounted() == Some(0) { div0 += 1; }
+            if !cert[i] && self.subst_key(id).unaccounted() == Some(0) { pair0 += 1; }
+            if !cert[i] && walk[i] {
+                a0 += 1;
+                let failed = matches!(self.subst_key(id).outcome, SubstOutcome::Failed | SubstOutcome::Rejected);
+                if failed { af += 1 } else { a += 1 }
+                // Shortest path to a key the walk rejects on its own, over the full reliance graph.
+                let mut prev: HashMap<usize, (usize, &'static str)> = HashMap::new();
+                let mut q = std::collections::VecDeque::from([i]);
+                let mut end = None;
+                while let Some(x) = q.pop_front() {
+                    if !own[x] { end = Some(x); break; }
+                    let xid = SubstKeyId::from_index(x);
+                    for &d in self.subst_delegations(xid) {
+                        if let Some(t) = self.subst_delegation_key(d) { let t = t.index(); if t != i && !prev.contains_key(&t) { prev.insert(t, (x, "deleg")); q.push_back(t); } }
+                    }
+                    for &t in self.subst_attempts_at(SelectionPlace::Subst(xid)) {
+                        if t != xid && self.subst_key(t).kind != SubstKind::BaseClause { let t = t.index(); if t != i && !prev.contains_key(&t) { prev.insert(t, (x, "ATTEMPT")); q.push_back(t); } }
+                    }
+                }
+                let mut path = String::new();
+                if let Some(mut e) = end { path = format!("{}[{}]", fam(e), why[e]); while let Some(&(p, how)) = prev.get(&e) { path = format!("{} -{how}-> {path}", fam(p)); e = p; } }
+                let _ = writeln!(out, "walk cert0-complete {path}");
+            }
+            if cert[i] && !walk[i] {
+                b += 1;
+                let _ = writeln!(out, "walk cert1-incomplete {} why={}", fam(i), why[i]);
+            }
+        }
+        for (k, e) in &kinds { let _ = writeln!(out, "walk-kind {} -> {} edges={} no_delegation={} uncertified={} both={}", k.0, k.1, e[0], e[1], e[2], e[3]); }
+        let _ = writeln!(out, "walk-sum keys={n} cert0={} acc0cert0={pair0} hit={a0} hit_notfailed={a} hit_failed={af} reverse={b} diverged0={div0} attempts={att} attempt_only={att_only} attempt_only_bad={att_bad}", cert.iter().filter(|c| !**c).count());
+    }
+
     /// Machine-readable completeness census dump (`-fkiln-dump-written-ref-census`,
     /// WP-4245 §7.2): one line per committed key summarizing kind, completeness,
     /// counts, and unaccounted items by role and reason. Ordinary
@@ -4007,6 +4171,7 @@ impl WrittenRefs {
         let names = crate::diag_names::DiagNames::of_ast(ast);
         let mut leaves: BTreeMap<(&'static str, String), (usize, usize)> = BTreeMap::new();
         let mut diverged_by_template: BTreeMap<(&'static str, String), usize> = BTreeMap::new();
+        self.walk_report(ast, &names, &mut out);
         let certified = self.subst_certified(ast);
         for (id, k) in self.subst_keys() {
             let no_account = k.unaccounted().is_none();
@@ -4725,6 +4890,157 @@ mod tests {
         t.mark_subst_diverged(conserved);
         assert_eq!(t.subst_late_charges(), 1);
         assert_eq!(t.subst_key(conserved).unaccounted(), Some(1));
+    }
+
+    /// §18.14.12 (WP-5838): a bare missing place charges its key's account
+    /// once, whatever other marks come before or after it; an exempt reason
+    /// charges nothing; an account of `?` stays; a `diverged` mark adds its
+    /// own one; and an extent that conserved the key hears of it.
+    #[test]
+    fn a_bare_missing_place_charges_its_key_once() {
+        let commit = |t: &mut WrittenRefs, template: u32, unaccounted: u16| {
+            t.commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(template),
+                ArgListId::new(1),
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted, ..Default::default() },
+            )
+            .unwrap()
+        };
+        let account = |t: &WrittenRefs, k| t.subst_key(k).unaccounted();
+        let mut t = table(true);
+
+        let twice = commit(&mut t, 2, 0);
+        assert!(!t.subst_place_charged(twice) && t.subst_rows_accounted(twice));
+        t.note_subst_conserved_certified(twice);
+        t.note_place_incomplete(twice, PlaceIncomplete::Unplaced);
+        t.note_place_incomplete(twice, PlaceIncomplete::Unplaced);
+        t.note_place_incomplete(twice, PlaceIncomplete::UnsweptHook);
+        assert_eq!(account(&t, twice), Some(1));
+        assert_eq!(t.subst_place_incomplete(twice), Some(PlaceIncomplete::Unplaced));
+        assert!(t.subst_place_charged(twice) && t.subst_rows_accounted(twice));
+        assert_eq!(t.subst_late_charges(), 1);
+
+        let exempt = commit(&mut t, 3, 0);
+        for reason in PlaceIncomplete::ALL.into_iter().filter(|r| r.is_exempt()) {
+            t.note_place_incomplete(exempt, reason);
+            assert_eq!(account(&t, exempt), Some(0), "{reason:?}");
+        }
+        t.note_place_incomplete(exempt, PlaceIncomplete::Unplaced);
+        assert_eq!(account(&t, exempt), Some(1));
+
+        let unknown = commit(&mut t, 4, SUBST_NO_ACCOUNT);
+        t.note_place_incomplete(unknown, PlaceIncomplete::Unplaced);
+        assert_eq!(account(&t, unknown), None);
+        assert!(!t.subst_rows_accounted(unknown));
+
+        // Beside other charges, and never taken back with them.
+        let both = commit(&mut t, 5, 2);
+        t.note_place_incomplete(both, PlaceIncomplete::Unplaced);
+        t.mark_subst_diverged(both);
+        assert_eq!(account(&t, both), Some(4));
+        assert!(!t.subst_rows_accounted(both));
+        t.adjust_subst_unaccounted(both, -100);
+        assert_eq!(account(&t, both), Some(2));
+    }
+
+    /// WP-5838: a rollback that drops keys keeps the mark and the charge of
+    /// each key that stays, and does not count them again.
+    #[test]
+    fn a_rollback_keeps_the_charge_of_a_missing_place() {
+        let mut t = table(true);
+        dep_entry(&mut t);
+        let mark = t.mark(5);
+        let gone = dep_entry(&mut t);
+        let done = SubstOutcome::Substituted;
+        let commit = |t: &mut WrittenRefs, template: u32, rows: &[SubstRef]| {
+            t.commit_subst(SubstKind::Alias, done, DeclId::new(template), args(1), 0, rows, &[])
+                .unwrap()
+        };
+        let dropped = commit(&mut t, 2, &[row(gone, 7)]);
+        let kept = commit(&mut t, 3, &[]);
+        let before = t.subst_key(kept).unaccounted().unwrap();
+        for key in [dropped, kept] {
+            t.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+        }
+        assert_eq!(t.subst_key(kept).unaccounted(), Some(before + 1));
+        t.truncate(mark);
+        assert!(t.subst_key_of(SubstKind::Alias, DeclId::new(2), args(1), 0).is_none());
+        let now = t.subst_key_of(SubstKind::Alias, DeclId::new(3), args(1), 0).unwrap();
+        assert_ne!(now, kept);
+        t.note_place_incomplete(now, PlaceIncomplete::Unplaced);
+        assert!(t.subst_place_charged(now));
+        assert_eq!(t.subst_key(now).unaccounted(), Some(before + 1));
+    }
+
+    /// §18.14.12 (WP-5838): a mark a loader restores is in the stored account
+    /// already, except on an account of zero.
+    #[test]
+    fn a_restored_missing_place_is_not_charged_again() {
+        let mut t = table(true);
+        for (template, stored, want) in [(2, 3, 3), (3, 1, 1), (4, 0, 1)] {
+            let key = t
+                .commit_subst_with_account(
+                    SubstKind::Alias,
+                    SubstOutcome::Substituted,
+                    DeclId::new(template),
+                    ArgListId::new(1),
+                    0,
+                    &[],
+                    &[],
+                    SubstAccountCommit { unaccounted: stored, ..Default::default() },
+                )
+                .unwrap();
+            t.restore_place_incomplete(key, PlaceIncomplete::Unplaced);
+            assert_eq!(t.subst_key(key).unaccounted(), Some(want));
+            t.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+            assert_eq!(t.subst_key(key).unaccounted(), Some(want));
+        }
+    }
+
+    /// §18.14.12 (WP-5838), the end of the unit: a key that is not placed yet
+    /// is not charged, and is not charged at the end when it got a place in
+    /// between; one that never got a place or a reason is; a key marked at one
+    /// site and linked at another stays charged.
+    #[test]
+    fn keys_without_a_place_are_charged_at_the_end_of_the_unit() {
+        use super::super::SelectionPlace;
+        let mut t = table(true);
+        let entry = dep_entry(&mut t);
+        let commit = |t: &mut WrittenRefs, template: u32| {
+            t.commit_subst(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(template),
+                ArgListId::new(1),
+                0,
+                &[],
+                &[],
+            )
+            .unwrap()
+        };
+        let later = commit(&mut t, 2);
+        let never = commit(&mut t, 3);
+        let elsewhere = commit(&mut t, 4);
+        let reasoned = commit(&mut t, 5);
+        t.note_place_incomplete(elsewhere, PlaceIncomplete::Unplaced);
+        t.note_place_incomplete(reasoned, PlaceIncomplete::ConstEval);
+        let before = t.subst_key(later).unaccounted();
+        assert!(!t.subst_place_charged(later));
+        for key in [later, elsewhere] {
+            t.restore_selection_attempt_link(SelectionPlace::Written(entry), key);
+        }
+        t.mark_keys_without_a_place();
+        t.mark_keys_without_a_place();
+        assert_eq!(t.subst_key(later).unaccounted(), before);
+        assert_eq!(t.subst_place_incomplete(later), None);
+        assert!(t.subst_place_charged(never) && t.subst_place_charged(elsewhere));
+        assert_eq!(t.subst_place_incomplete(reasoned), Some(PlaceIncomplete::ConstEval));
+        assert!(!t.subst_place_charged(reasoned));
     }
 
     /// spec/ast.md §18.14.1, §18.14.2: a key is 24 bytes and a keyed row is

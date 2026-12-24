@@ -20274,7 +20274,9 @@ in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
 `unaccounted=?` when `unaccounted()` is `None`, `foreign=<f>` only when
 non-zero, and ` unsatisfied` for an `Unsatisfied` key), then one line per
-root slot, `keys  key=<...> root[<i>]=<text>`, in slot order. The blocks are sorted
+root slot, `keys  key=<...> root[<i>]=<text>`, in slot order. A key whose
+account holds the charge of a bare missing place has the line
+`keys  key=<...> unaccounted-place=1` (§18.14.12). The blocks are sorted
 by their key. A slot's text: an `Args` slot's elements as written, not
 canonicalised (an alias template-id with its arguments, a `decltype`
 with its operand), comma-separated, `<empty>` for none; `-` for
@@ -23314,7 +23316,8 @@ special-member, type-trait, and partial-specialization match attempts:
   closed to `Unplaced`):
   1. `Unplaced` (tag `0`, dump `place=unplaced`): no performer was open, a link
      was rejected by the sink, or a head check failed (`"misheaded link"`).
-     Fails `KILN_VERIFY_WRITTEN_REFS=1`.
+     Fails `KILN_VERIFY_WRITTEN_REFS=1`. The key's account is charged by one
+     (WP-5838, "The charge of a bare missing place" below).
   2. `UnsweptTypeHead` (tag `1`, dump `place=unplaced reason=unswept:type-head`):
      a type-headed construct whose type specifier did not hand over a handle.
   3. `UnsweptSpecReplay` (tag `2`, dump `place=unplaced reason=unswept:spec-replay`):
@@ -23371,6 +23374,53 @@ special-member, type-trait, and partial-specialization match attempts:
      it drops the `Subst(outer)` link, and the importer when a `place_attempts`
      tag-`3` link names a parent key that did not import. The child's chain
      is cut, so it proves nothing (see "Nested attempts and made-by links").
+
+  **The charge of a bare missing place (WP-5838).** When a key first gets the
+  mark `Unplaced`, its account (§18.14.4) is charged by one, so a reader of
+  `unaccounted` alone sees that a place is missing, and the key is not
+  certified (`cert=0`). The dump names the charge on a line of its own,
+  `keys  key=<...> unaccounted-place=1`, beside `unaccounted-misses` and
+  `unaccounted-other`.
+  - *Once per key.* A second mark charges nothing, whether it is `Unplaced`
+    again or a weaker reason. A key that had an exempt reason (tags 1 to 9) and
+    then gets `Unplaced` is charged at that moment. An exempt reason alone
+    charges nothing. An account of `?` stays `?`.
+  - *Never taken back.* A key that is merely not placed yet has no mark and no
+    charge, so a key placed later in the unit is not charged. A key marked at
+    one site and linked at another stays charged: the place at the first site
+    is still missing. Settling another key's delegation does not take the
+    charge back either, just as with `diverged`.
+  - *Callers.* A key that relies on the charged key is not certified either,
+    exactly as with a `diverged` one: it takes one miss, at the end of the
+    unit if it relied on the key before the mark (§18.14.11), once however
+    many ways lead to the charged key. Its lines tell the two apart: only the
+    key without the place has `unaccounted-place=1`, a caller has
+    `unaccounted-misses`.
+  - *At the end of the unit* every key with neither a place nor a reason is
+    marked `Unplaced` and charged, except in a table with a prefix or module
+    gap in its keys. The end of a PCH prefix marks nothing: the unit that
+    includes it can still place the key.
+  - *Carried accounts.* A PCH and a module declaration image store the account
+    with the charge in it, and a load adds nothing. An unknown reason byte
+    is read as `Unplaced` and charges an account of zero by one. A stored
+    `Unplaced` on an account of zero is malformed: the snapshot or the image is
+    refused.
+
+  What the charge says depends on where a body is instantiated, because only
+  the verifier's head check (`"misheaded link"`) drops a link whose place has
+  another head. The verifier runs under `KILN_VERIFY_WRITTEN_REFS=1` and under
+  `-fkiln-dump-written-refs`:
+  1. *Keys only in the unit that writes the PCH, and the body instantiated
+     there:* no head check runs. The links stay, and a key with all its places
+     has no `Unplaced` mark and no charge for one.
+  2. *Keys only in the writer, and the body instantiated only in the unit that
+     reads the PCH and dumps:* the head check runs in the reader. A misheaded
+     link is dropped, the key is `Unplaced`, and the run fails.
+  3. *The verifier on in the writer:* as in 2, already in the writer.
+
+  A misheaded link is therefore the one case where the account differs with and
+  without the verifier; the row that gives such a place the wrong head is
+  WP-5067's.
 
   Every `Deduction` or `PartialMatch` key where `subst_place_incomplete(key)`
   is `Some(_)` (carrying `PLACE_INCOMPLETE` for any reason — including

@@ -820,6 +820,19 @@ impl WrittenRefs {
                 return Err("a place-incomplete flag names a key out of range");
             }
         }
+        // A bare missing place is in the account (WP-5838). An unknown reason
+        // fails closed to one, so its key is charged here.
+        for &(key, byte) in &s.subst_place_incomplete {
+            let k = &mut s.subst_keys[key.index()];
+            if k.unaccounted() != Some(0) || PlaceIncomplete::from_u8_fail_closed(byte).is_exempt()
+            {
+                continue;
+            }
+            if PlaceIncomplete::from_u8(byte).is_some() {
+                return Err("a key without a place has a zero account");
+            }
+            k.unaccounted = 1;
+        }
         let key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete> = s
             .subst_place_incomplete
             .drain(..)
@@ -4574,6 +4587,23 @@ mod tests {
         unknown_reason.subst_place_incomplete = vec![(ded_key, 250)];
         let decoded = WrittenRefs::from_section(unknown_reason, true).unwrap();
         assert_eq!(decoded.subst_place_incomplete(ded_key), Some(PlaceIncomplete::Unplaced));
+        // WP-5838: the stored account holds the charge of a bare missing
+        // place. An unknown reason charges an account of zero; a known one on
+        // such an account is malformed.
+        for (stored, byte, want) in [
+            (0, 250, Ok(Some(1))),
+            (2, 250, Ok(Some(2))),
+            (2, PlaceIncomplete::Unplaced as u8, Ok(Some(2))),
+            (0, PlaceIncomplete::ConstEval as u8, Ok(Some(0))),
+            (0, PlaceIncomplete::Unplaced as u8, Err("a key without a place has a zero account")),
+        ] {
+            let mut s = section.clone();
+            s.subst_keys[ded_key.index()].unaccounted = stored;
+            s.subst_place_incomplete = vec![(ded_key, byte)];
+            let got = WrittenRefs::from_section(s, true)
+                .map(|refs| refs.subst_key(ded_key).unaccounted());
+            assert_eq!(got, want, "{stored} {byte}");
+        }
     }
 
     #[test]
