@@ -3,7 +3,9 @@ programs, then one line for each question:
 
   the answers without and with -DFLIP (2: the constraint holds, 1: not),
   whether the alias that asks is certified (C) or not (-), or is certified
-  although the answer flips (F), which only the parts "gap ..." have,
+  although the answer flips (F), or is certified without -DFLIP only (H): the
+  constraint fails with it and leaves an operand or the rest of a requirement
+  out, which counts (WP-5745). Only the parts "gap ..." have F and H,
   the same before WP-5645,
   the clause, in which @ is the type of the argument,
   the argument.
@@ -1117,7 +1119,7 @@ struct D : B, B2 { int m; };
 22 | ---CC | ---CC | __is_standard_layout(@) || true | D
 22 | ---CC | ---CC | Any<@> && __is_standard_layout(@) || true | D
 22 | ---CC | ---CC | __is_aggregate(@) || true | D
-22 | ---CC | ---CC | Any<@> && __is_aggregate(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_aggregate(@) >= 0 | D
 22 | ---CC | ---CC | !__is_abstract(@) | D
 22 | ---CC | ---CC | Any<@> && !__is_abstract(@) | D
 22 | ---CC | ---CC | !__is_final(@) | D
@@ -1131,19 +1133,19 @@ struct D : B, B2 { int m; };
 22 | ----- | ---CC | __is_convertible(@ &, B &) | D
 22 | ---CC | ---CC | Any<@> && __is_convertible(@ &, B &) | D
 22 | ----- | ---CC | __is_trivially_copyable(@) || true | D
-22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) >= 0 | D
 22 | ----- | ---CC | !__has_virtual_destructor(@) | D
 22 | ---CC | ---CC | Any<@> && !__has_virtual_destructor(@) | D
 22 | ---CC | ---CC | __is_layout_compatible(@, @) | D
 22 | ---CC | ---CC | Any<@> && __is_layout_compatible(@, @) | D
 22 | ----- | ---CC | __is_constructible(@) || true | D
-22 | ---CC | ---CC | Any<@> && __is_constructible(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) >= 0 | D
 22 | ----- | ---CC | __is_nothrow_constructible(@) || true | D
-22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) >= 0 | D
 22 | ----- | ---CC | __is_convertible(int, @) || true | D
 22 | ---CC | ---CC | Any<@> && __is_convertible(int, @) || true | D
 22 | ----- | ---CC | noexcept(@()) || true | D
-22 | ---CC | ---CC | Any<@> && noexcept(@()) || true | D
+22 | ---CC | ---CC | Any<@> && noexcept(@()) >= 0 | D
 22 | ---CC | ---CC | requires (@ &u) { g(u); } | D
 22 | ---CC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
 22 | ---CC | ---CC | requires (@ &u) { u.m; } | D
@@ -1199,7 +1201,7 @@ struct D : B, B2 { D(); D(int, A0, int = 3) noexcept; ~D(); explicit operator bo
 22 | ---CC | ---CC | __is_layout_compatible(@, @) | D
 22 | ---CC | ---CC | Any<@> && __is_layout_compatible(@, @) | D
 22 | ----- | ---CC | __is_constructible(@) || true | D
-22 | ---CC | ---CC | Any<@> && __is_constructible(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) >= 0 | D
 22 | ----- | ---CC | __is_nothrow_constructible(@) || true | D
 22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) || true | D
 22 | ----- | ---CC | __is_convertible(int, @) || true | D
@@ -2157,6 +2159,28 @@ struct L : Y<int> {}; struct Q { int i; };
 21 | ----- | ----- | Any<@> && sizeof(L) == 1 | int
 22 | ---CC | ---CC | Any<@> && sizeof(Q) == 4 | int
 
+= named in the clause: an expression, a reference and an enumerator
+struct B { enum { e = 1 }; }; struct E { enum { e = 2 }; int i; };
+template<class T> struct Y { using t = int; }; template<class T> struct Z : B {};
+#ifdef FLIP
+template<> struct Z<int> : E {}; template<> struct Y<int> { using t = char; };
+#endif
+enum G : Y<int>::t {}; struct O : Z<int> { enum F { f = e }; };
+--
+21 | ----- | ---FF | Any<@> && sizeof(G{}) == 4 | int
+21 | ----- | ---FF | Any<@> && sizeof(G &) == 4 | int
+21 | ----- | ---FF | Any<@> && O::f == 1 | int
+
+= named in the clause: a variable that a template declares
+template<int a> struct c { static constexpr int d = a; };
+template<class> constexpr bool i = c<1>::d;
+struct b;
+template<class T> struct S { static constexpr bool v = true; };
+--
+22 | ---CC | ---CC | i<b> | int
+22 | ---CC | ---CC | Any<@> && i<b> | int
+22 | ---CC | ---CC | S<b>::v && sizeof(int) == 4 | int
+
 = gap WP-6056: a function, a member or a concept that is made with a template
 template<class> struct Tr { using type = int; };
 template<class T> constexpr int n = 4;
@@ -2173,10 +2197,10 @@ struct S { using t = TI; };
 template<class T> concept Kq = sizeof(typename Tr<T>::type) == 4;
 --
 21 | ---FF | ---FF | sizeof(ov(@())) == 4 | int
-21 | ---FF | ---FF | Y<int>::k == 4 && Any<@> | int
-21 | ---FF | ---FF | sizeof(S::t) == 4 && Any<@> | int
-21 | ---FF | ---FF | sizeof(TI) == 4 && Any<@> | int
-21 | ---FF | ---FF | Kq<int> && Any<@> | int
+21 | ---HH | ---FF | Y<int>::k == 4 && Any<@> | int
+21 | ---HH | ---FF | sizeof(S::t) == 4 && Any<@> | int
+21 | ---HH | ---FF | sizeof(TI) == 4 && Any<@> | int
+21 | ---HH | ---FF | Kq<int> && Any<@> | int
 
 = gap WP-6079: a variable template
 template<class> struct Tr { using type = int; };
@@ -2198,7 +2222,7 @@ template<class T, class U = TI> constexpr int zv = sizeof(U);
 --
 12 | ---FF | ---FF | Same<@, int> | P
 12 | ---FF | ---FF | Any<@> && Same<@, int> | P
-21 | ---FF | ---FF | n<int> == 4 && Any<@> | int
+21 | ---HH | ---FF | n<int> == 4 && Any<@> | int
 
 = gap WP-5834: a variable template that completes the class
 struct Em {}; struct Bb { int b; };
@@ -2211,7 +2235,7 @@ template<class T> struct D : Tr<T>::type { D() = default; D(const D &) = default
 template<class T> constexpr bool empty_v = __is_empty(T);
 --
 21 | ---FF | ---FF | !empty_v<@> | D<int>
-21 | ---FF | ---FF | Any<@> && requires (@ *p) { static_cast<Bb *>(p); } | D<int>
+21 | ---HH | ---FF | Any<@> && requires (@ *p) { static_cast<Bb *>(p); } | D<int>
 
 = gap WP-5834: noexcept
 #ifdef FLIP

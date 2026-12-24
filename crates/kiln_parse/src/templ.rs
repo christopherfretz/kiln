@@ -1611,7 +1611,8 @@ impl Parser<'_, '_> {
                 None => ok = false,
             }
         }
-        let p = self.s.act_on_non_type_template_param(&info, pack);
+        let place = self.s.performer_from_type_head(ds.type_head);
+        let p = self.s.act_on_non_type_template_param(&info, pack, place);
         self.s.note_head_nttp_span(nttp_lo, nttp_hi, p);
         if let Some((e, eq, at, def_lo, def_hi)) = default {
             let a = self.s.builder().template_arg_expr(e);

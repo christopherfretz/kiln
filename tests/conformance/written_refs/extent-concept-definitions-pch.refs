@@ -208,18 +208,21 @@ extent_concept_definitions_pch.h:21:51-21:53  concept  'CE' -> CE@extent_concept
 67:67-67:69  nns  're' -> re@66:7 in=static_assert@67:1 routes=ord(::->re@66:7)
 67:71-67:76  expr  'value' -> IC<bool, true>::value@extent_concept_definitions_pch.h:1:56 q=67:67 in=static_assert@67:1
 keys  key=alias:F1@34:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:F1@34:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:F1@34:26<int> delegation=sat:f1@32:40<int>
 keys  key=alias:F1@34:26<int> place=written:template@35:12
 keys  key=alias:F1@34:26<int> made=spec:34:40-34:42 expr 'f1' -> f1@33:7 spec=F1@34:26 adl-ns= routes=ord(::->f1@33:7)
 keys  key=alias:F1@34:26<int> root[0]=decltype(f1(int{}))
 keys  key=alias:F1@34:26<int> unaccounted-misses=1
 keys  key=alias:F2@38:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:F2@38:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:F2@38:26<int> delegation=sat:f2@36:22<int>
 keys  key=alias:F2@38:26<int> place=written:template@39:12
 keys  key=alias:F2@38:26<int> made=spec:38:40-38:42 expr 'f2' -> f2@37:7 spec=F2@38:26 adl-ns= routes=ord(::->f2@37:7)
 keys  key=alias:F2@38:26<int> root[0]=decltype(f2(int{}))
 keys  key=alias:F2@38:26<int> unaccounted-misses=1
 keys  key=alias:F3@42:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:F3@42:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:F3@42:26<int> delegation=sat:f3@40:6<int>
 keys  key=alias:F3@42:26<int> place=written:template@43:12
 keys  key=alias:F3@42:26<int> made=spec:42:40-42:42 expr 'f3' -> f3@41:7 spec=F3@42:26 adl-ns= routes=ord(::->f3@41:7)
@@ -236,32 +239,40 @@ keys  key=alias:FD@52:26<int> delegation=sat:fd@50:40<int>
 keys  key=alias:FD@52:26<int> place=written:template@53:12
 keys  key=alias:FD@52:26<int> made=spec:52:40-52:42 expr 'fd' -> fd<int>@50:40 found=fd@50:40 spec=FD@52:26 adl-ns= routes=ord(::->fd@50:40)
 keys  key=alias:FD@52:26<int> root[0]=decltype(fd(int{}))
-keys  key=alias:N4@44:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:N4@44:26<int> rows=0 unaccounted=2 cert=0
+keys  key=alias:N4@44:26<int> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=alias:N4@44:26<int> skipped-reason=unknown:1
+keys  key=alias:N4@44:26<int> skipped-at=44:60 reason=unknown
 keys  key=alias:N4@44:26<int> delegation=sat:C4@extent_concept_definitions_pch.h:12:28<int>
 keys  key=alias:N4@44:26<int> place=written:template@45:12
 keys  key=alias:N4@44:26<int> root[0]=IC<bool, requires { }>
 keys  key=alias:N4@44:26<int> unaccounted-misses=1
 keys  key=alias:R0@22:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:R0@22:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:R0@22:26<int> delegation=sat:C0@extent_concept_definitions_pch.h:5:28<int>
 keys  key=alias:R0@22:26<int> place=written:template@23:12
 keys  key=alias:R0@22:26<int> root[0]=IC<bool, C0<int>>
 keys  key=alias:R0@22:26<int> unaccounted-misses=1
 keys  key=alias:R0A@extent_concept_definitions_pch.h:6:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:R0A@extent_concept_definitions_pch.h:6:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:R0A@extent_concept_definitions_pch.h:6:26<int> delegation=sat:C0@extent_concept_definitions_pch.h:5:28<int>
 keys  key=alias:R0A@extent_concept_definitions_pch.h:6:26<int> place=written:template@extent_concept_definitions_pch.h:7:13
 keys  key=alias:R0A@extent_concept_definitions_pch.h:6:26<int> root[0]=IC<bool, C0<int>>
 keys  key=alias:R0A@extent_concept_definitions_pch.h:6:26<int> unaccounted-misses=1
 keys  key=alias:R1@24:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:R1@24:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:R1@24:26<int> delegation=sat:C1@extent_concept_definitions_pch.h:9:28<int>
 keys  key=alias:R1@24:26<int> place=written:template@25:12
 keys  key=alias:R1@24:26<int> root[0]=IC<bool, C1<int>>
 keys  key=alias:R1@24:26<int> unaccounted-misses=1
 keys  key=alias:R2@26:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:R2@26:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:R2@26:26<int> delegation=sat:C2@extent_concept_definitions_pch.h:10:28<int>
 keys  key=alias:R2@26:26<int> place=written:template@27:12
 keys  key=alias:R2@26:26<int> root[0]=IC<bool, C2<int>>
 keys  key=alias:R2@26:26<int> unaccounted-misses=1
 keys  key=alias:R3@28:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:R3@28:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:R3@28:26<int> delegation=sat:C3@extent_concept_definitions_pch.h:11:28<int>
 keys  key=alias:R3@28:26<int> place=written:template@29:12
 keys  key=alias:R3@28:26<int> root[0]=IC<bool, C3<int>>
@@ -272,6 +283,7 @@ keys  key=alias:R4@30:26<int> place=written:template@31:12
 keys  key=alias:R4@30:26<int> root[0]=IC<bool, C4<int>>
 keys  key=alias:R4@30:26<int> unaccounted-misses=1
 keys  key=alias:R5@57:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:R5@57:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:R5@57:26<int> delegation=sat:C5@extent_concept_definitions_pch.h:17:28<int>
 keys  key=alias:R5@57:26<int> place=written:template@58:12
 keys  key=alias:R5@57:26<int> root[0]=IC<bool, C5<int>>
@@ -297,20 +309,29 @@ keys  key=constexpr-body:h@extent_concept_definitions_pch.h:16:43<false, int> ro
 keys  key=constexpr-body:h@extent_concept_definitions_pch.h:16:43<false, int> place=spec:expr@extent_concept_definitions_pch.h:18:33 in=C6@extent_concept_definitions_pch.h:18:28
 keys  key=constexpr-body:h@extent_concept_definitions_pch.h:16:43<true, int> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:h@extent_concept_definitions_pch.h:16:43<true, int> place=spec:expr@extent_concept_definitions_pch.h:20:79 in=CE@extent_concept_definitions_pch.h:20:28
-keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> skipped-reason=conjunct-after-unsatisfied:1
+keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> skipped-at=extent_concept_definitions_pch.h:5:56 reason=conjunct-after-unsatisfied
 keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> place=subst:alias:R0@22:26<int>
 keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> place=subst:alias:R0A@extent_concept_definitions_pch.h:6:26<int>
 keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> root[0]=noexcept(W<long>())
 keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> root[1]=-
 keys  key=sat:C0@extent_concept_definitions_pch.h:5:28<int> unaccounted-misses=1
-keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> skipped-reason=conjunct-after-unsatisfied:1
+keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> skipped-at=extent_concept_definitions_pch.h:9:56 reason=conjunct-after-unsatisfied
 keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> place=subst:alias:R1@24:26<int>
 keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> place=subst:sat:f1@32:40<int>
 keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> place=written:concept@extent_concept_definitions_pch.h:15:16
 keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> root[0]=noexcept(W<long>())
 keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> root[1]=-
 keys  key=sat:C1@extent_concept_definitions_pch.h:9:28<int> unaccounted-misses=1
-keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> rows=1 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> skipped-reason=conjunct-after-unsatisfied:1
+keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> skipped-at=extent_concept_definitions_pch.h:10:83 reason=conjunct-after-unsatisfied
 keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> place=subst:alias:R2@26:26<int>
 keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> place=subst:sat:f2@36:22<int>
 keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> place=written:concept@extent_concept_definitions_pch.h:15:28
@@ -318,7 +339,10 @@ keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> made=spec:extent_co
 keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> root[0]=...()
 keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> root[1]=-
 keys  key=sat:C2@extent_concept_definitions_pch.h:10:28<int> unaccounted-misses=1
-keys  key=sat:C3@extent_concept_definitions_pch.h:11:28<int> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C3@extent_concept_definitions_pch.h:11:28<int> rows=1 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C3@extent_concept_definitions_pch.h:11:28<int> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:C3@extent_concept_definitions_pch.h:11:28<int> skipped-reason=conjunct-after-unsatisfied:1
+keys  key=sat:C3@extent_concept_definitions_pch.h:11:28<int> skipped-at=extent_concept_definitions_pch.h:11:84 reason=conjunct-after-unsatisfied
 keys  key=sat:C3@extent_concept_definitions_pch.h:11:28<int> place=subst:alias:R3@28:26<int>
 keys  key=sat:C3@extent_concept_definitions_pch.h:11:28<int> place=subst:sat:f3@40:6<int>
 keys  key=sat:C3@extent_concept_definitions_pch.h:11:28<int> place=written:concept@extent_concept_definitions_pch.h:15:40
@@ -331,7 +355,10 @@ keys  key=sat:C4@extent_concept_definitions_pch.h:12:28<int> place=subst:alias:N
 keys  key=sat:C4@extent_concept_definitions_pch.h:12:28<int> place=subst:alias:R4@30:26<int>
 keys  key=sat:C4@extent_concept_definitions_pch.h:12:28<int> root[0]=(sizeof(int) > 0) == noexcept(W<long>())
 keys  key=sat:C4@extent_concept_definitions_pch.h:12:28<int> unaccounted-misses=1
-keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> skipped-reason=unknown:1
+keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> skipped-at=extent_concept_definitions_pch.h:17:68 reason=unknown
 keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> place=subst:alias:R5@57:26<int>
 keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> place=written:concept@extent_concept_definitions_pch.h:21:16
 keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> root[0]=requires (int u) { }
@@ -373,18 +400,21 @@ keys  key=sat:CE@extent_concept_definitions_pch.h:20:28<int> made=spec:extent_co
 keys  key=sat:CE@extent_concept_definitions_pch.h:20:28<int> root[0]=requires (int u) { }
 keys  key=sat:CE@extent_concept_definitions_pch.h:20:28<int> root[1]=h<(sizeof(int) > 0)>(int{})
 keys  key=sat:f1@32:40<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:f1@32:40<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:f1@32:40<int> delegation=sat:C1@extent_concept_definitions_pch.h:9:28<int>
 keys  key=sat:f1@32:40<int> place=spec:expr@34:40 in=F1@34:26
 keys  key=sat:f1@32:40<int> discarded-only=candidate:f1(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires(C1<type-parameter-0-0>)@32:40 for=spec:expr@34:40 in=F1@34:26@34:40
 keys  key=sat:f1@32:40<int> root[0]=C1<int>
 keys  key=sat:f1@32:40<int> unaccounted-misses=1
 keys  key=sat:f2@36:22<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:f2@36:22<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:f2@36:22<int> delegation=sat:C2@extent_concept_definitions_pch.h:10:28<int>
 keys  key=sat:f2@36:22<int> place=spec:expr@38:40 in=F2@38:26
 keys  key=sat:f2@36:22<int> discarded-only=candidate:f2(type-parameter-0-0) -> Meta template<type-parameter-0-0 requires(C2<type-parameter-0-0>)>@36:22 for=spec:expr@38:40 in=F2@38:26@38:40
 keys  key=sat:f2@36:22<int> root[0]=C2<int>
 keys  key=sat:f2@36:22<int> unaccounted-misses=1
 keys  key=sat:f3@40:6<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:f3@40:6<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:f3@40:6<int> delegation=sat:C3@extent_concept_definitions_pch.h:11:28<int>
 keys  key=sat:f3@40:6<int> place=spec:expr@42:40 in=F3@42:26
 keys  key=sat:f3@40:6<int> discarded-only=candidate:f3(type-parameter-0-0) -> Meta template<type-parameter-0-0 requires(C3<type-parameter-0-0>)>@40:6 for=spec:expr@42:40 in=F3@42:26@42:40

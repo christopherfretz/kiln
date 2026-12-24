@@ -161,7 +161,8 @@ pub enum CoverageGap {
         /// Its index in `spec_misses()`.
         index: u32,
     },
-    /// A committed key over a part of the group has an open account.
+    /// A committed key over a part of the group has an open account, beyond
+    /// the charge of a bare missing place (§18.14.12).
     KeyAccount {
         /// The key.
         key: SubstKeyId,
@@ -1516,7 +1517,7 @@ impl WrittenRefs {
         let mut open: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>> = FxHashMap::default();
         let mut writers: Option<FxHashMap<(u32, u32), Vec<DeclId>>> = None;
         for (key, k) in self.subst_keys() {
-            if k.unaccounted() == Some(0) {
+            if self.subst_rows_accounted(key) {
                 continue;
             }
             let decl = self.subst_region_decl(ast, key);

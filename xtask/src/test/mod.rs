@@ -100,7 +100,7 @@ options:
                       write per-directory pass/fail counts into <file> between
                       its `<!-- parity:begin -->`/`<!-- parity:end -->` markers
   -j, --jobs <N>      parallel tests (default: min(available CPUs, 8)); an upper
-                      bound when MAKEFLAGS names a jobserver fifo, whose tokens
+                      bound when MAKEFLAGS names a job server, whose tokens
                       every spawned process then also holds (spec/harness.md)
   --timeout <secs>    run-time limit for test binaries (default: 10)
   --slow-threshold <secs>

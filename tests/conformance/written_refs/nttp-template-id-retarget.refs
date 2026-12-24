@@ -140,7 +140,7 @@
 95:3-95:8  template  'VaryU' -> VaryU@62:49 in=vu1@95:24 routes=ord(::->VaryU@62:49)
 96:3-96:8  template  'VaryU' -> VaryU@62:49 in=vu2@96:32 routes=ord(::->VaryU@62:49)
 97:7-97:8  expr  'm' -> m<int>@12:28 found=m@12:28 in=use@69:6 routes=ord(::->m@12:28)
-97:3-97:6  expr  'ovk' -> ovk<&m>@67:32 found=ovk@67:32 in=use@69:6 adl-ns= routes=ord(::->ovk@67:32)
+97:3-97:6  expr  'ovk' -> ovk<&m>@67:32 found=ovk@67:32 in=use@69:6 adl-ns= routes=ord(::->ovk@67:32) cand=ord(ovk@66:40,ovk@67:32)+adl()
 98:9-98:11  expr  'c1' -> c1@73:13 in=use@69:6
 98:19-98:21  expr  'c2' -> c2@74:14 in=use@69:6
 98:29-98:31  expr  'cd' -> cd@75:8 in=use@69:6
@@ -265,7 +265,10 @@ keys  key=default:VaryU@62:49<void (*)(int)>#1 root[0]=&ua::um
 keys  key=default:VaryU@62:49<void (*)(int, double)>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:VaryU@62:49<void (*)(int, double)>#1 place=written:template@96:3
 keys  key=default:VaryU@62:49<void (*)(int, double)>#1 root[0]=&ub::um
-keys  key=sat:HasVary@45:33<int> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:HasVary@45:33<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:HasVary@45:33<int> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:HasVary@45:33<int> skipped-reason=unknown:1
+keys  key=sat:HasVary@45:33<int> skipped-at=45:63 reason=unknown
 keys  key=sat:HasVary@45:33<int> delegation=default:Vary@44:48<int>#1
 keys  key=sat:HasVary@45:33<int> place=written:concept@48:16
 keys  key=sat:HasVary@45:33<int> root[0]=requires { }

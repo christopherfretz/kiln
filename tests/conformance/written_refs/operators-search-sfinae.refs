@@ -14,7 +14,7 @@ spec-miss  16:52 spec=eq@16:25 frame=discarded-no-key
 16:67-16:68  expr  'a' -> a@16:30 in=eq@16:25
 16:72-16:73  expr  'b' -> b@16:35 in=eq@16:25
 16:69-16:71  operator  '==' -> (dependent) in=eq@16:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
-18:22-18:24  expr  'eq' -> eq@17:5 in=static_assert@18:1 adl-ns=M@11:11 adl-cls=M::D@12:8 adl-bring=M@11:11<-M::D@12:8 routes=ord(::->eq@17:5)
+18:22-18:24  expr  'eq' -> eq@17:5 in=static_assert@18:1 adl-ns=M@11:11 adl-cls=M::D@12:8 adl-bring=M@11:11<-M::D@12:8 routes=ord(::->eq@17:5) cand=ord(eq@16:25,eq@17:5)+adl()
 18:25-18:26  nns  'M' -> M@11:11 in=static_assert@18:1 routes=ord(::->M@11:11)
 18:28-18:29  type  'D' -> M::D@12:8 q=18:25 in=static_assert@18:1 routes=qual(M@11:11->M::D@12:8)
 18:33-18:34  nns  'M' -> M@11:11 in=static_assert@18:1 routes=ord(::->M@11:11)
