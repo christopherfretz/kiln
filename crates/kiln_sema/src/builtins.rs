@@ -4308,7 +4308,7 @@ impl Sema<'_, '_> {
 
     /// The default argument of parameter `d` or the default member
     /// initializer of field `d`.
-    fn default_init_of(&self, d: DeclId) -> Option<ExprId> {
+    pub(crate) fn default_init_of(&self, d: DeclId) -> Option<ExprId> {
         match self.ast.decls.param(d) {
             Some(p) => p.default_arg,
             None => self.ast.decls.field(d).and_then(|f| f.init),

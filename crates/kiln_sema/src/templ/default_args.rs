@@ -121,13 +121,16 @@ impl Sema<'_, '_> {
         // created in it is a local class of `f`. Numbering uses the
         // parameter for an in-class default or the function for another
         // default of an inline function.
+        let discarded = self.default_use_discarded();
         self.in_inst_context(f, |s| {
             let saved = s.lambda_mangle.default_arg.replace(p);
-            let mut sub = Substituter::new(s, &args);
-            sub.entity = Some(entity);
-            sub.map_contexts(&pairs);
-            sub.seed_enclosing_from(pat, f);
-            sub.lazy_default_arg(pat, a, f, p);
+            s.instantiating_default(p, discarded, |s| {
+                let mut sub = Substituter::new(s, &args);
+                sub.entity = Some(entity);
+                sub.map_contexts(&pairs);
+                sub.seed_enclosing_from(pat, f);
+                sub.lazy_default_arg(pat, a, f, p);
+            });
             s.lambda_mangle.default_arg = saved;
         });
         self.pop_inst_frame();

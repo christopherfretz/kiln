@@ -180,6 +180,11 @@ pub struct FnState {
     /// While nonzero, what is named is not odr-used
     /// ([`Sema::in_discarded_statement`]).
     pub(crate) discarded: u32,
+    /// The body of a local class's member function in a discarded
+    /// statement of the enclosing function: from clang 22 a default
+    /// argument or default member initializer it uses is discarded too
+    /// ([`Sema::default_use_discarded`]).
+    pub(crate) in_discarded_class: bool,
     /// The coroutine state, once a coroutine keyword was seen
     /// (spec/sema.md §coroutines).
     pub(crate) coro: Option<Box<crate::coroutine::CoroState>>,
@@ -258,6 +263,7 @@ impl FnState {
             runtime_diags: Vec::new(),
             rt_quiet: 0,
             discarded: 0,
+            in_discarded_class: false,
             coro: None,
             first_return: None,
             first_vla: None,

@@ -1338,6 +1338,10 @@ pub struct Sema<'a, 'sm> {
     /// innermost last: diagnostics emitted meanwhile get the note `in
     /// implicit ... for 'T' first required here`.
     pub(crate) synth: Vec<class::SynthContext>,
+    /// While a default argument or default member initializer is
+    /// instantiated for a use in a discarded statement
+    /// (`Sema::instantiating_default`): the depth of `synth` there.
+    pub(crate) discarded_default: Option<usize>,
     /// Classes whose vtables are used ([basic.def.odr]/8; clang
     /// `VTableUses`), with the use: their virtual members are marked
     /// referenced at the end of the TU (spec/sema-class.md §3.5).
@@ -2061,6 +2065,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             cleanup_marks: Vec::new(),
             constant_outer_cleanups: kiln_source::fx::FxHashMap::default(),
             synth: Vec::new(),
+            discarded_default: None,
             vtable_uses: Vec::new(),
             vtables_used: kiln_source::fx::FxHashSet::default(),
             vtable_finals: kiln_source::fx::FxHashMap::default(),

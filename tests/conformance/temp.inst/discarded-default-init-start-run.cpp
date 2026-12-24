@@ -1,0 +1,86 @@
+// [stmt.if]/2, [temp.inst]/11 (WP-5852): from clang 22 a default argument
+// or default member initializer used in a discarded statement is discarded
+// with it, also through the initializers instantiated for it, in a
+// variable's initializer and in the member functions of a local class. An
+// unevaluated operand and a lambda have an evaluation context of their
+// own. In clang 19 every initializer has: nothing here is discarded.
+//@ expect: run
+//@ std: c++17
+extern "C" int printf(const char *, ...);
+bool started[32];
+int start(int n) {
+  started[n] = true;
+  return n;
+}
+template <int N> struct Id {};
+template <class T> struct X;
+template <int N> struct X<Id<N>> { static int m; };
+template <int N> int X<Id<N>>::m = start(N);
+template <class T> int g() { return X<T>::m; }
+struct F {
+  int *p;
+  template <class T> F(T) : p(&X<T>::m) {}
+};
+template <class T> struct G { F f = T(); };
+template <class T> int gd(T, int = g<T>()) { return 0; }
+int gn(int, int = g<Id<3>>()) { return 0; }
+struct E {
+  template <class T> E(T, int = g<T>()) {}
+};
+template <class T> struct H { G<T> g{}; };
+template <class T> int hh(T, int = gd(T())) { return 0; }
+
+// Discarded from clang 22 on.
+inline void in_function() {
+  if constexpr (false) {
+    G<Id<1>>{};
+    gd(Id<2>());
+    gn(1);
+    E{Id<4>()};
+    H<Id<5>>{};
+    hh(Id<6>());
+    G<Id<7>> z{};
+    struct Q {
+      static int s() { return gd(Id<8>()); }
+      G<Id<9>> a;
+      Q() : a{} {}
+    };
+  }
+}
+struct Outer {
+  int a = [] {
+    if constexpr (false) {
+      gd(Id<10>());
+      H<Id<11>>{};
+      struct Q {
+        static int s() { return hh(Id<12>()); }
+      };
+    }
+    return 0;
+  }();
+};
+// Used at both levels.
+constexpr int first_live = 13;
+inline void live() {
+  if constexpr (false) {
+    (void)sizeof(gd(Id<13>()));
+    [] { return gd(Id<14>()); };
+    gd(Id<15>());
+    H<Id<16>>{};
+  }
+}
+int later() {
+  H<Id<16>> h{};
+  return gd(Id<15>()) + (h.g.f.p == nullptr);
+}
+int main() {
+  int bad = 0;
+  for (int i = 1; i <= 16; ++i) {
+    bool want = i >= first_live || __clang_major__ < 22;
+    if (started[i] != want) {
+      printf("%d %s\n", i, want ? "not started" : "started");
+      bad = 1;
+    }
+  }
+  return bad;
+}
