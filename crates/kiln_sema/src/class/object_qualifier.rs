@@ -77,6 +77,8 @@ impl Sema<'_, '_> {
         let Some(def) = self.ast.definition(rec) else {
             return ObjectClassQualifier::NotKnown;
         };
+        // Defensive: a class that still has such a base is asked again by the
+        // instantiation that knows it.
         if self.has_dependent_bases_fail_closed(def, 0) {
             return ObjectClassQualifier::NotKnown;
         }
@@ -113,6 +115,7 @@ impl Sema<'_, '_> {
     /// all known.
     fn lookup_qualifier_in_class(&self, def: DeclId, name: Symbol) -> ObjectClassQualifier {
         let found = self.lookup_in_class(def, name, LookupKind::Nested);
+        // Defensive: forming the specifier from the same result diagnoses it too.
         if found.ambiguity.is_some() || self.is_ambiguous_nested_lookup(&found) {
             return ObjectClassQualifier::Ambiguous(found);
         }
@@ -120,7 +123,8 @@ impl Sema<'_, '_> {
             Some(&d) => {
                 ObjectClassQualifier::Found { entity: self.qualifier_name_entity(d), found }
             }
-            // A member declared later may still be named `name`.
+            // A member declared later may still be named `name`. Defensive: the
+            // callers treat `NotKnown` and `NotFound` alike.
             None if self.is_being_defined(def) => ObjectClassQualifier::NotKnown,
             None => ObjectClassQualifier::NotFound,
         }
@@ -210,6 +214,7 @@ impl Sema<'_, '_> {
         } else if t.is_pointer(bt) {
             t.pointee(bt)?
         } else {
+            // Defensive: the elements of a vector or `_Complex` are no class.
             t.element(bt).filter(|_| t.is_array(bt))?
         };
         match t.view(t.canonical(obj).ty()) {
@@ -313,6 +318,7 @@ impl Sema<'_, '_> {
     fn qualifier_name_entity(&self, d: DeclId) -> DeclId {
         match self.kind_of(d) {
             DeclKind::Namespace => self.ast.first(d),
+            // Defensive: a class has no such member.
             DeclKind::NamespaceAlias => self.ast.resolve_alias(d),
             DeclKind::CXXRecord | DeclKind::Enum => self.ast.definition(d).unwrap_or(d),
             _ => self.type_name_qualifier(d),

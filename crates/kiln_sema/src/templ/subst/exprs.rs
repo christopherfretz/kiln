@@ -3908,6 +3908,7 @@ impl Substituter<'_, '_, '_> {
         let q = self.sema.unelaborated(destroyed);
         let qn =
             self.sema.ast.types.nns(Nns::Type { prefix: Some(scope), ty: q, template_kw: false });
+        // Defensive: a destructor name is an identifier or a template-id.
         if self.later_component_kind(qn).is_none() {
             return Ok(RelookedDtor::Object(base, arrow));
         }
