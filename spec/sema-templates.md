@@ -3448,13 +3448,22 @@ declaration-only `template<> struct A<int>::N;`:
      does not look at it: `f(M)` is chosen before `f(...)` and is then an
      error. An overloaded operator in operator notation (`o << r`, `o(r)`) is
      accepted, as in clang;
-   - a call that returns `M`, a lambda with the written return type `M`. A
-     deduced one (`return r;`) and the value of a statement expression are
-     valid;
+   - a call that returns `M`, except as the operand of `decltype` or the
+     right operand of a comma there ([dcl.type.decltype]/2; clang refuses
+     these too, docs/status/deviations.md), a lambda with the written return
+     type `M`. A deduced one (`return r;`) and the value of a statement
+     expression are valid;
    - an `M` as operand of `reinterpret_cast`, also to `M`, of a cast to another
      enumeration or a pointer, of `!`, `__real__` and `__imag__`, as the index
      of a subscript or of pointer arithmetic (`is_index_operand`), in a
      pseudo-destructor call.
+   Not asked yet, so still accepted (WP-6355): a conversion of an `M` to a
+   complex type, an assignment of one to an atomic object, a shift of a vector
+   by one, an `M` made from `{}` for a reference parameter, a `switch` on one, a
+   structured binding of an array of them
+   (`temp.inst/enum-incomplete-uses-accepted-in-its-own-list.cpp`). An error in
+   the noexcept-specifier of a lambda in a `requires` is an error of the
+   program, not a failed requirement (WP-6355).
    Reading an `M` as a number or a `bool` is valid (`int i = r;`, `if (r)`,
    `r && true`). So `requires { M(0); }` in the list is false and `sf<M>(0)`
    fails to deduce. Outside a template all of these are still accepted

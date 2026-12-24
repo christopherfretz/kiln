@@ -2,7 +2,9 @@
 // enumeration without a fixed underlying type the enumeration is incomplete:
 // no assignment to it, no parameter or result of it, no `!`, no
 // `reinterpret_cast`, no cast of it to another enumeration, no index of it, no
-// pseudo-destructor. Each is a substitution failure, as in clang.
+// pseudo-destructor. Each is a substitution failure, as in clang. The uses that
+// kiln still accepts are in enum-incomplete-uses-accepted-in-its-own-list.cpp
+// (WP-6355).
 // Reading it as an integer or a `bool` is valid. WP-5944.
 //@ std: c++20
 //@ expect: compile-ok
@@ -66,3 +68,14 @@ template <class T> constexpr bool local() {
 }
 static_assert(CHECK(Class<int>) && CHECK(Outer<int>::In) && CHECK(Partial<int *>));
 static_assert(CHECK(Packed<int>) && block<int>() && local<int>());
+
+// A variable initialized with parentheses.
+template <class T> constexpr int block_direct() {
+  enum M { X = 1, Y = requires { ({ M m(*static_cast<M *>(nullptr)); 1; }); } ? 7 : 2 };
+  return Y;
+}
+template <class T> constexpr int local_direct() {
+  struct L { enum M { X = 1, Y = requires { ({ M m(*static_cast<M *>(nullptr)); 1; }); } ? 7 : 2 }; };
+  return L::Y;
+}
+static_assert(block_direct<int>() == 2 && local_direct<int>() == 2);
