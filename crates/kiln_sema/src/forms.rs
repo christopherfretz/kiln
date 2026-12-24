@@ -517,11 +517,7 @@ impl Sema<'_, '_> {
         if let Some(x) =
             self.list_construct(ty, l, crate::class::InitStyle::DirectList, loc, Some(l.rbrace))
         {
-            return if self.is_err_expr(x) {
-                x
-            } else {
-                self.finish_list_construct(x, ty, l, loc)
-            };
+            return if self.is_err_expr(x) { x } else { self.finish_list_construct(x, ty, l, loc) };
         }
         if self.ast.types.as_record(ty).is_some() && self.is_complete(ty) {
             // An aggregate temporary: the list, destroyed at the end of
