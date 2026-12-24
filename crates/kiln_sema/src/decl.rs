@@ -11955,14 +11955,10 @@ impl Sema<'_, '_> {
         // Last, a block-scope declaration of the entity, which only this
         // lookup sees ([basic.link]/8, WP-5751).
         let local = self.local_extern_redecl_set_qualified(q, dname);
-        match self
-            .pick_prev_function_first(&direct, new_fn)
+        self.pick_prev_function_first(&direct, new_fn)
             .or_else(|| self.pick_prev_function_first(&hidden, new_fn))
             .or_else(|| self.pick_prev_function_first(&local, new_fn))
-        {
-            Some(p) => QualifiedFriendMatch::Matched(p),
-            None => QualifiedFriendMatch::None,
-        }
+            .map_or(QualifiedFriendMatch::None, QualifiedFriendMatch::Matched)
     }
 
     /// The direct table includes hidden friends, even when the

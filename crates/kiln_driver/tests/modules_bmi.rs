@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5557 (10 and 11). The importer validates older constant sections
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5751 (12). The importer validates older constant sections
 /// and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
@@ -352,12 +352,67 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11] {
+    for version in [7u32, 8, 9, 10, 11, 12] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
         std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
         ok(&d, args);
+    }
+}
+
+/// [basic.link]/8, WP-5751. Constants of version 12 can come from a friend
+/// without the earlier block-scope declaration of its function, whose
+/// `nothrow` a `noexcept` reads: the importer evaluates them again. The old
+/// section is the one of a module of the same length without the declaration.
+/// Under the current version it is used and gives the old values, which shows
+/// that the version alone refuses it.
+#[test]
+fn constants_with_older_redeclaration_chains_are_recomputed() {
+    use kiln_pp::bmi;
+    let block = "__attribute__((nothrow)) int h(A);";
+    let d = scratch("constants-old-chains");
+    for (file, value) in [("linked.cpp", 2), ("old.cpp", 1)] {
+        std::fs::write(
+            d.join(file),
+            format!("import m;\nstatic_assert(n == {value} && e == {value});\nint a[n], b[e];\n"),
+        )
+        .unwrap();
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let build = |body: &str| {
+            std::fs::write(
+                d.join("m.cppm"),
+                format!(
+                    "export module m;\nexport struct A {{}};\nexport inline void f() {{ {body} }}\n\
+                     export struct S : A {{ friend int h(A); }};\n\
+                     export inline constexpr int n = noexcept(h(S())) ? 2 : 1;\n\
+                     export enum E {{ e = noexcept(h(S())) ? 2 : 1 }};\n"
+                ),
+            )
+            .unwrap();
+            ok(&d, &[compat, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            bmi::read_file(&d.join("m.pcm")).unwrap()
+        };
+        let constants =
+            build(&" ".repeat(block.len())).section(bmi::SECTION_CONSTS).unwrap().to_vec();
+        let mut program = build(block);
+        let linked = [compat, "-fsyntax-only", "-fmodule-file=m=m.pcm", "linked.cpp"];
+        let old = [compat, "-fsyntax-only", "-fmodule-file=m=m.pcm", "old.cpp"];
+        ok(&d, &linked);
+        let current = u32::from_le_bytes(constants[4..8].try_into().unwrap());
+        assert!(current > 12);
+        for version in [12, current] {
+            let s = program.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+            s.bytes.clone_from(&constants);
+            s.bytes[4..8].copy_from_slice(&version.to_le_bytes());
+            std::fs::write(d.join("m.pcm"), bmi::write(&program)).unwrap();
+            let (good, bad) = if version == 12 { (&linked, &old) } else { (&old, &linked) };
+            ok(&d, good);
+            let o = kiln(&d, bad);
+            assert_eq!(o.code, 1, "{compat} {version}: {}", o.stderr);
+            assert!(o.stderr.contains("static assertion failed"), "{}", o.stderr);
+        }
     }
 }
 
