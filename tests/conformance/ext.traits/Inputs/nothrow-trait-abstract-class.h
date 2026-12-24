@@ -11,7 +11,9 @@
     ~X() noexcept;                                                            \
   };                                                                          \
   struct Z { X x; virtual void f() = 0; };                                    \
-  struct W { operator Z() noexcept; };
+  struct W { operator Z() noexcept; };                                        \
+  struct P { P(const Z &) noexcept; };                                        \
+  struct F { void operator()(const Z &) noexcept; };
 
 namespace variable_template { CLASSES
 template <class T> constexpr int v = TRAIT ? 1 : 2;
