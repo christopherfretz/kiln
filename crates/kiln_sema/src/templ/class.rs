@@ -693,9 +693,26 @@ impl Sema<'_, '_> {
         }
         let dependence = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
         let dependent_args = self.ast.types.arg_list_flags(conv.canonical).intersects(dependence);
+        // Below level 22 the key has the value of an argument that is only
+        // instantiation-dependent (`sizeof(void_t<decltype(T::x)> *) != 0`),
+        // so the value is what is substituted, as clang 19 does (spec §4.10,
+        // WP-5845). A use whose value fails keeps its arguments as written;
+        // nothing may be stored or read under the key for it.
+        let as_written =
+            self.clang_compat < 22 && self.holds_inst_dependent_value(conv.sugared, conv.canonical);
+        if as_written && let Some(u) = self.alias_type_by_value(name, tmpl, conv, loc) {
+            if check_availability
+                && let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern)
+            {
+                self.warn_alias_template_availability(tmpl, pattern, loc);
+            }
+            let list = self.resolved_written_arg_list(written);
+            return Ok(self.alias_spec_type(name, list, u, conv, written_count));
+        }
         // A dependent qualifier can denote another template after
         // substitution. The declaration alone cannot key that use.
-        let keyable = !name_flags.intersects(dependence) && (!dependent || dependent_args);
+        let keyable =
+            !as_written && !name_flags.intersects(dependence) && (!dependent || dependent_args);
         let deleg = (keyable
             && self.ast.written_refs.subst_keys_on()
             && (!dependent_args || !self.has_template_template_argument(conv.canonical)))
@@ -736,7 +753,10 @@ impl Sema<'_, '_> {
         // expansion just to try for a missing key can change later deduction
         // and the declarations left by substitution (WP-4658, WP-4698).
         let shadow_cached_alias = shadow && self.inst.alias_cache.contains_key(&key);
-        if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
+        if !shadow
+            && !as_written
+            && let Some(&u) = self.inst.alias_cache.get(&key)
+        {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
                     let maker = deleg.and_then(|d| self.ast.written_refs.subst_delegation_key(d));
@@ -1001,11 +1021,13 @@ impl Sema<'_, '_> {
         // A quiet comparison also leaves no entry for a later recording
         // use to hit without lookup facts (§18.19).
         if cacheable
+            && !as_written
             && !availability_checked
             && self.key_scopes.replaying_alias_root.is_none()
             && !shadow_cached_alias
             && !self.ast.written_refs.in_quiet_window()
         {
+            self.check_alias_cache_key(key, conv.sugared, loc);
             let inserted = self.inst.alias_cache.insert(key, u).is_none();
             if inserted
                 && self.key_scopes.image_builds != 0
@@ -1194,6 +1216,90 @@ impl Sema<'_, '_> {
             out.get_or_insert_with(|| self.ast.types.args(list).to_vec())[i] = v;
         }
         out.map_or(list, |v| self.ast.types.arg_list(&v))
+    }
+
+    /// Whether the converted list `canonical` has the value of an argument
+    /// that `sugared` has as an instantiation-dependent expression
+    /// (`sizeof(void_t<decltype(T::x)> *) != 0`): the expression is not
+    /// value-dependent, but its substitution can fail.
+    fn holds_inst_dependent_value(&self, sugared: ArgListId, canonical: ArgListId) -> bool {
+        let t = &self.ast.types;
+        sugared != canonical
+            && t.arg_list_flags(sugared).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            && t.args(sugared).iter().zip(t.args(canonical)).any(|(&s, &c)| {
+                match (s.view(), c.view()) {
+                    (ArgView::Pack(s), ArgView::Pack(c)) => self.holds_inst_dependent_value(s, c),
+                    _ => self.is_inst_dependent_value(s, c),
+                }
+            })
+    }
+
+    /// Whether `value` is the value of the instantiation-dependent
+    /// expression `written`.
+    fn is_inst_dependent_value(&self, written: TemplateArg, value: TemplateArg) -> bool {
+        matches!(written.view(), ArgView::Expr { .. })
+            && matches!(value.view(), ArgView::Value { .. })
+            && self
+                .ast
+                .types
+                .arg_flags(written)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+    }
+
+    /// `sugared` with the value from `canonical` for every argument
+    /// [`Self::is_inst_dependent_value`] names.
+    fn inst_dependent_values(&mut self, sugared: ArgListId, canonical: ArgListId) -> ArgListId {
+        let sugared = self.ast.types.args(sugared).to_vec();
+        let canonical = self.ast.types.args(canonical).to_vec();
+        let out: Vec<TemplateArg> = sugared
+            .into_iter()
+            .zip(canonical)
+            .map(|(s, c)| match (s.view(), c.view()) {
+                (ArgView::Pack(sl), ArgView::Pack(cl)) => {
+                    TemplateArg::pack(self.inst_dependent_values(sl, cl))
+                }
+                _ if self.is_inst_dependent_value(s, c) => c,
+                _ => s,
+            })
+            .collect();
+        self.ast.types.arg_list(&out)
+    }
+
+    /// The aliased type of `tmpl` for `conv` with the values of its
+    /// instantiation-dependent arguments, as a use that writes the values
+    /// has it. `None` when that substitution fails: no diagnostic, because
+    /// the use may be in a template that is never instantiated.
+    fn alias_type_by_value(
+        &mut self,
+        name: TemplateNameId,
+        tmpl: DeclId,
+        conv: ConvertedArgs,
+        loc: Loc,
+    ) -> Option<QualType> {
+        let values = self.inst_dependent_values(conv.sugared, conv.canonical);
+        let args = self.flat_template_args(values);
+        // The trial's frame owns no names and is not shown in notes.
+        let (r, failed) = self.in_constraint_trial(loc, |s| {
+            s.alias_template_type_with_availability(name, tmpl, &args, &[], loc, false)
+        })?;
+        failed.ok()?;
+        // The type under the inner use's own template-id.
+        Some(self.ast.types.desugar_once(r.ok()?))
+    }
+
+    /// An entry of the alias cache was made with the arguments its key
+    /// names (WP-5845): an entry made with an instantiation-dependent
+    /// expression would give its unresolved type to every use of the value.
+    fn check_alias_cache_key(&self, key: (DeclId, ArgListId), sugared: ArgListId, loc: Loc) {
+        let agrees = !self.holds_inst_dependent_value(sugared, key.1);
+        debug_assert!(agrees, "alias cache key has a value the substitution did not use");
+        if !agrees && self.key_scopes.completed_substitutions.is_some() {
+            let msg = format!(
+                "cached type of alias '{}' was substituted with an argument its key does not name",
+                self.decl_name(key.0)
+            );
+            self.diag(DiagId::drv_verify_written_refs, loc).arg(msg).emit(self.diags);
+        }
     }
 
     /// The arguments an alias template is substituted with: canonical,

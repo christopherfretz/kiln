@@ -4565,7 +4565,19 @@ and the §6.2 tests.
   one at 19. An alias specialization is therefore substituted once per
   such list, and the written-reference rows of the names in its aliased
   type are recorded at that first substitution (spec/ast.md §18.9.3); a
-  later use reuses both. A result whose substitution checked access,
+  later use reuses both. At 19 a non-type argument that is
+  instantiation-dependent but not value-dependent
+  (`sizeof(void_t<decltype(T::x)> *) != 0`) is its value in the key, so
+  its value is what is substituted, as clang 19 does (WP-5845): the alias
+  is formed with the values in a SFINAE frame
+  (`Sema::alias_type_by_value`), and the use keeps the written arguments,
+  which substitution checks again ([temp.deduct.general]/8). When that
+  fails (`enable_if<false>` has no `type`), the arguments are substituted
+  as written, with no diagnostic, and the result neither enters nor reads
+  the cache. An error in the body of a class the value names is not a
+  failure of that frame and is reported at the definition, as by clang.
+  `check_alias_cache_key` asserts at each store that no argument was
+  substituted as an expression whose value the key has. A result whose substitution checked access,
   checked availability/deprecation (`availability_checked`, including
   clang 22 `typename T::X` deprecation diagnostics on member typedefs,
   WP-4835), created a lambda, had an error trapped by a SFINAE context,
