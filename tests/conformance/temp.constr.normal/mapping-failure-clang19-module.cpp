@@ -1,7 +1,8 @@
 // [temp.constr.normal]/1.4 at level 19: a parameter mapping with an invalid
 // type that no atom names is no substitution failure of an enclosing
-// template, so `p(int)` stays a candidate; the answer is the same each time
-// and from a module. clang 22 rejects.
+// template, so `p(int)` stays a candidate; the answer is the same each time.
+// The import replays the module's source: no declaration image is read here.
+// clang 22 rejects.
 //@ expect: compile-ok
 //@ std: c++20
 //@ requires: clang<22

@@ -194,6 +194,22 @@ pub struct ConceptState {
     /// snapshot point.
     #[snap(skip)]
     pub(crate) forming: Vec<DeclId>,
+    /// The arguments being substituted in them, outermost first
+    /// ([`crate::Sema::normal_form`]). Transient, empty at a snapshot point.
+    #[snap(skip)]
+    pub(crate) pending: Vec<normal::PendingArgs>,
+    /// How many normal forms were formed inside themselves and not kept
+    /// since `forming` was empty.
+    #[snap(skip)]
+    pub(crate) unkept_forms: usize,
+    /// The concept and arguments of each concept-id (under the arguments of
+    /// the concept it is in) that such a run substituted.
+    #[snap(skip)]
+    pub(crate) inner_mappings: FxHashMap<(ExprId, ArgListId), (DeclId, ArgListId)>,
+    /// The arguments that failed in such a run, printed there: concept,
+    /// arguments, parameter.
+    #[snap(skip)]
+    pub(crate) inner_failures: Vec<(DeclId, ArgListId, u32)>,
     /// How often a check met a concept-id one of whose arguments failed to
     /// substitute, a cached answer that met one included: a check during
     /// which it rose looks at its entity's normal form

@@ -159,6 +159,12 @@ enum MappingUse {
     Atom,
 }
 
+/// The arguments of a concept-id being substituted, which can ask for the
+/// normal form they are part of ([`Sema::normal_form`]): the concept-id and the
+/// mapping of the concept it is in, or the constraint of a concept and the
+/// arguments given, when its default arguments are substituted.
+pub(crate) type PendingArgs = (ExprId, ArgListId);
+
 /// One normalization ([`Sema::normal_form`]).
 #[derive(Debug, Default)]
 struct NormCx {
@@ -176,6 +182,15 @@ struct NormCx {
     introduced: Vec<(ExprId, Loc)>,
     /// The failure that makes the normal form ill-formed was printed.
     failed: bool,
+    /// It is formed inside itself.
+    again: bool,
+    /// How many concept-ids were being checked when it began.
+    checks: usize,
+    /// The errors printed when it began.
+    printed: u32,
+    /// A concept-id whose arguments are being substituted further out was
+    /// taken as an atom: the answer is for the question asked there only.
+    partial: bool,
 }
 
 impl NormCx {
@@ -212,6 +227,11 @@ impl Sema<'_, '_> {
     /// too. It is a property of the entity, not of the question that needs
     /// it first: it is formed in a context of its own, and nothing that
     /// fails in it is a substitution failure of an enclosing deduction.
+    ///
+    /// Substituting an argument can compare the same entity again (a member
+    /// typedef whose class calls the constrained function). The normal form
+    /// is then formed again, with the concept-id whose argument that is as
+    /// one atom, and only the outermost answer is kept.
     pub(crate) fn normal_form(&mut self, key: DeclId, exprs: &[ExprId]) -> NormalForm {
         if let Some(&n) = self.inst.concepts.normal_forms.get(&key) {
             return n;
@@ -219,16 +239,24 @@ impl Sema<'_, '_> {
         if exprs.is_empty() {
             return NormalForm::Unconstrained;
         }
-        if self.inst.concepts.forming.contains(&key) {
+        let at = self.expr_loc(exprs[0]);
+        let again = self.inst.concepts.forming.contains(&key);
+        if again && !self.may_form_again(key, at) {
             return NormalForm::Failed;
         }
         self.inst.concepts.forming.push(key);
         let saved = std::mem::take(&mut self.ast.templates.dependent_depth);
         let suppress = self.inst.suppress_access.replace(false);
-        let at = self.expr_loc(exprs[0]);
         let ctx = self.normal_form_context(key);
         let introduced = self.parameter_constraints(key);
-        let mut cx = NormCx { base: self.inst.stack.frames.len(), introduced, ..NormCx::default() };
+        let mut cx = NormCx {
+            base: self.inst.stack.frames.len(),
+            introduced,
+            again,
+            checks: self.inst.concepts.checking.len(),
+            printed: self.diags.printed_error_count(),
+            ..NormCx::default()
+        };
         let r = self.in_inst_context(ctx, |s| {
             s.in_sfinae(FrameKind::ConstraintSubstitution, key, None, at, |s| {
                 let mut acc: Option<NormId> = None;
@@ -248,19 +276,57 @@ impl Sema<'_, '_> {
         self.inst.suppress_access.set(suppress);
         self.ast.templates.dependent_depth = saved;
         self.inst.concepts.forming.pop();
+        if self.inst.concepts.forming.is_empty() {
+            self.inst.concepts.unkept_forms = 0;
+            self.inst.concepts.inner_mappings.clear();
+            self.inst.concepts.inner_failures.clear();
+        }
         let form = match r {
             // Instantiation had stopped (a fatal error): nothing to keep.
             None => return NormalForm::Failed,
             Some((Some(n), Ok(()))) => NormalForm::Form(n),
             Some((_, st)) => {
                 if !cx.failed {
-                    self.emit_mapping_error(st.err().flatten(), at, &[], cx.base);
+                    self.emit_mapping_error(st.err().flatten(), at, &[], &cx);
                 }
                 NormalForm::Failed
             }
         };
-        self.inst.concepts.normal_forms.insert(key, form);
+        if again || cx.partial {
+            self.inst.concepts.unkept_forms += 1;
+        } else {
+            self.inst.concepts.normal_forms.insert(key, form);
+        }
         form
+    }
+
+    /// Whether the normal form of `key` may be formed once more inside
+    /// itself. Each such run is work that is not kept, so their number (and
+    /// with it their depth) is limited as the depth of the instantiation
+    /// stack is, with the same fatal error at `at`.
+    fn may_form_again(&mut self, key: DeclId, at: Loc) -> bool {
+        if self.inst.concepts.unkept_forms.max(self.inst.concepts.forming.len())
+            < self.inst.limits.depth as usize
+        {
+            return true;
+        }
+        self.stop_at_depth_limit(FrameKind::ConstraintSubstitution, key, key, at, None);
+        false
+    }
+
+    /// Begins to substitute the arguments `args`, which [`Self::end_args`]
+    /// ends; `false` when they are being substituted further out.
+    fn begin_args(&mut self, args: PendingArgs, cx: &mut NormCx) -> bool {
+        if self.inst.concepts.pending.contains(&args) {
+            cx.partial = true;
+            return false;
+        }
+        self.inst.concepts.pending.push(args);
+        true
+    }
+
+    fn end_args(&mut self) {
+        self.inst.concepts.pending.pop();
     }
 
     /// Whether the normal form of `key` was needed and is ill-formed
@@ -335,6 +401,11 @@ impl Sema<'_, '_> {
             return;
         }
         cx.failed = true;
+        // A run inside this one printed it.
+        let id = (f.concept, f.args, f.slot);
+        if self.inst.concepts.inner_failures.contains(&id) {
+            return;
+        }
         // clang 19 has the argument's place only, not the failing name's, and
         // substitutes from the inside outwards: one concept-id is at fault.
         let (at, by) = if self.whole_mapping_checked() {
@@ -342,29 +413,33 @@ impl Sema<'_, '_> {
         } else {
             (f.at, cx.path.get(f.from..=f.from).unwrap_or(&[]))
         };
-        self.emit_mapping_error(Some(f.diag), at, by, cx.base);
+        self.emit_mapping_error(Some(f.diag), at, by, cx);
+        if cx.again && self.diags.printed_error_count() > cx.printed {
+            self.inst.concepts.inner_failures.push(id);
+        }
     }
 
-    /// Prints the error `d` (at `at`) of a normalization that began at depth
-    /// `base` of the instantiation stack, outside every substitution context
-    /// around it; `by`: the concept-ids it names, outermost first.
+    /// Prints the error `d` (at `at`) of the normalization `cx`, outside
+    /// every substitution context around it; `by`: the concept-ids it names,
+    /// outermost first.
     fn emit_mapping_error(
         &mut self,
         d: Option<Diag>,
         at: Loc,
         by: &[(DeclId, Loc, ArgListId)],
-        base: usize,
+        cx: &NormCx,
     ) {
         let mut d = d.unwrap_or_else(|| self.diag(DiagId::sema_mapping_substitution_failed, at));
-        // Nothing was caught: an error in what the mapping instantiated,
-        // which was printed there.
-        if d.id() == Some(DiagId::sema_mapping_substitution_failed) && self.diags.error_count() > 0
+        // Nothing was caught: an error in what the mapping instantiated. It
+        // was printed there, unless something around it held it back.
+        if d.id() == Some(DiagId::sema_mapping_substitution_failed)
+            && self.diags.printed_error_count() > cx.printed
         {
             return;
         }
         d.set_loc(at);
         // The normalization's own trap is not part of the context.
-        let base = base.min(self.inst.stack.frames.len());
+        let base = cx.base.min(self.inst.stack.frames.len());
         let own = self.inst.stack.set_aside(base);
         if by.is_empty() {
             let kind = FrameKind::ParameterMappingSubstitution;
@@ -552,52 +627,40 @@ impl Sema<'_, '_> {
             None if ttp => return None,
             None => (c, l),
             Some(m) => {
-                // /1.4.2: the concept argument the mapping gives a
-                // concept template parameter is substituted; one that is
-                // itself a concept template parameter leaves the
-                // constraint concept-dependent.
-                let c = if ttp {
-                    let t = self.template_name_for(c);
-                    let t =
-                        self.in_mapping(m, n.loc(), |s| s.template_name(t, n.loc()).ok()).ok()?;
-                    let c2 = self.ast.types.template_decl(t)?;
-                    if self.kind_of(c2) != DeclKind::Concept {
-                        return None;
-                    }
-                    self.ast.first(c2)
-                } else {
-                    c
-                };
-                // Written after the concept's name (spec/sema-templates.md §5.8).
-                let scope = crate::templ::written::WrittenScope::after(n.loc());
-                let whole = if m.failed == 0 {
-                    self.in_mapping(m, n.loc(), |s| {
-                        s.with_written_scope(scope, |s| s.args(l, n.loc())).ok()
-                    })
-                } else {
-                    Err(None)
-                };
-                match whole {
-                    Ok(args) => (c, args),
-                    // An element of a fold: the atom is not satisfied.
-                    Err(_) if cx.folds > 0 => return None,
-                    Err(d) => match self.mapping_by_argument(c, l, m, n.loc(), &mut fails, cx) {
-                        Some(args) => (c, args),
-                        None => {
-                            let at = self.concept_args_loc(e, n.loc(), cx);
-                            let diag = d.unwrap_or_else(|| {
-                                self.diag(DiagId::sema_mapping_substitution_failed, at)
-                            });
-                            let from = cx.path.len().saturating_sub(1);
-                            let f = MappingFailure { concept: c, args: l, slot: 0, diag, at, from };
-                            self.mapping_failure(MappingUse::Atom, f, cx);
-                            return None;
-                        }
-                    },
+                // Being substituted further out: the concept-id is one atom.
+                if !self.begin_args((e, m.args), cx) {
+                    let m = MapCtx { failed: 0, ..m };
+                    return Some(self.intern_atom(e, Some(m), cx));
                 }
+                let known = self.inst.concepts.inner_mappings.get(&(e, m.args)).copied();
+                let r = known.or_else(|| self.mapped_concept_id(e, c, l, m, &mut fails, cx));
+                self.end_args();
+                // The run further out needs it too: computing it once per
+                // concept-id keeps their number, not its factorial.
+                if let Some(r) = r
+                    && cx.again
+                    && fails.is_empty()
+                {
+                    self.inst.concepts.inner_mappings.insert((e, m.args), r);
+                }
+                r?
             }
         };
-        let (args, default) = self.concept_default_args_or_failure(c, args, n.loc());
+        let ce = self.ast.template_info(c).and_then(|i| i.constraint);
+        let (args, default) = if self.ast.types.args(args).len() < self.template_params(c).len() {
+            // Being substituted further out: one atom, the concept's constraint
+            // with the arguments given.
+            let given = self.ast.types.canonical_args(args);
+            if !self.begin_args((ce?, given), cx) {
+                let m = MapCtx { concept: c, args: given, failed: 0 };
+                return Some(self.intern_atom(ce?, Some(m), cx));
+            }
+            let r = self.concept_default_args_or_failure(c, args, n.loc());
+            self.end_args();
+            r
+        } else {
+            (args, None)
+        };
         if let Some(d) = default
             && !cx.path.is_empty()
         {
@@ -619,10 +682,12 @@ impl Sema<'_, '_> {
             cx.failures.push(f.clone());
             self.mapping_failure(MappingUse::Mapping, f, cx);
         }
-        if cx.failed || self.inst.concepts.checking.contains(&(c, canonical)) {
+        // A concept-id this expansion is already in.
+        let own = self.inst.concepts.checking.get(cx.checks..).unwrap_or(&[]);
+        if cx.failed || own.contains(&(c, canonical)) {
             return None;
         }
-        let ce = self.ast.template_info(c).and_then(|i| i.constraint)?;
+        let ce = ce?;
         self.inst.concepts.checking.push((c, canonical));
         cx.path.push((c, self.concept_args_loc(e, n.loc(), cx), l));
         let m = MapCtx { concept: c, args: canonical, failed };
@@ -630,6 +695,63 @@ impl Sema<'_, '_> {
         cx.path.pop();
         self.inst.concepts.checking.pop();
         Some(r)
+    }
+
+    /// The concept and the arguments of concept-id `e` = `c<l>` under the
+    /// mapping `m`; the parameters without an argument go to `fails`. `None`:
+    /// the concept-id stays one atom.
+    fn mapped_concept_id(
+        &mut self,
+        e: ExprId,
+        c: DeclId,
+        l: ArgListId,
+        m: MapCtx,
+        fails: &mut Vec<(u32, Diag, Loc, usize)>,
+        cx: &mut NormCx,
+    ) -> Option<(DeclId, ArgListId)> {
+        let n = *self.ast.exprs.get(e);
+        let ttp = self.kind_of(c) == DeclKind::TemplateTemplateParm;
+        // /1.4.2: the concept argument the mapping gives a
+        // concept template parameter is substituted; one that is
+        // itself a concept template parameter leaves the
+        // constraint concept-dependent.
+        let c = if ttp {
+            let t = self.template_name_for(c);
+            let t = self.in_mapping(m, n.loc(), |s| s.template_name(t, n.loc()).ok()).ok()?;
+            let c2 = self.ast.types.template_decl(t)?;
+            if self.kind_of(c2) != DeclKind::Concept {
+                return None;
+            }
+            self.ast.first(c2)
+        } else {
+            c
+        };
+        // Written after the concept's name (spec/sema-templates.md §5.8).
+        let scope = crate::templ::written::WrittenScope::after(n.loc());
+        let whole = if m.failed == 0 {
+            self.in_mapping(m, n.loc(), |s| {
+                s.with_written_scope(scope, |s| s.args(l, n.loc())).ok()
+            })
+        } else {
+            Err(None)
+        };
+        match whole {
+            Ok(args) => Some((c, args)),
+            // An element of a fold: the atom is not satisfied.
+            Err(_) if cx.folds > 0 => None,
+            Err(d) => match self.mapping_by_argument(c, l, m, n.loc(), fails, cx) {
+                Some(args) => Some((c, args)),
+                None => {
+                    let at = self.concept_args_loc(e, n.loc(), cx);
+                    let diag = d
+                        .unwrap_or_else(|| self.diag(DiagId::sema_mapping_substitution_failed, at));
+                    let from = cx.path.len().saturating_sub(1);
+                    let f = MappingFailure { concept: c, args: l, slot: 0, diag, at, from };
+                    self.mapping_failure(MappingUse::Atom, f, cx);
+                    None
+                }
+            },
+        }
     }
 
     /// The type-constraint of each template parameter of `key`, with the

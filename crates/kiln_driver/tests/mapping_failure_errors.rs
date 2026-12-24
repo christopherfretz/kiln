@@ -4,7 +4,8 @@
 //! (`tests/conformance/temp.constr.normal/mapping-*.cpp`) list the errors
 //! that must be there, but not every note, so the harness does not see an
 //! error too many: one mapping gives one error, and the enclosing template
-//! is not dropped after it.
+//! is not dropped after it. And which form of a module file the module tests
+//! read.
 #![forbid(unsafe_code)]
 
 use std::fmt::Write as _;
@@ -82,4 +83,45 @@ fn error_count_and_lines() {
         extra.join("\n"),
         missing.join("\n")
     );
+}
+
+/// What the module tests `mapping-failure-{fold,clang19}-module.cpp` read: a
+/// replay of the module's source, also with `-fkiln-bmi-image`. Both modules
+/// decline the declaration image, so no test holds the answers of an imported
+/// image (WP-5850).
+#[test]
+fn module_tests_replay_the_source() {
+    let inputs = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/conformance/temp.constr.normal/Inputs");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mapping_failure_modules");
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let kiln = |args: &[&str]| {
+        let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        let out = Command::new(kiln).current_dir(&dir).args(args).output().expect("kiln++ runs");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{args:?}:\n{stderr}");
+        stderr
+    };
+    for (file, name, std, level) in [
+        ("fold", "mapping_fold", "-std=c++26", "-fclang-compat=22"),
+        ("fold", "mapping_fold", "-std=c++26", "-fclang-compat=19"),
+        ("clang19", "mapping_clang19", "-std=c++20", "-fclang-compat=19"),
+    ] {
+        let unit = inputs.join(format!("mapping-failure-{file}.cppm"));
+        let unit = unit.to_str().expect("a UTF-8 path");
+        let base = [std, level, "-v", "-fkiln-bmi-image"];
+        let made =
+            kiln(&[&base[..], &["--precompile", "-x", "c++-module", unit, "-o", "m.pcm"]].concat());
+        assert!(
+            made.contains("(no declaration image: a checked concept-id)"),
+            "{file} {level}: an image, or another reason:\n{made}"
+        );
+        let text = format!(
+            "import {name};\nstatic_assert(first == 11);\nstatic_assert(p<Y>(0) == 1 && p<Y2>(0) == 1);\n"
+        );
+        std::fs::write(dir.join("use.cpp"), text).expect("the importer is written");
+        let module = format!("-fmodule-file={name}=m.pcm");
+        let read = kiln(&[&base[..], &["-fsyntax-only", &module, "use.cpp"]].concat());
+        assert!(!read.contains("from its declaration image"), "{file} {level}:\n{read}");
+    }
 }
