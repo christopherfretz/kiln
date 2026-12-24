@@ -1164,6 +1164,9 @@ virtual base 'A'`).
   class is instantiated for the initializer (`act_on_init_inner`), because the
   declarator could not tell: `auto x = f();`
   (`abstract-deduced-variable.cpp`).
+  The returned object of a function with a deduced return type is checked at
+  the operand (`ConvCtx::Return`); before C++17 so is the copy of a prvalue
+  into a parameter or returned object (`abstract-deduced-return.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.

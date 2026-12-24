@@ -167,10 +167,13 @@ impl Sema<'_, '_> {
         let Some(c) = built else {
             return Some(self.recover(to, &[e], at));
         };
-        // [class.abstract]/3: a by-value parameter of an abstract class
-        // (of a specialization deduced from the argument; clang's
-        // `checkAbstractType` at the argument).
-        if ctx == ConvCtx::Argument && self.require_non_abstract_alloc(at, to) {
+        // [class.abstract]/3: a by-value parameter or a returned object of
+        // an abstract class (of a specialization deduced from the argument,
+        // of a deduced return type; clang's `checkAbstractType` at the
+        // argument or operand).
+        if matches!(ctx, ConvCtx::Argument | ConvCtx::Return)
+            && self.require_non_abstract_alloc(at, to)
+        {
             return Some(self.recover(to, &[c], at));
         }
         // A by-value argument is a temporary destroyed at the end of the
@@ -372,6 +375,13 @@ impl Sema<'_, '_> {
             self.propagate_selection_attempts(attempts);
         }
         let c = built?;
+        // [class.abstract]/3: before C++17 the call's result is copied into
+        // the parameter or returned object, as in `construct_from_class_in`.
+        if matches!(ctx, ConvCtx::Argument | ConvCtx::Return)
+            && self.require_non_abstract_alloc(at, to)
+        {
+            return Some(self.recover(to, &[c], at));
+        }
         Some(if ctx == ConvCtx::Argument { self.maybe_bind_temporary(c) } else { c })
     }
 
