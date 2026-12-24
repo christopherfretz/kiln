@@ -4,11 +4,12 @@
 // ambiguous.
 //@ std: c++17
 //@ expect: compile-fail
-//@ diag: 19:16 error "call to 'f' is ambiguous"
-//@ diag: 25:16 error "call to 'g' is ambiguous"
-//@ diag: 32:16 error "call to 'h' is ambiguous"
-//@ diag: 39:16 error "call to 'k' is ambiguous"
-//@ diag: 46:16 error "call to 'd' is ambiguous"
+//@ diag: 20:16 error "call to 'f' is ambiguous"
+//@ diag: 26:16 error "call to 'g' is ambiguous"
+//@ diag: 33:16 error "call to 'h' is ambiguous"
+//@ diag: 40:16 error "call to 'k' is ambiguous"
+//@ diag: 47:16 error "call to 'd' is ambiguous"
+//@ diag: 50:16 error "call to 'e' is ambiguous"
 template <class...> struct List {};
 template <class T> struct Box { using type = int; };
 template <class> using Drop = int *;
@@ -44,4 +45,7 @@ namespace deduced {
 template <class... P> char d(List<P...>, Drop<P>...);
 template <class... P> char (&d(List<P...>, const P *...))[3];
 int n = sizeof(d(List<int>(), {}));
+template <class T, class... P> char e(List<P...>, T, Drop<P>...);
+template <class... P> char (&e(List<P...>, int, const P *...))[3];
+int m = sizeof(e(List<int>(), 1, {}));
 }
