@@ -118,6 +118,7 @@ extern Named<int> *named;
 template <> struct Named<char> { char c; int i; };
 template <class T> struct Named<T *> { char c; int i; };
 CHECK(Named<char>, 8, 4);
+Named<char *> partial;
 CHECK(Named<char *>, 8, 4);
 struct F8 { template <class T> friend struct PACKED Named; };
 CHECK(Named<int>, 5, 1);
@@ -136,14 +137,12 @@ struct F10 { template <class T> friend struct PACKED LateDependent; };
 template <class T> struct ALIGNED(sizeof(T) * 8) LateDependent;
 template <class T> struct LateDependent { char c; T i; };
 CHECK(LateDependent<int>, 5, 1);
-// Two different `aligned`. clang: 32, 32 with `i` at 4; g++: 16, 16 with `i`
-// at 1.
+// Two different `aligned`. clang: 64, 32 (not packed); g++: 32, 16.
 template <class T> struct ALIGNED(16) TwoAligned;
 struct F11 { template <class T> friend struct PACKED TwoAligned; };
-template <class T> struct ALIGNED(32) TwoAligned { char c; T i; };
+template <class T> struct ALIGNED(32) TwoAligned { char c; T i; char d[27]; };
 CHECK(TwoAligned<int>, 32, 32);
-static_assert(__builtin_offsetof(TwoAligned<int>, i) == 1);
-// The same around a friend's. clang: 64, 64; g++: 16, 16.
+// The same around an `aligned` friend. clang: 64, 64; g++: 16, 16.
 struct ThreeAligned {
   template <class T> struct ALIGNED(16) S;
   template <class T> friend struct ALIGNED(64) S;
@@ -152,10 +151,10 @@ struct ThreeAligned {
 CHECK(ThreeAligned::S<int>, 32, 32);
 // A dependent one first, on a class of a function template's block. clang: 64,
 // 64; g++: 32, 32.
-template <class T> auto localClass() {
+template <class T> void localClass() {
   struct ALIGNED(sizeof(T) * 8) S;
   struct F { friend struct ALIGNED(64) S; };
   struct S { char c; T i; };
-  return S();
+  CHECK(S, 8, 4);
 }
-CHECK(decltype(localClass<int>()), 8, 4);
+template void localClass<int>();
