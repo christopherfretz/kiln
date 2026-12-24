@@ -589,7 +589,8 @@ host's `va_list` against goldens recorded with that clang on that host.
 above ("The defects found so far"): the corpus self-check and the kiln run pass
 with it (the GH111477 probes skip), but it is not what CI runs.
 `KILN_REQUIRE_LLVM=1` turns a missing LLVM tool into a failure instead of a
-skip.
+skip, and `KILN_REQUIRE_GCC=1` a missing GCC 16.1 `<meta>` or libstdc++
+(spec/harness.md "Missing toolchains", WP-6065).
 
 **Debuggers** (WP-816). The corpus jobs (`self-check`, `kiln-22`,
 `kiln-19`) and `unit xtask` pass `debuggers: "true"` to the setup
@@ -976,7 +977,8 @@ Separately, `crates/kiln_oven/src/meta/gcc16_meta_names.txt` lists every
 `consteval` function of the real `<meta>` as `intrinsic` (a kiln
 `meta_family!` row) or `library` (GCC's header defines it over the
 intrinsics); `cargo test -p kiln_oven` checks that every intrinsic has a
-row, and with `KILN_GCC16_ROOT` set, that the list equals the header's.
+row, and with GCC 16.1 on the host (`KILN_GCC`), that the list equals the
+header's.
 A new GCC release's `<meta>` starts there.
 
 ### Debug-info sweep

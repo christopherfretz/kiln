@@ -1,6 +1,7 @@
 //! Namespace using-declaration insertions, with pre-edit and applied oracles.
 
 mod scratch;
+mod toolchain;
 
 use kiln_ast::decl::DeclKind;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -84,8 +85,9 @@ fn clang(path: &Path, compat: &str, expect: Oracle) {
             Ok(output) => output,
             Err(err)
                 if err.kind() == std::io::ErrorKind::NotFound
-                    && std::env::var_os("KILN_REQUIRE_LLVM").is_none() =>
+                    && !toolchain::required(toolchain::REQUIRE_LLVM) =>
             {
+                toolchain::skipped("using_decl", &format!("no {compiler}"));
                 return;
             }
             Err(err) => panic!("could not run {compiler}: {err}"),

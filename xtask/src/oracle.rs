@@ -48,6 +48,77 @@ pub fn require_gcc_from_env() -> bool {
     require_gcc_from(std::env::var(REQUIRE_GCC_ENV).ok().as_deref())
 }
 
+/// The environment variable that makes the unit tests' tools mandatory.
+pub const REQUIRE_LLVM_ENV: &str = "KILN_REQUIRE_LLVM";
+
+/// The programs the unit tests look up on `PATH`, most of them ending
+/// early when one is missing (spec/harness.md "Missing toolchains"). Not
+/// here: what GitHub CI does not install (`clang-scan-deps-N`, an
+/// unversioned `clang++`), whose tests say so themselves.
+const UNIT_TOOLS: &[&str] = &[
+    "clang++-19",
+    "clang++-22",
+    "clang-19",
+    "clang-22",
+    "llc-19",
+    "llc-22",
+    "llvm-config-19",
+    "llvm-config-22",
+    "llvm-cov-19",
+    "llvm-cov-22",
+    "llvm-cxxfilt-19",
+    "llvm-cxxfilt-22",
+    "llvm-nm-19",
+    "llvm-nm-22",
+    "llvm-objcopy-19",
+    "llvm-objdump-19",
+    "llvm-profdata-19",
+    "llvm-profdata-22",
+    "opt-19",
+    "opt-22",
+    "c++",
+    "cpp-14",
+    "gcc-14",
+    "nm",
+    "python3",
+];
+
+/// The files of the installations and header sets the unit tests look for,
+/// below `/`: LLVM 19 and 22, libc++ 19 with its `std` module, libstdc++ 14.
+const UNIT_FILES: &[&str] = &[
+    "usr/lib/llvm-19/bin/clang",
+    "usr/lib/llvm-22/bin/clang",
+    "usr/lib/llvm-19/include/c++/v1/type_traits",
+    "usr/lib/llvm-19/share/libc++/v1/std.cppm",
+    "usr/include/c++/v1/type_traits",
+    "usr/include/c++/14/vector",
+];
+
+/// `KILN_REQUIRE_LLVM=1` (GitHub CI): an error naming every program and
+/// file of [`UNIT_TOOLS`] and [`UNIT_FILES`] that this machine lacks.
+/// `path` is `PATH`, `root` is `/`.
+pub fn require_unit_tools(
+    required: Option<&str>,
+    path: &std::ffi::OsStr,
+    root: &Path,
+) -> Result<(), String> {
+    if required.map(str::trim) != Some("1") {
+        return Ok(());
+    }
+    let absent = |t: &&&str| !std::env::split_paths(path).any(|d| d.join(t).is_file());
+    let tools = UNIT_TOOLS.iter().filter(absent).map(|t| (*t).to_owned());
+    let files = UNIT_FILES.iter().filter(|f| !root.join(f).is_file()).map(|f| format!("/{f}"));
+    let missing: Vec<String> = tools.chain(files).collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{REQUIRE_LLVM_ENV}=1 and the unit tests would skip for want of: {} (spec/harness.md \
+         \"Missing toolchains\")",
+        missing.join(", ")
+    ))
+}
+
 /// A test's `args:` (placeholders already substituted) as GCC 16 takes
 /// them: kiln- and clang-only flags are dropped (`-fclang-compat=`,
 /// `-fkiln-*`, `-fconstexpr-report=`, `-stdlib=`, `-resource-dir`,
@@ -295,6 +366,29 @@ impl Oracle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `KILN_REQUIRE_LLVM=1` names each absent tool and header set; any
+    /// other value asks for none.
+    #[test]
+    fn required_unit_tools_are_named_when_absent() {
+        let root = std::env::temp_dir().join(format!("xtask-unit-tools-{}", std::process::id()));
+        let bin = root.join("usr/bin");
+        let touch = |p: PathBuf| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "").unwrap();
+        };
+        UNIT_TOOLS.iter().for_each(|t| touch(bin.join(t)));
+        UNIT_FILES.iter().for_each(|f| touch(root.join(f)));
+        let check = |v| require_unit_tools(v, bin.as_os_str(), &root);
+        assert_eq!(check(Some("1")), Ok(()));
+        std::fs::remove_file(bin.join("python3")).unwrap();
+        std::fs::remove_file(root.join("usr/include/c++/14/vector")).unwrap();
+        let e = check(Some("1")).unwrap_err();
+        assert!(e.starts_with("KILN_REQUIRE_LLVM=1 and"), "{e}");
+        assert!(e.contains("for want of: python3, /usr/include/c++/14/vector ("), "{e}");
+        assert_eq!((check(None), check(Some("0")), check(Some("yes"))), (Ok(()), Ok(()), Ok(())));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn gcc_install_prefix_is_four_up_from_install() {

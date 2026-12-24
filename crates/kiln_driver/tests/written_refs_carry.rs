@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod toolchain;
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -463,9 +464,10 @@ fn libstdcxx_enum_completeness_and_comparison_keys_stay_certified() {
                 ],
             );
             if out.stderr.contains("'concepts' file not found")
-                && std::env::var_os("KILN_REQUIRE_GCC").is_none()
+                && !toolchain::required(toolchain::REQUIRE_GCC)
             {
-                eprintln!("Skipping {compat}: libstdc++ headers are unavailable");
+                let test = "libstdcxx_enum_completeness_and_comparison_keys_stay_certified";
+                toolchain::skipped(test, "no libstdc++ headers on this host");
                 continue;
             }
             let mut cases = Vec::new();
@@ -11697,7 +11699,7 @@ bool eq(const P& x, const P& y) { return x == y; }
 ///   importer-side reflection query with `reason=const-eval` preserved (since
 ///   purview reflection-splice bodies currently fall back to replay rather than
 ///   emitting declaration images), and a separate GCC-16 `<meta>` case tests
-///   real `#include <meta>` when GCC 16 is present.
+///   real `#include <meta>` in `wp4790_real_meta_const_eval_row_is_unplaced`.
 /// - D9 (`PatternNode::ExprRow` + `new T(x)` in templates) round-trips
 ///   identically through PCH and BMI declaration images.
 #[test]
@@ -11901,47 +11903,6 @@ struct E { template <class T, class = typename T::nope> E(T); E(int); };
         d3_bmi.stdout
     );
 
-    // Real `#include <meta>` test 32 with GCC 16 when available in the workspace.
-    let gcc16 = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .map(|a| a.join(".toolchain/gcc-16.1.0-image/usr/local"))
-        .chain(std::env::var_os("CARGO_HOME").into_iter().filter_map(|p| {
-            PathBuf::from(p).parent().map(|d| d.join("gcc-16.1.0-image/usr/local"))
-        }))
-        .find(|p| p.join("include/c++/16.1.0/meta").is_file());
-    if let Some(gcc16) = gcc16 {
-        let meta_src = "\
-#include <meta>
-struct S {};
-struct E { template <class T, class = typename T::nope> E(T); E(int); };
-static_assert(!std::meta::is_constructible_type(^^E, {^^S}));
-";
-        std::fs::write(dir.join("t32_meta.cpp"), meta_src).unwrap();
-        let tc = format!("--gcc-toolchain={}", gcc16.display());
-        let meta_out = kiln_verified(
-            &dir,
-            &[
-                "-std=c++26",
-                "-freflection",
-                &tc,
-                "-fsyntax-only",
-                "-fkiln-written-ref-keys",
-                "-fkiln-dump-written-refs",
-                "t32_meta.cpp",
-            ],
-        );
-        assert_eq!(meta_out.code, 0, "test 32 <meta> failed:\n{}", meta_out.stderr);
-        assert!(
-            meta_out.stdout.lines().any(|l| {
-                l.starts_with("keys  key=deduce:E::E(")
-                    && l.contains("<S>")
-                    && l.contains("place=unplaced reason=const-eval")
-            }),
-            "test 32 <meta> must print place=unplaced reason=const-eval for E::E<S>:\n{}",
-            meta_out.stdout
-        );
-    }
-
     // 3. Test 29/30 (`PatternNode::ExprRow` + `new T(x)`): PCH and BMI round-trip.
     let d9_hdr = "\
 struct M { template <class U, class = typename U::nope> M(U); M(int); };
@@ -12030,6 +11991,48 @@ template <class T> R2 mk3(int x) { return new (Tag{}) T(x); }
             && d9_bmi.stdout.contains("place=tokenless:converting-ctor@d9_mod.cppm:9:43 in=mk3<M>"),
         "D9 BMI missing expected new-expression places:\n{}",
         d9_bmi.stdout
+    );
+}
+
+/// WP-4790 Addendum D.10, test 32 with the real `#include <meta>`
+/// (GCC 16.1): the constant evaluation's overload resolution of
+/// `E::E<S>` prints `place=unplaced reason=const-eval`. A test of its own,
+/// so that a log shows whether it ran (WP-6065).
+#[test]
+fn wp4790_real_meta_const_eval_row_is_unplaced() {
+    let Some(gcc16) = toolchain::gcc16_meta("wp4790_real_meta_const_eval_row_is_unplaced") else {
+        return;
+    };
+    let dir = scratch("wp4790-real-meta");
+    let meta_src = "\
+#include <meta>
+struct S {};
+struct E { template <class T, class = typename T::nope> E(T); E(int); };
+static_assert(!std::meta::is_constructible_type(^^E, {^^S}));
+";
+    std::fs::write(dir.join("t32_meta.cpp"), meta_src).unwrap();
+    let tc = format!("--gcc-toolchain={}", gcc16.display());
+    let meta_out = kiln_verified(
+        &dir,
+        &[
+            "-std=c++26",
+            "-freflection",
+            &tc,
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "t32_meta.cpp",
+        ],
+    );
+    assert_eq!(meta_out.code, 0, "test 32 <meta> failed:\n{}", meta_out.stderr);
+    assert!(
+        meta_out.stdout.lines().any(|l| {
+            l.starts_with("keys  key=deduce:E::E(")
+                && l.contains("<S>")
+                && l.contains("place=unplaced reason=const-eval")
+        }),
+        "test 32 <meta> must print place=unplaced reason=const-eval for E::E<S>:\n{}",
+        meta_out.stdout
     );
 }
 
