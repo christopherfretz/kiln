@@ -45,7 +45,8 @@ const void *use[] = {&X<int>::m, &X<int>::n};             //= use other
 } // namespace variable_template
 
 // On a later declaration of it, and on the first of two. After the
-// definition the attribute is ignored with a warning, as by clang.
+// definition this compiler ignores the attribute with a warning, as clang
+// does, and in g++ 13, 14 and 16.1 `x` is a weak symbol.
 namespace redeclared {
 template <class T> extern int v;                          //= v yes
 template <class T> WEAK int v = 5;
@@ -55,7 +56,7 @@ extern int x = 5;                                         //= x yes
 WEAK extern int x;
 P a1 = &v<int>;                                           //= a1 other
 P a2 = &w<int>;                                           //= a2 other
-P a3 = &x;                                                //= a3 yes
+P a3 = &x;                                                //= a3 other
 } // namespace redeclared
 
 // On a specialization only, and on the template only.
@@ -106,8 +107,8 @@ F a5 = C<int>::f<int>;                                    //= a5 other
 
 // On a member template of a class template: seen through its partial
 // specialization, and where the member template itself was specialized (weak
-// in clang). From there no way leads back to the class template's member, so
-// a unit with such an attribute never has it on the list, `M` included.
+// in clang). From there no way leads back to the class template's member:
+// the member templates of the same name count.
 namespace specialized_members {
 template <class T> struct C {
     template <class U> WEAK static int v;                 //= v yes
@@ -131,7 +132,7 @@ P a2 = &C<long>::v<int *>;                                //= a2 other
 P a3 = &C<int>::v<int>;                                   //= a3 other
 F a4 = C<int>::f<int>;                                    //= a4 other
 P a5 = &M<long>::v<int>;                                  //= a5 yes
-P a6 = &M<int>::v<int>;                                   //= a6 other
+P a6 = &M<int>::v<int>;                                   //= a6 yes
 P a7 = &N<int>::In::v<int>;                               //= a7 other
 P a8 = &M<char>::v<int>;                                  //= a8 yes
 } // namespace specialized_members

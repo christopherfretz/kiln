@@ -20,7 +20,7 @@
 //! demand (codegen visibility and linkage, mangling, the use-site
 //! warnings), so an imported declaration behaves as the replayed one.
 
-use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
+use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax, UnitEffects};
 use kiln_ast::availability as avail;
 use kiln_ast::decl::builtin;
 use kiln_ast::expr::{ExprKind, Radix};
@@ -310,6 +310,12 @@ pub(super) struct Attrs {
     pub(super) xexprs: Vec<u32>,
     /// WP-1806: the words of [`Op::RawList`] nodes.
     words: Vec<u32>,
+    /// WP-5787: the records with a written attribute that was not kept
+    /// (`AttrArena::mark_dropped`), ascending.
+    dropped: Vec<u32>,
+    /// WP-5787: what the pragmas and file-scope `asm` texts of the unit
+    /// and of the units it imports can do to any declaration.
+    pub(super) effects: UnitEffects,
 }
 
 /// What the writer computed for one declaration, committed with its
@@ -326,6 +332,8 @@ pub(super) struct Pending {
     xlists: Vec<Vec<ExprId>>,
     /// The words of each [`Op::RawList`] record, in order (WP-1806).
     words: Vec<Vec<u32>>,
+    /// Whether the record goes into [`Attrs::dropped`].
+    dropped: bool,
 }
 
 impl Writer<'_, '_, '_> {
@@ -473,7 +481,7 @@ impl Writer<'_, '_, '_> {
     pub(super) fn attr_recs(&mut self, d: DeclId, rec: u32) -> W<Pending> {
         let s = self.s;
         let ast = &s.ast;
-        let mut p = Pending::default();
+        let mut p = Pending { dropped: ast.attrs.has_dropped(d), ..Pending::default() };
         for (map, id) in [
             (0u8, ast.decls.builtin_id(d)),
             (1, ast.decls.lib_builtin(d)),
@@ -645,6 +653,9 @@ impl Writer<'_, '_, '_> {
             }
         }
         self.img.attrs.builtins.extend(p.builtins);
+        if p.dropped {
+            self.img.attrs.dropped.push(rec);
+        }
     }
 }
 
@@ -690,6 +701,11 @@ pub(super) fn encode_attrs(w: &mut Wr, a: &Attrs) {
     for &x in &a.words {
         w.u32(x);
     }
+    w.len(a.dropped.len());
+    for &x in &a.dropped {
+        w.u32(x);
+    }
+    w.u8(a.effects.bits());
 }
 
 fn encode_rec(w: &mut Wr, r: &AttrRec) {
@@ -754,6 +770,14 @@ pub(super) fn decode_attrs(r: &mut Rd<'_>) -> Res<Attrs> {
     for _ in 0..n {
         a.words.push(r.u32()?);
     }
+    let n = r.count(4)?;
+    for _ in 0..n {
+        a.dropped.push(r.u32()?);
+    }
+    let Some(effects) = UnitEffects::from_bits(r.u8()?) else {
+        return bad("bad unit effects");
+    };
+    a.effects = effects;
     Ok(a)
 }
 
@@ -832,6 +856,11 @@ pub(super) fn validate_attrs(img: &Image) -> Res<()> {
     if a.xexprs.iter().any(|&x| (x as usize) >= nexpr) {
         return bad("bad attribute record");
     }
+    if !a.dropped.is_sorted_by(|x, y| x < y)
+        || a.dropped.last().is_some_and(|&x| (x as usize) >= img.decls.len())
+    {
+        return bad("bad dropped attribute record");
+    }
     let mut last = (0, 0);
     for &(k, ref r) in &a.params {
         let nparams = match img.decls.get(r.decl as usize).map(|d| &d.payload) {
@@ -908,6 +937,9 @@ impl Sema<'_, '_> {
                 _ => &mut cold.gnu_lib_twin,
             };
             let _ = map.insert(d, b.id);
+        }
+        if a.dropped.binary_search(&rec).is_ok() {
+            self.ast.attrs.mark_dropped(d);
         }
         let lo = a.recs.partition_point(|r| r.decl < rec);
         let mut ids = Vec::new();
@@ -1080,7 +1112,38 @@ impl Sema<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ANY, AttrKind, NOT_CARRIED, Op, op_of};
+    use super::{ANY, AttrKind, NOT_CARRIED, Op, UnitEffects, op_of};
+    use crate::bmi_image::tests::template_sample;
+    use crate::bmi_image::{IMAGE_VERSION, ImageError, decode, encode};
+
+    /// WP-5787: what a unit's attributes and pragmas take away is read
+    /// back, a corrupt record of it is refused, and an image of a version
+    /// that did not carry it is not read as one where nothing was dropped.
+    #[test]
+    fn dropped_attributes() {
+        let refused = |b: &[u8]| match decode(b) {
+            Err(ImageError(why)) => why,
+            Ok(_) => panic!("read"),
+        };
+        let mut img = template_sample();
+        let n = img.decls.len() as u32;
+        img.attrs.dropped = vec![0, n - 1];
+        for e in [UnitEffects::NONE, UnitEffects::ADDRESSES, UnitEffects::ALL] {
+            img.attrs.effects = e;
+            assert_eq!(decode(&encode(&img)).unwrap().attrs, img.attrs);
+        }
+        let bytes = encode(&img);
+        for version in [245, IMAGE_VERSION - 1] {
+            let old = [&version.to_le_bytes(), &bytes[4..]].concat();
+            assert_eq!(refused(&old), "unsupported version");
+        }
+        for bad in [vec![n], vec![1, 0], vec![1, 1]] {
+            img.attrs.dropped = bad;
+            assert_eq!(refused(&encode(&img)), "bad dropped attribute record");
+        }
+        assert_eq!(UnitEffects::from_bits(2), None);
+        assert_eq!(UnitEffects::from_bits(4), None);
+    }
 
     const FLAG: Op = Op::Words(0, 0);
     /// The largest `zero_call_used_regs` kind index.

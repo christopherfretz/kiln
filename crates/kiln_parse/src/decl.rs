@@ -188,6 +188,8 @@ impl Parser<'_, '_> {
                 "Sema.nttp_resolve leaked after top-level declaration"
             );
         }
+        let effects = self.take_pragma_effects();
+        self.s.note_pragma_effects(effects);
     }
 
     /// The end of the translation unit: pragmas left at its end, the

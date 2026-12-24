@@ -1138,6 +1138,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.finish().0
     }
 
+    /// The effects of the pragmas read since the last call.
+    pub(crate) fn take_pragma_effects(&mut self) -> kiln_ast::attr::UnitEffects {
+        self.src.get_mut().take_pragma_effects()
+    }
+
     /// Where the `#pragma clang fp eval_method` in effect was entered
     /// (the preprocessor's `__FLT_EVAL_METHOD__` scope, WP-1744).
     pub(crate) fn fp_eval_pragma(&self) -> Option<Loc> {

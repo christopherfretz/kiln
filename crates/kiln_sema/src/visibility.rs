@@ -365,6 +365,14 @@ impl Sema<'_, '_> {
             let a = self.ast.attrs.push(weak_pragma_attr(loc));
             self.builder().append_attrs(d, &[a]);
         }
+        // g++ goes by the symbol. Another entity can have it, unless `d`
+        // is known to.
+        let has_symbol = found.decls.len() == 1
+            && (k == DeclKind::Var
+                || k.is_function() && kiln_abi::mangle::is_extern_c(&self.ast, d));
+        if !has_symbol {
+            self.ast.attrs.add_unit_effects(kiln_ast::attr::UnitEffects::ADDRESSES);
+        }
     }
 
     /// `#pragma GCC visibility push(V)` (`Some(V)`, a valid name) or

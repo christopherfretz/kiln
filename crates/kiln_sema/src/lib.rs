@@ -156,6 +156,7 @@ mod splice;
 mod splice_local;
 mod splice_object;
 pub mod stack_guard;
+pub mod static_init_attrs;
 mod static_init_facts;
 mod static_init_plain;
 mod static_tls;

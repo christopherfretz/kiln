@@ -12,3 +12,6 @@ template <class T> T v = 1.0 / 0.0;
 inline int table[2] = {k, 6};
 extern "C" void later();
 inline void (*to_later)() = later;
+extern int lost __attribute__((nosuch));
+template <class T> __attribute__((nosuch)) int lost_template = 1;
+extern int kept;

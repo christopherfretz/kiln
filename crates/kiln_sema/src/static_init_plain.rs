@@ -11,7 +11,7 @@
 //! substitute: a constant whose own initializer made a call reads as no
 //! calls.
 
-use kiln_ast::attr::AttrKind;
+use kiln_ast::attr::UnitEffects;
 use kiln_ast::consts::Scalar;
 use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, UnaryOp};
@@ -68,21 +68,6 @@ pub(crate) struct PlainMemo {
     /// The constants the running walk read that have no answer yet.
     needs: Vec<DeclId>,
 }
-
-/// The attributes that let the address of a function or variable be
-/// chosen, or be null, at load time, beside `availability`
-/// ([`kiln_ast::ast::Ast::is_weak_imported`]) and `target`
-/// ([`kiln_ast::ast::Ast::is_multiversion`]).
-const LOAD_TIME_ADDRESS: [AttrKind; 8] = [
-    AttrKind::WEAK,
-    AttrKind::WEAKREF,
-    AttrKind::WEAK_IMPORT,
-    AttrKind::SELECTANY,
-    AttrKind::IFUNC,
-    AttrKind::TARGET_CLONES,
-    AttrKind::CPU_DISPATCH,
-    AttrKind::CPU_SPECIFIC,
-];
 
 impl Sema<'_, '_> {
     /// The plain answer of the variable whose initializer is on
@@ -663,7 +648,11 @@ impl Sema<'_, '_> {
             ExprKind::ParenExpr => {
                 self.plain_object(self.ast.exprs.operand(e), reader, depth, memo)
             }
-            ExprKind::DeclRefExpr if self.has_plain_address(self.ast.exprs.decl(e)) => {
+            ExprKind::DeclRefExpr
+                if !self.unit_effects().contains(UnitEffects::ADDRESSES)
+                    && !self.has_asm_label(self.ast.exprs.decl(e))
+                    && self.is_plain_entity(self.ast.exprs.decl(e)) =>
+            {
                 Ok(Val::Other)
             }
             // `x.m`. In `p->m`, `p` reads a pointer and is none of these.
@@ -703,7 +692,7 @@ impl Sema<'_, '_> {
     /// Whether the address of declaration `d` is a link-time constant that
     /// no load-time choice replaces: a function, or a variable of static
     /// storage duration that is not a reference.
-    fn has_plain_address(&self, d: DeclId) -> bool {
+    fn is_plain_entity(&self, d: DeclId) -> bool {
         let n = self.ast.decls.get(d);
         let object = match n.kind() {
             k if k.is_function() => true,
@@ -713,40 +702,65 @@ impl Sema<'_, '_> {
             }
             _ => false,
         };
-        object && !n.has(DeclFlags::INVALID) && !self.is_chosen_at_load_time(d)
+        object && !n.has(DeclFlags::INVALID) && !self.has_unlisted_attr(d)
     }
 
-    /// Whether an attribute on any declaration of `d`, or of a template it
-    /// comes from, lets its address be chosen or be null at load time. One
-    /// route for every attribute: compilers differ in which of them an
-    /// instantiation or an explicit specialization takes over.
-    fn is_chosen_at_load_time(&self, d: DeclId) -> bool {
-        let has = |k: &AttrKind| self.ast.attrs.has_kind(*k);
-        let kinds: Vec<AttrKind> = LOAD_TIME_ADDRESS.into_iter().filter(|k| has(k)).collect();
-        if kinds.is_empty() && !has(&AttrKind::TARGET) && !has(&AttrKind::AVAILABILITY) {
-            return false;
-        }
+    /// Whether `d`'s symbol has a written name (`asm("name")`), which
+    /// can be a weak one of another unit.
+    fn has_asm_label(&self, d: DeclId) -> bool {
+        self.origins(d, false).into_iter().any(|o| self.ast.decls.cold.asm_label.contains(o))
+    }
+
+    /// Whether an attribute that is not harmless is on any declaration
+    /// of `d`, or of a template it comes from. One route for every
+    /// attribute: compilers differ in which of them an instantiation or an
+    /// explicit specialization takes over.
+    fn has_unlisted_attr(&self, d: DeclId) -> bool {
         self.origins(d, false).into_iter().any(|o| {
             // A `target_version` twin is not in the tree: this compiler
             // calls the default version.
             self.ast.is_multiversion(o)
                 || self.ast.is_weak_imported(o)
-                || kinds.iter().any(|&k| self.ast.inherited_attr(o, k).is_some())
-                || self.is_specialized_member_template(o)
+                || self.ast.redecls_of(o).any(|r| self.has_own_unlisted_attr(r))
+                || self.takes_over_unlisted(o)
         })
     }
 
-    /// Whether `t` is a member template of an instantiated class that was
-    /// specialized itself (`template<> template<class U> int X<int>::v`).
-    /// It no longer records the member of the class template, whose
-    /// attributes it can take over (weak in clang): they are out of reach.
-    fn is_specialized_member_template(&self, t: DeclId) -> bool {
+    /// Whether `t`, a member template of an instantiated class that was
+    /// specialized itself (`template<> template<class U> int X<int>::v`),
+    /// may take over an attribute off the list. It no longer records the
+    /// member of the class template it specializes: every member template
+    /// of that name counts, and there has to be one.
+    fn takes_over_unlisted(&self, t: DeclId) -> bool {
         let n = self.ast.decls.get(t);
         let Some(c) = n.ctx().filter(|_| is_template_kind(n.kind())) else { return false };
         let kind = self.ast.spec_info(c).map(|(_, s)| s.kind);
-        kind.or_else(|| self.ast.member_spec_info(c).map(|(_, m)| m.kind))
-            .is_some_and(|k| k != SpecKind::ExplicitSpecialization)
-            && self.ast.instantiated_from(t).is_none()
+        let instantiated = kind
+            .or_else(|| self.ast.member_spec_info(c).map(|(_, m)| m.kind))
+            .is_some_and(|k| k != SpecKind::ExplicitSpecialization);
+        if !instantiated || self.ast.instantiated_from(t).is_some() {
+            return false;
+        }
+        let mut found = false;
+        for class in self.origins(c, false) {
+            let Some(def) = self.ast.definition(class).filter(|&x| x != c) else { continue };
+            for m in self.ast.members(def) {
+                let x = self.ast.decls.get(m);
+                if x.kind() != n.kind() || x.name() != n.name() {
+                    continue;
+                }
+                found = true;
+                let pattern = self.ast.template_info(m).and_then(|i| i.pattern);
+                if [Some(m), pattern]
+                    .into_iter()
+                    .flatten()
+                    .any(|m| self.ast.redecls_of(m).any(|r| self.has_own_unlisted_attr(r)))
+                {
+                    return true;
+                }
+            }
+        }
+        !found
     }
 
     /// The first declarations of `d`'s entity and of everything it comes
@@ -823,7 +837,8 @@ impl Sema<'_, '_> {
         let quals = self.ast.types.effective_quals(ty);
         let Some(holder) = self.init_holder(k) else { return OTHER };
         let is_constexpr = self.ast.decls.var(holder).is_some_and(|x| x.spec.is_constexpr());
-        if !self.has_plain_address(k)
+        if self.unit_effects().contains(UnitEffects::ALL)
+            || !self.is_plain_entity(k)
             || quals.is_volatile()
             || !(is_constexpr || quals.is_const() && self.plain_int_type(ty).is_some())
         {

@@ -26,6 +26,11 @@ const LEVELS: [&str; 2] = ["-fclang-compat=22", "-fclang-compat=19"];
 /// The facts of the unit `args` compile, with the line and name of the
 /// declaration each is recorded on (one per entity), in declaration order.
 fn facts(args: &[&str]) -> Vec<(u32, String, StaticInitFact)> {
+    facts_and_errors(args).0
+}
+
+/// [`facts`], and how many errors the unit has.
+fn facts_and_errors(args: &[&str]) -> (Vec<(u32, String, StaticInitFact)>, u32) {
     let mut cl: Vec<String> = vec!["-fsyntax-only".into(), "-w".into()];
     cl.extend(args.iter().map(|&a| a.to_owned()));
     let mut o = FrontEndOptions::default();
@@ -35,7 +40,8 @@ fn facts(args: &[&str]) -> Vec<(u32, String, StaticInitFact)> {
             let n = ast.decls.get(d).name().as_ident();
             n.map_or(String::new(), |s| ast.symbols().as_str(s).to_owned())
         };
-        fe.ast
+        let all = fe
+            .ast
             .decls
             .ids()
             .filter_map(|d| {
@@ -43,7 +49,8 @@ fn facts(args: &[&str]) -> Vec<(u32, String, StaticInitFact)> {
                 let line = fe.sm.line_col(fe.ast.decls.get(d).loc()).map_or(0, |l| l.line);
                 Some((line, name(fe.ast, d), f))
             })
-            .collect()
+            .collect();
+        (all, fe.diags.error_count())
     });
     r.unwrap_or_else(|e| panic!("{args:?}: {e:?}"))
         .value
@@ -324,7 +331,7 @@ fn a_constant_first_declared_later() {
 }
 
 /// The address of a function that a resolver chooses at load time, or that
-/// can be null, is off the list; the function of one `target` is on it.
+/// can be null, is off the list, and so is one with `target` at all.
 #[test]
 fn addresses_chosen_at_load_time() {
     let src = "extern \"C\" {\nint impl(); typedef int (*fp)(); static fp pick() { return impl; }\n\
@@ -359,11 +366,145 @@ fn addresses_chosen_at_load_time() {
             ("b", "other"),
             ("c", "other"),
             ("d", "other"),
-            ("e", "yes"),
+            ("e", "other"),
             ("f", "other"),
             ("g", "other"),
         ] {
             assert_eq!(word(src, &args, name), want, "{name}");
+        }
+    }
+}
+
+/// Array bounds in the operands of `sizeof` and `alignof`.
+#[test]
+fn bounds_in_operands() {
+    check("bounds.cpp");
+}
+
+/// Attributes off the allow-list, wherever they are written and whatever
+/// this compiler makes of them.
+#[test]
+fn attributes_off_the_list() {
+    check("attributes.cpp");
+}
+
+/// The attributes that leave a promise in place, on a variable or on a
+/// function: the lists of spec/ast.md §25.7.
+const HARMLESS: &str = "__const abi_tag acquire_capability acquire_shared_capability aligned always_inline \
+    analyzer_noreturn artificial assume_aligned cold const deprecated \
+    exclude_from_explicit_instantiation gnu_inline hot internal_linkage leaf malloc maybe_unused \
+    min_vector_width no_destroy no_specializations no_thread_safety_analysis nodebug nodiscard \
+    noinline nonnull nonstring noreturn nothrow pure release_capability \
+    release_shared_capability requires_capability returns_nonnull returns_twice scoped_lockable \
+    sentinel try_acquire_capability try_acquire_shared_capability unused used visibility \
+    warn_unused_result";
+
+/// Every attribute name in the sources that decide which attributes this
+/// compiler knows: a new one is off the list until it is written there and
+/// here.
+#[test]
+fn every_known_attribute() {
+    let sema = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kiln_sema/src");
+    let read = |f: &str| std::fs::read_to_string(sema.join(f)).unwrap();
+    let decl = read("decl.rs");
+    let body = decl.split_once("pub(crate) fn attr_kind_of(").unwrap().1;
+    let known = body.split_once("\n}\n").unwrap().0;
+    let mut names = BTreeSet::new();
+    for text in [known, &read("attr_triage.rs"), &read("class_b_attrs.rs")] {
+        // The string literals that are one lower-case name.
+        for lit in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            for name in lit.split('"').skip(1).step_by(2) {
+                if !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    assert!(names.len() > 250, "{}", names.len());
+    let harmless: BTreeSet<_> = HARMLESS.split_whitespace().map(str::to_owned).collect();
+    let dir = scratch::scratch("static_init_plain_known");
+    let main = dir.join("main.cpp").to_str().unwrap().to_owned();
+    let mut listed = BTreeSet::new();
+    for name in &names {
+        for args in ["", "(1)", "(\"hidden\")"] {
+            let a = format!("__attribute__(({name}{args}))");
+            let src = format!(
+                "{a} extern int v; int *a = &v;\n{a} void *f(void *); void *(*b)(void *) = f;\n\
+                 {a} constexpr int k = 5; int c = k;\nint *base = &c;\n"
+            );
+            std::fs::write(&main, src).unwrap();
+            let target = "--target=x86_64-linux-gnu";
+            let (got, errors) = facts_and_errors(&["-std=c++20", target, &main]);
+            // Not with these arguments, or not on all of the three.
+            if errors != 0 {
+                continue;
+            }
+            let yes = |n: &str| got.iter().any(|f| f.1 == n && f.2.plain == StaticPlain::Yes);
+            assert!(yes("base"), "{a}: {got:?}");
+            if yes("a") || yes("b") || yes("c") {
+                listed.insert(name.clone());
+            }
+        }
+    }
+    assert_eq!(listed, harmless);
+}
+
+/// What a pragma or a file-scope `asm` can do to any declaration of the
+/// unit, whatever it names: the words of an address and of a read constant.
+#[test]
+fn pragmas_and_file_scope_asm() {
+    let word_pair = |line: &str, args: &[&str]| {
+        let src = format!(
+            "extern int v; constexpr int k = 5; int *before = &v;\n{line}\n\
+             int *a = &v; int c = k; int lit = 1;\n"
+        );
+        assert_eq!(word(&src, args, "lit"), "yes", "{line}");
+        assert_eq!(word(&src, args, "before"), word(&src, args, "a"), "{line}");
+        (word(&src, args, "a"), word(&src, args, "c"))
+    };
+    for level in LEVELS {
+        let args = ["-std=c++17", level];
+        for line in [
+            "",
+            "#pragma pack(1)",
+            "#pragma GCC visibility push(hidden)",
+            "#pragma GCC push_options",
+            "#pragma GCC diagnostic push",
+            "#pragma clang diagnostic push",
+            "#pragma STDC FP_CONTRACT ON",
+            "#pragma region x",
+            "asm(\".globl _Zx\");",
+            "asm(\"\");",
+            // The one entity with the symbol is known, and weak itself.
+            "extern \"C\" int named();\n#pragma weak named",
+            "extern int named;\n#pragma weak named",
+            "#pragma weak named\nextern \"C\" int named();",
+        ] {
+            assert_eq!(word_pair(line, &args), ("yes", "yes"), "{line}");
+        }
+        for line in [
+            // g++ 13, 14 and 16.1 match the symbol's name.
+            "#pragma weak nowhere",
+            "#pragma weak nowhere = other",
+            "#pragma weak named\nint named();",
+            "int named();\n#pragma weak named",
+            "struct named;\n#pragma weak named",
+            "#pragma redefine_extname nowhere other",
+            "asm(\".weak v\");",
+            "asm(\".globl v\\n.weak v\");",
+            "asm(\"nop\");",
+        ] {
+            assert_eq!(word_pair(line, &args), ("other", "yes"), "{line}");
+        }
+        for line in [
+            "#pragma init_seg(lib)",
+            "#pragma omp threadprivate(v)",
+            "#pragma omp declare target",
+            "#pragma GCC nosuch",
+            "#pragma nosuch",
+            "_Pragma(\"nosuch\")",
+        ] {
+            assert_eq!(word_pair(line, &args), ("other", "other"), "{line}");
         }
     }
 }
@@ -546,22 +687,43 @@ fn same_through_module_and_image() {
     let body = std::fs::read_to_string(path("carried.h")).unwrap();
     // One declaration a line; a member is exported with its class.
     let line = |l: &str| {
-        let export = !l.starts_with("//") && !l.contains("X<T>::");
+        let export = !l.starts_with(['/', '#']) && !l.contains("X<T>::");
         format!("{}{l}\n", if export { "export " } else { "" })
     };
-    let body: String = body.lines().map(line).collect();
     let source = std::fs::read_to_string(path("carried.cpp")).unwrap();
-    std::fs::write(&interface, format!("export module M;\n{body}")).unwrap();
-    std::fs::write(&user, format!("import M;\n{source}")).unwrap();
-    for level in LEVELS {
+    let user_of = "int *to_x = &x;\n";
+    let programs = [
+        (&*body, &*source),
+        ("#pragma weak nowhere\nextern int x;\n", user_of),
+        ("extern int x;\n#pragma nosuch\n", user_of),
+    ];
+    for (level, (body, source)) in LEVELS.into_iter().flat_map(|l| programs.map(|p| (l, p))) {
+        let (header, main) = (file("text.h"), file("text.cpp"));
+        std::fs::write(&header, body).unwrap();
+        std::fs::write(&main, source).unwrap();
+        let exported: String = body.lines().map(line).collect();
+        std::fs::write(&interface, format!("export module M;\n{exported}")).unwrap();
+        std::fs::write(&user, format!("import M;\n{source}")).unwrap();
         let base = ["-std=c++20", level, "-w"];
         let with = |more: &[&str]| facts(&[&base[..], more].concat());
-        let text = words(with(&["-include", &path("carried.h"), &path("carried.cpp")]));
-        assert!(text.iter().any(|w| w == "m (Constant, \"yes\")"), "{text:?}");
-        assert!(text.iter().any(|w| w == "v (EarlyStatic, \"non_finite\")"), "{text:?}");
-        assert!(text.iter().any(|w| w == "bad (Dynamic, \"overflow\")"), "{text:?}");
-        assert!(text.iter().any(|w| w == "o (Constant, \"builtin_call\")"), "{text:?}");
-        assert!(text.iter().any(|w| w == "to_later (Constant, \"other\")"), "{text:?}");
+        let text = words(with(&["-include", &header, &main]));
+        let want = if source == user_of {
+            &["to_x (Constant, \"other\")"][..]
+        } else {
+            &[
+                "m (Constant, \"yes\")",
+                "v (EarlyStatic, \"non_finite\")",
+                "bad (Dynamic, \"overflow\")",
+                "o (Constant, \"builtin_call\")",
+                "to_later (Constant, \"other\")",
+                "to_lost (Constant, \"other\")",
+                "to_lost_template (Constant, \"other\")",
+                "to_kept (Constant, \"yes\")",
+            ]
+        };
+        for want in want {
+            assert!(text.iter().any(|w| w == want), "{want}: {text:?}");
+        }
         // A module file has facts of its own only where the importer's
         // copies are definitions: compare by name.
         let by_name = |w: Vec<String>| w.into_iter().collect::<BTreeSet<_>>();

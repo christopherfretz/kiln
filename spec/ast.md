@@ -30149,22 +30149,15 @@ one of:
   operand and result, node by node, is the mathematical value and fits its
   type. A `>>` or `<<` of a negative value is not listed; `~` of an
   unsigned value is;
-- `sizeof` a type or expression and `alignof` a type;
+- `sizeof` a type or expression and `alignof` a type, when every array
+  bound in the operand's type is listed, and is a constant by the rule
+  below where it reads one (*bounds*, below);
 - `&f` or `f` for a function, `&x` for an object of static storage
   duration, a member `x.m` or an element `x[i]` of one with `i` listed and
-  less than the bound, an array decaying to a pointer. Not when the
-  address can be chosen or be null at load time (`weak`, `weakref`,
-  `weak_import`, `ifunc`, `selectany`, a multiversioned function). The
-  attribute counts on any declaration in the unit, of the entity itself
-  and of every template, partial specialization or member template it
-  comes from; an explicit specialization counts its template's too. A
-  member template that was specialized itself (`template<> template<class
-  U> int X<int>::v`) no longer records the member of the class template it
-  replaces, whose attributes it can take over: its specializations are off
-  the list in every unit that has such an attribute anywhere. One
-  that this compiler ignores with a warning, as after the definition, does
-  not count. Nor for a reference or a `thread_local` variable. A
-  `target_version` twin on AArch64 is hidden and changes nothing;
+  less than the bound, an array decaying to a pointer. Not for a reference
+  or a `thread_local` variable, and not when anything written can let the
+  address be chosen, or be null, at load time (*attributes, pragmas and
+  `asm`*, below);
 - an initializer list of an array, an aggregate class, a union or a scalar
   whose elements are listed, with the rest zero-filled; a bit-field's
   value fits its width;
@@ -30188,7 +30181,8 @@ and a reference are never *yes*, nor is an initializer nested deeper than
 
 **A constant that is read** is a `constexpr` variable, or a non-volatile
 `const` one of integer or enumeration type, of static storage duration and
-itself *yes*, whose address is on the list. **Every declaration of it in
+itself *yes*, whose attributes are all harmless (below). **Every
+declaration of it in
 the unit must have the initializer**, for an instantiation also every
 declaration of the template it comes from. The one exception is a static
 data member with its initializer in the class: its definition outside the
@@ -30222,6 +30216,97 @@ comes after the point where the variable is first instantiated
 (`struct T; ... &X<T>::m; struct T { static const int k = 7; };`), it is
 not *yes* either.
 
+**Bounds.** A compiler that does not take an array bound for a constant
+makes the array one of variable length, where the language allows that, and
+its size a number computed at run time: clang does for the size of
+`char[k]` when `k` is `weak` or its value a floating builtin's. So the
+bounds inside the operand are walked like the initializer, from the type of
+the operand or of the expression in it, through arrays, pointers and
+references. A bound counts wherever the size could need it, also under a
+pointer, whose own size does not. Three kinds of array cannot have a
+variable length, so that every compiler has the bound's value once it
+accepts the program, and they stay listed whatever the bound is: an object
+of static storage duration (`sizeof(ops) / sizeof(ops[0])`), a member, a
+type that is a template argument.
+
+**Attributes, pragmas and `asm`.** Whether an address can be null, or be
+chosen at load time, and whether a constant can be read at start-up, does
+not depend on what this compiler makes of an attribute: one that it
+ignores, drops or does not know can be the reason in another. So the rule
+is an allow-list. **A function or variable is on the list only if every
+attribute written on it is one of the harmless ones here.** Written on it
+means on any declaration in the unit, before or after the use, of the
+entity itself and of every template, partial specialization, member
+template or explicit instantiation it comes from; an explicit
+specialization counts its template's too. An address and a read ask the
+same question.
+
+| Harmless attributes | Why |
+|---------------------|-----|
+| `deprecated`, `unused`, `maybe_unused`, `nodiscard`, `warn_unused_result`, `nonstring`, `analyzer_noreturn`, `access`, `format`, `format_arg`, `sentinel`, `no_specializations`, `no_thread_safety_analysis`, `capability`, `scoped_lockable`, `acquire_capability`, `release_capability`, `try_acquire_capability` (also with `_shared_`), `requires_capability` | They feed warnings and analyses. |
+| `noreturn`, `const`, `pure`, `cold`, `hot`, `nothrow`, `leaf`, `malloc`, `alloc_size`, `alloc_align`, `assume_aligned`, `nonnull`, `returns_nonnull`, `returns_twice` | They say what a call does. No call is on the list. |
+| `always_inline`, `noinline`, `flatten`, `artificial`, `nodebug`, `min_vector_width`, `noclone`, `noipa`, `no_icf`, `optimize` | They say how the function's code is made. The function stays one symbol. |
+| `used`, `externally_visible` | The symbol is kept in the object file. |
+| `visibility` | The symbol stays strong: without a definition the program does not link. |
+| `abi_tag`, `internal_linkage`, `gnu_inline`, `exclude_from_explicit_instantiation` | They change the symbol's name or linkage, and which unit defines it, never whether it is there. |
+| `aligned`, `alignas` | An address with a stricter alignment is as constant. |
+| `require_constant_initialization`, `no_destroy` | They restrict the variable's initialization and leave out its destruction. |
+| builtin functions (`builtin`) | The mark of a function the compiler knows itself. |
+
+Every other attribute, known or not, takes the entity off the list,
+harmless though it may be (`section`, `no_sanitize`, `target` on a function
+with one version). An `alias` does, since its target can be anything.
+`<immintrin.h>` and its like lose the addresses of their own functions,
+which carry `target`, and nothing else in the unit. A declaration records
+that it lost such an attribute (`AttrArena::mark_dropped`), with or without
+the option that asks for the facts: it is in precompiled headers and in the
+declaration image. Nothing else reads the record: dumps, diagnostics and
+the lists of attributes are as they were.
+
+A member template that was specialized itself (`template<> template<class
+U> int X<int>::v`) no longer records the member of the class template it
+replaces, whose attributes it can take over: it counts those of every
+member template of that name.
+
+An attribute of a *type* does not count. It changes the size, layout or
+use of objects, which this compiler computes and which every compiler knows
+when it compiles, not whether they are there. `scalar_storage_order` is no
+exception: it reverses the bytes of a stored scalar, which g++ does for a
+constant in the object file too, and a read of a member is off the list.
+
+An `asm("name")` label takes the address off the list, for the name can be
+that of a weak symbol; a read of the constant stays.
+
+Pragmas and file-scope `asm` texts can name an entity by its symbol, in a
+form no lookup here finds: g++ applies `#pragma weak _Z1gv` to `g`. They
+count for the whole unit, wherever they are, the units it imports and its
+precompiled header included:
+
+- `#pragma weak name` makes the declaration it applies to weak, which is off
+  the list like the attribute. It takes every address of the unit off the
+  list when no declaration in the unit is known to have the symbol `name`: it
+  found none (it is still waiting at the end of the unit), or found
+  something other than one variable or one `extern "C"` function. The form
+  `#pragma weak alias = name` always does;
+- `#pragma redefine_extname` and a file-scope `asm` take every address off
+  the list. The `asm` texts that only name symbols after `.globl` or
+  `.global`, like the one of libstdc++'s `<iostream>`, do not;
+- harmless are the preprocessor's own pragmas and `STDC`, `align`,
+  `bss_seg`, `code_seg`, `comment`, `const_seg`, `data_seg`, `region`,
+  `endregion`, `float_control`, `intrinsic`, `mark`, `ms_struct`,
+  `options`, `pack`, `section`, `unroll`, `nounroll`, `unroll_and_jam`,
+  `nounroll_and_jam`, `unused`, `warning`; after `GCC`: `aarch64`,
+  `diagnostic`, `ivdep`, `nounroll`, `novector`, `optimize`,
+  `push_options`, `pop_options`, `reset_options`, `target`, `unroll`,
+  `visibility`; after `clang`: `__debug`, `attribute`, `diagnostic`, `fp`,
+  `loop`, `max_tokens_here`, `max_tokens_total`, `optimize`, `section`; and
+  the `omp` directives that belong to a statement. They concern layout,
+  the code of functions, sections or warnings; what `clang attribute` adds
+  is an attribute of its declarations;
+- every other pragma, `omp threadprivate`, `omp declare`, `init_seg` and
+  unknown ones among them, takes every address and every read of a constant
+  off the list.
+
 **The reasons** (`NotPlain`, one table of words) name the first cause in
 the order of the initializer. They are given for *early static* and
 *dynamic* variables too; one that is *not evaluated* reads `other`.
@@ -30248,7 +30333,9 @@ whose own initializer made a call reads as no calls. It computes the
 integers itself for the range of every node. Each variable is walked once
 per unit; a chain of constants has no length limit. The answer is never
 stored in a snapshot or a module file: like the rest of the fact, the unit
-that includes or imports the variable computes it.
+that includes or imports the variable computes it. What it needs of the
+written attributes and pragmas is stored there, whichever options wrote the
+file, and a file of an older format is refused.
 
 ## 26. Written extents of statements (WP-3702)
 

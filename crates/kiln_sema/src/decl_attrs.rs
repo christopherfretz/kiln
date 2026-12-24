@@ -16,7 +16,7 @@ use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
-use crate::declspec::DeclSpec;
+use crate::declspec::{DeclSpec, Declarator};
 
 /// The attribute's name as clang prints it (no scope, no `__` affixes);
 /// `None` for the vector and other type attributes, which may appear in
@@ -292,8 +292,10 @@ impl Sema<'_, '_> {
             // A class-C attribute: clang's diagnostic for a type
             // (WP-4307); a `gnu::` one after a ptr-operator as below.
             if node.kind == AttrKind::TRIAGED {
-                if in_chunk && node.flags & AttrNode::GNU_SCOPED != 0 {
-                    let name = attr_name(&node).unwrap_or_default();
+                if in_chunk
+                    && node.flags & AttrNode::GNU_SCOPED != 0
+                    && let Some(name) = attr_name(&node)
+                {
                     let shown = format!("'{}'", self.attr_shown(&node, name));
                     let msg =
                         self.diag(DiagId::sema_attribute_ignored_on_type, node.loc).arg(shown);
@@ -522,7 +524,14 @@ impl Sema<'_, '_> {
     /// instantiation definition `weak` and an `extern template`
     /// declaration `extern_weak`, and `deprecated` warns at the uses.
     /// Annotations are [`Sema::explicit_inst_annotations`]' own.
-    pub(crate) fn explicit_inst_attrs(&mut self, spec: DeclId, attrs: &[AttrId]) {
+    /// What is written after the declarator `d` is dropped, as by clang.
+    pub(crate) fn explicit_inst_attrs(&mut self, spec: DeclId, attrs: &[AttrId], d: &Declarator) {
+        // Not all of `attrs` reach `spec`, and compilers differ in which do.
+        self.note_dropped_attrs(spec, attrs, &[]);
+        self.note_dropped_attrs(spec, &d.attrs, &[]);
+        if d.asm_label.is_some() {
+            self.ast.attrs.mark_dropped(spec);
+        }
         let is_vis = |k: AttrKind| k == AttrKind::VISIBILITY || k == AttrKind::TYPE_VISIBILITY;
         let vis: Vec<AttrId> =
             attrs.iter().copied().filter(|&a| is_vis(self.ast.attrs.get(a).kind)).collect();
@@ -532,7 +541,7 @@ impl Sema<'_, '_> {
             .copied()
             .filter(|&a| {
                 let k = self.ast.attrs.get(a).kind;
-                !is_vis(k) && k != AttrKind::ANNOTATION
+                !is_vis(k) && k != AttrKind::ANNOTATION && !self.is_dropped_attr(a)
             })
             .collect();
         if rest.is_empty() {
@@ -573,6 +582,16 @@ impl Sema<'_, '_> {
     /// attributes, and the standard and GNU attributes whose subject is
     /// wrong.
     pub(crate) fn check_decl_attrs(&mut self, d: DeclId, attrs: &mut Vec<AttrId>) {
+        let unlisted: Vec<AttrId> =
+            attrs.iter().copied().filter(|&a| self.is_unlisted_attr(a)).collect();
+        self.check_decl_attrs_of(d, attrs);
+        if !unlisted.is_empty() {
+            self.note_dropped_attrs(d, &unlisted, attrs);
+        }
+    }
+
+    /// The checks of [`Sema::check_decl_attrs`].
+    fn check_decl_attrs_of(&mut self, d: DeclId, attrs: &mut Vec<AttrId>) {
         self.take_annotations(d, attrs);
         self.check_alignas_subject(d, attrs);
         self.check_init_priority(d, attrs);

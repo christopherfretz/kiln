@@ -19,6 +19,7 @@
 
 use std::collections::VecDeque;
 
+use kiln_ast::attr::UnitEffects;
 use kiln_ast::ns_lookup::{NsTokenAction, NsTokenRewrites};
 use kiln_diag::DiagEngine;
 use kiln_lex::{LexOptions, Punct, TokFlags, TokKind, Token};
@@ -28,7 +29,7 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
 
 use crate::keywords::ALTERNATIVE_TOKENS;
-use crate::pragma::{PragmaCx, classify};
+use crate::pragma::{PragmaCx, classify, effects};
 use crate::token_table::TokenRow;
 
 /// A preprocessor event the parser acts on when it reaches the token
@@ -400,6 +401,9 @@ pub struct TokenSource<'a, 'sm> {
     /// each offset is popped once [`Event::EndPchPrefix`] has been queued
     /// for it.
     pch_replay_end_offsets: VecDeque<u32>,
+    /// What the pragmas read so far can do to any declaration
+    /// ([`Self::take_pragma_effects`]).
+    pragma_effects: UnitEffects,
 }
 
 impl std::fmt::Debug for TokenSource<'_, '_> {
@@ -438,6 +442,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             pragma_identifiers: Vec::new(),
             ns_rewrites: None,
             pch_replay_end_offsets,
+            pragma_effects: UnitEffects::NONE,
         }
     }
 
@@ -816,6 +821,11 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         }
     }
 
+    /// The effects of the pragmas read since the last call.
+    pub(crate) fn take_pragma_effects(&mut self) -> UnitEffects {
+        std::mem::take(&mut self.pragma_effects)
+    }
+
     fn marker(&mut self, m: Marker, next: usize) {
         match m {
             Marker::Pragma { span, start, eod, tokens, .. } => {
@@ -825,7 +835,11 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
                     sm: self.pp.source_manager(),
                     lex_opts: self.pp.lex_options(),
                 };
-                if let Some(e) = classify(&cx, span, start, eod, &tokens) {
+                let event = classify(&cx, span, start, eod, &tokens);
+                if !matches!(event, Some(Event::PragmaWeak { .. })) {
+                    self.pragma_effects = self.pragma_effects.with(effects(&cx, &tokens));
+                }
+                if let Some(e) = event {
                     if self.rows.is_some() {
                         e.append_pragma_identifiers(&mut self.pragma_identifiers);
                     }

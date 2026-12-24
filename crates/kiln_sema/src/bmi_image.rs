@@ -304,7 +304,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// declaration, so a variable whose initializer uses something defined later
 /// in the unit is not constant-initialized; an older image holds the value
 /// computed at the end of the unit, which an importer would emit.
-pub const IMAGE_VERSION: u32 = 245;
+/// Version 255 (WP-5787) carries, in `attrs`, the declarations that lost a
+/// written attribute and what the unit's pragmas and file-scope `asm` texts
+/// can do.
+pub const IMAGE_VERSION: u32 = 255;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6861,6 +6864,7 @@ impl Sema<'_, '_> {
         }
         (w.img.files, w.img.slocs) = w.lt.into_inner().finish();
         w.img.gated = gated_names(&w.img);
+        w.img.attrs.effects = self.unit_effects();
         let decls = w.img.decls.len();
         let bytes = encode(&w.img);
         // The writer's own output must pass the reader's checks (a body
@@ -7028,6 +7032,7 @@ impl Sema<'_, '_> {
         // The records do not say where a class is written (spec/ast.md §6.1).
         let mark = self.ast.image_mark();
         self.build_image_records(img, main, files);
+        self.ast.attrs.add_unit_effects(img.attrs.effects);
         self.ast.note_restored_from_image(mark);
         self.key_scopes.image_builds -= 1;
         if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {

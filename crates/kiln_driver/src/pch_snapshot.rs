@@ -524,7 +524,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// their site form in the transient walk provenance.
 /// Version 363 (WP-5596) carries the overlay of the lexical lists
 /// (`Ast::lexical_lists`).
-pub(crate) const FORMAT_VERSION: u32 = 363;
+/// Version 385 (WP-5787) carries the declarations that lost a written
+/// attribute and what the unit's pragmas and file-scope `asm` texts can do
+/// (`AttrArena::dropped`, `AttrArena::unit_effects`).
+pub(crate) const FORMAT_VERSION: u32 = 385;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -2793,10 +2796,14 @@ mod tests {
         let mut foreign = ok.clone();
         foreign[..8].copy_from_slice(b"KILNBMI\0");
         assert!(check_header(&foreign).unwrap_err().contains("bad magic"));
-        let mut old = MAGIC.to_vec();
-        old.extend_from_slice(&0u32.to_le_bytes());
-        let want = format!("its section has format version 0, expected {FORMAT_VERSION}");
-        assert_eq!(check_header(&old).unwrap_err(), want);
+        // Version 363 did not carry the declarations that lost an attribute
+        // (WP-5787): it is not read as one where none did.
+        for version in [0, 363, FORMAT_VERSION - 1] {
+            let old = [&MAGIC[..], &version.to_le_bytes()].concat();
+            let want =
+                format!("its section has format version {version}, expected {FORMAT_VERSION}");
+            assert_eq!(check_header(&old).unwrap_err(), want);
+        }
     }
 
     /// The checked-in format record (spec/pch.md "Format versioning").
@@ -3696,19 +3703,35 @@ int g = a + b;
         std::fs::create_dir_all(&d).unwrap();
         let pch = d.join("carried.pch").to_str().unwrap().to_owned();
         let programs = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/static_init_plain");
-        let [header, source] = ["h", "cpp"].map(|ext| format!("{programs}/carried.{ext}"));
-        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let mut pairs = vec![["h", "cpp"].map(|ext| format!("{programs}/carried.{ext}"))];
+        // A pragma of the header counts for the unit.
+        for (i, pragma) in ["#pragma weak nowhere", "#pragma nosuch"].into_iter().enumerate() {
+            let pair = ["h", "cpp"].map(|e| d.join(format!("p{i}.{e}")).to_str().unwrap().into());
+            std::fs::write(&pair[0], format!("extern int x;\n{pragma}\n")).unwrap();
+            std::fs::write(&pair[1], "int *to_x = &x;\n").unwrap();
+            pairs.push(pair);
+        }
+        for (compat, [header, source]) in ["-fclang-compat=19", "-fclang-compat=22"]
+            .into_iter()
+            .flat_map(|c| pairs.iter().map(move |p| (c, p.clone())))
+        {
             let cl = ["-std=c++20", "-fsyntax-only", "-w", compat, FACTS, "-include"];
             let cl: Vec<String> =
                 cl.iter().chain(&[&*header, &source]).map(|&a| a.into()).collect();
             let text = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| words(fe.ast));
             let text = text.unwrap().value.unwrap();
-            for want in [
+            let carried = header.ends_with("carried.h");
+            let only = &["to_x constant other"][..];
+            let all = &[
                 "m constant yes",
                 "n dynamic overflow",
                 "v early-static non_finite",
                 "to_later constant other",
-            ] {
+                "to_lost constant other",
+                "to_lost_template constant other",
+                "to_kept constant yes",
+            ][..];
+            for want in if carried { all } else { only } {
                 assert!(text.iter().any(|w| w == want), "{want}: {text:?}");
             }
             for producer in [&[][..], &[FACTS]] {
