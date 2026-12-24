@@ -13,6 +13,7 @@ use kiln_source::Loc;
 
 use super::{SubstFail, SubstResult, Substituter};
 use crate::declspec::DeclaratorContext;
+use crate::lookup::InstCall;
 use crate::scope::ScopeKind;
 
 impl Substituter<'_, '_, '_> {
@@ -956,7 +957,8 @@ impl Substituter<'_, '_, '_> {
                 .begin
                 .is_none()
                 .then(|| self.sema.ast.written_refs.stmt_pattern_origin(s).unwrap_or(s));
-            let saved_call = self.sema.enter_inst_call(range_init, d.colon);
+            let saved_call = self.sema.inst_call();
+            self.sema.set_inst_call(Some(InstCall::new(range_init, d.colon)));
             let head = self.sema.instantiate_for_range(
                 init,
                 range_name,
@@ -969,7 +971,7 @@ impl Substituter<'_, '_, '_> {
                 oper_set,
                 pattern_stmt,
             );
-            self.sema.inst_call.set(saved_call);
+            self.sema.set_inst_call(saved_call);
             self.remap_binding_pack(lv);
             self.note_active_fn_local(v);
             self.sema.act_on_start_loop();

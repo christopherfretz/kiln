@@ -1407,7 +1407,7 @@ own ([dcl.fct.default]/4), and which of them a call may use is open
 repeated at instantiation. A call that does not depend on a template
 parameter takes the newest declaration written before it; a dependent
 call takes the newest one before the instantiation. The substitution
-records the call (`Sema::inst_call`), `call_depends` decides, and a call
+records the call in the instantiation's frame (`InstCall`), `call_depends` decides, and a call
 it does not recognize counts as not dependent. An allocation function
 that is looked up again (`new (t) D`) keeps the declaration the
 using-declaration named. A variable that is looked up again (`d.al`) is

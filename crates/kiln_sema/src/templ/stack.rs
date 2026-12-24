@@ -284,6 +284,9 @@ pub struct InstFrame {
     pub(crate) cwg1558_clang_notes: Vec<(&'static str, Loc)>,
     /// What a diagnostic's record says about the frame (WP-5447).
     pub(crate) attr: FrameAttr,
+    /// The call of the pattern that is being substituted
+    /// ([`crate::Sema::newest_in_host_scope`]; WP-5941).
+    pub(crate) call: Cell<Option<crate::lookup::InstCall>>,
     /// True for a local SFINAE probe (`push_constraint_trial`, analogous to
     /// clang's `SFINAETrap`): suppresses diagnostics in immediate context
     /// without printing a constraint-substitution context note when an
@@ -350,6 +353,7 @@ impl InstFrame {
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
             attr: FrameAttr::default(),
+            call: Cell::new(None),
             local_trial: false,
         }
     }
@@ -909,6 +913,7 @@ impl Sema<'_, '_> {
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
             attr: FrameAttr::default(),
+            call: Cell::new(None),
             local_trial,
             trace: match kind {
                 FrameKind::ClassInstantiation | FrameKind::MemberClass => {
@@ -1469,6 +1474,7 @@ mod tests {
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
             attr: FrameAttr::default(),
+            call: Cell::new(None),
             local_trial: false,
         }
     }

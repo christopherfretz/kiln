@@ -367,16 +367,21 @@ impl Found {
 }
 
 /// A call (or the range of a range-based `for`) of a template's pattern
-/// that is being substituted (WP-5941).
+/// that is being substituted; kept in the instantiation's frame, so that a
+/// nested instantiation has its own (WP-5941).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct InstCall {
-    /// How many instantiations were open: a nested one is not the call's.
-    depth: usize,
     pattern: kiln_ast::ExprId,
     /// Where it is written.
     at: kiln_source::Loc,
     /// Whether it depends on a template parameter, once asked.
     dependent: Option<bool>,
+}
+
+impl InstCall {
+    pub(crate) fn new(pattern: kiln_ast::ExprId, at: kiln_source::Loc) -> Self {
+        InstCall { pattern, at, dependent: None }
+    }
 }
 
 impl Sema<'_, '_> {
@@ -488,15 +493,15 @@ impl Sema<'_, '_> {
             .unwrap_or(target)
     }
 
-    /// The state while the pattern's call `pattern`, written at `at`, is
-    /// substituted.
-    pub(crate) fn enter_inst_call(
-        &self,
-        pattern: kiln_ast::ExprId,
-        at: kiln_source::Loc,
-    ) -> Option<InstCall> {
-        let depth = self.inst.stack.len();
-        self.inst_call.replace(Some(InstCall { depth, pattern, at, dependent: None }))
+    /// The call the innermost instantiation is substituting.
+    pub(crate) fn inst_call(&self) -> Option<InstCall> {
+        self.inst.stack.frames.last().and_then(|f| f.call.get())
+    }
+
+    pub(crate) fn set_inst_call(&self, call: Option<InstCall>) {
+        if let Some(f) = self.inst.stack.frames.last() {
+            f.call.set(call);
+        }
     }
 
     /// Whether the declaration `d` precedes the place `at` of the template
@@ -517,14 +522,14 @@ impl Sema<'_, '_> {
     /// The call of a template that is being instantiated here: where it is
     /// written, and whether it depends on a template parameter.
     fn instantiated_call(&self) -> Option<(kiln_source::Loc, bool)> {
-        let mut c = self.inst_call.get().filter(|c| c.depth == self.inst.stack.len())?;
+        let mut c = self.inst_call()?;
         let dependent = c.dependent.unwrap_or_else(|| {
             // The test looks names up itself.
-            self.inst_call.set(None);
+            self.set_inst_call(None);
             self.call_depends(c.pattern, 0)
         });
         c.dependent = Some(dependent);
-        self.inst_call.set(Some(c));
+        self.set_inst_call(Some(c));
         Some((c.at, dependent))
     }
 
@@ -596,8 +601,10 @@ impl Sema<'_, '_> {
                 | TypeView::DependentTemplateSpecialization { nns, .. } => {
                     return self.nns_of_parameter(nns);
                 }
-                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => p,
-                TypeView::IncompleteArray(p) => p,
+                TypeView::Pointer(p)
+                | TypeView::LValueRef(p)
+                | TypeView::RValueRef(p)
+                | TypeView::IncompleteArray(p) => p,
                 TypeView::DependentSizedArray { elem, .. } => elem,
                 _ => return false,
             };

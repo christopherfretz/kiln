@@ -19,6 +19,7 @@ use kiln_source::Loc;
 use super::{SubstFail, SubstResult, Substituter};
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
+use crate::lookup::InstCall;
 use crate::templ::args::ArgLookup;
 
 /// Outcome of expanding a `CXXDependentScopeMemberExpr`'s definition-time
@@ -270,7 +271,7 @@ impl Substituter<'_, '_, '_> {
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let saved_callee_noted = self.callee_noted.take();
-        let saved_call = self.sema.inst_call.get();
+        let saved_call = self.sema.inst_call();
         let node = self.sema.ast.exprs.get(e);
         match node.kind() {
             ExprKind::CallExpr
@@ -278,9 +279,9 @@ impl Substituter<'_, '_, '_> {
             | ExprKind::CXXOperatorCallExpr
             | ExprKind::ArraySubscriptExpr => {
                 let at = node.loc();
-                self.sema.enter_inst_call(e, at);
+                self.sema.set_inst_call(Some(InstCall::new(e, at)));
             }
-            ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => self.sema.inst_call.set(None),
+            ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => self.sema.set_inst_call(None),
             _ => {}
         }
         let r = if self.written_locs && self.writes_template_args(e) {
@@ -292,7 +293,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.expr_node(e)
         };
-        self.sema.inst_call.set(saved_call);
+        self.sema.set_inst_call(saved_call);
         let expr_nns = if written.is_some() {
             let n = self.subst_expr_nns.take().filter(|(p, _)| *p == e).map(|(_, n)| n);
             self.subst_expr_nns = saved_expr_nns;
