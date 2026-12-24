@@ -1,7 +1,8 @@
-// [basic.lookup.qual.general]/2-3, [temp.dep.type]/5.2: the first name of a
-// member access's qualifier is looked up in the object's class; with an object of
-// dependent type that is not the current instantiation it is dependent, so the
-// class of the instantiation decides (WP-5792).
+// [basic.lookup.qual.general]/2-3, [temp.dep.type]/5.2, /5.4: the first name of a
+// member access's qualifier is looked up in the object's class. It is dependent, and
+// the class of the instantiation decides, if that class is not the current
+// instantiation, or is (a local class in its function, /1.5) and has a dependent base
+// and no such name (WP-5792).
 // Names that only the `N` of the instantiation has: valid, as clang 19 and 22
 // say; g++ 13, 14 and 16.1 look in the definition's `N` and reject every one but
 // `first_name` and `first_name_member_class`, and so did kiln. In `incomplete` the

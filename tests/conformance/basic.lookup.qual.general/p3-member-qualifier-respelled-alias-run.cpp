@@ -1,4 +1,4 @@
-// Reduced from real code. [basic.lookup.qual.general]/2-3, [temp.dep.type]/5.2:
+// Reduced from real code. [basic.lookup.qual.general]/2-3, [temp.dep.type]/1.5, /5.4:
 // `l` is of a local class with the dependent base `T`, so the first name of the
 // qualifier is looked up again in that class: `acme` is `HasAcme::acme` there and
 // `l.acme::Base::m()` calls `legacy::OB::m`. `HasAcme` has no `legacy`, so

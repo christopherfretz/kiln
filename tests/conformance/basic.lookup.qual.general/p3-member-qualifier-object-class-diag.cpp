@@ -1,4 +1,4 @@
-// [basic.lookup.qual.general]/2-3, [temp.dep.type]/5.2: the first name of the
+// [basic.lookup.qual.general]/2-3, [temp.dep.type]/5: the first name of the
 // qualifier is looked up in the class of the instantiation, and what it finds
 // there is final: no lookup where the expression is, no other check (WP-5792).
 // clang 19 and 22 reject the same lines with these texts; g++ 13, 14 and 16.1

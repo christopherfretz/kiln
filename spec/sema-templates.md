@@ -5366,11 +5366,21 @@ here because the GCC cases reaching them are template tests:
   dependent and is not the current instantiation", and in a
   specialization "no names are dependent" (note 2). A member class of
   the current instantiation is a dependent type ([temp.dep.type]/10.3
-  of the working draft, /7.3 in C++23). The list of dependent types in
-  that paragraph does not name a local class of a function template; a
-  local class with a dependent base is taken as one here, as clang does.
-  g++ 13, 14 and 16.1 look nothing up again for any of these objects
-  (docs/status/deviations.md).
+  of the working draft, /7.3 in C++23). A local class is the current
+  instantiation in the definition of its function ([temp.dep.type]/1.5),
+  and a qualified name is dependent when its lookup context is the current
+  instantiation, has a dependent base, and the lookup finds nothing
+  (/5.4): `N` of `l.N::B::m()` with `struct L : T {} l;`. g++ 13, 14 and
+  16.1 look nothing up again for any of these objects.
+
+  By the letter of /5.4, `N` of `this->N::B::m()` in a class template with
+  a dependent base is dependent too, and a base's `N` would be found in the
+  instantiation. clang 19 and 22 and g++ 13, 14 and 16.1 all keep the
+  definition's, and so does kiln (docs/status/deviations.md for both). A
+  reading, not a fact: the unqualified lookup of
+  [basic.lookup.qual.general]/3, for a name that ends a
+  nested-name-specifier and is not found in the object's class, binds `N`
+  at the definition, so "finds nothing" may not be meant for it.
 
   *Only the class is searched again.* A namespace that the qualifier
   names is not: with `namespace N1 { using B = B1; }`,

@@ -1,8 +1,10 @@
-// [basic.lookup.qual.general]/3, [temp.dep.type]/1, /5: the qualifier of a
+// [basic.lookup.qual.general]/3, [temp.dep.type]/1: the qualifier of a
 // destructor name on an object of the current instantiation is not looked up
 // again when the class has a base with another `N`: the definition's `N` stands
 // (WP-5792; the k1 form of spec/sema-templates.md). clang 19 and 22 and g++ 13,
 // 14 and 16.1 give 1 for each.
+// By the letter of [temp.dep.type]/5.4 the name would be dependent in a class with a
+// dependent base: docs/status/deviations.md.
 //@ expect: run
 //@ stdout: primary=11 partial=11 member_template=11 out_of_class=11 lambda=1 friend=1 friend_of_partial=1 friend_of_member_template=1 initializer=1
 extern "C" int printf(const char *, ...);
