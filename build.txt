@@ -1,0 +1,13 @@
+Right output: 44 in every row. x86-64 Linux, libstdc++ 13 or 14.
+
+kiln++ -std=c++20 -O2 -c a.cpp -o a.o
+g++    -std=c++20 -O2 -c b.cpp -o b.o        (or clang++ 19 or 22)
+g++ a.o b.o -o ab && ./ab                    kiln's object first
+g++ b.o a.o -o ba && ./ba                    the other object first
+
+Both compilers must use the same libstdc++ (kiln++ and clang++: --gcc-install-dir=<directory of that GCC version>).
+
+              kiln's object first          the other object first
+-O0           44                           44
+-O2           a wrong number, exit 0       SIGSEGV
+control       44                           44        (a.cpp compiled by g++ as well, -O0 and -O2)
