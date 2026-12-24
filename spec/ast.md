@@ -28359,15 +28359,17 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
   indexed `#include`/`#embed` sites and cross-file macro invocation
   endpoints (`SourceManager::has_inclusion_or_embed_in`,
   `SourceManager::has_cross_file_macro_in`, O(log N) per query after one
-  linear scan). The two indexes are separate, each with its own cursor: an
-  inclusion query, which ordinary compiles make too, tests only the kind of
-  each new expansion entry, and the macro endpoints are resolved on the
-  first cross-file macro query and brought up to date by each later one
-  (WP-5627). The interior check is conservative: any recorded inclusion
-  inside `[start, end)` — including a zero-token `#include` that actually
-  entered the file — returns `Err(FileRangeError::SpansFiles)`, whereas a
-  skipped re-include (include guard or `#pragma once`) records no inclusion
-  and gives `Ok`, as do normal single-file macro invocations inside
+  linear scan). The two indexes are separate, each with two cursors of its
+  own (WP-5627). An inclusion query, which ordinary compiles make too, scans
+  the new file and inclusion ranges for their `#include` sites, tests the
+  kind of each new expansion entry and resolves only the `#embed` ones. The
+  macro endpoints are resolved on the first cross-file macro query and
+  brought up to date by each later one; the second cursor there follows the
+  recorded macro names. The interior check is conservative: any recorded
+  inclusion inside `[start, end)` — including a zero-token `#include` that
+  actually entered the file — returns `Err(FileRangeError::SpansFiles)`,
+  whereas a skipped re-include (include guard or `#pragma once`) records no
+  inclusion and gives `Ok`, as do normal single-file macro invocations inside
   `[start, end)` and directives outside `[start, end)`.
   - `FileRangeError::NoExtent`: `d` has no recorded extent row (recording
     is off, or `d` is implicit or an instantiation).
@@ -28450,8 +28452,10 @@ and `namespace_unclosed_eof_dumps_rbrace_none`, WP-3875),
 `crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`,
 verifying `namespace_defs()` round-trip and invariant),
 `crates/kiln_driver/src/snap_tests/range_boundaries.rs` (the cross-file
-macro index asked late in every mode, and never by an ordinary compile,
-WP-5627),
+macro index asked late after a precompiled header (snapshot, replay,
+textual), a module import (replay, image), a header-unit import, in a
+requal session and in both units of an exact-path re-run, and never by an
+ordinary compile, WP-5627),
 `crates/kiln_driver/tests/modules_bmi.rs`
 (`image_decl_file_range_preserves_interior_errors_and_ok_controls`,
 `image_span_file_range_rejects_partial_records`,
