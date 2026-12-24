@@ -4,7 +4,6 @@
 // through the befriended virtual functions (WP-5993).
 //@ expect: run
 //@ std: c++20
-//@ requires: target-lp64
 //@ stdout: 4 8 24 16 1 4
 //@ stdout: 110 10 230 9
 //@ stdout: 2 3 5 41 51

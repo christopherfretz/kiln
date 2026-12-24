@@ -1,4 +1,4 @@
-struct M { virtual int m(); virtual int pure() = 0; virtual M& operator=(const M&); };
+struct M { virtual int m() { return 1; } virtual int pure() = 0; virtual M& operator=(const M&) { return *this; } };
 struct P { friend int M::m(); friend int M::pure(); int i; };
 struct A { friend M& M::operator=(const M&); int i; };
 template <class T> struct T1 { friend int M::pure(); T i; };

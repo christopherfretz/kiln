@@ -15,6 +15,6 @@ int main() {
   A a{1}, b{2};
   a = b;
   D d{{4}, 5};
-  printf("%d %d %d %d %d %d %d %d %d", (int)sizeof(P), size_p, assign_a, __is_polymorphic(P),
+  printf("%d %d %d %d %d %d %d %d %d\n", (int)sizeof(P), size_p, assign_a, __is_polymorphic(P),
          __is_abstract(P), p.i, a.i, (int)sizeof(D), d.d);
 }

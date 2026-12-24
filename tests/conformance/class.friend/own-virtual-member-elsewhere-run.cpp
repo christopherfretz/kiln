@@ -6,7 +6,6 @@
 // befriended-virtual-member-run.cpp).
 //@ expect: run
 //@ std: c++20
-//@ requires: target-lp64
 //@ stdout: 16 16 16 8 4 16 16 6 0
 extern "C" int printf(const char*, ...);
 struct O { struct N; virtual ~O(); };
