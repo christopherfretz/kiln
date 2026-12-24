@@ -4387,9 +4387,9 @@ object (offset 0, the allocation's own type), the walk's first step;
 an access outside the hull crosses no union and checks nothing.
 The union subobjects of a type (`Types::unions`, what the hull, a copy, a
 destruction, a release and a thaw walk) are not stored for an array
-(WP-5906): `union_pos` has a run for each class and union, and the cursor
-`Unions` repeats the run of the class at the end of the array types, once
-per element. A bound says nothing of the memory at hand while no object of
+(WP-5906): `union_pos` has a run for each class and union, and `Unions`
+repeats the run of the class at the end of the array types, once per
+element. A bound says nothing of the memory at hand while no object of
 the type exists (`U (*p)[1L << 40]`), and the hull of an array comes from
 its first and last element. The run is private to `ty.rs`, so no reader can
 take an array's empty run for "no union". They are listed once per
