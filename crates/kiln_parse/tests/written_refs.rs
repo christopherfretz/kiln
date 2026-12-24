@@ -15839,8 +15839,8 @@ static_assert(!CanAdd<legacy::WithAdl>);
 /// complete `Failed` key with an `(unresolved)` row for `Q` (WP-5030); a
 /// mismatched `~decltype(typename T::D{})()` resolved every name before its
 /// destructor check failed and commits a complete `Failed` key (WP-5029); and
-/// `->~X()` on a class without `operator->` commits a charged `Failed` key
-/// (`unaccounted > 0`, fail-closed, WP-5030).
+/// `->~X()` on a class without `operator->` commits a complete `Failed` key
+/// with an `(unresolved)` row for the `->` (WP-5603).
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -15969,25 +15969,35 @@ static_assert(!CReqLate<int> && !CReqArrow<NoArrow>);
         "CADtorDecltype<WrongD> must not charge a committed key:\n{dump}"
     );
     // AArrowDtor<NoArrow> (`(*(T*)0)->~X()` on a class with no `operator->`)
-    // has no prior lookup row (only the unrecorded `operator '->'`), so it
-    // commits no key (§18.14.12) and its caller Satisfaction key stays charged
-    // via `unaccounted-delegation` (fail-closed, WP-5030).
+    // records its `->` as `(unresolved)`: the key commits complete and its
+    // caller Satisfaction key links it (§18.14.12, WP-5603).
     assert!(
-        dump.contains("keys  key=sat:CAArrowDtor@26:27<NoArrow> rows=0 unaccounted=1 unsatisfied"),
-        "CAArrowDtor<NoArrow> must stay charged:\n{dump}"
+        dump.contains("keys  key=alias:AArrowDtor@20:25<NoArrow> rows=1 unaccounted=0 failed"),
+        "AArrowDtor<NoArrow> must commit a complete Failed key:\n{dump}"
     );
     assert!(
-        dump.contains("unaccounted-delegation=alias:AArrowDtor@20:25<NoArrow>"),
-        "CAArrowDtor<NoArrow> must surface unaccounted-delegation:\n{dump}"
+        dump.contains(
+            "20:55-20:57  operator  '->' -> (unresolved) key=alias:AArrowDtor@20:25<NoArrow>"
+        ),
+        "AArrowDtor<NoArrow> must record its `->`:\n{dump}"
+    );
+    assert!(
+        dump.contains("keys  key=sat:CAArrowDtor@26:27<NoArrow> rows=0 unaccounted=0 unsatisfied"),
+        "CAArrowDtor<NoArrow> must be complete:\n{dump}"
+    );
+    assert!(
+        !dump.contains("unaccounted-delegation=alias:AArrowDtor@20:25<NoArrow>"),
+        "CAArrowDtor<NoArrow> must link the committed key:\n{dump}"
     );
     // Inside a `requires`-expression requirement, both forms still poison their
-    // Satisfaction keys (fail-closed, WP-4254 / WP-5029 / WP-5030).
+    // Satisfaction keys (fail-closed, WP-4254 / WP-5029 / WP-5030); the `->`
+    // itself has its row (WP-5603).
     assert!(
         dump.contains("keys  key=sat:CReqLate@27:27<int> rows=1 unaccounted=1 unsatisfied"),
         "CReqLate<int> must stay charged:\n{dump}"
     );
     assert!(
-        dump.contains("keys  key=sat:CReqArrow@28:27<NoArrow> rows=0 unaccounted=2 unsatisfied"),
+        dump.contains("keys  key=sat:CReqArrow@28:27<NoArrow> rows=1 unaccounted=1 unsatisfied"),
         "CReqArrow<NoArrow> must stay charged:\n{dump}"
     );
 }
@@ -48955,4 +48965,32 @@ template int use_dep<S>(int);
             assert_eq!(sr.found, None);
         }
     }
+}
+
+/// WP-5792 (spec/ast.md §18.9.3): `B` of `~B` is looked up in the `N` of the
+/// object's class, a class here although `N` is a namespace at the
+/// definition, and is not found. The failed row has no route, because the
+/// lookup was a class's, and the self-check does not ask for one
+/// (`Sema::check_route_presence`): the lookup's own error is the only one.
+#[test]
+fn failed_destructor_name_in_class_of_object_has_no_route() {
+    let src = "\
+struct B1 {};
+namespace N { using B = B1; }
+struct HN { struct N {}; };
+struct X : B1, HN {};
+template <class T> void d(T) { struct L : T {} l; l.N::B::~B(); }
+template void d(X);
+";
+    let opts =
+        ParseOptions { written_refs: true, verify_written_refs: true, ..ParseOptions::default() };
+    with_ast_options(src, &opts, 1, |ast, sm| {
+        let dump = ast.written_refs.dump(ast, sm, None);
+        assert!(
+            dump.lines().any(
+                |l| l.contains("type  'B' -> (unresolved) spec=d<X>") && !l.contains("routes=")
+            ),
+            "the failed row:\n{dump}"
+        );
+    });
 }

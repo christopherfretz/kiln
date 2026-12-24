@@ -55,3 +55,31 @@ struct OnlyB2 : B2, HN {};
 int b3(C<OnlyB2> &o, C<OnlyB2>::M &m) { return o.member_class_with_base(m); }
 int b4(C<HasNone> &o, C<HasNone>::M &m) { return o.member_class_with_base(m); }
 int c = open_base(HasI()) + known_local(PlainI());
+// The current instantiation: the definition's `N` stands (spec/sema-templates.md),
+// so the member is `B1::m` in every instantiation. The definition found it if `B1`
+// is a base there; if only the dependent base can bring `B1`, there is no set.
+template <class T> struct P;
+template <class T> struct P<T *> : T {
+  int self() { return this->N::B::m(); }
+  int written(P<T *> &o) { return o.N::B::ov(1); }
+};
+template <class T> struct O {
+  template <class U> struct Q : U { int self() { return this->N::B::m(); } };
+};
+template <class T> struct F : T {
+  int self() { return this->N::B::m(); }
+  friend int of_f(F *o) { return o->N::B::m(); }
+};
+template <class T> struct G : B1, T {
+  int self() { return this->N::B::m(); }
+  friend int of_g(G<T> *o) { return o->N::B::m(); }
+};
+int d = P<Has *>().self() + O<int>::Q<Has>().self() + F<Has>().self() + of_f((F<Has> *)0);
+int e(P<Has *> &o) { return o.written(o); }
+int f(G<OnlyB2> &o) { return o.self() + of_g(&o); }
+// The same with an implicit `this`: `B1` is no base at the definition, and `D<Has>`
+// selects `B1::m`.
+template <class T> struct D : T {
+  int implicit() { return B1::m() + N::B::d; }
+};
+int g(D<Has> &o) { return o.implicit(); }

@@ -1123,7 +1123,8 @@ impl Sema<'_, '_> {
     /// no lookup ran at the definition: a dependent qualifier or object
     /// type, a dependent conversion-function-id, or a name the current
     /// instantiation does not declare in a class with a dependent base
-    /// (a member of an unknown specialization, [temp.dep.type]/6).
+    /// (a member of an unknown specialization, [temp.dep.type]/6), also a
+    /// qualified one if the object's class has the dependent base.
     fn written_member_found(
         &self,
         r: &WrittenRef,
@@ -1149,14 +1150,22 @@ impl Sema<'_, '_> {
             None => (self.this_class()?.0, true),
         };
         let obj = if arrow { self.pointee_sugared(bt)? } else { bt };
-        let class = qual.or_else(|| self.ast.types.as_record(obj))?;
+        let object = self.ast.types.as_record(obj);
+        let class = qual.or(object)?;
         let found = if r.flags & REF_MEMBER == 0 && qual.is_none() {
             // `m` with an implicit `this`: the unqualified scope walk.
             self.lookup_name_dn(name, crate::lookup::LookupKind::Ordinary)
         } else {
             self.current_member_lookup(bt, arrow, qual, name)?
         };
-        if found.decls.is_empty() && self.has_dependent_bases_in(class, 0) {
+        // Nothing in `C` of `this->C::m` either if only a dependent base of
+        // the object's class can make `C` a base (WP-5792).
+        if found.decls.is_empty()
+            && [Some(class), object.or_else(|| self.friend_current_instantiation(obj))]
+                .into_iter()
+                .flatten()
+                .any(|c| self.has_dependent_bases_in(c, 0))
+        {
             return None;
         }
         Some((found, class))
@@ -5653,11 +5662,8 @@ impl Sema<'_, '_> {
             );
         let in_ns = self.in_namespace_scope(target);
         let may_udir = self.any_using_directive() && in_ns;
-        // A using-enum introducer has no declaration identity key.
-        let has_shadow = self
-            .ast
-            .shadow_using(target)
-            .is_some_and(|using| self.kind_of(using) == DeclKind::Using);
+        // The shadow of a using-declaration or of a `using enum` ([enum.udecl]/1).
+        let has_shadow = self.ast.shadow_using(target).is_some();
         let qual_ns = self.written_namespace_qualifier(id, r);
         let plain_ns_nonfn = self.is_plain_ns_nonfn_entry(r, in_ns, key, key_kind);
         if !may_inject && !may_udir && !has_shadow && qual_ns.is_none() && !plain_ns_nonfn {

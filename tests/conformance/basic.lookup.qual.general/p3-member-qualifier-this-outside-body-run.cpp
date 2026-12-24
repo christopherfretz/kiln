@@ -1,9 +1,11 @@
-// [temp.dep.type]/1, /5: `this` in a member or local class of a template is of the
+// [temp.dep.type]/1: `this` in a member or local class of a template is of the
 // current instantiation, also outside a function body (a default member
 // initializer, a trailing return type, an exception specification, a
 // requires-clause, a lambda), and so is an object of the class in a friend. The
 // first name of the qualifier, found at the definition, stands: clang 19 and 22
 // and g++ 13, 14 and 16.1 all call `B1`'s functions (WP-5792).
+// By the letter of [temp.dep.type]/5.4 the name would be dependent in a class with a
+// dependent base: docs/status/deviations.md.
 //@ expect: run
 //@ std: c++20
 //@ stdout: member class: 1 1 1 1 | member templates: 1 1 1 | local class: 1111

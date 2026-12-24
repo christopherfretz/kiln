@@ -17,7 +17,7 @@ use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
 use super::{SubstFail, SubstResult, Substituter};
-use crate::class::ObjectClassQualifier;
+use crate::class::{ObjectClassQualifier, PatternObject};
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
 use crate::templ::args::ArgLookup;
@@ -271,6 +271,7 @@ impl Substituter<'_, '_, '_> {
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let saved_callee_noted = self.callee_noted.take();
+        let saved_arrow = std::mem::take(&mut self.sema.written_walk_prov.applied_arrow);
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -287,6 +288,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             None
         };
+        let arrow = std::mem::replace(&mut self.sema.written_walk_prov.applied_arrow, saved_arrow);
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
             self.inherit_written_extent(e, r);
@@ -375,7 +377,8 @@ impl Substituter<'_, '_, '_> {
                 let kept_expr =
                     !dup && self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
                 let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
-                let kept_oper = !dup && self.sema.note_written_spec_oper(e, r, ops, carry_mark);
+                let kept_oper =
+                    !dup && self.sema.note_written_spec_oper(e, r, ops, arrow, carry_mark);
                 let mut leftover = self.sema.take_expr_attempts(r);
                 // A `->` chain re-formed for a non-dependent access (no
                 // operator pattern node took it above).
@@ -2335,6 +2338,10 @@ impl Substituter<'_, '_, '_> {
                     arrow,
                     loc,
                 ) {
+                    // No row for the `->` of this refusal (spec/ast.md
+                    // §18.14.12), though its `operator->` was called above.
+                    self.sema.written_walk_prov.applied_arrow =
+                        crate::lookup::AppliedArrow::Unapplied;
                     self.note_deferred_this(None, this_at);
                     return Ok(self.sema.recover_err(&[base], loc));
                 }
@@ -3200,75 +3207,84 @@ impl Substituter<'_, '_, '_> {
     /// object's class again ([`Self::relook_member_root`]): the object is
     /// type-dependent and no class was known at the definition
     /// ([`Sema::begin_member_qualifier`]'s `MemberScope::Dependent`).
-    /// [`PatternObject::OwnArgs`] when the object is `t<P...>`, the current
-    /// instantiation if the instantiated function is a member of the
-    /// specialization the object becomes (`this->acme::B::f()`, `p->...`
-    /// with `p` an `S*` in `S`: the class was known at the definition,
+    /// [`PatternObject::Spec`] when the object is a `C<...>` written out,
+    /// the current instantiation if the instantiated function is a member
+    /// or a friend of the specialization the object becomes
+    /// (`this->acme::B::f()`, `p->...` with `p` a `C<T *> *` in the partial
+    /// specialization `C<T *>`: the class was known at the definition,
     /// looked up there, and its qualifier stands, as clang's
     /// `BuildCXXNestedNameSpecifier` with the current instantiation as
     /// the lookup context).
     fn pattern_object_dependent(&self, base: ExprId, arrow: bool) -> PatternObject {
-        let t = &self.sema.ast.types;
-        let bt = self.sema.ety(base);
-        let obj = if !arrow {
-            bt
-        } else if let Some(p) = t.pointee(bt).filter(|_| t.is_pointer(bt)) {
-            p
-        } else {
-            return if t.is_dependent(bt) {
-                PatternObject::Dependent
-            } else {
-                PatternObject::Known
-            };
-        };
-        if !t.is_dependent(obj) {
-            return PatternObject::Known;
-        }
-        if t.as_record(obj).is_some() {
-            // The current instantiation (`this`, an object of the enclosing
-            // class or of a friend's) is sorted out by `relook_applies`.
-            return match self.sema.plain_object_class(bt, arrow) {
-                Some(_) => PatternObject::Class,
-                None => PatternObject::Known,
-            };
-        }
-        let canon = t.canonical(obj);
-        for ty in [obj, canon] {
-            if let kiln_ast::types::TypeView::TemplateSpecialization { name, args, .. } =
-                t.view(ty.ty())
-                && let Some(td) = t.template_decl(name)
-                && self.sema.kind_of(td) == DeclKind::ClassTemplate
-                && self.sema.names_own_args(td, args)
-            {
-                return PatternObject::OwnArgs(td);
-            }
-        }
-        PatternObject::Dependent
+        self.sema.pattern_object(self.sema.ety(base), arrow)
     }
 
     /// Whether the qualifier of a member access whose pattern object was
     /// `relook` is looked up again on substituted object `base`: not for
-    /// a known class, nor for `own<P...>` when `base` is the specialization
-    /// of `own` that encloses the function being instantiated (the
-    /// pattern's object was the current instantiation).
+    /// a known class, nor when the pattern's object was the current
+    /// instantiation: the class of `base` encloses the function being
+    /// instantiated (or the friend's definition) and is instantiated from
+    /// what the pattern's type names.
     fn relook_applies(&self, relook: PatternObject, base: ExprId, arrow: bool) -> bool {
-        let own = match relook {
-            PatternObject::Known => return false,
-            PatternObject::Dependent => return true,
-            PatternObject::Class => None,
-            PatternObject::OwnArgs(t) => Some(t),
-        };
         let t = &self.sema.ast.types;
         let bt = self.sema.ety(base);
-        let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) };
-        let Some(rec) = obj.and_then(|o| t.as_record(o)) else { return true };
+        // `x` itself for `x->` on a class, before its `operator->`.
+        let obj = match t.pointee(bt).or_else(|| t.element(bt)) {
+            Some(o) if arrow => o,
+            _ => bt,
+        };
+        let Some(rec) = t.as_record(obj) else {
+            return !matches!(relook, PatternObject::Known);
+        };
         let rec = self.sema.ast.definition(rec).unwrap_or(rec);
-        let Some(own) = own else { return !self.sema.encloses(rec, self.sema.ctx) };
+        match relook {
+            PatternObject::Known => false,
+            PatternObject::Dependent => true,
+            PatternObject::Class | PatternObject::ArrowClass => {
+                !self.sema.encloses(rec, self.sema.ctx)
+            }
+            PatternObject::Spec(ty) => {
+                !(self.sema.encloses_with_friends(rec) && self.names_pattern_of(ty, rec))
+            }
+        }
+    }
+
+    /// Whether pattern type `ty`, a class template specialization written
+    /// out (`C<T>`, `C<T *>`), names the template or partial specialization
+    /// that `rec`, which `ty` became, was instantiated from
+    /// ([temp.dep.type]/1.2, /1.3).
+    fn names_pattern_of(&self, ty: QualType, rec: DeclId) -> bool {
+        use kiln_ast::types::TypeView;
         let ast = &self.sema.ast;
-        let from =
-            ast.spec_info(rec).or_else(|| ast.spec_info(ast.first(rec))).map(|(_, i)| i.template);
-        !(from.is_some_and(|f| self.sema.ast.first(f) == self.sema.ast.first(own))
-            && self.sema.encloses(rec, self.sema.ctx))
+        let t = &ast.types;
+        let spec_args = |q: QualType| match t.view(q.ty()) {
+            TypeView::TemplateSpecialization { args, alias: false, .. } => Some(args),
+            _ => None,
+        };
+        let Some(p) = self.pattern_of_inst_class(rec) else { return false };
+        if let Some((_, partial)) = ast.partial_spec_info(p) {
+            // The canonical type has the default arguments that `ty` omits
+            // (`Sema::dependent_class_spec_type`).
+            let flat = |l: ArgListId| {
+                t.args(l).iter().flat_map(|a| match a.view() {
+                    ArgView::Pack(l) => t.args(l),
+                    _ => std::slice::from_ref(a),
+                })
+            };
+            let canon = |&a: &TemplateArg| t.canonical_arg(a);
+            return spec_args(t.canonical(ty))
+                .is_some_and(|args| flat(args).map(canon).eq(flat(partial.args).map(canon)));
+        }
+        let mut q = ty;
+        while spec_args(q).is_none() {
+            let next = t.desugar_once(q);
+            if next == q {
+                return false;
+            }
+            q = next;
+        }
+        let own = ast.described_template(p);
+        spec_args(q).zip(own).is_some_and(|(args, own)| self.sema.names_own_args(own, args))
     }
 
     /// The object of member access `e`, substituted as `base`, before the
@@ -3293,6 +3309,9 @@ impl Substituter<'_, '_, '_> {
         let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
         let place = self.sema.expr_row_performer(e);
         self.sema.with_selection_place(place, |s| {
+            // Here, for the access is then formed on the result of the
+            // `operator->` calls (`note_applied_arrow` keeps the first).
+            s.note_applied_arrow(base, arrow);
             let (base, arrow) = s.member_arrow_base(base, loc, op, arrow)?;
             let bt = s.ety(base);
             let obj = if arrow { s.ast.types.pointee(bt) } else { Some(bt) };
@@ -3586,6 +3605,8 @@ impl Substituter<'_, '_, '_> {
             Some(s) => Some(self.find_instantiated_decl(s, loc)?),
             None => None,
         };
+        // No `note_applied_arrow`: `implicit_inherited_base_owner` admits only
+        // an implicit `this`, so no `->` is written here.
         self.sema.pattern_member_access = true;
         let obj = self.sema.member_object(base, loc, op_loc, arrow);
         self.sema.pattern_member_access = false;
@@ -3753,14 +3774,14 @@ impl Substituter<'_, '_, '_> {
     ///   type-names were bound at the definition or substituted, so with `.`
     ///   the failure is a type/destructor check and the `Failed` key is
     ///   complete; with `->` on a class object (`arrow_base` searched
-    ///   `operator->`), committing requires `PatternNode::Oper(e, 0)` so
-    ///   `written_arrow_sels` leaving `->` unrecorded on the error expression
-    ///   charges the `Failed` key (`unaccounted > 0`, fail-closed).
+    ///   `operator->`), committing requires `PatternNode::Oper(e, 0)`, the
+    ///   entry `written_arrow_sels` records the `->` of the error expression
+    ///   on (WP-5603).
     /// - Late `~Q` / `.T::~Q` / `.~C<args>` (`pseudo_dtor_name`): on a
     ///   non-class object with `.`, no class exists or is read and
     ///   `note_written_spec_expr` records `(unresolved)` for `Q` (complete
     ///   `Failed` key); with `->`, committing requires `PatternNode::Oper(e, 0)`
-    ///   so `->` stays charged. A late `~Q` on a class object with `.` stays
+    ///   so `->` has its row. A late `~Q` on a class object with `.` stays
     ///   gated on `has_unresolved_expr_evidence` (`naming=<class>`).
     fn pseudo_destructor_failed_attempt_accounted(
         &self,
@@ -3903,6 +3924,7 @@ impl Substituter<'_, '_, '_> {
         let q = self.sema.unelaborated(destroyed);
         let qn =
             self.sema.ast.types.nns(Nns::Type { prefix: Some(scope), ty: q, template_kw: false });
+        // Defensive: a destructor name is an identifier or a template-id.
         if self.later_component_kind(qn).is_none() {
             return Ok(RelookedDtor::Object(base, arrow));
         }
@@ -4915,7 +4937,13 @@ impl Substituter<'_, '_, '_> {
         if let Some(errors) = written {
             if let Ok(r) = r {
                 let kept_expr = self.sema.note_written_spec_expr(c, r, None, carry_mark);
-                let kept_oper = self.sema.note_written_spec_oper(c, r, None, carry_mark);
+                let kept_oper = self.sema.note_written_spec_oper(
+                    c,
+                    r,
+                    None,
+                    crate::lookup::AppliedArrow::Unapplied,
+                    carry_mark,
+                );
                 self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
                 self.callee_noted = Some((c, r));
             } else {
@@ -6430,20 +6458,4 @@ enum RelookedDtor {
     /// The definition's names stand; the object, with any `operator->`
     /// applied, and whether the access is an arrow.
     Object(ExprId, bool),
-}
-
-/// The object of a member access in a template's pattern, for the lookup
-/// of its qualifier's first component (`Substituter::pattern_object_dependent`).
-#[derive(Clone, Copy)]
-enum PatternObject {
-    /// A class known at the definition (looked up there), or not dependent.
-    Known,
-    /// Type-dependent, no class known.
-    Dependent,
-    /// A member or local class of the template: known, but another one in a
-    /// specialization ([`Sema::is_open_object_class`]).
-    Class,
-    /// `t<P...>` with class template `t`'s own parameters: the current
-    /// instantiation inside `t`.
-    OwnArgs(DeclId),
 }

@@ -1,0 +1,38 @@
+20:28-20:30  using-decl  'E1' -> E1@18:12 in=p_e::E1@20:28
+21:23-21:25  nns  'E1' -> E1@18:12 in=p_d::a@21:27 routes=ord(::->E1@18:12)
+21:27-21:28  using-decl  'a' -> E1::a@18:17 q=21:23 in=p_d::a@21:27
+22:28-22:30  using-decl  'E2' -> E2@19:12 in=q_e::E2@22:28
+23:23-23:25  nns  'E2' -> E2@19:12 in=q_d::a@23:27 routes=ord(::->E2@19:12)
+23:27-23:28  using-decl  'a' -> E2::a@19:17 q=23:23 in=q_d::a@23:27
+24:35-24:38  using-directive  'p_e' -> p_e@20:11 in=using-directive@24:19 routes=ord(::->p_e@20:11)
+24:56-24:59  using-directive  'q_e' -> q_e@22:11 in=using-directive@24:40 routes=ord(::->q_e@22:11)
+24:86-24:87  expr  'a' -> (unresolved) in=dir_e::s@24:65
+25:35-25:38  using-directive  'p_d' -> p_d@21:11 in=using-directive@25:19 routes=ord(::->p_d@21:11)
+25:56-25:59  using-directive  'q_d' -> q_d@23:11 in=using-directive@25:40 routes=ord(::->q_d@23:11)
+25:86-25:87  expr  'a' -> (unresolved) in=dir_d::s@25:65
+26:30-26:32  using-decl  'E1' -> E1@18:12 in=inl_e::E1@26:30
+26:66-26:68  using-decl  'E2' -> E2@19:12 in=inl_e::E2@26:66
+26:97-26:98  expr  'a' -> (unresolved) in=inl_e::s@26:76
+27:25-27:27  nns  'E1' -> E1@18:12 in=inl_d::a@27:29 routes=ord(::->E1@18:12)
+27:29-27:30  using-decl  'a' -> E1::a@18:17 q=27:25 in=inl_d::a@27:29
+27:61-27:63  nns  'E2' -> E2@19:12 in=inl_d::v::a@27:65 routes=ord(::->E2@19:12)
+27:65-27:66  using-decl  'a' -> E2::a@19:17 q=27:61 in=inl_d::v::a@27:65
+27:97-27:98  expr  'a' -> (unresolved) in=inl_d::s@27:76
+28:30-28:32  using-decl  'E1' -> E1@18:12 in=two_e::E1@28:30
+28:45-28:47  using-decl  'E2' -> E2@19:12 in=two_e::E2@28:45
+28:74-28:75  expr  'a' -> E1::a@18:17 found=two_e::a@28:30 in=two_e::s@28:53 routes=ord(two_e@28:11->two_e::a@28:30)
+29:25-29:27  nns  'E1' -> E1@18:12 in=two_d::a@29:29 routes=ord(::->E1@18:12)
+29:29-29:30  using-decl  'a' -> E1::a@18:17 q=29:25 in=two_d::a@29:29
+29:40-29:42  nns  'E2' -> E2@19:12 in=two_d::a@29:44 routes=ord(::->E2@19:12)
+29:44-29:45  using-decl  'a' -> E2::a@19:17 q=29:40 in=two_d::a@29:44
+29:74-29:75  expr  'a' -> E1::a@18:17 found=two_d::a@29:29 in=two_d::s@29:53 routes=ord(two_d@29:11->two_d::a@29:29)
+30:51-30:53  using-decl  'E1' -> E1@18:12 in=bef_e::E1@30:51
+30:80-30:81  expr  'a' -> bef_e::a@30:33 in=bef_e::s@30:59 routes=ord(bef_e@30:11->bef_e::a@30:33)
+31:46-31:48  nns  'E1' -> E1@18:12 in=bef_d::a@31:50 routes=ord(::->E1@18:12)
+31:50-31:51  using-decl  'a' -> E1::a@18:17 q=31:46 in=bef_d::a@31:50
+31:80-31:81  expr  'a' -> bef_d::a@31:33 in=bef_d::s@31:59 routes=ord(bef_d@31:11->bef_d::a@31:33)
+32:30-32:32  using-decl  'E1' -> E1@18:12 in=aft_e::E1@32:30
+32:80-32:81  expr  'a' -> E1::a@18:17 found=aft_e::a@32:30 in=aft_e::s@32:59 routes=incomplete
+33:25-33:27  nns  'E1' -> E1@18:12 in=aft_d::a@33:29 routes=ord(::->E1@18:12)
+33:29-33:30  using-decl  'a' -> E1::a@18:17 q=33:25 in=aft_d::a@33:29
+33:80-33:81  expr  'a' -> E1::a@18:17 found=aft_d::a@33:29 in=aft_d::s@33:59 routes=incomplete

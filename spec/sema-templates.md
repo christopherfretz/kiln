@@ -5308,10 +5308,7 @@ here because the GCC cases reaching them are template tests:
   An object's class is open when an instantiation can find another
   member `N` in it:
   - the object is of a dependent type other than the current
-    instantiation (`T`, `T *`, `S<T>` outside `S`), or its class comes
-    from an `operator->` found or completed only in the instantiation
-    (`t->N::B::m()` with `t` an `SP<T>`: `t.operator->()->N::B::m()`,
-    [over.ref]/1; `Substituter::member_object_for_qualifier`); or
+    instantiation (`T`, `T *`, `S<T>` outside `S`); or
   - it is of a class declared in a template (a member class, or a local
     class of a function template) that does not enclose the access and
     is no template's or partial specialization's own pattern
@@ -5321,10 +5318,54 @@ here because the GCC cases reaching them are template tests:
     itself open. A local class's own member `N` closes it: nothing in a
     base can hide it.
 
-  The class that encloses the access (`this->N::f()`, `p->N::f()` with
-  `p` an `S *` in `S`, in a friend defined in `S` too) is the current
-  instantiation, or as a local class cannot change without its member
-  function, and is not open. An access on an open class is a
+  The class that encloses the access (`this->N::f()`; `p->N::f()` in `S`
+  with `p` a variable or parameter declared as `S *`, or a data member of
+  `S` itself) is the current instantiation, or as a local class
+  cannot change without its member function, and is not open: the
+  definition's `N` stands, also when the class has a dependent base with
+  another `N`. So it does for the pattern of a class template, partial
+  specialization or member class template in a friend (or friend template)
+  defined in it, and for the class written out with its own arguments
+  ([temp.dep.type]/1.1, /1.3): `C<T>` in the primary template, `C<T *>`
+  in the partial specialization `C<T *>`, `C<T, int, Ts...>`, an alias of
+  these. Any other arguments (`C<U>` in a member template of `C<T>`, also
+  where `U` becomes `T`; `C<T, I + 0>`) name an unknown specialization,
+  and `N` is looked up again.
+
+  Known difference (WP-6021): the definition's `N` stands in kiln also for
+  an object of the enclosing class that is reached through a data member of
+  a member class or a local class: `h.p->`, `(h.p)->`, `(*h.p).`,
+  `hp->p->`, `h.a[0]->` and `H{this}.p->` with
+  `struct H { S *p; S *a[2]; };` in `S`, and `l.p->` with a local
+  `struct L { S *p; } l;`. clang 19 and 22 look `N` up again for these
+  seven; g++ 13, 14 and 16.1 keep the definition's
+  (docs/status/deviations.md).
+
+  *How the instantiation tells.* Nothing is stored at the definition. The
+  substitution compares the type that the pattern's object has with the
+  class that it becomes (`Substituter::relook_applies`): the object was
+  the current instantiation if the class encloses the instantiated
+  function (`Sema::encloses_with_friends`: for a friend, the class it is
+  defined in) and the written arguments are those of the template or
+  partial specialization from which the class is instantiated
+  (`Substituter::names_pattern_of`). For a partial specialization the
+  arguments of the canonical type are compared, which holds the default
+  ones that the source omits: `C<T *>` names the partial specialization
+  `C<T *, T *>` with `class U = T`, but `C<T *, U>` never.
+
+  For `x->N::B::m()` on an `x` of class type, which is
+  `x.operator->()->N::B::m()` ([over.ref]/1), the class of `x` itself
+  decides whether `N` is looked up again, and the class that the last
+  `operator->` returns is then the one searched
+  (`Substituter::member_object_for_qualifier`). So the definition's `N`
+  stands for an `x` that is the current instantiation (`C &x`, `C<T> &x`,
+  `C<T *> &x` in the partial specialization `C<T *>`), whatever its
+  `operator->` returns, and `N` is looked up again for an `x` of type
+  `SP<T>`, or `SP<C>` in `C`. clang 19 and 22 do the same, except for the
+  objects of WP-6021 above
+  (`Sema::pattern_object`, `Substituter::names_pattern_of`).
+
+  An access on an open class is a
   `CXXDependentScopeMemberExpr` at the definition although the
   definition found every name: the member, its type and value category
   are the instantiation's, so `decltype`, `noexcept`, `sizeof` and a
@@ -5335,11 +5376,21 @@ here because the GCC cases reaching them are template tests:
   dependent and is not the current instantiation", and in a
   specialization "no names are dependent" (note 2). A member class of
   the current instantiation is a dependent type ([temp.dep.type]/10.3
-  of the working draft, /7.3 in C++23). The list of dependent types in
-  that paragraph does not name a local class of a function template; a
-  local class with a dependent base is taken as one here, as clang does.
-  g++ 13, 14 and 16.1 look nothing up again for any of these objects
-  (docs/status/deviations.md).
+  of the working draft, /7.3 in C++23). A local class is the current
+  instantiation in the definition of its function ([temp.dep.type]/1.5),
+  and a qualified name is dependent when its lookup context is the current
+  instantiation, has a dependent base, and the lookup finds nothing
+  (/5.4): `N` of `l.N::B::m()` with `struct L : T {} l;`. g++ 13, 14 and
+  16.1 look nothing up again for any of these objects.
+
+  By the letter of /5.4, `N` of `this->N::B::m()` in a class template with
+  a dependent base is dependent too, and a base's `N` would be found in the
+  instantiation. clang 19 and 22 and g++ 13, 14 and 16.1 all keep the
+  definition's, and so does kiln (docs/status/deviations.md for both). A
+  reading, not a fact: the unqualified lookup of
+  [basic.lookup.qual.general]/3, for a name that ends a
+  nested-name-specifier and is not found in the object's class, binds `N`
+  at the definition, so "finds nothing" may not be meant for it.
 
   *Only the class is searched again.* A namespace that the qualifier
   names is not: with `namespace N1 { using B = B1; }`,
@@ -5368,7 +5419,8 @@ here because the GCC cases reaching them are template tests:
   instantiation), not an error, for open classes
   (`Sema::act_on_nested_name_component`,
   `TemplState::member_dependent_chain`). Tests:
-  `tests/conformance/basic.lookup.qual.general/p3-member-qualifier-*.cpp`,
+  `tests/conformance/basic.lookup.qual.general/p3-member-qualifier-*.cpp`
+  (`-own-operator-arrow-run.cpp` for the class's own `operator->`),
   `p4-member-qualifier-destructor-diag.cpp`,
   `tests/conformance/class.local/member-class-defined-later*-run.cpp`,
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`,

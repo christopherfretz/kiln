@@ -47,6 +47,7 @@ tests/conformance/basic.lookup.argdep/instantiates-associated-class.cpp unrecord
 tests/conformance/basic.lookup.argdep/p3-meta-info-is-object.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/basic.lookup.argdep/p3-meta-info-std-meta.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/basic.lookup.qual.general/p3-member-qualifier-friend-of-member-class-run.cpp unrecorded-selection=1
+tests/conformance/basic.lookup.qual.general/p3-member-qualifier-own-class-run.cpp unswept:spec-replay=2
 tests/conformance/basic.lookup.qual.general/p3-member-qualifier-this-outside-body-run.cpp unrecorded-selection=1
 tests/conformance/basic.lookup.unqual/qualified-declarator-run.cpp unrecorded-selection=1
 tests/conformance/basic.scope.pdecl/template-param-own-default.cpp unrecorded-selection=1
@@ -675,8 +676,13 @@ tests/conformance/written_refs/failed-alias-adl-empty-routes.cpp unrecorded-sele
 tests/conformance/written_refs/failed-alias-adl-ord-routes.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-alias-constrained.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-attempt-access.cpp unrecorded-selection=6
+tests/conformance/written_refs/failed-attempt-arrow-object.cpp unrecorded-selection=38
+tests/conformance/written_refs/failed-attempt-arrow-recovered.cpp unrecorded-selection=8
+tests/conformance/written_refs/failed-attempt-arrow-splice.cpp unrecorded-selection=3
+tests/conformance/written_refs/failed-attempt-arrow.cpp unrecorded-selection=53
 tests/conformance/written_refs/failed-attempt-call-arity.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-designator.cpp unrecorded-selection=3
+tests/conformance/written_refs/failed-attempt-root-slots.cpp unrecorded-selection=70
 tests/conformance/written_refs/failed-attempt-single-overload.cpp unrecorded-selection=4
 tests/conformance/written_refs/failed-attempt-sole-auto-arity.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-unusable-found.cpp unrecorded-selection=7
@@ -684,6 +690,7 @@ tests/conformance/written_refs/failed-deduction-reused-instantiation.cpp unrecor
 tests/conformance/written_refs/failed-member-alias-friend-adl-routes.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-partial-braced-element.cpp unrecorded-selection=21
 tests/conformance/written_refs/failed-partial-converting-ctor.cpp unrecorded-selection=4
+tests/conformance/written_refs/failed-requirement-arrow-no-keys.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-subst-oper-routes.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-substitution-lookups.cpp unrecorded-selection=8
 tests/conformance/written_refs/holder-charges-entity.cpp unrecorded-selection=19

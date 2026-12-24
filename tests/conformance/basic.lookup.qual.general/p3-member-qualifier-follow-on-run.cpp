@@ -1,5 +1,5 @@
-// [basic.lookup.qual.general]/2-3, [temp.dep.type]/5.2: with `l.AL::m()` looked up
-// in the class of the instantiation, its type is not known at the definition, so
+// [basic.lookup.qual.general]/2-3, [temp.dep.type]/1.5, /5.4: with `l.AL::m()`
+// looked up in the class of the instantiation, its type is not known at the definition, so
 // a member access on the result is looked up in the class of that result
 // (WP-5792). clang 19 and 22 give these values; g++ 13, 14 and 16.1 keep what the
 // definition found (11 11 11), and so did kiln.

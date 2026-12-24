@@ -1,4 +1,4 @@
-// [basic.lookup.qual.general]/2-4, [temp.dep.type]/5.2: in `x.S::F::~Q()` `S`
+// [basic.lookup.qual.general]/2-4, [temp.dep.type]/5: in `x.S::F::~Q()` `S`
 // is looked up in the object's class as the first name of any member access's
 // qualifier is, and `F` and `Q` are looked up in what it names there (WP-5792).
 // clang 22 gives these values; clang 19 rejects each form whose `S` the class of

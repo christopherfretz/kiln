@@ -2121,7 +2121,11 @@ a port of the clang 19 function it names.
   `less`, `equal` and `greater` ([cmp.categories.pre]; the `equivalent`
   value is not looked up; `strong-ordering-values.cpp`, WP-1497). The implicit `operator==` of a defaulted
   `<=>` ([class.compare.default]/4) is declared at `}`
-  (`declare_implicit_equality`), `default implicit-inline`. With an
+  (`declare_implicit_equality`), `default implicit-inline`. It has the
+  `<=>`'s trailing requires-clause as it stands, so that clause names the
+  `<=>`'s parameters: a constraint check of the `==` takes those as the
+  parameters in scope (`implicit_equality_source`, WP-5795,
+  `implicit-eq-names-parameter{,-unsatisfied}.cpp`). With an
   explicit object parameter the object parameter is the first of the two
   compared ones, so `(this C, C)` by value is valid like
   `(this const C&, const C&)` and a mixed pair is the "must have the same

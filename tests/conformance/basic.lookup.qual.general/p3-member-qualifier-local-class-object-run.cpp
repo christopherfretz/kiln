@@ -1,7 +1,7 @@
-// [basic.lookup.qual.general]/2-3, [temp.dep.type]/5.2: the first name of a
-// member access's qualifier is looked up in the object's class; with an object of
-// dependent type that is not the current instantiation it is dependent, so the
-// class of the instantiation decides (WP-5792).
+// [basic.lookup.qual.general]/2-3, [temp.dep.type]/1.5, /5.4: the first name of a
+// member access's qualifier is looked up in the object's class. A local class is the
+// current instantiation in its function; with a dependent base and no such name found
+// in it, the name is dependent, so the class of the instantiation decides (WP-5792).
 // Objects of a local class with a dependent base: each value is the one of
 // `HN::N::B`, `B2`. clang 19 and 22 agree on every value; g++ 13, 14 and 16.1
 // keep what the definition found (1; `data_write` 72, `array` 2, `lambda_this` 11,

@@ -1,8 +1,10 @@
-// [basic.lookup.qual.general]/2-3, [temp.dep.type]/1, /4-6: objects for which the
+// [basic.lookup.qual.general]/2-3, [temp.dep.type]/1: objects for which the
 // definition's lookup of the first name of a member access's qualifier is final
 // or finds the same (WP-5792). Every value is the one of clang 19 and 22, of g++
 // 13, 14 and 16.1 except for `own_member_hides_base` (g++ 1), and what kiln gave
 // before.
+// By the letter of [temp.dep.type]/5.4 the name would be dependent for `this` in a class
+// with a dependent base: docs/status/deviations.md.
 //@ expect: run
 //@ stdout: no_dependent_base=1 base_without_dependent_base=1 no_dependent_base_in_lambda=1 nested_no_dependent_base=1 in_class_with_dependent_base=1 enclosing_class_as_base=1 own_member_hides_base=2 data_member_named_N=1 function_named_N=1 typedef_first=1 concrete_specialization_as_base=1 nested_of_local_as_base=1 in_member_template=1 block_scope_alias=2 in_initializer_lambda=1 in_explicit_specialization=21 base_alias_of_enclosing_class=1 enclosing_function_lambda=1 enclosing_base_has_N=2 this_no_base=1 this_dependent_base=1 enclosing_class_object=1 current_instantiation_by_name=1 this_in_local_class=1 this_in_member_class=1 class_has_variable_N=1 same_entity_in_both=1 own_member=1 concrete_object=2 concrete_object_without_N=1 template_id_first=1 same_entity=1 injected_class_name=1 global_qualifier=1 template_parameter=1 without_specialization=1 enclosing_local_class=1 not_instantiated=3 parameter_of_own_class=1 own_class_dependent_argument=111 own_class_default_initializer=11 own_class_in_lambda=11 class_without_N=1 this_dependent_base_beside=1 this_enclosing_as_base=1 this_member_class_as_base=1 this_outer_dependent=1 friend_defined_in_class=1 unnamed_member_class=1 trailing_return=1 trailing_return_of_local=1 dependent_argument=1 outer_dependent_base=1 friend_class_template=1 union_and_enum=1 using_enum=1
 extern "C" int printf(const char *, ...);

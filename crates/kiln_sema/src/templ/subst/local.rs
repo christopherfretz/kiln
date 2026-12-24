@@ -103,6 +103,7 @@ impl Substituter<'_, '_, '_> {
             methods.is_none() && self.sema.kind_of(c) == DeclKind::CXXRecord && name.is_some()
         });
         let of = of.and_then(|c| self.find_instantiated_decl(c, loc).ok());
+        // Defensive: `F`'s context is the definition already.
         let of = of.map(|c| self.sema.ast.definition(c).unwrap_or(c));
         let x = self.sema.act_on_tag(kw, name, of, use_, 0, None, loc);
         self.sema.ast.templates.set_instantiated_from(x, d);

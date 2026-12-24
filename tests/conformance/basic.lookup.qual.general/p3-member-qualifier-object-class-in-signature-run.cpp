@@ -1,7 +1,8 @@
-// [basic.lookup.qual.general]/2-3, [temp.dep.type]/5.2: the first name of a
-// member access's qualifier is looked up in the object's class; with an object of
-// dependent type that is not the current instantiation it is dependent, so the
-// class of the instantiation decides (WP-5792).
+// [basic.lookup.qual.general]/2-3, [temp.dep.type]/5.2, /5.4: the first name of a
+// member access's qualifier is looked up in the object's class. It is dependent, and
+// the class of the instantiation decides, if that class is not the current
+// instantiation, or is (a local class in its function, /1.5) and has a dependent base
+// and no such name (WP-5792).
 // The access in a `decltype`, `noexcept`, `sizeof`, `static_assert`, trailing
 // return type, constraint and in deduction. clang 19 and 22 agree on every value.
 // g++ 13, 14 and 16.1 give 1 where the definition's `B` has the member, and
