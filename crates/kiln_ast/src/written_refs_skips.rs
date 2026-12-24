@@ -8,7 +8,7 @@
 //! the reason it was skipped, so a reader can tell such a key from one kiln
 //! could not account for. A key with a place here that counts
 //! ([`SkipReason::counts`]) is never certified. The reverse does not hold:
-//! §18.14.15, "Not covered", names the programs in which a place is missed.
+//! §18.14.15, "Known false certificates", names the programs in which a place is missed.
 
 use std::fmt::Write as _;
 
@@ -19,7 +19,7 @@ use super::{SUBST_UNACCOUNTED_MAX, SubstDelegation, SubstKeyId, WrittenRefId, Wr
 /// Why a name was not looked up. [`Self::Unknown`] is the answer of every
 /// place that cannot tell; the other reasons are claims.
 /// [`Self::NeedsFailedOperand`] is only as good as the place of the failure,
-/// which can be a guess (spec/ast.md §18.14.15, "Not covered").
+/// which can be a guess (spec/ast.md §18.14.15, "Known false certificates").
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, kiln_snap::Snap)]
 #[repr(u8)]
@@ -231,7 +231,7 @@ pub(super) struct KeySkipRec {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeySkips {
     /// The written places that were never looked up, as far as kiln found
-    /// them (spec/ast.md §18.14.15, "Not covered"); `None` when it cannot
+    /// them (spec/ast.md §18.14.15, "Known false certificates"); `None` when it cannot
     /// count them, to be read as more than 0.
     pub skipped: Option<u32>,
     /// The names that were looked up and left no row; `None` as above.

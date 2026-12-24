@@ -24572,9 +24572,10 @@ A substitution does not always reach every name of its pattern: it stops
 at the first failure, and a constraint is decided without the operands
 that no longer matter. The result is right without them, and still an
 edit can change what the text left out would find. A key therefore
-records the places it skipped, each with a reason. In five known classes
-of programs it misses one and still reads `cert=1`: **Not covered** below.
-Every other statement of this section is to be read with that exception.
+records the places it skipped, each with a reason. In five known classes of
+programs it misses one and still reads `cert=1`: **Known false
+certificates** below. Every other statement of this section is to be read
+with that exception.
 
 **Contract.**
 
@@ -24606,7 +24607,7 @@ Every other statement of this section is to be read with that exception.
   skip and has its own count.
 - `cert=1`: **every lookup and substitution the standard performs for the
   key has its record**, in the key and in every key it relies on, except in
-  the programs named under **Not covered**. It does
+  the programs named under **Known false certificates**. It does
   not say that nothing was left out: the first failure ends a substitution
   ([temp.deduct]/8), and what kiln finds behind it is listed. Only the places
   under **Behind a failure** and the `parameter-only` parts are listed
@@ -24641,7 +24642,7 @@ Every other statement of this section is to be read with that exception.
 **What was reached.** Text with a parameter but no dependent name (`B<T>`,
 `sizeof(T)`) leaves no record of its own, so what stands beside a failure is
 taken for substituted only on one of these grounds. Anything else counts,
-where kiln sees that it is there (**Not covered**, points 1 and 2).
+where kiln sees that it is there (**Known false certificates**, points 1 and 2).
 
 - *A recorded lookup needed it*: the qualifier of the name, with its template
   arguments; the template arguments of a type's name, but not those of a
@@ -24661,9 +24662,9 @@ where kiln sees that it is there (**Not covered**, points 1 and 2).
   a function type with a trailing return type (the declaration's own is
   none), an array of arrays, a fold with an initial value,
   `__builtin_convertvector`, or a lambda or statement expression, whose
-  inside is not looked at. The list is not complete (**Not covered**, point
-  4). Where the failure stands is read from the text and can be wrong (point
-  3).
+  inside is not looked at. The list is not complete (**Known false
+  certificates**, point 4). Where the failure stands is read from the text
+  and can be wrong (point 3).
 - *It is a given template argument's place*: given arguments are in the
   whole signature before anything is deduced, unless that substitution is
   what failed. A trailing return type is left for the last step and is not
@@ -24683,10 +24684,10 @@ the table with its own failure) and one of these holds:
 2. It has the word `pack-element-after-failed` or `rest-of-declaration`,
    which are given only by the closed lists below.
 
-Everything else that kiln finds counts, above all **an operand beside the one
-that failed** (**Not covered** has the forms in which it finds none): g++ 13,
-14 and 16.1 substitute it and look up its names, and a program's value can
-depend on it. In detail:
+Everything else that kiln finds counts, above all **an operand beside the
+one that failed** (**Known false certificates** has the forms in which it
+finds none): g++ 13, 14 and 16.1 substitute it and look up its names, and a
+program's value can depend on it. In detail:
 
 - `c ? f : x` with a failed `f`: `x` counts. So does an operator's other
   operand, a later argument of a call and a later element of a braced list.
@@ -24706,7 +24707,7 @@ depend on it. In detail:
   substitution of another template failed, the place where the pattern names
   that template. A template named twice in the pattern, one use of which
   failed, takes nothing out. A template named once is taken for the one that
-  failed, which can be wrong (**Not covered**, point 3).
+  failed, which can be wrong (**Known false certificates**, point 3).
 
 *The failures* are a closed list, for the origin of the failure in the key it
 failed through: a missing nested type; a missing member; `X::` with an `X`
@@ -24748,15 +24749,15 @@ word is a claim about what every supported compiler does.
 
 The words are never merged, and a place that cannot tell is `unknown`.
 `needs-failed-operand` rests on the place of the failure and is given
-wrongly where that is wrong (**Not covered**, point 3).
+wrongly where that is wrong (**Known false certificates**, point 3).
 `discarded-statement`, `concept-argument-of-skipped`,
 `atom-operand-after-deciding`, `discarded-in-dependent-lambda`,
 `rest-of-expression`, `later-requirement`, `rest-of-trial` and
 `rest-of-deduction` are reserved: places of those kinds print `unknown`
 where they are found (a candidate left out of a trial at level 22 is not:
-**Not covered**, point 5). A skipped operand of a constraint is `unknown`
-when the constraint can be substituted with the arguments of an enclosing
-template first (a friend, a member of a templated class).
+**Known false certificates**, point 5). A skipped operand of a constraint is
+`unknown` when the constraint can be substituted with the arguments of an
+enclosing template first (a friend, a member of a templated class).
 
 **A skipped operand of a constraint counts**, although no compiler checks it
 once the operand to its left decides. It stays part of the normal form of the
@@ -24854,13 +24855,14 @@ out of the image, like one with such a row. `through`, `text-only`, the place
 `unknown` of an absent key and the number behind `exempt=` are computed in the
 unit that reads them. An importer that already has a key keeps its own record.
 
-**Not covered.** In five classes of programs a key reads `cert=1` although
-text that some supported compiler substitutes was left out and is in no line.
-Each was found with a program whose value changes from 7 to 50 under g++ 13
-and 14 (points 1 to 4) or clang 19 (point 5) when a class template named only
-in that text gets a friend function, or, for the operator of point 3, when a
-class moves to another namespace. The list is what is known. A reader that has
-to be right must not rely on a certificate for such a pattern.
+**Known false certificates.** In five classes of programs a key reads
+`cert=1` although text that some supported compiler substitutes was left out
+and is in no line. Each was found with a program whose value changes from 7
+to 50 under g++ 13 and 14 (points 1 to 4) or clang 19 (point 5) when a class
+template named only in that text gets a friend function, or, for the
+operator of point 3, when a class moves to another namespace. The list is
+what is known. A reader that has to be right must not rely on a certificate
+for such a pattern.
 
 1. **Macro text beside a failure** (WP-6132). In a constraint, an operand that
    a macro writes, beside the one that failed, does not count:

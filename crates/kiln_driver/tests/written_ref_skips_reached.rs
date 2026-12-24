@@ -3,7 +3,7 @@
 //! template whose instantiation is a hard error, next to the place that
 //! fails. A program that compiles shows that kiln did not reach it, and then
 //! the key must say so: `cert=0` and `unaccounted` above 0. The forms for
-//! which it does not are named there under "Not covered".
+//! which it does not are named there under "Known false certificates".
 
 #![forbid(unsafe_code)]
 

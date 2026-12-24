@@ -739,7 +739,7 @@ impl Sema<'_, '_> {
     /// (`B<T>`, `sizeof(T)`): no lookup was left out, and still the text was
     /// not substituted. One place per part; `taken` are the names listed
     /// already. A part with one of them gets no place, also when that name
-    /// does not count (a known gap: spec/ast.md §18.14.15, "Not covered").
+    /// does not count (a known gap: spec/ast.md §18.14.15, "Known false certificates").
     fn plain_parts_behind(
         &self,
         s: &KeyScope,
@@ -1112,7 +1112,7 @@ impl Sema<'_, '_> {
 
     /// The end of the first template-id in the region of `s` that names the
     /// template of child key `d`. It need not be the use that failed
-    /// (spec/ast.md §18.14.15, "Not covered").
+    /// (spec/ast.md §18.14.15, "Known false certificates").
     fn child_site_end(&self, s: &KeyScope, d: SubstDelegation) -> Option<Loc> {
         let refs = &self.ast.written_refs;
         let of = |t: DeclId| self.ast.first(WrittenRefs::subst_written_decl(&self.ast, t));
@@ -1370,7 +1370,7 @@ impl Sema<'_, '_> {
 
     /// Where the template of child key `d` is named in the region of `s`,
     /// when it is named there once. The failed use can be another one, through
-    /// a template template parameter (spec/ast.md §18.14.15, "Not covered").
+    /// a template template parameter (spec/ast.md §18.14.15, "Known false certificates").
     fn only_site_of(&self, s: &KeyScope, d: SubstDelegation) -> Option<Loc> {
         let refs = &self.ast.written_refs;
         let of = |t: DeclId| self.ast.first(WrittenRefs::subst_written_decl(&self.ast, t));
