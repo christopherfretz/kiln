@@ -3128,7 +3128,10 @@ impl Sema<'_, '_> {
             && self.ast.template_info(template).is_some_and(|info| info.params == list)
             && !self.ast.written_refs.has_subst_region(template)
         {
-            self.ast.written_refs.set_subst_region(template, &head.region_spans);
+            // The class heads and arguments it repeats are already there.
+            let mut spans = head.region_spans.clone();
+            spans.extend_from_slice(self.ast.written_refs.subst_region_spans(template));
+            self.ast.written_refs.set_subst_region(template, &spans);
         }
     }
 
@@ -3246,7 +3249,7 @@ impl Sema<'_, '_> {
         }
         // A member's repeated partial arguments are for coverage queries.
         // They cannot replace the empty signature marker of a deduction.
-        spans.extend(self.member_partial_args_span(d));
+        spans.extend(self.partial_args_spans(&d.partial_args_refs, d.qualifier));
         spans.extend(withheld);
         if overflowed || spans.len() > usize::from(u16::MAX) {
             self.ast.written_refs.clear_subst_region(tmpl);
@@ -3386,9 +3389,7 @@ impl Sema<'_, '_> {
         if let Some((lo, hi)) = d.trailing_return_refs {
             push(lo, hi, RegionPart::ReturnType, 0);
         }
-        if let Some(all) = self.member_partial_args_span(d) {
-            spans.push(all);
-        }
+        spans.extend(self.partial_args_spans(&d.partial_args_refs, d.qualifier));
         spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         self.append_coverage_spans(f, &spans);
     }
@@ -3434,22 +3435,51 @@ impl Sema<'_, '_> {
                 });
             }
         }
-        spans.extend(self.member_partial_args_span(declarator));
+        spans.extend(self.partial_args_spans(&declarator.partial_args_refs, declarator.qualifier));
         spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         self.append_coverage_spans(var, &spans);
     }
 
-    /// The out-of-line member's written copy of a class partial's argument
-    /// list. Stored on the member, outside the partial match's key region.
-    fn member_partial_args_span(
+    /// The copies of class partial specializations' arguments in the
+    /// qualifier of an out-of-class declaration, outside the partial match's
+    /// key region: `Args` for the class `member_of` that a function or a
+    /// variable is a member of, else `EnclosingArgs` with the depth of the
+    /// partial specialization's head.
+    fn partial_args_spans(
         &self,
-        d: &crate::Declarator,
-    ) -> Option<kiln_ast::written_refs::RegionSpan> {
+        written: &[crate::PartialArgsRefs],
+        member_of: Option<DeclId>,
+    ) -> Vec<kiln_ast::written_refs::RegionSpan> {
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
 
-        self.ast.partial_spec_info(d.qualifier?)?;
-        let (lo, hi) = d.partial_args_refs?;
-        (lo < hi).then_some(RegionSpan { lo, hi, part: RegionPart::Args, index: 0 })
+        let span = |r: &crate::PartialArgsRefs| {
+            let (lo, hi) = (r.lo, r.hi);
+            if lo >= hi {
+                return None;
+            }
+            if member_of.is_some_and(|c| self.ast.first(c) == self.ast.first(r.partial)) {
+                return Some(RegionSpan { lo, hi, part: RegionPart::Args, index: 0 });
+            }
+            let (_, partial) = self.ast.partial_spec_info(r.partial)?;
+            let params = self.ast.templates.param_list(partial.params).params;
+            let first = self.ast.lists.iter::<DeclId>(params).next()?;
+            let index = self.ast.template_parm(first)?.depth;
+            Some(RegionSpan { lo, hi, part: RegionPart::EnclosingArgs, index })
+        };
+        written.iter().filter_map(span).collect()
+    }
+
+    /// Records the class partial specializations' arguments that the
+    /// qualifier of the out-of-class class or enumeration `d` repeats
+    /// (spec/ast.md §18.19 "Copies of a class's head"; keys on only).
+    pub fn note_enclosing_partial_args(&mut self, d: DeclId, written: &[crate::PartialArgsRefs]) {
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let owner = self.ast.described_template(d).unwrap_or(d);
+        for span in self.partial_args_spans(written, None) {
+            self.ast.written_refs.append_subst_region(owner, span);
+        }
     }
 
     /// Records the written enum-base `[lo, hi)` of templated enumeration

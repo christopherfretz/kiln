@@ -5442,10 +5442,11 @@ mod tests {
             (20, RegionPart::EnclosingTtpParams),
             (21, RegionPart::EnclosingConstraint),
             (22, RegionPart::AbbreviatedConstraint),
+            (23, RegionPart::EnclosingArgs),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(23), None);
+        assert_eq!(RegionPart::from_u8(24), None);
         for part in [
             RegionPart::DeclType,
             RegionPart::EnumBase,
@@ -5457,6 +5458,7 @@ mod tests {
             RegionPart::EnclosingTtpParams,
             RegionPart::EnclosingConstraint,
             RegionPart::AbbreviatedConstraint,
+            RegionPart::EnclosingArgs,
         ] {
             assert!(SubstKind::ALL.into_iter().all(|kind| !part.belongs_to(kind)));
         }

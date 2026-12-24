@@ -211,8 +211,8 @@ pub use contracts::{ContractDeclKind, ContractScope};
 pub use decl::{NameClass, TagDefinedIn, TagUse};
 pub use declspec::{
     BindingId, Chunk, DeclSite, DeclSpec, Declarator, DeclaratorContext, Decomposition, DefaultArg,
-    HeldAttrDiag, NullSpec, ParamInfo, Sign, SpecialName, StorageSpec, TagSite, TypeSpecKind,
-    Width,
+    HeldAttrDiag, NullSpec, ParamInfo, PartialArgsRefs, Sign, SpecialName, StorageSpec, TagSite,
+    TypeSpecKind, Width,
 };
 pub use discard_marks::DiscardCheck;
 pub use empty_body::EmptyBodyStmt;

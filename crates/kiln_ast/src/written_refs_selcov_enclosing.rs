@@ -18,23 +18,25 @@
 //! the groups of that member ([`EnclosingIndex::member_open`]).
 
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::{
     CoverageGap, OpenWhy, PatternPart, SelectionCoverageIndex, alias, head_of, is_template_parm,
-    template_name_decl,
+    template_name_decl, written_partial,
 };
 use crate::Ast;
 use crate::decl::{DeclKind, FriendKind, FriendTarget};
+use crate::expr::ExprKind;
 use crate::friend_form::{FriendFormAnswer, FriendFormFlags};
-use crate::ids::{DeclId, NnsId};
+use crate::ids::{ArgListId, DeclId, NnsId};
 use crate::names::{DeclName, DeclNameKind};
-use crate::types::{Nns, TypeView};
+use crate::types::{ArgView, Nns, TemplateArg, TemplateName, TypeView};
 use crate::written_refs::{RegionPart, WrittenRefId, WrittenRefs};
 
-/// The parts of a class head that a member's declaration repeats.
-const HEAD_PARTS: [RegionPart; 3] =
-    [RegionPart::NttpType, RegionPart::TtpParams, RegionPart::Constraint];
+/// The parts of a class that a member's declaration repeats: those of its
+/// template head and a partial specialization's arguments.
+const REPEATED_PARTS: [RegionPart; 4] =
+    [RegionPart::NttpType, RegionPart::TtpParams, RegionPart::Constraint, RegionPart::Args];
 
 /// A declaration that leaves a group open, and why.
 type Open = (DeclId, OpenWhy);
@@ -61,6 +63,9 @@ pub(super) struct EnclosingIndex {
     of_copy: FxHashMap<(DeclId, u32), usize>,
     /// Classes with a declaration that repeats the whole head unpaired.
     open: FxHashMap<DeclId, Open>,
+    /// Partial specializations whose arguments a friend repeats, and class
+    /// templates whose friend does not tell which one it means.
+    open_args: FxHashMap<DeclId, Open>,
     /// Out-of-class declarations without a record of a head they repeat.
     unrecorded: Vec<DeclId>,
     /// Members that a qualified friend or the explicit specialization of a
@@ -68,20 +73,39 @@ pub(super) struct EnclosingIndex {
     open_members: FxHashMap<DeclId, Open>,
 }
 
-/// A qualified friend of a class template's member that repeats the
-/// member's declaration.
+/// A friend that repeats the declaration of a member it names.
+#[derive(Clone, Copy)]
 struct Befriended {
     fd: DeclId,
-    /// The friend's name and type select a member of the primary template.
+    /// The friend's name and type select a member written in the class that
+    /// the qualifier names, so that only the members of that name in its
+    /// specializations are left.
     selects: bool,
-    /// The qualifier's last component is the class template itself, and not
-    /// a class inside it (`A<T>::N::`).
+    /// The qualifier's last component is the class itself, and not a class
+    /// inside it (`A<T>::N::`).
     direct: bool,
+    /// The friend declares a member template (its template head is not one
+    /// of an enclosing class).
+    template: bool,
 }
 
-/// The befriended members of a class template by name: `None` if a module
-/// image did not carry the friend's written form.
-type BefriendedMembers = FxHashMap<(DeclId, Option<NameKey>), Vec<Befriended>>;
+/// The befriended members by the class that the qualifier names and by
+/// name. No class: the qualifier names a class only once its arguments are
+/// known (`friend void Z::g(U);`). No name: a module image did not carry the
+/// friend's written form.
+type BefriendedMembers = FxHashMap<(Option<DeclId>, Option<NameKey>), Vec<Befriended>>;
+
+/// What the last component of a qualifier names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Qualified {
+    /// No class: there is no qualifier, or it names a namespace.
+    Namespace,
+    /// This class; a class template or its written specialization by the
+    /// template.
+    Class(DeclId),
+    /// A class that is known only at instantiation.
+    Unknown,
+}
 
 /// A member's name as a repeated declaration of it has it. The name of a
 /// special member holds the type of its class, so only its kind counts.
@@ -113,6 +137,7 @@ impl EnclosingIndex {
             + self.of_class.capacity() * size_of::<((DeclId, RegionPart, usize), usize)>()
             + self.of_copy.capacity() * size_of::<((DeclId, u32), usize)>()
             + self.open.capacity() * size_of::<(DeclId, Open)>()
+            + self.open_args.capacity() * size_of::<(DeclId, Open)>()
             + self.unrecorded.capacity() * size_of::<DeclId>()
             + self.open_members.capacity() * size_of::<(DeclId, Open)>()
     }
@@ -141,11 +166,16 @@ impl EnclosingIndex {
         ix: &SelectionCoverageIndex,
         part: &PatternPart,
     ) -> Result<&[PatternPart], Open> {
-        if !HEAD_PARTS.contains(&part.span.part) {
+        if !REPEATED_PARTS.contains(&part.span.part) {
             return Ok(&[]);
         }
-        let class = class_entity(ast, part.decl);
-        if let Some(open) = self.class_open(ast, class) {
+        // A member of a partial specialization writes its arguments as well.
+        let of = (part.span.part == RegionPart::Args)
+            .then(|| written_partial(ast, part.decl))
+            .flatten()
+            .unwrap_or(part.decl);
+        let class = class_entity(ast, of);
+        if let Some(open) = self.class_open(ast, class, part.span.part) {
             return Err(open);
         }
         let rank = head_parts(ix, part.decl, part.span.part, None)
@@ -168,7 +198,7 @@ impl EnclosingIndex {
         };
         let part = &self.parts[n];
         let class = class_entity(ast, part.base.decl);
-        match self.class_open(ast, class).or(part.open) {
+        match self.class_open(ast, class, part.base.span.part).or(part.open) {
             // The copy itself is the one that has no pair.
             Some((decl, why)) if decl == copy.decl => Err((part.base.decl, why)),
             Some(open) => Err(open),
@@ -176,15 +206,21 @@ impl EnclosingIndex {
         }
     }
 
-    /// Why the whole class is open. A qualifier names a partial
-    /// specialization by its primary.
-    fn class_open(&self, ast: &Ast, class: DeclId) -> Option<Open> {
-        if self.open.is_empty() {
+    /// Why every part of `kind` of the class is open. A qualifier names a
+    /// partial specialization by its primary, so a friend that repeats a
+    /// class head leaves those of the partial specializations open too. It
+    /// repeats their arguments only if its own are not the parameters.
+    fn class_open(&self, ast: &Ast, class: DeclId, kind: RegionPart) -> Option<Open> {
+        let by_primary = match kind {
+            RegionPart::Args | RegionPart::EnclosingArgs => &self.open_args,
+            _ => &self.open,
+        };
+        if self.open.is_empty() && by_primary.is_empty() {
             return None;
         }
-        self.open.get(&class).copied().or_else(|| {
+        self.open.get(&class).or_else(|| by_primary.get(&class)).copied().or_else(|| {
             let (_, partial) = ast.partial_spec_info(class)?;
-            self.open.get(&ast.first(partial.template)).copied()
+            by_primary.get(&ast.first(partial.template)).copied()
         })
     }
 }
@@ -271,6 +307,89 @@ fn qualifier_classes(ast: &Ast, mut cur: Option<NnsId>) -> Vec<DeclId> {
     out
 }
 
+/// What `qualifier` names with other arguments than distinct template
+/// parameters: the partial specialization that has these arguments, else the
+/// class template.
+fn named_with_arguments(ast: &Ast, qualifier: Option<NnsId>) -> Vec<DeclId> {
+    let mut out = Vec::new();
+    let mut cur = qualifier;
+    while let Some(id) = cur {
+        cur = match ast.types.nns_view(id) {
+            Nns::Type { prefix, ty, .. } => {
+                let mut view = ast.types.view(ty.ty());
+                if let TypeView::Elaborated { named, .. } = view {
+                    view = ast.types.view(named.ty());
+                }
+                if let TypeView::TemplateSpecialization { name, args, .. } = view
+                    && !distinct_parameters(ast, args)
+                {
+                    out.extend(template_name_decl(ast, name).map(|t| {
+                        let t = WrittenRefs::subst_written_decl(ast, t);
+                        let canonical = ast.types.canonical_args(args);
+                        ast.templates
+                            .partials_of(ast.first(t))
+                            .iter()
+                            .filter_map(|&i| ast.templates.partial(i))
+                            .find(|p| p.canonical == canonical)
+                            .map_or(class_entity(ast, t), |p| class_entity(ast, p.partial))
+                    }));
+                }
+                prefix
+            }
+            Nns::Namespace { prefix, .. }
+            | Nns::NamespaceAlias { prefix, .. }
+            | Nns::Identifier { prefix, .. } => prefix,
+            Nns::Global | Nns::Splice(_) => None,
+        };
+    }
+    out
+}
+
+/// Whether the arguments `args` are template parameters or their
+/// expansions, each another one.
+fn distinct_parameters(ast: &Ast, args: ArgListId) -> bool {
+    fn parameter(ast: &Ast, arg: TemplateArg) -> Option<(u32, u32)> {
+        match arg.view() {
+            ArgView::Type(ty) => {
+                let mut view = ast.types.canonical_view(ty);
+                if let TypeView::PackExpansion { pattern, .. } = view {
+                    view = ast.types.canonical_view(pattern);
+                }
+                match view {
+                    TypeView::CanonTemplateTypeParm { depth, index, .. } => Some((depth, index)),
+                    _ => None,
+                }
+            }
+            ArgView::Template(name) | ArgView::TemplateExpansion { name, .. } => {
+                match ast.types.template_name_view(name) {
+                    TemplateName::TemplateTemplateParm { depth, index, .. }
+                    | TemplateName::CanonTemplateTemplateParm { depth, index, .. } => {
+                        Some((depth, index))
+                    }
+                    _ => None,
+                }
+            }
+            ArgView::Expr { mut expr, .. } => {
+                if ast.exprs.get(expr).kind() == ExprKind::PackExpansionExpr {
+                    expr = ast.exprs.first_child(expr, &ast.lists)?;
+                }
+                if ast.exprs.get(expr).kind() != ExprKind::DeclRefExpr {
+                    return None;
+                }
+                let parm = ast.template_parm(ast.exprs.decl(expr))?;
+                Some((u32::from(parm.depth), u32::from(parm.index)))
+            }
+            _ => None,
+        }
+    }
+    let mut seen = Vec::new();
+    ast.types.args(args).iter().all(|&arg| {
+        let Some(at) = parameter(ast, arg).filter(|at| !seen.contains(at)) else { return false };
+        seen.push(at);
+        true
+    })
+}
+
 /// Whether the last component of `qualifier` names a class template.
 fn names_class_template(ast: &Ast, qualifier: Option<NnsId>) -> bool {
     let Some(id) = qualifier else { return false };
@@ -281,6 +400,47 @@ fn names_class_template(ast: &Ast, qualifier: Option<NnsId>) -> bool {
     }
     matches!(view, TypeView::TemplateSpecialization { name, .. }
         if template_name_decl(ast, name).is_some())
+}
+
+/// The template of class `c` if it has one, else the class.
+fn template_or_class(ast: &Ast, c: DeclId) -> DeclId {
+    specialized_template(ast, c).unwrap_or_else(|| class_entity(ast, c))
+}
+
+/// The class that the last component of `qualifier` names, through aliases,
+/// type names and `decltype`.
+fn qualified_class(ast: &Ast, qualifier: Option<NnsId>) -> Qualified {
+    let Some(id) = qualifier else { return Qualified::Namespace };
+    let ty = match ast.types.nns_view(id) {
+        Nns::Type { ty, .. } => ty,
+        Nns::Namespace { .. } | Nns::NamespaceAlias { .. } | Nns::Global => {
+            return Qualified::Namespace;
+        }
+        Nns::Identifier { .. } | Nns::Splice(_) => return Qualified::Unknown,
+    };
+    let class = |d| {
+        let written = WrittenRefs::subst_written_decl(ast, d);
+        Qualified::Class(template_or_class(ast, written))
+    };
+    if let Some(d) = ast.types.as_record(ty) {
+        return class(d);
+    }
+    match ast.types.canonical_view(ty) {
+        TypeView::TemplateSpecialization { name, .. } => template_name_decl(ast, name)
+            .filter(|&t| ast.decls.get(t).kind() == DeclKind::ClassTemplate)
+            .map_or(Qualified::Unknown, |t| {
+                Qualified::Class(class_entity(ast, WrittenRefs::subst_written_decl(ast, t)))
+            }),
+        _ => Qualified::Unknown,
+    }
+}
+
+/// Whether `d` is a template of its own.
+fn is_template(ast: &Ast, d: DeclId) -> bool {
+    matches!(
+        ast.decls.get(d).kind(),
+        DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate
+    )
 }
 
 impl WrittenRefs {
@@ -331,7 +491,8 @@ impl WrittenRefs {
         out
     }
 
-    /// Pairs the head of `class` that `d` repeats at template depth `depth`.
+    /// Pairs the head of `class` that `d` repeats at template depth `depth`,
+    /// and the arguments of a partial specialization.
     fn pair_head(
         &self,
         ast: &Ast,
@@ -342,8 +503,19 @@ impl WrittenRefs {
         let written = Self::subst_written_decl(ast, class);
         let head_of_kind = |decl, kind| head_parts(ix, decl, kind, None);
         let base = Self::writing_decls(ast, written)
-            .find(|&r| HEAD_PARTS.iter().any(|&kind| !head_of_kind(r, kind).is_empty()));
-        for kind in HEAD_PARTS {
+            .find(|&r| REPEATED_PARTS.iter().any(|&kind| !head_of_kind(r, kind).is_empty()));
+        // The arguments that a function or a variable of the partial
+        // specialization writes are its own part (`member_args`).
+        let own_args = ast.partial_spec_info(d).is_none()
+            && written_partial(ast, d).is_some_and(|c| class_entity(ast, c) == class)
+            && [Some(d), ast.template_info(d).and_then(|i| i.pattern)]
+                .into_iter()
+                .flatten()
+                .any(|d| !head_of_kind(d, RegionPart::Args).is_empty());
+        for kind in REPEATED_PARTS {
+            if kind == RegionPart::Args && own_args {
+                continue;
+            }
             let copy_kind = kind.repeated().expect("a part of a template head");
             let copies = head_parts(ix, d, copy_kind, Some(depth));
             let parts = base.map_or_else(Vec::new, |b| head_of_kind(b, kind));
@@ -355,7 +527,11 @@ impl WrittenRefs {
             // `written`.
             let same_class = written == class;
             if !same_class || copies.len() != parts.len() {
-                let lost = !self.subst_region_spans(d).iter().any(|s| s.part.is_enclosing());
+                let same_run = |p: RegionPart| {
+                    p.is_enclosing()
+                        && (p == RegionPart::EnclosingArgs) == (kind == RegionPart::Args)
+                };
+                let lost = !self.subst_region_spans(d).iter().any(|s| same_run(s.part));
                 let why = if !same_class || lost || parts.is_empty() {
                     OpenWhy::NoRegion
                 } else {
@@ -401,7 +577,9 @@ impl WrittenRefs {
 
     /// `template <C T> friend void G<T>::m();` repeats `G`'s head and the
     /// declaration of `m`, and its sites are not covered
-    /// (`FriendTemplateDecl`): the groups of both are open.
+    /// (`FriendTemplateDecl`): the groups of both are open. So are those of
+    /// the entity that any other friend with a template head is bound to,
+    /// however its name is qualified.
     fn open_befriended(&self, ast: &Ast, out: &mut EnclosingIndex) {
         let mut befriended = BefriendedMembers::default();
         let mut friends: Vec<DeclId> = ast
@@ -416,64 +594,115 @@ impl WrittenRefs {
         friends.sort_unstable();
         friends.dedup();
         for fd in friends {
-            let (form, repeats) = match ast.friend_form(fd) {
-                FriendFormAnswer::Row(v) => {
-                    let row = v.form();
-                    let every = row.flags.contains(FriendFormFlags::EVERY_SPEC);
-                    (row.qualifier, every || !ast.lists.is_empty(row.heads))
-                }
-                FriendFormAnswer::NotCarried => (None, true),
-                FriendFormAnswer::None => (None, !ast.friend_own_heads(fd).is_empty()),
-            };
-            if !repeats {
-                continue;
-            }
-            let target = match ast.decls.friend_target(fd) {
-                FriendTarget::Decl(t) => Some(t),
-                FriendTarget::Type { .. } => None,
-            };
-            let mut classes = Vec::new();
-            let written = form
-                .or_else(|| ast.decl_qualifier(fd))
-                .or_else(|| target.and_then(|t| ast.decl_qualifier(t)));
-            for qualifier in
-                [form, ast.decl_qualifier(fd), target.and_then(|t| ast.decl_qualifier(t))]
-            {
-                classes.extend(qualifier_classes(ast, qualifier));
-            }
-            if let Some(&class) = classes.first() {
-                let name = match ast.friend_form(fd) {
-                    FriendFormAnswer::Row(v) => Some(v.form().name),
-                    FriendFormAnswer::NotCarried => None,
-                    FriendFormAnswer::None => target.map(|t| ast.decls.get(t).name()),
-                };
-                let bound = ast.decls.cold.friend_bindings.get(fd).and_then(|b| b.bound);
-                if let Some(member) = bound {
-                    let member = class_entity(ast, member);
-                    out.open_members.entry(member).or_insert((fd, OpenWhy::NoRegion));
-                }
-                let f = Befriended {
-                    fd,
-                    selects: bound.is_some(),
-                    direct: names_class_template(ast, written),
-                };
-                // Friends that differ in nothing else open the same members.
-                let same = befriended
-                    .entry((class_entity(ast, class), name.map(NameKey::of)))
-                    .or_default();
-                if !same.iter().any(|g| (g.selects, g.direct) == (f.selects, f.direct)) {
-                    same.push(f);
-                }
-            }
-            if let Some(t) = target {
-                classes.extend(enclosing_heads(ast, t).into_iter().map(|(class, _)| class));
-            }
-            for class in classes {
-                let class = class_entity(ast, Self::subst_written_decl(ast, class));
-                out.open.entry(class).or_insert((fd, OpenWhy::NoRegion));
-            }
+            Self::open_befriended_by(ast, fd, &mut befriended, out);
         }
         self.open_befriended_members(ast, &befriended, out);
+    }
+
+    /// Opens what friend `fd` is bound to, and adds to `befriended` the
+    /// members that only its qualifier and its name tell.
+    fn open_befriended_by(
+        ast: &Ast,
+        fd: DeclId,
+        befriended: &mut BefriendedMembers,
+        out: &mut EnclosingIndex,
+    ) {
+        let target = match ast.decls.friend_target(fd) {
+            FriendTarget::Decl(t) => Some(t),
+            FriendTarget::Type { .. } => None,
+        };
+        let target_name = target.map(|t| ast.decls.get(t).name());
+        // Whether it repeats a declaration, whether its head can be one of an
+        // enclosing class, its qualifier and its name.
+        let (repeats, every, form, name) = match ast.friend_form(fd) {
+            FriendFormAnswer::Row(v) => {
+                let row = v.form();
+                let every = row.flags.contains(FriendFormFlags::EVERY_SPEC);
+                (every || !ast.lists.is_empty(row.heads), every, row.qualifier, Some(row.name))
+            }
+            FriendFormAnswer::NotCarried => (true, true, None, None),
+            FriendFormAnswer::None => {
+                (!ast.friend_own_heads(fd).is_empty(), false, None, target_name)
+            }
+        };
+        if !repeats {
+            return;
+        }
+        let binding = ast.decls.cold.friend_bindings.get(fd);
+        // A friend that introduces its entity repeats nothing.
+        let introduces = binding.is_some_and(|b| b.introduces);
+        let bound = binding.filter(|_| !introduces).and_then(|b| b.bound);
+        let qualifiers = [form, ast.decl_qualifier(fd), target.and_then(|t| ast.decl_qualifier(t))];
+        let mut classes = Vec::new();
+        for qualifier in qualifiers {
+            classes.extend(qualifier_classes(ast, qualifier));
+            if every {
+                for class in named_with_arguments(ast, qualifier) {
+                    out.open_args.entry(class).or_insert((fd, OpenWhy::NoRegion));
+                }
+            }
+        }
+        let written = qualifiers.into_iter().flatten().next();
+        let mut selects = false;
+        let mut add = |class: Option<DeclId>, name: Option<NameKey>, f: Befriended| {
+            // Friends that differ in nothing else open the same members.
+            let same = befriended.entry((class, name)).or_default();
+            let kind = |g: &Befriended| (g.selects, g.direct, g.template);
+            if !same.iter().any(|g| kind(g) == kind(&f)) {
+                same.push(f);
+            }
+        };
+        let name = name.map(NameKey::of);
+        if let Some(bound) = bound {
+            let member = class_entity(ast, bound);
+            let source = class_entity(ast, Self::subst_written_decl(ast, bound));
+            // A friend written among the entity's declarations is paired with
+            // them, or leaves their group open, as any other of them.
+            let listed = target
+                .map(|t| ast.described_template(t).unwrap_or(t))
+                .is_some_and(|t| t != member && Self::writing_decls(ast, member).any(|r| r == t));
+            for d in [member, source].into_iter().filter(|_| !listed) {
+                out.open_members.entry(d).or_insert((fd, OpenWhy::NoRegion));
+                if ast.decls.get(d).kind() == DeclKind::ClassTemplate {
+                    out.open.entry(d).or_insert((fd, OpenWhy::NoRegion));
+                }
+            }
+            // `friend void A<int>::g(U);` selects the instance's member,
+            // which does not say which of the written ones of that name.
+            if let Some(class) = parent_class(ast, member) {
+                let of = Self::subst_written_decl(ast, class);
+                selects = of == class;
+                if !selects {
+                    let of = template_or_class(ast, of);
+                    let f = Befriended { fd, selects: false, direct: true, template: !every };
+                    add(Some(of), Some(NameKey::of(ast.decls.get(member).name())), f);
+                }
+            }
+        }
+        let place = qualified_class(ast, written);
+        if let Some(&class) = classes.first() {
+            let direct = names_class_template(ast, written);
+            let f = Befriended { fd, selects, direct, template: false };
+            add(Some(class_entity(ast, class)), name, f);
+        }
+        if let Qualified::Class(class) = place {
+            if every {
+                classes.push(class);
+            }
+            add(Some(class), name, Befriended { fd, selects, direct: true, template: false });
+        }
+        let lost = form.is_none() && written.is_none() && name.is_none();
+        if bound.is_none() && !introduces && (place == Qualified::Unknown || lost) {
+            let name = name.or(target_name.map(NameKey::of));
+            add(None, name, Befriended { fd, selects: false, direct: true, template: !every });
+        }
+        if let Some(t) = target {
+            classes.extend(enclosing_heads(ast, t).into_iter().map(|(class, _)| class));
+        }
+        for class in classes {
+            let class = class_entity(ast, Self::subst_written_decl(ast, class));
+            out.open.entry(class).or_insert((fd, OpenWhy::NoRegion));
+        }
     }
 
     /// Opens the members of written classes that a declaration of an
@@ -527,10 +756,12 @@ impl WrittenRefs {
         }
     }
 
-    /// Opens the members that `befriended`, by the class template that their
-    /// qualifier names, declare again: the one that the name and the type
-    /// select, or without it every member of that name, and each member of
-    /// that name in a partial or explicit specialization.
+    /// Opens the members that `befriended` declares again: the one that the
+    /// name and the type select, or without it every member of that name in
+    /// the class that the qualifier names, and each member of that name in
+    /// its specializations. A qualifier that names no known class, or a class
+    /// without a member of that name (it may inherit one), opens the members
+    /// of that name in every class.
     fn open_befriended_members(
         &self,
         ast: &Ast,
@@ -540,6 +771,13 @@ impl WrittenRefs {
         if befriended.is_empty() {
             return;
         }
+        let mut anywhere: FxHashMap<Option<NameKey>, Vec<Befriended>> = FxHashMap::default();
+        for (&(class, name), list) in befriended {
+            if class.is_none() {
+                anywhere.insert(name, list.clone());
+            }
+        }
+        let mut reached = FxHashSet::default();
         for (d, _) in self.subst_regions() {
             let member = class_entity(ast, d);
             let name = NameKey::of(ast.decls.get(member).name());
@@ -547,17 +785,53 @@ impl WrittenRefs {
             let mut direct = true;
             let mut class = parent_class(ast, member);
             while let Some(c) = class {
-                let template = specialized_template(ast, c);
-                specialized |= template.is_some();
-                let template = template.unwrap_or_else(|| class_entity(ast, c));
-                let named = [Some(name), None].map(|n| befriended.get(&(template, n)));
-                for f in named.into_iter().flatten().flatten() {
-                    if (direct || !f.direct) && (specialized || !f.selects) {
-                        out.open_members.entry(member).or_insert((f.fd, OpenWhy::NoRegion));
+                specialized |= specialized_template(ast, c).is_some();
+                for key in [Some(name), None].map(|n| (Some(template_or_class(ast, c)), n)) {
+                    for f in befriended.get(&key).into_iter().flatten() {
+                        if (!direct && f.direct) || (f.template && !is_template(ast, member)) {
+                            continue;
+                        }
+                        reached.insert(key);
+                        if specialized || !f.selects {
+                            out.open_members.entry(member).or_insert((f.fd, OpenWhy::NoRegion));
+                        }
                     }
                 }
                 direct = false;
                 class = parent_class(ast, c);
+            }
+        }
+        for (key, list) in befriended {
+            if key.0.is_some() && !reached.contains(key) {
+                let left = list.iter().filter(|f| !f.selects);
+                anywhere.entry(key.1).or_default().extend(left);
+            }
+        }
+        // The first friend is the one reported, whatever the order of the map.
+        for list in anywhere.values_mut() {
+            list.sort_unstable_by_key(|f| f.fd);
+        }
+        anywhere.retain(|_, list| !list.is_empty());
+        if anywhere.is_empty() {
+            return;
+        }
+        for (d, _) in self.subst_regions() {
+            let member = class_entity(ast, d);
+            if parent_class(ast, member).is_none() {
+                continue;
+            }
+            let name = NameKey::of(ast.decls.get(member).name());
+            for f in [Some(name), None].into_iter().filter_map(|n| anywhere.get(&n)).flatten() {
+                if f.template && !is_template(ast, member) {
+                    continue;
+                }
+                out.open_members.entry(member).or_insert((f.fd, OpenWhy::NoRegion));
+                // Without a head of its own the friend repeats the class's.
+                if !f.template {
+                    for (class, _) in enclosing_heads(ast, member) {
+                        out.open.entry(class).or_insert((f.fd, OpenWhy::NoRegion));
+                    }
+                }
             }
         }
     }

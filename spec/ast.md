@@ -27331,7 +27331,15 @@ keys read, keys on records (on the declaration itself, never read by a key:
   definitions receive no `Members` part);
 - `Args` on an out-of-line member declarator that repeats its class
   partial's template argument list. This span belongs to the member and
-  does not participate in the partial's key account;
+  does not participate in the partial's key account. It is recorded for a
+  function or a variable that is a member of the partial itself; every other
+  copy of the list is an `EnclosingArgs`;
+- `EnclosingArgs(depth)`: the argument list of a partial specialization that
+  another declaration outside its class repeats: a member class, a member
+  enumeration, a member class template or a partial specialization of one, a
+  member of any of these (`template <class T> void A<T, P<T>>::N::h() {}`).
+  `depth` is that of the partial's head, as for the three kinds below, so a
+  declaration within two partial specializations has two (WP-5691);
 - `EnclosingNttpType(depth)`, `EnclosingTtpParams(depth)` and
   `EnclosingConstraint(depth)`: the type of a non-type parameter, the
   parameter list of a template template parameter and a type-constraint or
@@ -27368,9 +27376,10 @@ of its entries.
 **Twins.** Two parts of a twin kind in two declarations of one entity
 (`Ast::redecls_of`, explicit-instantiation directives left out) pair when
 their `(part, index, ordinal)` agree and both legs hold. A partial's `Args`
-parts also pair with the copies in its out-of-line member declarations, and
-the `NttpType`, `TtpParams` and `Constraint` parts of a class with the
-`Enclosing` copies of its head (see "Copies of a class's head").
+parts also pair with the `Args` and `EnclosingArgs` copies in the
+declarations of its members, and the `NttpType`, `TtpParams` and
+`Constraint` parts of a class with the `Enclosing` copies of its head (see
+"Copies of a class's head").
 
 1. *Equivalence.* `pattern_part_root(ast, ix, part)` gives the written
    AST root of a twin part. A constraint's span must identify one
@@ -27492,9 +27501,14 @@ accounts and uncovered kinds. A copy that cannot be paired is
 `Incomplete(OpenGroup)`, and so is each site of the class's head from then
 on. This is the answer for
 
+- a class template that a friend declaration with a template head is bound to
+  without being one of its declarations, however the friend names it
+  (`friend struct ::G;`, `q::G`, `O::G`, `G<int>::N`);
 - a qualified friend declaration that names a member and repeats its class's
   head (`template <class U> requires (C<U>) friend void G<U>::m();`), whether
-  or not the head is recorded: the class it names is not followed;
+  or not the head is recorded: the class it names is not followed. If the
+  name has the arguments of a partial specialization, the `Args` of that
+  partial specialization are open too, and of no other;
 - a member of an explicit specialization or of an instantiated class
   (`template <> template <class U> requires (C<U>) void G<int>::I<U>::m() {}`),
   where the member class that the head is compared with was substituted;
@@ -27522,19 +27536,46 @@ it.
 
 | the member is written again by | the member's sites |
 |---|---|
-| a qualified friend that befriends it for every specialization of its class (`template <class T> friend auto A<T>::g(T) -> decltype(f(T()));`), or a member template with its own head | open |
+| a friend with a template head, of the class (`template <class T> friend auto A<T>::g(T) -> decltype(f(T()));`) or of the member template, whatever its qualifier is | open |
 | the explicit specialization of a member template (`template <> template <class U> auto A<int>::g(U) -> decltype(f(U()));`) | open |
-| its definition outside the class, also of a partial specialization's member or of a member class template | twins |
+| its definition outside the class, also of a member (function, variable, class, enumeration or template) of a partial specialization or of a member class template | twins, and so are the arguments of the partial specialization |
+| an unqualified friend with a template head that is a declaration of the same class template (`template <class T> requires (f(T())) friend struct A;`) | twins |
 | the explicit specialization of a member that is not a template, an explicit instantiation, a friend with no template head | unchanged: no copy that has to match |
 | a deduction guide, an overriding function, a using-declaration of a base's member | unchanged: another entity, or no copy |
 
-A friend opens the member that its name and type select in the primary
-template (`Ast::friend_form`, §23), and no other overload. If
-none is selected, it opens every member of that name. In a partial or an
-explicit specialization of the class it always opens every member of that
-name, because the match is known only for the primary template. A special
-member goes by its kind. If a declaration image does not carry the
-friend's written form, every member of the class is open.
+What a friend with a template head opens depends on what is known of it:
+
+- *It is bound to a declaration of which it is not itself one*: that
+  declaration, whatever the qualifier is: a namespace, an ordinary class, a
+  class template, a name that a using-declaration brings. A class template
+  is opened with its head and so with the copies of that head. An
+  unqualified friend in a class template is bound in each instance of that
+  class and opens in the same way.
+- *Its qualifier names a class template or a partial specialization*: the
+  member that its name and type select in the primary template
+  (`Ast::friend_form`, §23), and no other overload. If none is selected, every
+  member of that name. In a partial or an explicit specialization of the
+  class it always opens every member of that name, because the match is known
+  only for the primary template.
+- *Its qualifier names an instance* (`A<int>::g`, also through an alias or
+  `decltype`): every member template of that name in the class template or
+  partial specialization that the instance was made from.
+- *Its qualifier is dependent* (`Z::g`, `typename Z::N`), or names a class
+  that has no member of that name of its own: every member of that name in
+  the unit, and only the member templates if the friend's head is that of the
+  member.
+
+A special member goes by its kind. If a declaration image does not carry the
+friend's written form, every member of the class is open. A friend that
+compilers ignore repeats nothing: `template <class U> friend struct Z::N;`
+with a dependent `Z` is not supported by clang, whose warning kiln gives.
+
+An open member is open in all that a second declaration must repeat: the
+declaration's type, its heads and its constraints, also those of an
+abbreviated function template (`AbbreviatedConstraint`), which have no twin
+of their own. The parts that one declaration alone writes keep their answers:
+a body, a mem-initializer, an initializer, a default argument, an
+explicit-specifier.
 
 The explicit specialization of a member template redeclares the member that
 was instantiated with its class. It opens the written member with the same

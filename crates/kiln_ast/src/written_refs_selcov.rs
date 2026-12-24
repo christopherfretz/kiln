@@ -1761,12 +1761,12 @@ impl WrittenRefs {
         if unique_part(part.span.part) {
             return Ok(out);
         }
-        if let Some(open) = ix.enclosing.member_open(ast, part.decl) {
-            return Err(open);
-        }
         let partial =
             (part.span.part == RegionPart::Args).then(|| written_partial(ast, part.decl)).flatten();
         let owner = partial.unwrap_or(part.decl);
+        if let Some(open) = ix.enclosing.member_open(ast, owner) {
+            return Err(open);
+        }
         let members = partial.and_then(|d| ix.member_args.get(&ast.first(d)));
         for other in Self::writing_decls(ast, owner).chain(members.into_iter().flatten().copied()) {
             if other == part.decl {
@@ -1833,12 +1833,18 @@ impl WrittenRefs {
             if redeclared {
                 return Err(unclassified);
             }
+            if let Some(open) = self.member_repeated(ast, ix, owner, None) {
+                return Err(open);
+            }
             return Ok(SelectionGroup { part: None, parts: Vec::new(), twins: Vec::new() });
         };
         // A span of another entity (an enclosing declaration's) does not
         // classify a site of a redeclared owner.
         if redeclared && owner.is_none_or(|o| !self.part_covers_owner(ast, part, o)) {
             return Err(unclassified);
+        }
+        if let Some(open) = self.member_repeated(ast, ix, owner, Some(&part)) {
+            return Err(open);
         }
         let parts = self
             .twin_parts(ast, ix, &part)
@@ -1847,6 +1853,30 @@ impl WrittenRefs {
         let twins =
             parts.iter().map(|p| WrittenRefId::from_index((p.span.lo + off) as usize)).collect();
         Ok(SelectionGroup { part: Some(part), parts, twins })
+    }
+
+    /// The declaration of a member that repeats a site of `owner` in `part`
+    /// without a pair ([`EnclosingIndex::member_open`]). It does not repeat
+    /// what one declaration alone writes, so the part must be such a one of
+    /// `owner` itself: a site without a part, or in the member-specification
+    /// around the member, can be in the repeated declaration. The head of the
+    /// member's class and a partial specialization's arguments are the
+    /// class's, which answers for them.
+    fn member_repeated(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+        owner: Option<DeclId>,
+        part: Option<&PatternPart>,
+    ) -> Option<CoverageGap> {
+        let owner = owner?;
+        let (decl, why) = ix.enclosing.member_open(ast, owner)?;
+        let own = |p: &PatternPart| match p.span.part {
+            RegionPart::Args => ast.partial_spec_info(p.decl).is_none(),
+            part if part.is_enclosing() => true,
+            part => unique_part(part) && self.part_covers_owner(ast, *p, owner),
+        };
+        (!part.is_some_and(own)).then_some(CoverageGap::OpenGroup { decl, why })
     }
 
     /// The written declarations a miss owned by `spec` can belong to, as

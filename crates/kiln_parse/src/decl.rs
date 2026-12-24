@@ -3360,6 +3360,8 @@ impl Parser<'_, '_> {
         let ext_qual = if self.pos() == qual_pos { Loc::INVALID } else { qual_loc };
         let qualifier = qual.map(|q| q.ctx);
         let link = if qual.is_some() { self.nns_link } else { RefQualifier::NONE };
+        let partial_args =
+            if qual.is_some() { std::mem::take(&mut self.nns_partial_args) } else { Vec::new() };
         if keyword != TagKeyword::Enum
             && qualifier.is_none()
             && self.parse_ttp_elaborated(ds, kw_loc, ctx)
@@ -3436,6 +3438,7 @@ impl Parser<'_, '_> {
             }
             self.ext_tag_qual = ext_qual;
             self.tag_link = link;
+            self.tag_partial_args = partial_args;
             self.tag_mark = qmark;
             self.tag_head_missed = head_missed;
             self.parse_class_template_id_tag(
@@ -3597,6 +3600,9 @@ impl Parser<'_, '_> {
             // The enum-base's part for selection coverage (spec/ast.md
             // §18.19).
             self.s.note_enum_base_region(d, base_lo, base_hi);
+        }
+        if matches!(use_, TagUse::Definition | TagUse::Declaration) {
+            self.s.note_enclosing_partial_args(d, &partial_args);
         }
         if let Some((_, at)) = name {
             self.s.begin_declarator_ref(at);
@@ -3906,6 +3912,7 @@ impl Parser<'_, '_> {
         let link = std::mem::replace(&mut self.tag_link, RefQualifier::NONE);
         let mut head_missed = std::mem::take(&mut self.tag_head_missed);
         let qmark = self.tag_mark.take();
+        let partial_args = std::mem::take(&mut self.tag_partial_args);
         let tag_template_kw = self.tag_template_kw.take();
         let tid_name = self.s.ast.decls.get(tmpl).name();
         let tid_cap =
@@ -4017,6 +4024,7 @@ impl Parser<'_, '_> {
         if matches!(use_, TagUse::Declaration | TagUse::Definition)
             && let Some(d) = named
         {
+            self.s.note_enclosing_partial_args(d, &partial_args);
             self.ext_redecl(d);
             self.ext_tag_head(d, kw_loc, ext_qual, Span::new(name_loc, name_end));
             ds.tag_extent = self.ext_on().then_some(d);
@@ -4748,12 +4756,9 @@ impl Parser<'_, '_> {
             // The declaration-extent name range (spec/ast.md §19).
             let (q_lo, q_pos) = (self.loc(), self.pos());
             let saved = self.s.set_entering_context(true);
-            let mut partial_args = None;
-            let track_args = self.s.ast.written_refs.subst_keys_on();
-            let qual = self
-                .parse_nested_name_with_partial_args(None, track_args.then_some(&mut partial_args));
+            let qual = self.parse_nested_name_nns();
             self.s.set_entering_context(saved);
-            d.partial_args_refs = partial_args;
+            d.partial_args_refs = std::mem::take(&mut self.nns_partial_args);
             d.id_qual = if self.pos() == q_pos { Loc::INVALID } else { q_lo };
             d.qual_last = self.nns_last_loc;
             if matches!(qual, Ok(Some(_))) {

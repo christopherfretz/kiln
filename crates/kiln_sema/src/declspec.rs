@@ -834,6 +834,18 @@ pub enum Chunk {
     },
 }
 
+/// The written-reference run of a class partial specialization's template
+/// arguments in a nested-name-specifier (spec/ast.md §18.19).
+#[derive(Clone, Copy, Debug)]
+pub struct PartialArgsRefs {
+    /// The partial specialization they name.
+    pub partial: DeclId,
+    /// The first entry.
+    pub lo: u32,
+    /// The end of the run.
+    pub hi: u32,
+}
+
 /// A declarator: a name plus the operators applied to it.
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools, reason = "independent parser facts")]
@@ -848,9 +860,9 @@ pub struct Declarator {
     /// That nested-name-specifier as written (`A<T>::` of a
     /// [temp.friend]/5 friend `template<class T> friend void A<T>::f();`).
     pub qualifier_nns: Option<NnsId>,
-    /// Written-reference run of the class partial's template arguments in
-    /// a qualified member declarator-id (§18.19). Recorded with keys on.
-    pub partial_args_refs: Option<(u32, u32)>,
+    /// The class partial specializations that it names (§18.19). Recorded
+    /// with keys on.
+    pub partial_args_refs: Vec<PartialArgsRefs>,
     /// That nested-name-specifier begins with the global `::`
     /// (`A (::N::x);`): clang's walk of its prefixes for a `Global`
     /// specifier.
@@ -1226,7 +1238,7 @@ impl Declarator {
             name: None,
             qualifier: None,
             qualifier_nns: None,
-            partial_args_refs: None,
+            partial_args_refs: Vec::new(),
             chunks: Vec::new(),
             returned_type_refs: Vec::new(),
             declarator_type_refs: Vec::new(),

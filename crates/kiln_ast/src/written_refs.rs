@@ -3774,6 +3774,13 @@ pub enum RegionPart {
     /// of its invented parameters have no span, so its satisfaction keys keep
     /// no account and no key reads this part (§18.19).
     AbbreviatedConstraint = 22,
+    /// The template arguments of a class template's partial specialization
+    /// that the qualifier of an out-of-class declaration repeats
+    /// (`template <class T> struct A<T, P<T>>::N {};`; `index` as
+    /// [`RegionPart::EnclosingNttpType`]). A function or variable that is a
+    /// member of the partial specialization itself has them as its own
+    /// [`RegionPart::Args`].
+    EnclosingArgs = 23,
 }
 
 impl RegionPart {
@@ -3803,17 +3810,20 @@ impl RegionPart {
             20 => Some(RegionPart::EnclosingTtpParams),
             21 => Some(RegionPart::EnclosingConstraint),
             22 => Some(RegionPart::AbbreviatedConstraint),
+            23 => Some(RegionPart::EnclosingArgs),
             _ => None,
         }
     }
 
     /// The part of an out-of-class member declaration that repeats this part
-    /// of its class's template head ([temp.mem]/1; §18.19 "Copies of a class's head").
+    /// of its class's template head ([temp.mem]/1) or a partial
+    /// specialization's arguments (§18.19 "Copies of a class's head").
     pub const fn repeated(self) -> Option<RegionPart> {
         match self {
             RegionPart::NttpType => Some(RegionPart::EnclosingNttpType),
             RegionPart::TtpParams => Some(RegionPart::EnclosingTtpParams),
             RegionPart::Constraint => Some(RegionPart::EnclosingConstraint),
+            RegionPart::Args => Some(RegionPart::EnclosingArgs),
             _ => None,
         }
     }
@@ -3825,7 +3835,8 @@ impl RegionPart {
         matches!(self, RegionPart::Constraint | RegionPart::AbbreviatedConstraint)
     }
 
-    /// Whether the part lies in a repeated class head. Such a span says
+    /// Whether the part lies in a repeated class head or in the qualifier
+    /// after it. Such a span says
     /// nothing about the declaration's own parts.
     pub const fn is_enclosing(self) -> bool {
         matches!(
@@ -3833,6 +3844,7 @@ impl RegionPart {
             RegionPart::EnclosingNttpType
                 | RegionPart::EnclosingTtpParams
                 | RegionPart::EnclosingConstraint
+                | RegionPart::EnclosingArgs
         )
     }
 
