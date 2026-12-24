@@ -2033,9 +2033,10 @@ impl Sema<'_, '_> {
             // implicit guide's entry holds its class template's constraints
             // ([`Sema::member_guide_constraints`]) and is not used here
             // (WP-6259).
-            let member = match s.sema.templ.ctad_origin.contains_key(&g) {
-                true => None,
-                false => s.sema.inst.concepts.member_constraints.get(&g).cloned(),
+            let member = if s.sema.templ.ctad_origin.contains_key(&g) {
+                None
+            } else {
+                s.sema.inst.concepts.member_constraints.get(&g).cloned()
             };
             let req = match member {
                 Some((pat, outer)) if pat != g => {
