@@ -143,6 +143,30 @@ pub(crate) struct DeferredNttpBound {
     pub(crate) ty: QualType,
 }
 
+/// What decides the length of a pack expansion besides the template's own
+/// packs that its pattern names ([`Sema::pattern_packs_named`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OuterLen {
+    /// Nothing does.
+    Free,
+    /// A pack substituted already, with this many elements.
+    Fixed(usize),
+    /// Not known.
+    Unknown,
+}
+
+impl OuterLen {
+    /// Whether the expansion is known to have `n` elements when the
+    /// template's own packs have `n`.
+    pub(crate) fn allows(self, n: usize) -> bool {
+        match self {
+            OuterLen::Free => true,
+            OuterLen::Fixed(len) => len == n,
+            OuterLen::Unknown => false,
+        }
+    }
+}
+
 /// The packs that the pattern of a call's trailing function parameter
 /// pack names ([`Sema::deduce_pack_elements_from`]).
 #[derive(Debug, Default)]
@@ -551,12 +575,7 @@ impl Sema<'_, '_> {
                             d.empty_expanded.push(i);
                         }
                     }
-                    if !d.ordering {
-                        let (packs, known) = self.pattern_packs_named(pat, d.depth);
-                        if known {
-                            d.empty_packs.extend(packs);
-                        }
-                    }
+                    self.record_empty_packs(pat, d);
                 }
                 return self.deduce_pack_elements(rest.len(), d, |s, i, d| {
                     if let Some((ap, n)) = s.type_expansion_parts(pat, rest[i], d) {
@@ -693,6 +712,9 @@ impl Sema<'_, '_> {
                     return Tdk::Success;
                 }
                 let rest = as_.get(k..).unwrap_or(&[]).to_vec();
+                if rest.is_empty() && d.pack_cur.is_none() {
+                    self.record_empty_packs(TemplateArg::ty(pattern), d);
+                }
                 return self.deduce_pack_elements(rest.len(), d, |s, i, d| {
                     let pattern =
                         if top { s.forwarding_to_lvalue(pattern, rest[i], d) } else { pattern };
@@ -938,6 +960,19 @@ impl Sema<'_, '_> {
         Tdk::Success
     }
 
+    /// Records the packs that pack expansion pattern `pat` of a template
+    /// argument list or a function type's parameter list expands, where it
+    /// matched no element of `A` ([`DeducedArgs::empty_packs`]).
+    fn record_empty_packs(&self, pat: TemplateArg, d: &mut DeducedArgs) {
+        if d.ordering {
+            return;
+        }
+        let (packs, len) = self.pattern_packs_named(pat, d.depth);
+        if len.allows(0) {
+            d.empty_packs.extend(packs);
+        }
+    }
+
     /// The elements parameter pack `idx` has so far, if anything gave or
     /// deduced it: none for a pack that only an expansion without elements
     /// names (`List<P...>` against `List<>`).
@@ -949,12 +984,14 @@ impl Sema<'_, '_> {
     }
 
     /// The parameter packs of depth `depth` that pack expansion pattern
-    /// `pat` expands, by index, in deduced contexts or not, and whether
-    /// these are all that decide its length: not with a pack of another
-    /// template, with one substituted already, or in a pattern that
-    /// [`Self::collect_arg_packs`] cannot see through (a lambda).
-    pub(crate) fn pattern_packs_named(&self, pat: TemplateArg, depth: u16) -> (Vec<u16>, bool) {
+    /// `pat` expands, by index, in deduced contexts or not, and what else
+    /// decides its length: a pack substituted already (of the enclosing
+    /// class template specialization) has its own. Not known with a pack of
+    /// another template, or in a pattern that [`Self::collect_arg_packs`]
+    /// cannot see through (a lambda).
+    pub(crate) fn pattern_packs_named(&self, pat: TemplateArg, depth: u16) -> (Vec<u16>, OuterLen) {
         let (mut packs, mut known) = (Vec::new(), true);
+        let mut outer = None;
         let mut col = crate::templ::pack_empty::PackCollector::default();
         self.collect_arg_packs(pat, Loc::INVALID, &mut col, 0);
         let mut k = 0;
@@ -974,12 +1011,20 @@ impl Sema<'_, '_> {
                         None => known = false,
                     }
                 }
-                PackHit::TemplateParm { .. } | PackHit::KeptOuter { .. } => known = false,
+                PackHit::KeptOuter { len, .. } => {
+                    known &= outer.is_none_or(|o| o == len);
+                    outer = Some(len);
+                }
+                PackHit::TemplateParm { .. } => known = false,
             }
             k += 1;
         }
-        let known = known && !col.unknown && !packs.is_empty();
-        (packs, known)
+        let len = match outer {
+            _ if !known || col.unknown || packs.is_empty() => OuterLen::Unknown,
+            None => OuterLen::Free,
+            Some(len) => OuterLen::Fixed(len as usize),
+        };
+        (packs, len)
     }
 
     /// Records a deduced pack for parameter `index` (a pack already

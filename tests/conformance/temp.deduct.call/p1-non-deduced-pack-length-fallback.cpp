@@ -80,6 +80,12 @@ static_assert(sizeof(f(List<int>(), List<int, int>(), nullptr)) == 2);
 static_assert(sizeof(f(List<int>(), List<>(), nullptr)) == 2);
 }
 
+// `decltype(a)` is as long as `P`.
+namespace parameter {
+template <class... P> char c(P... a, typename Box<decltype(a)>::type *... b);
+static_assert(sizeof(c<int>(1, nullptr)) == 1);
+}
+
 // `P` is seen in the pattern, `Q` only inside a lambda: the length is not
 // known, so the mismatch of the argument stands.
 namespace unknown {
@@ -136,6 +142,28 @@ static_assert(sizeof(h(List<int>(), nullptr)) == 2);
 static_assert(sizeof(h(List<int>(), nullptr, nullptr)) == 1);
 static_assert(sizeof(m(List<int>(), 1, (int *)nullptr)) == 1);
 static_assert(sizeof(h(List<int, int>(), nullptr, nullptr, nullptr, nullptr)) == 1);
+// One argument too many for packs that deduce, too.
+template <class... P> typename Hard<List<P...>>::type n(List<P...>, P..., P &&...);
+char (&n(...))[2];
+static_assert(sizeof(n(List<int>(), 1, 1, 1)) == 2);
+// Each argument belongs to its own pack.
+template <class... P> char o(List<P...>, typename Box<P>::type *..., P &...);
+char (&o(...))[2];
+extern int iv;
+static_assert(sizeof(o(List<int>(), nullptr, iv)) == 1);
+}
+
+// An ellipsis after the packs takes no argument that is one too many for them.
+namespace ellipsis {
+template <class... P> struct One { static_assert(sizeof...(P) == 1); using type = char; };
+template <class... P> typename One<P...>::type f(List<P...>, P..., P &&..., ...);
+template <class... P> typename One<P...>::type g(List<P...>, P &&..., ...);
+char (&f(...))[2];
+char (&g(...))[2];
+static_assert(sizeof(f(List<int>(), 1, 1)) == 1);
+static_assert(sizeof(f(List<int>(), 1, 1, 1)) == 2);
+static_assert(sizeof(g(List<int>(), 1)) == 1);
+static_assert(sizeof(g(List<int>(), 1, 1)) == 2);
 }
 
 // A pack given explicitly is not longer than given when the pattern names

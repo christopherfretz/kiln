@@ -6769,13 +6769,19 @@ type is kept.
      function parameter pack counts as the packs of its own pattern. The
      length is not proved when the pattern also has something this walk
      does not see into (a lambda-expression, a statement expression, a
-     splice), a pack of another template or one substituted already.
+     splice) or a pack of another template. A pack substituted already, of
+     the enclosing class template specialization (`Q` of `typename Two<P,
+     Q>::type *...`), has its own length (`OuterLen::Fixed`): with as many
+     arguments the length is proved, with another number it is not, and the
+     mismatch is the result.
      `check_named_packs` compares each pack with the number of arguments
      (clang `PackDeductionScope::finish`). If an earlier parameter deduced
      it with another length, deduction fails with `Inconsistent` before
-     anything is substituted. A pack deduced as empty has the length 0
-     (`empty_packs`: only the packs an expansion without elements itself
-     expands, not those of an expansion inside it). An element that nothing
+     anything is substituted. A pack deduced as empty has the length 0,
+     from a template argument list (`List<P...>` against `List<>`) and from
+     the parameter list of a function type (`void (*)(P...)` against
+     `void ()`) alike (`empty_packs`: only the packs an expansion without
+     elements itself expands, not those of an expansion inside it). An element that nothing
      deduces fails when the pack's turn comes in step 3 with a
      `SubstitutionFailure` carrying `sema_deduced_incomplete_pack`. The
      explicit pack of a pattern that names several packs keeps its elements
@@ -6786,7 +6792,10 @@ type is kept.
      (`f(List<P...>, typename Box<P>::type *..., typename Box<P>::type
      *...)`), the arguments left after the last parameter before them must
      be as many as all these packs have elements together (`pack_lens`);
-     another number fails deduction with `Inconsistent`. With the right
+     another number fails deduction with `Inconsistent`, also when the
+     function has an ellipsis: as in clang, it takes no argument that is one
+     too many for the packs. GCC gives it to the ellipsis
+     (docs/status/deviations.md). With the right
      number each pack takes as many arguments as it has elements, and is
      then treated like a trailing one, the CWG1391 conversions of step 2
      included. The split is not known when one of the lengths is not, when
@@ -6800,7 +6809,8 @@ type is kept.
      Box<decltype([] { return P(); })>::type *...)` the call `f(List<int>())`
      is then an error if `Hard<List<int>>` is one; clang takes another
      overload.
-     Tests: `temp.deduct.call/p1-non-deduced-pack-*.cpp`.
+     Tests: `temp.deduct.call/p1-non-deduced-pack-*.cpp`,
+     `p1-empty-pack-of-function-type.cpp`, `p1-packs-before-ellipsis.cpp`.
    - **A P without template params.** It is not deduced. Its conversion
      is checked after deduction (CWG1391) and gives
      `NonDependentConversionFailure`. The same holds for a P whose
@@ -7935,7 +7945,16 @@ guides.
    Box<P>::type *...` does not make `f(List<P...>, ...)` ambiguous with
    `f(List<T>, typename Box<T>::type *)`
    (`tests/conformance/temp.func.order/non-deduced-pack-qualifiers.cpp`).
-   A mismatch of two parameters that are no packs still counts.
+   A mismatch of two parameters that are no packs still counts, and so
+   does every mismatch when one of the templates has several function
+   parameter packs: the types left for the trailing pack then include those
+   of another pack. Such calls are ambiguous, as in clang; between a
+   template without a pack and one with two GCC chooses the first
+   (docs/status/deviations.md,
+   `tests/conformance/temp.func.order/non-deduced-pack-row-ambiguous.cpp`).
+   Known limit: patterns of one pack each that do not match are ambiguous
+   too where clang and GCC choose one, `int (*...)[sizeof(P)]` beside
+   `const typename Box<P>::type *...` (WP-6242).
    A template parameter of the deduced template left without a value
    fails the deduction when the compared parameter types name it
    anywhere ([temp.deduct.partial]/12; clang `isAtLeastAsSpecializedAs`

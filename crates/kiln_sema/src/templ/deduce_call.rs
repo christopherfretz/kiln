@@ -1721,7 +1721,7 @@ impl Sema<'_, '_> {
                 // elements given explicitly are not deduced.
                 let rest = &args[i..];
                 let before = &ptys[..pi - 1];
-                let r = self.deduce_trailing_pack(pat, before, skip, rest, variadic, &mut d);
+                let r = self.deduce_trailing_pack(pat, before, skip, rest, &mut d);
                 let named = match r {
                     Ok(named) => named,
                     Err(r) => {
@@ -1796,7 +1796,7 @@ impl Sema<'_, '_> {
             && ptys[pi..].iter().all(|&t| crate::templ::pack::type_pattern(self, t).is_some())
             && let Some((&last, before)) = ptys.split_last()
             && let Some(pat) = crate::templ::pack::type_pattern(self, last)
-            && let Err(r) = self.deduce_trailing_pack(pat, before, skip, &[], variadic, &mut d)
+            && let Err(r) = self.deduce_trailing_pack(pat, before, skip, &[], &mut d)
         {
             dscope.reject(explicit_args, DeductionStep::Deduce, 0);
             if let Some(prov) = d.provenance.as_deref_mut() {
@@ -2809,20 +2809,18 @@ impl Sema<'_, '_> {
     /// the argument. That holds only when `rest` is known to have as many
     /// arguments as `pat` has elements ([`NamedPacks::proved`]): with
     /// another number no function type may be formed, so without the proof
-    /// the mismatch is the result. `variadic`: more arguments may match the
-    /// function's ellipsis. Gives the packs `pat` names.
+    /// the mismatch is the result. Gives the packs `pat` names.
     fn deduce_trailing_pack(
         &mut self,
         pat: QualType,
         before: &[QualType],
         explicit: Option<(u16, usize)>,
         rest: &[ArgInfo],
-        variadic: bool,
         d: &mut DeducedArgs,
     ) -> Result<NamedPacks, Tdk> {
         let depth = d.depth;
         let n = rest.len();
-        let (packs, known) = self.pattern_packs_named(TemplateArg::ty(pat), depth);
+        let (packs, outer) = self.pattern_packs_named(TemplateArg::ty(pat), depth);
         let earlier = explicit.is_some_and(|(i, _)| {
             before.iter().any(|&t| {
                 let mut used = vec![false; usize::from(i) + 1];
@@ -2838,12 +2836,12 @@ impl Sema<'_, '_> {
         let after_pack = first_pack.is_some();
         let lens = first_pack.and_then(|k| self.pack_lens(&before[k..], pat, explicit, d));
         let total = lens.iter().flatten().map(|x| x.1).sum::<usize>();
-        // The function type would have another number of parameters than
-        // the call has arguments (clang gives each pack before the trailing
-        // one its arguments and compares what is left).
+        // The packs would take another number of arguments than the call
+        // has (clang gives each pack before the trailing one its arguments
+        // and compares what is left; an ellipsis after them takes none).
         if let Some(&(_, last)) = lens.as_ref().and_then(|x| x.last())
             && !d.aggregate
-            && (n < total || n > total && !variadic)
+            && n != total
         {
             let others = total - last;
             let left = vec![TemplateArg::NULL; n.saturating_sub(others)];
@@ -2858,7 +2856,7 @@ impl Sema<'_, '_> {
         let mut named = NamedPacks {
             packs,
             earlier,
-            proved: known && !after_pack,
+            proved: outer.allows(n) && !after_pack,
             first: 0,
             fixed: Vec::new(),
             incomplete: Vec::new(),
@@ -2872,7 +2870,7 @@ impl Sema<'_, '_> {
             let mut at = 0;
             for (p, len) in lens {
                 let own = &rest[at..at + len];
-                let x = self.deduce_trailing_pack(p, &before[..k], explicit, own, false, d)?;
+                let x = self.deduce_trailing_pack(p, &before[..k], explicit, own, d)?;
                 named.fixed.extend(x.fixed.iter().map(|&(k, p)| (at + k, p)));
                 named.incomplete.extend(x.incomplete);
                 named.first = at;
@@ -2921,10 +2919,9 @@ impl Sema<'_, '_> {
     /// The pattern of each of the function parameter packs `packs` and of
     /// the trailing one after them, `last`, with the number of arguments it
     /// takes, when the parameters before them deduced every pack the
-    /// patterns name. `None`
-    /// when a length is not known, also of a pack that was given explicitly
-    /// and may be longer (`explicit`), or when a parameter that is no pack
-    /// stands between them.
+    /// patterns name. `None` when a length is not known, also of a pack that
+    /// was given explicitly and may be longer (`explicit`), or when a
+    /// parameter that is no pack stands between them.
     fn pack_lens(
         &self,
         packs: &[QualType],
@@ -2949,7 +2946,7 @@ impl Sema<'_, '_> {
         explicit: Option<(u16, usize)>,
         d: &DeducedArgs,
     ) -> Option<usize> {
-        let (packs, known) = self.pattern_packs_named(TemplateArg::ty(pat), d.depth);
+        let (packs, outer) = self.pattern_packs_named(TemplateArg::ty(pat), d.depth);
         let mut len = None;
         for idx in packs {
             let n = self.deduced_pack(idx, d)?.len();
@@ -2958,7 +2955,7 @@ impl Sema<'_, '_> {
             }
             len = Some(n);
         }
-        len.filter(|_| known)
+        len.filter(|&len| outer.allows(len))
     }
 
     /// The template parameter packs pack expansion pattern `p` names.

@@ -1894,7 +1894,8 @@ impl Sema<'_, '_> {
     /// `b` that is not a pack fails; a pack of `b` that is not trailing
     /// is a non-deduced context; a trailing pack of `pa` left over
     /// matches nothing and succeeds. A type of `pa` that the trailing pack
-    /// of `b` does not match may take no part ([`Self::pair_not_used`]).
+    /// of `b` does not match may take no part ([`Self::pair_not_used`]), if
+    /// neither template has more than one function parameter pack.
     fn fn_at_least_as_specialized(
         &mut self,
         a: DeclId,
@@ -1917,6 +1918,9 @@ impl Sema<'_, '_> {
         d.nttp_types = true;
         d.params =
             self.ast.template_info(b).map(|i| self.ast.templates.param_list(i.params).params);
+        // With several packs in a row, the types left for the trailing one
+        // include those of another pack.
+        let one_pack = [pa, pb].iter().all(|x| x.iter().filter(|x| x.pack).count() <= 1);
         let mut ok = true;
         let mut ai = 0;
         for (pi, p) in pb.iter().enumerate() {
@@ -1941,7 +1945,7 @@ impl Sema<'_, '_> {
                 self.deduce_pack_elements_from(None, None, rest.len(), &mut d, |s, k, d| {
                     match s.deduce(p.ty, rest[k].ty, TdfFlags::NONE, d) {
                         Tdk::Success => Tdk::Success,
-                        _ if s.pair_not_used(a, rest[k], b, p.ty) => Tdk::Success,
+                        _ if one_pack && s.pair_not_used(a, rest[k], b, p.ty) => Tdk::Success,
                         r => r,
                     }
                 });

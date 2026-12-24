@@ -37,3 +37,10 @@ template <class... P> char f(List<P...>, typename Box<P>::type *const &...);
 template <class... P> char (&f(List<P...>, const void *))[2];
 static_assert(sizeof(f(List<int>(), {})) == 2);
 }
+
+// Two packs that do not match: the types are used in one direction only.
+namespace array_pack {
+template <class... P> char e(List<P...>, int (*...x)[sizeof(P)]);
+template <class... P> char (&e(List<P...>, typename Box<P>::type *...))[3];
+static_assert(sizeof(e(List<int>(), nullptr)) == 1);
+}
