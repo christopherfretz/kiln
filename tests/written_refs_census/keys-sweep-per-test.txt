@@ -248,7 +248,7 @@ tests/conformance/ext.gnu.typeof/semantics.cpp unrecorded-selection=16
 tests/conformance/ext.kiln.host_call/host-call-buffers.cpp unswept:spec-replay=1 unrecorded-selection=130
 tests/conformance/ext.vector/dependent-alias.cpp unrecorded-selection=1
 tests/conformance/fn_names/scopes-specializations.cpp unrecorded-selection=1
-tests/conformance/format.functions/libcxx-chrono-format.cpp unswept:spec-replay=6 unrecorded-selection=301
+tests/conformance/format.functions/libcxx-chrono-format.cpp unswept:spec-replay=6 unrecorded-selection=315
 tests/conformance/format.functions/libcxx-format-run.cpp unswept:spec-replay=6 unrecorded-selection=272
 tests/conformance/intro.abstract/p1494-std-observable-checkpoint-run.cpp unrecorded-selection=32
 tests/conformance/lex.phases/p4143-consteval-block-complete-class-context-reflection.cpp unswept:spec-replay=1 unrecorded-selection=205
