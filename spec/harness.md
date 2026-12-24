@@ -2043,7 +2043,8 @@ it runs alongside:
     client writes back reaches the server only, and the server alone puts
     tokens in. xtask opens it with `O_NOCTTY`, so it never becomes xtask's
     controlling terminal, and accepts it only in **raw mode**: no echo, no
-    line mode, no signal characters, no translation, `min` 1 and `time` 0.
+    line mode, no signal characters, no translation (nor a doubled 0xff,
+    `parmrk`), `min` 1 and `time` 0.
     With echo a byte written back could also be read again, a token out of
     nothing; and a terminal in another mode is somebody's session. `std` has
     no call for the terminal modes, so the `stty` program prints them, on
@@ -2077,13 +2078,18 @@ it runs alongside:
   - **The helper blocks in `read` on both forms.** With looks now and then,
     clients that block would take every token first. A terminal device is
     shared too: cargo and xtask can wait on it in one run.
-  - A helper that sleeps in the read has no byte, so xtask does not wait for
-    it. Linux says so in `/proc/self/task/<tid>/syscall`. For a helper that is
-    awake xtask waits up to 2 s; where the system does not say, up to 200 ms.
-  - A token given back over a terminal device goes to the server, which may
-    give it out again at once. So for 50 ms after xtask has given one back it
-    does not end while a read is open: the token usually comes round, the
-    helper returns it, and the read is over.
+  - xtask does not wait for a helper that waits in the read for a byte to
+    come. Linux says so in `/proc/self/task/<tid>`: `syscall` names the read
+    and the state in `stat` is `S`. The name alone does not say that the helper
+    has no byte: a reader can take its byte and then sleep again inside `read`
+    (on ext4, for the fifo's access time), in state `D`. For a helper that is
+    awake or held up like that xtask waits up to 2 s; where the system does not
+    say, up to 200 ms.
+  - A token that xtask itself gave back a moment ago can still reach its own
+    helper: a fifo has it at once, and the server of a terminal device may give
+    it out again. So on both forms xtask does not end within 50 ms of the last
+    token it gave back while a read is open. Usually the helper gets the token,
+    returns it, and the read is over sooner.
   - **A small window stays open on both forms:** a token can come in between
     that check and the end of the process, and the sleeping read then takes it.
     Closing it needs a read that can be cancelled, which `std` does not have.
@@ -2195,11 +2201,17 @@ it runs alongside:
     platforms both fail with an error.
 - **Fallback.** With no `MAKEFLAGS`, the descriptor forms
   (`--jobserver-auth=R,W`, `--jobserver-fds=R,W`, which need inherited
-  descriptors), a path that is neither form or cannot be opened (a warning
-  is printed), or a later read error (warning; acquisition becomes
-  free), `-j` alone bounds the parallelism exactly as without a jobserver.
-  A terminal device whose server has closed it gives such a read error (end
-  of file, or EIO for a read that was waiting).
+  descriptors), or a path that is neither form or cannot be opened (a warning
+  is printed), `-j` alone bounds the parallelism exactly as without a
+  jobserver.
+- **A job server that goes away later (WP-5979)** does not free the
+  parallelism. When a read fails, xtask warns once and goes on with the
+  implicit token only: workers that wait, and later ones, take turns with it,
+  one child at a time. Children that already run keep their tokens until they
+  end. A terminal device whose server has closed it gives such a read error
+  (end of file, or EIO for a read that was waiting); a fifo opened read+write
+  never does in practice, and the rule is the same.
+  `scripts/neon-intrinsic-census.py` does the same.
 - The run header names the pool: `N jobs (jobserver fifo:<path>)`
   (`xtask libcxx`: `(-j N, jobserver fifo:<path>)`), with `terminal:<path>`
   for a terminal device.
@@ -3437,15 +3449,20 @@ or infrastructure error. Parse errors name their line.
   terminal device. A helper, `xtask/fixtures/terminal-job-server.py`, holds
   the server's side of a pseudo-terminal pair and hands out distinct bytes,
   so a byte that no client had read, one written twice or one kept is seen.
-  Also: a hang-up, a terminal in its default mode, the other file types,
-  `refill` and `status`, and an xtask that leads a session. Skipped without
-  `python3`.
+  Also: a hang-up (xtask's client and `scripts/neon-intrinsic-census.py`: one
+  child at a time afterwards), a terminal in its default mode, each setting of
+  raw mode, the other file types, `refill` and `status`, and an xtask that
+  leads a session. Without `python3` these tests fail, unless
+  `KILN_XTASK_NO_TERMINAL_TESTS` is set, which leaves them out; CI does not
+  set it.
 - `xtask/src/jobs/exit_tests.rs` (WP-5979, "Jobserver", The end of the
   process): each test re-executes the test binary as a probe whose helper has
-  read a token that nobody waits for, and holds it 700 ms
-  (`KILN_XTASK_TEST_HOLD_MS`, which only the test build reads) while the
-  command returns or panics. The token must be back once the process is gone,
-  over a fifo and over a terminal device. An empty pool must not delay the end.
+  read a token that nobody waits for, and holds it (`KILN_XTASK_TEST_HOLD`,
+  which only the test build reads) until the end of the process has begun and
+  the test says so. The command returns or panics. The token must be back once
+  the process is gone, over a fifo and over a terminal device. Also: SIGTERM
+  during that wait, a hang-up with a dead stderr, a token just given back
+  (both forms), and an empty pool, which must not delay the end.
 - `xtask/src/jobs/signal_tests.rs` (WP-1436, "Jobserver", Signals): each
   test re-executes the test binary as a probe with a 4-token fifo and `sh`
   stub children in one phase, sends the signal, and asserts the probe died
@@ -3456,7 +3473,8 @@ or infrastructure error. Parse errors name their line.
   `sigterm_while_tests_run`, `sigint_while_tests_run_with_stderr_reader_gone`,
   `sigterm_between_spawns`, `second_signal_exits_at_once` (a step ignoring
   SIGTERM, 60 s limits) and `stuck_cleanup_is_bounded` (the same with a 1 s
-  bound). The limits come from `KILN_XTASK_TEST_SIGNAL_MS`, which only the
+  bound), and `a_command_that_returns_leaves_the_tokens_to_the_cleanup`. The
+  limits come from `KILN_XTASK_TEST_SIGNAL_MS`, which only the
   test build reads. `terminal_*` repeats four of them over a terminal
   device. About 2 s in all.
 - `xtask/src/gen_pp.rs`: the generator's options, and idempotent generation

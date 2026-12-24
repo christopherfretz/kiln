@@ -2,17 +2,19 @@
 """A managed job server for xtask's tests: a pseudo-terminal pair whose slave
 side is the clients' path (spec/harness.md "Jobserver").
 
-usage: terminal-job-server.py TOKENS [cooked] [unowned] [late]
+usage: terminal-job-server.py TOKENS [cooked] [parmrk] [unowned] [late]
 
 The tokens are the bytes `a`, `b`, ... , so a client that writes back another
 byte than it read, or one more, is seen. Every byte that comes back is given out
 again. `cooked` leaves the terminal in its default mode (echo, line mode).
+`parmrk` sets that one translation: a byte 0xff is read twice.
 `unowned` does not make it this session's controlling terminal. `late` gives a
 token out again 10 ms after it came back.
 
 Prints the path, then answers each line on stdin:
-  settle N  wait (30 s at most) until N tokens lie idle, look again a moment
-            later, and print them sorted, with the count that ever came back
+  settle N B  wait (30 s at most) until N tokens lie idle and B have come
+              back, look again a moment later, and print the idle ones sorted,
+              with the count that ever came back
   give X    put the byte X in
   hangup    close both sides
 End of file on stdin ends it.
@@ -33,7 +35,8 @@ signal.signal(signal.SIGHUP, signal.SIG_IGN)  # sent to the session's leader by 
 master, slave = os.openpty()
 if "cooked" not in options:
     mode = termios.tcgetattr(slave)
-    mode[0] = mode[1] = mode[3] = 0
+    mode[0] = termios.PARMRK if "parmrk" in options else 0
+    mode[1] = mode[3] = 0
     mode[6][termios.VMIN], mode[6][termios.VTIME] = 1, 0
     termios.tcsetattr(slave, termios.TCSANOW, mode)
 os.set_blocking(master, False)
@@ -64,9 +67,9 @@ def idle():
     return n[0]
 
 
-def settle(want):
+def settle(want, back):
     until = time.monotonic() + 30
-    while idle() < want and time.monotonic() < until:
+    while (idle() < want or came_back < back) and time.monotonic() < until:
         serve(0.005)
     until = time.monotonic() + 0.1
     while time.monotonic() < until:
@@ -83,7 +86,7 @@ while True:
     if not words:
         break
     if words[0] == b"settle":
-        settle(int(words[1]))
+        settle(int(words[1]), int(words[2]))
     elif words[0] == b"give":
         os.write(master, words[1])
         print("given", flush=True)

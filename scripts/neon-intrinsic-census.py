@@ -196,7 +196,9 @@ class Jobserver:
         if m and os.path.exists(m.group(1)):
             self.fd = self.open(m.group(1))
         self.lock = threading.Lock()
+        self.turn = threading.Condition(self.lock)  # the implicit token came free
         self.free_implicit = True
+        self.gone = False  # the server closed its terminal
         self.held = []
         # A killed census hands its tokens back to the shared pool.
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -214,7 +216,8 @@ class Jobserver:
             if os.isatty(fd):
                 a = termios.tcgetattr(fd)
                 iflag, oflag, lflag, cc = a[0], a[1], a[3], a[6]
-                translate = termios.ISTRIP | termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON
+                translate = termios.ISTRIP | termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON \
+                    | termios.PARMRK
                 line = termios.ECHO | termios.ECHONL | termios.ICANON | termios.ISIG | termios.IEXTEN
                 if not (iflag & translate or oflag & termios.OPOST or lflag & line) \
                         and (cc[termios.VMIN], cc[termios.VTIME]) == (1, 0):
@@ -235,24 +238,39 @@ class Jobserver:
         os._exit(1)
 
     def acquire(self):
+        """The token to `release`: None is the implicit one (or no job server)."""
         with self.lock:
             if self.free_implicit:
                 self.free_implicit = False
                 return None
-        if self.fd is None:
-            return None
-        t = os.read(self.fd, 1)
-        if not t:  # a terminal whose server is gone: `-j` alone from here on
-            return t
+            if self.fd is None:
+                return None
+            gone = self.gone
+        if not gone:
+            try:
+                t = os.read(self.fd, 1)
+            except OSError:  # a terminal closed during the read; closed before it, it reads as ended
+                t = b""
+            with self.lock:
+                if t:
+                    self.held.append(t)
+                    return t
+                if not self.gone:
+                    self.gone = True
+                    print("warning: the job server is gone; going on with the implicit token only, "
+                          "one compiler at a time", file=sys.stderr)
         with self.lock:
-            self.held.append(t)
-        return t
+            while not self.free_implicit:
+                self.turn.wait()
+            self.free_implicit = False
+            return None
 
     def release(self, tok):
         if tok is None:
             with self.lock:
                 self.free_implicit = True
-        elif tok:
+                self.turn.notify()
+        else:
             with self.lock:
                 self.held.remove(tok)
             try:

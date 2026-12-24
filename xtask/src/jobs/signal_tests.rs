@@ -9,6 +9,7 @@
 
 use super::refill;
 use super::terminal_tests::Server;
+use super::tests::wait_until;
 use crate::util::process;
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
@@ -37,6 +38,15 @@ fn probe() {
     };
     let dir = PathBuf::from(dir);
     assert!(super::signals_caught());
+    let children = if phase == "tests" { 3 } else { 1 };
+    if phase != "between" {
+        // The signal may come once xtask knows its children, not before.
+        let registered = dir.join("registered");
+        std::thread::spawn(move || {
+            wait_until("the children", || process::live_children() == children);
+            std::fs::write(registered, "").unwrap();
+        });
+    }
     match phase.as_str() {
         // `util::build_kiln`: a cargo step, stderr inherited.
         "build" => drop(process::run_step(&mut stub(&dir, "step", "", ""), false)),
@@ -69,6 +79,17 @@ fn probe() {
                 });
             }
         }),
+        // A command that returns once it is interrupted, while a step that
+        // ignores SIGTERM still runs and a token is held.
+        "returns" => {
+            let step = dir.clone();
+            std::thread::spawn(move || {
+                process::run_step(&mut stub(&step, "step", "trap '' TERM;", ""), false)
+            });
+            let client = super::global();
+            std::mem::forget((client.acquire(), client.acquire()));
+            wait_until("the signal", || super::interrupted().is_some());
+        }
         other => panic!("unknown probe phase {other}"),
     }
     // What `main` does once its command returns.
@@ -83,7 +104,7 @@ fn marker(dir: &Path) -> String {
 /// `sh -c '<pre> echo $$ > <dir>/<name>.pid.tmp && mv <dir>/<name>.pid.tmp <dir>/<name>.pid; while :; do <body> sleep 0.1; done'`.
 /// Writing via a temp file and renaming ensures the pid file is never observed
 /// empty between `O_CREAT` and `echo $$` flushing its digits (WP-4740).
-fn stub(dir: &Path, name: &str, pre: &str, body: &str) -> Command {
+pub(super) fn stub(dir: &Path, name: &str, pre: &str, body: &str) -> Command {
     let pid_file = dir.join(format!("{name}.pid"));
     let tmp_file = dir.join(format!("{name}.pid.tmp"));
     let script = format!(
@@ -142,7 +163,7 @@ fn wait_for(what: &str, child: &mut Child, mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn send(pid: u32, sig: i32) {
+pub(super) fn send(pid: u32, sig: i32) {
     let ok = Command::new("kill").args([format!("-{sig}"), pid.to_string()]).status();
     assert!(ok.is_ok_and(|s| s.success()), "kill -{sig} {pid}");
 }
@@ -170,7 +191,7 @@ fn pids(dir: &Path) -> Vec<u32> {
 
 /// The probe has a thread of that name (the cleanup has started). Linux
 /// keeps the first 15 bytes of a thread name.
-fn has_thread(pid: u32, name: &str) -> bool {
+pub(super) fn has_thread(pid: u32, name: &str) -> bool {
     let name = &name[..name.len().min(15)];
     let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return false };
     tasks
@@ -220,11 +241,16 @@ fn run(case: &Case) -> Outcome {
         std::fs::read_to_string(p).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some()
     };
     let phase_ready = || match case.phase {
-        "tests" => (0..3).all(|i| has_pid(dir.join(format!("test{i}.pid")))),
+        "tests" => {
+            dir.join("registered").exists()
+                && (0..3).all(|i| has_pid(dir.join(format!("test{i}.pid"))))
+        }
         "between" => {
             std::fs::read_to_string(dir.join("spawned")).is_ok_and(|t| t.lines().count() >= 20)
         }
-        _ => has_pid(dir.join("step.pid")),
+        // The probe holds a token.
+        "returns" if refill(&fifo, None).unwrap().idle == POOL => false,
+        _ => dir.join("registered").exists() && has_pid(dir.join("step.pid")),
     };
     wait_for(&format!("phase {}", case.phase), &mut child, phase_ready);
     let reader = if case.dead_reader {
@@ -260,6 +286,10 @@ fn run(case: &Case) -> Outcome {
             let _ = child.wait();
             panic!("the probe ({}) outlived its signal by {DEADLINE:?}", case.phase);
         }
+        if case.phase == "returns" && refill(&fifo, None).unwrap().idle == POOL {
+            let step = pids(&dir).into_iter().find(|&p| alive(p, &marker));
+            assert_eq!(step, None, "the token is back while the step still runs");
+        }
         std::thread::sleep(Duration::from_millis(10));
     };
     let after_signal = signalled.elapsed();
@@ -275,7 +305,7 @@ fn run(case: &Case) -> Outcome {
     }
     // Every token is back, exactly once.
     if let Some(server) = &mut server {
-        let (tokens, _) = server.settle(POOL);
+        let (tokens, _) = server.settle(POOL, 0);
         assert_eq!(tokens, "abcd", "pool after {} ({stderr})", case.phase);
     }
     assert_eq!(refill(&fifo, None).unwrap().idle, POOL, "pool after {} ({stderr})", case.phase);
@@ -353,6 +383,20 @@ fn second_signal_exits_at_once() {
     killed_by(&o, SIGTERM);
     assert!(o.after_signal < Duration::from_secs(30), "{:?}", o.after_signal);
     assert!(o.stderr.contains("exiting without waiting for cleanup"), "{}", o.stderr);
+}
+
+/// The command returns before the cleanup has stopped the children: the
+/// tokens still go back only after them, and the status is the signal's.
+#[test]
+fn a_command_that_returns_leaves_the_tokens_to_the_cleanup() {
+    let o = run(&Case {
+        phase: "returns",
+        signal: SIGTERM,
+        limits: Some((60_000, 1_500, 60_000)),
+        ..Case::default()
+    });
+    killed_by(&o, SIGTERM);
+    assert!(o.stderr.contains("returned 1 jobserver token(s)"), "{}", o.stderr);
 }
 
 /// The same stuck cleanup and no second signal: the bound ends it.
