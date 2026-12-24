@@ -4,7 +4,7 @@
 // template, and not as the type (WP-6030).
 //@ expect: run
 //@ std: c++20
-//@ stdout: 1 2 3 4 5 6 1
+//@ stdout: 1 2 3 4 5 6 1 1
 template <class T, template <class> class C> concept Fits = sizeof(C<T>) >= 1;
 template <class T, class C> concept Whole = sizeof(C) >= 1;
 
@@ -20,9 +20,23 @@ template <class Z> struct Holder {
 };
 template <class Z> template <Fits<Holder> T> int Holder<Z>::outside(T) { return 5; }
 
+// The injected-class-name of a specialization, as here and as inherited by
+// `Derived`, is not made the template: an unused one is no error
+// (kiln rejects a use, clang does not).
+template <> struct Holder<long> {
+  template <Fits<Holder> T> static int unused(T);
+};
+struct Derived : Holder<long> {
+  template <Fits<Holder> T> static int unused2(T);
+};
+// A braced constant beside an unevaluated operand.
+template <class T, int N> concept Is = N == 7;
+template <class Z> struct Seven { static constexpr int value = 7; };
+template <class T> constexpr bool braced = requires(T t) { { t } -> Is<{Seven<int>::value}>; };
+
 extern "C" int printf(const char *, ...);
 int main() {
   typedef Holder<char> H;
-  printf("%d %d %d %d %d %d %d\n", H::head(0), H::clause(0), H::abbreviated(0),
-         nonmember(0, H()), H::outside(0), H::whole(0), H::compound<int> ? 1 : 0);
+  printf("%d %d %d %d %d %d %d %d\n", H::head(0), H::clause(0), H::abbreviated(0),
+         nonmember(0, H()), H::outside(0), H::whole(0), H::compound<int> ? 1 : 0, braced<int> ? 1 : 0);
 }

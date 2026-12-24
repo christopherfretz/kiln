@@ -37,6 +37,18 @@ template <int N> struct Braced {
   int abbreviated(Rest<{N}, 2, N, 4> auto) { return 5; }
 };
 
+// A constant of an unknown specialization, whose name is also that of a class
+// template in scope (`Value`), is no error where it is written. kiln takes it
+// for a type at a use, clang and GCC do not.
+template <class T> struct Value {};
+template <class Z> struct Outer;
+template <> struct Outer<int *> { static constexpr int Value = 3; };
+template <class Z> struct Outer : Value<Z> {
+  template <C<Outer<Z *>::Value> T> static int unused(T);
+  template <class Y, C<Outer<Y>::Value> T> static int unused2(Y, T);
+};
+Outer<int> outer;
+
 extern "C" int printf(const char *, ...);
 int main() {
   printf("%d %d | %d %d | %d %d | %d %d | %d %d | %d | %d %d\n", value<0>(0), value<1>(0), type<int>(0),

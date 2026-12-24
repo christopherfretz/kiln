@@ -400,17 +400,43 @@ impl Sema<'_, '_> {
         at: Loc,
         prior: &[TemplateArg],
     ) -> Result<TemplateArg, ()> {
-        // A dependent braced list (`C<{N}> T`) has no type to check yet: the
-        // substituted argument is checked.
-        if let ArgView::Expr { expr, .. } = a.view()
-            && (self.is_err_expr(expr)
-                || !self.constant_arg(a) && self.braced_template_arg(expr).is_some())
-        {
+        // Left to the check of the substituted argument:
+        // - a dependent braced list (`C<{N}> T`), which has no type yet;
+        // - the injected-class-name of a specialization for a template
+        //   template parameter ([temp.local]/1: in `template <> struct
+        //   D<int>`, or inherited from `D<int>`), which is not made the
+        //   template;
+        // - `A<U>::D` without `typename` for a constant, `D` also the name
+        //   of a class template in scope, which is read as a type.
+        let braced = match a.view() {
+            ArgView::Expr { expr, .. } if self.is_err_expr(expr) => return Ok(a),
+            ArgView::Expr { expr, .. } => self.braced_template_arg(expr).is_some(),
+            ArgView::Type(t) => {
+                let unspelled = match self.kind_of(p) {
+                    DeclKind::TemplateTemplateParm => self.names_specialization_unspelled(t),
+                    DeclKind::NonTypeTemplateParm => self.is_dependent_name_untyped(t),
+                    _ => false,
+                };
+                if unspelled {
+                    return Ok(a);
+                }
+                false
+            }
+            _ => false,
+        };
+        if braced && !self.constant_arg(a) {
             return Ok(a);
+        }
+        // The list initializes the parameter in a constant-expression, which
+        // is potentially evaluated in an unevaluated operand too
+        // (`{ e } -> C<{X<int>::n}>`).
+        let unevaluated = self.unevaluated;
+        if braced {
+            self.unevaluated = 0;
         }
         // The constrained type is no written argument of the list (spec/ast.md
         // §18.14.13).
-        self.with_conv_spelling(c, true, |s| {
+        let r = self.with_conv_spelling(c, true, |s| {
             let r = if s.kind_of(p) == DeclKind::NonTypeTemplateParm && s.constant_arg(a) {
                 if s.concept_param_type_pending(p, depth, prior) {
                     Ok(a)
@@ -425,7 +451,36 @@ impl Sema<'_, '_> {
             };
             s.discard_resolved_nttp_exprs(&[a]);
             r
-        })
+        });
+        self.unevaluated = unevaluated;
+        r
+    }
+
+    /// Whether type argument `t` is a dependent qualified name written
+    /// without `typename`.
+    fn is_dependent_name_untyped(&self, t: QualType) -> bool {
+        use kiln_ast::types::{TagKeyword, TypeView};
+        matches!(
+            self.ast.types.view(t.ty()),
+            TypeView::DependentName { keyword: TagKeyword::None, .. }
+                | TypeView::DependentTemplateSpecialization { keyword: TagKeyword::None, .. }
+        )
+    }
+
+    /// Whether type argument `t` is a class template specialization that no
+    /// template-id spells, as an injected-class-name in it is.
+    fn names_specialization_unspelled(&self, mut t: QualType) -> bool {
+        use kiln_ast::types::TypeView;
+        let types = &self.ast.types;
+        while let TypeView::Elaborated { .. } | TypeView::Paren(_) = types.view(t.ty()) {
+            let n = types.desugar_once(t);
+            if n == t {
+                return false;
+            }
+            t = n;
+        }
+        t.quals().is_empty()
+            && matches!(types.view(t.ty()), TypeView::Record(d) if self.injected_template_of(d).is_some())
     }
 
     /// Whether the type of a concept's non-type parameter `p` names a
