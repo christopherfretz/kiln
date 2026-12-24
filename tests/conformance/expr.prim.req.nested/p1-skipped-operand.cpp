@@ -103,9 +103,19 @@ struct Late {};
 template <class T, int> concept after = requires { requires complete<T> || Hit<T>; };
 static_assert(after<Late, 1>);
 
-// Not evaluated while the lambda or the member template is only rebuilt with
-// the enclosing template's arguments: neither is used, `hard<X>` is an error.
-template <class T> constexpr bool hard() { typename Bad<T>::q z; return true; }
-template <class T> void uncalled() {
-  (void)[](auto x) { return requires { requires hard<T>() && sizeof(x) > 0; }; };
+// A requires-expression behind a generic lambda, in the same function.
+template <class T> constexpr bool no() { return false; }
+template <class T> constexpr bool behind_lambda() {
+  auto l = [](auto x) { return sizeof(x); };
+  if constexpr (requires { requires no<T>() && (sizeof(Bad<T>) > 0); }) return l(1) == 0; else return true;
 }
+static_assert(behind_lambda<X>());
+
+// A member template that is only declared with the class's argument: the left
+// operand, an error if evaluated, is not needed yet (GCC rejects this part).
+template <class T> constexpr bool hard() { typename Bad<T>::q z; return true; }
+template <bool> struct B {};
+template <class T> struct M {
+  template <class U> B<requires { requires hard<T>() && sizeof(U) > 0; }> g(U);
+};
+template struct M<X>;
