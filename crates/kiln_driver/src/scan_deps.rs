@@ -25,6 +25,8 @@ use kiln_pp::bmi::UnitKind;
 use kiln_source::{SourceManager, Span};
 
 use crate::args::{Args, Lang, program_basename, valid_optional_triple_prefix};
+use crate::compiler_identity::CommandProgram;
+use crate::gcc_selection::GccOrigin;
 use crate::pp_cmd::Job;
 use crate::{Io, SharedWriter, deps, make_engine};
 
@@ -226,6 +228,8 @@ struct Scanned {
     requires: Vec<String>,
     /// The `-MD` dependency list, when the command asks for one.
     deps: Option<crate::pp_cmd::SharedDeps>,
+    /// The GCC installation that the command's program chose.
+    program_gcc: Option<String>,
 }
 
 /// One compile command to scan: the one after `--`, or an entry of the
@@ -451,7 +455,7 @@ fn scan_command(
             let base = base.to_string_lossy();
             let input_paths: Vec<&str> = args.inputs.iter().map(|i| i.path.as_str()).collect();
             results.units.push(Some(FullCommand {
-                context_hash: context_hash(cargs, &input_paths),
+                context_hash: context_hash(cargs, &input_paths, s.program_gcc.as_deref()),
                 named_module: match &s.unit {
                     Some((n, Some(_))) => Some(n.clone()),
                     _ => None,
@@ -519,8 +523,9 @@ fn resolve_executable(prog: &str) -> String {
 /// The `clang-context-hash` of a command: commands that differ only in
 /// their input, output and dependency-file options share it (as clang's
 /// do), rendered in base 36 as clang renders its hash. FNV-1a over the
-/// kiln version and the remaining arguments.
-fn context_hash(args: &[String], inputs: &[&str]) -> String {
+/// kiln version, the GCC installation that the program chose (no argument
+/// tells it) and the remaining arguments.
+fn context_hash(args: &[String], inputs: &[&str], program_gcc: Option<&str>) -> String {
     const VALUED: [&str; 4] = ["-o", "-MF", "-MT", "-MQ"];
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |s: &str| {
@@ -530,6 +535,7 @@ fn context_hash(args: &[String], inputs: &[&str]) -> String {
         }
     };
     feed(crate::version::VERSION);
+    program_gcc.into_iter().for_each(&mut feed);
     let mut it = args.iter();
     while let Some(w) = it.next() {
         let w = w.as_str();
@@ -579,14 +585,15 @@ fn scan(args: &Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned> {
     diag_opts.show_carets = false;
     let dsm = SourceManager::new();
     let drv = make_engine(&dsm, &diag_opts, diags.clone(), None);
-    if crate::refuse_clang_command(args, &drv) {
+    let program = CommandProgram::of(args);
+    if crate::refuse_clang_command(args, &program, &drv) {
         drv.flush();
         return None;
     }
     for e in &args.errors {
         crate::emit_arg_error(e, &drv);
     }
-    let tc = crate::toolchain_of(args, &drv);
+    let tc = crate::toolchain_for(args, &program, &drv);
     let inputs: Vec<_> = args
         .inputs
         .iter()
@@ -658,7 +665,15 @@ fn drain<'a>(
     let inputs = job.pp_inputs(sm, engine)?;
     let (mut pp, deps) = job.build_preprocessor(sm, engine, interner, inputs, true)?;
     while pp.next().kind != TokKind::Eof {}
-    Some(Scanned { unit: pp.main_module_unit(), requires: pp.scanned_imports().to_vec(), deps })
+    let program_gcc = (job.toolchain.gcc_origin == GccOrigin::Program)
+        .then(|| job.toolchain.gcc.as_ref().map(|gcc| gcc.path.clone()))
+        .flatten();
+    Some(Scanned {
+        unit: pp.main_module_unit(),
+        requires: pp.scanned_imports().to_vec(),
+        deps,
+        program_gcc,
+    })
 }
 
 /// The P1689r5 document of the scanned commands, exactly as
@@ -966,11 +981,17 @@ mod tests {
     #[test]
     fn hashes_ignore_inputs_and_outputs() {
         let v = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
-        let a = context_hash(&v("-std=c++20 -c a.cpp -o a.o -MD -MF a.d"), &["a.cpp"]);
-        let b = context_hash(&v("-std=c++20 -c b.cpp -ob.o"), &["b.cpp"]);
-        let c = context_hash(&v("-std=c++23 -c b.cpp"), &["b.cpp"]);
+        let a = context_hash(&v("-std=c++20 -c a.cpp -o a.o -MD -MF a.d"), &["a.cpp"], None);
+        let b = context_hash(&v("-std=c++20 -c b.cpp -ob.o"), &["b.cpp"], None);
+        let c = context_hash(&v("-std=c++23 -c b.cpp"), &["b.cpp"], None);
+        let gcc = |path| context_hash(&v("-std=c++20 -c a.cpp"), &["a.cpp"], Some(path));
         assert_eq!(a, b);
         assert_ne!(a, c);
+        assert_ne!(gcc("/usr/lib/gcc/x86_64-linux-gnu/13"), a);
+        assert_ne!(
+            gcc("/usr/lib/gcc/x86_64-linux-gnu/13"),
+            gcc("/usr/lib/gcc/x86_64-linux-gnu/14")
+        );
         assert!(a.chars().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()), "{a}");
     }
 

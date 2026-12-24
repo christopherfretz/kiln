@@ -70,8 +70,8 @@ static_assert(PT<Z>::v, "");
 static_assert(!PT<int &>::v, "");
 
 // `->~X` and `->N::X::~X` on a pointer whose pointee is not `X`: the check
-// fails after the builtin `->`, whose row is recorded only on success, so
-// the Failed key stays charged (unaccounted, fail-closed).
+// fails after the builtin `->`, which has its `(builtin)` row, so the
+// Failed key is complete (WP-5603).
 template <class T, class = void> struct PX { static constexpr bool v = false; };
 template <class T> struct PX<T, void_t<decltype(dv<T *>()->~X())>> { static constexpr bool v = true; };
 static_assert(PX<X>::v, "");

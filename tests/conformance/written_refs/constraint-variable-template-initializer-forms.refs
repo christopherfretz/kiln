@@ -224,7 +224,10 @@ keys  key=sat:ReadIsB@constraint-variable-template-initializer-forms.h:46:27<N::
 keys  key=sat:ReadIsB@constraint-variable-template-initializer-forms.h:46:27<N::X> place=written:concept@constraint-variable-template-initializer-forms.h:61:15
 keys  key=sat:ReadIsB@constraint-variable-template-initializer-forms.h:46:27<N::X> root[0]=is_b_v
 keys  key=sat:ReadIsB@constraint-variable-template-initializer-forms.h:46:27<N::X> unaccounted-misses=1
-keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> skipped-reason=unknown:1
+keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> skipped-at=constraint-variable-template-initializer-forms.h:47:56 reason=unknown
 keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> place=written:concept@constraint-variable-template-initializer-forms.h:62:15
 keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> root[0]=requires { }
 keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> unaccounted-misses=1
