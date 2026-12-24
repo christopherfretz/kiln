@@ -1,0 +1,2 @@
+"$1" -std=c++20 -fkiln-bmi-image --precompile m.cppm -o image.pcm && "$1" -std=c++20 -fkiln-bmi-image -fmodule-file=m=image.pcm -fsyntax-only use.cpp; echo "image exit $? (kiln without the flag gives 0; main 074b58d6 gives 1 here, no member named 'nope' in 'Own')"
+"$2" -std=c++20 --precompile m.cppm -o plain.pcm && "$2" -std=c++20 -fmodule-file=m=plain.pcm -fsyntax-only use.cpp; echo "without the flag, exit $? (kiln: 0; clang 22 and 19: 1, they reject the module itself at f; g++ 14 and 16.1 accept both)"

@@ -1,0 +1,2 @@
+"$1" -std=c++20 -fkiln-bmi-image --precompile m.cppm -o image.pcm && "$1" -std=c++20 -fkiln-bmi-image -fmodule-file=m=image.pcm -fsyntax-only use.cpp; echo "image exit $? (expected 0; main 074b58d6 gives 1, internal compiler error: enumerator added to a complete enumeration)"
+"$2" -std=c++20 --precompile m.cppm -o plain.pcm && "$2" -std=c++20 -fmodule-file=m=plain.pcm -fsyntax-only use.cpp; echo "without the flag, exit $? (clang 22 and 19, and kiln without the flag: 0)"
