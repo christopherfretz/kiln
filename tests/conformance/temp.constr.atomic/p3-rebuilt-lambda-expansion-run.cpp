@@ -6,6 +6,7 @@
 //@ std: c++20
 //@ expect: run
 //@ exit: 0
+//@ skip(clang): clang 19 and 22 crash on this program
 //@ skip(gcc): g++ 13, 14 and 16 do not find the pack in the constraint, or crash
 template <class... L> struct Over : L... {
   using L::operator()...;

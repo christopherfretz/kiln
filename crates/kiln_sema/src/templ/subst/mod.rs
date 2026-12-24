@@ -307,7 +307,8 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// parameter of a member template, is being substituted for a class
     /// template specialization. Its uses substitute what is
     /// built here, not the original pattern as those of a member function
-    /// template do, so a lambda in it has one closure type for all uses.
+    /// template do, so a lambda in it has one closure type for all uses. Also
+    /// set in a lambda of a default template argument that has one.
     pub(crate) member_pattern_type: bool,
     /// Deepest failing dependent nested-name-specifier component encountered
     /// during the current `nns()` call so the enclosing type or expression can

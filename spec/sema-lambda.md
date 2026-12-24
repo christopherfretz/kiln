@@ -1375,25 +1375,27 @@ nesting too deep and a few declarations; the closure is then rebuilt, and the
 constraint checked at once, which is an internal error where a level is
 missing.
 
-Such a lambda in an unevaluated operand of a member template's (or a generic
-lambda's) default template argument has a closure type per use, as a value
-default has, and its number in the class would depend on the order of the
-uses in the translation unit: two files could give one symbol to two
-functions with different bodies. The pattern is marked
-(`LambdaMangling::PER_USE`), its uses have no number and so internal linkage,
-and the odr-use of their call operator is an error
-(`Sema::check_unnumbered_use`), until closures of this kind are local to the
-file altogether, as GCC's are. The closure cannot leave a default argument
-of integral or enumeration type: it is marked
+In a default template argument of a member template (or of a generic lambda
+in a variable template), outside a function, a closure type per use has a
+number in the class that would depend on the order of the uses in the
+translation unit: two files could give one symbol to two functions with
+different bodies. In a default of integral or enumeration type, a lambda in
+an unevaluated operand that names a parameter of the template has one all the
+same: the closure cannot leave the default, its pattern is marked
 `LambdaMangling::PER_USE_IN_VALUE`, and its calls are no error. In any other
-default outside a function, a generic lambda of which only the constraint
-names a parameter of the template stays one closure for all uses, numbered
-in the class (`ConceptState::shared_member_closures`): no level is known for
-the parameter, whose index is read in the call operator's own level, so that
-the constraint has the wrong argument where the two differ. This is a known
-limit. A lambda inside a generic one in the default is rebuilt with that
-one, per use. In a function every file has the same order of uses, and each
-use has a numbered closure of its own.
+default a lambda stays one closure for all uses, numbered in the class, and
+what it names of the template's parameters in a constraint
+(`ConceptState::shared_member_closures`) is read in the call operator's own
+level, since no level is known for it: the constraint has the wrong argument
+where the two differ. This is a known limit. The one exception is a lambda
+that is not generic whose constraint names such a parameter, with no generic
+lambda of the default around it (`Substituter::constraint_needs_use`): there
+is no level at all to read. It has a closure type per use; the pattern is
+marked `LambdaMangling::PER_USE`, the uses have no number and so internal
+linkage, and the odr-use of their call operator is an error
+(`Sema::check_unnumbered_use`), until closures of this kind are local to the
+file altogether, as GCC's are. In a function every file has the same order of
+uses, and each use has a numbered closure of its own.
 
 The same limit holds for the type of a member alias template
 (`template<class X> using A = decltype([](auto) requires (sizeof(X) == 4)

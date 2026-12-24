@@ -1185,8 +1185,11 @@ impl Sema<'_, '_> {
             // retained): checked again when instantiated, as clang treats
             // constraints with dependent arguments as satisfied. While no
             // member template is redeclared nothing checks it again, and a
-            // level `check_constraints` had to add is one that is missing.
+            // level `check_constraints` had to add to the recorded ones is
+            // one that is missing. (In a template's definition nothing is
+            // recorded, and `prior_levels` retains the levels around it.)
             let missing = self.templ.open_member_templates == 0
+                && self.inst.concepts.member_constraints.contains_key(&entity)
                 && levels.levels.iter().any(|l| l.mode == LevelMode::Retain && l.assoc == entity);
             if self.levels_dependent(levels) && !missing {
                 return true;

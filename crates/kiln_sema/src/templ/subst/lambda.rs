@@ -31,10 +31,6 @@ enum LambdaRebuild {
     Dependent,
     /// The closure type is not dependent.
     Final,
-    /// [`LambdaRebuild::Final`], with a constraint that names a parameter
-    /// no level will be known for
-    /// (`ConceptState::shared_member_closures`).
-    Shared,
     /// A pattern whose uses have no mangling number, itself marked with
     /// this one.
     Unnumbered(u32),
@@ -89,6 +85,17 @@ impl Substituter<'_, '_, '_> {
         Some(body.entity)
     }
 
+    /// The number of open lambdas around the innermost class being defined
+    /// or the default template argument being rebuilt: the later ones are
+    /// in what is rebuilt.
+    fn pattern_lambda_base(&self) -> usize {
+        let base = self.sema.lambda_base;
+        if self.sema.templ.member_head_default {
+            return base.max(self.sema.templ.member_head_lambdas);
+        }
+        base
+    }
+
     /// Whether pattern lambda `l` names a template parameter of a generic
     /// lambda being rebuilt around it, a level this substitution retains:
     /// `X` while `T` is substituted in `decltype([]<class X>(X *p)
@@ -105,10 +112,10 @@ impl Substituter<'_, '_, '_> {
     /// being rebuilt (not open yet) included: what is built from the
     /// default is what each use substitutes.
     fn lambda_names_enclosing_lambda_param(&self, l: LambdaId) -> bool {
-        if self.sema.templ.member_head_default {
+        if self.sema.templ.member_head_default && !self.member_pattern_type {
             return self.lambda_names_retained_param(l, true);
         }
-        let open = self.sema.lambdas.get(self.sema.lambda_base..).unwrap_or_default();
+        let open = self.sema.lambdas.get(self.pattern_lambda_base()..).unwrap_or_default();
         let Some(heads) = open.first().and_then(|o| self.sema.templ.heads.get(o.heads..)) else {
             return false;
         };
@@ -142,7 +149,7 @@ impl Substituter<'_, '_, '_> {
     /// Whether the constraints of pattern lambda `l` name a template
     /// parameter this substitution retains that is no enclosing lambda's.
     fn constraint_names_use_param(&self, l: LambdaId) -> bool {
-        let open = self.sema.lambdas.get(self.sema.lambda_base..).unwrap_or_default();
+        let open = self.sema.lambdas.get(self.pattern_lambda_base()..).unwrap_or_default();
         let heads = open.first().and_then(|o| self.sema.templ.heads.get(o.heads..));
         let heads = heads.unwrap_or_default();
         self.sema.lambda_constraint_depths(l).is_none_or(|named| {
@@ -193,7 +200,32 @@ impl Substituter<'_, '_, '_> {
         })
     }
 
-    /// How what is built from pattern lambda `l` (`generic`) is used.
+    /// Whether a lambda that is not generic, `l` or one in it, has a
+    /// constraint that names a retained parameter declared outside `l`,
+    /// with no generic lambda in `l` around it: no level is ever known for
+    /// the constraint unless each use has a closure type of its own.
+    fn constraint_needs_use(&self, l: LambdaId) -> bool {
+        let Some(outer) = self.sema.lambda_outer_depths(l, true) else { return false };
+        let retained = (0..64_u16)
+            .filter(|&d| self.args.level(d).is_none_or(|l| l.mode == LevelMode::Retain))
+            .fold(0, |m, d| m | outer & (1 << d));
+        let Some(all) = self.sema.lambdas_in(None, Some(l)) else { return false };
+        let generic = |x: LambdaId| self.generic_lambda_constrained(x).is_some();
+        let in_generic = |x: LambdaId| {
+            all.iter().any(|&y| {
+                y != x
+                    && generic(y)
+                    && self.sema.lambdas_in(None, Some(y)).is_none_or(|v| v.contains(&x))
+            })
+        };
+        all.iter().any(|&x| {
+            !generic(x)
+                && self.sema.lambda_constraint_depths(x).is_some_and(|c| c & retained != 0)
+                && !in_generic(x)
+        })
+    }
+
+    /// How what is built from pattern lambda `l` is used.
     ///
     /// In a default template argument of a member template being rebuilt for
     /// a class template specialization, each use has a closure type of its
@@ -201,23 +233,19 @@ impl Substituter<'_, '_, '_> {
     /// the uses in the translation unit, so that two of them could give one
     /// symbol to two functions. (In a function the order is the same
     /// everywhere.) So there a use gets no number
-    /// ([`LambdaMangling::PER_USE`]), and in a default that can hand on the
-    /// closure type, a generic lambda of which only the constraint names the
-    /// template's parameters stays one closure for all uses. So does every
-    /// lambda in the type of a member alias or variable template.
-    fn lambda_rebuild(&self, l: LambdaId, generic: bool) -> LambdaRebuild {
+    /// ([`LambdaMangling::PER_USE`]). A default that can hand on the closure
+    /// type has such uses only for a constraint that can be checked in no
+    /// other way ([`Substituter::constraint_needs_use`]); any other lambda in
+    /// it stays one closure for all uses, as every lambda in the type of a
+    /// member alias or variable template does.
+    fn lambda_rebuild(&self, l: LambdaId) -> LambdaRebuild {
         if !self.sema.substituted_lambda_never_dependent() {
             return LambdaRebuild::Dependent;
         }
         if self.member_pattern_type && self.constraint_names_use_param(l) {
-            return LambdaRebuild::Shared;
+            return LambdaRebuild::Final;
         }
-        // One in another lambda is rebuilt with that one.
-        let outermost = self.sema.lambdas.get(self.sema.lambda_base..).is_none_or(<[_]>::is_empty);
-        if self.sema.templ.member_head_default
-            && !self.sema.kind_of(self.sema.ctx).is_function()
-            && outermost
-        {
+        if self.outermost_in_default() {
             if self.integral_default {
                 return if self.lambda_names_retained_param(l, true) || self.lambda_group(l) {
                     LambdaRebuild::Unnumbered(LambdaMangling::PER_USE_IN_VALUE)
@@ -225,10 +253,8 @@ impl Substituter<'_, '_, '_> {
                     LambdaRebuild::Final
                 };
             }
-            return if self.lambda_names_retained_param(l, !generic) {
+            return if self.constraint_needs_use(l) {
                 LambdaRebuild::Unnumbered(LambdaMangling::PER_USE)
-            } else if generic && self.lambda_names_retained_param(l, true) {
-                LambdaRebuild::Shared
             } else {
                 LambdaRebuild::Final
             };
@@ -240,6 +266,15 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Whether a lambda rebuilt here is in a default template argument
+    /// outside a function, and in no other lambda of it (one that is, is
+    /// rebuilt with that lambda).
+    fn outermost_in_default(&self) -> bool {
+        self.sema.templ.member_head_default
+            && !self.sema.kind_of(self.sema.ctx).is_function()
+            && self.sema.lambdas.len() <= self.pattern_lambda_base()
+    }
+
     /// The lambda-expression `e` of the pattern.
     pub(crate) fn lambda_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let id = self.sema.ast.exprs.lambda_id(e);
@@ -249,7 +284,17 @@ impl Substituter<'_, '_, '_> {
         if generic && root.is_none() {
             self.lambda_root = Some(LambdaRoot::Lambda(id));
         }
+        // One closure for all uses of the default: what is in it is built as
+        // in the type of a member alias template.
+        let member = self.member_pattern_type;
+        if self.outermost_in_default()
+            && !self.integral_default
+            && self.sema.substituted_lambda_never_dependent()
+        {
+            self.member_pattern_type = !self.constraint_needs_use(id);
+        }
         let r = self.rebuild_lambda(id, loc);
+        self.member_pattern_type = member;
         self.lambda_root = root;
         r
     }
@@ -291,9 +336,10 @@ impl Substituter<'_, '_, '_> {
             pat_caps.as_ref().map(|p| &*p.items),
             &mut cap_items,
         )?;
-        let rebuild = self.lambda_rebuild(id, head.is_some());
-        let never_dependent = matches!(rebuild, LambdaRebuild::Final | LambdaRebuild::Shared);
-        let shared = rebuild == LambdaRebuild::Shared
+        let rebuild = self.lambda_rebuild(id);
+        let never_dependent = rebuild == LambdaRebuild::Final;
+        // A constraint that names a parameter no level will be known for.
+        let shared = self.member_pattern_type && self.constraint_names_use_param(id)
             || self.sema.inst.concepts.shared_member_closures.contains(&data.closure);
         let always_dependent = self.sema.substituted_lambda_always_dependent();
         let pattern_number = data.mangling.number;

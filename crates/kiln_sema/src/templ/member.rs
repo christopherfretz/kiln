@@ -859,6 +859,9 @@ impl Substituter<'_, '_, '_> {
             // In the member template's head: its parameters are open,
             // so a closure type created here is dependent.
             let head = std::mem::replace(&mut self.sema.templ.member_head_default, true);
+            if !head {
+                self.sema.templ.member_head_lambdas = self.sema.lambdas.len();
+            }
             self.sema.ast.templates.dependent_depth += 1;
             // Written after the parameter's name (spec/sema-templates.md
             // §5.8), from its `=` when that was recorded.
