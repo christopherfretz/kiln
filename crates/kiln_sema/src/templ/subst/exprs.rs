@@ -3230,13 +3230,7 @@ impl Substituter<'_, '_, '_> {
                     return true;
                 }
             }
-            cur = ast
-                .decls
-                .cold
-                .closure_owner
-                .get(d)
-                .copied()
-                .or_else(|| ast.decls.get(d).ctx());
+            cur = ast.decls.cold.closure_owner.get(d).copied().or_else(|| ast.decls.get(d).ctx());
         }
         false
     }

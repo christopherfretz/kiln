@@ -1,9 +1,12 @@
-// The answer of a definition-only record (spec/ast.md §18.16.9) on a member qualifier in
-// a class without a dependent base (WP-6021). `no`: an object of the class `C` itself that
-// data members of member or local classes give, `dependent-object,base=no`. `unknown`: an
-// object whose type depends on a template parameter, that an operator gives, or that a
-// member found in a base of a class with a dependent base gives, where a member of the
-// dependent base can hide it: `dependent-object,base=unknown`, never `base=no`.
+// The answer of a definition-only record (spec/ast.md §18.16.9) on a member qualifier in a
+// class without a dependent base (WP-6021). `local`: the object is of the class `C` itself
+// and is reached through data members of local classes, which nothing can specialize:
+// `dependent-object,base=no`. `member`: at least one member on the way is of a member
+// class, which an explicit specialization can replace: `base=no`, which does not speak
+// about explicit specializations (`H::in` too). `unknown`: the object's type depends on a
+// template parameter, or an operator gives it, or a member found in a base of a class with
+// a dependent base, which a member of the dependent base can hide: `dependent-
+// object,base=unknown`, never `base=no`.
 //@ args: --target=x86_64-unknown-linux-gnu -fkiln-written-ref-keys
 //@ std: c++20
 //@ written-refs: spec-member-qualifier-dependent-object-answer.refs
@@ -21,8 +24,27 @@ template <class T> struct C : legacy::B {
   template <class U> struct HT { C *p; U *u; };
   struct A { C a[2]; C *b[2]; };
   typename C<T *>::H *oh();
-  int no(H h, Dep e, A k) {
-    struct L { C *p; } l;
+  int local() {
+    struct L { C *p; L *lp; C &r; Self *s; C<T> *w; C a[2]; C *b[2]; union { C *u; }; struct F { C *p; } f; };
+    L *l;
+    struct Dep : T { C *p; } e;
+    l->p->legacy::B::m();
+    l->lp->p->legacy::B::m();
+    l->r.legacy::B::m();
+    l->s->legacy::B::m();
+    l->w->legacy::B::m();
+    l->a->legacy::B::m();
+    l->a[1].legacy::B::m();
+    l->b[1]->legacy::B::m();
+    l->u->legacy::B::m();
+    l->f.p->legacy::B::m();
+    (*l->p).legacy::B::m();
+    l->p[0].legacy::B::m();
+    e.p->legacy::B::m();
+    return 0;
+  }
+  int member(H h, Dep e, A k) {
+    struct L { C *p; H *h; } l;
     h.p->legacy::B::m();
     h.hp->p->legacy::B::m();
     h.r.legacy::B::m();
@@ -31,7 +53,7 @@ template <class T> struct C : legacy::B {
     h.st->legacy::B::m();
     h.u->legacy::B::m();
     e.p->legacy::B::m();
-    l.p->legacy::B::m();
+    l.h->p->legacy::B::m();
     (*h.p).legacy::B::m();
     h.p[0].legacy::B::m();
     k.a->legacy::B::m();
@@ -41,6 +63,11 @@ template <class T> struct C : legacy::B {
   }
   template <class U> int unknown(T t, T *tp, H h, U u, C c, C *p, C *a[], T C::*tm, typename C<T *>::H oh, C<U> *cu, typename T::X x, V v2, VV vv, W w2, Y y, HT<int> hi, HT<U> hu, A k) {
     struct LV : T, virtual K { } lv;
+    struct L { C *p; T *t; L *l; } l;
+    l.t->legacy::B::m();
+    (*&l.p)->legacy::B::m();
+    (l.p + 1)->legacy::B::m();
+    l.l->l->t->legacy::B::m();
     v2.p->legacy::B::m();
     vv.p->legacy::B::m();
     w2.p->legacy::B::m();

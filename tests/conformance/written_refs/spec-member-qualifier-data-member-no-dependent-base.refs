@@ -1,84 +1,93 @@
-13:16-13:22  nns  'legacy' -> legacy@11:11 in=Other@13:8 routes=ord(::->legacy@11:11)
-13:24-13:25  base  'B' -> legacy::B@11:27 q=13:16 in=Other@13:8 routes=qual(legacy@11:11->legacy::B@11:27)
-13:27-13:29  base  'OB' -> OB@12:8 in=Other@13:8 routes=ord(::->OB@12:8)
-13:56-13:58  type  'OB' -> OB@12:8 found=OB@12:8 in=Other::legacy::B@13:59 how=injected
-14:12-14:18  nns  'legacy' -> legacy@11:11 in=D@14:8 routes=ord(::->legacy@11:11)
-14:20-14:21  base  'B' -> legacy::B@11:27 q=14:12 in=D@14:8 routes=qual(legacy@11:11->legacy::B@11:27)
-15:31-15:37  nns  'legacy' -> legacy@11:11 in=C@15:27 routes=ord(::->legacy@11:11)
-15:39-15:40  base  'B' -> legacy::B@11:27 q=15:31 in=C@15:27 routes=qual(legacy@11:11->legacy::B@11:27)
-16:14-16:20  nns  'legacy' -> legacy@11:11 in=C::M@16:10 routes=ord(::->legacy@11:11)
-16:22-16:23  base  'B' -> legacy::B@11:27 q=16:14 in=C::M@16:10 routes=qual(legacy@11:11->legacy::B@11:27)
-17:14-17:15  type  'C' -> C@15:27 in=C::H::p@17:17 how=injected
-17:20-17:21  type  'M' -> C::M@16:10 in=C::H::m@17:23
-17:26-17:27  type  'D' -> D@14:8 in=C::H::d@17:29 routes=ord(::->D@14:8)
-18:15-18:16  type  'H' -> C::H@17:10 in=h@18:17
-19:12-19:13  type  'H' -> C::H@17:10 in=h@19:14
-19:17-19:18  type  'M' -> C::M@16:10 in=m@19:20
-20:20-20:21  type  'H' -> C::H@17:10 in=h@20:22
-20:25-20:26  type  'M' -> C::M@16:10 in=m@20:28
-21:21-21:22  type  'H' -> C::H@17:10 in=h@21:23
-23:12-23:13  type  'H' -> C::H@17:10 in=h@23:14
-18:29-18:30  expr  'h' -> h@18:17 in=C::through@18:7
-18:31-18:32  member  'p' -> C::H::p@17:17 in=C::through@18:7 would-be-dep
-18:34-18:40  nns  'legacy' -> legacy@11:11 in=C::through@18:7 def-only=dependent-object,base=no:ord(::->legacy@11:11)
-18:34-18:40  nns  'legacy' -> Other::legacy@13:39 spec=C<int>::through@18:7
-18:42-18:43  nns  'B' -> legacy::B@11:27 q=18:34 in=C::through@18:7 def-only=dependent-object,base=no:qual(legacy@11:11->legacy::B@11:27)
-18:42-18:43  nns  'B' -> Other::legacy::B@13:59 spec=C<int>::through@18:7
-18:45-18:46  member  'm' -> (dependent) q=18:42 in=C::through@18:7 def=1+base
-18:45-18:46  member  'm' def=legacy::B::m@11:35
-18:45-18:46  member  'm' -> OB::m@12:17 spec=C<int>::through@18:7
-18:45-18:46  member  'm' -> legacy::B::m@11:35 spec=C<char>::through@18:7
-19:32-19:33  expr  'h' -> h@19:14 in=C::both@19:7
-19:34-19:35  member  'p' -> C::H::p@17:17 in=C::both@19:7 would-be-dep
-19:37-19:43  nns  'legacy' -> legacy@11:11 in=C::both@19:7 def-only=dependent-object,base=no:ord(::->legacy@11:11)
-19:45-19:46  nns  'B' -> legacy::B@11:27 q=19:37 in=C::both@19:7 def-only=dependent-object,base=no:qual(legacy@11:11->legacy::B@11:27)
-19:48-19:49  member  'm' -> (dependent) q=19:45 in=C::both@19:7 def=1+base
-19:48-19:49  member  'm' def=legacy::B::m@11:35
-19:54-19:55  expr  'm' -> m@19:20 in=C::both@19:7
-19:57-19:63  nns  'legacy' -> legacy@11:11 in=C::both@19:7 def-only=templated-class,base=no:ord(::->legacy@11:11)
-19:65-19:66  nns  'B' -> legacy::B@11:27 q=19:57 in=C::both@19:7 def-only=templated-class,base=no:qual(legacy@11:11->legacy::B@11:27)
-19:68-19:69  member  'm' -> (dependent) q=19:65 in=C::both@19:7 def=1+base
-19:68-19:69  member  'm' def=legacy::B::m@11:35
-19:52-19:53  operator  '+' -> (dependent) in=C::both@19:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-20:40-20:41  expr  'm' -> m@20:28 in=C::member_class@20:7
-20:43-20:49  nns  'legacy' -> legacy@11:11 in=C::member_class@20:7 def-only=templated-class,base=no:ord(::->legacy@11:11)
-20:51-20:52  nns  'B' -> legacy::B@11:27 q=20:43 in=C::member_class@20:7 def-only=templated-class,base=no:qual(legacy@11:11->legacy::B@11:27)
-20:54-20:55  member  'm' -> (dependent) q=20:51 in=C::member_class@20:7 def=1+base
-20:54-20:55  member  'm' def=legacy::B::m@11:35
-20:60-20:61  expr  'h' -> h@20:22 in=C::member_class@20:7
-20:62-20:63  member  'm' -> C::H::m@17:23 in=C::member_class@20:7 would-be-dep
-20:65-20:71  nns  'legacy' -> legacy@11:11 in=C::member_class@20:7 def-only=templated-class,base=no:ord(::->legacy@11:11)
-20:73-20:74  nns  'B' -> legacy::B@11:27 q=20:65 in=C::member_class@20:7 def-only=templated-class,base=no:qual(legacy@11:11->legacy::B@11:27)
-20:76-20:77  member  'm' -> (dependent) q=20:73 in=C::member_class@20:7 def=1+base
-20:76-20:77  member  'm' def=legacy::B::m@11:35
-20:58-20:59  operator  '+' -> (dependent) in=C::member_class@20:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-21:35-21:36  expr  'h' -> h@21:23 in=C::not_dependent@21:7
-21:37-21:38  member  'd' -> C::H::d@17:29 in=C::not_dependent@21:7 would-be-dep
-21:40-21:46  nns  'legacy' -> legacy@11:11 in=C::not_dependent@21:7 routes=ord(::->legacy@11:11)
-21:48-21:49  nns  'B' -> legacy::B@11:27 q=21:40 in=C::not_dependent@21:7 routes=qual(legacy@11:11->legacy::B@11:27)
-21:51-21:52  member  'm' -> legacy::B::m@11:35 q=21:48 in=C::not_dependent@21:7
-22:32-22:38  nns  'legacy' -> legacy@11:11 in=C::by_this@22:7 routes=ord(::->legacy@11:11)
-22:40-22:41  nns  'B' -> legacy::B@11:27 q=22:32 in=C::by_this@22:7 routes=qual(legacy@11:11->legacy::B@11:27)
-22:43-22:44  member  'm' -> legacy::B::m@11:35 q=22:40 in=C::by_this@22:7 would-be-dep
-23:38-23:39  type  'C' -> C@15:27 in=C::cast@23:7 how=injected
-23:43-23:44  expr  'h' -> h@23:14 in=C::cast@23:7
-23:45-23:46  member  'p' -> C::H::p@17:17 in=C::cast@23:7 would-be-dep
-23:49-23:55  nns  'legacy' -> legacy@11:11 in=C::cast@23:7 routes=ord(::->legacy@11:11)
-23:57-23:58  nns  'B' -> legacy::B@11:27 q=23:49 in=C::cast@23:7 routes=qual(legacy@11:11->legacy::B@11:27)
-23:60-23:61  member  'm' -> legacy::B::m@11:35 q=23:57 in=C::cast@23:7 would-be-dep
-24:28-24:29  type  'C' -> C@15:27 in=C::L::p@24:31 how=injected
-24:52-24:53  expr  'l' -> C::l@24:36 in=C::local@24:7
-24:54-24:55  member  'p' -> C::L::p@24:31 in=C::local@24:7 would-be-dep
-24:57-24:63  nns  'legacy' -> legacy@11:11 in=C::local@24:7 def-only=dependent-object,base=no:ord(::->legacy@11:11)
-24:65-24:66  nns  'B' -> legacy::B@11:27 q=24:57 in=C::local@24:7 def-only=dependent-object,base=no:qual(legacy@11:11->legacy::B@11:27)
-24:68-24:69  member  'm' -> (dependent) q=24:65 in=C::local@24:7 def=1+base
-24:68-24:69  member  'm' def=legacy::B::m@11:35
-26:20-26:21  nns  'C' -> C@15:27 in=C<int>::H@26:28 routes=ord(::->C@15:27)
-26:28-26:29  redecl  'H' -> C<int>::H@17:10 q=26:20 in=C<int>::H@26:28
-26:32-26:37  type  'Other' -> Other@13:8 in=C<int>::H::p@26:39 routes=ord(::->Other@13:8)
-27:14-27:15  nns  'C' -> C@15:27 in=C<int>::through@27:22 routes=ord(::->C@15:27)
-27:30-27:31  type  'H' -> C<int>::H@17:10 in=(anonymous)@27:31
-27:22-27:29  spec-target  'through' -> C<int>::through@18:7 q=27:14 in=C<int>::through@27:22
-28:14-28:15  nns  'C' -> C@15:27 in=C<char>::through@28:23 routes=ord(::->C@15:27)
-28:31-28:32  type  'H' -> C<char>::H@17:10 in=(anonymous)@28:32
-28:23-28:30  spec-target  'through' -> C<char>::through@18:7 q=28:14 in=C<char>::through@28:23
+14:16-14:22  nns  'legacy' -> legacy@12:11 in=Other@14:8 routes=ord(::->legacy@12:11)
+14:24-14:25  base  'B' -> legacy::B@12:27 q=14:16 in=Other@14:8 routes=qual(legacy@12:11->legacy::B@12:27)
+14:27-14:29  base  'OB' -> OB@13:8 in=Other@14:8 routes=ord(::->OB@13:8)
+14:56-14:58  type  'OB' -> OB@13:8 found=OB@13:8 in=Other::legacy::B@14:59 how=injected
+15:12-15:18  nns  'legacy' -> legacy@12:11 in=D@15:8 routes=ord(::->legacy@12:11)
+15:20-15:21  base  'B' -> legacy::B@12:27 q=15:12 in=D@15:8 routes=qual(legacy@12:11->legacy::B@12:27)
+16:31-16:37  nns  'legacy' -> legacy@12:11 in=C@16:27 routes=ord(::->legacy@12:11)
+16:39-16:40  base  'B' -> legacy::B@12:27 q=16:31 in=C@16:27 routes=qual(legacy@12:11->legacy::B@12:27)
+17:14-17:20  nns  'legacy' -> legacy@12:11 in=C::M@17:10 routes=ord(::->legacy@12:11)
+17:22-17:23  base  'B' -> legacy::B@12:27 q=17:14 in=C::M@17:10 routes=qual(legacy@12:11->legacy::B@12:27)
+18:14-18:15  type  'C' -> C@16:27 in=C::H::p@18:17 how=injected
+18:20-18:21  type  'M' -> C::M@17:10 in=C::H::m@18:23
+18:26-18:27  type  'D' -> D@15:8 in=C::H::d@18:29 routes=ord(::->D@15:8)
+19:15-19:16  type  'H' -> C::H@18:10 in=h@19:17
+20:12-20:13  type  'H' -> C::H@18:10 in=h@20:14
+20:17-20:18  type  'M' -> C::M@17:10 in=m@20:20
+21:20-21:21  type  'H' -> C::H@18:10 in=h@21:22
+21:25-21:26  type  'M' -> C::M@17:10 in=m@21:28
+22:21-22:22  type  'H' -> C::H@18:10 in=h@22:23
+24:12-24:13  type  'H' -> C::H@18:10 in=h@24:14
+19:29-19:30  expr  'h' -> h@19:17 in=C::through@19:7
+19:31-19:32  member  'p' -> C::H::p@18:17 in=C::through@19:7 would-be-dep
+19:34-19:40  nns  'legacy' -> legacy@12:11 in=C::through@19:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+19:34-19:40  nns  'legacy' -> Other::legacy@14:39 spec=C<int>::through@19:7
+19:42-19:43  nns  'B' -> legacy::B@12:27 q=19:34 in=C::through@19:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+19:42-19:43  nns  'B' -> Other::legacy::B@14:59 spec=C<int>::through@19:7
+19:45-19:46  member  'm' -> (dependent) q=19:42 in=C::through@19:7 def=1+base
+19:45-19:46  member  'm' def=legacy::B::m@12:35
+19:45-19:46  member  'm' -> OB::m@13:17 spec=C<int>::through@19:7
+19:45-19:46  member  'm' -> legacy::B::m@12:35 spec=C<char>::through@19:7
+20:32-20:33  expr  'h' -> h@20:14 in=C::both@20:7
+20:34-20:35  member  'p' -> C::H::p@18:17 in=C::both@20:7 would-be-dep
+20:37-20:43  nns  'legacy' -> legacy@12:11 in=C::both@20:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+20:45-20:46  nns  'B' -> legacy::B@12:27 q=20:37 in=C::both@20:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+20:48-20:49  member  'm' -> (dependent) q=20:45 in=C::both@20:7 def=1+base
+20:48-20:49  member  'm' def=legacy::B::m@12:35
+20:54-20:55  expr  'm' -> m@20:20 in=C::both@20:7
+20:57-20:63  nns  'legacy' -> legacy@12:11 in=C::both@20:7 def-only=templated-class,base=no:ord(::->legacy@12:11)
+20:65-20:66  nns  'B' -> legacy::B@12:27 q=20:57 in=C::both@20:7 def-only=templated-class,base=no:qual(legacy@12:11->legacy::B@12:27)
+20:68-20:69  member  'm' -> (dependent) q=20:65 in=C::both@20:7 def=1+base
+20:68-20:69  member  'm' def=legacy::B::m@12:35
+20:52-20:53  operator  '+' -> (dependent) in=C::both@20:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+21:40-21:41  expr  'm' -> m@21:28 in=C::member_class@21:7
+21:43-21:49  nns  'legacy' -> legacy@12:11 in=C::member_class@21:7 def-only=templated-class,base=no:ord(::->legacy@12:11)
+21:51-21:52  nns  'B' -> legacy::B@12:27 q=21:43 in=C::member_class@21:7 def-only=templated-class,base=no:qual(legacy@12:11->legacy::B@12:27)
+21:54-21:55  member  'm' -> (dependent) q=21:51 in=C::member_class@21:7 def=1+base
+21:54-21:55  member  'm' def=legacy::B::m@12:35
+21:54-21:55  member  'm' -> legacy::B::m@12:35 spec=C<int>::member_class@21:7
+21:60-21:61  expr  'h' -> h@21:22 in=C::member_class@21:7
+21:62-21:63  member  'm' -> C::H::m@18:23 in=C::member_class@21:7 would-be-dep
+21:65-21:71  nns  'legacy' -> legacy@12:11 in=C::member_class@21:7 def-only=templated-class,base=no:ord(::->legacy@12:11)
+21:65-21:71  nns  'legacy' -> Other::legacy@14:39 spec=C<int>::member_class@21:7
+21:73-21:74  nns  'B' -> legacy::B@12:27 q=21:65 in=C::member_class@21:7 def-only=templated-class,base=no:qual(legacy@12:11->legacy::B@12:27)
+21:73-21:74  nns  'B' -> Other::legacy::B@14:59 spec=C<int>::member_class@21:7
+21:76-21:77  member  'm' -> (dependent) q=21:73 in=C::member_class@21:7 def=1+base
+21:76-21:77  member  'm' def=legacy::B::m@12:35
+21:76-21:77  member  'm' -> OB::m@13:17 spec=C<int>::member_class@21:7
+21:58-21:59  operator  '+' -> (dependent) in=C::member_class@21:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+21:58-21:59  operator  '+' -> (builtin) spec=C<int>::member_class@21:7 how=builtin routes=none
+22:35-22:36  expr  'h' -> h@22:23 in=C::not_dependent@22:7
+22:37-22:38  member  'd' -> C::H::d@18:29 in=C::not_dependent@22:7 would-be-dep
+22:40-22:46  nns  'legacy' -> legacy@12:11 in=C::not_dependent@22:7 routes=ord(::->legacy@12:11)
+22:48-22:49  nns  'B' -> legacy::B@12:27 q=22:40 in=C::not_dependent@22:7 routes=qual(legacy@12:11->legacy::B@12:27)
+22:51-22:52  member  'm' -> legacy::B::m@12:35 q=22:48 in=C::not_dependent@22:7
+23:32-23:38  nns  'legacy' -> legacy@12:11 in=C::by_this@23:7 routes=ord(::->legacy@12:11)
+23:40-23:41  nns  'B' -> legacy::B@12:27 q=23:32 in=C::by_this@23:7 routes=qual(legacy@12:11->legacy::B@12:27)
+23:43-23:44  member  'm' -> legacy::B::m@12:35 q=23:40 in=C::by_this@23:7 would-be-dep
+24:38-24:39  type  'C' -> C@16:27 in=C::cast@24:7 how=injected
+24:43-24:44  expr  'h' -> h@24:14 in=C::cast@24:7
+24:45-24:46  member  'p' -> C::H::p@18:17 in=C::cast@24:7 would-be-dep
+24:49-24:55  nns  'legacy' -> legacy@12:11 in=C::cast@24:7 routes=ord(::->legacy@12:11)
+24:57-24:58  nns  'B' -> legacy::B@12:27 q=24:49 in=C::cast@24:7 routes=qual(legacy@12:11->legacy::B@12:27)
+24:60-24:61  member  'm' -> legacy::B::m@12:35 q=24:57 in=C::cast@24:7 would-be-dep
+25:28-25:29  type  'C' -> C@16:27 in=C::L::p@25:31 how=injected
+25:52-25:53  expr  'l' -> C::l@25:36 in=C::local@25:7
+25:54-25:55  member  'p' -> C::L::p@25:31 in=C::local@25:7 would-be-dep
+25:57-25:63  nns  'legacy' -> legacy@12:11 in=C::local@25:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+25:65-25:66  nns  'B' -> legacy::B@12:27 q=25:57 in=C::local@25:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+25:68-25:69  member  'm' -> (dependent) q=25:65 in=C::local@25:7 def=1+base
+25:68-25:69  member  'm' def=legacy::B::m@12:35
+27:20-27:21  nns  'C' -> C@16:27 in=C<int>::H@27:28 routes=ord(::->C@16:27)
+27:28-27:29  redecl  'H' -> C<int>::H@18:10 q=27:20 in=C<int>::H@27:28
+27:32-27:37  type  'Other' -> Other@14:8 in=C<int>::H::p@27:39 shared=C<int>::H::m@27:43 routes=ord(::->Other@14:8)
+28:14-28:15  nns  'C' -> C@16:27 in=C<int>::through@28:22 routes=ord(::->C@16:27)
+28:30-28:31  type  'H' -> C<int>::H@18:10 in=(anonymous)@28:31
+28:22-28:29  spec-target  'through' -> C<int>::through@19:7 q=28:14 in=C<int>::through@28:22
+29:14-29:15  nns  'C' -> C@16:27 in=C<char>::through@29:23 routes=ord(::->C@16:27)
+29:31-29:32  type  'H' -> C<char>::H@18:10 in=(anonymous)@29:32
+29:23-29:30  spec-target  'through' -> C<char>::through@19:7 q=29:14 in=C<char>::through@29:23
+30:14-30:15  nns  'C' -> C@16:27 in=C<int>::member_class@30:22 routes=ord(::->C@16:27)
+30:35-30:36  type  'H' -> C<int>::H@18:10 in=(anonymous)@30:36
+30:38-30:39  type  'M' -> C<int>::M@17:10 in=(anonymous)@30:41
+30:22-30:34  spec-target  'member_class' -> C<int>::member_class@21:7 q=30:14 in=C<int>::member_class@30:22

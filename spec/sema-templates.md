@@ -5358,12 +5358,6 @@ here because the GCC cases reaching them are template tests:
   inferred from equal answers. g++ 13, 14 and 16.1 keep the definition's `N` for
   all of these objects (docs/status/deviations.md).
 
-  Known difference (WP-6102): three objects that clang settles are looked
-  up again in kiln: `q->self->` with `q` declared as `C<T> *` in `C` (the
-  class written with its own arguments), `h->p->` with an `H<U> *h` in the
-  member class template `H` itself, and `a[z]->` with `z` an unscoped
-  enumerator of the class template.
-
   The class that encloses the access (`this->N::f()`; `p->N::f()` in `S`
   with `p` a variable or parameter declared as `S *`, or a data member of
   `S` itself named through a settled object) is the current instantiation,

@@ -26812,7 +26812,7 @@ object is of the current instantiation, whose class has no dependent base, and
 is reached from an expression of known class only through data members of
 member or local classes of the enclosing templates (and `*` or a built-in
 subscript on them), so its class is the same in every instantiation in which
-none of these member classes is explicitly specialized.* An object whose type
+none of the member classes on the path is explicitly specialized.* An object whose type
 depends on a template parameter in any other way never has it
 (`tests/conformance/written_refs/spec-member-qualifier-dependent-object-answer.cpp`
 lists the forms), nor has one that another operator gives (`(*&p)->`,
@@ -26844,7 +26844,11 @@ definition's); in the second one it cannot. Only `No` says that no dependent
 base is written, `Unknown` is to be read like `Yes`, and `No` speaks of the
 template's definition: an explicit specialization of a member class
 (`template <> struct A<int>::P { ... };`) can have other bases and members. A
-local class cannot be specialized.
+local class cannot be specialized. For an object reached through a data member
+(`h.m->` with `struct H { P *m; };`) `TemplatedClass` with `No`, too, speaks
+only of the instantiations in which none of the member classes on the path is
+explicitly specialized. Unlike `DependentObject` with `No` it is also written
+where a member of a dependent base can hide the member on the path.
 
 - `Yes`: the class, or a base of it at any depth, has a base of dependent
   type. The type is read as written: a member or local class of the template
