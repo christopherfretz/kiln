@@ -965,7 +965,8 @@ line, in emission order:
  "message":"'A' macro redefined","group":"macro-redefined","option":"-Wmacro-redefined",
  "notes":[{...same fields without "notes"...}],
  "spans":[{"file":..,"line":..,"col":..,"end_line":..,"end_col":..,"label":".."}],
- "fixits":[{"file":..,"line":..,"col":..,"end_line":..,"end_col":..,"text":".."}]}
+ "fixits":[{"file":..,"line":..,"col":..,"end_line":..,"end_col":..,"text":".."}],
+ "inclusions":[{"path":"inner.h","offset":12},{"path":"a.c","offset":0}],"inclusion_end":"main_file"}
 ```
 
 - `id` is the `DiagId` name, `null` for free-text notes. Macro-expansion
@@ -982,6 +983,17 @@ line, in emission order:
   empty label), mapped as in §8; ends are exclusive.
 - `fixits` lists fix-its whose ends are both file locations (as clang's
   parseable fix-its); others are omitted.
+- `inclusions` and `inclusion_end` (WP-6058), on the diagnostic and on each
+  note, say through which `#include`s the caret's file was entered (§10.7):
+  one entry per directive, innermost first, with the physical `path` and
+  the byte `offset` of its `#`. `inclusion_end` is `"main_file"`,
+  `"command_line"`, `"unknown"` or `"no_location"`; with `"command_line"`,
+  `forced_include` is the name given to `-include` or `-imacros`, or the
+  header of the PCH. An empty
+  list means the main file only with `"main_file"`.
+
+The objects carry no format version. Keys are added at the end of an
+object; a reader must ignore keys it does not know.
 
 ### 10.2 String escaping
 
@@ -1348,6 +1360,82 @@ The sum of `counts_as_error` over every record and every note equals
 
 Tests: `crates/kiln_driver/tests/diag_subjects.rs` and
 `crates/kiln_diag/tests/attribution.rs`.
+
+### 10.7 Through which `#include`s (WP-6058)
+
+`DiagRecord::location` and `physical` name a file and an offset. A file
+entered twice gives the same position twice, so each record (the head and
+every note, derived macro notes included) also has:
+
+- `inclusions: Vec<PhysicalLoc>`: the `#include`, `#include_next`,
+  `#import` or `#__include_macros` directives through which the caret's
+  file was entered, innermost first. Each entry is the position of the
+  directive's `#`, equal to the `hash` of the preprocessing record's
+  `Inclusion` (spec/pp.md "Preprocessing record").
+- `inclusion_end: InclusionEnd`: where that chain ends.
+
+| `inclusion_end` | meaning |
+| --- | --- |
+| `MainFile` | the outermost directive is in the main file; without entries, the caret is |
+| `CommandLine { header }` | the outermost file was entered by `-include header` or `-imacros header`, or `header` is what the `-include-pch` was built from; the option is not an entry |
+| `Unknown` | the chain may go on: it is as far as this run knows |
+| `NoLocation` | the diagnostic has no location (`location` is `None`); no entries |
+
+The caret is `location` (clang's `getFileLoc`): in a macro expansion the
+chain is that of the invocation, or of an argument's own tokens, not of the
+macro's definition. A note's chain is that of the note's caret and can
+differ from its diagnostic's. The chain does not depend on
+`-fmacro-backtrace-limit`, `-ftemplate-backtrace-limit`, `#line`, line
+markers or `#pragma GCC system_header`; the text format's "In file included
+from" lines (§9.6) are unchanged, and are printed once per run of
+diagnostics in a file where these fields are on every record.
+
+`MainFile` and `CommandLine` are stated only for a complete chain; one that
+is cut anywhere ends `Unknown`. By case:
+
+| the caret's file | `inclusions` | `inclusion_end` |
+| --- | --- | --- |
+| the main file, `<stdin>` included | empty | `MainFile` |
+| a file under `-include p.h` or `-imacros p.h` | up to `p.h` | `CommandLine` |
+| a file under `-include-pch p.pch`, whether its snapshot is restored or the header is read again as text (`-Wpch-snapshot-unused`, `-fno-kiln-pch-snapshot`) | up to the PCH's header | `CommandLine`, with that header |
+| a file under an `-include q.h` the PCH was built with | up to `q.h` | `CommandLine`, with `q.h` |
+| a file of an imported module or header unit | the directives inside that unit | `Unknown` |
+| `<built-in>`, `<command line>`, another buffer of the compiler | empty | `Unknown` |
+| a file entered when location space is used up | empty | `Unknown` |
+| a file whose includer changed on disk, or is gone, since it was read into a PCH or module file | up to there | `Unknown` |
+| a file of a PCH or module file below a directive whose `#` is not certain | up to there | `Unknown` |
+
+`__has_include` enters no file, and an `#embed` is not a file entry: a
+caret on its bytes is at the directive.
+
+Nothing is added to a PCH or a module file. They hold where each header
+name is, and the `#` is read back from the text; a directive whose line
+does not show its `#` without doubt (spec/source.md "Inclusion chains")
+cuts the chain there, with `Unknown`. This is the one difference left
+between the two roads of a PCH: with the snapshot restored such a chain is
+cut, while a run that reads the header as text saw the directive and gives
+the whole chain.
+
+For files the run itself included, nothing is read back or compared: the
+chain is that of the text that was loaded, an overlay's included
+(`FrontEndOptions::overlay`; the offsets are offsets in the overlay's text,
+and the file need not be on disk). An overlay cannot change a file of a
+module file or PCH that the run uses: the library entry refuses an
+overlay on a module file's input, and `-include-pch` (spec/driver.md
+"Front-end library entry"). That is the only reason why the comparison
+below, of a module file's or PCH's includer, may read the disk without
+looking at the overlay: a change that lifts one of these refusals must make
+it look at the overlay first.
+
+A record or JSON object can read a file from disk in one case: an includer
+restored from a PCH or a module file, once per run, when the first
+diagnostic or note below it is made. The text format never does this. An
+includer that was removed or changed cuts the chain (`Unknown`); it adds no
+diagnostic and does not change the exit status.
+
+Tests: `crates/kiln_driver/tests/diag_inclusions.rs`,
+`crates/kiln_diag/tests/json.rs` and
+`crates/kiln_source/tests/unit.rs`.
 
 ## 11. Verify mode (`-verify`)
 

@@ -44,6 +44,7 @@ fn structure() {
     let src = "#define A x\n#define A \"y\\\"\tz\"\n";
     let (sm, f) = source("dir/j.c", src);
     let s = &sm;
+    s.set_main_file(f);
     let lines = json(s, &["-ferror-limit=0", "-Wbogus"], |e| {
         Diag::new(DiagId::pp_macro_redefined, sp(s, f, 2, 9, 1))
             .arg("A")
@@ -59,7 +60,7 @@ fn structure() {
     assert_eq!(lines.len(), 3, "{lines:#?}");
     assert_eq!(
         lines[0],
-        r#"{"id":"diag_unknown_warning_option","severity":"warning","file":null,"line":null,"col":null,"message":"unknown warning option '-Wbogus'","group":"unknown-warning-option","option":"-Wunknown-warning-option","notes":[],"spans":[],"fixits":[]}"#
+        r#"{"id":"diag_unknown_warning_option","severity":"warning","file":null,"line":null,"col":null,"message":"unknown warning option '-Wbogus'","group":"unknown-warning-option","option":"-Wunknown-warning-option","notes":[],"spans":[],"fixits":[],"inclusions":[],"inclusion_end":"no_location"}"#
     );
     assert_eq!(
         lines[1],
@@ -67,16 +68,18 @@ fn structure() {
             r#"{"id":"pp_macro_redefined","severity":"warning","file":"dir/j.c","line":2,"col":9,"#,
             r#""message":"'A' macro redefined","group":"macro-redefined","option":"-Wmacro-redefined","#,
             r#""notes":[{"id":"note_previous_definition","severity":"note","file":"dir/j.c","line":1,"col":9,"#,
-            r#""message":"previous definition is here","group":null,"option":null,"spans":[],"fixits":[]}],"#,
+            r#""message":"previous definition is here","group":null,"option":null,"spans":[],"fixits":[],"#,
+            r#""inclusions":[],"inclusion_end":"main_file"}],"#,
             r#""spans":[{"file":"dir/j.c","line":2,"col":11,"end_line":2,"end_col":18,"label":"new \"body\""},"#,
             r#"{"file":"dir/j.c","line":2,"col":1,"end_line":2,"end_col":8,"label":""}],"#,
             r#""fixits":[{"file":"dir/j.c","line":2,"col":1,"end_line":3,"end_col":1,"text":""},"#,
-            r#"{"file":"dir/j.c","line":1,"col":12,"end_line":1,"end_col":12,"text":"\n"}]}"#,
+            r#"{"file":"dir/j.c","line":1,"col":12,"end_line":1,"end_col":12,"text":"\n"}],"#,
+            r#""inclusions":[],"inclusion_end":"main_file"}"#,
         )
     );
     assert_eq!(
         lines[2],
-        r##"{"id":"pp_endif_without_if","severity":"error","file":null,"line":null,"col":null,"message":"#endif without #if","group":null,"option":null,"notes":[],"spans":[],"fixits":[]}"##
+        r##"{"id":"pp_endif_without_if","severity":"error","file":null,"line":null,"col":null,"message":"#endif without #if","group":null,"option":null,"notes":[],"spans":[],"fixits":[],"inclusions":[],"inclusion_end":"no_location"}"##
     );
 }
 
@@ -85,6 +88,7 @@ fn structure() {
 fn macro_notes_and_levels() {
     let (sm, f) = source("m.c", "#define BAD bad\nint w = BAD;\n");
     let s = &sm;
+    s.set_main_file(f);
     let lines = json(s, &["-Werror", "-Wfatal-errors"], |e| {
         let bad = mac(s, at(s, f, 1, 13), 3, sp(s, f, 2, 9, 3), sp(s, f, 2, 9, 3));
         // A fix-it inside a macro expansion is dropped, like clang's
@@ -102,8 +106,9 @@ fn macro_notes_and_levels() {
             r#"{"id":"pp_warning_directive","severity":"fatal","file":"m.c","line":2,"col":9,"#,
             r##""message":"tab\there","group":"#warnings","option":"-W#warnings","##,
             r#""notes":[{"id":"diag_expanded_from_macro","severity":"note","file":"m.c","line":1,"col":13,"#,
-            r#""message":"expanded from macro 'BAD'","group":null,"option":null,"spans":[],"fixits":[]}],"#,
-            r#""spans":[],"fixits":[]}"#,
+            r#""message":"expanded from macro 'BAD'","group":null,"option":null,"spans":[],"fixits":[],"#,
+            r#""inclusions":[],"inclusion_end":"main_file"}],"#,
+            r#""spans":[],"fixits":[],"inclusions":[],"inclusion_end":"main_file"}"#,
         )
     );
     let lines = json(s, &["-Werror"], |e| {
@@ -136,4 +141,41 @@ fn lines_are_balanced() {
         assert!(c >= ' ', "raw control character in output");
     }
     assert_eq!((depth, in_str), (0, false));
+}
+
+// spec: diag.md §10.1, §10.7 (the chain of the head and of a note; the name
+// of a forced include, as the option had it; a cut chain)
+#[test]
+fn inclusions() {
+    let (sm, main) = source("m.c", "#include \"a\\b.h\"\n#include \"a\\b.h\"\n");
+    let s = &sm;
+    s.set_main_file(main);
+    let h = s.add_virtual("a\\b.h", "int x;\n".into()).unwrap();
+    let pre = s.add_virtual("<built-in>", "#include \"a\\\\b\\\"c.h\"\n?\n".into()).unwrap();
+    s.add_command_line_buffer(pre);
+    let entry = |from| s.add_inclusion(h, from).unwrap().with_offset(4);
+    let second = entry(at(s, main, 2, 10));
+    let first = entry(at(s, main, 1, 10));
+    let forced = entry(at(s, pre, 1, 10));
+    let odd = entry(at(s, pre, 2, 1));
+    let x = |lo: kiln_source::Loc| Span::new(lo, lo.with_offset(1));
+    let lines = json(s, &[], |e| {
+        Diag::new(DiagId::pp_macro_redefined, x(second))
+            .arg("A")
+            .note(DiagId::note_previous_definition, x(first))
+            .emit(e);
+        for lo in [forced, odd] {
+            Diag::new(DiagId::pp_endif_without_if, x(lo)).emit(e);
+        }
+    });
+    let ends: Vec<&str> = lines.iter().flat_map(|l| l.split("\"inclusions\":").skip(1)).collect();
+    assert_eq!(
+        ends,
+        [
+            r#"[{"path":"m.c","offset":0}],"inclusion_end":"main_file"}],"spans":[],"fixits":[],"#,
+            r#"[{"path":"m.c","offset":17}],"inclusion_end":"main_file"}"#,
+            r#"[],"inclusion_end":"command_line","forced_include":"a\\b\"c.h"}"#,
+            r#"[],"inclusion_end":"unknown"}"#,
+        ]
+    );
 }

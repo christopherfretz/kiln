@@ -1862,6 +1862,13 @@ impl crate::pp_cmd::Job<'_> {
             }
         };
         restore.timer.mark("PpRecord");
+        // The name a replay has in its predefines (`args.includes` is what
+        // the replay would take, spec/diag.md §10.7).
+        let a = &self.args;
+        let nth = a.pch.replay_prefix_boundaries.last().and_then(|n| n.checked_sub(1));
+        if let (Some(header), Some(name)) = (pp.main_file(), nth.and_then(|n| a.includes.get(n))) {
+            sm.set_precompiled_header(header, name);
+        }
         let entered = pp.enter_next_main_file(main).and_then(|()| {
             if restore.includes.is_empty() {
                 Ok(())

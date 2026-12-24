@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use kiln_ast::Ast;
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, DiagSink, Diagnostic, Level};
 pub use kiln_diag::{
-    DiagRecord, EvalFrames, FrameChain, InstPhase, InstantiationFrame, MacroChain, NoteKind,
-    Physical, PhysicalLoc, PrimaryRange, RecordLocation, SiteLoc, Spelling, Subject, SubjectRole,
-    SubjectSite, TokenSite,
+    DiagRecord, EvalFrames, FrameChain, InclusionEnd, InstPhase, InstantiationFrame, MacroChain,
+    NoteKind, Physical, PhysicalLoc, PrimaryRange, RecordLocation, SiteLoc, Spelling, Subject,
+    SubjectRole, SubjectSite, TokenSite,
 };
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
