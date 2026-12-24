@@ -1,0 +1,188 @@
+diff --git a/crates/kiln_sema/src/static_init_facts.rs b/crates/kiln_sema/src/static_init_facts.rs
+index f1743b689..e3627d194 100644
+--- a/crates/kiln_sema/src/static_init_facts.rs
++++ b/crates/kiln_sema/src/static_init_facts.rs
+@@ -391,7 +391,7 @@ impl Sema<'_, '_> {
+     /// Whether variable `v` is an instantiation, not written in the source:
+     /// a variable template specialization or a static data member of a class
+     /// template specialization that is not an explicit specialization.
+-    fn is_instantiated_var(&self, v: DeclId) -> bool {
++    pub(crate) fn is_instantiated_var(&self, v: DeclId) -> bool {
+         let kind = match self.ast.spec_info(v) {
+             Some((_, i)) => Some(i.kind),
+             None => self.ast.member_spec_info(self.ast.first(v)).map(|(_, i)| i.kind),
+diff --git a/crates/kiln_sema/src/static_init_plain.rs b/crates/kiln_sema/src/static_init_plain.rs
+index 257affbe1..0e536642c 100644
+--- a/crates/kiln_sema/src/static_init_plain.rs
++++ b/crates/kiln_sema/src/static_init_plain.rs
+@@ -66,6 +66,9 @@ pub(crate) struct PlainMemo {
+     begun: FxHashSet<DeclId>,
+     /// The constants the running walk read that have no answer yet.
+     needs: Vec<DeclId>,
++    /// Count build: the failing node and its ancestors.
++    chain: Option<String>,
++    chains: FxHashMap<DeclId, String>,
+ }
+ 
+ /// The attributes that let the address of a function or variable be
+@@ -76,6 +79,34 @@ const LOAD_TIME_ADDRESS: [AttrKind; 3] =
+     [AttrKind::WEAK_IMPORT, AttrKind::SELECTANY, AttrKind::IFUNC];
+ 
+ impl Sema<'_, '_> {
++    fn count_kind(&self, e: ExprId) -> String {
++        let n = self.ast.exprs.get(e);
++        let k = n.kind();
++        let mut s = format!("{k:?}");
++        match k {
++            ExprKind::UnaryOperator => s += &format!("({:?})", self.ast.exprs.unary_op(e)),
++            ExprKind::BinaryOperator => s += &format!("({:?})", self.ast.exprs.binary_op(e)),
++            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
++                let class = self.ast.types.as_record(n.ty());
++                s += &format!("({})", class.map_or(String::new(), |c| self.qualified_decl_name(c)));
++            }
++            ExprKind::ExprWithCleanups
++            | ExprKind::MaterializeTemporaryExpr
++            | ExprKind::CXXBindTemporaryExpr => {
++                s = format!("{}<{s}", self.count_kind(self.ast.exprs.operand(e)));
++            }
++            _ if k.is_cast() => {
++                s += &format!("({:?}", self.ast.exprs.cast_kind(e));
++                if let Some((_, signed)) = self.plain_int_type(n.ty()) {
++                    s += if signed { ",signed" } else { ",unsigned" };
++                }
++                s += ")";
++            }
++            _ => {}
++        }
++        s
++    }
++
+     /// The plain answer of the variable whose initializer is on
+     /// declaration `holder`, whose initialization is `init` with the
+     /// constant or folded value `value`.
+@@ -88,6 +119,7 @@ impl Sema<'_, '_> {
+     ) -> StaticPlain {
+         let why = match self.plain_answer(self.ast.first(holder), memo) {
+             Ok(v) if init == StaticInit::Constant && self.is_plain_value(v, value) => {
++                self.count_line(holder, init, "yes", memo);
+                 return StaticPlain::Yes;
+             }
+             Err(Why::Not(why)) => why,
+@@ -96,9 +128,35 @@ impl Sema<'_, '_> {
+             }
+             Ok(_) | Err(Why::Floating | Why::Pending) => NotPlain::Other,
+         };
++        self.count_line(holder, init, why.name(), memo);
+         StaticPlain::No(why)
+     }
+ 
++    fn count_line(&self, v: DeclId, init: StaticInit, word: &str, memo: &PlainMemo) {
++        let kind = if self.is_instantiated_var(v) {
++            "inst"
++        } else if self.count_local_inst(v) {
++            "ilocal"
++        } else {
++            "ord"
++        };
++        let chain = memo.chains.get(&self.ast.first(v)).map_or("", String::as_str);
++        let chain = if word == "yes" { "" } else { chain };
++        let name = self.qualified_decl_name(v);
++        eprintln!("PLAIN\t{kind}\t{}\t{word}\t{chain}\t{name}", init.name());
++    }
++
++    fn count_local_inst(&self, v: DeclId) -> bool {
++        let mut c = self.ast.decls.get(v).ctx();
++        while let Some(x) = c {
++            if self.ast.spec_info(x).is_some() || self.ast.member_spec_info(x).is_some() {
++                return true;
++            }
++            c = self.ast.decls.get(x).ctx();
++        }
++        false
++    }
++
+     /// Whether the walk's value `v` is the variable's recorded `value`.
+     fn is_plain_value(&self, v: Val, value: Option<ConstValueId>) -> bool {
+         let (Val::Int(v), Some(c)) = (v, value) else { return true };
+@@ -128,12 +186,15 @@ impl Sema<'_, '_> {
+             }
+             memo.begun.insert(x);
+             memo.needs.clear();
++            memo.chain = None;
+             let a = self.plain_variable(x, memo);
+             if a == Err(Why::Pending) {
+                 stack.append(&mut memo.needs);
+                 continue;
+             }
+             memo.done.insert(x, a);
++            let c = memo.chain.take().unwrap_or_else(|| "variable".to_owned());
++            memo.chains.insert(x, c);
+             stack.pop();
+         }
+         memo.done.get(&v).copied().unwrap_or(OTHER)
+@@ -226,6 +287,25 @@ impl Sema<'_, '_> {
+         reader: DeclId,
+         depth: u32,
+         memo: &mut PlainMemo,
++    ) -> Answer {
++        let saved = memo.chain.take();
++        let a = self.plain_walk_inner(e, reader, depth, memo);
++        let mine = memo.chain.take();
++        memo.chain = saved.or_else(|| {
++            a.is_err().then(|| {
++                let k = self.count_kind(e);
++                mine.map_or_else(|| k.clone(), |m| format!("{m}<{k}"))
++            })
++        });
++        a
++    }
++
++    fn plain_walk_inner(
++        &mut self,
++        e: ExprId,
++        reader: DeclId,
++        depth: u32,
++        memo: &mut PlainMemo,
+     ) -> Answer {
+         let n = *self.ast.exprs.get(e);
+         if depth >= MAX_DEPTH || n.value_category().is_glvalue() {
+@@ -528,6 +608,25 @@ impl Sema<'_, '_> {
+         reader: DeclId,
+         depth: u32,
+         memo: &mut PlainMemo,
++    ) -> Answer {
++        let saved = memo.chain.take();
++        let a = self.plain_object_inner(e, reader, depth, memo);
++        let mine = memo.chain.take();
++        memo.chain = saved.or_else(|| {
++            a.is_err().then(|| {
++                let k = self.count_kind(e);
++                mine.map_or_else(|| k.clone(), |m| format!("{m}<{k}"))
++            })
++        });
++        a
++    }
++
++    fn plain_object_inner(
++        &mut self,
++        e: ExprId,
++        reader: DeclId,
++        depth: u32,
++        memo: &mut PlainMemo,
+     ) -> Answer {
+         if depth >= MAX_DEPTH {
+             return OTHER;
+@@ -640,7 +739,12 @@ impl Sema<'_, '_> {
+         }
+         let k = self.ast.first(k);
+         match memo.done.get(&k) {
+-            Some(&a) => a,
++            Some(&a) => {
++                if a.is_err() {
++                    memo.chain = Some(format!("[{}]", memo.chains[&k]));
++                }
++                a
++            }
+             None if memo.begun.contains(&k) => OTHER,
+             None => {
+                 memo.needs.push(k);
