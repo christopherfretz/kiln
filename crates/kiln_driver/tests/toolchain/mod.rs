@@ -7,12 +7,13 @@
 //! include this one file (`#[path]`), so it uses only `std`.
 #![allow(dead_code, reason = "every test binary uses its own part of this file")]
 
-use std::ffi::OsString;
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 
-/// `KILN_REQUIRE_GCC`: GCC 16.1 (`KILN_GCC`) and the host's libstdc++.
+/// `KILN_REQUIRE_GCC`: GCC 16.1 ([`configured_gcc`]) and the host's libstdc++.
 pub const REQUIRE_GCC: &str = "KILN_REQUIRE_GCC";
 /// `KILN_REQUIRE_LLVM`: the clang and LLVM tools and libc++.
 pub const REQUIRE_LLVM: &str = "KILN_REQUIRE_LLVM";
@@ -24,9 +25,16 @@ pub fn required(var: &str) -> bool {
 
 /// Prints `skipped: <test>: <why>`. It writes to the handle: the test
 /// harness captures only what the print macros write, so this line is in
-/// the log of a test that passes.
+/// the log of a test that passes. A test that leaves out several runs for
+/// one reason prints it once.
 pub fn skipped(test: &str, why: &str) {
-    let _ = std::io::stderr().write_all(format!("skipped: {test}: {why}\n").as_bytes());
+    static PRINTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let line = format!("skipped: {test}: {why}\n");
+    let mut printed = PRINTED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !printed.contains(&line) {
+        let _ = std::io::stderr().write_all(line.as_bytes());
+        printed.insert(line);
+    }
 }
 
 /// `test` cannot run: a failure under `var=1`, a [`skipped`] line without.
@@ -36,25 +44,43 @@ pub fn missing(var: &str, test: &str, why: &str) {
     skipped(test, why);
 }
 
-/// The compiler `KILN_GCC` names; [`missing`] when it is not set.
-#[track_caller]
-pub fn kiln_gcc(test: &str) -> Option<OsString> {
-    let gcc = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty());
-    if gcc.is_none() {
-        missing(REQUIRE_GCC, test, "KILN_GCC is not set (it names g++ 16.1)");
+/// The GCC the environment gives, and how a message names it: the one
+/// `KILN_GCC` names, else `g++-16` on `PATH` (as `xtask::oracle::gcc_from`).
+/// It may be of another version, or not run at all.
+pub fn configured_gcc() -> (String, String) {
+    let named = std::env::var("KILN_GCC").unwrap_or_default();
+    match named.trim() {
+        "" => ("g++-16".to_owned(), "KILN_GCC is not set and g++-16 on PATH".to_owned()),
+        gcc => (gcc.to_owned(), format!("KILN_GCC={gcc}")),
     }
-    gcc
 }
 
-/// The compiler `KILN_GCC` names and its installation prefix;
-/// [`missing`] when there is none.
+/// [`configured_gcc`] when it is GCC 16.1, else [`missing`]. The compiler
+/// is asked, not its file name: a wrapper script that runs a 16.1 is one.
 #[track_caller]
-pub fn kiln_gcc_toolchain(test: &str) -> Option<(OsString, PathBuf)> {
-    let gcc = kiln_gcc(test)?;
+pub fn gcc16(test: &str) -> Option<String> {
+    let (gcc, name) = configured_gcc();
+    let why = match Command::new(&gcc).arg("-dumpfullversion").output() {
+        Err(e) => format!("does not run ({e})"),
+        Ok(o) => {
+            let version = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+            if o.status.success() && version.starts_with("16.1.") {
+                return Some(gcc);
+            }
+            format!("is another compiler (-dumpfullversion: {version:?}, {})", o.status)
+        }
+    };
+    missing(REQUIRE_GCC, test, &format!("it needs GCC 16.1: {name} {why}"));
+    None
+}
+
+/// [`gcc16`] and its installation prefix; [`missing`] when there is none.
+#[track_caller]
+pub fn gcc16_toolchain(test: &str) -> Option<(String, PathBuf)> {
+    let gcc = gcc16(test)?;
     let prefix = gcc_toolchain_of(Path::new(&gcc));
     if prefix.is_none() {
-        let why = format!("no installation prefix from KILN_GCC={}", gcc.display());
-        missing(REQUIRE_GCC, test, &why);
+        missing(REQUIRE_GCC, test, &format!("no installation prefix from {gcc}"));
     }
     Some((gcc, prefix?))
 }
@@ -77,26 +103,25 @@ pub fn gcc_toolchain_of(gcc: &Path) -> Option<PathBuf> {
 pub const GCC16_META: &str = "include/c++/16.1.0/meta";
 
 /// The installation prefix of a GCC 16.1 with the real `<meta>`: that of
-/// the compiler `KILN_GCC` names, else `.toolchain/gcc-16.1.0-image/usr/local`
-/// in the checkout or a directory above it. What counts is the header, not
-/// the compiler: `KILN_GCC` may name another GCC, or a script. [`missing`]
-/// when neither has it.
+/// [`configured_gcc`], else `.toolchain/gcc-16.1.0-image/usr/local` in the
+/// checkout or a directory above it. What counts is the header, not the
+/// compiler: `KILN_GCC` may name another GCC, or a script. [`missing`] when
+/// neither has it.
 #[track_caller]
 pub fn gcc16_meta(test: &str) -> Option<PathBuf> {
     const IMAGE: &str = ".toolchain/gcc-16.1.0-image/usr/local";
-    let gcc = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty());
-    let named = gcc.as_ref().and_then(|g| gcc_toolchain_of(Path::new(g)));
+    let (gcc, name) = configured_gcc();
+    let named = gcc_toolchain_of(Path::new(&gcc));
     let above = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().map(|a| a.join(IMAGE));
     let found = named.clone().into_iter().chain(above).find(|p| p.join(GCC16_META).is_file());
     if found.is_none() {
-        let gcc = match (&gcc, &named) {
-            (None, _) => "KILN_GCC is not set".to_owned(),
-            (Some(g), None) => format!("no installation prefix from KILN_GCC={}", g.display()),
-            (Some(g), Some(p)) => format!("KILN_GCC={} has none in {}", g.display(), p.display()),
+        let gcc = match &named {
+            None => "gives no installation prefix".to_owned(),
+            Some(p) => format!("has none in {}", p.display()),
         };
         let why = format!(
-            "it needs GCC 16.1's <meta> (<prefix>/{GCC16_META}): {gcc}, and no {IMAGE} is in or \
-             above the checkout"
+            "it needs GCC 16.1's <meta> (<prefix>/{GCC16_META}): {name} {gcc}, and no {IMAGE} is \
+             in or above the checkout"
         );
         missing(REQUIRE_GCC, test, &why);
     }

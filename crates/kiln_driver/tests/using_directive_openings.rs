@@ -1,6 +1,7 @@
 //! Exact-site using-directive opening evidence for source and module inputs.
 
 mod scratch;
+mod toolchain;
 
 use std::path::Path;
 use std::process::Command;
@@ -667,7 +668,9 @@ fn libstdcxx_visibility_attributes_allow_using_namespace_std() {
             let ast = fe.ast;
             let sentinel = ast.symbols().intern("wp4680_has_libstdcxx");
             if !ast.decls.ids().any(|d| ast.decls.get(d).name().as_ident() == Some(sentinel)) {
-                eprintln!("skipping libstdc++ opening census: required headers were not found");
+                let test = "libstdcxx_visibility_attributes_allow_using_namespace_std";
+                let why = "no libstdc++ headers on this host";
+                toolchain::missing(toolchain::REQUIRE_GCC, test, why);
                 return;
             }
             let main_directive = fe.ast.written_refs.iter().find_map(|(id, row)| {

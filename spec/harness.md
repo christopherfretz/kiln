@@ -474,27 +474,41 @@ A unit or integration test that needs a toolchain, header set or tool the
 host lacks ends early, and `cargo test` counts it as passed. So that this
 cannot go unseen (WP-6065):
 
-- **The test says so.** It prints one line, `skipped: <test>: <reason>`,
-  through `crates/kiln_driver/tests/toolchain/mod.rs`, which the tests of
-  `kiln_pp`, `kiln_parse`, `kiln_oven` and `kiln_driver` include. The line
-  is written to the standard error handle, which `cargo test`'s capture does
-  not cover, so it is in the log although the test passes.
+- **The test says so.** It prints `skipped: <test>: <reason>`, one line for
+  each reason, through `crates/kiln_driver/tests/toolchain/mod.rs`, which
+  the tests of `kiln_pp`, `kiln_parse`, `kiln_oven` and `kiln_driver`
+  include. The line is written to the standard error handle, which `cargo
+  test`'s capture does not cover, so it is in the log although the test
+  passes.
 - **Under the group's variable, set to exactly `1`, the test fails** and
   names what it needs. `KILN_REQUIRE_GCC=1` covers GCC 16.1 and libstdc++'s
   headers, `KILN_REQUIRE_LLVM=1` the LLVM tools and libc++.
 
-GCC 16.1's `<meta>` is the one below the installation prefix of the
-compiler `KILN_GCC` names, else below
+This holds for the tests that use the helper: those of GCC 16.1 and of
+clang's search list (named below), `using_decl.rs`,
+`real_libstdcxx_iterator_and_type_traits` (which fails under `CI` too),
+`libstdcxx_visibility_attributes_allow_using_namespace_std` (its libstdc++
+part), `stdlib_rows_from_the_macros` and `library_rows_agree_across_units` of
+`mason_meta.rs` (each for both libraries),
+`libcxx_enum_fact_keys_distinguish_representation_from_convertibility` and
+`libstdcxx_enum_completeness_and_comparison_keys_stay_certified`. The others
+are under "The LLVM tools" and "Other header-set tests" below.
+
+The compiler these tests take is the one `KILN_GCC` names, or `g++-16` on
+`PATH` when `KILN_GCC` is unset or blank, as for the GCC oracle. GCC 16.1's
+`<meta>` is the one below that compiler's installation prefix, else below
 `.toolchain/gcc-16.1.0-image/usr/local` in the checkout or a directory above
 it. The header decides, not the compiler's version: `KILN_GCC` may name an
 older GCC or a wrapper script. The tests are `round_trip_meta`,
 `continue_meta`, `reflection_prefix`, `snapshot_round_trip_meta`,
 `wp4790_real_meta_const_eval_row_is_unplaced` and
-`gcc16_meta_names_match_the_header`; the link tests of
-`reflection_mangling.rs` need the compiler itself. A test that parses the
-host's libstdc++ takes clang's search list from `resource/include-paths/`;
-where that list has no libstdc++ directory (x86_64), the directories of the
-host's newest GCC with headers are added.
+`gcc16_meta_names_match_the_header`. The eight link tests of
+`reflection_mangling.rs` need the compiler itself: one whose
+`-dumpfullversion` is not 16.1.x, or that does not run, counts as missing,
+whatever its file name. A test that parses the host's libstdc++ takes
+clang's search list from `resource/include-paths/`; where that list has no
+libstdc++ directory (x86_64), the directories of the host's newest GCC with
+headers are added.
 
 **The LLVM tools.** Several hundred tests compare with a clang or LLVM tool
 and end early without it, many of them silently. They are not checked one by
@@ -505,6 +519,18 @@ clang and LLVM 19 and 22 tools, `nm`, `c++`, `gcc-14`, `cpp-14`, `python3`,
 libc++ 19 with its `std` module and libstdc++ 14. A test that needs another
 tool adds it there. **This covers `cargo xtask ci` only: a direct `cargo
 test` on a machine without the tools still skips those tests.**
+
+**Other header-set tests.** Some tests that compile an installed libstdc++ or
+libc++ do not use the helper: without the headers they leave that part out,
+silently or with a message that the capture hides, under either variable too.
+They are in `decl_digest.rs`, `designator_lookup.rs`,
+`elaborated_lexical_lists.rs`, `mason_context.rs`, `mason_defs.rs`,
+`ns_requal/wp5580.rs`, `pp_record_carry.rs` and
+`src/requal/landing/decay/friends.rs` of `kiln_driver` and in
+`mason_def_hash.rs` of `kiln_codegen`; `libstdcxx_map_insert_hint_pair_ctor_ir`
+of `codegen.rs` ends early when the libstdc++ lacks the function it reads.
+Only the check of `UNIT_FILES` above holds them, that is `cargo xtask ci`
+with `KILN_REQUIRE_LLVM=1`.
 
 **Exceptions**, which GitHub CI skips, each with its line:
 `coverage_mapping_end_to_end` needs compiler-rt's profile runtime

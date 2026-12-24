@@ -589,8 +589,8 @@ host's `va_list` against goldens recorded with that clang on that host.
 above ("The defects found so far"): the corpus self-check and the kiln run pass
 with it (the GH111477 probes skip), but it is not what CI runs.
 `KILN_REQUIRE_LLVM=1` turns a missing LLVM tool into a failure instead of a
-skip, and `KILN_REQUIRE_GCC=1` a missing GCC 16.1 `<meta>` or libstdc++
-(spec/harness.md "Missing toolchains", WP-6065).
+skip, and `KILN_REQUIRE_GCC=1` a missing GCC 16.1, its `<meta>` or libstdc++;
+spec/harness.md "Missing toolchains" says for which tests (WP-6065).
 
 **Debuggers** (WP-816). The corpus jobs (`self-check`, `kiln-22`,
 `kiln-19`) and `unit xtask` pass `debuggers: "true"` to the setup
@@ -919,8 +919,10 @@ mismatch fixed gets a reduced test under `tests/mangle/` (or
 
 ### GCC 16.1 header sweep
 
-Real reflection code needs GCC 16.1's libstdc++ (its `<meta>`). CI has
-no GCC 16 tree, so this sweep is run by hand. `KILN_GCC16_ROOT` is the root
+Real reflection code needs GCC 16.1's libstdc++ (its `<meta>`). The hosted
+jobs have it (their image is `gcc:16.1.0-trixie`) and compile `<meta>` in the
+unit tests (spec/harness.md "Missing toolchains") and the `oracle: gcc`
+tests, but no job runs this sweep: run it by hand. `KILN_GCC16_ROOT` is the root
 of an unpacked GCC 16.1 image: headers under
 `$KILN_GCC16_ROOT/usr/local/include/c++/16.1.0`, the installation under
 `$KILN_GCC16_ROOT/usr/local/lib/gcc/<triple>/16.1.0` (with `crtbegin.o`).

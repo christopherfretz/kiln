@@ -341,7 +341,8 @@ fn libcxx_enum_fact_keys_distinguish_representation_from_convertibility() {
                 ],
             );
             if out.stderr.contains("'type_traits' file not found") {
-                eprintln!("Skipping {compat}: libc++ headers are unavailable");
+                let test = "libcxx_enum_fact_keys_distinguish_representation_from_convertibility";
+                toolchain::missing(toolchain::REQUIRE_LLVM, test, "no libc++ headers on this host");
                 continue;
             }
             assert_eq!(out.code, 0, "{compat} {size}: {}", out.stderr);

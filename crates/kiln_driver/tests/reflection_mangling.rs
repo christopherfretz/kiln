@@ -2,8 +2,8 @@
 //! units (spec/reflection.md §8.3, WP-501, WP-879): the per-kind encoding
 //! table in both forms (`-fkiln-reflection-mangling=kiln|gcc`), a two-TU
 //! program whose reflection-keyed entities link to one definition each in
-//! either form, and link compatibility with g++-16 (skipped without
-//! `KILN_GCC`), including signatures with a dependent reflected
+//! either form, and link compatibility with g++-16 (skipped without a
+//! GCC 16.1), including signatures with a dependent reflected
 //! template-id (WP-1250). Reflections
 //! are kiln and GCC only (clang has no `^^`), so these read the IR and the
 //! objects directly instead of comparing with an oracle.
@@ -434,10 +434,10 @@ int use() {
 
 /// GCC link compatibility (spec/reflection.md §8.3): in the default
 /// form (`-fkiln-reflection-mangling=gcc`, WP-909), kiln names every
-/// reflection-keyed symbol exactly as g++-16 does. Skipped unless `KILN_GCC` names g++-16.
+/// reflection-keyed symbol exactly as g++-16 does. Skipped without a GCC 16.1 (`toolchain::gcc16`).
 #[test]
 fn gcc_link_compat() {
-    let Some(gcc) = toolchain::kiln_gcc("gcc_link_compat") else { return };
+    let Some(gcc) = toolchain::gcc16("gcc_link_compat") else { return };
     if !have_all("gcc_link_compat", &["clang++-19", "nm"]) {
         return;
     }
@@ -504,10 +504,10 @@ int main() {
 /// them under the default `-fkiln-reflection-mangling=gcc`, g++-16
 /// compiles the caller, and the program runs and returns the sum of
 /// every call; both compilers' definitions also carry the same symbols.
-/// Skipped unless `KILN_GCC` names g++-16.
+/// Skipped without a GCC 16.1 (`toolchain::gcc16`).
 #[test]
 fn gcc_dependent_template_id_link() {
-    let Some(gcc) = toolchain::kiln_gcc("gcc_dependent_template_id_link") else { return };
+    let Some(gcc) = toolchain::gcc16("gcc_dependent_template_id_link") else { return };
     if !have_all("gcc_dependent_template_id_link", &["nm"]) {
         return;
     }
@@ -616,10 +616,10 @@ int main() {
 /// `ta1D_N2RCIS0_E4typeE` under the default `-fkiln-reflection-mangling=gcc`,
 /// so g++-16's caller links against kiln's definitions and the program
 /// returns the number of calls; both compilers' definitions also carry
-/// the same symbols. Skipped unless `KILN_GCC` names g++-16.
+/// the same symbols. Skipped without a GCC 16.1 (`toolchain::gcc16`).
 #[test]
 fn gcc_nondeduced_alias_link() {
-    let Some(gcc) = toolchain::kiln_gcc("gcc_nondeduced_alias_link") else { return };
+    let Some(gcc) = toolchain::gcc16("gcc_nondeduced_alias_link") else { return };
     if !have_all("gcc_nondeduced_alias_link", &["nm"]) {
         return;
     }
@@ -752,10 +752,10 @@ int main() {
 /// `LDmvr<len>_ZTA...E` reflection literals and `@_ZTA...` COMDAT globals match
 /// g++-16 byte-for-byte under default, `-fsigned-char`, and `-funsigned-char`,
 /// so a kiln TU and a g++-16 TU link together and observe identical runtime
-/// addresses. Skipped unless `KILN_GCC` names g++-16.
+/// addresses. Skipped without a GCC 16.1 (`toolchain::gcc16`).
 #[test]
 fn gcc_constant_array_and_string_link() {
-    let Some((gcc, prefix)) = toolchain::kiln_gcc_toolchain("gcc_constant_array_and_string_link")
+    let Some((gcc, prefix)) = toolchain::gcc16_toolchain("gcc_constant_array_and_string_link")
     else {
         return;
     };
@@ -872,7 +872,7 @@ int main() {
 #[test]
 fn gcc_define_aggregate_aligned_typedef_link() {
     let Some((gcc, prefix)) =
-        toolchain::kiln_gcc_toolchain("gcc_define_aggregate_aligned_typedef_link")
+        toolchain::gcc16_toolchain("gcc_define_aggregate_aligned_typedef_link")
     else {
         return;
     };
@@ -970,7 +970,7 @@ int main() {
 #[test]
 fn gcc_module_carried_aligned_dms_kind1_and_kind2() {
     let Some((gcc, prefix)) =
-        toolchain::kiln_gcc_toolchain("gcc_module_carried_aligned_dms_kind1_and_kind2")
+        toolchain::gcc16_toolchain("gcc_module_carried_aligned_dms_kind1_and_kind2")
     else {
         return;
     };
@@ -1198,7 +1198,7 @@ int main() {
 #[test]
 fn gcc_pointer_nttp_define_static_link_both_directions() {
     let Some((gcc, prefix)) =
-        toolchain::kiln_gcc_toolchain("gcc_pointer_nttp_define_static_link_both_directions")
+        toolchain::gcc16_toolchain("gcc_pointer_nttp_define_static_link_both_directions")
     else {
         return;
     };
@@ -1494,7 +1494,7 @@ int trigger_all() {
 #[test]
 fn gcc_zta_union_char_array_and_bitfield_symbols() {
     let Some((gcc, prefix)) =
-        toolchain::kiln_gcc_toolchain("gcc_zta_union_char_array_and_bitfield_symbols")
+        toolchain::gcc16_toolchain("gcc_zta_union_char_array_and_bitfield_symbols")
     else {
         return;
     };
