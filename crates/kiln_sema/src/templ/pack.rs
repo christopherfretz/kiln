@@ -1749,6 +1749,7 @@ impl Sema<'_, '_> {
             self.ast.types.template_name_view(n)
             && !out.contains(&decl)
         {
+            crate::mark5816::mark(crate::mark5816::Mark::TemplateName);
             out.push(decl);
         }
     }

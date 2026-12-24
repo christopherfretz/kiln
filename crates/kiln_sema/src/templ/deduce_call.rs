@@ -2834,6 +2834,10 @@ impl Sema<'_, '_> {
         let dependent = self.is_dependent_type(pat);
         let mut deducible = None;
         let n = rest.len();
+        crate::mark5816::mark(crate::mark5816::Mark::Entered);
+        if !dependent && n > 0 {
+            crate::mark5816::mark(crate::mark5816::Mark::NotDependent);
+        }
         let check = (!after_pack).then_some(&mut named);
         let r = self.deduce_pack_elements_from(explicit, check, n, d, |s, k, d| {
             if !dependent {
@@ -2846,6 +2850,7 @@ impl Sema<'_, '_> {
                     s.has_deducible_params(pat, d, true) || s.has_deducible_pack_expansion(pat, d)
                 })
             {
+                crate::mark5816::mark(crate::mark5816::Mark::Swallowed);
                 return Tdk::Success;
             }
             r

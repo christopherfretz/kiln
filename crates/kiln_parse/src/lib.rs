@@ -882,6 +882,7 @@ fn finish_tu<'a, 'sm>(
     let stop = unit_stop.or_else(|| {
         s.diags.has_fatal().then_some(UnitStop { in_parse: false, instantiation_cut: false })
     });
+    kiln_sema::mark5816::end(stop.is_none());
     let name = main.rsplit('/').next().unwrap_or(main);
     let inst_report = s.instantiation_report(name);
     let cfg_dump = std::mem::take(&mut s.cfg_out);

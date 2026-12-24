@@ -882,7 +882,8 @@ impl Sema<'_, '_> {
                 None => {
                     if holes {
                         let l = self.ast.types.arg_list(&new);
-                        named.incomplete.push((idx, TemplateArg::pack(l)));
+                        crate::mark5816::mark(crate::mark5816::Mark::Incomplete);
+ named.incomplete.push((idx, TemplateArg::pack(l)));
                     }
                     true
                 }
@@ -891,7 +892,8 @@ impl Sema<'_, '_> {
                 Some(old) if given == Some(old.len()) && n > m => {
                     if holes && !named.earlier {
                         let l = self.ast.types.arg_list(&new);
-                        named.incomplete.push((idx, TemplateArg::pack(l)));
+                        crate::mark5816::mark(crate::mark5816::Mark::Incomplete);
+ named.incomplete.push((idx, TemplateArg::pack(l)));
                     }
                     !holes || !named.earlier
                 }
@@ -909,7 +911,8 @@ impl Sema<'_, '_> {
                 d.info.param = Some(idx);
                 d.info.first = d.args.get(usize::from(idx)).copied();
                 d.info.second = Some(TemplateArg::pack(l));
-                return Tdk::Inconsistent;
+                crate::mark5816::mark(crate::mark5816::Mark::Inconsistent);
+ return Tdk::Inconsistent;
             }
         }
         Tdk::Success
