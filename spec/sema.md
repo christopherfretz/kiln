@@ -627,11 +627,18 @@ translation unit that fails costs about what it costs clang:
   A discarded-value expression gets the same checks wherever it is: an
   expression statement and a for-statement's increment both go through
   `stmt.rs` `discarded_value_checks` (clang's `ActOnFinishFullExpr`
-  with `DiscardedValue`), and an operand of a conditional expression
-  that is still an overload set after single-candidate resolution is
-  "reference to overloaded function could not be resolved" (the first
-  operand only, as clang; [over.over]/1 lists no conditional operand as
-  a target, so `fp = b ? g : g;` is an error too, as in clang and GCC)
+  with `DiscardedValue`). The increment is a full-expression of its own
+  and is completed (`act_on_for_increment`) before the body is parsed or
+  substituted, as clang's `ParseForStatement` and `TransformForStmt` do:
+  what it leaves pending (immediate invocations §5.10, potential
+  odr-uses §5.2, temporaries) would otherwise be taken by the first
+  full-expression of the body, and its warnings come before the body's
+  (WP-6206, `stmt.for/increment-*.cpp`). An operand of a conditional
+  expression that is still an overload set after single-candidate
+  resolution is "reference to overloaded function could not be resolved"
+  (the first operand only, as clang; [over.over]/1 lists no conditional
+  operand as a target, so `fp = b ? g : g;` is an error too, as in clang
+  and GCC)
   (WP-1630). `over.over/p1-no-target-for-increment-conditional.cpp`.
 - **Nothing fails silently** (WP-1054). A declaration kiln cannot form
   produces an error, a SFINAE failure or a "not yet implemented" note,
