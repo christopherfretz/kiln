@@ -194,3 +194,14 @@ there.
 | a use in an imported unit (`imported`) | `Used` | the importer may carry it (spec/ast.md §29.6.6) |
 | a trivial destructor | `Unknown(trivial-destructor)` | sema does not mark it; generated code never calls it |
 | an entity an imported unit owns and the importer does not use | `Unknown(not-recorded)` | the module image carries no records |
+
+## Constant in every compiler: where `yes` is not sound
+
+`StaticInitFact::plain` (spec/ast.md §25.7, WP-5787) promises, for an
+address, that no modelled compiler makes it null or lets the loader choose
+it. Known cases that break the promise, to be closed by WP-6167; the spec
+has a program for each.
+
+| Case | Answer | Why |
+|---|---|---|
+| a weak or `ifunc` attribute, or an assembler `.weak`, on the function or variable whose address is taken, written in one of four places: on a friend that names a function template specialization (`weak`: clang 19/22 and GCC 13/14/16.1 apply it); after a trailing return type (only GCC applies it); as `.weak` in an `asm` statement of a function body (all apply it); in a `#pragma weak` whose name a macro replaces (GCC does not expand the name, clang and kiln do) | `yes`, should be `other` | kiln drops the attributes in the first two places without a mark, looks at file-scope `asm` only, and sees only the expanded name of the pragma |

@@ -30134,6 +30134,9 @@ depend on the compiler:
 > that no promise is made, not that some compiler runs code. A reason,
 > `other` included, says nothing about whether the variable is constant.
 
+The promise is known to fail for an address in four places (*limits*,
+below).
+
 It speaks for the initializer alone. A destructor that must be registered
 does not change it: `StaticInitFact::destruction` is read beside it.
 `StaticInitFact::is_plain()` is the test for *constant* and *yes*.
@@ -30300,7 +30303,8 @@ precompiled header included:
   `#pragma weak alias = name` always does;
 - `#pragma redefine_extname` and a file-scope `asm` take every address off
   the list. The `asm` texts that only name symbols after `.globl` or
-  `.global`, like the one of libstdc++'s `<iostream>`, do not;
+  `.global`, like the one of libstdc++'s `<iostream>`, do not. An `asm`
+  *statement* in a function body is not looked at (*limits*, below);
 - harmless are the preprocessor's own pragmas and `STDC`, `align`,
   `bss_seg`, `code_seg`, `comment`, `const_seg`, `data_seg`, `region`,
   `endregion`, `float_control`, `intrinsic`, `mark`, `ms_struct`,
@@ -30316,6 +30320,53 @@ precompiled header included:
 - every other pragma, `omp threadprivate`, `omp declare`, `init_seg` and
   unknown ones among them, takes every address and every read of a constant
   off the list.
+
+**Limits: where `yes` is not sound.** A weak or `ifunc` attribute, or an
+assembler `.weak`, is not seen in four places. There `plain` is *yes* for
+an address that a compiler makes null, or lets the loader choose, although
+no code runs at program start for it. So **`yes` is not sound for a unit
+that writes one of them there**; closing the four is WP-6167. Each program
+reads `static-plain=yes` for its pointer, at compatibility levels 22 and
+19:
+
+- the attributes of a friend declaration that names a specialization of a
+  function template. g++ 13, 14 and 16.1 and clang 19 and 22 apply `weak`:
+
+  ```c++
+  template<class T> int gt();
+  struct S { __attribute__((weak)) friend int gt<int>(); };
+  int (*y)() = gt<int>;
+  ```
+
+- a GNU attribute after a trailing return type. g++ 13, 14 and 16.1 apply
+  it to the function, `ifunc` too; clang 19 and 22 ignore it:
+
+  ```c++
+  auto g() -> int __attribute__((weak));
+  int (*y)() = g;
+  ```
+
+- `.weak` in an `asm` statement of a function body, which has its effect in
+  all five:
+
+  ```c++
+  int g();
+  int (*y)() = g;
+  void h() { asm(".weak _Z1gv"); }
+  ```
+
+- `#pragma weak` with a name that a macro replaces. g++ 13, 14 and 16.1 do
+  not expand the name and make `hh` weak; this compiler and clang 19 and 22
+  expand it and make `gg` weak:
+
+  ```c++
+  #define hh gg
+  #pragma weak hh
+  #undef hh
+  extern "C" int gg();
+  extern "C" int hh();
+  int (*z)() = hh;
+  ```
 
 **The reasons** (`NotPlain`, one table of words) name the first cause in
 the order of the initializer. They are given for *early static* and
