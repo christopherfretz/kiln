@@ -9946,9 +9946,27 @@ Ownership projection fails closed:
   edited view (after rename and re-home; in an opening split, the namespace of
   each one's segment): one namespace answers it, more than one refuses with
   `QualifierUnstable`. In a session with any `NsCounterfactual::remove` or
-  `add` entry such a row refuses with `NotNamespaceMember`: removal and
-  addition are not modelled for these names. The answer states membership at
-  the end of the unit, not visibility at the row. Shadows of namespace members
+  `add` entry such a row never has an owner: removal and addition are not
+  modelled for these names, and whether the session removes or adds one of the
+  `using`-declarations, using-directives, or enumerations involved is not
+  consulted for them. The row refuses with `QualifierUnstable` (WP-5642) when
+  its routes, compared as in any other session, reach two namespaces, where the
+  place of such a shadow is the edited namespace of its `using`-declaration if
+  a rename or re-home moves that namespace (a namespace that keeps its path has
+  moved too when the edited view merges it with others under another
+  representative, as when one namespace is re-homed to that path and another is
+  renamed to it); when the declarations that its own `using`-declaration
+  introduces have no common namespace (a type and an enumerator of one name;
+  the type follows its own `remove` / `add` entries); or when the edited view
+  itself refuses with that reason (an inline-namespace collision). In every
+  other case, a `NoEvidence` of the edited view included, it refuses with
+  `NotNamespaceMember`, unless a route recorded before the first such shadow
+  refuses, which gives its own reason. Stated limit: the comparison takes the
+  routes in recorded order and ends with `NotNamespaceMember` at the first such
+  shadow whose namespace stays in place (a translation unit always does), so
+  with two moved routes and an unmoved one the refusal depends on whether the
+  unmoved one is recorded last. The answer states membership at the end of the
+  unit, not visibility at the row. Shadows of namespace members
   keep the moved-shadow rule of WP-5242: when the owning `Using` or `UsingEnum`
   declaration moves with a renamed, re-homed, or split namespace in the session
   (including inside an inline or nested namespace of a renamed, re-homed, or
@@ -24846,7 +24864,12 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   scanned/failed nested-name-specifier entries all retain the recorded
   `UsingShadow` in `found`), concept names (concept-ids and type-constraints
   retain the recorded `UsingShadow` in `found`), and unscoped enumerators
-  (WP-4536, WP-5214, WP-5497);
+  (WP-4536, WP-5214, WP-5497). A `using enum` shadow ([enum.udecl]/1) that
+  is a member of a scope the unqualified walk visits is a route like a
+  using-declaration's, whether its enumeration is scoped, unscoped or a
+  class member: `Route::found` is the shadow, and the scope, steps and
+  flags are those of `using E::a;` in its place, at block scope too
+  (WP-5587);
 - a resolved, unqualified, non-member, non-built-in written name in role
   `Type`, `Nns` (type or template component), `Template`, `Base`, `Concept`,
   `MemInit`, or `Expr` naming a namespace-scope variable (`Var`), namespace-scope
@@ -24985,7 +25008,8 @@ while names inside a member-access qualifier's template-argument list or
 their routes; WP-5523),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
-(including `using enum` of a scoped enumeration) stay `NotInScope`.
+that are named through the enumeration (`E::a`), inside its own definition, or
+by class lookup through a member `using enum`, stay `NotInScope`.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -25680,7 +25704,14 @@ performs lookup or instantiates a declaration.
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
   A `using enum` introducer ([enum.udecl]) has no declaration identity
-  key, so a binding through it is `Unknown`.
+  key, so a binding through it is `Unknown`. The reasons are:
+
+  | reason | when |
+  |---|---|
+  | `NoBinding` | the row has no recorded binding, or its tokens are inexact |
+  | `MissingOrigin` | the lookup kept no route to the raw declaration, as for a class member that class lookup found |
+  | `Ambiguous` | the recorded lookup was ambiguous |
+  | `Unkeyable(d)` | `d`, a declaration on the route, has no identity key; for a name that an unqualified or qualified namespace lookup or a block found through `using enum`, `d` is the using-enum-declaration (WP-5587) |
 
 Every name role uses complete, unambiguous route evidence for the
 winner. Ordinary unqualified lookup and qualified lookup can both find
