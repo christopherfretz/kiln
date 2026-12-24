@@ -1,0 +1,187 @@
+15:35-15:36  type  'T' -> T@15:17 in=E@15:27
+15:27-15:28  spec-target  'E' -> E@14:33 in=E@15:27
+15:53-15:54  type  'T' -> T@15:17 in=E::type@15:46
+16:50-16:51  expr  'B' -> B@16:16 in=Et@16:34
+16:53-16:54  type  'T' -> T@16:25 in=Et@16:34
+16:48-16:49  nns  'E' -> E@14:33 in=Et@16:34 routes=ord(::->E@14:33)
+16:57-16:61  type  'type' -> (dependent) q=16:48 in=Et@16:34 dep-lookup=type-member
+16:57-16:61  type  'type' -> E<true, char>::type@15:46 spec=Et@16:34
+16:57-16:61  type  'type' -> E<true, long>::type@15:46 spec=Et@16:34
+16:57-16:61  type  'type' -> E<true, char>::type@15:46 key=alias:Et@16:34<true, char>
+16:57-16:61  type  'type' -> E<true, long>::type@15:46 key=alias:Et@16:34<true, long>
+17:44-17:45  type  'T' -> T@17:17 in=Q::type@17:37
+18:42-18:43  type  'T' -> T@18:17 in=Qt@18:26
+18:40-18:41  nns  'Q' -> Q@17:27 in=Qt@18:26 routes=ord(::->Q@17:27)
+18:46-18:50  type  'type' -> (dependent) q=18:40 in=Qt@18:26 dep-lookup=type-member
+18:46-18:50  type  'type' -> Q<char>::type@17:37 spec=Qt@18:26
+18:46-18:50  type  'type' -> Q<long>::type@17:37 spec=Qt@18:26
+18:46-18:50  type  'type' -> Q<char>::type@17:37 key=alias:Qt@18:26<char>
+18:46-18:50  type  'type' -> Q<long>::type@17:37 key=alias:Qt@18:26<long>
+19:45-19:46  type  'T' -> T@19:17 in=Q2@19:26
+19:42-19:44  template  'Qt' -> Qt@18:26 in=Q2@19:26 routes=ord(::->Qt@18:26)
+19:40-19:41  nns  'Q' -> Q@17:27 in=Q2@19:26 routes=ord(::->Q@17:27)
+19:50-19:54  type  'type' -> (dependent) q=19:40 in=Q2@19:26 dep-lookup=type-member
+19:50-19:54  type  'type' -> Q<char>::type@17:37 spec=Q2@19:26
+19:50-19:54  type  'type' -> Q<char>::type@17:37 key=alias:Q2@19:26<char>
+20:42-20:43  type  'T' -> T@20:17 in=Q3@20:26
+20:40-20:41  nns  'Q' -> Q@17:27 in=Q3@20:26 routes=ord(::->Q@17:27)
+20:46-20:50  type  'type' -> (dependent) q=20:40 in=Q3@20:26 dep-lookup=type-member
+20:46-20:50  type  'type' -> Q<void *>::type@17:37 spec=Q3@20:26
+20:46-20:50  type  'type' -> Q<void *>::type@17:37 key=alias:Q3@20:26<void *>
+21:42-21:43  type  'T' -> T@21:17 in=Bt@21:26
+21:40-21:41  nns  'Q' -> Q@17:27 in=Bt@21:26 routes=ord(::->Q@17:27)
+21:46-21:50  type  'type' -> (dependent) q=21:40 in=Bt@21:26 dep-lookup=type-member
+21:46-21:50  type  'type' -> Q<long>::type@17:37 spec=Bt@21:26
+21:46-21:50  type  'type' -> Q<long>::type@17:37 key=alias:Bt@21:26<long>
+22:55-22:56  type  'T' -> T@22:17 in=Fi::type@22:48
+23:46-23:47  type  'T' -> T@23:20 in=Lt@23:29
+23:43-23:45  nns  'Fi' -> Fi@22:37 in=Lt@23:29 routes=ord(::->Fi@22:37)
+23:53-23:57  type  'type' -> (dependent) q=23:43 in=Lt@23:29 dep-lookup=type-member
+23:53-23:57  type  'type' -> Fi<long, char>::type@22:48 spec=Lt@23:29
+23:53-23:57  type  'type' -> Fi<long, char>::type@22:48 key=alias:Lt@23:29<pack<long, char>...>
+25:54-25:55  nns  'T' -> T@25:17 in=One@25:85
+25:57-25:58  expr  'x' -> (dependent) q=25:54 in=One@25:85 dep-lookup=type-member
+25:57-25:58  expr  'x' -> A::x@13:16 spec=One@25:85
+25:57-25:58  expr  'x' -> A::x@13:16 key=default:One@25:85<A>#1
+25:43-25:44  template  'V' -> V@12:27 in=One@25:85 routes=ord(::->V@12:27)
+25:33-25:35  template  'Et' -> Et@16:34 in=One@25:85 routes=ord(::->Et@16:34)
+25:30-25:32  template  'Qt' -> Qt@18:26 in=One@25:85 routes=ord(::->Qt@18:26)
+25:91-25:92  type  'U' -> U@25:26 in=One::u@25:93
+26:26-26:27  type  'A' -> A@13:8 in=static_assert@26:1 routes=ord(::->A@13:8)
+26:22-26:25  template  'One' -> One@25:85 in=static_assert@26:1 routes=ord(::->One@25:85)
+27:57-27:58  nns  'T' -> T@27:17 in=Two@27:89
+27:60-27:61  expr  'x' -> (dependent) q=27:57 in=Two@27:89 dep-lookup=type-member
+27:60-27:61  expr  'x' -> A::x@13:16 spec=Two@27:89
+27:60-27:61  expr  'x' -> A::x@13:16 key=default:Two@27:89<A>#1
+27:46-27:47  template  'V' -> V@12:27 in=Two@27:89 routes=ord(::->V@12:27)
+27:36-27:38  template  'Et' -> Et@16:34 in=Two@27:89 routes=ord(::->Et@16:34)
+27:33-27:35  template  'Qt' -> Qt@18:26 in=Two@27:89 routes=ord(::->Qt@18:26)
+27:30-27:32  template  'Q2' -> Q2@19:26 in=Two@27:89 routes=ord(::->Q2@19:26)
+27:95-27:96  type  'U' -> U@27:26 in=Two::u@27:97
+28:26-28:27  type  'A' -> A@13:8 in=static_assert@28:1 routes=ord(::->A@13:8)
+28:22-28:25  template  'Two' -> Two@27:89 in=static_assert@28:1 routes=ord(::->Two@27:89)
+29:54-29:55  nns  'T' -> T@29:17 in=Pack@29:91
+29:57-29:58  expr  'x' -> (dependent) q=29:54 in=Pack@29:91 dep-lookup=type-member
+29:57-29:58  expr  'x' -> A::x@13:16 spec=Pack@29:91
+29:57-29:58  expr  'x' -> A::x@13:16 key=default:Pack@29:91<A>#1
+29:43-29:44  template  'V' -> V@12:27 in=Pack@29:91 routes=ord(::->V@12:27)
+29:33-29:35  template  'Et' -> Et@16:34 in=Pack@29:91 routes=ord(::->Et@16:34)
+29:30-29:32  template  'Lt' -> Lt@23:29 in=Pack@29:91 routes=ord(::->Lt@23:29)
+29:98-29:99  type  'U' -> U@29:26 in=Pack::u@29:100
+30:27-30:28  type  'A' -> A@13:8 in=static_assert@30:1 routes=ord(::->A@13:8)
+30:22-30:26  template  'Pack' -> Pack@29:91 in=static_assert@30:1 routes=ord(::->Pack@29:91)
+31:44-31:45  nns  'T' -> T@31:17 in=Plain@31:62
+31:47-31:48  expr  'x' -> (dependent) q=31:44 in=Plain@31:62 dep-lookup=type-member
+31:47-31:48  expr  'x' -> A::x@13:16 spec=Plain@31:62
+31:47-31:48  expr  'x' -> A::x@13:16 key=default:Plain@31:62<A>#1
+31:33-31:34  template  'V' -> V@12:27 in=Plain@31:62 routes=ord(::->V@12:27)
+31:30-31:32  template  'Q3' -> Q3@20:26 in=Plain@31:62 routes=ord(::->Q3@20:26)
+31:70-31:71  type  'U' -> U@31:26 in=Plain::u@31:72
+32:28-32:29  type  'A' -> A@13:8 in=static_assert@32:1 routes=ord(::->A@13:8)
+32:22-32:27  template  'Plain' -> Plain@31:62 in=static_assert@32:1 routes=ord(::->Plain@31:62)
+33:1-33:3  template  'Bt' -> Bt@21:26 in=before@33:10 routes=ord(::->Bt@21:26)
+34:54-34:55  nns  'T' -> T@34:17 in=Before@34:85
+34:57-34:58  expr  'x' -> (dependent) q=34:54 in=Before@34:85 dep-lookup=type-member
+34:57-34:58  expr  'x' -> A::x@13:16 spec=Before@34:85
+34:57-34:58  expr  'x' -> A::x@13:16 key=default:Before@34:85<A>#1
+34:43-34:44  template  'V' -> V@12:27 in=Before@34:85 routes=ord(::->V@12:27)
+34:33-34:35  template  'Et' -> Et@16:34 in=Before@34:85 routes=ord(::->Et@16:34)
+34:30-34:32  template  'Bt' -> Bt@21:26 in=Before@34:85 routes=ord(::->Bt@21:26)
+34:94-34:95  type  'U' -> U@34:26 in=Before::u@34:96
+35:29-35:30  type  'A' -> A@13:8 in=static_assert@35:1 routes=ord(::->A@13:8)
+35:22-35:28  template  'Before' -> Before@34:85 in=static_assert@35:1 routes=ord(::->Before@34:85)
+36:1-36:3  template  'Qt' -> Qt@18:26 in=after@36:10 routes=ord(::->Qt@18:26)
+37:1-37:3  template  'Lt' -> Lt@23:29 in=after_pack@37:16 routes=ord(::->Lt@23:29)
+38:1-38:3  template  'Q3' -> Q3@20:26 in=after_plain@38:12 routes=ord(::->Q3@20:26)
+keys  key=alias:Bt@21:26<long> rows=1 unaccounted=0 cert=1
+keys  key=alias:Bt@21:26<long> place=subst:default:Before@34:85<A>#1
+keys  key=alias:Bt@21:26<long> place=written:template@33:1
+keys  key=alias:Bt@21:26<long> made=spec:21:46-21:50 type 'type' -> Q<long>::type@17:37 spec=Bt@21:26
+keys  key=alias:Bt@21:26<long> root[0]=typename Q<long>::type
+keys  key=alias:Et@16:34<true, char> rows=1 unaccounted=0 cert=1
+keys  key=alias:Et@16:34<true, char> place=subst:default:Two@27:89<A>#1
+keys  key=alias:Et@16:34<true, char> place=written:template@27:36
+keys  key=alias:Et@16:34<true, char> made=spec:16:57-16:61 type 'type' -> E<true, char>::type@15:46 spec=Et@16:34
+keys  key=alias:Et@16:34<true, char> root[0]=typename E<true, char>::type
+keys  key=alias:Et@16:34<true, long> rows=1 unaccounted=0 cert=1
+keys  key=alias:Et@16:34<true, long> place=subst:default:Before@34:85<A>#1
+keys  key=alias:Et@16:34<true, long> place=subst:default:One@25:85<A>#1
+keys  key=alias:Et@16:34<true, long> place=subst:default:Pack@29:91<A>#1
+keys  key=alias:Et@16:34<true, long> place=written:template@25:33
+keys  key=alias:Et@16:34<true, long> place=written:template@29:33
+keys  key=alias:Et@16:34<true, long> place=written:template@34:33
+keys  key=alias:Et@16:34<true, long> made=spec:16:57-16:61 type 'type' -> E<true, long>::type@15:46 spec=Et@16:34
+keys  key=alias:Et@16:34<true, long> root[0]=typename E<true, long>::type
+keys  key=alias:Lt@23:29<pack<long, char>...> rows=1 unaccounted=0 cert=1
+keys  key=alias:Lt@23:29<pack<long, char>...> place=subst:default:Pack@29:91<A>#1
+keys  key=alias:Lt@23:29<pack<long, char>...> place=written:template@37:1
+keys  key=alias:Lt@23:29<pack<long, char>...> made=spec:23:53-23:57 type 'type' -> Fi<long, char>::type@22:48 spec=Lt@23:29
+keys  key=alias:Lt@23:29<pack<long, char>...> root[0]=typename Fi<long, char>::type
+keys  key=alias:Q2@19:26<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:Q2@19:26<char> delegation=alias:Qt@18:26<char>
+keys  key=alias:Q2@19:26<char> place=subst:default:Two@27:89<A>#1
+keys  key=alias:Q2@19:26<char> made=spec:19:50-19:54 type 'type' -> Q<char>::type@17:37 spec=Q2@19:26
+keys  key=alias:Q2@19:26<char> root[0]=typename Q<Qt<char>>::type
+keys  key=alias:Q3@20:26<void *> rows=1 unaccounted=0 cert=1
+keys  key=alias:Q3@20:26<void *> place=subst:default:Plain@31:62<A>#1
+keys  key=alias:Q3@20:26<void *> place=written:template@38:1
+keys  key=alias:Q3@20:26<void *> made=spec:20:46-20:50 type 'type' -> Q<void *>::type@17:37 spec=Q3@20:26
+keys  key=alias:Q3@20:26<void *> root[0]=typename Q<void *>::type
+keys  key=alias:Qt@18:26<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:Qt@18:26<char> place=subst:alias:Q2@19:26<char>
+keys  key=alias:Qt@18:26<char> place=subst:default:Two@27:89<A>#1
+keys  key=alias:Qt@18:26<char> place=written:template@27:30
+keys  key=alias:Qt@18:26<char> made=spec:18:46-18:50 type 'type' -> Q<char>::type@17:37 spec=Qt@18:26
+keys  key=alias:Qt@18:26<char> root[0]=typename Q<char>::type
+keys  key=alias:Qt@18:26<long> rows=1 unaccounted=0 cert=1
+keys  key=alias:Qt@18:26<long> place=subst:default:One@25:85<A>#1
+keys  key=alias:Qt@18:26<long> place=written:template@36:1
+keys  key=alias:Qt@18:26<long> made=spec:18:46-18:50 type 'type' -> Q<long>::type@17:37 spec=Qt@18:26
+keys  key=alias:Qt@18:26<long> root[0]=typename Q<long>::type
+keys  key=default:Before@34:85<A>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:Before@34:85<A>#1 delegation=alias:Et@16:34<true, long>
+keys  key=default:Before@34:85<A>#1 delegation=alias:Bt@21:26<long>
+keys  key=default:Before@34:85<A>#1 place=written:template@35:22
+keys  key=default:Before@34:85<A>#1 made=spec:34:57-34:58 expr 'x' -> A::x@13:16 spec=Before@34:85
+keys  key=default:Before@34:85<A>#1 root[0]=Bt<Et<sizeof(V<decltype(A::x)> *) != 0, long>>
+keys  key=default:One@25:85<A>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:One@25:85<A>#1 delegation=alias:Et@16:34<true, long>
+keys  key=default:One@25:85<A>#1 delegation=alias:Qt@18:26<long>
+keys  key=default:One@25:85<A>#1 place=written:template@26:22
+keys  key=default:One@25:85<A>#1 made=spec:25:57-25:58 expr 'x' -> A::x@13:16 spec=One@25:85
+keys  key=default:One@25:85<A>#1 root[0]=Qt<Et<sizeof(V<decltype(A::x)> *) != 0, long>>
+keys  key=default:Pack@29:91<A>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:Pack@29:91<A>#1 delegation=alias:Et@16:34<true, long>
+keys  key=default:Pack@29:91<A>#1 delegation=alias:Lt@23:29<pack<long, char>...>
+keys  key=default:Pack@29:91<A>#1 place=written:template@30:22
+keys  key=default:Pack@29:91<A>#1 made=spec:29:57-29:58 expr 'x' -> A::x@13:16 spec=Pack@29:91
+keys  key=default:Pack@29:91<A>#1 root[0]=Lt<Et<sizeof(V<decltype(A::x)> *) != 0, long>, char>
+keys  key=default:Plain@31:62<A>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:Plain@31:62<A>#1 delegation=alias:Q3@20:26<void *>
+keys  key=default:Plain@31:62<A>#1 place=written:template@32:22
+keys  key=default:Plain@31:62<A>#1 made=spec:31:47-31:48 expr 'x' -> A::x@13:16 spec=Plain@31:62
+keys  key=default:Plain@31:62<A>#1 root[0]=Q3<V<decltype(A::x)> *>
+keys  key=default:Two@27:89<A>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:Two@27:89<A>#1 delegation=alias:Et@16:34<true, char>
+keys  key=default:Two@27:89<A>#1 delegation=alias:Qt@18:26<char>
+keys  key=default:Two@27:89<A>#1 delegation=alias:Q2@19:26<char>
+keys  key=default:Two@27:89<A>#1 place=written:template@28:22
+keys  key=default:Two@27:89<A>#1 made=spec:27:60-27:61 expr 'x' -> A::x@13:16 spec=Two@27:89
+keys  key=default:Two@27:89<A>#1 root[0]=Q2<Qt<Et<sizeof(V<decltype(A::x)> *) != 0, char>>>
+keys  key=partial:E@15:27<true, char> rows=0 unaccounted=0 cert=1
+keys  key=partial:E@15:27<true, char> place=subst:alias:Et@16:34<true, char>
+keys  key=partial:E@15:27<true, char> root[0]=true
+keys  key=partial:E@15:27<true, char> root[1]=char
+keys  key=partial:E@15:27<true, long> rows=0 unaccounted=0 cert=1
+keys  key=partial:E@15:27<true, long> place=subst:alias:Et@16:34<true, long>
+keys  key=partial:E@15:27<true, long> root[0]=true
+keys  key=partial:E@15:27<true, long> root[1]=long
+token-less  25:67  builtin-conversion -> (builtin) in=One@25:85 how=builtin
+token-less  26:33  builtin-conversion -> (builtin) in=static_assert@26:1 how=builtin
+token-less  27:70  builtin-conversion -> (builtin) in=Two@27:89 how=builtin
+token-less  28:33  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin
+token-less  29:67  builtin-conversion -> (builtin) in=Pack@29:91 how=builtin
+token-less  30:34  builtin-conversion -> (builtin) in=static_assert@30:1 how=builtin
+token-less  32:35  builtin-conversion -> (builtin) in=static_assert@32:1 how=builtin
+token-less  34:67  builtin-conversion -> (builtin) in=Before@34:85 how=builtin
+token-less  35:36  builtin-conversion -> (builtin) in=static_assert@35:1 how=builtin

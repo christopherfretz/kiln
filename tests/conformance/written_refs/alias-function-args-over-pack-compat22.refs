@@ -1,0 +1,28 @@
+14:37-14:38  expr  'B' -> B@14:16 in=nx@14:23
+16:34-16:35  type  'T' -> T@16:20 in=P@16:30
+16:32-16:33  template  'L' -> L@13:28 in=P@16:30 routes=ord(::->L@13:28)
+16:78-16:79  nns  'T' -> T@16:20 in=P@16:30
+16:81-16:82  expr  'x' -> (dependent) q=16:78 in=P@16:30 dep-lookup=type-member
+16:67-16:68  template  'V' -> V@10:27 in=P@16:30 routes=ord(::->V@10:27)
+16:54-16:56  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@14:23 found=nx@14:23 in=P@16:30 adl-ns= routes=ord(::->nx@14:23)
+16:109-16:110  type  'T' -> T@16:20 in=P@16:30
+16:43-16:44  template  'I' -> I@12:23 in=P@16:30 routes=ord(::->I@12:23)
+16:41-16:42  template  'L' -> L@13:28 in=P@16:30 routes=ord(::->L@13:28)
+16:30-16:31  spec-target  'P' -> P@15:32 in=P@16:30
+17:19-17:20  type  'A' -> A@11:8 in=static_assert@17:1 routes=ord(::->A@11:8)
+17:22-17:23  type  'A' -> A@11:8 in=static_assert@17:1 routes=ord(::->A@11:8)
+17:17-17:18  template  'L' -> L@13:28 in=static_assert@17:1 routes=ord(::->L@13:28)
+17:28-17:29  template  'I' -> I@12:23 in=static_assert@17:1 routes=ord(::->I@12:23)
+17:34-17:35  template  'I' -> I@12:23 in=static_assert@17:1 routes=ord(::->I@12:23)
+17:26-17:27  template  'L' -> L@13:28 in=static_assert@17:1 routes=ord(::->L@13:28)
+17:15-17:16  nns  'P' -> P@15:32 in=static_assert@17:1 routes=ord(::->P@15:32)
+17:42-17:43  expr  'v' -> P<L<A, A>, L<I<4>, I<4>>>::v@16:141 q=17:15 in=static_assert@17:1
+keys  key=partial:P@16:30<L<pack<A, A>...>, L<pack<I<4>, I<4>>...>> rows=0 unaccounted=2 cert=0
+keys  key=partial:P@16:30<L<pack<A, A>...>, L<pack<I<4>, I<4>>...>> place=written:nns@17:15
+keys  key=partial:P@16:30<L<pack<A, A>...>, L<pack<I<4>, I<4>>...>> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@16:30<L<pack<A, A>...>, L<pack<I<4>, I<4>>...>> root[0]=L<A, A>
+keys  key=partial:P@16:30<L<pack<A, A>...>, L<pack<I<4>, I<4>>...>> root[1]=L<I<noexcept(nx()) * 0 + sizeof(A)>, I<noexcept(nx()) * 0 + sizeof(A)>>
+keys  key=partial:P@16:30<L<pack<A, A>...>, L<pack<I<4>, I<4>>...>> unaccounted-silent=16:81 expr 'x'
+keys  key=partial:P@16:30<L<pack<A, A>...>, L<pack<I<4>, I<4>>...>> unaccounted-misses=1
+token-less  16:45  builtin-conversion -> (builtin) in=P@16:30 how=builtin
+token-less  16:96  builtin-conversion -> (builtin) in=P@16:30 how=builtin

@@ -1,0 +1,27 @@
+11:52-11:53  type  'T' -> T@11:25 in=Pv::type@11:45
+12:51-12:52  expr  'B' -> B@12:16 in=Pa@12:34
+12:54-12:55  type  'T' -> T@12:25 in=Pa@12:34
+12:48-12:50  nns  'Pv' -> Pv@11:34 in=Pa@12:34 routes=ord(::->Pv@11:34)
+12:58-12:62  type  'type' -> (dependent) q=12:48 in=Pa@12:34 dep-lookup=type-member
+12:58-12:62  type  'type' -> Pv<true, long>::type@11:45 spec=Pa@12:34
+12:58-12:62  type  'type' -> Pv<true, long>::type@11:45 key=alias:Pa@12:34<true, long> failed
+13:41-13:42  nns  'T' -> T@13:17 in=f@13:63
+13:44-13:45  expr  'x' -> (dependent) q=13:41 in=f@13:63 dep-lookup=type-member
+13:44-13:45  expr  'x' -> A::x@10:16 key=deduce:f(type-parameter-0-0 *) -> typename Pv<true, long>::type template<type-parameter-0-0><A>#deduce/e1 failed
+13:30-13:31  template  'V' -> V@9:27 in=f@13:63 routes=ord(::->V@9:27)
+13:20-13:22  template  'Pa' -> Pa@12:34 in=f@13:63 routes=ord(::->Pa@12:34)
+13:65-13:66  type  'T' -> T@13:17 in=(anonymous)@13:68
+15:24-15:25  type  'A' -> A@10:8 in=static_assert@15:1 routes=ord(::->A@10:8)
+15:22-15:23  expr  'f' -> f<A>@14:25 found=f@14:25 in=static_assert@15:1 adl-ns= routes=ord(::->f@14:25)
+keys  key=alias:Pa@12:34<true, long> rows=1 unaccounted=0 failed cert=1
+keys  key=alias:Pa@12:34<true, long> fail=sema_access_member at=12:58
+keys  key=alias:Pa@12:34<true, long> place=subst:deduce:f(type-parameter-0-0 *) -> typename Pv<true, long>::type template<type-parameter-0-0><A>#deduce/e1
+keys  key=alias:Pa@12:34<true, long> place=written:template@13:20
+keys  key=alias:Pa@12:34<true, long> made=spec:12:58-12:62 type 'type' -> Pv<true, long>::type@11:45 spec=Pa@12:34
+keys  key=deduce:f(type-parameter-0-0 *) -> typename Pv<true, long>::type template<type-parameter-0-0><A>#deduce/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f(type-parameter-0-0 *) -> typename Pv<true, long>::type template<type-parameter-0-0><A>#deduce/e1 fail=child child=alias:Pa@12:34<true, long>
+keys  key=deduce:f(type-parameter-0-0 *) -> typename Pv<true, long>::type template<type-parameter-0-0><A>#deduce/e1 delegation=alias:Pa@12:34<true, long>
+keys  key=deduce:f(type-parameter-0-0 *) -> typename Pv<true, long>::type template<type-parameter-0-0><A>#deduce/e1 place=written:expr@15:22
+keys  key=deduce:f(type-parameter-0-0 *) -> typename Pv<true, long>::type template<type-parameter-0-0><A>#deduce/e1 discarded-only=candidate:f(type-parameter-0-0 *) -> typename Pv<true, long>::type template<type-parameter-0-0>@13:63 for=written:expr@15:22@15:22
+token-less  13:54  builtin-conversion -> (builtin) in=f@13:63 how=builtin
+token-less  15:40  builtin-conversion -> (builtin) in=static_assert@15:1 how=builtin

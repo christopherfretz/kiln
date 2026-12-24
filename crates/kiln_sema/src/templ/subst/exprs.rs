@@ -6,8 +6,8 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{
-    BinaryOp, CastKind, ExprFlags, ExprKind, ExprNode, GenericAssoc, GenericControl, TypeidOperand,
-    ValueCategory,
+    BinaryOp, CastKind, DeclRefExtra, ExprFlags, ExprKind, ExprNode, GenericAssoc, GenericControl,
+    TypeidOperand, ValueCategory,
 };
 use kiln_ast::ids::{ArgListId, NnsId, RawId};
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -1745,7 +1745,22 @@ impl Substituter<'_, '_, '_> {
         }
         let i = self.find_instantiated_decl(d, loc)?;
         let saved_addr = std::mem::replace(&mut self.sema.address_operand, addr);
-        let r = self.sema.build_decl_ref_qualified(i, loc, None, nns);
+        // The new reference names a specialization and has no written
+        // arguments. An alias argument at 19 must still see that they held
+        // a pack (`Sema::named_args_hold_pack`, WP-6028).
+        let pack_args = self
+            .sema
+            .ast
+            .exprs
+            .decl_ref_extra(e)
+            .and_then(|x| x.template_args)
+            .filter(|_| self.sema.clang_compat < 22 && self.sema.named_args_hold_pack(e));
+        let r = if pack_args.is_some() {
+            let extra = DeclRefExtra { qualifier: nns, template_args: pack_args, found_decl: None };
+            self.sema.build_decl_ref_extra(i, loc, Some(extra))
+        } else {
+            self.sema.build_decl_ref_qualified(i, loc, None, nns)
+        };
         self.sema.address_operand = saved_addr;
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
