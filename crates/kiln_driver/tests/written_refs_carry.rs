@@ -1900,6 +1900,89 @@ static_assert(__is_same(P<S>::Result, int));\n";
     assert_eq!(keyed_lines(&imported, "part.cppm"), expected);
 }
 
+/// The arguments after one that trapped an error but returned a result are
+/// substituted, so the root of a failed match can have argument slots after a
+/// `Failed` one (spec/ast.md §18.14.10, WP-5603). A PCH
+/// snapshot and a module's declaration image carry such a key, and the
+/// loaded lines are the textual ones.
+#[test]
+fn a_failed_slot_before_an_argument_slot_survives_a_pch_and_a_module_image() {
+    use kiln_pp::bmi;
+
+    let dir = scratch("failed-slot-carry");
+    let body = "\
+struct Pub { using type = void; };\n\
+class Prv { using type = void; };\n\
+template <class T> struct Ok { using type = T; };\n\
+template <class T, class = void, class = int> struct N {};\n\
+template <class T> struct N<T, typename T::type, typename Ok<int>::type> {};\n\
+N<Pub> a;\n\
+N<Prv> b;\n";
+    std::fs::write(dir.join("p.h"), format!("\n\n{body}")).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{body}}}\n")).unwrap();
+    std::fs::write(dir.join("plain.cpp"), "int x;\n").unwrap();
+    std::fs::write(dir.join("import.cpp"), "import m;\nint x;\n").unwrap();
+    let compile = |args: &[&str]| {
+        let out = kiln(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        out
+    };
+    let keyed = |out: &Out, file: &str| {
+        let mut l: Vec<String> = out
+            .stdout
+            .lines()
+            .filter(|l| l.contains("key="))
+            .map(|l| l.replace(&format!("{file}:"), ""))
+            .collect();
+        l.sort();
+        l
+    };
+    let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+
+    let plain = keyed(&compile(&[&dump[..], &["-include", "p.h", "plain.cpp"]].concat()), "p.h");
+    let roots: Vec<&str> = plain
+        .iter()
+        .filter(|l| l.contains("<Prv, void, int> root["))
+        .map(|l| l.split_once(" root").unwrap().1)
+        .collect();
+    assert_eq!(roots, ["[0]=Prv", "[1]=failed", "[2]=typename Ok<int>::type"], "{plain:#?}");
+
+    compile(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+    let used = compile(&[&dump[..], &["-include-pch", "p.pch", "plain.cpp"]].concat());
+    assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+    assert_eq!(keyed(&used, "p.h"), plain);
+
+    let text = keyed(&compile(&[&dump[..], &["m.cppm"]].concat()), "m.cppm");
+    compile(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let imported = compile(
+        &[&dump[..], &["-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "import.cpp"]].concat(),
+    );
+    assert!(
+        imported.stderr.contains("imported 'm' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    assert_eq!(keyed(&imported, "m.cppm"), text);
+    assert!(text.iter().any(|l| l.ends_with("root[1]=failed")), "{text:#?}");
+
+    // An image of version 225 holds the earlier roots: it is refused by its
+    // number and the interface is replayed.
+    let mut capsule = bmi::read_file(&dir.join("m.pcm")).unwrap();
+    let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+    image.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
+    std::fs::write(dir.join("v225.pcm"), bmi::write(&capsule)).unwrap();
+    let replayed = compile(
+        &[&dump[..], &["-fkiln-bmi-image", "-fmodule-file=m=v225.pcm", "import.cpp"]].concat(),
+    );
+    let note = format!(
+        "replayed 'm': its declaration image version is 225, expected {}",
+        kiln_sema::MODULE_IMAGE_VERSION
+    );
+    assert!(replayed.stderr.contains(&note), "{}", replayed.stderr);
+    assert!(!replayed.stderr.contains("corrupt"), "{}", replayed.stderr);
+    assert_eq!(keyed(&replayed, "m.cppm"), text);
+}
+
 /// spec/ast.md §18.14.5: a module unit compiled with the table but
 /// without keys, imported from its image by a compile that records keys,
 /// is a `ModuleKeys` gap; one compiled with keys is none, and its names
@@ -3142,6 +3225,82 @@ fn check_token_less_module(dir: &Path) {
         "missing converting-ctor in BMI"
     );
     assert!(via_img.stdout.contains("destructor -> tl::T::~T@"), "missing destructor in BMI");
+}
+
+/// WP-5557 (spec/ast.md §18.16.5, spec/modules.md §11.11): a declaration
+/// image carries the operators a template's `= default` found, but not the
+/// routes they were found by. An importer's specialization therefore says
+/// `routes=incomplete` on the row of a comparison whose operator is found
+/// by unqualified lookup: the row is there, with its target, and does not
+/// look complete. The same import by replay has the route.
+#[test]
+fn importer_specialization_of_defaulted_comparison_has_incomplete_routes_from_module_image() {
+    let dir = scratch("defaulted-cmp-image-routes");
+    std::fs::write(
+        dir.join("cmp.cppm"),
+        "export module cmp;\n\
+         struct E { int v; };\n\
+         namespace n {\n\
+         bool operator==(const E &, const E &);\n\
+         export template <class T> struct L {\n\
+         T m;\n\
+         E e;\n\
+         bool operator==(const L &) const = default;\n\
+         };\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "import cmp;\nbool use(const n::L<int> &a, const n::L<int> &b) { return a == b; }\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let common = ["-std=c++20", "--target=aarch64-unknown-linux-gnu", compat];
+        let image = "-fkiln-bmi-image";
+        let precompile =
+            ["-v", "-fkiln-written-refs", image, "--precompile", "cmp.cppm", "-o", "cmp.pcm"];
+        let built = kiln_verified(&dir, &[&common[..], &precompile].concat());
+        assert_eq!(built.code, 0, "{compat}: {}", built.stderr);
+        assert!(built.stderr.contains("with a declaration image of"), "{compat}: {}", built.stderr);
+        for (mode, routes) in [
+            (image, "incomplete"),
+            ("-fno-kiln-bmi-image", "ord(n@cmp.cppm:3:11->n::operator==@cmp.cppm:4:6)"),
+        ] {
+            let import = [
+                "-v",
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                mode,
+                "-fmodule-file=cmp=cmp.pcm",
+                "use.cpp",
+            ];
+            let out = kiln_verified(&dir, &[&common[..], &import].concat());
+            assert_eq!(out.code, 0, "{compat} {mode}: {}", out.stderr);
+            assert_eq!(
+                out.stderr.contains("imported 'cmp' from its declaration image"),
+                mode == image,
+                "{compat} {mode}: {}",
+                out.stderr
+            );
+            // Every row of the comparison: `m` is built in and has no lookup.
+            let rows: Vec<&str> =
+                out.stdout.lines().filter(|l| l.starts_with("token-less  ")).collect();
+            let at = "in=n::L::operator==@cmp.cppm:8:6 spec=n::L<int>@cmp.cppm:5:34";
+            let want = [
+                format!(
+                    "token-less  cmp.cppm:8:6  defaulted-cmp-member[0] -> (builtin) {at} \
+                     how=builtin routes=none"
+                ),
+                format!(
+                    "token-less  cmp.cppm:8:6  defaulted-cmp-member[1] -> \
+                     n::operator==@cmp.cppm:4:6 {at} how=unqualified adl-ns=:: \
+                     adl-cls=E@cmp.cppm:2:8 adl-bring=::<-E@cmp.cppm:2:8 routes={routes}"
+                ),
+            ];
+            assert_eq!(rows, want, "{compat} {mode}:\n{}", out.stdout);
+        }
+    }
 }
 
 /// WP-3706: `OperLookups::by_stmt` for dependent `CXXForRangeStmt` is carried
@@ -20554,4 +20713,101 @@ export void noninline_check() {
         assert_eq!(bmi_rep.errors, 0, "{compat}: BMI run_front_end had errors");
         assert_eq!(bmi_rep.value, Some(true), "{compat}: BMI closure did not execute");
     }
+}
+
+/// The program of the two tests below: failed keys that hold a `->` on a
+/// function named without a call whose access succeeds only on the call kiln
+/// recovers it with (`T::sf->size`).
+const UNCALLED_ARROW: &str = "\
+struct S { int size; };\n\
+struct F { static S *sf(); S *pm; };\n\
+template <class T, bool N = requires { T::sf->size; } || T::nope> int d(int);\n\
+template <class T> char d(...);\n\
+template <class T, bool N = requires { T(); } && T::sf->size> int e(int);\n\
+template <class T> char e(...);\n\
+inline int f() { return sizeof(d<F>(0)) + sizeof(e<F>(0)); }\n";
+
+/// The keys lines and the keyed rows of `file` in `out`, without its name,
+/// and without the lines of the places that use a key.
+fn uncalled_arrow_keys(out: &Out, file: &str) -> Vec<String> {
+    let mut l: Vec<String> = out
+        .stdout
+        .lines()
+        .filter(|l| l.contains("key=") && !l.contains(" place=") && !l.contains("discarded-only="))
+        .map(|l| l.replace(&format!("{file}:"), ""))
+        .collect();
+    l.sort();
+    l
+}
+
+/// Neither key of [`UNCALLED_ARROW`] has a row for its `->`, and neither is
+/// certified (spec/ast.md §18.14.12, WP-5897).
+fn assert_uncalled_arrow_is_charged(keys: &[String]) {
+    assert!(!keys.iter().any(|l| l.contains("operator  '->' -> ")), "{keys:#?}");
+    for step in ["d(int)", "e(int)"] {
+        let key = format!("key=deduce:{step} ");
+        let of: Vec<_> = keys.iter().filter(|l| l.contains(&key)).collect();
+        let rows: Vec<_> = of.iter().filter(|l| l.contains(" rows=")).collect();
+        assert_eq!(rows.len(), 1, "{keys:#?}");
+        assert!(rows[0].ends_with(" failed cert=0"), "{keys:#?}");
+        assert!(
+            of.iter().any(|l| l.contains("unaccounted-") && l.ends_with(" operator '->'")),
+            "{keys:#?}"
+        );
+    }
+}
+
+/// A failed key whose `->` has no row because its access succeeded only on a
+/// recovered call (spec/ast.md §18.14.12) is the same when its header comes
+/// from a PCH snapshot, also when the unit runs the attempt again. WP-5897
+/// gives the `->` its row, `(unresolved)`, and the key its certificate.
+#[test]
+fn an_uncalled_function_arrow_stays_charged_in_a_pch_snapshot() {
+    let dir = scratch("uncalled-arrow-pch");
+    std::fs::write(dir.join("p.h"), format!("\n\n{UNCALLED_ARROW}")).unwrap();
+    std::fs::write(dir.join("use.cpp"), "int x = sizeof(d<F>(0)) + sizeof(e<F>(0));\n").unwrap();
+    let compile = |args: &[&str]| {
+        let out = kiln(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        out
+    };
+    let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+    let text = compile(&[&dump[..], &["-include", "p.h", "use.cpp"]].concat());
+    let text = uncalled_arrow_keys(&text, "p.h");
+    assert_uncalled_arrow_is_charged(&text);
+
+    compile(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+    let used = compile(&[&dump[..], &["-include-pch", "p.pch", "use.cpp"]].concat());
+    assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+    assert_eq!(uncalled_arrow_keys(&used, "p.h"), text);
+}
+
+/// As [`an_uncalled_function_arrow_stays_charged_in_a_pch_snapshot`], for a
+/// module's declaration image (WP-5897).
+#[test]
+fn an_uncalled_function_arrow_stays_charged_in_a_module_image() {
+    let dir = scratch("uncalled-arrow-image");
+    std::fs::write(
+        dir.join("m.cppm"),
+        format!("export module m;\nexport {{\n{UNCALLED_ARROW}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("use.cpp"), "import m;\nint x = sizeof(d<F>(0)) + sizeof(e<F>(0));\n")
+        .unwrap();
+    let compile = |args: &[&str]| {
+        let out = kiln(
+            &dir,
+            &[&["-std=c++20", "-fkiln-written-ref-keys", "-fkiln-bmi-image"][..], args].concat(),
+        );
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        out
+    };
+    let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+    let text = uncalled_arrow_keys(&compile(&[&dump[..], &["m.cppm"]].concat()), "m.cppm");
+    assert_uncalled_arrow_is_charged(&text);
+
+    compile(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+    let used = compile(&[&dump[..], &["-fmodule-file=m=m.pcm", "use.cpp"]].concat());
+    assert!(used.stderr.contains("imported 'm' from its declaration image"), "{}", used.stderr);
+    assert_eq!(uncalled_arrow_keys(&used, "m.cppm"), text);
 }

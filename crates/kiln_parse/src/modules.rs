@@ -321,6 +321,7 @@ impl Parser<'_, '_> {
             true
         } else {
             self.parse_external_declaration();
+            self.s.note_lexical_body(e, loc, self.prev_lo());
             false
         };
         self.ext_locus(Some(e), loc);

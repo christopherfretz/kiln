@@ -2745,9 +2745,9 @@ impl SemEquiv<'_> {
     /// `[expr.reflect]/6` (`Ast::reflection_type`), projects every entity,
     /// template, value, object, base-specifier, function-parameter, and
     /// declaration-attached annotation under `R`, and fails closed
-    /// (`ReferentUnmapped`) only for unpopulated Oven-only `DataMemberSpec`
-    /// handles (not yet mirrored into `ReflectionTable::dms`) and
-    /// base-specifier/unattached annotations.
+    /// (`ReferentUnmapped`) for base-specifier, unattached and unevaluated
+    /// annotations and for a `DataMemberSpec` whose description is not in
+    /// `ReflectionTable::dms` (every finished parse has it there).
     #[allow(clippy::too_many_lines, reason = "exhaustive Reflectee comparator across all 12 kinds")]
     fn same_reflection(&mut self, ia: ReflectionId, ib: ReflectionId, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
@@ -2831,8 +2831,8 @@ impl SemEquiv<'_> {
                     self.old_ast.reflections.dms(da).cloned(),
                     self.new_ast.reflections.dms(db).cloned(),
                 ) else {
-                    // Unpopulated Oven-only `DataMemberSpec` (not mirrored into
-                    // `ReflectionTable::dms` under `-fsyntax-only`): fail closed.
+                    // No description: the parse has not finished, or a
+                    // caller replaced the table. Fail closed.
                     return SigCheck::ReferentUnmapped;
                 };
                 if a.alignment != b.alignment

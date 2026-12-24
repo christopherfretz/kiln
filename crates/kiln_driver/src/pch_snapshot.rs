@@ -519,9 +519,17 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
-/// Version 361 (WP-5749) has three new diagnostic ids (`DiagId`'s schema
+/// Version 362 (WP-5764) carries the definition-only routes of
+/// member-access qualifier components (`WrittenRefsSection::def_only`) and
+/// their site form in the transient walk provenance.
+/// Version 363 (WP-5596) carries the overlay of the lexical lists
+/// (`Ast::lexical_lists`).
+/// Version 369 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Earlier snapshots hold the old roots.
+/// Version 370 (WP-5749) has two new diagnostic ids (`DiagId`'s schema
 /// hash).
-pub(crate) const FORMAT_VERSION: u32 = 361;
+pub(crate) const FORMAT_VERSION: u32 = 370;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -787,6 +795,11 @@ const MEMBER_ALIAS_KEY_POLICY: &str = "4";
 const BLOCK_DIRECTIVE_LOOKUP: &str = "block using-directive lookup";
 const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 
+/// The producer compared the subobjects of a template's defaulted comparison
+/// with the operators unqualified lookup finds at its `= default` (WP-5557).
+const DEFAULTED_CMP_LOOKUP: &str = "defaulted comparison lookup";
+const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
+
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot
 /// without them; one that does not accepts either.
@@ -879,6 +892,7 @@ fn identity_and_list(
         add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
+        add(DEFAULTED_CMP_LOOKUP, DEFAULTED_CMP_LOOKUP_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
@@ -1267,6 +1281,11 @@ fn cxx_policy_difference(
                 BLOCK_DIRECTIVE_LOOKUP,
                 BLOCK_DIRECTIVE_LOOKUP_POLICY,
                 "block using-directive lookup differs",
+            ),
+            (
+                DEFAULTED_CMP_LOOKUP,
+                DEFAULTED_CMP_LOOKUP_POLICY,
+                "defaulted comparison lookup differs",
             ),
             (
                 DESTRUCTOR_WRITTEN_TYPES,
