@@ -49867,8 +49867,8 @@ constexpr bool r = C<short>;
 
 /// WP-5599: a default template argument that depends on no parameter is
 /// decided where it is written and has no key, and a member template of a
-/// class specialization (`pick<isp_v<short>>::tt`) keeps no qualifier as an
-/// argument. Nothing tells the constraint what decided them, so its key is
+/// class specialization (`pick<isp_v<short>>::tt`) keeps no qualifier as a
+/// default. Nothing tells the constraint what decided them, so its key is
 /// charged; a default that names nothing leaves it certified.
 #[test]
 fn wp5599_fixed_default_argument_charges_a_constraint() {
@@ -49880,12 +49880,6 @@ fn wp5599_fixed_default_argument_charges_a_constraint() {
         (
             "template <class T, template <class> class U = pick<isp_v<short>>::tt>",
             "bv<short>",
-            "pick<true>::tt",
-            false,
-        ),
-        (
-            "template <class T, template <class> class U>",
-            "bv<short, pick<isp_v<short>>::tt>",
             "pick<true>::tt",
             false,
         ),
@@ -49909,6 +49903,60 @@ static_assert(C<short> == (sizeof({ask}) == 4));
                 let w = ConstraintKeys::parse(&unit, compat);
                 let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
                 assert_eq!(w.certified("sat:C<short>"), Some(certified), "{ctx}");
+            }
+        }
+    }
+}
+
+/// WP-5599: where a constraint writes a member template of a class
+/// specialization, the qualifier (`pick<isp_v<long>>`) is kept. So the key
+/// leads to what the qualifier names, and one that names nothing leaves the
+/// key certified. In the last three forms the member template is an argument
+/// of a class whose value is used: the key is charged and still leads there.
+#[test]
+fn wp5599_member_template_leads_to_its_qualifier() {
+    const Q: &str = "pick<isp_v<long>>";
+    let leads = |certified, reached| (Some(certified), reached);
+    for (constraint, expected) in [
+        (format!("{Q}::template tt<T>::v"), leads(true, true)),
+        (format!("{Q}::template tt<short>::v"), leads(true, true)),
+        (format!("{Q}::template in<int>::template tt<T>::v"), leads(true, true)),
+        (format!("requires {{ typename {Q}::template tt<T>; }}"), leads(true, true)),
+        (format!("sizeof(two<short, {Q}::template tt>) > 2"), leads(true, true)),
+        ("pick<true>::template tt<T>::v".to_owned(), leads(true, false)),
+        (format!("ho<{Q}::template tt>::v && sizeof(T) == 2"), leads(false, true)),
+        (format!("Ho<{Q}::template tt>::template Inner<T>::v"), leads(false, true)),
+        (
+            format!("ho<Ho<{Q}::template tt>::template Inner>::v && sizeof(T) == 2"),
+            leads(false, true),
+        ),
+    ] {
+        for size in [1, 8] {
+            let unit = format!(
+                "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <bool> struct pick {{
+  template <class T> struct tt {{ static constexpr bool v = sizeof(T) > 0; }};
+  template <class> struct in {{ template <class T> struct tt {{ static constexpr bool v = sizeof(T) > 0; }}; }};
+}};
+template <template <class> class X> struct ho {{ static constexpr bool v = X<short>::v; }};
+template <template <class> class X> struct Ho {{
+  template <class T> struct Inner {{ static constexpr bool v = X<T>::v; }};
+}};
+template <class T, template <class> class X> constexpr int two = 5;
+template <class T> concept C = {constraint};
+static_assert(C<short>);
+"
+            );
+            for compat in [19, 22] {
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
+                let got = (
+                    w.certified("sat:C<short>"),
+                    w.reaches("sat:C<short>", "var-init:isp_v<long>"),
+                );
+                assert_eq!(got, expected, "{ctx}");
             }
         }
     }

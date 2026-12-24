@@ -631,8 +631,9 @@ impl Sema<'_, '_> {
 
     /// The expressions written in template argument `a`: an expression
     /// argument itself, those in a type argument, a template name's
-    /// qualifier, a pack's elements. A converted value is a leaf; a
-    /// canonical profile (no expression) is `false`.
+    /// qualifier, a pack's elements. A converted value is a leaf. `false`
+    /// for a canonical profile (no expression) and for a member template of a
+    /// class template specialization: as an argument it keeps no qualifier.
     fn arg_operands(&self, a: TemplateArg, held: &mut Vec<ExprId>, depth: u32) -> bool {
         if depth > MAX_TYPE_DEPTH {
             return false;
@@ -642,7 +643,11 @@ impl Sema<'_, '_> {
             ArgView::Null | ArgView::Value { .. } => true,
             ArgView::Type(t) => self.type_operands(t, held, d),
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
-                self.template_name_operands(n, held, d)
+                let parent = |&d: &DeclId| self.ast.semantic_parent(d);
+                let lost = matches!(self.ast.types.template_name_view(n), TemplateName::Template(t)
+                    if std::iter::successors(parent(&t), parent)
+                        .any(|outer| self.ast.spec_info(outer).is_some()));
+                !lost && self.template_name_operands(n, held, d)
             }
             ArgView::Expr { expr, .. } => {
                 held.push(expr);
@@ -679,9 +684,8 @@ impl Sema<'_, '_> {
     }
 
     /// The expressions written in template name `n`: a qualified or
-    /// dependent name's qualifier, a splice's operand. `false` for a
-    /// canonical splice profile and for a resolved member template of a class
-    /// template specialization, whose qualifier is not kept.
+    /// dependent name's qualifier, a splice's operand. A canonical splice
+    /// profile is `false`.
     fn template_name_operands(
         &self,
         n: TemplateNameId,
@@ -693,14 +697,8 @@ impl Sema<'_, '_> {
         }
         let d = depth + 1;
         match self.ast.types.template_name_view(n) {
-            TemplateName::Template(t) => {
-                // A resolved member keeps no qualifier. That of a class
-                // specialization can hold expressions.
-                let parent = |&d: &DeclId| self.ast.semantic_parent(d);
-                !std::iter::successors(parent(&t), parent)
-                    .any(|outer| self.ast.spec_info(outer).is_some())
-            }
-            TemplateName::TemplateTemplateParm { .. }
+            TemplateName::Template(_)
+            | TemplateName::TemplateTemplateParm { .. }
             | TemplateName::CanonTemplateTemplateParm { .. }
             | TemplateName::SubstTemplateTemplateParm { .. }
             | TemplateName::SubstTemplateTemplateParmPack { .. }
