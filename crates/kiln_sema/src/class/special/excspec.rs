@@ -80,8 +80,9 @@ impl Sema<'_, '_> {
         }
         if self.uninstantiated_exc.contains_key(&first) {
             self.instantiate_exception_spec(first, at);
-            if self.trait_error_held() && self.uninstantiated_exc.contains_key(&first) {
-                // Put back, or not computed ([`crate::trait_hold`]).
+            if self.trait_computation_void() && self.uninstantiated_exc.contains_key(&first) {
+                // Put back, or not computed ([`crate::trait_hold`]); the
+                // reach is recorded above, and `bail` would do it again.
                 return false;
             }
         } else if self.eval_replay.is_some() {
@@ -143,6 +144,8 @@ impl Sema<'_, '_> {
             inst_depth,
         });
         if self.trait_computation_void() {
+            // Computed at the next use ([`crate::trait_hold`]); the reach
+            // is recorded as by every return that reads no value.
             self.synth.pop();
             return bail(self);
         }
