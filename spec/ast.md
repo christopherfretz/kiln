@@ -29806,13 +29806,21 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     expression, trait operand and template argument with their bases and
     members, and with their destructors where an expression has the
     type; after a virtual call the virtual functions of every class
-    reached. Reaching an entity whose substitution or unevaluated
+    reached, whichever syntax calls it (an operator, a conversion, `delete`,
+    a pointer to member); the base constructor that an inheriting one stands
+    for; the allocation and deallocation functions; and what the value of a
+    template argument points to, also inside an object of class type.
+    Reaching an entity whose substitution or unevaluated
     operand found, by argument-dependent lookup, a function declared
     after the first point marks too: a constraint can depend on it. The
     answer of a satisfaction check is kept, so what the check found
     counts for everything that uses the answer later.
-  - In doubt it marks: a reflection (its queries are not followed), more
-    than 200000 nodes, a use in a member function's body that reaches the
+  - In doubt it marks: the walk follows a kind of expression, statement,
+    declaration, type, template argument or value only by an arm of its own
+    (`kiln_ast` `dump/reached.rs`), and every other kind marks: a
+    reflection (its queries are not followed), a pack or a dependent
+    expression, a coroutine, inline assembly, the address of a label.
+    So do more than 200000 nodes and a use in a member function's body that reaches the
     body of a member function written after it, although the first point
     is after the class.
   - Not seen: a constraint or substitution that succeeds only because of
