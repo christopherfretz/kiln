@@ -243,12 +243,12 @@ impl Sema<'_, '_> {
         // An unqualified friend names a template of the innermost enclosing
         // namespace. kiln and clang take one found in an inline namespace
         // of it for that, and clang drops the attributes; for g++ the friend
-        // declares another template.
+        // declares another template. A qualified one makes no declaration, and
+        // the one it finds is none of a friend.
         let namespace =
             |c: Option<DeclId>| c.and_then(|c| self.namespace_around(c)).map(|n| self.ast.first(n));
         let deeper = template
             && self.ast.decls.get(d).misc().friend() != FriendKind::None
-            && self.ast.decls.lexical_ctx(d) == Some(self.ctx)
             && namespace(self.ast.decls.get(first).ctx()) != namespace(Some(self.ctx));
         if template && self.in_templated_class(Some(self.ctx)) || deeper {
             FriendRule::GivesNone
