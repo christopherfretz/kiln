@@ -25340,7 +25340,10 @@ with that exception.
   written place counts once, however many pack elements it stands for. An
   operand, or a part of the declaration behind a failure, that depends on
   a parameter without such a name (`B<T>`, `sizeof(T)`) counts one per
-  part, at its first template name or parameter. Text that depends on no
+  part, at its first template name or parameter. In a requires-expression
+  that includes a name which depends on a parameter by its declaration only:
+  an alias of the enclosing class template whose type is dependent, another
+  member of it, or that class itself (`sizeof(In)` with `using In = B<T>`). Text that depends on no
   parameter (`B<int>`) is recorded where the template is defined and is
   never skipped. Neither is a name the instantiation of an enclosing class
   already looked up: it has a row for exactly the specialization the

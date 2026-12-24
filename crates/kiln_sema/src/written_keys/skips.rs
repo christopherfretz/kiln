@@ -902,7 +902,9 @@ impl Sema<'_, '_> {
     /// template parameter behind `from` (anywhere when that is not known):
     /// the template name in front of the parameter if there is one, else the
     /// parameter. `own`: only parameters of that template level, without
-    /// that many given ones.
+    /// that many given ones. Without it, a name that a class template declares
+    /// stands for the parameters it depends on
+    /// ([`Self::depends_by_declaration`]).
     pub(super) fn parameter_behind(
         &self,
         names: impl Iterator<Item = WrittenRefId>,
@@ -921,7 +923,7 @@ impl Sema<'_, '_> {
             DeclKind::ParmVar => self.ast.decls.get(d).ty().is_some_and(|t| {
                 self.ast.types.qflags(t).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
             }),
-            _ => false,
+            _ => own.is_none() && self.depends_by_declaration(d),
         };
         let mut template: Option<Loc> = None;
         let mut behind: Vec<WrittenRefId> =
@@ -938,6 +940,31 @@ impl Sema<'_, '_> {
             }
         }
         None
+    }
+
+    /// Whether `d`, no template parameter, depends on one by its declaration:
+    /// a class template's pattern itself, or a member of one (or of a class
+    /// in one), and a type alias only when its type is dependent. No template
+    /// parameter is written where such a name stands (`sizeof(In)` with
+    /// `using In = X<T>`).
+    fn depends_by_declaration(&self, d: DeclId) -> bool {
+        let ast = &self.ast;
+        let of_template =
+            |c| ast.described_template(c).is_some() || ast.partial_spec_info(c).is_some();
+        let decl = ast.decls.get(d);
+        if matches!(decl.kind(), DeclKind::Typedef | DeclKind::TypeAlias) {
+            return decl.ty().is_some_and(|t| {
+                ast.types.qflags(t).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            });
+        }
+        let mut cur = if decl.kind() == DeclKind::CXXRecord { Some(d) } else { decl.ctx() };
+        while let Some(c) = cur {
+            if of_template(c) {
+                return true;
+            }
+            cur = ast.decls.get(c).ctx();
+        }
+        false
     }
 
     /// The expressions written in pattern `region`, outside its body.

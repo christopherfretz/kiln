@@ -556,3 +556,38 @@ static_assert(!fmt::Float<char *>);
         }
     }
 }
+
+/// Behind the failure stands a name that depends on a parameter of the
+/// enclosing class by its declaration only, or a class of the template
+/// itself. g++ completes `X<int>` for each one that has no certificate.
+#[test]
+fn a_name_the_enclosing_class_declares_is_a_parameter() {
+    let forms = [
+        ("using In = X<S>;", "t.foo(sizeof(In))", false),
+        ("typedef X<S> In;", "t.foo(sizeof(In))", false),
+        ("struct In { X<S> x; };", "t.foo(sizeof(In))", false),
+        ("template <class V> using In = X<S>;", "t.foo(sizeof(In<int>))", false),
+        ("template <class V> struct In { X<S> x; };", "t.foo(sizeof(In<int>))", false),
+        ("X<S> x;", "t.foo(sizeof(H))", false),
+        ("using In = int;", "t.foo(sizeof(In))", true),
+        ("using In = X<S>;", "t.foo()", true),
+        ("using In = X<S>;", "t.foo(1)", true),
+    ];
+    for (i, (member, call, cert)) in forms.into_iter().enumerate() {
+        let dir = scratch(&format!("left-enclosing-{i}"));
+        let text = format!(
+            "template <class T> struct X {{ T *p; }};
+template <class S> struct H {{ {member}
+  template <class T> requires (requires(T t) {{ {call}; }}) static int ff(T);
+  template <class T> static int ff(T, ...); }};
+constexpr int z = sizeof(H<int>::ff(static_cast<int *>(nullptr)));
+"
+        );
+        fs::write(dir.join("u.cpp"), text).unwrap();
+        for level in [19, 22] {
+            let dump = kiln(&dir, level, &[&DUMP[..], &["u.cpp"]].concat());
+            let is = said(&dump, "H<int>::ff");
+            assert_eq!(is.cert, cert, "{level} {member} {call}: {is:?}");
+        }
+    }
+}
