@@ -128,6 +128,15 @@ template <class... O> struct Pack {
 PICK(pack_y, Pack<Y, Y>::G(a, b))
 PICK(pack_z, Pack<Z, Z>::G(a, b))
 
+// A partial specialization around it, and a constraint that names a member.
+template <class O> struct Part;
+template <class O> struct Part<O *> {
+  template <class T> static constexpr bool less = O::n < T::n;
+  template <class T> requires(less<T>) struct G { G(T, O) {} };
+};
+PICK(part_y, Part<Y *>::G(a, b))
+PICK(part_z, Part<Z *>::G(a, b))
+
 int main() {
   Y y;
   Z z;
@@ -148,5 +157,6 @@ int main() {
   Def<Y>::H hy{};
   if (dy.k != 2 || hy.k != 2) return 14;
   if (pack_y(z, z, 0) != 1 || pack_z(y, y, 0) != 2) return 10;
+  if (part_y(z, y, 0) != 1 || part_y(y, y, 0) != 2 || part_z(y, z, 0) != 2) return 15;
   return 0;
 }
