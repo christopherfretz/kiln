@@ -150,7 +150,7 @@ impl Sema<'_, '_> {
             let e = self.base_element(q);
             self.defined_record(e).is_some_and(|m| self.holds_nontrivial_closure(m))
         };
-        self.ast.decls.bases(d, &self.ast.lists).iter().any(|b| holds(b.ty))
+        self.ast.decls.bases(d, &self.ast.lists).any(|b| holds(b.ty))
             || self.ast.members(d).any(|m| {
                 self.kind_of(m) == DeclKind::Field && self.ast.decls.get(m).ty().is_some_and(holds)
             })
