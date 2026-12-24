@@ -3,8 +3,8 @@
 // unless the call is the operand of decltype. clang 22 and 19 accept it
 // wherever the result needs no copy, and kiln follows them at both levels.
 // g++ 14 and 16.1 reject every marked line
-// (`invalid abstract return type 'A'`). What WP-5869 rejects is what clang
-// rejects too: see the other abstract-*.cpp here.
+// (`cannot allocate an object of abstract type 'A'`). What WP-5869 rejects is
+// what clang rejects too: see the other abstract-*.cpp here.
 //@ std: c++20
 //@ skip(gcc): g++ rejects the calls, as the standard says (WP-6046)
 struct A {
