@@ -12,7 +12,6 @@ use kiln_ast::expr::{
 use kiln_ast::ids::{ArgListId, NnsId, RawId};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::reflect::Reflectee;
-use kiln_ast::templates::PartialSpecInfo;
 use kiln_ast::types::{ArgView, BuiltinType, Nns, TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
@@ -3235,47 +3234,35 @@ impl Substituter<'_, '_, '_> {
     fn names_pattern_of(&self, ty: QualType, rec: DeclId) -> bool {
         use kiln_ast::types::TypeView;
         let ast = &self.sema.ast;
-        // The canonical type has the default arguments that `ty` omits
-        // (`Sema::dependent_class_spec_type`).
-        let TypeView::TemplateSpecialization { args, .. } =
-            ast.types.view(ast.types.canonical(ty).ty())
-        else {
-            return false;
+        let t = &ast.types;
+        let spec_args = |q: QualType| match t.view(q.ty()) {
+            TypeView::TemplateSpecialization { args, alias: false, .. } => Some(args),
+            _ => None,
         };
-        let mut cur = rec;
-        // A member class template's is instantiated with the class around it.
-        for _ in 0..64 {
-            let Some(p) = self.pattern_of_inst_class(cur) else { return false };
-            let named = match ast.partial_spec_info(p) {
-                Some((_, i)) => self.names_partial_args(args, i),
-                None => {
-                    ast.described_template(p).is_some_and(|t| self.sema.names_own_args(t, args))
-                }
+        let Some(p) = self.pattern_of_inst_class(rec) else { return false };
+        if let Some((_, partial)) = ast.partial_spec_info(p) {
+            // The canonical type has the default arguments that `ty` omits
+            // (`Sema::dependent_class_spec_type`).
+            let flat = |l: ArgListId| {
+                t.args(l).iter().flat_map(|a| match a.view() {
+                    ArgView::Pack(l) => t.args(l),
+                    _ => std::slice::from_ref(a),
+                })
             };
-            if named || p == cur {
-                return named;
-            }
-            cur = p;
+            let canon = |&a: &TemplateArg| t.canonical_arg(a);
+            return spec_args(t.canonical(ty))
+                .is_some_and(|args| flat(args).map(canon).eq(flat(partial.args).map(canon)));
         }
-        false
-    }
-
-    /// Whether the arguments `written` of the pattern are those of partial
-    /// specialization `partial`, given that both are the same once
-    /// substituted: only what depends on a template parameter can differ.
-    fn names_partial_args(&self, written: ArgListId, partial: &PartialSpecInfo) -> bool {
-        let t = &self.sema.ast.types;
-        let flat = |l: ArgListId| {
-            t.args(l).iter().flat_map(|a| match a.view() {
-                ArgView::Pack(l) => t.args(l),
-                _ => std::slice::from_ref(a),
-            })
-        };
-        let fixed = |a| !t.arg_flags(a).intersects(TypeFlags::DEPENDENT_INSTANTIATION);
-        flat(written).count() == flat(partial.args).count()
-            && flat(written)
-                .zip(flat(partial.args))
-                .all(|(&w, &p)| t.canonical_arg(w) == t.canonical_arg(p) || (fixed(w) && fixed(p)))
+        let mut q = ty;
+        while spec_args(q).is_none() {
+            let next = t.desugar_once(q);
+            if next == q {
+                return false;
+            }
+            q = next;
+        }
+        let own = ast.described_template(p);
+        spec_args(q).zip(own).is_some_and(|(args, own)| self.sema.names_own_args(own, args))
     }
 
     /// The object of member access `e`, substituted as `base`, before the

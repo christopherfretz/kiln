@@ -5338,10 +5338,9 @@ here because the GCC cases reaching them are template tests:
   function (`Sema::encloses_with_friends`: for a friend, the class it is
   defined in) and the written arguments are those of the template or
   partial specialization from which the class is instantiated
-  (`Substituter::names_pattern_of`; a member class template's is reached
-  through the instantiations of the classes around it). The arguments
-  compared are the canonical type's, which holds the default ones that
-  the source omits: `C<T *>` names the partial specialization
+  (`Substituter::names_pattern_of`). For a partial specialization the
+  arguments of the canonical type are compared, which holds the default
+  ones that the source omits: `C<T *>` names the partial specialization
   `C<T *, T *>` with `class U = T`, but `C<T *, U>` never.
 
   For `x->N::B::m()` on an `x` of class type, which is

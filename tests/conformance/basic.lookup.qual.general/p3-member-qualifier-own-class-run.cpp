@@ -14,10 +14,10 @@
 //@ stdout: reviewed: 1 1 1 1
 //@ stdout: partial: this 1, *this 1, pointer 1, written 1, alias 1, outside 1, nested 1
 //@ stdout: member template: this 1, pointer 1, written 1, partial 1
-//@ stdout: arguments: pack 1, value 1, constrained 1, template 1, default 1 1 1, pack destructor 1
+//@ stdout: arguments: pack 1, value 1, constrained 1, template 1, default 1 1 1, pack destructor 1, primary 1 1
 //@ stdout: forms: overload 1, template 1, destructor 1, data 1
 //@ stdout: friends: own 1, written 1, partial 1, template 1, lambda 1, of nested 1, known base 1
-//@ stdout: other: parameter 2 2, swapped 2, one twice 2, value 2, dependent name 2, primary 2, outer parameter 2, friend 2, omitted 2
+//@ stdout: other: parameter 2 2, swapped 2, one twice 2, value 2, dependent name 2, primary 2, outer parameter 2, friend 2, omitted 2, no pack 2 2
 extern "C" int printf(const char *, ...);
 int gone;
 struct B1 {
@@ -87,21 +87,28 @@ template <class V> struct Outer {
   };
 };
 
+template <class> struct Z;
 template <class T, class... Ts> struct Pack;
 template <class T, class... Ts> struct Pack<T, int, Ts...> : T {
   int f(Pack<T, int, Ts...> &c) { return c.N::B::m(); }
   int d(Pack<T, int, Ts...> &c) { c.N::B::~B(); return gone; }
+  int other(Pack<T, int> &c) { return c.N::B::m(); }
 };
 template <class T, int I> struct Value;
 template <class T, int I> struct Value<T *, I> : T {
   int f(Value<T *, I> &c) { return c.N::B::m(); }
   int other(Value<T *, I + 0> &c) { return c.N::B::m(); }
 };
+template <class T, int I, template <class> class TT, int... Is> struct Primary : T {
+  typedef Primary<T, I, TT, Is...> Self;
+  int f(Primary<T, I, TT, Is...> &c) { return c.N::B::m(); }
+  int g(Self &c) { return c.N::B::m(); }
+  int other(Primary<T, I, TT> &c) { return c.N::B::m(); }
+};
 template <class T> struct Constrained {};
 template <class T> requires (sizeof(T) > 0) struct Constrained<T> : T {
   int f(Constrained<T> &c) { return c.N::B::m(); }
 };
-template <class> struct Z;
 template <template <class> class TT, class T> struct Templ;
 template <template <class> class TT, class T> struct Templ<TT, T *> : T {
   int f(Templ<TT, T *> &c) { return c.N::B::m(); }
@@ -158,14 +165,16 @@ int main() {
          inp.written(inp));
   Pack<X, int, char> pk;
   Value<X *, 3> v;
+  Primary<X, 3, Z> pr;
+  Pack<X, int> none;
   Constrained<X> cs;
   Templ<Z, X *> tt;
   Default<X *> df;
   SameDefault<X *> sd;
   MadeDefault<X *> md;
   OtherDefault<X *> od;
-  printf("arguments: pack %d, value %d, constrained %d, template %d, default %d %d %d, pack destructor %d\n", pk.f(pk),
-         v.f(v), cs.f(cs), tt.f(tt), df.f(df), sd.f(sd), md.f(md), pk.d(object<Pack<X, int, char>>()));
+  printf("arguments: pack %d, value %d, constrained %d, template %d, default %d %d %d, pack destructor %d, primary %d %d\n", pk.f(pk),
+         v.f(v), cs.f(cs), tt.f(tt), df.f(df), sd.f(sd), md.f(md), pk.d(object<Pack<X, int, char>>()), pr.f(pr), pr.g(pr));
   printf("forms: overload %d, template %d, destructor %d, data %d\n", p.overload(), p.templ(),
          p.destructor(object<Part<X *>>()), p.data());
   Own<X> o;
@@ -175,7 +184,7 @@ int main() {
          of_known(&kb));
   Two<X *, X *> two;
   Outer<X>::In<X> xx;
-  printf("other: parameter %d %d, swapped %d, one twice %d, value %d, dependent name %d, primary %d, outer parameter %d, friend %d, omitted %d\n",
+  printf("other: parameter %d %d, swapped %d, one twice %d, value %d, dependent name %d, primary %d, outer parameter %d, friend %d, omitted %d, no pack %d %d\n",
          o.parameter(o), p.parameter(p), two.swapped(two), two.twice(two), v.other(v), o.name(o), p.primary(&p),
-         xx.outer_parameter(xx), of_other(&o, X{}), od.omitted(od));
+         xx.outer_parameter(xx), of_other(&o, X{}), od.omitted(od), none.other(none), pr.other(pr));
 }

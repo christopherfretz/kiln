@@ -197,9 +197,7 @@ impl Sema<'_, '_> {
             }
             // A specialization of a friend template: the template is in `c`.
             let d = self.ast.spec_info(d).map_or(d, |(_, i)| i.template);
-            // Of a member defined outside its class, the class.
-            let class = |&x: &DeclId| kiln_ast::assoc::is_class_kind(self.kind_of(x));
-            cur = self.ast.decls.lexical_ctx(d).filter(class).or(self.ast.decls.get(d).ctx());
+            cur = self.ast.decls.lexical_ctx(d);
         }
         false
     }
