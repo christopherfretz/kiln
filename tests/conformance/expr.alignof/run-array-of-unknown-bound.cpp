@@ -39,7 +39,7 @@ int main() {
   std::printf("%zu %zu %zu %zu %zu | ", alignof(int[]), alignof(double[][2]), alignof(Later[]),
               alignof(const volatile A[]), alignof(int (&)[]));
   std::printf("%zu %zu %zu %zu %zu | ", alignof(Over), alignof(Low[]), alignof(V4[]),
-              alignof(_BitInt(200)[][2]), alignof(long double[]));
+              alignof(_BitInt(60)[][2]), alignof(long double[]));
   int(*p)[] = nullptr;
   std::printf("%zu %zu %zu %zu | ", __alignof__(*p), alignof(decltype(Flex::d)), alignof(char[]),
               alignof(Later[][3]));

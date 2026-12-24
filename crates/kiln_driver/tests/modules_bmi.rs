@@ -713,6 +713,11 @@ export constexpr GA *none = nullptr;
 export constexpr bool is_none = none == nullptr;
 export enum E { A, B = ((E(*)[3])0 == nullptr), C = 1LL << 40 };
 export constexpr E big = C;
+export constexpr unsigned long unbounded = alignof(S[][3]), unbounded_int = alignof(int[]);
+template <class T> struct Pair { T a, b; };
+export struct Cell { _Atomic(Pair<int>) v; char z; };
+export constexpr unsigned long cell = sizeof(Cell);
+export template <class T> struct Slot { _Atomic(Pair<T>) v; char z; };
 ",
     )
     .unwrap();
@@ -725,6 +730,8 @@ struct G { double x, y; };
 static_assert(sizeof(GA) == 48 && alignof(GA) == 8);
 static_assert(size == 48 && sizeof(S[3]) == 48 && second(rows) == 12);
 static_assert(big == C && sizeof(E[3]) == 24);
+static_assert(unbounded == 8 && unbounded_int == 4 && alignof(G[]) == 8);
+static_assert(cell == 16 && sizeof(Cell) == 16 && sizeof(Slot<short>) == 8);
 int array[size == sizeof(rows[0]) ? 1 : -1];
 ",
     )

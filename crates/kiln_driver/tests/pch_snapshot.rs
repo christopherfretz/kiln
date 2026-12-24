@@ -178,6 +178,11 @@ inline constexpr unsigned long size = sizeof(D[3]);
 enum E { A, B = ((E(*)[3])0 == nullptr), C = 1LL << 40 };
 inline constexpr E big = C;
 enum { bound = sizeof(E[3]) };
+inline constexpr unsigned long unbounded = alignof(D[]);
+template <class T> struct Pair { T a, b; };
+struct Cell { _Atomic(Pair<int>) v; char z; };
+inline constexpr unsigned long cell = sizeof(Cell);
+template <class T> struct Slot { _Atomic(Pair<T>) v; char z; };
 ",
         )
         .unwrap();
@@ -191,6 +196,8 @@ constexpr const S (*p)[3] = k;
 static_assert(p[1][2].b == 12 && &p[1] - &p[0] == 1);
 static_assert(size == 48 && sizeof(D[3]) == 48);
 static_assert(sizeof(E[3]) == 24 && bound == 24 && big == C);
+static_assert(unbounded == 8 && alignof(S[]) == 8 && alignof(D[][2]) == 8);
+static_assert(cell == 16 && sizeof(Cell) == 16 && sizeof(Slot<short>) == 8);
 int array[bound == 24 ? 1 : -1];
 ",
         )
