@@ -6604,6 +6604,13 @@ impl Sema<'_, '_> {
                     // `InitializeTemporary`), for a glvalue arm's copy as
                     // for the elidable copy of a prvalue arm.
                     Ok(x) if !self.is_err_expr(x) => {
+                        // [class.abstract]/3: the copy is an object of
+                        // an abstract class.
+                        let at = self.begin_loc(a);
+                        if x != a && self.require_non_abstract_alloc(at, ty) {
+                            self.propagate_selection_attempts(attempts);
+                            return self.recover_err(&[c, t, f], loc);
+                        }
                         let has_new_tl = self.records_written_refs()
                             && self.ast.written_refs.token_less_len_raw() > raw_tl_mark;
                         self.finish_cond_arm_conversion(

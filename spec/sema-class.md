@@ -1173,6 +1173,8 @@ virtual base 'A'`).
   An init-capture's class is instantiated before the check, so
   `[x = ref_to_specialization()]` is rejected even when nothing completed the
   class before (`abstract-class-instantiated-by-initializer.cpp`).
+  The conditional operator's copy of an lvalue operand into a prvalue result
+  is checked at the operand (`abstract-conditional-copy.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.
