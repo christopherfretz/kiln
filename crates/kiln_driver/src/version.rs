@@ -32,6 +32,52 @@ pub const PATCH: u32 = component(env!("CARGO_PKG_VERSION_PATCH"));
 /// for a build from a source archive without either.
 pub const GIT_SHA: Option<&str> = option_env!("KILN_BUILD_GIT_SHA");
 
+/// The identity of this build of kiln, or `None` when the build could not
+/// tell (spec/driver.md "Build identity"; WP-5749). Every file kiln stores
+/// and reads back (a precompiled header, a module file with its
+/// declaration image, a module cache entry) carries it, and a kiln reads
+/// only those of its own identity: which overload is chosen or what a constant evaluates to
+/// can change with any change of kiln, without a change of any file's
+/// layout. This function is the one source of it; [`kiln_pp::bmi::same_build`]
+/// is the one comparison.
+///
+/// It is the digest of kiln's own sources and of `resource/`, the data
+/// kiln reads when it runs (`crates/kiln_driver/build.rs`), so it needs no
+/// git, tells uncommitted changes apart, and is the same for `kiln++` and
+/// for another program that links the same kiln. It is of the files as they
+/// are when the build script runs: a source changed while kiln is built can
+/// be in the binary and not in the digest until the next build. A cargo
+/// feature that changes what a program means is named after it
+/// (`tests/build_identity.rs` lists the features).
+pub fn build_id() -> Option<&'static str> {
+    if env!("KILN_BUILD_SOURCE_DIGEST").is_empty() {
+        None
+    } else if kiln_sema::ODR_VERIFY_MUTATION {
+        Some(concat!(env!("KILN_BUILD_SOURCE_DIGEST"), "+odr-verify-mutation"))
+    } else {
+        Some(env!("KILN_BUILD_SOURCE_DIGEST"))
+    }
+}
+
+/// The last line of `--version` and of `-v`: [`build_id`], its digest cut
+/// to 12 digits unless `full`, and [`GIT_SHA`].
+pub(crate) fn build_line(full: bool) -> String {
+    build_text(build_id(), GIT_SHA, full)
+}
+
+fn build_text(id: Option<&str>, sha: Option<&str>, full: bool) -> String {
+    let Some(id) = id else { return "Build: none".to_owned() };
+    let (digest, mark) = id.split_at(id.find('+').unwrap_or(id.len()));
+    let digest = if full { digest } else { digest.get(..12).unwrap_or(digest) };
+    with_sha(&format!("Build: {digest}{mark}"), sha)
+}
+
+/// [`build_id`] as a stored file spells it: empty for none, which
+/// [`kiln_pp::bmi::same_build`] never accepts.
+pub(crate) fn build_field() -> &'static str {
+    build_id().unwrap_or_default()
+}
+
 /// `(major, minor, patch)`.
 pub const fn triple() -> (u32, u32, u32) {
     (MAJOR, MINOR, PATCH)
@@ -90,6 +136,20 @@ mod tests {
         let core = VERSION.split(['-', '+']).next().unwrap();
         assert_eq!(core, format!("{MAJOR}.{MINOR}.{PATCH}"));
         assert_eq!(triple(), (MAJOR, MINOR, PATCH));
+    }
+
+    #[test]
+    fn build_text_forms() {
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(build_text(Some(id), Some("0a1b2c3"), false), "Build: 0123456789ab (0a1b2c3)");
+        assert_eq!(build_text(Some(id), None, true), format!("Build: {id}"));
+        let marked = format!("{id}+odr-verify-mutation");
+        let short = "Build: 0123456789ab+odr-verify-mutation";
+        assert_eq!(build_text(Some(&marked), None, false), short);
+        assert_eq!(build_text(None, Some("0a1b2c3"), true), "Build: none");
+        let digest = env!("KILN_BUILD_SOURCE_DIGEST");
+        assert!(digest.len() == 32 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "{digest}");
+        assert_eq!(build_id().unwrap().contains('+'), kiln_sema::ODR_VERIFY_MUTATION);
     }
 
     #[test]
