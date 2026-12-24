@@ -2231,15 +2231,12 @@ export inline constexpr int sum = va<int> + vb<int>;
 ";
     // An alias naming such a variable keeps a module out of an image.
     let aliases = |export: &str, names: [&str; 3]| -> String {
-        ["va<T>", "vb<T>", "vc<T>"]
-            .iter()
-            .zip(names)
-            .map(|(v, n)| {
-                format!(
-                    "{export}template <class T> using {n} = I<{v}>;\n{export}using {n}i = {n}<int>;\n"
-                )
-            })
-            .collect()
+        let one = |(v, n)| {
+            format!(
+                "{export}template <class T> using {n} = I<{v}>;\n{export}using {n}i = {n}<int>;\n"
+            )
+        };
+        ["va<T>", "vb<T>", "vc<T>"].iter().zip(names).map(one).collect::<Vec<_>>().concat()
     };
     let run = |args: &[&str]| {
         let o = Command::new(kilnpp())
