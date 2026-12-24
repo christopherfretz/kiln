@@ -503,6 +503,8 @@ tests/conformance/temp.friend/p9-constraint-on-enclosing-distinct.cpp unrecorded
 tests/conformance/temp.func.order/p12-undeduced-used-in-non-deduced-context.cpp unrecorded-selection=29
 tests/conformance/temp.func.order/p3-pack-expansion-other-index.cpp unrecorded-selection=31
 tests/conformance/temp.func.order/p4004-probe.cpp unrecorded-selection=3
+tests/conformance/temp.inst/enum-object-in-its-own-list.cpp unrecorded-selection=1
+tests/conformance/temp.inst/enum-same-type-cast-in-its-own-list-run.cpp unrecorded-selection=1
 tests/conformance/temp.inst/layout-specialization-names.cpp unrecorded-selection=1
 tests/conformance/temp.inst/member-elaborated-qualifier-nested-run.cpp unswept:spec-replay=1
 tests/conformance/temp.inst/member-elaborated-qualifier-specialization-run.cpp unrecorded-selection=2
