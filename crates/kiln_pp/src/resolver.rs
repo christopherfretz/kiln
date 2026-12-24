@@ -182,6 +182,15 @@ impl<F: HeaderFs> HeaderSearch<F> {
     /// as [`Found::Absolute`]: it is opened as is; an `_next` form that
     /// continues after a directory finds none, and is recorded as
     /// [`LookupForm::Next`].
+    ///
+    /// Out of line for the profile-guided build of kiln (WP-6225): `r` is
+    /// then a pointer that can be null, and `lookup_index` is read after the
+    /// test for `None` only. Inlined into [`IncludeResolver::resolve`], LLVM
+    /// reads it before that test, as the condition of a `select`. That is
+    /// right for the program, but the profile instrumentation adds each
+    /// condition to a counter, and for `None` the field was never written
+    /// (docs/KNOWN_ISSUES.md "Profile counters").
+    #[inline(never)]
     fn record(&mut self, sm: &SourceManager, req: &IncludeRequest, r: Option<&ResolvedInclude>) {
         let next = matches!(req.kind, IncludeKind::IncludeNext | IncludeKind::HasIncludeNext);
         let found = match r {

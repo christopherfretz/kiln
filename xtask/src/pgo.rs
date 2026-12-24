@@ -12,7 +12,8 @@
 //!    each, through the bench harness's own command construction
 //!    (`bench::train`), writing raw profiles to `<target-dir>/pgo/<flavour>/profiles`;
 //! 3. the merge: `llvm-profdata merge` (the one of rustc's LLVM major,
-//!    found by [`ToolSearch`]) into one `.profdata` file;
+//!    found by [`ToolSearch`]) into one `.profdata` file, and the check
+//!    that no block holds too much of its counts ([`check_counts`]);
 //! 4. the final build with `-Cprofile-use=<absolute path>`.
 //!
 //! `pgo-profile` is steps 1-3 (the pre-step a packager runs before its own,
@@ -517,6 +518,7 @@ pub fn make_profile(
     let cases = train(root, target_dir, &instrumented, &dirs.profiles, verbose)?;
     eprintln!("xtask: PGO step 3/3, merging");
     merge(&tool, &dirs.profiles, out)?;
+    check_profile(&tool, out)?;
     Ok(Made { tool, cases })
 }
 
@@ -799,6 +801,160 @@ pub fn merge(tool: &Profdata, dir: &Path, out: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The most of all counts one block of a sound profile may hold, in
+/// percent. The largest block of the training holds 0.9 %
+/// (`SourceManager::find_expansion`, WP-6225); five times that leaves room
+/// for another host, another architecture and a changed corpus. A damaged
+/// block below the limit does little harm: LLVM optimizes for speed the
+/// blocks that make up 99 % of all counts, and with 5 % of them false that
+/// is still 98.9 % of the true ones. The block that led to this check held
+/// 99.8 %, and nothing else was hot.
+pub const MAX_BLOCK_PERCENT: u8 = 5;
+
+/// How many of the largest blocks [`check_counts`] looks at.
+const WALKED_BLOCKS: usize = 1000;
+
+/// The fewest blocks that ran in a profile of the training: a profile with
+/// less is not one of it (the training runs 112,000 blocks of kiln).
+const MIN_RAN_BLOCKS: usize = 10_000;
+
+/// One block counter of a profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block<'a> {
+    pub count: u64,
+    /// The function's name in the profile (mangled; an internal function's
+    /// has its code unit in front).
+    pub function: &'a str,
+    /// The counter's index in the function.
+    pub counter: usize,
+}
+
+/// The block counters that are not zero in `text`, a profile as
+/// `llvm-profdata merge --text` writes it: per function its name, hash,
+/// number of counters and one counter per line, then value data up to an
+/// empty line. `#` starts a comment, `:` a line of the header.
+pub fn parse_text_profile(text: &str) -> Result<Vec<Block<'_>>, String> {
+    let mut blocks = Vec::new();
+    let mut lines =
+        text.lines().enumerate().filter(|(_, l)| !l.starts_with('#')).map(|(i, l)| (i + 1, l));
+    while let Some((_, function)) = lines.next() {
+        if function.is_empty() || function.starts_with(':') {
+            continue;
+        }
+        let mut number = |what: &str| {
+            let (at, l) = lines
+                .next()
+                .ok_or_else(|| format!("the profile ends before the {what} of {function}"))?;
+            l.parse::<u64>()
+                .map_err(|_| format!("line {at}: `{l}` is no {what} (function {function})"))
+        };
+        number("hash")?;
+        for counter in 0..number("number of counters")? {
+            let count = number("counter")?;
+            if count != 0 {
+                let counter = usize::try_from(counter).map_err(|e| e.to_string())?;
+                blocks.push(Block { count, function, counter });
+            }
+        }
+        for (_, l) in lines.by_ref() {
+            if l.is_empty() {
+                break;
+            }
+        }
+    }
+    Ok(blocks)
+}
+
+/// Whether the counts of a merged profile can be those of the training:
+/// refuses it when a block holds more than [`MAX_BLOCK_PERCENT`] of them,
+/// naming every such block. `Ok` says what the largest one holds.
+///
+/// Each of the largest [`WALKED_BLOCKS`] is compared with the sum of itself
+/// and all smaller ones, not with the sum of the profile: several damaged
+/// counters of about one size would halve each other's share of that, and a
+/// small one would hide behind a large one. In a sound profile it makes no
+/// difference (0.9 % in both).
+pub fn check_counts(mut blocks: Vec<Block<'_>>) -> Result<String, String> {
+    if blocks.len() < MIN_RAN_BLOCKS {
+        return Err(format!(
+            "the merged profile has counts for only {} blocks (at least {MIN_RAN_BLOCKS} are \
+             expected): it is not a profile of the training corpus",
+            blocks.len()
+        ));
+    }
+    blocks.sort_by_key(|b| std::cmp::Reverse(b.count));
+    // Counts reach u64::MAX (`llvm-profdata` saturates), their sum passes it.
+    let sum: u128 = blocks.iter().map(|b| u128::from(b.count)).sum();
+    let mut rest = sum;
+    let mut bad = Vec::new();
+    for b in blocks.iter().take(WALKED_BLOCKS) {
+        let count = u128::from(b.count);
+        if count * 100 > rest * u128::from(MAX_BLOCK_PERCENT) {
+            bad.push(format!(
+                "  counter {} of {}: {count}, {} of the {rest} counts of it and all smaller blocks",
+                b.counter,
+                b.function,
+                percent(count, rest)
+            ));
+        }
+        rest -= count;
+    }
+    if bad.is_empty() {
+        let largest = percent(u128::from(blocks[0].count), sum);
+        return Ok(format!(
+            "the largest block holds {largest} of the {sum} counts (limit {MAX_BLOCK_PERCENT} %)"
+        ));
+    }
+    Err(format!(
+        "the merged profile is damaged: {} block(s) hold more than {MAX_BLOCK_PERCENT} % of its \
+         counts, where the training's largest holds about 1 %. LLVM would take these for the \
+         only hot code and optimize hardly anything else (docs/KNOWN_ISSUES.md \"Profile \
+         counters\"):\n{}",
+        bad.len(),
+        bad.join("\n")
+    ))
+}
+
+/// `part` of `whole` in percent, with two decimals, rounded down.
+fn percent(part: u128, whole: u128) -> String {
+    let p = part * 10_000 / whole.max(1);
+    format!("{}.{:02} %", p / 100, p % 100)
+}
+
+/// [`check_counts`] on the merged profile `profdata`. A refused one is
+/// renamed to `<profdata>.refused`: a packager's makefile that finds the
+/// file there after a failed run must not build with it.
+pub fn check_profile(tool: &Profdata, profdata: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(&tool.path);
+    cmd.args(["merge", "--text", "-o", "-"]).arg(profdata);
+    let o = cmd.output().map_err(|e| format!("cannot run {}: {e}", tool.path.display()))?;
+    if !o.status.success() {
+        return Err(format!(
+            "{} failed ({}): {}",
+            Shown(&cmd),
+            o.status,
+            String::from_utf8_lossy(&o.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&o.stdout);
+    let checked = parse_text_profile(&text)
+        .map_err(|e| format!("cannot read the output of {}: {e}", Shown(&cmd)))
+        .and_then(check_counts);
+    match checked {
+        Ok(what) => {
+            eprintln!("xtask: PGO: {what}");
+            Ok(())
+        }
+        Err(why) => {
+            let mut refused = profdata.as_os_str().to_owned();
+            refused.push(".refused");
+            std::fs::rename(profdata, &refused)
+                .map_err(|e| format!("{why}\ncannot rename {}: {e}", profdata.display()))?;
+            Err(format!("{why}\nthe profile is kept as {}", Path::new(&refused).display()))
+        }
+    }
 }
 
 /// A usable `llvm-profdata`.
@@ -1239,6 +1395,127 @@ mod tests {
         assert_eq!(some.len() + left_out.len(), TRAINING.len());
         assert!(left_out.contains(&"reflect/s1.cpp") && !left_out.contains(&"reflect/s9.cpp"));
         assert!(left_out.iter().all(|p| p.starts_with("reflect/")));
+    }
+
+    /// A text profile of a sound training, as `llvm-profdata merge --text`
+    /// writes it: 200 functions of 100 blocks with counts from 1 to 20,000
+    /// (sum 200,010,000), some with value data, and `damaged` functions of
+    /// two blocks, the second with the count given.
+    fn text_profile(damaged: &[(&str, u64)]) -> String {
+        use std::fmt::Write as _;
+        let mut s = "# IR level Instrumentation Flag\n:ir\n".to_owned();
+        for f in 0..200 {
+            write!(s, "f{f}\n# Func Hash:\n{}\n# Num Counters:\n101\n", 1000 + f).unwrap();
+            s.push_str("# Counter Values:\n0\n");
+            for c in 1..=100 {
+                writeln!(s, "{}", f * 100 + c).unwrap();
+            }
+            if f % 3 == 0 {
+                s.push_str(
+                    "# Num Value Kinds:\n1\n# ValueKind = IPVK_IndirectCallTarget:\n0\n\
+                     # NumValueSites:\n1\n2\nf1:18446744073709551615\n\
+                     ** External Symbol **:7\n",
+                );
+            }
+            s.push('\n');
+        }
+        for (name, count) in damaged {
+            write!(s, "{name}\n# Func Hash:\n1\n# Num Counters:\n2\n").unwrap();
+            write!(s, "# Counter Values:\n0\n{count}\n\n").unwrap();
+        }
+        s
+    }
+
+    fn checked(damaged: &[(&str, u64)]) -> Result<String, String> {
+        check_counts(parse_text_profile(&text_profile(damaged)).unwrap())
+    }
+
+    #[test]
+    fn text_profile_reader() {
+        let text = text_profile(&[("a.cgu.0;g", 7)]);
+        let blocks = parse_text_profile(&text).unwrap();
+        // The zero counters are left out, the value data is not counted.
+        assert_eq!(blocks.len(), 20_001);
+        assert_eq!(blocks[0], Block { count: 1, function: "f0", counter: 1 });
+        assert_eq!(blocks[20_000], Block { count: 7, function: "a.cgu.0;g", counter: 1 });
+        assert_eq!(blocks.iter().map(|b| b.count).sum::<u64>(), 200_010_007);
+        let e = parse_text_profile("f\n1\n2\n5\n").unwrap_err();
+        assert!(e.contains("ends before the counter of f"), "{e}");
+        let e = parse_text_profile("f\n1\n2\n5\n\n").unwrap_err();
+        assert!(e.contains("line 5") && e.contains("no counter"), "{e}");
+        let e = parse_text_profile("f\nx\n").unwrap_err();
+        assert!(e.contains("line 2: `x` is no hash (function f)"), "{e}");
+    }
+
+    #[test]
+    fn a_sound_profile_passes() {
+        let what = checked(&[]).unwrap();
+        assert_eq!(what, "the largest block holds 0.00 % of the 200010000 counts (limit 5 %)");
+        // A block with as large a share as the largest of the training.
+        let what = checked(&[("find_expansion", 1_800_000)]).unwrap();
+        assert!(what.contains("holds 0.89 %"), "{what}");
+    }
+
+    /// The limit itself: `c` is 5 % of `200,010,000 + c` at 10,526,842.1.
+    #[test]
+    fn the_limit_is_exact() {
+        assert!(checked(&[("g", 10_526_842)]).unwrap().contains("holds 4.99 %"));
+        let e = checked(&[("g", 10_526_843)]).unwrap_err();
+        assert!(e.contains("1 block(s) hold more than 5 %"), "{e}");
+        assert!(e.contains("counter 1 of g: 10526843, 5.00 % of the 210536843 counts"), "{e}");
+    }
+
+    /// What `main` made before WP-6225, scaled: one block with 99.8 %.
+    #[test]
+    fn a_damaged_block_is_named() {
+        let e = checked(&[("resolve", 115_000_000_000)]).unwrap_err();
+        assert!(e.contains("counter 1 of resolve: 115000000000, 99.82 % of"), "{e}");
+        assert_eq!(e.lines().count(), 2, "only that block is named: {e}");
+    }
+
+    /// Damaged blocks do not hide each other: not one much larger than the
+    /// other, not many of one size (50 blocks: at most 2 % of the sum each),
+    /// and not a sum past 64 bits.
+    #[test]
+    fn several_damaged_blocks_are_all_named() {
+        let e = checked(&[("big", 1 << 62), ("small", 100_000_000)]).unwrap_err();
+        assert!(e.contains("2 block(s)") && e.contains("of big") && e.contains("of small"), "{e}");
+        let names: Vec<String> = (0..50).map(|i| format!("same{i}")).collect();
+        let same: Vec<(&str, u64)> = names.iter().map(|n| (n.as_str(), 1 << 40)).collect();
+        let e = checked(&same).unwrap_err();
+        assert!(e.contains("19 block(s)") && e.contains("same49"), "{e}");
+        let e = checked(&[("max0", u64::MAX), ("max1", u64::MAX), ("max2", u64::MAX)]).unwrap_err();
+        assert!(e.contains("3 block(s)") && e.contains("max0") && e.contains("max2"), "{e}");
+        assert!(e.contains("33.33 % of the 55340232221328664845 counts"), "{e}");
+    }
+
+    #[test]
+    fn a_profile_without_a_training_is_refused() {
+        for text in ["", ":ir\n", "f\n1\n2\n5\n0\n\n"] {
+            let e = check_counts(parse_text_profile(text).unwrap()).unwrap_err();
+            assert!(e.contains("not a profile of the training corpus"), "{e}");
+        }
+    }
+
+    /// The whole step with the real `llvm-profdata`, when this machine has
+    /// one: a sound profile stays, a damaged one is renamed.
+    #[test]
+    fn a_refused_profile_is_put_aside() {
+        let Ok(tool) = find_profdata(&util::repo_root(), None) else {
+            eprintln!("skipped: no llvm-profdata of rustc's LLVM");
+            return;
+        };
+        let t = Tree::new("refused");
+        let (text, out) = (t.0.join("p.proftext"), t.0.join("k.profdata"));
+        for (damaged, refused) in [(&[][..], false), (&[("resolve", 1 << 40)][..], true)] {
+            std::fs::write(&text, text_profile(damaged)).unwrap();
+            let o = Command::new(&tool.path).args(["merge", "-o"]).args([&out, &text]).output();
+            assert!(o.as_ref().unwrap().status.success(), "{o:?}");
+            let r = check_profile(&tool, &out);
+            assert_eq!(r.is_err(), refused, "{r:?}");
+            assert_eq!(out.exists(), !refused);
+            assert_eq!(t.0.join("k.profdata.refused").exists(), refused);
+        }
     }
 
     #[test]
