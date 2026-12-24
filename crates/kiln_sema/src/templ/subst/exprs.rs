@@ -158,7 +158,15 @@ impl Substituter<'_, '_, '_> {
     /// invalid one (`Any<typename O::x>` with `concept Any = true`).
     fn guide_atom(&mut self, g: DeclId, e: ExprId) -> SubstResult<ExprId> {
         let loc = self.sema.begin_loc(e);
-        if let Some((Some(x), Ok(()))) = self.sfinae(g, loc, |s| s.expr(e).ok()) {
+        // An alias template's guide stays a pattern in this frame too.
+        let dependent = self.sema.substituted_lambda_always_dependent();
+        let r = self.sfinae(g, loc, |s| {
+            let mark = s.sema.enter_dependent_subst_frame(dependent);
+            let x = s.expr(e).ok();
+            s.sema.templ.dependent_subst_frame = mark;
+            x
+        });
+        if let Some((Some(x), Ok(()))) = r {
             return Ok(x);
         }
         if self.sema.ast.exprs.get(e).kind() == ExprKind::ConceptSpecializationExpr

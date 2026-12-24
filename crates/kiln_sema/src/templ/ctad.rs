@@ -13,6 +13,7 @@ use kiln_ast::types::{
 use kiln_ast::{DeclHead, DeclId, ExprId, NnsId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
+use kiln_source::fx::FxHashMap;
 
 use crate::Sema;
 use crate::conv;
@@ -706,7 +707,10 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// [`Sema::implicit_guides`] once the frame is pushed.
+    /// [`Sema::implicit_guides`] once the frame is pushed. A guide of a
+    /// constructor is formed in the class, not at the use: a
+    /// lambda-expression of its clause stays dependent when the use is an
+    /// unevaluated operand ([`Sema::substituted_lambda_never_dependent`]).
     fn form_implicit_guides(&mut self, tmpl: DeclId, first: DeclId) -> Vec<DeclId> {
         let Some(pat) = self.pattern_of(tmpl) else { return Vec::new() };
         let def = self.ast.definition(pat);
@@ -734,8 +738,10 @@ impl Sema<'_, '_> {
                 match n.kind() {
                     DeclKind::CXXConstructor => {
                         any_ctor = true;
-                        let g =
-                            self.implicit_guide(ctx, name, injected, info.params, Some(m), n.loc());
+                        let loc = n.loc();
+                        let g = self.in_inst_context(def, |s| {
+                            s.implicit_guide(ctx, name, injected, info.params, Some(m), loc)
+                        });
                         out.extend(g);
                     }
                     DeclKind::FunctionTemplate
@@ -744,7 +750,9 @@ impl Sema<'_, '_> {
                             .is_some_and(|p| self.kind_of(p) == DeclKind::CXXConstructor) =>
                     {
                         any_ctor = true;
-                        let g = self.ctor_template_guide(ctx, name, injected, info.params, m, None);
+                        let g = self.in_inst_context(def, |s| {
+                            s.ctor_template_guide(ctx, name, injected, info.params, m, None)
+                        });
                         out.extend(g);
                     }
                     _ => {}
@@ -1996,6 +2004,8 @@ impl Sema<'_, '_> {
             // The parameter types; a function parameter pack whose
             // template parameter pack was deduced as a list expands.
             let mut nptys = Vec::with_capacity(ptys.len());
+            // Where the new types of each parameter end.
+            let mut ends = Vec::with_capacity(ptys.len());
             let mut aligned = true;
             for &t in &ptys {
                 if let TypeView::PackExpansion { pattern, .. } = s.sema.ast.types.view(t.ty()) {
@@ -2024,6 +2034,7 @@ impl Sema<'_, '_> {
                 } else {
                     nptys.push(s.ty(t, loc)?);
                 }
+                ends.push(nptys.len());
             }
             let nret = s.ty(ret, loc)?;
             let cc = if inherited {
@@ -2062,35 +2073,44 @@ impl Sema<'_, '_> {
                 .function(nf)
                 .map(|x| s.sema.ast.lists.iter::<DeclId>(x.params).collect())
                 .unwrap_or_default();
-            for (&o, nw) in cparams.iter().zip(gps2) {
+            for (&o, &nw) in cparams.iter().zip(&gps2) {
                 s.locals.insert(o, DeclOrPack::Decl(nw));
             }
             // Every constraint of a member's guide, the type-constraints
             // included, is a clause of the new one: the enclosing levels,
             // then the new arguments.
+            // The guide is a pattern: a lambda-expression of its clause stays
+            // dependent wherever the use is
+            // ([`Sema::substituted_lambda_always_dependent`]).
+            let mut locals = s.locals.clone();
+            let mark = s.sema.enter_dependent_subst_frame(true);
             let req = if let Some((pat, outer)) = member {
                 let cs = s.sema.associated_constraints(pat);
                 let mut lv = outer;
                 lv.push(sl, g, LevelMode::Substitute);
-                let locals = s.locals.clone();
-                let mut s2 = Substituter::for_guide(s.sema, &lv);
-                s2.locals = locals;
-                // A written guide with such an atom still gives no guide
-                // (WP-5730).
-                s2.constraint_of = s2.sema.templ.ctad_origin.contains_key(&g).then_some(g);
-                let mut conj: Option<ExprId> = None;
-                for c in cs {
-                    let e = s2.constraint_expr(c)?;
-                    conj = Some(match conj {
-                        Some(l) => s2.sema.act_on_constraint_binary(BinaryOp::LAnd, l, e, loc),
-                        None => e,
-                    });
-                }
-                conj
+                s.sema.map_guide_params(pat, &ends, &gps2, &mut locals);
+                (|| {
+                    let mut s2 = Substituter::for_guide(s.sema, &lv);
+                    s2.locals = locals;
+                    // A written guide with such an atom still gives no guide
+                    // (WP-5730).
+                    s2.constraint_of = s2.sema.templ.ctad_origin.contains_key(&g).then_some(g);
+                    let mut conj: Option<ExprId> = None;
+                    for c in cs {
+                        let e = s2.constraint_expr(c)?;
+                        conj = Some(match conj {
+                            Some(l) => s2.sema.act_on_constraint_binary(BinaryOp::LAnd, l, e, loc),
+                            None => e,
+                        });
+                    }
+                    Ok(conj)
+                })()
             } else {
                 let trailing = s.sema.ast.templates.trailing_requires.get(f).copied();
-                ctad_guide_requires(&mut s, [gl.requires, trailing], loc)?
+                ctad_guide_requires(&mut s, [gl.requires, trailing], loc)
             };
+            s.sema.templ.dependent_subst_frame = mark;
+            let req = req?;
             Ok::<_, SubstFail>((nf, req, cc.map(|_| nret), explicit, explicit_expr))
         })();
         self.ast.templates.dependent_depth = saved;
@@ -2122,6 +2142,49 @@ impl Sema<'_, '_> {
             let _ = self.templ.ctad_alias.insert(ng, (alias, rhs));
         }
         Some((ng, source_ret))
+    }
+
+    /// Maps the function parameters of `pat`, the pattern of a member
+    /// template's guide whose requires-clause names them
+    /// ([`Sema::member_guide_constraints`]), to those of an alias
+    /// template's guide formed from it, `new`: `ends[i]` is where the new
+    /// parameters of parameter `i` end. A parameter pack that expanded
+    /// (`T... a` with `T` = `<Q, char>`) maps to its elements; one that
+    /// expanded to several with a pack among them (`<char, Q...>`) is not
+    /// mapped, and the clause that names it is an error (WP-6138).
+    ///
+    /// An implicit guide has a parameter for each of the constructor's
+    /// ([`ctad_guide_param_ty`]). A written guide of the member can have
+    /// more than its pattern (a pack of the enclosing template expanded);
+    /// it has no trailing requires-clause to name one ([temp.deduct.guide]).
+    fn map_guide_params(
+        &mut self,
+        pat: DeclId,
+        ends: &[usize],
+        new: &[DeclId],
+        locals: &mut FxHashMap<DeclId, DeclOrPack>,
+    ) {
+        let Some(f) = self.pattern_of(pat).filter(|&f| self.ast.decls.function(f).is_some()) else {
+            return;
+        };
+        let old = self.param_decls(f);
+        if old.len() != ends.len() {
+            return;
+        }
+        let is_pack = |s: &Self, p: DeclId| {
+            s.ast.decls.param(p).is_some_and(|x| x.flags & ParamData::PACK != 0)
+        };
+        let mut from = 0;
+        for (&o, &end) in old.iter().zip(ends) {
+            let elems = new.get(from..end).unwrap_or_default();
+            from = end;
+            let to = match *elems {
+                [n] if is_pack(self, n) || !is_pack(self, o) => DeclOrPack::Decl(n),
+                _ if elems.iter().any(|&n| is_pack(self, n)) => continue,
+                _ => DeclOrPack::Pack(self.ast.lists.push(elems)),
+            };
+            locals.insert(o, to);
+        }
     }
 
     /// Which of the `n` template parameters of depth `depth` the deduced
