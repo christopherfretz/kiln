@@ -57,8 +57,10 @@
 23:35-23:36  expr  'm' -> m@23:23 in=A::member_class@23:7
 23:37-23:38  nns  'N' -> N@12:11 in=A::member_class@23:7 def-only=templated-class,base=no:ord(::->N@12:11)
 23:37-23:38  nns  'N' -> HN::N@11:20 spec=A<long>::member_class@23:7
+23:37-23:38  nns  'N' -> N@12:11 spec=A<int>::member_class@23:7 routes=ord(::->N@12:11)
 23:40-23:41  nns  'B' -> N::B@12:21 q=23:37 in=A::member_class@23:7 def-only=templated-class,base=no:qual(N@12:11->N::B@12:21)
 23:40-23:41  nns  'B' -> HN::N::B@11:30 spec=A<long>::member_class@23:7
+23:40-23:41  nns  'B' -> N::B@12:21 spec=A<int>::member_class@23:7 routes=qual(N@12:11->N::B@12:21)
 23:43-23:44  member  'm' -> (dependent) q=23:40 in=A::member_class@23:7 def=1+base
 23:43-23:44  member  'm' def=B1::m@9:17
 23:43-23:44  member  'm' -> B1::m@9:17 spec=A<int>::member_class@23:7
@@ -74,8 +76,10 @@
 28:45-28:46  expr  'm' -> m@28:33 in=C::member_class_with_base@28:7
 28:47-28:48  nns  'N' -> N@12:11 in=C::member_class_with_base@28:7 def-only=templated-class,base=yes:ord(::->N@12:11)
 28:47-28:48  nns  'N' -> HN::N@11:20 spec=C<OnlyB2>::member_class_with_base@28:7
+28:47-28:48  nns  'N' -> N@12:11 spec=C<HasNone>::member_class_with_base@28:7 routes=ord(::->N@12:11)
 28:50-28:51  nns  'B' -> N::B@12:21 q=28:47 in=C::member_class_with_base@28:7 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 28:50-28:51  nns  'B' -> HN::N::B@11:30 spec=C<OnlyB2>::member_class_with_base@28:7
+28:50-28:51  nns  'B' -> N::B@12:21 spec=C<HasNone>::member_class_with_base@28:7 routes=qual(N@12:11->N::B@12:21)
 28:53-28:54  member  'm' -> (dependent) q=28:50 in=C::member_class_with_base@28:7 def=1+base
 28:53-28:54  member  'm' def=B1::m@9:17
 28:53-28:54  member  'm' -> B1::m@9:17 spec=C<HasNone>::member_class_with_base@28:7
@@ -85,16 +89,20 @@
 33:10-33:11  expr  'l' -> l@32:19 in=open_dependent@31:24
 33:12-33:13  nns  'N' -> N@12:11 in=open_dependent@31:24 def-only=templated-class,base=yes:ord(::->N@12:11)
 33:12-33:13  nns  'N' -> HN::N@11:20 spec=open_dependent<Has>@31:24
+33:12-33:13  nns  'N' -> N@12:11 spec=open_dependent<Plain>@31:24 routes=ord(::->N@12:11)
 33:15-33:16  nns  'B' -> N::B@12:21 q=33:12 in=open_dependent@31:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 33:15-33:16  nns  'B' -> HN::N::B@11:30 spec=open_dependent<Has>@31:24
+33:15-33:16  nns  'B' -> N::B@12:21 spec=open_dependent<Plain>@31:24 routes=qual(N@12:11->N::B@12:21)
 33:18-33:19  member  'm' -> (dependent) q=33:15 in=open_dependent@31:24
 33:18-33:19  member  'm' -> B1::m@9:17 spec=open_dependent<Plain>@31:24
 33:18-33:19  member  'm' -> B2::m@10:17 spec=open_dependent<Has>@31:24
 33:24-33:25  expr  'l' -> l@32:19 in=open_dependent@31:24
 33:26-33:27  nns  'N' -> N@12:11 in=open_dependent@31:24 def-only=templated-class,base=yes:ord(::->N@12:11)
 33:26-33:27  nns  'N' -> HN::N@11:20 spec=open_dependent<Has>@31:24
+33:26-33:27  nns  'N' -> N@12:11 spec=open_dependent<Plain>@31:24 routes=ord(::->N@12:11)
 33:29-33:30  nns  'B' -> N::B@12:21 q=33:26 in=open_dependent@31:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 33:29-33:30  nns  'B' -> HN::N::B@11:30 spec=open_dependent<Has>@31:24
+33:29-33:30  nns  'B' -> N::B@12:21 spec=open_dependent<Plain>@31:24 routes=qual(N@12:11->N::B@12:21)
 33:32-33:33  member  'd' -> (dependent) q=33:29 in=open_dependent@31:24
 33:32-33:33  member  'd' -> B1::d@9:26 spec=open_dependent<Plain>@31:24
 33:32-33:33  member  'd' -> B2::d@10:26 spec=open_dependent<Has>@31:24

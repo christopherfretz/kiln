@@ -15270,12 +15270,23 @@ classification for the supported patterns.
   the definition's name. Forms without rows are a component whose entry has
   proven routes (for example in a qualifier that starts with `::`), an access
   that does not depend on the template's arguments, a template parameter or a
-  template named first, and an access whose substitution failed. Three forms
+  template named first, and an access whose substitution failed. Two forms
   have rows only where the specialization finds the first name in the object's
-  class: a name that the template itself declares, the qualifier of a
-  destructor name, and a namespace named first on an object of a member or
-  local class of the template, where the access is outside that class. The
-  first two have none on an object of a class that the access is in.
+  class: a name that the template itself declares, and the qualifier of a
+  destructor name. Neither has one on an object of a class that the access is
+  in.
+
+  A limit beside it (WP-5892, open): the definition's found set (§18.12) of
+  a qualified member name in a class with a dependent base reads closed and
+  is not, when the class that the qualifier names is not a base at the
+  definition. The set is empty and has no flag (`def=0` without `+base` in the
+  dump), while a specialization selects the member of the base that its `T`
+  brings. The forms are `this->N::B::m()`, `this->B::m()`, `this->::N::B::m()`,
+  `(*this).N::B::m()`, `o.N::B::m()` and `p->N::B::m()` on another object of
+  the class, and the implicit `N::B::m()` and `B::m()`, for functions, member
+  templates and data members, also in a lambda, a friend or a nested class. A
+  client must read an empty set without a flag on a qualified member name as
+  open. A set that is not empty is not affected.
 
   Examples are `x.::acme::B::f()`, whose routes are proven at the definition,
   `U` in `x.U::f()`, and `x.TB<int>::k()`, which has no definition-only record

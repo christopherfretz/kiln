@@ -14,8 +14,8 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::written_refs::{
-    DefOnlySite, PatternNode, QualLink, REF_DEPENDENT, REF_MEMBER, RefLookup, RefUdirPath,
-    WrittenRef, WrittenRefId,
+    PatternNode, QualLink, REF_DEPENDENT, REF_MEMBER, RefLookup, RefUdirPath, WrittenRef,
+    WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId};
 
@@ -86,9 +86,8 @@ impl Sema<'_, '_> {
     /// the definition resolved it, on the substituted object `base`. `None`
     /// when the qualifier gets no such rows: nothing is recorded, its first
     /// component was not bound at the definition, its routes hold at the
-    /// definition already, it names a template, the object's class is not
-    /// known, or it is a member or local class of the template and the first
-    /// name is a namespace's.
+    /// definition already, it names a template, or the object's class is
+    /// not known.
     pub(crate) fn member_root_of(
         &self,
         pattern: ExprId,
@@ -102,9 +101,7 @@ impl Sema<'_, '_> {
         }
         let root = self.written_qualifier_root(refs.pattern_entry(PatternNode::Expr(pattern))?)?;
         let entity = self.definition_bound(refs.get(root))?;
-        if refs.route_set_id(root).is_some()
-            || refs.def_only_routes(root).is_some_and(|s| s.site == DefOnlySite::TemplatedClass)
-        {
+        if refs.route_set_id(root).is_some() {
             return None;
         }
         let t = &self.ast.types;

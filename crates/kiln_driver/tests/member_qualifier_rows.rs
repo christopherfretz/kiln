@@ -136,6 +136,24 @@ fn rows_equal_the_entries_of_a_concrete_object() {
             ),
         ),
         (
+            "member_class",
+            format!(
+                "template <class T> struct A {{ struct N : T {{}}; int g() {{ N n; return n.{q}; }} }}; int u = A<D>{{}}.g();"
+            ),
+        ),
+        (
+            "member_class_without_base",
+            format!(
+                "template <class T> struct A {{ struct N : D {{}}; int g(N &n) {{ return n.{q}; }} }}; int u(A<D> a, A<D>::N n) {{ return a.g(n); }}"
+            ),
+        ),
+        (
+            "local_class",
+            format!(
+                "template <class T> int g() {{ struct L : T {{}} l; return l.{q}; }} int u = g<D>();"
+            ),
+        ),
+        (
             "array",
             format!("template <class T> int g() {{ T x[1]; return x->{q}; }} int u = g<D>();"),
         ),
@@ -367,10 +385,9 @@ fn another_entity_in_the_class() {
 }
 
 /// Names that get no row: proven at the definition (`::legacy`), a template
-/// parameter (`U`), a template named first, a destructor name's qualifier, a
-/// name of the template itself, and a namespace before a member of a member or
-/// local class. The last three have none because the class has no such name
-/// (else: `rows_on_an_object_of_an_open_class`, `rows_of_the_templates_name`).
+/// parameter (`U`), a template named first, a destructor name's qualifier, and
+/// a name of the template itself. The last two have none because the class has
+/// no such name (else: `rows_of_the_templates_name`).
 #[test]
 fn no_rows_for_other_first_names() {
     for (what, program) in [
@@ -385,14 +402,6 @@ fn no_rows_for_other_first_names() {
         (
             "parameter",
             "template <class U, class T> int g(T x) { return x.U::m(); } int u = g<legacy::In::Base>(D{});",
-        ),
-        (
-            "member_class",
-            "template <class T> struct A { struct N : T {}; int g() { N n; return n.legacy::In::Base::m(); } }; int u = A<D>{}.g();",
-        ),
-        (
-            "local_class",
-            "template <class T> int g(T) { struct L : T {} l; return l.legacy::In::Base::m(); } int u = g(D{});",
         ),
         (
             "own_name",

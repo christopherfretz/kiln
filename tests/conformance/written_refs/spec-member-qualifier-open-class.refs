@@ -17,8 +17,10 @@
 25:10-25:11  expr  'l' -> l@24:19 in=local@23:24
 25:12-25:13  nns  'N' -> N@18:11 in=local@23:24 def-only=templated-class,base=yes:ord(::->N@18:11)
 25:12-25:13  nns  'N' -> HN::N@16:20 spec=local<Has>@23:24
+25:12-25:13  nns  'N' -> N@18:11 spec=local<None>@23:24 routes=ord(::->N@18:11)
 25:15-25:16  nns  'B' -> N::B@18:21 q=25:12 in=local@23:24 def-only=templated-class,base=yes:qual(N@18:11->N::B@18:21)
 25:15-25:16  nns  'B' -> HN::N::B@16:30 spec=local<Has>@23:24
+25:15-25:16  nns  'B' -> N::B@18:21 spec=local<None>@23:24 routes=qual(N@18:11->N::B@18:21)
 25:18-25:19  member  'm' -> (dependent) q=25:15 in=local@23:24
 25:18-25:19  member  'm' -> B2::m@15:17 spec=local<Has>@23:24
 25:18-25:19  member  'm' -> Z::B1::m@17:31 spec=local<None>@23:24
@@ -44,8 +46,10 @@
 37:24-37:25  expr  'm' -> m@37:12 in=A::f@37:7
 37:26-37:27  nns  'N' -> N@18:11 in=A::f@37:7 def-only=templated-class,base=no:ord(::->N@18:11)
 37:26-37:27  nns  'N' -> HN::N@16:20 spec=A<int>::f@37:7
+37:26-37:27  nns  'N' -> N@18:11 spec=A<char>::f@37:7 routes=ord(::->N@18:11)
 37:29-37:30  nns  'B' -> N::B@18:21 q=37:26 in=A::f@37:7 def-only=templated-class,base=no:qual(N@18:11->N::B@18:21)
 37:29-37:30  nns  'B' -> HN::N::B@16:30 spec=A<int>::f@37:7
+37:29-37:30  nns  'B' -> N::B@18:21 spec=A<char>::f@37:7 routes=qual(N@18:11->N::B@18:21)
 37:32-37:33  member  'm' -> (dependent) q=37:29 in=A::f@37:7 def=1+base
 37:32-37:33  member  'm' def=Z::B1::m@17:31
 37:32-37:33  member  'm' -> B2::m@15:17 spec=A<int>::f@37:7

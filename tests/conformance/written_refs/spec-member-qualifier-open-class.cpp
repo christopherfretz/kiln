@@ -8,8 +8,8 @@
 // the same declaration (`B1` in `Same`, as the injected-class-name of its base)
 // the first component has a row too, `how=member` and without a route: the name
 // was found in the class, so what brought it into scope at the definition is not
-// used. Without the name (`None`) a local class has no qualifier rows and a `T`
-// object (`arrow`) the definition's, with routes. The same class again adds none.
+// used. One whose class has no such name (`None`) has rows for the definition's
+// names, with their routes. A second instantiation with the same class adds none.
 //@ args: --target=x86_64-unknown-linux-gnu
 //@ written-refs: spec-member-qualifier-open-class.refs
 struct B2 { int m(); };
