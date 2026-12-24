@@ -20450,7 +20450,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   `template<class T> concept C = sizeof(T) > 0` as well, whose control in a
   written template-head is certified: a stated loss, until a list of what such
   a clause can safely name exists (WP-6101). The key is there even when the
-  clause looks up nothing (`int f(auto) requires true`).
+  clause looks up nothing (`int f(auto) requires true`). Which form a function
+  template has is read from its first declaration, so `template<C T> int f(T);`
+  that is declared again or defined as `int f(C auto)` keeps the key of the
+  written head and can be certified, and with the order reversed the clause is
+  not judged.
   The rest of this item is about written template-heads, partial
   specializations, members of class templates and concepts. Such a constraint
   is provably trivial, and gives no key, when substitution into the clause
@@ -20512,8 +20516,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   that specializes `iterator_traits<I>` flips the answer. It is counted, with
   the keys that reach it (`__iter_traits`, `__iter_concept`), until such a key
   reaches the records of the class that it completes (WP-5834).
-  Limits that remain, in a written template-head and in a concept (an
-  abbreviated template and a generic lambda are never certified):
+  Limits that remain, in a written template-head and in a concept (a
+  form whose clause is not judged, see above, is never certified):
   - Of the constructs that complete a class made from a template, only the
     built-in type traits, `sizeof` and `alignof` written in the constraint
     itself count beside a name. The others read `cert=1` although another

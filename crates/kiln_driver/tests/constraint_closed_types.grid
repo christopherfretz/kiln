@@ -2157,6 +2157,28 @@ struct L : Y<int> {}; struct Q { int i; };
 21 | ----- | ----- | Any<@> && sizeof(L) == 1 | int
 22 | ---CC | ---CC | Any<@> && sizeof(Q) == 4 | int
 
+= named in the clause: an expression, a reference and an enumerator
+struct B { enum { e = 1 }; }; struct E { enum { e = 2 }; int i; };
+template<class T> struct Y { using t = int; }; template<class T> struct Z : B {};
+#ifdef FLIP
+template<> struct Z<int> : E {}; template<> struct Y<int> { using t = char; };
+#endif
+enum G : Y<int>::t {}; struct O : Z<int> { enum F { f = e }; };
+--
+21 | ----- | ---FF | Any<@> && sizeof(G{}) == 4 | int
+21 | ----- | ---FF | Any<@> && sizeof(G &) == 4 | int
+21 | ----- | ---FF | Any<@> && O::f == 1 | int
+
+= named in the clause: a variable that a template declares
+template<int a> struct c { static constexpr int d = a; };
+template<class> constexpr bool i = c<1>::d;
+struct b;
+template<class T> struct S { static constexpr bool v = true; };
+--
+22 | ---CC | ---CC | i<b> | int
+22 | ---CC | ---CC | Any<@> && i<b> | int
+22 | ---CC | ---CC | S<b>::v && sizeof(int) == 4 | int
+
 = gap WP-6056: a function, a member or a concept that is made with a template
 template<class> struct Tr { using type = int; };
 template<class T> constexpr int n = 4;

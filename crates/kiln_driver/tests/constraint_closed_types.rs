@@ -369,12 +369,26 @@ fn a_type_named_in_the_clause_is_counted() {
     let types = "template<class T> constexpr int n = sizeof(typename Tr<T>::type);\n\
         enum G : typename Tr<int>::type {}; enum H { h = n<int> };\n\
         constexpr int v = n<int>; struct S { static constexpr int k = n<int>; };\n\
-        enum P : int { p = 4 }; constexpr int w = 4; struct Q { int i; };";
-    for clause in ["sizeof(G) == 4", "alignof(G) == 4", "h == 4", "v == 4", "S::k == 4"] {
+        enum P : int { p = 4 }; constexpr int w = 4; struct Q { int i; };\n\
+        template<class T> struct Z { char c; }; struct L { Z<int> f(); int i; };";
+    for clause in [
+        "sizeof(G) == 4",
+        "alignof(G) == 4",
+        "sizeof(G &) == 4",
+        "alignof(G &) == 4",
+        "sizeof(G(1)) == 4",
+        "h == 4",
+        "v == 4",
+        "S::k == 4",
+    ] {
         let found = concept_of(&dir, types, &format!("{clause} && sizeof(T) > 0"), "int");
         assert_eq!(found, [(false, true), (false, false)], "{clause}");
     }
-    for clause in ["sizeof(P) == 4", "p == 4", "w == 4", "sizeof(Q) == 4"] {
+    // The size of a class is not read from what its functions return, and
+    // whether a type is an enumeration from nothing but its form.
+    for clause in
+        ["sizeof(P) == 4", "p == 4", "w == 4", "sizeof(Q) == 4", "sizeof(L) == 4", "__is_enum(G)"]
+    {
         let found = concept_of(&dir, types, &format!("{clause} && sizeof(T) > 0"), "int");
         assert_eq!(found, [(true, true); 2], "{clause}");
     }
@@ -396,6 +410,34 @@ fn a_variable_template_that_the_clause_asks_is_not_read() {
     let ask = |arg| concept_of(&dir, types, "Same<T, int>", arg);
     assert_eq!(ask("D"), [(false, false), (false, true)]);
     assert_eq!(ask("P"), [(true, false), (true, true)]);
+}
+
+/// The value of an enumerator is read when the underlying type is written too,
+/// and an enumerator that a template declares is a row of the key, so it does
+/// not count.
+#[test]
+fn an_enumerator_named_in_the_clause_is_read() {
+    let dir = scratch("constraint-closed-types-enumerator");
+    let ask = |types: &str| concept_of(&dir, types, "e == 4 && sizeof(T) > 0", "int");
+    let made = "template<class T> struct Z { static constexpr int v = sizeof(typename Tr<T>::type); };\n\
+        enum E : int { e = Z<int>::v };";
+    assert_eq!(ask(made), [(false, true), (false, false)]);
+    let member = "template<class T> struct X { enum E : int { e = 4 }; };\nusing enum X<int>::E;";
+    assert_eq!(ask(member), [(true, true); 2]);
+}
+
+/// `decltype` of a constant parameter reads nothing of its class but the type:
+/// what a member function returns does not count.
+#[test]
+fn decltype_of_a_constant_parameter_reads_no_function() {
+    let dir = scratch("constraint-closed-types-decltype");
+    let source = "template<class T> concept Any = true;\ntemplate<class T> struct Z { char c; };\n\
+        struct M { Z<int> f(); int i; };\n\
+        template<class T, T N> concept K = Any<T> && sizeof(decltype(N)) > 0;\n\
+        bool a = K<M, M{1}>;\n";
+    for level in ["22", "19"] {
+        assert_eq!(found(&dir, source, level, "sat:K"), [[(true, true)], [(true, true)]]);
+    }
 }
 
 /// `std::_Bit_iterator` has a base made from `std::iterator`. Another
