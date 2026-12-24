@@ -24,7 +24,8 @@ use super::{
     RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
     SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
     SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstRelied, TOKEN_LESS_DEAD, TokenLessRole,
+    Unrecorded,
     WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
     dump_udir,
 };
@@ -1067,9 +1068,9 @@ impl WrittenRefs {
     /// committed key's own verdict (its account is zero and every
     /// delegation with no committed target is trivial), indexed by
     /// [`SubstKeyId::index`], with `relies(r, t)` called for every key `r`
-    /// that relies on key `t` (a delegation, or an attempt at its
-    /// selection place). A key is certified when no key it reaches,
-    /// itself included, fails its own verdict.
+    /// that relies on key `t` ([`Self::subst_relies_on`]). A key is
+    /// certified when no key it reaches, itself included, fails its own
+    /// verdict.
     pub fn subst_reliance(
         &self,
         ast: &crate::Ast,
@@ -1077,26 +1078,57 @@ impl WrittenRefs {
     ) -> Vec<bool> {
         let mut own = vec![false; self.subst.keys.len()];
         for (id, k) in self.subst_keys() {
-            let i = id.index();
             let mut ok = k.unaccounted() == Some(0);
-            for &d in self.subst_delegations(id) {
-                match self.subst_delegation_key(d) {
-                    Some(t) => relies(i, t.index()),
-                    None => ok &= self.is_delegation_trivial(ast, d),
+            for edge in self.subst_relies_on(ast, id) {
+                match edge {
+                    SubstRelied::Key(t) => relies(id.index(), t.index()),
+                    SubstRelied::Keyless { trivial, .. } => ok &= trivial,
                 }
             }
-            for &t in self.subst_attempts_at(SelectionPlace::Subst(id)) {
-                // `BaseClause` reliance is governed by explicit delegations
-                // (Rule B / Rule L, §18.14.11); a completion-only `Subst(id)`
-                // placement does not make a `no_base_read` key rely on the
-                // class's base-clause account.
-                if t != id && self.subst_key(t).kind != SubstKind::BaseClause {
-                    relies(i, t.index());
-                }
-            }
-            own[i] = ok;
+            own[id.index()] = ok;
         }
         own
+    }
+
+    /// What key `id` relies on directly (spec/ast.md §18.14.11
+    /// "Certified"): the target of every delegation it records
+    /// ([`Self::subst_delegations`]), in record order, then every key
+    /// attempted at its own selection place ([`Self::subst_attempts_at`] of
+    /// [`SelectionPlace::Subst`]), without the two attempts that are no
+    /// reliance: `id` itself, and a `BaseClause` key. A key relied on both
+    /// ways, or named by two records, is given each time.
+    ///
+    /// These are the edges [`Self::subst_certified`] follows, so a reader
+    /// that must keep its reasons apart (a key without an account, a
+    /// charged one, a diverged one) can follow them itself: `id` is
+    /// certified exactly when no key it reaches over
+    /// [`SubstRelied::Key`], itself included, has an account other than
+    /// `Some(0)` or gives a [`SubstRelied::Keyless`] that is not trivial.
+    /// This gives one step: the reader does the closure, and must keep the
+    /// keys it has visited, for the edges can form cycles.
+    pub fn subst_relies_on<'a>(
+        &'a self,
+        ast: &'a crate::Ast,
+        id: SubstKeyId,
+    ) -> impl Iterator<Item = SubstRelied> + 'a {
+        let delegated =
+            self.subst_delegations(id).iter().map(move |&d| match self.subst_delegation_key(d) {
+                Some(t) => SubstRelied::Key(t),
+                None => SubstRelied::Keyless {
+                    delegation: d,
+                    trivial: self.is_delegation_trivial(ast, d),
+                },
+            });
+        // `BaseClause` reliance is governed by explicit delegations
+        // (Rule B / Rule L, §18.14.11); a completion-only `Subst(id)`
+        // placement does not make a `no_base_read` key rely on the
+        // class's base-clause account.
+        let attempted = self
+            .subst_attempts_at(SelectionPlace::Subst(id))
+            .iter()
+            .filter(move |&&t| t != id && self.subst_key(t).kind != SubstKind::BaseClause)
+            .map(|&t| SubstRelied::Key(t));
+        delegated.chain(attempted)
     }
 
     /// Every committed key, in commit order (not part of the contract:

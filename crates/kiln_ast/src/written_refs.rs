@@ -3868,6 +3868,22 @@ impl DelegationRole {
     }
 }
 
+/// One thing a substitution key relies on directly
+/// ([`WrittenRefs::subst_relies_on`], spec/ast.md §18.14.11 "Certified").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SubstRelied {
+    /// A committed key. Its own account and its own reliance count too.
+    Key(SubstKeyId),
+    /// A delegation with no committed target: there is no account to read.
+    Keyless {
+        /// The delegation as recorded.
+        delegation: SubstDelegation,
+        /// [`WrittenRefs::is_delegation_trivial`]: the target can add no
+        /// uncertainty. When false, the key is not certified.
+        trivial: bool,
+    },
+}
+
 /// Explicit delegation record persisted on a substitution key naming a
 /// sub-substitution (alias expansion, default template argument, or
 /// satisfaction check) that the key's substitution ran (spec/ast.md §18.14,
