@@ -5304,21 +5304,39 @@ here because the GCC cases reaching them are template tests:
      ambiguity and access are diagnosed there. When it has none, the
      definition's `N` stands (clang's `FirstQualifierInScope`).
   3. The definition's answer is final when the class was not open.
-  4. When the definition finds no `N` that is a namespace or a type, `N::`
-     is dependent if an instantiation can find `N` in the object's class
-     (`Sema::object_class_can_gain_member`, WP-5817; [temp.dep.type]/5.4):
-     for an object of a dependent type (`T`, or a class of the template
-     that is not the current instantiation, a complete local class too),
-     and for an object of the current instantiation when the class has a
-     dependent base (`this->N::f()` in `struct S : T`), also in a friend
-     or a nested class. The instantiation looks `N` up in the class of the
-     substituted object, for `x->` after its `operator->`, and only there
-     (`Substituter::member_nns`): a namespace declared since is not found.
-     Otherwise `N` is an error at the definition ("use of undeclared
-     identifier"): also in a member or local class without a base inside a
-     template that has one. A base that is itself the current
-     instantiation (`struct L : S` in `S`) is dependent for clang 19; at
-     level 22 its own bases decide.
+  4. When the definition finds no `N` that is a namespace or a type,
+     `N::` is dependent if an instantiation can find `N` in the object's
+     class (`Sema::object_class_can_gain_member`, WP-5817;
+     [temp.dep.type]/5.4): for an object of a dependent type (`T`, or a
+     member or local class of the template), and for an object of a
+     class template or partial specialization that has a dependent base
+     (`this->N::f()` in `struct S : T`), also in a friend or a nested
+     class. The instantiation looks `N` up in the class of the
+     substituted object, for `x->` after its `operator->`, and only
+     there (`Substituter::member_nns`): a namespace declared since is
+     not found. Otherwise `N` is an error at the definition ("use of
+     undeclared identifier").
+     A member or local class without a dependent base gets the same
+     error where it is the current instantiation (`this->N::f()`), but
+     only for an object that is known to be of it
+     (`Sema::check_member_qualifier`, when the qualifier is parsed):
+     `this`, a cast, a variable or a data member of such an object,
+     declared with the class, a pointer or a reference to it, and `*`
+     and parentheses on these. The class is not known, and `N` is
+     accepted until the instantiation, for what a member of another
+     class of the template has or returns (`h.p->N::f()`) and for a
+     deduced type, as in clang and g++. Nor is a member class the
+     current instantiation in the body or the *noexcept-specifier* of a
+     friend defined in it (as clang; g++ differs). For some other
+     objects that clang rejects (`o[0]`, `++o`, `O()`, `new O`, a
+     statement expression, a constant template parameter) kiln gives the
+     error in the instantiation only.
+     The `->` of a dependent array has no known class either (as clang):
+     an `N` that neither the element's class nor the context has is left
+     to the instantiation, whatever bases the class has
+     (`Sema::array_object`).
+     A base that is itself the current instantiation (`struct L : S` in
+     `S`) is dependent for clang 19; at level 22 its own bases decide.
      What cannot stand before `::` is not found: a variable, a function,
      an enumerator, a concept, or such a member of `S`
      ([basic.lookup.qual.general]/1). A class or alias template or a

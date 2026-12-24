@@ -3,10 +3,11 @@
 // and g++ 13, 14 and 16.1 reject these lines at the definition; clang 19 accepts them, and
 // so does kiln at that level (p3-member-qualifier-own-class-as-base-cxx19.cpp) (WP-5817).
 //@ expect: compile-fail
-//@ min-oracle: 22
-//@ diag: 13 error "use of undeclared identifier 'A'"
+//@ args: -fclang-compat=22
+//@ skip(clang): the option is kiln's; clang 22 gives the same three errors
 //@ diag: 14 error "use of undeclared identifier 'A'"
-//@ diag: 18 error "use of undeclared identifier 'A'"
+//@ diag: 15 error "use of undeclared identifier 'A'"
+//@ diag: 19 error "use of undeclared identifier 'A'"
 template <class T> struct C {
   struct H;
   int f() {

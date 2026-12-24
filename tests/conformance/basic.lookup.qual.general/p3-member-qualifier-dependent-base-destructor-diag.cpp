@@ -5,7 +5,7 @@
 //@ expect: compile-fail
 //@ diag: 13 error "'A' does not refer to a type name in pseudo-destructor expression; expected the name of type 'C<T>'"
 //@ diag: 14 error "'A' does not refer to a type name in pseudo-destructor expression; expected the name of type 'C<T>'"
-//@ diag: 15 error
+//@ diag: 15 error "M'"
 struct B2 {};
 struct X : B2 { using A = B2; struct M { using Q = B2; }; };
 template <class T> struct C : T {

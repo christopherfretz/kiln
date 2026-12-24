@@ -2,14 +2,16 @@
 //! ([basic.lookup.qual.general]/2-3; spec/sema-templates.md "The first name
 //! of a member access's qualifier", WP-5792).
 
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, VarPlaceholder};
+use kiln_ast::expr::{ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::ids::NnsId;
-use kiln_ast::types::TypeView;
-use kiln_ast::{DeclId, QualType};
+use kiln_ast::types::{Nns, TypeView};
+use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::lookup::{Found, LookupKind};
+use crate::using::Qualifier;
 
 /// What the lookup of the first name `N` of `x.N::...::m` in the class of
 /// the object `x` finds ([`Sema::lookup_object_class_qualifier`]).
@@ -272,25 +274,158 @@ impl Sema<'_, '_> {
     }
 
     /// Whether class `c`, the class of a member access's object, is the
-    /// current instantiation ([temp.dep.type]/1), or its declarator is being
-    /// parsed.
+    /// current instantiation ([temp.dep.type]/1), or a declarator qualified
+    /// with it is being parsed. In the body of a friend defined in a member
+    /// class, whose scope is open too, that class is not (as clang, which
+    /// goes by the friend's own context; g++ says it is).
     pub(crate) fn is_current_object_class(&self, c: DeclId) -> bool {
         self.is_template_pattern_class(c)
             || self.encloses(c, self.ctx)
-            || self.in_declarator_scope_of(c)
+            || self.in_declarator_scope_of(c) && !self.encloses_with_friends(c)
     }
 
     /// Whether an instantiation can find, in the class `c` of a member
     /// access's object, a name that the definition does not find there
     /// ([temp.dep.type]/5.2, /5.4; clang's `computeDeclContext` and
-    /// `hasAnyDependentBases`): the current instantiation only through a
-    /// dependent base, any other class of a template always (a complete
-    /// local class too, as clang).
+    /// `hasAnyDependentBases`): the class of a template through a dependent
+    /// base only, any other class in a template always. For an object that
+    /// is known to be of the current instantiation
+    /// [`Sema::check_member_qualifier`] then asks more.
     pub(crate) fn object_class_can_gain_member(&self, c: DeclId) -> bool {
-        if self.is_current_object_class(c) {
+        if self.is_template_pattern_class(c) {
             self.has_unknown_base(c, 0)
         } else {
             self.is_dependent_type(self.tag_type(c))
+        }
+    }
+
+    /// Checks the qualifier `q` of `base.q::m` or `base->q::m` (`arrow`) when
+    /// it is parsed ([`Sema::end_member_qualifier`]). A first name that the
+    /// definition did not find is an error if no instantiation can find it
+    /// either: on an object of a member or local class that is the current
+    /// instantiation and has no dependent base (`this->A::m()`). `Err` after
+    /// that error.
+    pub fn check_member_qualifier(
+        &mut self,
+        base: ExprId,
+        arrow: bool,
+        q: Option<Qualifier>,
+    ) -> Result<Option<Qualifier>, ()> {
+        if let Some(q) = q
+            && let Some(name) = self.nns_unknown_root(q.nns)
+            && self.is_closed_current_object(base, arrow)
+        {
+            // The ordinary lookup, which found nothing, says what is wrong.
+            self.nns_start = Some(q.loc);
+            let found = self.act_on_nested_name_component(None, name, q.loc, false);
+            self.nns_start = None;
+            if found.is_none() {
+                return Err(());
+            }
+        }
+        Ok(q)
+    }
+
+    /// The first name of the specifier `n` if the definition did not find it.
+    fn nns_unknown_root(&self, mut n: NnsId) -> Option<Symbol> {
+        loop {
+            match self.ast.types.nns_view(n) {
+                Nns::Identifier { prefix: None, name } => return Some(name),
+                Nns::Identifier { prefix: Some(p), .. } => n = p,
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether the object of `base.` or `base->` (`arrow`) is known to be of
+    /// a member or local class that is the current instantiation and has no
+    /// dependent base.
+    fn is_closed_current_object(&self, base: ExprId, arrow: bool) -> bool {
+        if self.is_err_expr(base) {
+            return false;
+        }
+        let bt = self.ety(base);
+        let obj = if arrow {
+            // For clang an array's `->` has no known class.
+            if !self.ast.types.is_pointer(bt) {
+                return false;
+            }
+            self.pointee_sugared(bt)
+        } else {
+            Some(bt)
+        };
+        obj.and_then(|o| self.current_instantiation_record(o)).is_some_and(|c| {
+            !self.is_template_pattern_class(c)
+                && self.is_current_object_class(c)
+                && !self.has_unknown_base(c, 0)
+        }) && self.is_known_object(base)
+    }
+
+    /// Whether the type of `e` surely is the same in every instantiation up
+    /// to the classes of the template: `this`, a cast, a variable or a member
+    /// of a known object, declared without a deduced or computed type, and
+    /// `*` and parentheses on these. What a member of another class of
+    /// the template has or returns is not (`h.p` with a member class `H`): a
+    /// specialization of that class can declare it differently. `false` for
+    /// all other expressions, whose qualifier is then not rejected at the
+    /// definition.
+    fn is_known_object(&self, mut e: ExprId) -> bool {
+        let x = &self.ast.exprs;
+        loop {
+            match x.get(e).kind() {
+                ExprKind::CXXThisExpr => return true,
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => e = x.operand(e),
+                ExprKind::UnaryOperator if x.unary_op(e) == UnaryOp::Deref => e = x.operand(e),
+                k if k.is_explicit_cast() => return self.is_plainly_written(self.ety(e)),
+                ExprKind::DeclRefExpr => return self.is_plainly_declared(x.decl(e)),
+                ExprKind::MemberExpr if self.is_plainly_declared(x.decl(e)) => {
+                    let b = x.operand(e);
+                    let bt = self.ety(b);
+                    let obj = if x.get(e).has(ExprFlags::ARROW) {
+                        self.ast.types.pointee(bt)
+                    } else {
+                        Some(bt)
+                    };
+                    let known = obj
+                        .and_then(|o| self.current_instantiation_record(o))
+                        .is_some_and(|c| self.is_current_object_class(c));
+                    if !known {
+                        return false;
+                    }
+                    e = b;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether `d` is a variable or data member declared with a type that
+    /// [`Sema::is_plainly_written`].
+    fn is_plainly_declared(&self, d: DeclId) -> bool {
+        let deduced =
+            self.ast.decls.var(d).is_some_and(|v| v.spec.placeholder() != VarPlaceholder::None)
+                || self.ast.decls.written_decl_type(d).is_some();
+        matches!(self.kind_of(d), DeclKind::Var | DeclKind::ParmVar | DeclKind::Field)
+            && !deduced
+            && self.ast.decls.get(d).ty().is_some_and(|t| self.is_plainly_written(t))
+    }
+
+    /// Whether `ty` is a class, or pointers and references to one, written
+    /// without `auto`, `decltype` or a template parameter.
+    fn is_plainly_written(&self, mut ty: QualType) -> bool {
+        loop {
+            ty = match self.ast.types.view(ty.ty()) {
+                TypeView::Record(_) | TypeView::InjectedClassName { .. } => return true,
+                TypeView::Pointer(t)
+                | TypeView::LValueRef(t)
+                | TypeView::RValueRef(t)
+                | TypeView::Paren(t)
+                | TypeView::Typedef { underlying: t, .. }
+                | TypeView::Using { underlying: t, .. }
+                | TypeView::Elaborated { named: t, .. }
+                | TypeView::ExtQual { base: t, .. } => t,
+                _ => return false,
+            };
         }
     }
 
