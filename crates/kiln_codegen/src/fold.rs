@@ -394,10 +394,9 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             None if b.ast.is_dtor_final(d) => continue,
             None => {}
         }
-        let value = init
-            .filter(|e| !refolded.contains(e) && !var_refolded.contains(&first))
-            .and_then(|e| folds.get_var(b.ast, d, e));
-        let const_context = is_static && (init.is_none() || value.is_some());
+        let value = init.and_then(|e| folds.get_var(b.ast, d, e));
+        let again = init.is_some_and(|e| refolded.contains(&e)) || var_refolded.contains(&first);
+        let const_context = is_static && (init.is_none() || value.is_some() && !again);
         if oven.has_constant_destruction(&mut b, d, value, const_context) {
             folds.const_destroyed.insert(first);
         }
@@ -435,8 +434,8 @@ fn no_verdict(ast: &Ast, d: DeclId) -> bool {
 /// The folded value of `e`, the initializer of variable `var` (the
 /// declaration that holds it), and whether only the fallback fold gave it:
 /// the variable is then initialized statically, but not
-/// constant-initialized, so neither its uses nor its destruction see the
-/// value.
+/// constant-initialized, so its uses do not see the value, and only a
+/// `const` object's destruction does.
 fn fold_var_init(
     b: &mut Bridge<'_>,
     oven: &mut Oven,
@@ -454,7 +453,7 @@ fn fold_var_init(
         // the fold where it is emitted, else the same fallback fold sema's
         // decision ran.
         Some(StaticInit::EarlyStatic) => {
-            let v = sema_any_value(b.ast, var).or_else(|| oven.fold_static_fallback(b, e));
+            let v = sema_any_value(b.ast, var).or_else(|| oven.fold_static_fallback(b, e, var));
             return (v, v.is_some());
         }
         Some(StaticInit::Dynamic) => return (None, false),
@@ -484,12 +483,11 @@ fn fold_var_init(
             .var(var)
             .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotConstant);
     let refolds = is_scalar(b.ast, var) || is_init_list(b.ast, e);
-    let reference = b.ast.decls.get(var).ty().is_some_and(|t| b.ast.types.is_reference(t));
     if !not_constant {
         // A static variable without a verdict (one an imported unit
         // declares): decided as sema does.
         if !b.ast.lang_c && has_static_duration(b.ast, var) {
-            return match oven.static_init(b, e, var, refolds, !reference) {
+            return match oven.static_init(b, e, var, refolds, true) {
                 StaticInitEval::Constant(v) => (Some(v), false),
                 StaticInitEval::Folded(v) => (Some(v), true),
                 StaticInitEval::Noted | StaticInitEval::NotConstant(_) => (None, false),
@@ -499,22 +497,20 @@ fn fold_var_init(
             return (Some(v), false);
         }
     }
-    // Sema's evaluation had a value that is not constant only because of
-    // what clang notes: folded again whatever the type.
-    let noted = noted && !reference;
     // clang `ConstantEmitter::tryEmitPrivateForVarInit`: an
     // initializer that is not constant is folded again outside
     // a constant context (`__builtin_is_constant_evaluated()`
     // is false, a cast only a fold performs continues), where the
     // variable is emitted, and a value makes it a static initializer all
     // the same. Scalars, vectors and initializer lists (spec/codegen.md
-    // "Static initialization").
+    // "Static initialization"), and an initializer of any type that sema's
+    // evaluation gave a value, not constant only because of what clang notes.
     if !refolds && !noted {
         return (None, false);
     }
     // An address cast to an integer stays one
     // (`static intptr_t i = (intptr_t)&g;`, C23 6.6p9).
-    let v = oven.fold_static_fallback(b, e);
+    let v = oven.fold_static_fallback(b, e, var);
     (v, v.is_some())
 }
 

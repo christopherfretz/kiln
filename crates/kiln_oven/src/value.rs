@@ -2101,7 +2101,7 @@ impl Oven {
                         p
                     } else {
                         let p = self.bind_holding_object(b, d, p, top);
-                        let p = self.bind_unknown(b, d, p);
+                        let p = self.bind_unknown(b, g, d, p);
                         match ty {
                             Some(t) => _ = self.provisional_objs.insert(g, (t, p)),
                             None => _ = self.provisional_objs.remove(&g),
@@ -2244,18 +2244,32 @@ impl Oven {
     /// Its external object `p` becomes a reference to that object, of
     /// origin [`Origin::Unknown`] (one per variable): naming the
     /// reference succeeds and only an access of the object is diagnosed
-    /// (clang `evaluateVarDeclInit` `AllowConstexprUnknown`).
-    fn bind_unknown(&mut self, b: &mut dyn SemaBridge, d: DeclId, p: u64) -> u64 {
+    /// (clang `evaluateVarDeclInit` `AllowConstexprUnknown`). A lax fold
+    /// reads a reference that is not constant only because of what clang
+    /// notes (`1.0 / 0.0`, [`Oven::is_noted`]) through its value instead.
+    fn bind_unknown(&mut self, b: &mut dyn SemaBridge, g: u32, d: DeclId, p: u64) -> u64 {
         let pp = Ptr::decode(p);
         let Some(a) = self.mem.alloc_any(pp) else { return p };
         if !matches!(a.origin, Origin::External(x) if x == d) {
             return p;
         }
         let slot_ty = a.ty;
+        let rejected = (a.flags & flags::REJECTED_MASK) >> flags::REJECTED_SHIFT;
+        let noted = self.is_noted(crate::FoldFlags::from_bits(rejected as u8));
         let ast = b.ast();
         let Some(q) = ast.decls.get(d).ty() else { return p };
         if !ast.types.is_reference(q) {
             return p;
+        }
+        // Not constant only because of what clang notes: a lax fold reads the
+        // value, as clang's code generation does. The two modes see two
+        // objects, so neither resolution outlives its evaluation.
+        if noted {
+            self.mark_provisional(g);
+            self.note_thaw_ephemeral(false);
+            if self.run.fold_outer && self.run.lax {
+                return p;
+            }
         }
         // A reference to a function binds an unspecified "object" of
         // function type too ([expr.const]/10 names every reference):

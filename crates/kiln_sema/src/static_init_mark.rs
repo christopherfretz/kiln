@@ -14,8 +14,10 @@
 //!
 //! [`StaticInitFact::late`]: kiln_ast::static_init::StaticInitFact::late
 
-use kiln_ast::decl::{DeclFlags, Defaulted, PayloadClass};
+use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, PayloadClass};
 use kiln_ast::dump::{Late, reaches_late};
+use kiln_ast::expr::ExprKind;
+use kiln_ast::ids::ArgListId;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId, ExprId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -59,9 +61,15 @@ pub(crate) struct Needs {
     /// The variables whose initialization was decided in the drain.
     late: FxHashSet<DeclId>,
     /// For an entity whose substitution or unevaluated operand looked a
-    /// name up by argument-dependent lookup in the drain, the latest
-    /// declaration found.
+    /// name up by argument-dependent lookup, the latest declaration found.
     adl: FxHashMap<DeclId, u32>,
+    /// The latest declaration found so in the satisfaction check that is
+    /// running.
+    checked: u32,
+    /// The same for every check made, whose answer is kept (0 for none).
+    satisfied: FxHashMap<(DeclId, ArgListId), u32>,
+    /// The number of declarations a precompiled header left.
+    prefix_len: u32,
     /// The first need of everything needed, once settled.
     first: Option<FxHashMap<DeclId, Need>>,
 }
@@ -70,7 +78,7 @@ impl Sema<'_, '_> {
     /// Whether the needs of instantiated definitions are recorded.
     #[inline]
     fn notes_needs(&self) -> bool {
-        self.ast.static_init_facts && !self.ast.lang_c && !self.tu_prefix
+        self.ast.static_init_facts && !self.ast.lang_c
     }
 
     /// Whether `d` is an implicit or explicit instantiation, not written in
@@ -130,12 +138,59 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The default argument of parameter `p`, or the default member
+    /// initializer of field `p`, is used at `loc`: what it names is needed
+    /// there too. The argument is built once, so only its first use refers
+    /// to that otherwise.
+    pub(crate) fn note_default_needs(&mut self, p: DeclId, loc: Loc) {
+        if self.notes_needs() && !self.in_template() {
+            self.note_default_needs_slow(p, loc);
+        }
+    }
+
+    #[cold]
+    fn note_default_needs_slow(&mut self, p: DeclId, loc: Loc) {
+        let mut seen: FxHashSet<DeclId> = FxHashSet::default();
+        let mut defaults = vec![p];
+        let mut stack = Vec::new();
+        while let Some(p) = defaults.pop() {
+            if !seen.insert(p) {
+                continue;
+            }
+            let named = self.deferred_default_arg_uses(p).unwrap_or_default();
+            let mut named: Vec<DeclId> = named.iter().map(|&(d, _)| d).collect();
+            stack.extend(self.default_arg_or_init(p));
+            while let Some(x) = stack.pop() {
+                match self.ast.exprs.get(x).kind() {
+                    ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                        named.push(self.ast.exprs.decl(x));
+                    }
+                    ExprKind::CXXDefaultArgExpr => {
+                        defaults.push(self.ast.exprs.default_arg_param(x));
+                    }
+                    ExprKind::CXXDefaultInitExpr => {
+                        defaults.push(self.ast.exprs.default_init_field(x));
+                    }
+                    _ => {}
+                }
+                self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+            }
+            for d in named {
+                let kind = self.ast.decls.get(d).kind();
+                if kind == DeclKind::Var || kind.is_function() {
+                    self.note_need_slow(d, loc);
+                }
+            }
+        }
+    }
+
     /// What a precompiled header left to instantiate at the end of the unit
     /// is needed there, before everything the unit itself declares.
     fn take_prefix_needs(&mut self) {
         if std::mem::replace(&mut self.vis_namespaces.needs.prefix, true) {
             return;
         }
+        self.vis_namespaces.needs.prefix_len = self.decl_clock();
         let pending = self.inst.pending.iter().map(|p| (p.decl, p.poi));
         let vtables = self.vtable_uses.iter().map(|u| (u.class, u.loc));
         for (d, loc) in pending.chain(vtables) {
@@ -174,6 +229,11 @@ impl Sema<'_, '_> {
         self.note_root(d, loc);
     }
 
+    /// The number of declarations now.
+    fn decl_clock(&self) -> u32 {
+        u32::try_from(self.ast.decls.len()).unwrap_or(0)
+    }
+
     /// `d` is needed at `loc`, by nothing instantiated.
     fn note_root(&mut self, d: DeclId, loc: Loc) {
         if self.vis_namespaces.needs.roots.contains_key(&d) {
@@ -193,7 +253,7 @@ impl Sema<'_, '_> {
         }
         let need = Need {
             loc: self.inst.stack.own_frames().first().map_or(loc, |f| f.poi),
-            clock: u32::try_from(self.ast.decls.len()).unwrap_or(0),
+            clock: self.decl_clock(),
             open,
         };
         self.vis_namespaces.needs.roots.insert(d, need);
@@ -228,31 +288,59 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Argument-dependent lookup in the drain added `found`, in an operand that
-    /// is not evaluated or in a substitution: whether the enclosing
+    /// Argument-dependent lookup added `found`, in an operand that is not
+    /// evaluated or in a substitution: whether the enclosing
     /// instantiations succeed, and which overload they choose, can depend
     /// on them, although nothing they evaluate names them.
     pub(crate) fn note_adl_candidates(&mut self, found: &[(DeclId, DeclId)]) {
-        if !self.inst.at_end_of_tu
-            || !self.notes_needs()
-            || (self.unevaluated == 0 && !self.inst.stack.is_sfinae())
-        {
+        if !self.notes_needs() || self.unevaluated == 0 && !self.inst.stack.is_sfinae() {
             return;
         }
-        let Some(at) = found.iter().map(|&(d, _)| self.ast.first(d).index()).max() else {
-            return;
-        };
-        let makers: Vec<DeclId> = self
-            .inst
-            .stack
-            .own_frames()
-            .iter()
-            .map(|f| self.ast.first(f.entity))
-            .chain(self.need_maker())
-            .collect();
+        if let Some(at) = found.iter().map(|&(d, _)| self.ast.first(d).index()).max() {
+            self.note_found(at);
+        }
+    }
+
+    /// What is instantiated now depends on the declaration numbered `at`.
+    fn note_found(&mut self, at: u32) {
+        let frames = self.inst.stack.own_frames().iter().map(|f| self.ast.first(f.entity));
+        let makers: Vec<DeclId> = frames.collect();
+        let needs = &mut self.vis_namespaces.needs;
+        needs.checked = at.max(needs.checked);
         for m in makers {
-            let last = self.vis_namespaces.needs.adl.entry(m).or_insert(0);
+            let last = needs.adl.entry(m).or_insert(0);
             *last = at.max(*last);
+        }
+    }
+
+    /// A satisfaction check starts; returns what
+    /// [`Self::leave_satisfaction`] takes.
+    pub(crate) fn enter_satisfaction(&mut self) -> u32 {
+        std::mem::take(&mut self.vis_namespaces.needs.checked)
+    }
+
+    /// The satisfaction check `key` ends.
+    pub(crate) fn leave_satisfaction(&mut self, key: (DeclId, ArgListId), outer: u32) {
+        if self.notes_needs() {
+            self.take_prefix_needs();
+            let needs = &mut self.vis_namespaces.needs;
+            needs.satisfied.insert(key, needs.checked);
+            needs.checked = outer.max(needs.checked);
+        }
+    }
+
+    /// The kept answer of the satisfaction check `key` is used: what it
+    /// depends on, the current instantiations depend on too. One without a
+    /// record comes from the precompiled header.
+    pub(crate) fn note_satisfaction_reused(&mut self, key: (DeclId, ArgListId)) {
+        if self.notes_needs() {
+            self.take_prefix_needs();
+            let needs = &self.vis_namespaces.needs;
+            let at = needs.satisfied.get(&key).copied();
+            let at = at.unwrap_or(needs.prefix_len.saturating_sub(1));
+            if at > 0 {
+                self.note_found(at);
+            }
         }
     }
 
@@ -266,16 +354,15 @@ impl Sema<'_, '_> {
         let maker = self.outermost_function(first).unwrap_or(first);
         let needs = &mut self.vis_namespaces.needs;
         let all = needs.first.get_or_insert_with(|| first_needs(&needs.roots, &needs.uses));
-        let Some(&need) = all.get(&maker) else { return true };
+        // One without a need, or without a place in the source, is not known
+        // to come before anything: marked.
+        let Some(&need) = all.get(&maker).filter(|n| n.loc.is_valid()) else { return true };
         let needs = &self.vis_namespaces.needs;
         if [first, maker].iter().any(|d| needs.adl.get(d).is_some_and(|&at| at >= need.clock)) {
             return true;
         }
         let sm = self.diags.sm();
         let own = (self.ast.decls.get(v).loc(), self.ast.end_loc(e));
-        if !own.0.is_valid() || !own.1.is_valid() || !need.loc.is_valid() {
-            return true;
-        }
         // Not before the variable's own definition is seen.
         let after = before_in_tu(sm, need.loc, own.1);
         let from = if after { own.1 } else { need.loc };
@@ -362,10 +449,6 @@ impl LateAt<'_> {
 
 impl Late for LateAt<'_> {
     fn loc(&mut self, l: Loc) -> bool {
-        // Declared by the compiler.
-        if !l.is_valid() {
-            return false;
-        }
         if self.last.0 != l {
             let sm = self.sm;
             let late = !before_in_tu(sm, l, self.text) && !self.in_own(l);
@@ -410,12 +493,8 @@ impl Late for LateAt<'_> {
         // The location does not tell for another tree of included files (a
         // precompiled header's, `-include`'s): there each precedes.
         let pattern = ast.instantiated_from(d).unwrap_or(d);
-        l.is_valid()
-            && if before_in_tu(self.sm, l, self.from) {
-                // Neither before the other.
-                pattern.index() >= self.clock && before_in_tu(self.sm, self.from, l)
-            } else {
-                !self.in_own(l)
-            }
+        !before_in_tu(self.sm, l, self.from)
+            // Neither before the other.
+            || pattern.index() >= self.clock && before_in_tu(self.sm, self.from, l)
     }
 }

@@ -1112,7 +1112,13 @@ pays nothing for it.
   a fold (`int a[cx]` is folded to a constant array, `__builtin_constant_p(cx)`
   is true) while a strict read still faults with that note; an
   initializer that does not fold either (`const int cy = x;`) leaves an
-  external object. `__builtin_constant_p`'s speculation is itself a lax
+  external object. A reference is read through that value only when
+  its initializer is not constant because of what clang notes and nothing else
+  (spec/ast.md §25.1; `const int &r = a[1.0 / 0.0 > 0];`: code generation
+  folds `return r;`, as clang does) and only by an evaluation that is a lax
+  fold as a whole; any other names the unknown object ("Unknown references").
+  The two see different objects, so such a reference is resolved for one
+  evaluation at a time (`Oven::bind_unknown`). `__builtin_constant_p`'s speculation is itself a lax
   fold (`RunState::lax` and `Memory::lax` set for its region, as clang's
   `EvaluateBuiltinConstantP` folds): `__builtin_constant_p(d)` of
   `const double d = 2.5;` is true. Validation:

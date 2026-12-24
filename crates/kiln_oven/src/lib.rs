@@ -2174,7 +2174,7 @@ impl Oven {
             ast.decls.record(r).is_some_and(|d| d.tag == kiln_ast::decl::TagKind::Union)
         });
         if !is_union {
-            return match fallback.then(|| self.fold_static_fallback(bridge, e)).flatten() {
+            return match fallback.then(|| self.fold_static_fallback(bridge, e, var)).flatten() {
                 Some(v) => StaticInitEval::Folded(v),
                 None => StaticInitEval::NotConstant(FailKind::NotConstant),
             };
@@ -2200,7 +2200,7 @@ impl Oven {
         again: bool,
     ) -> Option<ConstValueId> {
         if again {
-            return self.fold_static(bridge, x);
+            return self.fold_static(bridge, x, None);
         }
         match self.static_init_of(bridge, x, None, true, true) {
             StaticInitEval::Constant(v) | StaticInitEval::Folded(v) => Some(v),
@@ -2246,7 +2246,7 @@ impl Oven {
             // (no fallback fold).
             Ok(_) => StaticInitEval::NotConstant(FailKind::NotConstant),
             Err(_) if noted && !fallback => StaticInitEval::Noted,
-            Err(f) => match folds.then(|| self.fold_static(bridge, e)).flatten() {
+            Err(f) => match folds.then(|| self.fold_static(bridge, e, var)).flatten() {
                 Some(v) => StaticInitEval::Folded(v),
                 None => StaticInitEval::NotConstant(f.kind),
             },
@@ -2255,8 +2255,8 @@ impl Oven {
         r
     }
 
-    /// The fold codegen gives a static variable's scalar or
-    /// initializer-list initializer `e` that is not a constant initializer
+    /// The fold codegen gives the scalar or initializer-list initializer
+    /// `e` of static variable `var` that is not a constant initializer
     /// (clang `ConstantEmitter::tryEmitPrivateForVarInit` folding it again
     /// outside a constant context, `__builtin_is_constant_evaluated()`
     /// false): [`Oven::fold_rvalue`] with an address cast to an integer
@@ -2272,16 +2272,23 @@ impl Oven {
         &mut self,
         bridge: &mut dyn SemaBridge,
         e: ExprId,
+        var: DeclId,
     ) -> Option<ConstValueId> {
-        let v = self.fold_static(bridge, e)?;
+        let v = self.fold_static(bridge, e, Some(var))?;
         match bridge.ast().flexible_elements_init(e) {
-            Some(x) => self.fold_static(bridge, x).map(|_| v),
+            Some(x) => self.fold_static(bridge, x, None).map(|_| v),
             None => Some(v),
         }
     }
 
-    /// [`Oven::fold_static_fallback`] of one expression.
-    fn fold_static(&mut self, bridge: &mut dyn SemaBridge, e: ExprId) -> Option<ConstValueId> {
+    /// [`Oven::fold_static_fallback`] of one expression, the whole
+    /// initializer of `var` if given.
+    fn fold_static(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        var: Option<DeclId>,
+    ) -> Option<ConstValueId> {
         let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes);
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
         self.fold_notes =
@@ -2289,7 +2296,12 @@ impl Oven {
         // A lax read counts too, which only a checked run records.
         let checking = self.checking_next;
         self.checking_next |= self.fold_notes;
+        // A reference holds the address, not the value of the object there.
+        let ast = bridge.ast();
+        let ty = var.and_then(|d| ast.decls.get(d).ty());
+        self.addr_next = ty.is_some_and(|t| ast.types.is_reference(t));
         let v = self.fold_rvalue(bridge, e);
+        self.addr_next = false;
         self.checking_next = checking;
         (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes) = modes;
         v.filter(|&v| automatic_referent(bridge.ast(), v).is_none())

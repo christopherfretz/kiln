@@ -36,8 +36,11 @@ fn verdict_and_fallback_in_one_call() {
             }
             let r = answer(level, "noted", refolds, true);
             assert!(matches!(r, Folded(_)), "{level} {refolds}: {r:?}");
-            assert_eq!(answer(level, "noted", refolds, false), Noted, "{level} {refolds}");
         }
+        assert_eq!(answer(level, "noted", false, false), Noted, "{level}");
+        // One that is folded again whatever made it fail: no reason kept.
+        let r = answer(level, "noted", true, false);
+        assert!(matches!(r, NotConstant(_)), "{level}: {r:?}");
         let r = answer(level, "lax", false, true);
         assert!(matches!(r, NotConstant(_)), "{level}: {r:?}");
         let r = answer(level, "lax", true, true);

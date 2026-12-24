@@ -185,6 +185,18 @@ fn constant_p_conditional() {
     }
 }
 
+/// A reference and a `const` integer whose value only the fold outside a
+/// constant context gives are not usable in constant expressions, although
+/// clang emits them with it.
+#[test]
+fn not_usable_in_constant_expressions() {
+    for level in LEVELS {
+        let places = errors("not_usable.cpp", level, "");
+        let want = [":7:15:", ":8:15:", ":9:22:", ":11:3:", ":12:15:", ":13:34:"];
+        assert_eq!(places, want, "{level}");
+    }
+}
+
 /// The value stored for such a variable does not make it
 /// constant-initialized for whoever asks later.
 #[test]

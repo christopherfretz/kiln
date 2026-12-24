@@ -697,6 +697,7 @@ impl Sema<'_, '_> {
     /// is exempt ([expr.const]/16; clang rebuilds the initializer there).
     pub(crate) fn note_default_use(&mut self, e: ExprId, decl: DeclId, loc: Loc) {
         self.probe_default_part_extent(decl);
+        self.note_default_needs(decl, loc);
         self.queue_default_arg_uses(decl);
         // A default argument's temporaries belong to the full-expression
         // of the call (clang `CheckCXXDefaultArgExpr`'s

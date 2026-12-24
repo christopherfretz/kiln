@@ -29667,8 +29667,8 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     references too);
   - otherwise, when `v`'s type is arithmetic, enumeration, pointer,
     pointer to member, vector, or `e` is an initializer list, or `e` had
-    a value and is not constant only because of such a behaviour and `v`
-    is no reference, and `e` folds outside a constant context where `v`
+    a value and is not constant only because of such a behaviour, and `e`
+    folds outside a constant context where `v`
     is emitted (below; clang `ConstantEmitter::tryEmitPrivateForVarInit`;
     integer-pointer casts allowed): *early static*
     ([basic.start.static]/3), the folded value is emitted and no
@@ -29684,8 +29684,10 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     without recording diagnostics: `F f[2]{};` is *early static*. What an
     arm of `__builtin_constant_p(c) ? a : b` relies on is forgotten when
     nothing before it relied on such a behaviour;
-  - a temporary that such an initializer extends loses the value of the
-    failed evaluation: `const F &x = F();` is *dynamic*, and the object
+  - a reference is folded so too (`const int &r = a[x / 0.0 > 0];` is
+    *early static*), but a temporary that such an initializer extends has
+    no value in that fold (clang `VisitMaterializeTemporaryExpr`) and loses
+    that of the failed evaluation: `const F &x = F();` is *dynamic*, and the object
     `x` refers to is initialized outside a constant context (clang folds
     that object alone, `GetAddrOfGlobalTemporary`; kiln initializes it at
     run time, with the same value);
@@ -29716,7 +29718,10 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   An evaluation of the second would keep the layout and the evaluator's
   description of every class in the object until the end of the unit. With
   a destructor the object is evaluated, because its destruction is judged
-  at the declaration too.
+  at the declaration too. A `const` object that divides by zero has its
+  value from the fold there (clang `VarDecl::evaluateValue` evaluates
+  again outside a constant context), so `const H h(1.0 / 0.0);` whose
+  `constexpr` destructor reads a member is not registered.
 - **A constant whose template gets its definition later.** The verdict
   needs the value of the constants that `e` reads. An instantiation that
   shares the non-dependent `e` with its pattern names them again
@@ -29765,7 +29770,9 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     instantiated function or variable, and each use of a vtable, is
     recorded with its place, or with the instantiation it is made in; the
     first need of a variable is where the earliest chain of instantiations
-    that leads to it starts. At a need inside a class or enumeration that is
+    that leads to it starts. A default argument or default member
+    initializer is built once, and what it names is needed at every use of
+    it. At a need inside a class or enumeration that is
     being defined, it and those around it are incomplete, and no body of
     a member function is seen. A variable with no recorded need is marked.
   - What is reached: the functions called or named, with their bodies;
@@ -29774,9 +29781,10 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     members, and with their destructors where an expression has the
     type; after a virtual call the virtual functions of every class
     reached. Reaching an entity whose substitution or unevaluated
-    operand found, by argument-dependent lookup at the end of the unit,
-    a function declared after the first point marks too: a constraint
-    can depend on it.
+    operand found, by argument-dependent lookup, a function declared
+    after the first point marks too: a constraint can depend on it. The
+    answer of a satisfaction check is kept, so what the check found
+    counts for everything that uses the answer later.
   - In doubt it marks: a reflection (its queries are not followed), more
     than 200000 nodes, a use in a member function's body that reaches the
     body of a member function written after it, although the first point

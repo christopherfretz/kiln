@@ -9,10 +9,9 @@ use kiln_source::fx::FxHashSet;
 
 use super::{DumpOptions, Dumper, Node};
 use crate::Ast;
-use crate::decl::{DeclKind, DefinitionBits};
+use crate::decl::DeclKind;
 use crate::expr::ExprKind;
 use crate::ids::{DeclId, ExprId, QualType};
-use crate::stmt::StmtKind;
 use crate::types::{ArgView, TemplateArg};
 
 /// What [`reaches_late`] asks about each thing it reaches.
@@ -24,16 +23,15 @@ pub trait Late {
 }
 
 /// Whether the evaluation of variable `var`'s initializer `init` can reach
-/// something `late` calls late: an expression, a declaration or its definition
-/// (a function's up to its closing brace, a variable's up to the end of its
-/// initializer). Followed are the functions it calls or names, with their
-/// bodies and constructor initializers, the variables and their initializers,
-/// the classes of every expression and trait operand with their bases and
-/// members, and with their destructors where an expression has the type, those
-/// that the template arguments of all these and of `var` name (a constraint or
-/// a substitution can depend on them), and after a virtual call the virtual
-/// functions of the classes reached. In doubt true: also for a reflection, and
-/// once more than `budget` nodes were visited.
+/// something `late` calls late: an expression, a declaration or its definition.
+/// Followed are the functions it calls or names, with their bodies and
+/// constructor initializers, the variables and their initializers, the classes
+/// of every expression and trait operand with their bases and members, and with
+/// their destructors where an expression has the type, those that the template
+/// arguments of all these and of `var` name (a constraint or a substitution can
+/// depend on them), and after a virtual call the virtual functions of the
+/// classes reached. In doubt true: also for a reflection, and once more than
+/// `budget` nodes were visited.
 pub fn reaches_late(
     ast: &Ast,
     var: DeclId,
@@ -65,11 +63,9 @@ pub fn reaches_late(
         }
         kids.clear();
         match n {
-            // Its parameters' default arguments are evaluated where a call
-            // uses them, its members where they are reached.
-            Node::Decl(d) if ast.decls.get(d).kind().is_function() => w.function(d, &mut kids),
-            Node::Decl(d) if ast.decls.record(d).is_some() => {}
-            Node::Decl(d) if ast.decls.param(d).is_some() => {}
+            // A parameter's default argument is evaluated where a call uses
+            // it, a class's members where they are reached.
+            Node::Decl(d) if ast.decls.record(d).is_some() || ast.decls.param(d).is_some() => {}
             _ => w.tree.children(n, &mut kids),
         }
         w.todo.extend(kids.iter().map(|&(k, _)| k));
@@ -95,16 +91,10 @@ impl Walk<'_, '_> {
     /// it is late.
     fn node(&mut self, n: Node) -> bool {
         match n {
-            Node::Decl(d) => self.ast.decls.get(d).ty().is_some_and(|t| self.object(t)),
             Node::Expr(e) => self.expr(e),
             Node::Arg(a) => self.arg(a),
             _ => false,
         }
-    }
-
-    fn function(&self, d: DeclId, kids: &mut Vec<(Node, Option<&'static str>)>) {
-        self.tree.function_children(d, kids);
-        kids.retain(|&(k, _)| !matches!(k, Node::Decl(p) if self.ast.decls.param(p).is_some()));
     }
 
     fn expr(&mut self, e: ExprId) -> bool {
@@ -126,11 +116,6 @@ impl Walk<'_, '_> {
             ExprKind::CXXMemberCallExpr => {
                 self.virtual_call = true;
                 std::mem::take(&mut self.virtuals).into_iter().any(|f| self.decl(f))
-            }
-            // What `new` made in a constant initializer is deleted there.
-            ExprKind::CXXDeleteExpr => {
-                let p = exprs.get(exprs.delete_operand(e)).ty();
-                ast.types.pointee(p).is_some_and(|t| self.object(t))
             }
             ExprKind::UnaryExprOrTypeTraitExpr => {
                 exprs.trait_type_arg(e).is_some_and(|t| self.ty(t, true))
@@ -188,10 +173,6 @@ impl Walk<'_, '_> {
             return false;
         }
         let Some(x) = ast.definition(c) else { return false };
-        let Some(r) = ast.decls.record(x) else { return false };
-        if r.defn.contains(DefinitionBits::TRIVIAL_DTOR) {
-            return false;
-        }
         ast.destructor(x).is_some_and(|d| self.decl(d)) || self.parts(x, Self::object)
     }
 
@@ -259,34 +240,21 @@ impl Walk<'_, '_> {
         if self.late.decl(x) {
             return true;
         }
-        let body = ast.decls.function(x).and_then(|f| f.body);
-        if let Some(b) = body
-            && ast.stmts.get(b).kind() == StmtKind::CompoundStmt
-            && self.late.loc(ast.stmts.rbrace(b))
-        {
-            return true;
-        }
         self.todo.push(Node::Decl(x));
         false
     }
 
     fn variable(&mut self, v: DeclId) -> bool {
         let ast = self.ast;
-        let mut ty = None;
         for r in ast.redecls_of(v) {
-            // A later declaration may complete an array's type.
-            let t = ast.decls.get(r).ty();
-            if ty.replace(t).is_some_and(|p| p != t) && self.late.decl(r) {
-                return true;
-            }
             if let Some(e) = ast.decls.var(r).and_then(|x| x.init) {
-                if self.late.decl(r) || self.late.loc(ast.end_loc(e)) {
+                if self.late.decl(r) {
                     return true;
                 }
                 self.todo.push(Node::Expr(e));
             }
         }
-        ast.decls.get(v).ty().is_some_and(|t| self.object(t))
+        false
     }
 
     fn record(&mut self, r: DeclId) -> bool {

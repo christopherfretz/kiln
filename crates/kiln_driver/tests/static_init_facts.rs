@@ -480,11 +480,53 @@ fn flexible_array_member_elements() {
             ],
         );
         assert_eq!(ir.matches("define internal void @__cxx_global_var_init").count(), 7, "{ir}");
-        assert!(ir.lines().any(|l| l.starts_with("@required = ") && l.contains("[i32 30, i32 2]")));
+        assert!(
+            ir.lines().any(|l| l.starts_with("@_ZL8required = ") && l.contains("[i32 30, i32 2]"))
+        );
         assert!(
             ir.contains("global { i32, [2 x i32] } { i32 1, [2 x i32] [i32 1, i32 2] }"),
             "{ir}"
         );
         assert!(ir.lines().any(|l| l.starts_with("@folded = ") && l.contains("[i32 1, i32 2]")));
+    }
+}
+
+/// An importer decides an inline variable of a module that clang folds but
+/// does not call constant as the module did, from the module's declaration
+/// image and from its text.
+#[test]
+fn imported_variables() {
+    let s = Scratch::new("facts_import");
+    let interface = s.write(
+        "M.cppm",
+        "export module M;\n\
+         constexpr int ice() { return __builtin_is_constant_evaluated() ? 100 : 0; }\n\
+         struct L { double v; int n; constexpr L(double x) : v(x), n(ice() + 1) {} };\n\
+         constexpr int a[2] = {3, 4};\n\
+         constexpr const int &at(double x) { return a[x / 0.0 > 0]; }\n\
+         export inline L object(1.0 / 0.0);\n\
+         export inline L constant(1.0);\n\
+         export inline double scalar = 1.0 / 0.0 > 0 ? ice() + 1 : 0;\n\
+         export inline const int integer = (1.0 / 0.0 > 0) + ice();\n\
+         export inline const int &element = at(1);\n",
+    );
+    let pcm = s.path("M.pcm");
+    let import = format!("-fmodule-file=M={pcm}");
+    for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+        let mut c = Command::new(kiln());
+        c.args(["-std=c++26", "-w", image, "-x", "c++-module", "--precompile"]);
+        let o = c.arg(&interface).arg("-o").arg(&pcm).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        check(
+            "import M;\nint main() { return object.n + constant.n + scalar + integer + element; }\n",
+            &[image, &import],
+            &[
+                ("object", fact(EarlyStatic, Trivial)),
+                ("constant", fact(Constant, Trivial)),
+                ("scalar", fact(EarlyStatic, Trivial)),
+                ("integer", fact(EarlyStatic, Trivial)),
+                ("element", fact(EarlyStatic, Trivial)),
+            ],
+        );
     }
 }

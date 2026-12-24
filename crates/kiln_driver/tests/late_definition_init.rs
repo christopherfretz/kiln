@@ -373,6 +373,33 @@ fn marks(args: &[&str]) -> [Vec<String>; 2] {
     out
 }
 
+/// Code generation reads a reference that is not constant only because of what
+/// clang notes through the value of the fold, as clang does. A constant
+/// expression does not read it, but may name it (P2280R4), before and after
+/// such a fold.
+#[test]
+fn reads_of_a_noted_reference() {
+    let dir = scratch::scratch("late_definition_init_reference");
+    let src = dir.join("a.cpp").to_str().unwrap().to_owned();
+    let text = "constexpr int a[2] = {3, 4};\nconst int &r = a[1.0 / 0.0 > 0];\n\
+                static_assert((&r, true));\nint f() { return r; }\n\
+                static_assert(__builtin_constant_p(r) < 2 && (&r, true));\n\
+                int g() { static const int *p = &r; return *p; }\n";
+    for level in LEVELS {
+        std::fs::write(&src, text).unwrap();
+        for facts in [&[][..], &[FACTS]] {
+            let mut args = vec![TRIPLE, level, "-S", "-emit-llvm", "-o", "-", &src];
+            args.extend(facts);
+            let ir = output(&args);
+            assert_eq!(ir.lines().filter(|l| *l == "  ret i32 4").count(), 1, "{level}\n{ir}");
+            assert!(!ir.contains("__cxa_guard_acquire"), "{level}\n{ir}");
+        }
+        std::fs::write(&src, format!("{text}static_assert(r == 4);\n")).unwrap();
+        let o = kiln(&[level, "-fsyntax-only", &src]).output().unwrap();
+        assert!(!o.status.success(), "{level}: accepted");
+    }
+}
+
 /// An initializer the walk gives up on has the mark: one with a reflection,
 /// whose queries it does not follow, and one with too many nodes.
 #[test]
@@ -414,23 +441,31 @@ fn mark_with_precompiled_header() {
          template <class T> int v = late(T());\n\
          template <class T> int w = early(T());\n\
          template <class T> int through = late(T());\n\
+         extern const int defined_after;\n\
+         template <class T> int reads = defined_after + early(T());\n\
          template <class T> int function() { return through<T>; }\n\
+         struct S { int n = 1; };\n\
+         template <class T> int implicit = T().n;\n\
          template <class T> struct V { virtual int g() { return m; } static int m; };\n\
          template <class T> int V<T>::m = late(T());\n\
          V<int> object;\n\
-         inline int g() { return v<int> + w<int> + function<int>(); }\n",
+         inline int g() { return v<int> + w<int> + reads<int> + function<int>(); }\n",
     )
     .unwrap();
     std::fs::write(
         &main,
         "template <class T> int own = early(T());\n\
          constexpr int late(int) { return 5; }\n\
+         const int defined_after = 5;\n\
          template <class T> int after = late(T());\n\
-         int h() { return g() + v<int> + w<int> + w<long> + own<int> + after<int> + through<int>; }\n",
+         int h() { return g() + v<int> + w<int> + w<long> + own<int> + after<int> + through<int> + implicit<S>; }\n",
     )
     .unwrap();
     output(&[TRIPLE, "-x", "c++-header", &header, "-o", &pch]);
-    let want = [vec!["m", "through", "v"], vec!["after", "object", "own", "w"]];
+    let want = [
+        vec!["m", "reads", "through", "v"],
+        vec!["after", "defined_after", "implicit", "object", "own", "w"],
+    ];
     assert_eq!(marks(&["-include", &header, &main]), want);
     assert_eq!(marks(&["-include-pch", &pch, &main]), want);
 }
