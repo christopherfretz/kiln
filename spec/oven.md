@@ -3283,6 +3283,10 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   anything a constant expression may not: a bit of `RunState::rejected`,
   or a read of a `LAX_READ` object (`Memory::lax_hit`), as clang's
   `ArrayExprEvaluator::VisitCXXConstructExpr` treats any note as an error.
+  The code asks once per array that has elements, after the last one, and
+  a constant context jumps over the question (`Op::IsConstEval` 16). A
+  member of zero extent without an initializer of its own is not
+  constructed at all (clang `CollectFieldInitializer`).
 - *Arrays of unknown bound* (WP-5584): the storage of `extern const int
   a[];` has no size (`TyKind::Opaque`), so the fast path finds no extent
   for an index. In a fold the error arms of `PtrAdd` and `PtrSub` then

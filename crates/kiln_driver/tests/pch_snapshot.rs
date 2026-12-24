@@ -531,7 +531,7 @@ static_assert(alignof(typename [: saved :]) == 16);
                 std::fs::write(d.join("h.pch"), pch).unwrap();
                 let rest = ["-include-pch", "h.pch", "-v", "t.cpp", "-o", "t"];
                 let o = ok(&d, &[&flags[..], validate, &rest].concat());
-                let run = std::process::Command::new(d.join("t")).output().unwrap();
+                let run = Command::new(d.join("t")).output().unwrap();
                 let used = notes(&o)[0].split_once("': snapshot ").unwrap().1.to_owned();
                 (used, String::from_utf8(run.stdout).unwrap())
             };

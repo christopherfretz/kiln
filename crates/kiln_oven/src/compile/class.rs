@@ -935,6 +935,17 @@ impl Compiler<'_> {
     }
 
     fn ctor_init(&mut self, ci: &CtorInit, this: u32, cls: OTy, union: bool) {
+        // clang `CollectFieldInitializer` makes no initializer for a member
+        // that is an array with a zero extent and has none of its own.
+        if !ci.is_written() && self.ast().exprs.get(ci.init).kind() == ExprKind::CXXConstructExpr {
+            let mut t = self.ty(self.ast().exprs.get(ci.init).ty());
+            while let TyKind::Array { elem, n } = self.kind(t) {
+                if n == 0 {
+                    return;
+                }
+                t = elem;
+            }
+        }
         match ci.kind {
             CtorInitKind::Base => {
                 let bty = self.ty(QualType::unqual(TypeId::new(ci.target)));
@@ -1255,26 +1266,40 @@ impl Compiler<'_> {
 
     fn construct_obj(&mut self, e: ExprId, p: u32, ty: OTy) {
         if let TyKind::Array { elem, n } = self.kind(ty) {
-            // Each element in order ([dcl.init.general]/7.2).
+            // Each element in order ([dcl.init.general]/7.2). The count is
+            // known, so the loop tests at its end only, and one element needs
+            // no loop.
+            if n == 0 {
+                return;
+            }
             let m = self.next;
             let k = self.reg();
-            let one = self.reg();
-            let lim = self.reg();
-            let c = self.reg();
             self.konst(k, 0);
-            self.konst(one, 1);
-            self.konst(lim, u128::from(n));
+            let bounds = (n > 1).then(|| {
+                let (one, lim, c) = (self.reg(), self.reg(), self.reg());
+                self.konst(one, 1);
+                self.konst(lim, u128::from(n));
+                (one, lim, c)
+            });
             let top = self.here();
-            self.emit(Op::ICmp, int_aux(64, false) | cmp::LT << 9, &[c, k, lim]);
-            let exit = self.jmp_if(c, false);
             let q = self.reg();
             self.emit_ptr_add(int_aux(64, false), &[q, p, k, elem.0], e);
             self.construct_obj(e, q, elem);
-            self.emit(Op::IAdd, int_aux(64, false), &[k, k, one]);
-            let j = self.jmp();
-            self.patch(j, top);
-            self.patch_here(exit);
-            self.emit(Op::Builtin, crate::kbc::bi::NOTE_REJECTED | 1 << 8, &[c, c, c, c, 0, 0]);
+            if let Some((one, lim, c)) = bounds {
+                self.emit(Op::IAdd, int_aux(64, false), &[k, k, one]);
+                self.emit(Op::ICmp, int_aux(64, false) | cmp::LT << 9, &[c, k, lim]);
+                let j = self.jmp_if(c, true);
+                self.patch(j, top);
+            }
+            // An array of arrays: the inner one has just asked. A constant
+            // context, the common case, never does (`bi::NOTE_REJECTED`).
+            if !matches!(self.kind(elem), TyKind::Array { n, .. } if n != 0) {
+                self.emit(Op::IsConstEval, 16, &[k]);
+                let skip = self.jmp_if(k, true);
+                let note = crate::kbc::bi::NOTE_REJECTED | 1 << 8;
+                self.emit(Op::Builtin, note, &[k, k, k, k, 0, 0]);
+                self.patch_here(skip);
+            }
             self.next = m;
             return;
         }

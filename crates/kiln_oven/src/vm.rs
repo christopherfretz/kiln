@@ -998,9 +998,9 @@ impl Oven {
         }
         if aux & 0xff == crate::kbc::bi::NOTE_REJECTED {
             if aux >> 8 == 1 {
-                let noted = !self.current_rejected().is_empty() || self.mem.lax_hit.get();
                 let fold = self.run.is_fold() && !self.run.const_context;
-                if fold && noted && self.run.object.is_some() && !b.ast().lang_c {
+                let noted = || !self.current_rejected().is_empty() || self.mem.lax_hit.get();
+                if fold && self.run.object.is_some() && noted() && !b.ast().lang_c {
                     return Err(Fault::Invalid);
                 }
                 return Ok(0);

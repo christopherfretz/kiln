@@ -189,6 +189,17 @@ fn const_elements() {
     }
 }
 
+/// An array of class objects without elements is no array the second fold
+/// fails for: clang's words.
+#[test]
+fn array_extents() {
+    for level in LEVELS {
+        all_words("array_extents.cpp", level, "s_", 3, StaticInit::EarlyStatic);
+        all_words("array_extents.cpp", level, "d_", 3, StaticInit::Dynamic);
+        all_words("array_extents.cpp", level, "c_", 6, StaticInit::Constant);
+    }
+}
+
 /// The section `name` of `forms.txt`.
 fn section(name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(source("forms.txt")).unwrap();
