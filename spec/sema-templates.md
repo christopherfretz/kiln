@@ -4146,6 +4146,23 @@ reports a dropped statement, part or declaration lookup.
   may share the expression (`C(1)`, `new C(1)`, a temporary `D()`) and not
   select again. A member function of a local class replays its pattern's
   checks after its body, under its own instantiation frame (WP-6009).
+  Such a selection in a part the enclosing entity's instantiation does not
+  form is held (`HeldPart`; it is recorded without an object class) and
+  never replayed by that instantiation: in a requires-clause or a
+  type-constraint's arguments, a member function's parameters, a type
+  template parameter's default, the type of a non-type one, a scoped
+  enumeration's enumerator, and a functional cast of a value-dependent
+  operand (built again in each instantiation). A held selection in an atomic
+  constraint is checked while the atom is substituted
+  (`Sema::replay_constraint_access`): a failure leaves it unsatisfied, never
+  an error of the class. Like clang, which substitutes a function
+  template's constraints without these checks, this is not done for a
+  function template other than a lambda's call operator. The held selections
+  of a member function's declaration are replayed with its body (WP-6009;
+  `class.friend/dependent-replay-constraints*.cpp`). clang also rejects the
+  class `R<long>` for the constraint of a member variable template that is
+  not used, for an enumerator of a scoped enumeration that is, and for the
+  type default of a member class template that is; kiln accepts these.
   A replayed check's [class.protected] object class is substituted as
   clang's `BaseObjectType` is: when it is the pattern (or a member class
   of it), it becomes the instantiated class of the replay's context, so
