@@ -68,7 +68,7 @@ fn on_records_each_name_once() {
     assert!(row);
     let want = "3:7-3:8  type  'S' -> S@2:8 in=s@3:9 routes=ord(::->S@2:8)\n\
                 3:21-3:22  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\
-                3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5 routes=qual(n@1:11->n::f@1:19),qual(n@1:11->n::f@1:31)\n\
+                3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5 routes=qual(n@1:11->n::f@1:19),qual(n@1:11->n::f@1:31) cand=ord(n::f@1:19,n::f@1:31)\n\
                 3:26-3:27  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\
                 3:29-3:30  expr  'v' -> n::v@1:44 q=3:26 in=g@3:5 routes=qual(n@1:11->n::v@1:44)\n\
                 3:34-3:35  expr  's' -> s@3:9 in=g@3:5\n\
@@ -17649,6 +17649,12 @@ static_assert(__is_same(decltype(after_adl), long));
             dump_on.lines().any(|l| l.starts_with("keys  key=alias:Probe@9:25<ns::Tag> rows=")
                 && l.contains(" diverged")),
             "Probe<ns::Tag> must be diverged after the ADL repeat (compat {clang_compat}):\n{dump_on}"
+        );
+        // The repeat's lookup found one more candidate (WP-5763).
+        assert!(
+            dump_on.lines().any(|l| l.contains(" key=alias:Probe@9:25<ns::Tag> ")
+                && l.contains(" cand=adl(ns::first_fn@17:5) failed")),
+            "the failed key's row names it (compat {clang_compat}):\n{dump_on}"
         );
         assert!(mm_off.is_empty());
         assert!(

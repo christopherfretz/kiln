@@ -39,9 +39,10 @@ pub(crate) struct CallLookup {
     /// The operator as written, or the called name.
     name: DeclName,
     /// The operands without implicit conversions; `None` for an overloaded
-    /// name, which the resolution replaces. A braced list, which only the
-    /// right side of an assignment operator can be, is left out here and by
-    /// the row: argument-dependent lookup does not see it.
+    /// name, which the resolution replaces. A braced list is left out here
+    /// and by the row, because argument-dependent lookup does not see it;
+    /// of the operators that have this lookup, only a compound assignment
+    /// can have one.
     operands: Vec<Option<ExprId>>,
     /// The associated set argument-dependent lookup searched.
     pub assoc: AssocSet,

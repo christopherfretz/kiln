@@ -3309,8 +3309,9 @@ impl Sema<'_, '_> {
             // A shadow repeat stands in for a production `Skip` repeat, whose
             // binding, canonical-root, and uncovered-twin checks only run in
             // `Skip` mode: apply the same coverage checks to the shadow's
-            // recorded rows and root so the verifier leaves `WrittenRefs`
-            // identical to plain mode.
+            // recorded rows and root, and add the candidates its lookups
+            // found, so the verifier leaves `WrittenRefs` identical to plain
+            // mode.
             if let Some(existing) =
                 self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
             {
@@ -3318,6 +3319,7 @@ impl Sema<'_, '_> {
                     s.skip_binding_diverged = true;
                 }
                 self.mark_uncovered_repeated_twins(&s, existing);
+                self.note_repeat_candidates(existing, &s.rows);
             }
             let existing = self.repeated_attempt_key(&s, close);
             if let Some(existing) = existing {
