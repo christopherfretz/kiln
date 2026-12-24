@@ -1165,7 +1165,8 @@ impl Ast {
     /// True when `d` is an anonymous union or anonymous struct record
     /// ([class.union.anon]).
     pub fn is_anonymous_record(&self, d: DeclId) -> bool {
-        let d = self.primary_context(d);
+        // Its identity, not what it holds.
+        let d = self.definition_unaudited(d).unwrap_or(d);
         self.decls.get(d).name() == DeclName::EMPTY
             && self
                 .decls
@@ -2310,6 +2311,7 @@ impl Ast {
     /// The context whose lookup table holds `ctx`'s names: the first
     /// declaration of a namespace, the definition of a class or
     /// enumeration, else `ctx` itself.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn primary_context(&self, ctx: DeclId) -> DeclId {
         match self.decls.get(ctx).kind() {
             DeclKind::Namespace => self.first(ctx),
@@ -2425,6 +2427,7 @@ impl Ast {
     /// no hiding, using-directives or ADL; those rules are sema's). Each
     /// result is the latest declaration of its entity, in order of first
     /// declaration.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn lookup_local(&self, ctx: DeclId, name: DeclName) -> LookupResult<'_> {
         self.lookup.lookup_local(self.primary_context(self.redecl_context(ctx)), name)
     }

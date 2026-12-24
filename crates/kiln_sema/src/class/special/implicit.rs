@@ -1737,7 +1737,10 @@ impl Sema<'_, '_> {
                 } else {
                     self.ast.decls.get(f).ctx()
                 };
-                ctx.map(|c| self.class_def(c)) == Some(r)
+                // The list has functions of every class that is not finished
+                // yet: which of them are of `r` is no read of their classes
+                // (WP-5834).
+                ctx.map(|c| self.ast.definition_unaudited(c).unwrap_or(c)) == Some(r)
             });
         self.special.defaulted = rest;
         // The destructor first: whether it is constexpr decides whether

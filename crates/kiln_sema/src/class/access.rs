@@ -1050,8 +1050,10 @@ impl Sema<'_, '_> {
         ) {
             return None;
         }
-        let def = self.ast.definition(found)?;
-        let naming = self.ast.definition(naming).unwrap_or(naming);
+        // Whether the class that was found is `naming` or a base of it: the
+        // lookup in `naming` had its gate.
+        let def = self.ast.definition_unaudited(found)?;
+        let naming = self.ast.definition_unaudited(naming).unwrap_or(naming);
         self.derived_inclusive(naming, def).then_some(def)
     }
 

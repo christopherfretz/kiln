@@ -122,7 +122,11 @@ impl Sema<'_, '_> {
             base = self.ast.types.element(base).unwrap_or(QualType::ERROR);
         }
         let Some(r) = self.ast.types.as_record(base) else { return e };
-        let Some(class) = self.ast.definition(r) else { return e };
+        // A class without a definition was not asked for one: the call is the
+        // operand of a `decltype`.
+        let Some(class) = self.ast.definition_unaudited(r) else { return e };
+        // Which destructor the temporary has is read here.
+        self.note_class_read(r);
         let flags = self.ast.decls.get(class).flags();
         if flags.contains(DeclFlags::INVALID) || flags.contains(DeclFlags::DEPENDENT_CTX) {
             return e;

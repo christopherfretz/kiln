@@ -75,12 +75,15 @@ pub struct HolderReads {
     pub lookups: Lookups,
     /// The classes that passed the gate, as first declarations.
     pub gated: BTreeSet<DeclId>,
+    /// The entity an extent belongs to (a first declaration).
+    pub entity: Option<DeclId>,
     holder: Holder,
 }
 
 /// Holder `holder` opens: the lookups from here on are its own.
-pub fn open_holder(holder: Holder) {
-    AUDIT.with(|a| a.borrow_mut().holders.push(HolderReads { holder, ..HolderReads::default() }));
+pub fn open_holder(holder: Holder, entity: Option<DeclId>) {
+    let opened = HolderReads { holder, entity, ..HolderReads::default() };
+    AUDIT.with(|a| a.borrow_mut().holders.push(opened));
 }
 
 /// A read of class `first` (a first declaration) passed the gate.
@@ -135,7 +138,7 @@ pub fn set_suppressed(on: bool) {
 }
 
 /// Opens (`true`) or closes a quiet section (nests).
-pub(crate) fn quiet(on: bool) {
+pub fn quiet(on: bool) {
     AUDIT.with(|a| {
         if let Ok(mut a) = a.try_borrow_mut() {
             a.quiet = if on { a.quiet + 1 } else { a.quiet.saturating_sub(1) };

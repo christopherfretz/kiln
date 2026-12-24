@@ -330,7 +330,7 @@ impl Sema<'_, '_> {
                 if self.ast.is_own_member(m) && overridden(&self.ast, m).next().is_some() {
                     out.push(m);
                 }
-            } else if k == DeclKind::CXXRecord && self.ast.definition(m) == Some(m) {
+            } else if k == DeclKind::CXXRecord && self.ast.decls.get(m).misc().is_definition() {
                 self.collect_overriders(m, depth + 1, out);
             }
         }
@@ -364,7 +364,7 @@ impl Sema<'_, '_> {
             self.ast.decls.record(r).is_some_and(|x| x.defn.contains(DefinitionBits::POLYMORPHIC));
         for &m in &members {
             let k = self.ast.decls.get(m).kind();
-            if k == DeclKind::CXXRecord && self.ast.definition(m) == Some(m) {
+            if k == DeclKind::CXXRecord && self.ast.decls.get(m).misc().is_definition() {
                 self.act_on_virtual_class_contexts(m, depth + 1);
             }
         }

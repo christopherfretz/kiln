@@ -10,6 +10,7 @@
 
 mod scratch;
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -95,6 +96,156 @@ fn dump(dir: &Path, source: &str, level: &str, flip: bool) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// What follows `@` in the last place `text` names, a line and a column.
+fn place(text: &str) -> &str {
+    text.rsplit_once('@').map_or("", |(_, at)| at)
+}
+
+/// The declarations that `text`, a row, names after `->` and `found=`.
+fn named(text: &str) -> impl Iterator<Item = &str> {
+    let names = text.match_indices(" -> ").chain(text.match_indices(" found="));
+    names.filter_map(|(i, start)| {
+        let rest = &text[i + start.len()..];
+        // A name can have spaces: `(lambda at a.cpp:1:2)@1:2`.
+        let at = rest.find('@')?;
+        let end = rest[at..].find(' ').map_or(rest.len(), |n| at + n);
+        Some(&rest[..end])
+    })
+}
+
+/// The part of a dump that a reader of one key follows.
+#[derive(Default)]
+struct Record<'a> {
+    /// What each key says: the field and its value.
+    keys: HashMap<&'a str, Vec<(&'a str, &'a str)>>,
+    /// The keys of the substitutions that are written at a token.
+    written_at: HashMap<&'a str, Vec<&'a str>>,
+    /// The classes that each entity read the definition of.
+    reads: HashMap<&'a str, Vec<&'a str>>,
+    /// The rows, with the entity that each is in.
+    rows: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Record<'a> {
+    fn new(dump: &'a str) -> Record<'a> {
+        const FIELDS: [&str; 5] = [" delegation=", " reads-class=", " made=", " place=", " "];
+        let mut record = Record::default();
+        for line in dump.lines() {
+            if let Some(key) = line.strip_prefix("keys  key=") {
+                let field = FIELDS.iter().find_map(|f| Some((key.find(f)?, *f)));
+                let (at, field) = field.unwrap();
+                let (key, value) = (&key[..at], &key[at + field.len()..]);
+                record.keys.entry(key).or_default().push((field.trim_matches([' ', '=']), value));
+                if let ("place", Some(token)) =
+                    (field.trim_matches([' ', '=']), value.strip_prefix("written:"))
+                {
+                    record.written_at.entry(place(token)).or_default().push(key);
+                }
+            } else if let Some(read) = line.strip_prefix("reads-class  in=") {
+                let (of, class) = read.split_once(" class=").unwrap();
+                let (of, _) = of.split_once(" part=").unwrap();
+                record.reads.entry(of).or_default().push(class);
+            } else if let Some((_, of)) = line.split_once(" in=") {
+                let end = of.find('@').and_then(|at| Some(at + of[at..].find(' ')?));
+                record.rows.push((&of[..end.unwrap_or(of.len())], line));
+            }
+        }
+        record
+    }
+
+    /// Every line and name that the key of `A` leads to: what it was made of,
+    /// the keys it relies on, the classes it and they read, and the rows of
+    /// these, with the declarations and the substitutions that the rows name.
+    fn reached(&self) -> Vec<&'a str> {
+        let mut out = Vec::new();
+        let mut keys: Vec<&str> =
+            self.keys.keys().copied().filter(|k| k.starts_with("alias:A@")).collect();
+        let mut entities: Vec<&str> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        loop {
+            if let Some(key) = keys.pop() {
+                if !seen.insert(key) {
+                    continue;
+                }
+                for &(field, value) in self.keys.get(key).into_iter().flatten() {
+                    match field {
+                        "delegation" => keys.push(value),
+                        "reads-class" => entities.push(value),
+                        "made" => {
+                            out.push(value);
+                            entities.extend(named(value));
+                        }
+                        _ => {}
+                    }
+                }
+                // A closure type is named by the declaration it is written in.
+                if let Some((of, _)) = key.split_once("::(lambda #") {
+                    let of = of.rsplit(['<', ' ', ',']).next().unwrap().trim_end_matches("()");
+                    let in_it = |r: &&(&str, &str)| r.0.split('@').next() == Some(of);
+                    entities.extend(self.rows.iter().filter(in_it).map(|r| r.0));
+                }
+            } else if let Some(entity) = entities.pop() {
+                if !seen.insert(entity) {
+                    continue;
+                }
+                out.push(entity);
+                entities.extend(self.reads.get(entity).into_iter().flatten());
+                let name = entity.split('@').next().unwrap();
+                let name = if name.starts_with("(lambda at") { "(lambda)" } else { name };
+                for &(of, row) in &self.rows {
+                    let member = of.strip_prefix(name).is_some_and(|m| m.starts_with("::"));
+                    if member || place(of) == place(entity) {
+                        out.push(row);
+                        entities.extend(named(row));
+                        let token = row.split('-').next().unwrap();
+                        keys.extend(self.written_at.get(token).into_iter().flatten());
+                    }
+                }
+            } else {
+                return out;
+            }
+        }
+    }
+}
+
+/// Whether the record of `A` in `dumps[flip]` leads to what `-DFLIP` changes
+/// in `source`: a line of the branch that is compiled, or a template that a
+/// specialization there is of. A reader that compares what is recorded sees
+/// the change then, and the certificate is right.
+fn leads_to_the_change(source: &str, dumps: &[String; 2], flip: bool) -> bool {
+    let mut lines: [HashSet<String>; 2] = Default::default();
+    let mut branch = None;
+    for (i, line) in source.lines().enumerate() {
+        branch = match line {
+            "#ifdef FLIP" => Some(true),
+            "#else" => branch.map(|b: bool| !b),
+            "#endif" => None,
+            _ => {
+                if let Some(b) = branch {
+                    let _ = lines[usize::from(b)].insert((i + 1).to_string());
+                }
+                branch
+            }
+        };
+    }
+    let line = |at: &str| at.split(':').next().unwrap().to_owned();
+    let specialized: HashSet<&str> = dumps[1]
+        .lines()
+        .filter(|l| l.contains("  spec-target  ") && lines[1].contains(&line(l)))
+        .flat_map(named)
+        .map(place)
+        .collect();
+    let record = Record::new(&dumps[usize::from(flip)]);
+    record.reached().into_iter().any(|text| {
+        text.match_indices('@').any(|(i, _)| {
+            let at = &text[i + 1..];
+            let end = at.find(|c: char| !c.is_ascii_digit() && c != ':').unwrap_or(at.len());
+            let at = at[..end].trim_end_matches(':');
+            lines[usize::from(flip)].contains(&line(at)) || !flip && specialized.contains(at)
+        })
+    })
+}
+
 /// Asks every question of the grid in form `head`. `A<T>` has the answer in
 /// its type, so the certificate of its key speaks for the answer.
 fn ask(head: usize) {
@@ -106,22 +257,36 @@ fn ask(head: usize) {
         let clause = row.clause.replace('@', param);
         let decl = decl.replace('#', &clause);
         let expected = row.certified.chars().nth(head).unwrap();
-        let expected = if expected == 'F' { 'C' } else { expected };
+        let flips = row.answers[0] != row.answers[1];
         for level in ["22", "19"] {
-            let mut found = String::new();
-            for (flip, answer) in [false, true].into_iter().zip(row.answers) {
-                let (types, arg) = (row.types, row.arg);
-                let source = format!(
+            let (types, arg) = (row.types, row.arg);
+            let source = |answer| {
+                format!(
                     "{BEFORE}{types}\n{decl}template<class T> using A = int[{asks}];\n\
                      A<{arg}> x;\nstatic_assert(sizeof(x) == {answer} * sizeof(int));\n"
-                );
-                let text = dump(&dir, &source, level, flip);
-                let mut keys = text.lines().filter(|l| l.starts_with("keys  key=alias:A@"));
-                let key = keys.find(|l| l.contains(" rows=")).unwrap_or_else(|| panic!("{source}"));
-                found.push(if key.ends_with(" cert=1") { 'C' } else { '-' });
-            }
-            if found != String::from_iter([expected; 2]) {
+                )
+            };
+            let dumps = [false, true]
+                .map(|flip| dump(&dir, &source(row.answers[usize::from(flip)]), level, flip));
+            let source = source('0');
+            let found = [false, true].map(|flip| {
+                let mut lines = dumps[usize::from(flip)].lines();
+                let key =
+                    lines.find(|l| l.starts_with("keys  key=alias:A@") && l.contains(" rows="));
+                match key.unwrap_or_else(|| panic!("{source}")).ends_with(" cert=1") {
+                    false => '-',
+                    true if !flips => 'C',
+                    true if row.form.starts_with("gap WP-") => 'F',
+                    true if leads_to_the_change(&source, &dumps, flip) => 'R',
+                    true => 'F',
+                }
+            });
+            // Where the answer flips, the side that fails can have a miss of
+            // its own.
+            let fits = |c| c == expected || flips && c == '-' && expected != '-';
+            if !found.into_iter().all(fits) || expected != '-' && !found.contains(&expected) {
                 let Row { form, clause, arg, .. } = row;
+                let found = String::from_iter(found);
                 writeln!(wrong, "{form}: {clause} of {arg}, {name}, level {level}: {found}")
                     .unwrap();
             }
@@ -131,9 +296,10 @@ fn ask(head: usize) {
 }
 
 /// An abbreviated template, a generic lambda and a constructor are never
-/// certified. No question whose answer another specialization changes is
-/// certified in a written head or a concept, but where a part of the grid
-/// names the gap, and main certifies there as well.
+/// certified. A question whose answer another specialization changes is
+/// certified in a written head or a concept only when the record leads to that
+/// specialization, or where a part of the grid names the gap, and it was
+/// certified there before as well.
 #[test]
 fn no_row_expects_a_false_certificate() {
     let rows = rows();
@@ -146,6 +312,7 @@ fn no_row_expects_a_false_certificate() {
             let fits = match now {
                 '-' => true,
                 'C' => !flips,
+                'R' => flips && !form.starts_with("gap WP-"),
                 'F' => flips && before == 'F' && form.starts_with("gap WP-"),
                 _ => false,
             };

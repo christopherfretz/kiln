@@ -136,6 +136,7 @@ impl Sema<'_, '_> {
     /// records `(size, align, field/base/vbase offsets)` into the current
     /// reader's `layout_digest` on EVERY call (hit or miss).
     pub(crate) fn query_ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.note_class_read(record);
         let def = self.ast.definition(record).unwrap_or(record);
         let has_layout = kiln_abi::ensure_layout(&mut self.ast, record, &self.abi).is_some();
         if self.ast.decl_extents.is_on() {

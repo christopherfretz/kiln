@@ -584,6 +584,7 @@ impl Sema<'_, '_> {
         // As `lookup_in_class_dn`.
         self.note_lookup_mark();
         let found = self.lookup_in_class_with(ctx, name, LookupKind::All, false, true);
+        self.note_class_read(ctx);
         if !found.decls.is_empty() {
             self.note_attempt_bound_lookup();
             self.note_member_bits_read(&found.decls, &found.found);
@@ -1705,6 +1706,7 @@ impl Sema<'_, '_> {
     pub(crate) fn lookup_in_class_dn(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
         self.note_lookup_mark();
         let found = self.lookup_in_class_with(c, name, kind, false, false);
+        self.note_class_read(c);
         if !found.decls.is_empty() {
             self.note_attempt_bound_lookup();
             self.note_member_bits_read(&found.decls, &found.found);
@@ -1728,6 +1730,7 @@ impl Sema<'_, '_> {
         kind: LookupKind,
     ) -> Found {
         let found = self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty(), false);
+        self.note_scope_class_read(c);
         if !found.decls.is_empty() {
             self.note_member_bits_read(&found.decls, &found.found);
         }
@@ -1773,10 +1776,12 @@ impl Sema<'_, '_> {
         // Nor does a row name the class when the search finds nothing, or
         // finds a member of a class written outside templates that is made
         // from one (WP-5834).
+        // The caller notes `c`.
         for &through in &res.through {
-            self.note_class_read(through);
+            if self.ast.first(through) != self.ast.first(c) {
+                self.note_class_read(through);
+            }
         }
-        self.note_class_read(c);
         Found { decls: res.decls, found: res.found, naming: res.naming, ambiguity: res.ambiguity }
     }
 

@@ -5448,9 +5448,12 @@ impl Sema<'_, '_> {
 
     fn fill_written_provenance_with_udir(&mut self, id: WrittenRefId, known: Option<WrittenUdir>) {
         // Its walks re-run lookups the entry's own lookup already ran:
-        // they note no lookup-time mark (spec/ast.md §18.17.1).
+        // they note no lookup-time mark (spec/ast.md §18.17.1), and what a
+        // row says about its lookup is no read of the holder (WP-5834).
         self.lmarks.suspend(true);
+        self.mute_reads(true);
         self.fill_written_provenance_walk(id, known);
+        self.mute_reads(false);
         self.lmarks.suspend(false);
     }
 

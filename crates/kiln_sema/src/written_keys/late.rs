@@ -617,12 +617,12 @@ impl Sema<'_, '_> {
             return;
         }
         let first = self.ast.first(d);
+        if self.key_scopes.reads_muted.get() != 0 {
+            return;
+        }
         #[cfg(debug_assertions)]
         kiln_ast::trait_read_audit::note_gate(first);
-        if self.key_scopes.reads_muted.get() != 0
-            || !self.late_recording()
-            || self.no_extent_holder_open()
-        {
+        if !self.late_recording() || self.no_extent_holder_open() {
             return;
         }
         let Some(def) = self.ast.definition_unaudited(first) else {
@@ -869,16 +869,31 @@ impl Sema<'_, '_> {
     fn list_class_reads(&mut self) {
         let late = &self.templ.late;
         let mut lists: Vec<(ClassReader, Vec<DeclId>)> = Vec::new();
-        let facts: FxHashSet<u32> = late.nodes.values().copied().collect();
+        // A satisfaction and a selection have no list of their own, and
+        // nothing that a reader has names the variable of a template-id.
+        let listed = |n: &LateNode| match *n {
+            LateNode::Extent(d) => {
+                self.kind_of(d) != DeclKind::Var || self.ast.spec_info(d).is_none()
+            }
+            LateNode::ExcSpec(_) | LateNode::Body(_) => true,
+            LateNode::Sat(..) | LateNode::Selection(_) => false,
+        };
+        let facts: FxHashSet<u32> =
+            late.nodes.iter().filter(|(n, _)| listed(n)).map(|(_, &v)| v).collect();
         let mut needs: FxHashMap<DeclId, bool> = FxHashMap::default();
         let mut read = |edges: &[LateEdge]| {
             let mut out: Vec<DeclId> = Vec::new();
             let mut seen: FxHashSet<u32> = FxHashSet::default();
+            let mut matched: FxHashSet<SubstDelegation> = FxHashSet::default();
             let mut work: Vec<LateEdge> = edges.to_vec();
             while let Some(e) = work.pop() {
                 match e {
                     LateEdge::Vertex(v) if !facts.contains(&v) && seen.insert(v) => {
                         work.extend_from_slice(late.vertex(v));
+                    }
+                    // What selected a variable's initializer.
+                    LateEdge::Key(d) if d.kind == SubstKind::PartialMatch && matched.insert(d) => {
+                        work.extend(late.keys.get(&d).into_iter().flatten());
                     }
                     LateEdge::Class(d) | LateEdge::Undefined(d)
                         if *needs.entry(d).or_insert_with(|| {
@@ -890,13 +905,23 @@ impl Sema<'_, '_> {
                     _ => {}
                 }
             }
-            out.sort_unstable();
-            out.dedup();
             out
         };
+        let mut selected: FxHashMap<ClassReader, Vec<DeclId>> = FxHashMap::default();
         for (&d, edges) in &late.keys {
             if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
-                lists.push((ClassReader::Key(k), read(edges)));
+                let reads = read(edges);
+                // The match that selected a specialization's pattern is part
+                // of what the specialization is.
+                if d.kind == SubstKind::PartialMatch
+                    && let Some((_, partial)) = self.ast.partial_spec_info(d.template)
+                    && let Some(spec) =
+                        self.ast.templates.find_spec(self.ast.first(partial.template), d.args)
+                {
+                    let spec = ClassReader::Declaration(self.ast.first(spec));
+                    selected.entry(spec).or_default().extend_from_slice(&reads);
+                }
+                lists.push((ClassReader::Key(k), reads));
             }
         }
         for (&node, &v) in &late.nodes {
@@ -906,7 +931,23 @@ impl Sema<'_, '_> {
                 LateNode::Body(d) => ClassReader::Body(d),
                 LateNode::Sat(..) | LateNode::Selection(_) => continue,
             };
-            lists.push((reader, read(late.vertex(v))));
+            let mut reads = read(late.vertex(v));
+            // A class in a class: a name it uses can be a member of the
+            // outer one ([`Self::note_scope_class_read`]).
+            if let LateNode::Extent(d) = node
+                && self.kind_of(d) == DeclKind::CXXRecord
+                && let Some(p) = self.ast.semantic_parent(d)
+                && self.kind_of(p) == DeclKind::CXXRecord
+            {
+                reads.extend(read(&[LateEdge::Class(self.ast.first(p))]));
+            }
+            reads.extend(selected.remove(&reader).unwrap_or_default());
+            lists.push((reader, reads));
+        }
+        lists.extend(selected);
+        for (_, reads) in &mut lists {
+            reads.sort_unstable();
+            reads.dedup();
         }
         lists.retain(|l| !l.1.is_empty());
         self.ast.written_refs.set_class_reads(lists);

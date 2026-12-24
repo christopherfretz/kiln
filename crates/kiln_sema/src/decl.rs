@@ -912,6 +912,7 @@ impl Sema<'_, '_> {
             }
             return self.is_complete(elem);
         }
+        self.note_type_read(q);
         target::is_complete_object(&self.ast, q)
     }
 
@@ -17211,7 +17212,7 @@ impl Sema<'_, '_> {
         if !has_dep {
             for b in self.ast.decls.bases(def, &self.ast.lists) {
                 if let Some(br) = self.ast.types.as_record(b.ty)
-                    && let Some(bdef) = self.ast.definition(br)
+                    && let Some(bdef) = self.ast.definition_unaudited(br)
                 {
                     bases.push(bdef);
                 }
@@ -18168,6 +18169,8 @@ impl Sema<'_, '_> {
         ),
     ) -> Vec<DeclId> {
         use kiln_ast::templates::SpecKind;
+        // An index of names for the parser's lookahead. A name that is then
+        // looked up in one of these classes passes the gate there (WP-5834).
         let t = &self.ast.templates;
         let mut to_index = Vec::new();
         for &s in &t.specs_of(tmpl_first)[spec_start..] {
@@ -18176,7 +18179,7 @@ impl Sema<'_, '_> {
                 .ast
                 .spec_info(s)
                 .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-                && let Some(def) = self.ast.definition(s)
+                && let Some(def) = self.ast.definition_unaudited(s)
             {
                 to_index.push(def);
             }
@@ -18184,7 +18187,7 @@ impl Sema<'_, '_> {
         for &pi in &t.partials_of(tmpl_first)[partial_start..] {
             kiln_ast::expr::note_search_steps(1);
             if let Some(p) = t.partial(pi).map(|x| x.partial)
-                && let Some(def) = self.ast.definition(p)
+                && let Some(def) = self.ast.definition_unaudited(p)
             {
                 to_index.push(def);
             }
@@ -18192,7 +18195,7 @@ impl Sema<'_, '_> {
         if let Some((outer_first, path)) = outer {
             for &s in &t.specs_of(*outer_first)[outer_spec_start..] {
                 kiln_ast::expr::note_search_steps(1);
-                let Some(def) = self.ast.definition(s) else { continue };
+                let Some(def) = self.ast.definition_unaudited(s) else { continue };
                 let is_explicit = self
                     .ast
                     .spec_info(s)
@@ -18202,7 +18205,7 @@ impl Sema<'_, '_> {
             for &pi in &t.partials_of(*outer_first)[outer_partial_start..] {
                 kiln_ast::expr::note_search_steps(1);
                 let Some(p) = t.partial(pi).map(|x| x.partial) else { continue };
-                let Some(def) = self.ast.definition(p) else { continue };
+                let Some(def) = self.ast.definition_unaudited(p) else { continue };
                 self.collect_member_template_spec_defs(def, path, true, &mut to_index);
             }
         }
@@ -20783,7 +20786,7 @@ impl Sema<'_, '_> {
     fn folds_into_complete_def(&self, d: DeclId) -> bool {
         matches!(self.kind_of(d), DeclKind::CXXRecord | DeclKind::Enum)
             && self.ast.spec_info(d).is_none()
-            && self.ast.definition(d) == Some(d)
+            && self.ast.decls.get(d).misc().is_definition()
             && self.ast.decls.record(d).is_none_or(|r| r.defn.contains(DefinitionBits::COMPLETE))
     }
 

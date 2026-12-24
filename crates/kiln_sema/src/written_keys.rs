@@ -7438,6 +7438,14 @@ impl Sema<'_, '_> {
             for d in delegs {
                 self.record_delegation_on_holder(holder, d);
             }
+            // No row names the variable, so its reader keeps what selected
+            // its initializer.
+            let spec = self.ast.first(var);
+            self.ensure_spec_partial_keys_cached(spec);
+            for &key in self.key_scopes.spec_partial_keys.get(&spec).into_iter().flatten() {
+                let match_key = self.ast.written_refs.subst_key(key).delegation();
+                self.late_read_edge(LateEdge::Key(match_key));
+            }
             return false;
         }
         let ExtentHolder::Key(id) = holder else { return true };
@@ -8604,7 +8612,7 @@ impl Sema<'_, '_> {
             late: Vec::new(),
         });
         #[cfg(debug_assertions)]
-        self.audit_extent_opens(serial);
+        self.audit_extent_opens(serial, self.ast.first(entity));
         #[cfg(debug_assertions)]
         self.sync_read_audit();
         true
@@ -9976,6 +9984,36 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// An unqualified name is looked up in class `d`, whose scope it is in.
+    /// A declaration inside `d` does not read the definition of `d` by it:
+    /// it is written there, and what the name finds is read by itself
+    /// (WP-5834).
+    pub(crate) fn note_scope_class_read(&self, d: DeclId) {
+        if !self.class_reads_noted() {
+            return;
+        }
+        if self.extent_is_inside(d) {
+            #[cfg(debug_assertions)]
+            kiln_ast::trait_read_audit::note_gate(self.ast.first(d));
+        } else {
+            self.late_class_read(d, false);
+        }
+        self.push_trait_read(d);
+    }
+
+    /// Whether the innermost holder is the extent of a declaration in class
+    /// `d`.
+    fn extent_is_inside(&self, d: DeclId) -> bool {
+        let class = self.ast.first(d);
+        let Some(entity) = self.key_scopes.extents.last().map(|e| e.entity) else { return false };
+        self.extent_holder() == ExtentHolder::Extent
+            && std::iter::successors(self.ast.semantic_parent(entity), |&p| {
+                self.ast.semantic_parent(p)
+            })
+            .take(64)
+            .any(|p| self.ast.first(p) == class)
+    }
+
     /// The context enters the scope of class `d`: the open trait evaluations
     /// read it. A key does so only by a lookup there, which has a gate.
     pub(crate) fn note_entered_class(&self, d: DeclId) {
@@ -10385,7 +10423,7 @@ impl Sema<'_, '_> {
     #[cfg(debug_assertions)]
     fn finish_naming_audit_holder(&mut self, h: NamingAuditHolder, aborted: bool) {
         if let NamingAuditHolder::Extent(serial) = h {
-            let _ = kiln_ast::trait_read_audit::close_holder((false, serial));
+            self.audit_extent_closes(serial);
         }
         let (pending, probed) = {
             let mut audit = self.key_scopes.naming_audit.borrow_mut();
@@ -10998,11 +11036,19 @@ impl Sema<'_, '_> {
     /// a world where the answer differs is diagnosed, so a clean unit's
     /// accounts do not depend on it.
     pub(crate) fn with_reads_muted<R>(&self, f: impl FnOnce() -> R) -> R {
-        let c = &self.key_scopes.reads_muted;
-        c.set(c.get() + 1);
+        self.mute_reads(true);
         let r = f();
-        c.set(c.get() - 1);
+        self.mute_reads(false);
         r
+    }
+
+    /// Opens (`true`) and closes a part whose reads are not recorded
+    /// ([`Self::with_reads_muted`]).
+    pub(crate) fn mute_reads(&self, on: bool) {
+        let c = &self.key_scopes.reads_muted;
+        c.set(if on { c.get() + 1 } else { c.get() - 1 });
+        #[cfg(debug_assertions)]
+        kiln_ast::trait_read_audit::quiet(on);
     }
 
     pub(crate) fn note_member_bits_read(&self, decls: &[DeclId], found: &[DeclId]) {
@@ -18820,6 +18866,9 @@ impl Sema<'_, '_> {
             return false;
         }
         let ast = &self.ast;
+        // Whether a miss charges, not what the type is: that read has its
+        // gate where the type is formed.
+        let _quiet = kiln_ast::ast::audit_quiet();
         let def = ast
             .definition(class)
             .or_else(|| ast.spec_info(class).and_then(|(_, info)| ast.definition(info.from)));
