@@ -1149,6 +1149,30 @@ fn a_trait_that_converts_to_a_base_counts() {
     trait_cases("converts", types, &cases, None);
 }
 
+/// The row of `type` names the member, not the class behind it: the trait
+/// completes `D<X>`, whose base another definition of `Tr` changes.
+#[test]
+fn a_trait_that_completes_a_member_type_counts() {
+    let types = "struct E {}; struct B {}; struct X {};\n\
+        #ifdef FLIP\n\
+        template<class T> struct Tr { using type = E; };\n\
+        #else\n\
+        template<class T> struct Tr { using type = B; };\n\
+        #endif\n\
+        template<class T> struct D : Tr<T>::type {}; struct P : B {};\n\
+        struct HoldsD { using type = D<X>; }; struct HoldsP { using type = P; };\n";
+    let cases = [
+        ("__is_base_of(B, typename T::type)", "HoldsD", true, true),
+        ("__is_convertible(typename T::type *, B *)", "HoldsD", true, true),
+        // This counts too much: `P` is not made from a template, but the
+        // check does not look at the type that a member names.
+        ("__is_base_of(B, typename T::type)", "HoldsP", true, false),
+        // The form of the type completes nothing.
+        ("__is_class(typename T::type)", "HoldsD", false, false),
+    ];
+    trait_cases("member", types, &cases, None);
+}
+
 /// Known gap, WP-5834: only a trait written in the constraint itself counts.
 /// One behind the name of a variable template or of a class template
 /// completes the same class, and the key is still certified on both sides of
