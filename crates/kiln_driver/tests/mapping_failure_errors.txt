@@ -30,9 +30,9 @@ mapping-failure-guide-clang19-deviation.cpp 22 1: 18
 mapping-failure-guide-clang19-deviation.cpp 19 1: 18
 mapping-failure-mappings-clang19.cpp 22 4: 12 12 32 40
 mapping-failure-mappings-clang19.cpp 19 0:
-mapping-failure-mappings-reject-clang19.cpp 22 6: 20 22 28 30 36 45
+mapping-failure-mappings-reject-clang19.cpp 22 8: 20 22 28 30 36 18 45 18
 mapping-failure-mappings-reject-clang19.cpp 19 6: 20 22 28 30 36 45
-mapping-failure-mappings-reject.cpp 22 10: 29 31 37 39 27 27 63 71 79 88
+mapping-failure-mappings-reject.cpp 22 12: 29 31 37 39 27 27 63 71 79 27 88 27
 mapping-failure-mappings-reject.cpp 19 6: 29 31 37 39 79 88
 mapping-failure-mappings.cpp 22 0:
 mapping-failure-mappings.cpp 19 0:
@@ -54,6 +54,10 @@ mapping-failure-partial-specializations-reject.cpp 22 14: 38 38 38 38 38 38 38 3
 mapping-failure-partial-specializations-reject.cpp 19 4: 38 38 38 132
 mapping-failure-partial-specializations.cpp 22 0:
 mapping-failure-partial-specializations.cpp 19 0:
+mapping-failure-recursion-clang19.cpp 22 3: 15 18 19
+mapping-failure-recursion-clang19.cpp 19 0:
+mapping-failure-recursion-reject.cpp 22 2: 17 20
+mapping-failure-recursion-reject.cpp 19 0:
 mapping-failure-redeclarations-clang19.cpp 22 4: 11 11 11 11
 mapping-failure-redeclarations-clang19.cpp 19 0:
 mapping-failure-redeclarations-reject.cpp 22 4: 20 20 20 20

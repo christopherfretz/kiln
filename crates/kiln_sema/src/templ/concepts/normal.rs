@@ -165,6 +165,24 @@ enum MappingUse {
 /// arguments given, when its default arguments are substituted.
 pub(crate) type PendingArgs = (ExprId, ArgListId);
 
+/// An argument that did not substitute: the parameter's index, the error and
+/// its place, and the concept-id of the path ([`NormCx::path`]) it is from.
+type ArgFailure = (u32, Diag, Loc, usize);
+
+/// What substituting the arguments of a concept-id gave.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MappedArgs {
+    /// The concept and its arguments; `None`: the concept-id is one atom.
+    to: Option<(DeclId, ArgListId)>,
+    fails: Vec<ArgFailure>,
+    /// The error of a default argument that did not substitute.
+    default: Option<Diag>,
+    /// It made the normal form ill-formed; the error is printed.
+    failed: bool,
+    /// How long the path was.
+    path: usize,
+}
+
 /// One normalization ([`Sema::normal_form`]).
 #[derive(Debug, Default)]
 struct NormCx {
@@ -231,7 +249,8 @@ impl Sema<'_, '_> {
     /// Substituting an argument can compare the same entity again (a member
     /// typedef whose class calls the constrained function). The normal form
     /// is then formed again, with the concept-id whose argument that is as
-    /// one atom, and only the outermost answer is kept.
+    /// one atom. A form with such an atom, or with arguments substituted
+    /// while there was one, is not kept.
     pub(crate) fn normal_form(&mut self, key: DeclId, exprs: &[ExprId]) -> NormalForm {
         if let Some(&n) = self.inst.concepts.normal_forms.get(&key) {
             return n;
@@ -278,7 +297,7 @@ impl Sema<'_, '_> {
         self.inst.concepts.forming.pop();
         if self.inst.concepts.forming.is_empty() {
             self.inst.concepts.unkept_forms = 0;
-            self.inst.concepts.inner_mappings.clear();
+            self.inst.concepts.inner_args.clear();
             self.inst.concepts.inner_failures.clear();
         }
         let form = match r {
@@ -301,32 +320,58 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the normal form of `key` may be formed once more inside
-    /// itself. Each such run is work that is not kept, so their number (and
-    /// with it their depth) is limited as the depth of the instantiation
-    /// stack is, with the same fatal error at `at`.
+    /// itself. How deep that goes, and how many arguments are substituted for
+    /// it alone, is limited as the depth of the instantiation stack is, with
+    /// the same fatal error at `at`.
     fn may_form_again(&mut self, key: DeclId, at: Loc) -> bool {
-        if self.inst.concepts.unkept_forms.max(self.inst.concepts.forming.len())
-            < self.inst.limits.depth as usize
-        {
+        let concepts = &self.inst.concepts;
+        if concepts.inner_args.len().max(concepts.forming.len()) < self.inst.limits.depth as usize {
             return true;
         }
         self.stop_at_depth_limit(FrameKind::ConstraintSubstitution, key, key, at, None);
         false
     }
 
-    /// Begins to substitute the arguments `args`, which [`Self::end_args`]
-    /// ends; `false` when they are being substituted further out.
-    fn begin_args(&mut self, args: PendingArgs, cx: &mut NormCx) -> bool {
-        if self.inst.concepts.pending.contains(&args) {
+    /// Substitutes the arguments `args` of a concept-id by `f`. `None`: they
+    /// are being substituted further out, so the concept-id is one atom.
+    ///
+    /// The normal forms formed inside another one share what they
+    /// substituted when that asked for one of the forms again: each
+    /// argument is computed once for them, not once per order of the
+    /// arguments. The outermost normal form, which is kept, computes its own.
+    fn substitute_args(
+        &mut self,
+        args: PendingArgs,
+        cx: &mut NormCx,
+        f: impl FnOnce(&mut Self, &mut NormCx) -> MappedArgs,
+    ) -> Option<MappedArgs> {
+        let concepts = &mut self.inst.concepts;
+        if concepts.pending.contains(&args) {
             cx.partial = true;
-            return false;
+            return None;
         }
-        self.inst.concepts.pending.push(args);
-        true
-    }
-
-    fn end_args(&mut self) {
-        self.inst.concepts.pending.pop();
+        let inner = concepts.forming.len() > 1;
+        let key = (args, cx.folds > 0);
+        let path = cx.path.len();
+        if inner && let Some(known) = concepts.inner_args.get(&key) {
+            let mut known = known.clone();
+            for f in &mut known.fails {
+                f.3 = (f.3 + path).saturating_sub(known.path);
+            }
+            cx.partial = true;
+            cx.failed |= known.failed;
+            return Some(known);
+        }
+        let unkept = concepts.unkept_forms;
+        concepts.pending.push(args);
+        let r = MappedArgs { path, ..f(self, cx) };
+        let r = MappedArgs { failed: cx.failed, ..r };
+        let concepts = &mut self.inst.concepts;
+        concepts.pending.pop();
+        if inner && concepts.unkept_forms != unkept {
+            concepts.inner_args.insert(key, r.clone());
+        }
+        Some(r)
     }
 
     /// Whether the normal form of `key` was needed and is ill-formed
@@ -620,44 +665,38 @@ impl Sema<'_, '_> {
         let l = ArgListId::from_raw(n.b())?;
         let ttp = self.kind_of(c) == DeclKind::TemplateTemplateParm;
         // The errors of the parameters that got no argument, by index.
-        let mut fails: Vec<(u32, Diag, Loc, usize)> = Vec::new();
+        let mut fails: Vec<ArgFailure> = Vec::new();
         let (c, args) = match ctx {
             // [temp.constr.normal]/1.4.1: `C<A...>` naming a concept
             // template parameter is a concept-dependent constraint.
             None if ttp => return None,
             None => (c, l),
             Some(m) => {
-                // Being substituted further out: the concept-id is one atom.
-                if !self.begin_args((e, m.args), cx) {
-                    let m = MapCtx { failed: 0, ..m };
-                    return Some(self.intern_atom(e, Some(m), cx));
-                }
-                let known = self.inst.concepts.inner_mappings.get(&(e, m.args)).copied();
-                let r = known.or_else(|| self.mapped_concept_id(e, c, l, m, &mut fails, cx));
-                self.end_args();
-                // The run further out needs it too: computing it once per
-                // concept-id keeps their number, not its factorial.
-                if let Some(r) = r
-                    && cx.again
-                    && fails.is_empty()
-                {
-                    self.inst.concepts.inner_mappings.insert((e, m.args), r);
-                }
-                r?
+                let mapped = self.substitute_args((e, m.args), cx, |s, cx| {
+                    let mut r = MappedArgs::default();
+                    r.to = s.mapped_concept_id(e, c, l, m, &mut r.fails, cx);
+                    r
+                });
+                let Some(mapped) = mapped else {
+                    return Some(self.intern_atom(e, Some(MapCtx { failed: 0, ..m }), cx));
+                };
+                fails = mapped.fails;
+                mapped.to?
             }
         };
         let ce = self.ast.template_info(c).and_then(|i| i.constraint);
         let (args, default) = if self.ast.types.args(args).len() < self.template_params(c).len() {
-            // Being substituted further out: one atom, the concept's constraint
-            // with the arguments given.
             let given = self.ast.types.canonical_args(args);
-            if !self.begin_args((ce?, given), cx) {
+            let mapped = self.substitute_args((ce?, given), cx, |s, _| {
+                let (args, default) = s.concept_default_args_or_failure(c, args, n.loc());
+                MappedArgs { to: Some((c, args)), default, ..MappedArgs::default() }
+            });
+            let Some(mapped) = mapped else {
+                // The concept's constraint with the arguments given.
                 let m = MapCtx { concept: c, args: given, failed: 0 };
                 return Some(self.intern_atom(ce?, Some(m), cx));
-            }
-            let r = self.concept_default_args_or_failure(c, args, n.loc());
-            self.end_args();
-            r
+            };
+            (mapped.to?.1, mapped.default)
         } else {
             (args, None)
         };

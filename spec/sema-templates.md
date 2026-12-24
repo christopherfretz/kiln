@@ -9047,14 +9047,22 @@ argument can compare the same entity again: `H<Z>::x` instantiates a class
 that calls the constrained function. The normal form is then formed again
 for that question. The concept-id whose arguments are being substituted
 further out (`PendingArgs`) is one atom there, the same one in every entity
-that names it; everything else is expanded. An answer that took
-something as such an atom, or that was formed inside itself, is used for the
-question it was formed for and not kept; the outermost run keeps the whole
-form. `subsume_cache` needs no such care: it is keyed by the two forms, not by
-the entities. The atoms are finitely many for given entities, so the recursion
-ends; the runs that are not kept are counted, and at the instantiation depth
-limit they stop with that limit's fatal error. clang 22 rejects such programs,
-clang 19 accepts them (a recorded deviation at level 22).
+that names it; everything else is expanded. A form with such an atom, or that
+was formed inside itself, is used for the question it was formed for and not
+kept. What an inner run substituted is remembered for the other inner runs
+(`inner_args`: also one that failed, else the work grows with the number of
+orders of the arguments); a form that used it is not kept either. So the kept
+form of an entity depends on nothing an inner run found, except through what
+the program itself stores, a static data member's value for one.
+`subsume_cache` needs no such care: it is keyed by the two forms, not by the
+entities.
+
+The atoms are finitely many for given arguments, so the recursion ends. A
+program whose arguments differ at every level stops at the instantiation depth
+limit with that limit's fatal error; it bounds the depth and the number of
+`inner_args`. clang 22 rejects a program that needs its own normal form, clang
+19 accepts it (a recorded deviation at level 22). Which overload such an inner
+question selects can depend on what the program asks first, in clang 19 too.
 
 `whole_mapping_checked` is the one place where the level decides when an invalid
 argument is needed:

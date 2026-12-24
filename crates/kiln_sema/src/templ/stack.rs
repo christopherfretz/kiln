@@ -1529,6 +1529,8 @@ mod tests {
                 assert!(!s.inst.concepts.normal_forms.contains_key(&key));
             }
             assert!(!engine.has_fatal());
+            // As deep as the instantiation stack may be.
+            s.inst.concepts.forming.extend([key, key]);
             assert_eq!(s.normal_form(key, &[e]), NormalForm::Failed);
             assert!(engine.has_fatal());
             s.inst.concepts.forming.clear();

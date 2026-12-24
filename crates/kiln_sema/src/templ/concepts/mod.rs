@@ -202,10 +202,10 @@ pub struct ConceptState {
     /// since `forming` was empty.
     #[snap(skip)]
     pub(crate) unkept_forms: usize,
-    /// The concept and arguments of each concept-id (under the arguments of
-    /// the concept it is in) that such a run substituted.
+    /// What such runs substituted (the flag: in an element of a fold), while
+    /// it asked for one of the normal forms being formed.
     #[snap(skip)]
-    pub(crate) inner_mappings: FxHashMap<(ExprId, ArgListId), (DeclId, ArgListId)>,
+    pub(crate) inner_args: FxHashMap<(normal::PendingArgs, bool), normal::MappedArgs>,
     /// The arguments that failed in such a run, printed there: concept,
     /// arguments, parameter.
     #[snap(skip)]
