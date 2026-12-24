@@ -23,10 +23,10 @@ use super::{
     PlaceIncomplete, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
     ROUTES_COMPLETE, RefLookup, RefMark, RefRole, RegionPart, RegionSpan, RootSlot, RootTag, Route,
     RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
-    SelectionPlace, SmallIds, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
-    SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD,
-    TokenLessRole, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names,
-    dump_position, dump_rewrite_flags, dump_udir,
+    SelectionPlace, SmallIds, SpecRef, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation,
+    SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
+    dump_names, dump_position, dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId, ExprId};
@@ -631,7 +631,24 @@ impl WrittenRefs {
                 s.contains(entry) && self.is_member_scope_name(entry, s.lo as usize..s.hi as usize)
             })
         };
-        placed && row.is_none_or(|r| self.is_relooked_binding(ast, r))
+        placed
+            && row.is_none_or(|r| {
+                self.is_relooked_binding(ast, r.entry, (r.entity, r.found), r.how, r.naming_class)
+            })
+    }
+
+    /// [`Self::subst_resolved_entry_ok`] for a row of a specialization, which
+    /// has no key and so no region: the form and what the row names decide.
+    pub fn spec_resolved_entry_ok(&self, ast: &crate::Ast, row: &SpecRef) -> bool {
+        self.get(row.entry).flags & REF_DEPENDENT == 0
+            && self.is_member_scope_name(row.entry, 0..self.entries.len())
+            && self.is_relooked_binding(
+                ast,
+                row.entry,
+                (row.entity, row.found),
+                row.how,
+                row.naming_class,
+            )
     }
 
     /// Whether `entry` is a component of the qualifier of a member access, or
@@ -672,23 +689,30 @@ impl WrittenRefs {
         (at..hi).chain(lo..at).any(of_member)
     }
 
-    /// Whether a lookup of the name of `row`'s entry, which the definition
-    /// resolved, can have found what `row` says: a declaration of that name,
-    /// and what the definition found only when the lookup was in a class,
-    /// because a name found again where the definition found it has no row.
-    /// The object's class is not in the row, so that the declaration is a
+    /// Whether a lookup of the name of `entry`, which the definition resolved,
+    /// can have found what a row says, `entity` through `found`: a declaration
+    /// of that name, and what the definition found only when the lookup was in
+    /// a class, because a name found again where the definition found it has no
+    /// row. The object's class is not in the row, so that the declaration is a
     /// member of it is not checked.
-    fn is_relooked_binding(&self, ast: &crate::Ast, row: &SubstRef) -> bool {
-        let Some(entity) = row.entity else { return true };
-        let written = self.get(row.entry);
+    fn is_relooked_binding(
+        &self,
+        ast: &crate::Ast,
+        entry: WrittenRefId,
+        (entity, found): (Option<DeclId>, Option<DeclId>),
+        how: RefLookup,
+        naming_class: Option<DeclId>,
+    ) -> bool {
+        let Some(entity) = entity else { return true };
+        let written = self.get(entry);
         if written.entity == Some(entity) {
-            return row.how == RefLookup::Member || row.naming_class.is_some();
+            return how == RefLookup::Member || naming_class.is_some();
         }
         let name = |d: DeclId| ast.decls.get(d).name();
         let same_name = |d: DeclId| {
             [written.entity, written.found].into_iter().flatten().any(|w| name(w) == name(d))
         };
-        same_name(entity) || row.found.is_some_and(same_name)
+        same_name(entity) || found.is_some_and(same_name)
     }
 
     /// Whether every row and failure point of a key on an entry that the

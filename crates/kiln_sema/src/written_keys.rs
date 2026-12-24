@@ -26714,6 +26714,66 @@ mod tests {
         });
     }
 
+    /// WP-6088: a snapshot's memo of an alias may have a row on a name that the
+    /// definition resolved only on a name of a member access, and not one that
+    /// the row says was found where the definition found it.
+    #[test]
+    fn restored_memos_check_rows_on_resolved_names() {
+        use crate::written_memos::WrittenMemoFact;
+        use kiln_ast::written_refs::{REF_MEMBER, SpecRef};
+
+        with_diagnostics(|s, _| {
+            let f = s.diags.sm().add_virtual("q.cpp", "A m P".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let mut add = |off, qualifier, flags| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(lo(off), lo(off + 1)),
+                        entity: (flags & REF_DEPENDENT == 0).then_some(tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier,
+                        role: RefRole::Type,
+                        flags,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+            let a = add(0, RefQualifier::NONE, 0);
+            let m = add(2, RefQualifier::entry(a), REF_DEPENDENT | REF_MEMBER);
+            let p = add(4, RefQualifier::NONE, 0);
+            let row = |entry, how| SpecRef {
+                entry,
+                spec: tu,
+                entity: Some(tu),
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how,
+                unkeyed: 0,
+            };
+            let args = s.ast.types.arg_list(&[]);
+            let cases = [
+                (m, RefLookup::Qualified, true),
+                (a, RefLookup::Member, true),
+                (a, RefLookup::Qualified, false),
+                (p, RefLookup::Member, false),
+            ];
+            for (entry, how, ok) in cases {
+                let fact = WrittenMemoFact::row(row(entry, how));
+                s.written_memos.rhs.clear();
+                s.written_memos.rhs.insert((tu, args), std::sync::Arc::from([fact]));
+                assert_eq!(s.written_memos.restore(&s.ast).is_ok(), ok, "{entry:?} {how:?}");
+            }
+        });
+    }
+
     /// WP-4670 PR 5: verifier checks failure-point presence/bounds,
     /// `after_failure` ordering, reached-occurrence coverage (keyed row or
     /// `SpecMiss`), and absence of spurious `SpecMiss` rows on covered

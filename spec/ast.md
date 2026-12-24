@@ -20389,7 +20389,10 @@ key runs that fail to tile the rows in order, a repeated identity, an
 outcome incompatible with its kind (§18.14 and §18.14.12), a row with
 an out-of-range entry, a row or a failure point on a non-`DEPENDENT` entry
 that `subst_resolved_entry_ok` refuses (§18.14.11, WP-6088), an out-of-range
-set or an expanded node outside the pattern. Each key needs one root span.
+set or an expanded node outside the pattern. A row in a carried
+`written_memos` fact (the lookups of a cached alias or constraint) has no key;
+on a non-`DEPENDENT` entry it must pass `spec_resolved_entry_ok`, the same
+condition without the region. Each key needs one root span.
 Those spans must tile the slots in key order, and every slot tag must
 be known. A `PartialMatch` root has `Args` slots followed by `Type`
 or `NotReached` slots. When the match failed, and only then, `Failed` can

@@ -3785,12 +3785,13 @@ mod tests {
         // Where the entry and the member are written; `Q` is a name after them.
         let am_q = [am[0], am[1], Name("Q", None, Dependent)];
         type Spans = &'static [(u32, u32, crate::written_refs::RegionPart)];
-        let places: [(&str, Spans); 5] = [
+        let places: [(&str, Spans); 6] = [
             ("both outside", &[(2, 3, ReturnType)]),
             (
                 "the qualifier in a part that is not the key's",
                 &[(0, 1, BaseClause), (1, 2, ReturnType)],
             ),
+            ("both in a part that is not the key's", &[(0, 2, BaseClause), (2, 3, ReturnType)]),
             ("the member after the region", &[(0, 1, ReturnType)]),
             ("the qualifier before the region", &[(1, 2, ReturnType)]),
             ("the two in different parts", &[(0, 1, ParamType), (1, 2, ReturnType)]),
@@ -3814,6 +3815,9 @@ mod tests {
             assert!(!resolved_row_ok(&of_name, &[ret(2)], 0, row), "`N::x`: {row:?}");
             assert!(!resolved_row_ok(&beside, &[ret(2)], 0, row), "`B`: {row:?}");
         }
+        // That destructor name itself has no qualifier.
+        assert!(resolved_row_ok(&beside, &[ret(2)], 1, RowOf::Other));
+        assert!(resolved_row_ok(&beside, &[ret(2)], 1, RowOf::Failure));
     }
 
     /// §18.14.5: every check of a carried keyed table.
