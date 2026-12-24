@@ -2478,7 +2478,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// Returns the pattern class that `c` was instantiated from, if any
     /// (covering class template specializations, member classes, and local
     /// classes of function templates).
-    fn pattern_of_inst_class(&self, c: DeclId) -> Option<DeclId> {
+    pub(super) fn pattern_of_inst_class(&self, c: DeclId) -> Option<DeclId> {
         let ast = &self.sema.ast;
         ast.instantiated_from(c)
             .or_else(|| ast.definition(c).and_then(|d| ast.instantiated_from(d)))

@@ -35,6 +35,28 @@ pub(crate) enum ObjectClassQualifier {
     NotKnown,
 }
 
+/// The object of a member access in a template's pattern, for the lookup
+/// of its qualifier's first component in the instantiation
+/// ([`Sema::pattern_object`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PatternObject {
+    /// A known class: the definition's qualifier stands.
+    Known,
+    /// Type-dependent, no class known.
+    Dependent,
+    /// A member or local class of the template: known, but another one in a
+    /// specialization ([`Sema::is_open_object_class`]).
+    Class,
+    /// `t<P...>` with class template `t`'s own parameters: the current
+    /// instantiation inside `t`.
+    OwnArgs(DeclId),
+    /// `x` of `x->`, itself of a member or local class.
+    ArrowClass,
+    /// `x` of `x->`, itself of a class template specialization written out
+    /// (`C<T> &x`, `C<T *> &x`): the type as written.
+    ArrowSpec(QualType),
+}
+
 impl Sema<'_, '_> {
     /// Looks up `name`, the first name of a member access's qualifier, in
     /// the class of an object of type `obj` (the pointee for `->`)
@@ -127,6 +149,64 @@ impl Sema<'_, '_> {
         // `::N::m`, `TB<int>::m`, `decltype(e)::m`: no name that the class is
         // searched for again.
         self.nns_component_decl(root).is_some_and(|n| self.is_open_object_class(c, Some(n)))
+    }
+
+    /// What the class of the object of `x.N::m` (`arrow`: `x->N::m`), with
+    /// `x` of type `bt` in a template's pattern, is to the lookup of `N` in
+    /// an instantiation.
+    ///
+    /// `x->` on a class object `x` is decided by the class of `x`, not by
+    /// what its `operator->` returns (as clang's
+    /// `ActOnStartCXXMemberReference`): the current instantiation keeps the
+    /// definition's `N`, any other object is looked up again.
+    pub(crate) fn pattern_object(&self, bt: QualType, arrow: bool) -> PatternObject {
+        let t = &self.ast.types;
+        let of_class = arrow && !t.is_pointer(bt);
+        let obj = if arrow && !of_class { t.pointee(bt).unwrap_or(bt) } else { bt };
+        if !t.is_dependent(obj) {
+            return PatternObject::Known;
+        }
+        if t.as_record(obj).is_some() {
+            // `None`: the current instantiation (`*this`, an object of the
+            // enclosing class or of a friend's).
+            return match self.plain_object_class(obj, false) {
+                Some(_) if of_class => PatternObject::ArrowClass,
+                Some(_) => PatternObject::Class,
+                None => PatternObject::Known,
+            };
+        }
+        let canon = t.canonical(obj);
+        for ty in [obj, canon] {
+            if let TypeView::TemplateSpecialization { name, args, .. } = t.view(ty.ty())
+                && let Some(td) = t.template_decl(name)
+                && self.kind_of(td) == DeclKind::ClassTemplate
+            {
+                if of_class {
+                    return PatternObject::ArrowSpec(obj);
+                }
+                if self.names_own_args(td, args) {
+                    return PatternObject::OwnArgs(td);
+                }
+            }
+        }
+        PatternObject::Dependent
+    }
+
+    /// Whether the current context is in class `c`, or in a friend defined in
+    /// it (whose own context is the namespace).
+    pub(crate) fn encloses_lexically(&self, c: DeclId) -> bool {
+        let c = self.ast.first(c);
+        let mut cur = Some(self.ctx);
+        for _ in 0..10_000 {
+            let Some(d) = cur else { return false };
+            if self.ast.first(d) == c {
+                return true;
+            }
+            // A specialization of a friend template: the template is in `c`.
+            let d = self.ast.spec_info(d).map_or(d, |(_, i)| i.template);
+            cur = self.ast.decls.lexical_ctx(d);
+        }
+        false
     }
 
     /// The class an object of type `bt` (its pointee for `arrow`) has, when

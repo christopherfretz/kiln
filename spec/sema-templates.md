@@ -5308,10 +5308,7 @@ here because the GCC cases reaching them are template tests:
   An object's class is open when an instantiation can find another
   member `N` in it:
   - the object is of a dependent type other than the current
-    instantiation (`T`, `T *`, `S<T>` outside `S`), or its class comes
-    from an `operator->` found or completed only in the instantiation
-    (`t->N::B::m()` with `t` an `SP<T>`: `t.operator->()->N::B::m()`,
-    [over.ref]/1; `Substituter::member_object_for_qualifier`); or
+    instantiation (`T`, `T *`, `S<T>` outside `S`); or
   - it is of a class declared in a template (a member class, or a local
     class of a function template) that does not enclose the access and
     is no template's or partial specialization's own pattern
@@ -5324,7 +5321,20 @@ here because the GCC cases reaching them are template tests:
   The class that encloses the access (`this->N::f()`, `p->N::f()` with
   `p` an `S *` in `S`, in a friend defined in `S` too) is the current
   instantiation, or as a local class cannot change without its member
-  function, and is not open. An access on an open class is a
+  function, and is not open.
+
+  For `x->N::B::m()` on an `x` of class type, which is
+  `x.operator->()->N::B::m()` ([over.ref]/1), the class of `x` itself
+  decides whether `N` is looked up again, and the class that the last
+  `operator->` returns is then the one searched
+  (`Substituter::member_object_for_qualifier`). So the definition's `N`
+  stands for an `x` that is the current instantiation (`C &x`, `C<T> &x`,
+  `C<T *> &x` in the partial specialization `C<T *>`), whatever its
+  `operator->` returns, and `N` is looked up again for an `x` of type
+  `SP<T>`, or `SP<C>` in `C`. clang 19 and 22 do the same
+  (`Sema::pattern_object`, `Substituter::names_pattern_of`).
+
+  An access on an open class is a
   `CXXDependentScopeMemberExpr` at the definition although the
   definition found every name: the member, its type and value category
   are the instantiation's, so `decltype`, `noexcept`, `sizeof` and a
@@ -5368,7 +5378,8 @@ here because the GCC cases reaching them are template tests:
   instantiation), not an error, for open classes
   (`Sema::act_on_nested_name_component`,
   `TemplState::member_dependent_chain`). Tests:
-  `tests/conformance/basic.lookup.qual.general/p3-member-qualifier-*.cpp`,
+  `tests/conformance/basic.lookup.qual.general/p3-member-qualifier-*.cpp`
+  (`-own-operator-arrow-run.cpp` for the class's own `operator->`),
   `p4-member-qualifier-destructor-diag.cpp`,
   `tests/conformance/class.local/member-class-defined-later*-run.cpp`,
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`,

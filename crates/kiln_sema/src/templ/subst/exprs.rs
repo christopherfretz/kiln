@@ -17,7 +17,7 @@ use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
 use super::{SubstFail, SubstResult, Substituter};
-use crate::class::ObjectClassQualifier;
+use crate::class::{ObjectClassQualifier, PatternObject};
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
 use crate::templ::args::ArgLookup;
@@ -3193,42 +3193,7 @@ impl Substituter<'_, '_, '_> {
     /// `BuildCXXNestedNameSpecifier` with the current instantiation as
     /// the lookup context).
     fn pattern_object_dependent(&self, base: ExprId, arrow: bool) -> PatternObject {
-        let t = &self.sema.ast.types;
-        let bt = self.sema.ety(base);
-        let obj = if !arrow {
-            bt
-        } else if let Some(p) = t.pointee(bt).filter(|_| t.is_pointer(bt)) {
-            p
-        } else {
-            return if t.is_dependent(bt) {
-                PatternObject::Dependent
-            } else {
-                PatternObject::Known
-            };
-        };
-        if !t.is_dependent(obj) {
-            return PatternObject::Known;
-        }
-        if t.as_record(obj).is_some() {
-            // The current instantiation (`this`, an object of the enclosing
-            // class or of a friend's) is sorted out by `relook_applies`.
-            return match self.sema.plain_object_class(bt, arrow) {
-                Some(_) => PatternObject::Class,
-                None => PatternObject::Known,
-            };
-        }
-        let canon = t.canonical(obj);
-        for ty in [obj, canon] {
-            if let kiln_ast::types::TypeView::TemplateSpecialization { name, args, .. } =
-                t.view(ty.ty())
-                && let Some(td) = t.template_decl(name)
-                && self.sema.kind_of(td) == DeclKind::ClassTemplate
-                && self.sema.names_own_args(td, args)
-            {
-                return PatternObject::OwnArgs(td);
-            }
-        }
-        PatternObject::Dependent
+        self.sema.pattern_object(self.sema.ety(base), arrow)
     }
 
     /// Whether the qualifier of a member access whose pattern object was
@@ -3237,23 +3202,96 @@ impl Substituter<'_, '_, '_> {
     /// of `own` that encloses the function being instantiated (the
     /// pattern's object was the current instantiation).
     fn relook_applies(&self, relook: PatternObject, base: ExprId, arrow: bool) -> bool {
-        let own = match relook {
-            PatternObject::Known => return false,
-            PatternObject::Dependent => return true,
-            PatternObject::Class => None,
-            PatternObject::OwnArgs(t) => Some(t),
-        };
         let t = &self.sema.ast.types;
         let bt = self.sema.ety(base);
-        let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) };
+        let obj = match relook {
+            PatternObject::Known => return false,
+            PatternObject::Dependent => return true,
+            // `x` itself, before its `operator->`.
+            PatternObject::ArrowClass | PatternObject::ArrowSpec(_) => Some(bt),
+            _ if arrow => t.pointee(bt).or_else(|| t.element(bt)),
+            _ => Some(bt),
+        };
         let Some(rec) = obj.and_then(|o| t.as_record(o)) else { return true };
-        let rec = self.sema.ast.definition(rec).unwrap_or(rec);
-        let Some(own) = own else { return !self.sema.encloses(rec, self.sema.ctx) };
         let ast = &self.sema.ast;
-        let from =
-            ast.spec_info(rec).or_else(|| ast.spec_info(ast.first(rec))).map(|(_, i)| i.template);
-        !(from.is_some_and(|f| self.sema.ast.first(f) == self.sema.ast.first(own))
-            && self.sema.encloses(rec, self.sema.ctx))
+        let rec = ast.definition(rec).unwrap_or(rec);
+        let encloses = self.sema.encloses(rec, self.sema.ctx);
+        match relook {
+            PatternObject::OwnArgs(own) => {
+                let from = ast
+                    .spec_info(rec)
+                    .or_else(|| ast.spec_info(ast.first(rec)))
+                    .map(|(_, i)| i.template);
+                !(from.is_some_and(|f| ast.first(f) == ast.first(own)) && encloses)
+            }
+            PatternObject::ArrowSpec(ty) => {
+                !((encloses || self.sema.encloses_lexically(rec)) && self.names_pattern_of(ty, rec))
+            }
+            _ => !encloses,
+        }
+    }
+
+    /// Whether pattern type `ty`, a class template specialization written
+    /// out (`C<T>`, `C<T *>`), names the template or partial specialization
+    /// that `rec`, which `ty` became, was instantiated from
+    /// ([temp.dep.type]/1.2, /1.3).
+    fn names_pattern_of(&self, ty: QualType, rec: DeclId) -> bool {
+        let ast = &self.sema.ast;
+        let mut q = ty;
+        let args = loop {
+            if let kiln_ast::types::TypeView::TemplateSpecialization {
+                args, alias: false, ..
+            } = ast.types.view(q.ty())
+            {
+                break args;
+            }
+            let n = ast.types.desugar_once(q);
+            if n == q {
+                return false;
+            }
+            q = n;
+        };
+        let mut cur = rec;
+        // A member class template's is instantiated with the class around it.
+        for _ in 0..64 {
+            let Some(p) = self.pattern_of_inst_class(cur) else { return false };
+            let named = match ast.partial_spec_info(p) {
+                Some((_, i)) => self.names_partial_args(args, i.args),
+                None => {
+                    ast.described_template(p).is_some_and(|t| self.sema.names_own_args(t, args))
+                }
+            };
+            if named || p == cur {
+                return named;
+            }
+            cur = p;
+        }
+        false
+    }
+
+    /// Whether the arguments `written` of the pattern are those of a partial
+    /// specialization, `partial`, given that both are the same once
+    /// substituted: only what depends on a template parameter can differ.
+    /// An argument that is not written is the default one, which cannot be
+    /// told here from another that became the same; it counts as the same.
+    fn names_partial_args(&self, written: ArgListId, partial: ArgListId) -> bool {
+        use kiln_ast::types::ArgView;
+        let t = &self.sema.ast.types;
+        let flat = |l: ArgListId| {
+            t.args(l).iter().flat_map(|a| match a.view() {
+                ArgView::Pack(l) => t.args(l),
+                _ => std::slice::from_ref(a),
+            })
+        };
+        let fixed = |a| !t.arg_flags(a).intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+        let mut written = flat(written);
+        flat(partial).all(|&p| match written.next() {
+            Some(&w) => t.canonical_arg(w) == t.canonical_arg(p) || (fixed(w) && fixed(p)),
+            None => !matches!(p.view(), ArgView::Type(q) if matches!(
+                t.view(q.ty()),
+                kiln_ast::types::TypeView::PackExpansion { .. }
+            )),
+        }) && written.next().is_none()
     }
 
     /// The object of member access `e`, substituted as `base`, before the
@@ -6403,20 +6441,4 @@ enum RelookedDtor {
     /// The definition's names stand; the object, with any `operator->`
     /// applied, and whether the access is an arrow.
     Object(ExprId, bool),
-}
-
-/// The object of a member access in a template's pattern, for the lookup
-/// of its qualifier's first component (`Substituter::pattern_object_dependent`).
-#[derive(Clone, Copy)]
-enum PatternObject {
-    /// A class known at the definition (looked up there), or not dependent.
-    Known,
-    /// Type-dependent, no class known.
-    Dependent,
-    /// A member or local class of the template: known, but another one in a
-    /// specialization ([`Sema::is_open_object_class`]).
-    Class,
-    /// `t<P...>` with class template `t`'s own parameters: the current
-    /// instantiation inside `t`.
-    OwnArgs(DeclId),
 }
