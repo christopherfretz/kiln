@@ -499,18 +499,34 @@ const COMPLETED: &str = "template <class T> struct K { static_assert(sizeof(T) =
     int t(...);\nint t(const K<int> &);\nint x = t(3);\n";
 
 /// A class that an implicit conversion sequence completes has no point of
-/// instantiation: its frame names the operand (WP-5769), whether the frame
-/// is read off the stack or out of the chain recorded for the drain.
+/// instantiation: its frame names the operand (WP-5769).
 #[test]
 fn class_completed_for_a_conversion_is_requested_at_the_operand() {
-    for drain in [false, true] {
-        let (r, _s) = compile("operand", COMPLETED, &[], &[], |o| o.drain_inst_chains = drain);
-        let rec = r.diagnostics.iter().find(|d| d.level == Level::Error).expect("an error");
-        assert_eq!(rec.instantiation_chain, FrameChain::Complete, "{drain}: {rec:#?}");
-        assert_eq!(rec.instantiation.len(), 1, "{drain}: {:#?}", rec.instantiation);
-        let poi = rec.instantiation[0].poi.spelled_at().map(|p| p.offset);
-        assert_eq!(poi, Some(offset(COMPLETED, OPERAND)), "{drain}: {rec:#?}");
-    }
+    let (r, _s) = compile("operand", COMPLETED, &[], &[], |_| {});
+    let rec = r.diagnostics.iter().find(|d| d.level == Level::Error).expect("an error");
+    assert_eq!(rec.instantiation_chain, FrameChain::Complete, "{rec:#?}");
+    assert_eq!(rec.instantiation.len(), 1, "{:#?}", rec.instantiation);
+    let poi = rec.instantiation[0].poi.spelled_at().map(|p| p.offset);
+    assert_eq!(poi, Some(offset(COMPLETED, OPERAND)), "{rec:#?}");
+}
+
+/// The same frame in a chain recorded for the drain: `h<int>` is queued
+/// while `K<int>` is completed for the operand, and fails at the end of the
+/// unit.
+#[test]
+fn drained_chain_through_a_class_requested_at_the_operand() {
+    let src = "void take(int *);\nvoid take(char *);\n\
+        template <class T> void h(T t) { take(t); }\n\
+        template <class T> constexpr int f(T t) { if (sizeof(T) == 0) h(t); return 1; }\n\
+        template <class T> struct K { int a[f(T())]; };\n\
+        int t(...);\nint t(const K<int> &);\nint x = t(3);\n";
+    let (r, _s) = compile("operand-drain", src, &[], &[], |o| o.drain_inst_chains = true);
+    let rec = record(&r, DiagId::sema_ovl_no_viable_function_in_call);
+    assert_eq!(rec.instantiation_chain, FrameChain::Complete, "{rec:#?}");
+    let pois: Vec<_> =
+        rec.instantiation.iter().map(|f| f.poi.spelled_at().map(|p| p.offset)).collect();
+    let at = |needle: &str| Some(offset(src, needle));
+    assert_eq!(pois, [at("h(t); return"), at("f(T())"), at(OPERAND)], "{rec:#?}");
 }
 
 /// Errors in a frame that has no place of its own, below the class that is
