@@ -115,7 +115,7 @@
 34:70-34:74  expr  'nope' -> (unresolved) key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 naming=S@13:8 failed
 34:65-34:66  operator  ',' -> (dependent) in=through@34:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 36:30-36:31  type  'S' -> S@13:8 in=static_assert@36:1 routes=ord(::->S@13:8)
-36:22-36:29  expr  'through' -> through<S>@35:25 found=through@35:25 in=static_assert@36:1 adl-ns= routes=ord(::->through@35:25)
+36:22-36:29  expr  'through' -> through<S>@35:25 found=through@35:25 in=static_assert@36:1 adl-ns= routes=ord(::->through@35:25) cand=ord(through@34:25,through@35:25)+adl()
 37:50-37:51  type  'T' -> T@37:17 in=HasSize@37:28
 37:45-37:49  template  'Size' -> Size@19:26 in=HasSize@37:28 routes=ord(::->Size@19:26)
 38:23-38:24  type  'S' -> S@13:8 in=static_assert@38:1 routes=ord(::->S@13:8)
@@ -190,7 +190,8 @@ keys  key=alias:Size@19:26<S> root[0]=decltype(dv<S *>()->size)
 keys  key=base-clause:Derived@30:27<S> rows=4 unaccounted=0 cert=1
 keys  key=base-clause:Derived@30:27<S> place=written:nns@31:15
 keys  key=base-clause:Derived@30:27<S> root[0]=Base<sizeof (dv<S *>()->size)>
-keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 rows=1 unaccounted=0 failed behind-failure=1 cert=1
+keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 skipped-at=34:65 reason=needs-failed-operand
 keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 fail=sema_no_member at=34:70
 keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 delegation=alias:Size@19:26<S>
 keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 place=written:expr@36:22
@@ -213,7 +214,10 @@ keys  key=partial:Partial@26:27<S, char> place=written:nns@27:15
 keys  key=partial:Partial@26:27<S, char> place=unplaced reason=unrecorded-selection
 keys  key=partial:Partial@26:27<S, char> root[0]=S
 keys  key=partial:Partial@26:27<S, char> root[1]=decltype(dv<S *>()->size)
-keys  key=partial:Partial@26:27<S, int> rows=4 unaccounted=0 failed cert=1
+keys  key=partial:Partial@26:27<S, int> rows=4 unaccounted=1 failed cert=0
+keys  key=partial:Partial@26:27<S, int> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Partial@26:27<S, int> skipped-reason=unknown:1
+keys  key=partial:Partial@26:27<S, int> skipped-at=26:35 reason=unknown
 keys  key=partial:Partial@26:27<S, int> fail=mismatch
 keys  key=partial:Partial@26:27<S, int> place=written:nns@27:43
 keys  key=partial:Partial@26:27<S, int> place=unplaced reason=unrecorded-selection
@@ -245,6 +249,7 @@ keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:50-44:51 nns 'A' -> S:
 keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:53-44:57 member 'size' -> Z::size@12:17 spec=Outer<char>::In@45:10
 keys  key=sat:Outer<char>::In@45:10@45:10<S> root[0]=sizeof (dv<S *>()->size) == sizeof(char)
 keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> rows=4 unaccounted=? cert=0
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> skipped=? unrecorded=? text-only=0 through=0
 keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> place=written:operator@52:21
 keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:59-51:61 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=(lambda)::operator()@51:25 adl-ns= routes=ord(::->dv@10:22)
 keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:68-51:70 operator '->' -> (builtin) spec=(lambda)::operator()@51:25 how=builtin routes=none
