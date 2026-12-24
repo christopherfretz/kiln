@@ -168,9 +168,8 @@ template <class T> struct Rq<T, requires { T::sf->nope; }> { static constexpr bo
 static_assert(Rq<Fs, false>::v);
 
 // (7) A known gap (WP-5897): when the class of the recovered call has the member
-// (`size`), the access is an error all the same, but its `->` reads
-// `(builtin)`, as that of the call `T::sf()` would. Recorded as it reads
-// today, not as it should.
+// (`size`), the access is an error all the same, but its `->` has no row and is
+// charged. WP-5897 gives the right row, `(unresolved)`, and the certificate.
 template <class T, class = void> struct SfHas { static constexpr bool v = false; };
 template <class T> struct SfHas<T, void_t<decltype(T::sf->size)>> { static constexpr bool v = true; };
 template <class T, class = void> struct FtHas { static constexpr bool v = false; };

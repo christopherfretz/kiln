@@ -34,7 +34,7 @@ use kiln_ast::written_refs::{
     SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED, SPEC_BUILTIN, SpecRefId,
     WrittenRefId, search_names, search_reversible,
 };
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, Span};
 
@@ -1784,9 +1784,11 @@ impl Sema<'_, '_> {
     /// `->` (a pointer) nothing; a class object with no `operator->`
     /// (diagnosed) a failure. For a member access that failed, `applied`
     /// says it, not the operands of the error expression; with nothing
-    /// applied there is no row (WP-5603). An access that succeeded on the
-    /// recovered call of a function named without one (`T::sf->size`, an
-    /// error) still reads as the `->` of that call (WP-5897).
+    /// applied there is no row (WP-5603). Neither is there one for an access
+    /// that succeeded only on the recovered call of a function named without
+    /// one (`T::sf->size`, always an error): the rebuilt access shows the
+    /// `->` of that call, not the written one, so the entry stays charged
+    /// (WP-5897).
     fn written_arrow_sels(
         &mut self,
         w: WrittenRefId,
@@ -1796,6 +1798,11 @@ impl Sema<'_, '_> {
     ) -> Vec<OperSel> {
         let x = self.written_oper_peel(r);
         let (failed_object, mut cur) = if !self.is_err_expr(x) {
+            if let AppliedArrow::To { object, .. } = applied
+                && (object == QualType::BOUND_MEMBER || self.ast.types.is_function(object))
+            {
+                return Vec::new();
+            }
             (None, self.written_arrow_outermost(x, at))
         } else if let AppliedArrow::To { object, chain } = applied {
             (Some(object), chain)

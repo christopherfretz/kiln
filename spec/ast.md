@@ -22416,10 +22416,15 @@ deleted or circular one, or one that returns a class without `operator->`; the
 calls before the failing one are not named, as at an ordinary use). A function
 named without a call (`T::sf->m`, `fn<T>->m`) is the object even when it takes
 no arguments and returns a pointer to a class: the access is an error, and the
-call `T::sf()` it is recovered with is not what the `->` was applied to. One
-exception is a known gap (WP-5897): when the class of that call has the member, so that
-the access fails for the missing call alone (`T::sf->size`), the row is
-`(builtin)`, that of the recovered call, in a key that reads complete. With the
+call `T::sf()` it is recovered with is not what the `->` was applied to. When
+the class of that call has the member, so that the access fails for the missing
+call alone (`T::sf->size`), the `->` has no row, a known gap (WP-5897): the
+rebuilt access shows the `->` of the recovered call only. The entry is charged,
+so a key that holds such a `->` is never complete, whatever else it holds.
+Outside a key, a `->` that failed this way inside a requirement has no `spec=`
+row and no miss, which is the record of every lookup that fails there (§18.9.3,
+§18.9.4). In a body, where the error is not trapped (`return T::sf->size;`),
+the missing `(unresolved)` row has no miss either (WP-5897). With the
 row the key is complete when nothing else is charged, and `fail=` names the
 failing entry where the lookup has one. This holds for every kind of key, and
 for a requirement of a `requires`-expression. An instantiation that *succeeds*

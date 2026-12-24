@@ -1,0 +1,145 @@
+14:20-14:21  type  'T' -> T@14:17 in=dv@14:22
+18:14-18:15  type  'S' -> S@16:8 in=ToS::operator->@18:17 routes=ord(::->S@16:8)
+19:14-19:15  type  'Z' -> Z@17:8 in=ToZ::operator->@19:17 routes=ord(::->Z@17:8)
+23:30-23:31  type  'T' -> T@23:17 in=Sp@23:27
+23:52-23:53  type  'T' -> T@23:17 in=Sp@23:27
+23:49-23:51  expr  'dv' -> (dependent) in=Sp@23:27 held def=1+adl
+23:49-23:51  expr  'dv' def=dv@14:22
+23:49-23:51  expr  'dv' -> dv<ToS>@14:22 found=dv@14:22 key=partial:Sp@23:27<ToS, void> adl-ns= routes=ord(::->dv@14:22)
+23:49-23:51  expr  'dv' -> dv<ToZ>@14:22 found=dv@14:22 key=partial:Sp@23:27<ToZ, void> adl-ns= routes=ord(::->dv@14:22) failed
+23:49-23:51  expr  'dv' -> dv<Z *>@14:22 found=dv@14:22 key=partial:Sp@23:27<Z *, void> adl-ns= routes=ord(::->dv@14:22) failed
+23:62-23:63  nns  'S' -> S@16:8 in=Sp@23:27 routes=ord(::->S@16:8)
+23:56-23:58  operator  '->' -> (dependent) in=Sp@23:27 search=operator->:per-instantiation(member)
+23:33-23:39  template  'void_t' -> void_t@13:27 in=Sp@23:27 routes=ord(::->void_t@13:27)
+23:27-23:29  spec-target  'Sp' -> Sp@22:41 in=Sp@23:27
+25:30-25:31  type  'T' -> T@25:17 in=Tw@25:27
+25:52-25:53  type  'T' -> T@25:17 in=Tw@25:27
+25:49-25:51  expr  'dv' -> (dependent) in=Tw@25:27 held def=1+adl
+25:49-25:51  expr  'dv' def=dv@14:22
+25:49-25:51  expr  'dv' -> dv<ToS>@14:22 found=dv@14:22 key=partial:Tw@25:27<ToS, void> adl-ns= routes=ord(::->dv@14:22)
+25:49-25:51  expr  'dv' -> dv<ToZ>@14:22 found=dv@14:22 key=partial:Tw@25:27<ToZ, void> adl-ns= routes=ord(::->dv@14:22) failed
+25:49-25:51  expr  'dv' -> dv<Z *>@14:22 found=dv@14:22 key=partial:Tw@25:27<Z *, void> adl-ns= routes=ord(::->dv@14:22) failed
+25:58-25:62  member  'size' -> (dependent) in=Tw@25:27
+25:58-25:62  member  'size' -> (unresolved) key=partial:Tw@25:27<ToZ, void> naming=Z@17:8 failed
+25:58-25:62  member  'size' -> (unresolved) key=partial:Tw@25:27<Z *, void> naming=Z@17:8 failed
+25:58-25:62  member  'size' -> S::size@16:16 key=partial:Tw@25:27<ToS, void>
+25:56-25:58  operator  '->' -> (dependent) in=Tw@25:27 search=operator->:per-instantiation(member)
+25:56-25:58  operator  '->' -> (builtin) key=partial:Tw@25:27<Z *, void> how=builtin routes=none failed
+25:56-25:58  operator  '->' -> ToS::operator->@18:17 key=partial:Tw@25:27<ToS, void> how=member routes=none
+25:56-25:58  operator  '->' -> ToZ::operator->@19:17 key=partial:Tw@25:27<ToZ, void> how=member routes=none failed
+25:33-25:39  template  'void_t' -> void_t@13:27 in=Tw@25:27 routes=ord(::->void_t@13:27)
+25:27-25:29  spec-target  'Tw' -> Tw@24:41 in=Tw@25:27
+26:19-26:22  type  'ToZ' -> ToZ@19:8 in=static_assert@26:1 routes=ord(::->ToZ@19:8)
+26:16-26:18  nns  'Sp' -> Sp@22:41 in=static_assert@26:1 routes=ord(::->Sp@22:41)
+26:25-26:26  expr  'v' -> Sp<ToZ>::v@22:68 q=26:16 in=static_assert@26:1
+26:34-26:37  type  'ToZ' -> ToZ@19:8 in=static_assert@26:1 routes=ord(::->ToZ@19:8)
+26:31-26:33  nns  'Tw' -> Tw@24:41 in=static_assert@26:1 routes=ord(::->Tw@24:41)
+26:40-26:41  expr  'v' -> Tw<ToZ>::v@24:68 q=26:31 in=static_assert@26:1
+27:19-27:20  type  'Z' -> Z@17:8 in=static_assert@27:1 routes=ord(::->Z@17:8)
+27:16-27:18  nns  'Sp' -> Sp@22:41 in=static_assert@27:1 routes=ord(::->Sp@22:41)
+27:25-27:26  expr  'v' -> Sp<Z *>::v@22:68 q=27:16 in=static_assert@27:1
+27:34-27:35  type  'Z' -> Z@17:8 in=static_assert@27:1 routes=ord(::->Z@17:8)
+27:31-27:33  nns  'Tw' -> Tw@24:41 in=static_assert@27:1 routes=ord(::->Tw@24:41)
+27:40-27:41  expr  'v' -> Tw<Z *>::v@24:68 q=27:31 in=static_assert@27:1
+28:48-28:49  type  'T' -> T@28:17 in=sp@28:25
+28:45-28:47  expr  'dv' -> (dependent) in=sp@28:25 held def=1+adl
+28:45-28:47  expr  'dv' def=dv@14:22
+28:45-28:47  expr  'dv' -> dv<ToZ>@14:22 found=dv@14:22 key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><ToZ>#signature/e1 adl-ns= routes=ord(::->dv@14:22) failed
+28:58-28:59  nns  'S' -> S@16:8 in=sp@28:25 routes=ord(::->S@16:8)
+28:52-28:54  operator  '->' -> (dependent) in=sp@28:25 search=operator->:per-instantiation(member)
+30:25-30:28  type  'ToZ' -> ToZ@19:8 in=static_assert@30:1 routes=ord(::->ToZ@19:8)
+30:22-30:24  expr  'sp' -> sp<ToZ>@29:25 found=sp@29:25 in=static_assert@30:1 adl-ns= routes=ord(::->sp@29:25)
+34:30-34:31  type  'T' -> T@34:17 in=St@34:27
+34:52-34:53  type  'T' -> T@34:17 in=St@34:27
+34:49-34:51  expr  'dv' -> (dependent) in=St@34:27 held def=1+adl
+34:49-34:51  expr  'dv' def=dv@14:22
+34:49-34:51  expr  'dv' -> dv<ToZ>@14:22 found=dv@14:22 key=partial:St@34:27<ToZ, void> adl-ns= routes=ord(::->dv@14:22) failed
+34:71-34:72  nns  'S' -> S@16:8 in=St@34:27 routes=ord(::->S@16:8)
+34:56-34:58  operator  '->' -> (dependent) in=St@34:27 search=operator->:per-instantiation(member)
+34:82-34:83  operator  '(' -> (dependent) close=34:83 in=St@34:27 search=operator():per-instantiation(member,conversions)
+34:33-34:39  template  'void_t' -> void_t@13:27 in=St@34:27 routes=ord(::->void_t@13:27)
+34:27-34:29  spec-target  'St' -> St@33:41 in=St@34:27
+35:19-35:22  type  'ToZ' -> ToZ@19:8 in=static_assert@35:1 routes=ord(::->ToZ@19:8)
+35:16-35:18  nns  'St' -> St@33:41 in=static_assert@35:1 routes=ord(::->St@33:41)
+35:25-35:26  expr  'v' -> St<ToZ>::v@33:68 q=35:16 in=static_assert@35:1
+38:18-38:21  type  'ToS' -> ToS@18:8 in=static_assert@38:1 routes=ord(::->ToS@18:8)
+38:15-38:17  nns  'Sp' -> Sp@22:41 in=static_assert@38:1 routes=ord(::->Sp@22:41)
+38:24-38:25  expr  'v' -> Sp<ToS>::v@23:99 q=38:15 in=static_assert@38:1
+38:32-38:35  type  'ToS' -> ToS@18:8 in=static_assert@38:1 routes=ord(::->ToS@18:8)
+38:29-38:31  nns  'Tw' -> Tw@24:41 in=static_assert@38:1 routes=ord(::->Tw@24:41)
+38:38-38:39  expr  'v' -> Tw<ToS>::v@25:90 q=38:29 in=static_assert@38:1
+39:50-39:51  type  'T' -> T@39:17 in=SpSat@39:28
+39:47-39:49  expr  'dv' -> (dependent) in=SpSat@39:28 held def=1+adl
+39:47-39:49  expr  'dv' def=dv@14:22
+39:47-39:49  expr  'dv' -> dv<ToS>@14:22 found=dv@14:22 spec=SpSat@39:28 adl-ns= routes=ord(::->dv@14:22)
+39:47-39:49  expr  'dv' -> dv<ToZ>@14:22 found=dv@14:22 spec=SpSat@39:28 adl-ns= routes=ord(::->dv@14:22)
+39:47-39:49  expr  'dv' -> dv<ToS>@14:22 found=dv@14:22 key=sat:SpSat@39:28<ToS> adl-ns= routes=ord(::->dv@14:22)
+39:47-39:49  expr  'dv' -> dv<ToZ>@14:22 found=dv@14:22 key=sat:SpSat@39:28<ToZ> adl-ns= routes=ord(::->dv@14:22) unsatisfied
+39:60-39:61  nns  'S' -> S@16:8 in=SpSat@39:28 routes=ord(::->S@16:8)
+39:54-39:56  operator  '->' -> (dependent) in=SpSat@39:28 search=operator->:per-instantiation(member)
+40:21-40:24  type  'ToS' -> ToS@18:8 in=static_assert@40:1 routes=ord(::->ToS@18:8)
+40:15-40:20  concept  'SpSat' -> SpSat@39:28 in=static_assert@40:1 routes=ord(::->SpSat@39:28)
+40:36-40:39  type  'ToZ' -> ToZ@19:8 in=static_assert@40:1 routes=ord(::->ToZ@19:8)
+40:30-40:35  concept  'SpSat' -> SpSat@39:28 in=static_assert@40:1 routes=ord(::->SpSat@39:28)
+keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><ToZ>#signature/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><ToZ>#signature/e1 fail=sema_splice_not_member
+keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><ToZ>#signature/e1 place=written:expr@30:22
+keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><ToZ>#signature/e1 discarded-only=candidate:sp(int) -> decltype(...) template<type-parameter-0-0>@28:25 for=written:expr@30:22@30:22
+keys  key=partial:Sp@23:27<ToS, void> rows=1 unaccounted=1 cert=0
+keys  key=partial:Sp@23:27<ToS, void> place=written:nns@38:15
+keys  key=partial:Sp@23:27<ToS, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Sp@23:27<ToS, void> root[0]=ToS
+keys  key=partial:Sp@23:27<ToS, void> root[1]=void_t<decltype(dv<ToS>()->->size)>
+keys  key=partial:Sp@23:27<ToS, void> unaccounted-silent=23:56 operator '->'
+keys  key=partial:Sp@23:27<ToZ, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Sp@23:27<ToZ, void> fail=sema_splice_not_member
+keys  key=partial:Sp@23:27<ToZ, void> not-reached=after-failure at=23:56
+keys  key=partial:Sp@23:27<ToZ, void> place=written:nns@26:16
+keys  key=partial:Sp@23:27<ToZ, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Sp@23:27<ToZ, void> root[0]=ToZ
+keys  key=partial:Sp@23:27<ToZ, void> root[1]=failed
+keys  key=partial:Sp@23:27<Z *, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Sp@23:27<Z *, void> fail=sema_splice_not_member
+keys  key=partial:Sp@23:27<Z *, void> not-reached=after-failure at=23:56
+keys  key=partial:Sp@23:27<Z *, void> place=written:nns@27:16
+keys  key=partial:Sp@23:27<Z *, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Sp@23:27<Z *, void> root[0]=Z *
+keys  key=partial:Sp@23:27<Z *, void> root[1]=failed
+keys  key=partial:St@34:27<ToZ, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:St@34:27<ToZ, void> fail=sema_splice_not_member
+keys  key=partial:St@34:27<ToZ, void> not-reached=after-failure at=34:56
+keys  key=partial:St@34:27<ToZ, void> not-reached=after-failure at=34:82
+keys  key=partial:St@34:27<ToZ, void> place=written:nns@35:16
+keys  key=partial:St@34:27<ToZ, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:St@34:27<ToZ, void> root[0]=ToZ
+keys  key=partial:St@34:27<ToZ, void> root[1]=failed
+keys  key=partial:Tw@25:27<ToS, void> rows=3 unaccounted=0 cert=1
+keys  key=partial:Tw@25:27<ToS, void> place=written:nns@38:29
+keys  key=partial:Tw@25:27<ToS, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Tw@25:27<ToS, void> root[0]=ToS
+keys  key=partial:Tw@25:27<ToS, void> root[1]=void_t<decltype(dv<ToS>()->->size)>
+keys  key=partial:Tw@25:27<ToZ, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Tw@25:27<ToZ, void> fail=sema_no_member at=25:58
+keys  key=partial:Tw@25:27<ToZ, void> place=written:nns@26:31
+keys  key=partial:Tw@25:27<ToZ, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Tw@25:27<ToZ, void> root[0]=ToZ
+keys  key=partial:Tw@25:27<ToZ, void> root[1]=failed
+keys  key=partial:Tw@25:27<Z *, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Tw@25:27<Z *, void> fail=sema_no_member at=25:58
+keys  key=partial:Tw@25:27<Z *, void> place=written:nns@27:31
+keys  key=partial:Tw@25:27<Z *, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Tw@25:27<Z *, void> root[0]=Z *
+keys  key=partial:Tw@25:27<Z *, void> root[1]=failed
+keys  key=sat:SpSat@39:28<ToS> rows=1 unaccounted=2 cert=0
+keys  key=sat:SpSat@39:28<ToS> place=written:concept@40:15
+keys  key=sat:SpSat@39:28<ToS> made=spec:39:47-39:49 expr 'dv' -> dv<ToS>@14:22 found=dv@14:22 spec=SpSat@39:28 adl-ns= routes=ord(::->dv@14:22)
+keys  key=sat:SpSat@39:28<ToS> root[0]=requires { }
+keys  key=sat:SpSat@39:28<ToS> unaccounted-silent=39:54 operator '->'
+keys  key=sat:SpSat@39:28<ToS> unaccounted-misses=1
+keys  key=sat:SpSat@39:28<ToZ> rows=1 unaccounted=2 unsatisfied cert=0
+keys  key=sat:SpSat@39:28<ToZ> place=written:concept@40:30
+keys  key=sat:SpSat@39:28<ToZ> made=spec:39:47-39:49 expr 'dv' -> dv<ToZ>@14:22 found=dv@14:22 spec=SpSat@39:28 adl-ns= routes=ord(::->dv@14:22)
+keys  key=sat:SpSat@39:28<ToZ> root[0]=requires { }
+keys  key=sat:SpSat@39:28<ToZ> unaccounted-silent=39:54 operator '->'
+keys  key=sat:SpSat@39:28<ToZ> unaccounted-misses=1
+token-less  30:37  builtin-conversion -> (builtin) in=static_assert@30:1 how=builtin
