@@ -5482,7 +5482,6 @@ impl Writer<'_, '_, '_> {
                     // module's class is not implicitly inline,
                     // [class.mfct]/1) is emitted by the module's own object;
                     // importers only need to know it is defined.
-                    self.bs.left_out_bodies.push((d, b));
                     FnBody::Braces(self.loc(st.get(b).loc())?, self.loc(st.rbrace(b))?)
                 }
             }

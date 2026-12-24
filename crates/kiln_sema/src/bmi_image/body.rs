@@ -2010,10 +2010,9 @@ pub(super) enum Root {
 pub(super) const PSEUDO_DTOR_IN_TYPE: &str = "a qualified pseudo-destructor in a type's expression";
 
 /// Why a unit has no image when one of its qualified pseudo-destructors is
-/// in none of the image's bodies
-/// ([`Writer::pseudo_dtors_left_out`](super::Writer)).
+/// in none of the image's bodies (`Writer::ref_pseudo_dtors`).
 pub(super) const PSEUDO_DTOR_LEFT_OUT: &str =
-    "a qualified pseudo-destructor in a written form the image leaves out";
+    "a qualified pseudo-destructor in a body or written form the image leaves out";
 
 /// The writer's body state.
 #[derive(Default)]
@@ -2045,9 +2044,6 @@ pub(super) struct BodyState {
     /// cannot have (a written array bound, written template arguments),
     /// so this fails the image at its end.
     pub(super) pseudo_dtor_refused: bool,
-    /// The functions whose body the image leaves out
-    /// ([`super::FnBody::Braces`]), with the body.
-    pub(super) left_out_bodies: Vec<(DeclId, StmtId)>,
     emap: FxHashMap<ExprId, u32>,
     smap: FxHashMap<StmtId, u32>,
     cmap: FxHashMap<ConstValueId, u32>,

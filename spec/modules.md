@@ -6287,13 +6287,13 @@ unit has no image when one it holds is not in the image's bodies, and the
 importer replays its text. So a unit with one in a type or a template
 argument has none, also where the image would only drop a written form (an
 array bound, the written arguments of a specialization), and whatever else
-made it drop that form (a lambda or a concept-id before it). Two do not
-count: one in the preamble, which the importer replays, and one in a body
-the image leaves out (`{` to `}` of a function that is not inline, and its
-constructor initializers), an expression the importer does not have. A copy
-an instantiation made counts as the expression it was made from. The parts
-of a declaration that are not its body (a parameter's type, a default
-argument, a `noexcept`) always count.
+made it drop that form (a lambda or a concept-id before it). One in a body
+the image leaves out (that of a function that is not inline, with its
+constructor initializers) has the same effect: what such a body holds can
+reach the importer another way, in a deduced return type or in the
+arguments of a specialization first named there. Only one in the preamble
+does not count, because the importer replays the preamble. A copy an
+instantiation made counts as the expression it was made from.
 Version 231 (WP-5557) requires a template's defaulted comparisons to use
 the operators unqualified lookup finds at the `= default`, with the layout
 of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the

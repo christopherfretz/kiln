@@ -377,7 +377,16 @@ const BEHIND: &[Form] = &[
         "template <bool U, bool V> constexpr int v = 1;\ntemplate <> constexpr int v<($B != 0), noexcept($N)> = 2;",
         "int u() { return v<true, true>; }",
     ),
+    // A constructor with initializers that are not written (WP-5579).
+    ("struct X { X() {} };\nstruct S : X { S(int (&x)[$E]) {} };", CTOR),
+    ("struct X { X() {} };\nstruct S { X m; S(int (&x)[$E]) {} };", CTOR),
+    ("struct S { int m = 3; S(int (&x)[$E]) {} };", CTOR),
+    ("struct X { X() {} };\nstruct S : X { S(int (&x)[$E]); };\n//OUT\nS::S(int (&x)[2]) {}", CTOR),
+    ("struct X { X() {} };\nstruct S : X { S(int (&x)[2]); };\n//OUT\nS::S(int (&x)[$E]) {}", CTOR),
 ];
+
+/// The importer of a class `S` made from an array.
+const CTOR: &str = "void u(int (&a)[2]) { S s(a); }";
 
 /// What stands for `$B`.
 const REFUSED_FIRST: [(&str, &str); 3] = [
@@ -490,12 +499,169 @@ const NO_IMAGE: &[Form] = &[
         "template <class T, bool V = noexcept($N)> struct S { int a; };\ntemplate <> struct S<int> { int b; };",
         "int u(S<int> s) { return s.b; }",
     ),
+    // A type from a body, or of an initializer.
+    (
+        "struct T2 { int (*a)[2]; int b; };\nauto [p, q] = T2{(int (*)[noexcept($N) + 1])nullptr, 1};",
+        "void *u() { return p; }",
+    ),
+    (
+        "int (*arr[1])[2];\nauto [p] = (int (*(&)[1])[noexcept($N) + 1])arr;",
+        "void *u() { return p; }",
+    ),
+    (
+        "struct S { operator auto() { return (int (*)[noexcept($N) + 1])nullptr; } };",
+        "void u() { int (*p)[2] = S(); }",
+    ),
+    (
+        "auto g() { struct L { int a[noexcept($N) + 1]; }; return L{}; }",
+        "int u() { return g().a[0]; }",
+    ),
+    (
+        "auto g() { return [] { int a[noexcept($N) + 1] = {}; return a[0]; }; }",
+        "int u() { return g()(); }",
+    ),
+    ("auto g() { return [](int (*)[noexcept($N) + 1]) {}; }", "void u() { g()(nullptr); }"),
+    (
+        "auto g() try { return (int (*)[noexcept($N) + 1])nullptr; } catch (...) { throw; }",
+        "void *u() { return g(); }",
+    ),
 ];
 
-/// Forms whose expression no image has: the body of a function that is not
-/// inline, with a constructor's initializers. What a macro puts at one place
-/// is told apart by its tokens' order.
-const NOT_CARRIED: &[Form] = &[
+/// Forms whose expression is in a type or argument written in a body the
+/// image leaves out, or in an initializer. An importer could have the type
+/// without the expression: by a deduced type, or by a specialization that
+/// keeps the arguments it was first named with.
+const FROM_A_BODY: &[Form] = &[
+    // A deduced return type, in each spelling.
+    ("auto g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    ("auto g() { return (int (*)[$E])nullptr; }", "inline auto v = g();\nvoid *u() { return v; }"),
+    ("auto g() { return (int (*)[$E])nullptr; }", "using G = decltype(g());\nG v;"),
+    ("auto g() { return (int (*)[$E])nullptr; }", "inline auto f = &g;\nvoid *u() { return f(); }"),
+    ("auto g() -> auto { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    ("auto *g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    ("auto &g() { static int a[$E]; return a; }", "int u() { return g()[0]; }"),
+    ("decltype(auto) g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    ("K auto g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    ("K auto *g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    ("K decltype(auto) g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    ("template <class T> struct X {};\nauto g() { return X<int[$E]>{}; }", "void u() { g(); }"),
+    ("inline auto g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    ("constexpr auto g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    // The same of members, friends, specializations, redeclarations.
+    ("struct S { auto g() { return (int (*)[$E])nullptr; } };", "void *u() { return S().g(); }"),
+    ("struct S { auto g(); };\n//OUT\nauto S::g() { return (int (*)[$E])nullptr; }", "int k;"),
+    (
+        "struct S { static auto g() { return (int (*)[$E])nullptr; } };",
+        "void *u() { return S::g(); }",
+    ),
+    (
+        "struct S { friend auto g(S) { return (int (*)[$E])nullptr; } };",
+        "void *u() { return g(S()); }",
+    ),
+    (
+        "template <class T> auto g() { return 1; }\ntemplate <> auto g<int>() { return (int (*)[$E])nullptr; }",
+        "void *u() { return g<int>(); }",
+    ),
+    (
+        "template <class T> struct S { int g() { return 1; } };\ntemplate <> struct S<int> { auto g() { return (int (*)[$E])nullptr; } };",
+        "void *u() { return S<int>().g(); }",
+    ),
+    (
+        "auto g();\nauto g() { return (int (*)[$E])nullptr; }\nauto g();",
+        "void *u() { return g(); }",
+    ),
+    (
+        "inline void f() {}\n//OUT\nauto h() { return (int (*)[$E])nullptr; }\nexport inline void *g() { return h(); }",
+        "void *u() { return g(); }",
+    ),
+    // What takes its type from such a function.
+    (
+        "auto g() { return (int (*)[$E])nullptr; }\nauto h() { return g(); }",
+        "void *u() { return h(); }",
+    ),
+    ("auto g() { return (int (*)[$E])nullptr; }\nauto v = g();", "void *u() { return v; }"),
+    (
+        "auto g() { return (int (*)[$E])nullptr; }\nstruct S { static inline auto v = g(); };",
+        "void *u() { return S::v; }",
+    ),
+    (
+        "template <class T> struct X { T *p; };\nauto g() { return (int (*)[$E])nullptr; }\nusing Z = X<decltype(g())>;",
+        "Z z;",
+    ),
+    (
+        "template <class T> struct Y { Y(T) {} };\nauto g() { return Y((int (*)[$E])nullptr); }",
+        "void u() { g(); }",
+    ),
+    // A specialization first named in a body the image leaves out.
+    (
+        "template <class T> T *f() { return nullptr; }\nvoid g() { f<int[$E]>(); }\ninline void *h() { return f<int[2]>(); }",
+        "void *u() { return h(); }",
+    ),
+    (
+        "template <class T> T f(T t) { return t; }\nvoid g() { f((int (*)[$E])nullptr); }\ninline void *h(int (*p)[2]) { return f(p); }",
+        "void *u() { return h(nullptr); }",
+    ),
+    (
+        "template <class T> constexpr T *w = nullptr;\nvoid *g() { return w<int[$E]>; }\ninline void *h() { return w<int[2]>; }",
+        "void *u() { return h(); }",
+    ),
+    (
+        "template <int N> constexpr int w = N;\nint g() { return w<$E>; }\ninline int h() { return w<2>; }",
+        "int u() { return h(); }",
+    ),
+    (
+        "template <class T> struct W { static inline T *s = nullptr; };\nvoid *g() { return W<int[$E]>::s; }\ninline void *h() { return W<int[2]>::s; }",
+        "void *u() { return h(); }",
+    ),
+    (
+        "template <class T> int f() { return sizeof(T); }\nint g() { struct L { int a[$E]; }; return f<L>(); }",
+        "int u() { return f<int>(); }",
+    ),
+    (
+        "template <class T> int f(T t) { return t(); }\nint g() { return f([] { int a[$E] = {}; return a[0]; }); }",
+        "int u() { return f([] { return 1; }); }",
+    ),
+    (
+        "template <class T> struct X { T *p; };\nvoid g() { X<int[$E]> x; }\ninline X<int[2]> v;",
+        "void *u() { return v.p; }",
+    ),
+    // A block-scope redeclaration there, and a type no declaration takes.
+    (
+        "extern int a[];\nvoid g() { extern int a[$E]; a[0] = 1; }\nextern int a[];",
+        "int u() { return a[0]; }",
+    ),
+    (
+        "void g() { void f(int (*)[$E]); f(nullptr); }\nvoid f(int (*)[2]);",
+        "void u() { f(nullptr); }",
+    ),
+    ("int (*g())[2] { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
+    // The type of a variable, a closure or a member, taken from its initializer.
+    ("auto v = (int (*)[$E])nullptr;", "void *u() { return v; }"),
+    ("int a[2];\nauto &v = (int (&)[$E])a;", "int u() { return v[0]; }"),
+    ("decltype(auto) v = (int (*)[$E])nullptr;", "void *u() { return v; }"),
+    ("K auto v = (int (*)[$E])nullptr;", "void *u() { return v; }"),
+    ("struct S { static inline auto v = (int (*)[$E])nullptr; };", "void *u() { return S::v; }"),
+    (
+        "template <class T> struct Y { T t; Y(T t) : t(t) {} };\nY v((int (*)[$E])nullptr);",
+        "void *u() { return v.t; }",
+    ),
+    ("auto l = [] { return (int (*)[$E])nullptr; };", "void *u() { return l(); }"),
+    (
+        "auto l = [] { return (int (*)[$E])nullptr; };\ninline decltype(l()) v = nullptr;",
+        "void *u() { return v; }",
+    ),
+    ("auto l = []() -> int (*)[$E] { return nullptr; };", "void *u() { return l(); }"),
+    ("auto l = [](auto x) { return (int (*)[$E])nullptr; };", "void *u() { return l(1); }"),
+    ("template <class T> auto g(T) { return (int (*)[$E])nullptr; }", "void *u() { return g(1); }"),
+    (
+        "struct M { int a[$E]; };\nstruct S { M m; S() = default; S(const S &) = default; };",
+        "void u(S &s) { S t(s); }",
+    ),
+];
+
+/// Forms whose expression is of a body the image leaves out: that of a
+/// function that is not inline, with a constructor's initializers.
+const LEFT_OUT: &[Form] = &[
     ("void g(int *p) { p->I::~I(); }", "void u(int *p) { g(p); }"),
     (
         "struct S { void g(int *p); };\n//OUT\nvoid S::g(int *p) { p->I::~I(); }",
@@ -660,12 +826,11 @@ fn module(dir: &Path, compat: &str, src: &str, uses: &str) -> (Vec<String>, bool
 }
 
 /// Whether a table's forms have an image with written references `on` and
-/// `off`, and whether an image's importer has the expressions at all.
+/// `off`.
 #[derive(Clone, Copy)]
 struct Expect {
     on: bool,
     off: bool,
-    carried: bool,
 }
 
 /// Checks `forms` at both levels, and reports every one that differs.
@@ -699,9 +864,8 @@ fn check(name: &str, forms: &[(&str, &str)], expect: Expect) {
             if text.is_empty() {
                 bad("no pseudo-destructor".to_owned()).unwrap();
             }
-            let want = if expect.carried { &text[..] } else { &[] };
-            if from_image != want {
-                bad(format!("the importer has {from_image:#?}, not {want:#?}")).unwrap();
+            if from_image != text {
+                bad(format!("the importer has {from_image:#?}, not {text:#?}")).unwrap();
             }
         }
     }
@@ -806,20 +970,20 @@ fn the_standard_headers_have_no_link_at_19() {
 #[test]
 fn a_type_with_the_expression_is_replayed() {
     let (one, two) = REPLAYED.split_at(REPLAYED.len() / 2);
-    let expect = Expect { on: false, off: true, carried: true };
+    let expect = Expect { on: false, off: true };
     std::thread::scope(|s| {
         s.spawn(|| check("replayed-1", one, expect));
         s.spawn(|| check("replayed-2", two, expect));
     });
 }
 
-#[test]
-fn one_behind_what_is_refused_first_is_replayed() {
-    let expect = Expect { on: false, off: true, carried: true };
+/// Checks that `forms` are replayed with each of `firsts` for `$B`.
+fn behind(name: &str, forms: &[Form], firsts: &[(&str, &str)]) {
+    let expect = Expect { on: false, off: true };
     std::thread::scope(|s| {
-        for (name, first) in REFUSED_FIRST {
+        for (first_name, first) in firsts {
             s.spawn(move || {
-                let forms: Vec<(String, &str)> = BEHIND
+                let forms: Vec<(String, &str)> = forms
                     .iter()
                     .map(|&(src, uses)| {
                         let e = "(($B) + noexcept($N))";
@@ -827,26 +991,60 @@ fn one_behind_what_is_refused_first_is_replayed() {
                     })
                     .collect();
                 let forms: Vec<(&str, &str)> = forms.iter().map(|(s, u)| (&**s, *u)).collect();
-                check(&format!("behind-{name}"), &forms, expect);
+                check(&format!("{name}-{first_name}"), &forms, expect);
             });
         }
     });
 }
 
 #[test]
+fn one_behind_what_is_refused_first_is_replayed() {
+    behind("behind", BEHIND, &REFUSED_FIRST);
+}
+
+#[test]
 fn an_expression_of_a_body_is_carried() {
-    check("bodies", IN_BODIES, Expect { on: true, off: true, carried: true });
+    check("bodies", IN_BODIES, Expect { on: true, off: true });
 }
 
 #[test]
 fn forms_that_never_have_an_image() {
-    check("no-image", NO_IMAGE, Expect { on: false, off: false, carried: true });
+    check("no-image", NO_IMAGE, Expect { on: false, off: false });
 }
 
-/// The importer has no such expression, so there is none without a link.
 #[test]
-fn an_expression_no_image_has() {
-    check("not-carried", NOT_CARRIED, Expect { on: true, off: true, carried: false });
+fn one_in_a_body_the_image_leaves_out_is_replayed() {
+    check("left-out", LEFT_OUT, Expect { on: false, off: true });
+}
+
+/// With something refused ahead of the expression, and with nothing.
+#[test]
+fn one_in_a_type_from_a_body_is_replayed() {
+    behind("from-a-body", FROM_A_BODY, &[REFUSED_FIRST[0], ("nothing", "1")]);
+}
+
+/// A partition's refusal is its own: the unit that exports it has an image.
+#[test]
+fn a_partition_with_a_deduced_type_is_replayed() {
+    let dir = scratch("pseudo-dtor-partition");
+    let p = "export module m:p;\nexport {\ntypedef int I;\ntemplate <class T> T *mk();\n\
+             template <class T> concept K = true;\n\
+             auto g() { return (int (*)[K<int> + noexcept(mk<int>()->I::~I())])nullptr; }\n}\n";
+    fs::write(dir.join("p.cppm"), p).unwrap();
+    write(&dir, "export module m;\nexport import :p;\n", "void *u() { return g(); }\n");
+    let file = format!("-fmodule-file=m:p={}", dir.join("p.pcm").to_str().unwrap());
+    let m = format!("-fmodule-file=m={}", dir.join("m.pcm").to_str().unwrap());
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let flags = ["-std=c++20", compat, "-fkiln-written-refs", "-fkiln-bmi-image", "-v"];
+        let made = kiln(&dir, &[&flags[..], &["--precompile", "p.cppm", "-o", "p.pcm"]].concat());
+        assert!(made.contains("(no declaration image: a qualified"), "{made}");
+        let made =
+            kiln(&dir, &[&flags[..], &[&file, "--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+        assert!(made.contains("with a declaration image"), "{made}");
+        let from_image = set(links(&[compat, "-fkiln-bmi-image", &file, &m], &dir, "i.cpp"));
+        assert_eq!(from_image, set(links(&[compat, &file, &m], &dir, "i.cpp")), "{compat}");
+        assert_eq!((from_image.len(), linked(&from_image)), (1, 1), "{from_image:#?}");
+    }
 }
 
 /// The refusal is one image's: the next module of the same command has
@@ -920,6 +1118,6 @@ fn the_census_of_a_unit_without_an_image() {
     assert_eq!(census(one, REFS), "no image: a qualified pseudo-destructor in a type's expression");
     assert_eq!(
         census(&behind, REFS),
-        "no image: a qualified pseudo-destructor in a written form the image leaves out"
+        "no image: a qualified pseudo-destructor in a body or written form the image leaves out"
     );
 }
