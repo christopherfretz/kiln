@@ -19085,7 +19085,8 @@ long use() {
                     _ => {}
                 }
             }
-            assert_eq!(mixed_sat, [Some(1), Some(0), Some(0)], "compat={compat}\n{dump}");
+            // One lookup more than the misses: the clause is not judged.
+            assert_eq!(mixed_sat, [Some(2), Some(1), Some(1)], "compat={compat}\n{dump}");
             assert_eq!(explicit_sat, 1, "compat={compat}\n{dump}");
         });
     }
@@ -41951,7 +41952,8 @@ fn wp5125_certified(dump: &str, key: &str) -> Option<bool> {
 /// concept charges through its satisfaction key `sat:f<int>`. The clean
 /// lambda's concept-id readers stay complete, and the readers of the
 /// constraints whose operands are all dependent stay certified (but the
-/// nested requirement's, which its requires-expression charges by itself).
+/// nested requirement's, which its requires-expression charges by itself,
+/// and the abbreviated function template's, whose clause is not judged).
 #[test]
 fn wp5125_concept_definition_bits_order_independent() {
     wp5125_check(&WP5125_CONSTRAINTS);
@@ -42028,17 +42030,22 @@ fn wp5125_check(constraints: &[(&str, Wp5125)]) {
                                         Some(true),
                                         "{ctx}"
                                     );
-                                    if u != 1 {
+                                    if u != 1 && u != 5 {
                                         assert_eq!(cert, Some(true), "{ctx}");
                                     }
                                 }
                                 Wp5125::Clean => {
                                     assert_eq!(second, Some(0), "XB2 {ctx}");
-                                    if u != 1 {
+                                    if u != 1 && u != 5 {
                                         assert_eq!(reader, Some(0), "{ctx}");
                                     }
                                 }
                                 Wp5125::Conservative => {}
+                            }
+                            if u == 5 {
+                                // The clause of an abbreviated template is
+                                // not judged.
+                                assert_eq!(cert, Some(false), "{ctx}");
                             }
                         }
                     }

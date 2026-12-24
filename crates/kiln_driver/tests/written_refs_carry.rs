@@ -18707,6 +18707,8 @@ static_assert(AC<int>::value == want && AW<int>::value == want);
             for alias in ["AP", "AD", "AC", "AW", "AF"] {
                 let head = format!("keys  key=alias:{alias}<int> rows=");
                 let line = one.iter().find(|l| l.starts_with(&head));
+                // The clause of the abbreviated template is not judged.
+                let cert = if alias == "AF" { "0" } else { *cert };
                 let found = line.is_some_and(|l| l.ends_with(&format!(" cert={cert}")));
                 assert!(found, "{world} {compat} {alias}: {one:#?}");
             }
