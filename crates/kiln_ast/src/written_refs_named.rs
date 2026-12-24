@@ -10,7 +10,11 @@
 //!
 //! Template parameters are not listed: the text holds them by position. Of
 //! a type's sugar the walk reads what the printer prints and no more: two
-//! spellings of one text do not differ in a name that neither shows.
+//! spellings of one text do not differ in a name that neither shows. Where
+//! the printer leaves something out, the walk lists it: the number that a
+//! substituted `sizeof...(P)` stands for, the answer of a `requires { }`, the
+//! type of a substituted `1`, the values and types in a `...`. For
+//! `requires { }` and `...` it also lists the place where they are written.
 //! Every `match` here names every kind. A kind added later does not compile
 //! until it has a rule; one without a rule of its own is equal only to an
 //! expression written at the same place.
@@ -72,7 +76,7 @@ enum Work {
 /// The words of the declarations named by argument list `args` and type
 /// `root`.
 pub(super) fn named_decls(ast: &Ast, args: ArgListId, root: Option<QualType>) -> Vec<u32> {
-    let mut w = Walk { ast, out: Vec::new(), stack: Vec::new() };
+    let mut w = Walk { ast, out: Vec::new(), stack: Vec::new(), hidden: false };
     w.stack.push(Work::Args(args));
     w.stack.extend(root.map(Work::Type));
     let mut left = MAX_NODES;
@@ -84,7 +88,12 @@ pub(super) fn named_decls(ast: &Ast, args: ArgListId, root: Option<QualType>) ->
         left -= 1;
         match x {
             Work::Expr(e) => w.expr(e),
-            Work::Type(q) => w.ty(q),
+            Work::Type(q) => {
+                if w.hidden {
+                    w.out.extend([Tag::Value as u32, ast.types.canonical(q).to_raw()]);
+                }
+                w.ty(q);
+            }
             Work::Args(l) => w.stack.extend(ast.types.args(l).iter().rev().copied().map(Work::Arg)),
             Work::Arg(a) => w.arg(a),
             Work::Nns(n) => w.nns(n),
@@ -98,6 +107,9 @@ struct Walk<'a> {
     ast: &'a Ast,
     out: Vec<u32>,
     stack: Vec<Work>,
+    /// The walk has met an expression whose parts the text does not hold.
+    /// From there on it lists values and types too.
+    hidden: bool,
 }
 
 impl Walk<'_> {
@@ -190,11 +202,11 @@ impl Walk<'_> {
         }
     }
 
-    /// Values are interned, so one word tells two apart; a value that names
-    /// no declaration prints all there is of it.
+    /// Values are interned, so one word tells two apart. A value whose type
+    /// the text tells prints all there is of it.
     fn value(&mut self, ty: QualType, value: u32) {
         let c = self.ast.types.canonical(ty);
-        if self.ast.types.builtin(c).is_none() {
+        if self.hidden || !self.shows_type(c) {
             self.out.extend([Tag::Value as u32, c.to_raw(), value]);
         }
     }
@@ -400,11 +412,54 @@ impl Walk<'_> {
         self.stack.extend(c.into_iter().rev().map(Work::Expr));
     }
 
+    /// Where `e` is written, with its parts hidden.
+    fn hide_at(&mut self, e: ExprId) {
+        self.out.push(Tag::Place as u32);
+        self.loc(self.ast.begin_loc(e));
+        self.hidden = true;
+    }
+
+    /// Whether the text of a constant tells its canonical type `c`: the
+    /// printer has a suffix or prefix for these. It prints `1` for a `short`,
+    /// `'\x01'` for a `signed char` and an `unsigned char`, `nullptr` for a
+    /// null pointer of any type and `&x` for a `void *` made of it.
+    fn shows_type(&self, c: QualType) -> bool {
+        use crate::types::BuiltinType as B;
+        matches!(
+            self.ast.types.builtin(c),
+            Some(
+                B::Bool
+                    | B::Char
+                    | B::WChar
+                    | B::Char8
+                    | B::Char16
+                    | B::Char32
+                    | B::Int
+                    | B::UInt
+                    | B::Long
+                    | B::ULong
+                    | B::LongLong
+                    | B::ULongLong
+                    | B::Float
+                    | B::Double
+                    | B::LongDouble
+                    | B::NullPtr
+            )
+        )
+    }
+
+    /// The value of a literal that the text does not hold.
+    fn literal(&mut self, e: ExprId) {
+        let exprs = &self.ast.exprs;
+        let n = exprs.get(e);
+        let ty = self.ast.types.canonical(n.ty()).to_raw();
+        self.out.extend([Tag::Value as u32, ty, u32::from(n.aux()), n.a(), n.b()]);
+    }
+
     /// An expression without a rule of its own: where it is written, and
     /// everything written in it.
     fn place(&mut self, e: ExprId) {
-        self.out.push(Tag::Place as u32);
-        self.loc(self.ast.begin_loc(e));
+        self.hide_at(e);
         let mut v = Vec::new();
         self.ast.expr_written_exprs(e, &mut v);
         self.stack.extend(v.into_iter().rev().map(Work::Expr));
@@ -416,19 +471,40 @@ impl Walk<'_> {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let node = *exprs.get(e);
+        // `ts...[0]` is printed for the element it selected.
         if let Some(&orig) = ast.templates.pack_index_origin.get(e) {
+            self.hidden = true;
             self.stack.push(Work::Expr(orig));
-            return;
         }
         let written = |e| exprs.cast_written_type(e).unwrap_or(node.ty());
+        // Printed as `...`, whatever is in them.
+        if let K::BinaryConditionalOperator
+        | K::ImplicitValueInitExpr
+        | K::CXXParenListInitExpr
+        | K::ArrayInitLoopExpr
+        | K::CompoundLiteralExpr
+        | K::DesignatedInitUpdateExpr
+        | K::OpaqueValueExpr
+        | K::CXXThrowExpr
+        | K::CXXTypeidExpr
+        | K::CXXReflectExpr
+        | K::CXXSpliceExpr = node.kind()
+        {
+            self.hide_at(e);
+        }
         match node.kind() {
             // ----- values that name nothing
+            // `sizeof...(P)` is printed for the number of elements.
             K::IntegerLiteral
             | K::FloatingLiteral
             | K::CharacterLiteral
             | K::StringLiteral
-            | K::CXXBoolLiteralExpr
-            | K::CXXNullPtrLiteralExpr
+            | K::CXXBoolLiteralExpr => {
+                if self.hidden || ast.templates.size_of_pack_origin.contains(e) {
+                    self.literal(e);
+                }
+            }
+            K::CXXNullPtrLiteralExpr
             | K::GNUNullExpr
             | K::CXXThisExpr
             | K::ArrayInitIndexExpr
@@ -481,9 +557,16 @@ impl Walk<'_> {
             K::UnaryExprOrTypeTraitExpr if node.has(ExprFlags::ARG_IS_TYPE) => {
                 self.stack.extend(exprs.trait_type_arg(e).map(Work::Type));
             }
+            // Printed as the constant alone.
+            K::SubstNonTypeTemplateParmExpr => {
+                let c = ast.types.canonical(node.ty());
+                if !self.shows_type(c) {
+                    self.out.extend([Tag::Value as u32, c.to_raw()]);
+                }
+                self.children(e);
+            }
             K::UnaryExprOrTypeTraitExpr
             | K::CXXConstructExpr
-            | K::SubstNonTypeTemplateParmExpr
             | K::UnaryOperator
             | K::BinaryOperator
             | K::CompoundAssignOperator
@@ -573,6 +656,7 @@ impl Walk<'_> {
                 self.stack.push(Work::Expr(exprs.expression_trait_operand(e)));
             }
             K::OffsetOfExpr => {
+                self.hidden = true;
                 self.children(e);
                 if let Some((t, nodes)) = exprs.offsetof_designator(e) {
                     self.stack.push(Work::Type(t));
@@ -580,7 +664,7 @@ impl Walk<'_> {
                         match *n {
                             OffsetofNode::Base { class } => self.decl(class),
                             OffsetofNode::Field { field, .. } => self.decl(field),
-                            OffsetofNode::Index { .. } => {}
+                            OffsetofNode::Index { .. } => self.hide_at(e),
                         }
                     }
                 } else if let Some((t, parts)) = exprs.offsetof_pattern(e) {
@@ -592,6 +676,7 @@ impl Walk<'_> {
                                 self.out.extend([Tag::Member as u32, name.index()]);
                             }
                             OffsetofComponent::Index { index, .. } => {
+                                self.hide_at(e);
                                 self.stack.push(Work::Expr(index));
                             }
                         }
@@ -600,6 +685,13 @@ impl Walk<'_> {
             }
             K::RequiresExpr => {
                 let Some(r) = ast.requires_of(e) else { return self.place(e) };
+                // Substitution keeps the answer and drops the requirements, and
+                // `requires { }` is printed for every one of them.
+                if ast.templates.requirements(r).is_empty() {
+                    let answer = exprs.satisfied(e).map_or(2, u32::from);
+                    self.out.extend([Tag::Value as u32, answer]);
+                    return self.place(e);
+                }
                 for p in ast.lists.iter::<DeclId>(r.params) {
                     self.stack.extend(ast.decls.get(p).ty().map(Work::Type));
                 }
@@ -661,6 +753,11 @@ impl Walk<'_> {
                 self.decl(exprs.lambdas.get(exprs.lambda_id(e)).closure);
                 self.place(e);
             }
+            // Its statements are not walked: each substitution builds its own.
+            K::StmtExpr => {
+                self.out.extend([Tag::Place as u32, exprs.stmt_expr_body(e).raw()]);
+                self.place(e);
+            }
             K::VAArgExpr | K::ConvertVectorExpr => {
                 self.stack.push(Work::Type(written(e)));
                 self.place(e);
@@ -677,7 +774,6 @@ impl Walk<'_> {
             | K::CoawaitExpr
             | K::DependentCoawaitExpr
             | K::CoyieldExpr
-            | K::StmtExpr
             | K::ChooseExpr
             | K::AtomicExpr
             | K::ShuffleVectorExpr

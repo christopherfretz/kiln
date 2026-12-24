@@ -753,6 +753,24 @@ const DECLS: &[(&str, &str, &str, &str)] = &[
         "void h(char *);",
         "bs<firstn<$, requires { h($()); }>>",
     ),
+    (
+        "class in a type requirement",
+        "template <class T> struct M { using t = T; };",
+        "template <class T> struct M { using t = T *; };",
+        "bs<firstn<$, requires { typename M<$>::t; }>>",
+    ),
+    (
+        "function in a compound requirement",
+        "void h(int) noexcept;",
+        "void h(int);",
+        "bs<firstn<$, requires { { h($()) } noexcept; }>>",
+    ),
+    (
+        "constant in a nested requirement",
+        "constexpr int n = 4;",
+        "constexpr int n = 8;",
+        "bs<firstn<$, requires { requires sizeof($) == n; }>>",
+    ),
     ("constant", "constexpr int n = 4;", "constexpr int n = 8;", "bs<firstn<$, n + sizeof($)>>"),
     ("enumerator", "enum { e = 4 };", "enum { e = 8 };", "bs<firstn<$, e + sizeof($)>>"),
     (
@@ -775,28 +793,33 @@ const DECLS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// Declarations that print alike and count as one: nothing is flagged.
-const ONE_DECL: &[(&str, &str)] = &[
+/// Declarations that print alike and count as one: nothing is flagged, in the
+/// templates' own runs and in those of the two calls.
+const ONE_DECL: &[(&str, &str, [&str; 2])] = &[
     (
         "a typedef declared again",
         "typedef int t; template <class A> bs<first<A, t>> f(A &&);
          typedef int t; template <class R> bs<first<R, t>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "a class defined later",
         "struct k; template <class A> bs<first<A, k *>> f(A &&);
          struct k { }; template <class R> bs<first<R, k *>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "a function declared again in a second opening",
         "namespace p { int h(int); template <class A> bs<firstn<A, sizeof(h(A()))>> f(A &&); }
          namespace p { int h(int); template <class R> bs<firstn<R, sizeof(h(R()))>> g(R &&); }",
+        ["p::f(0)", "p::g(0)"],
     ),
     (
         "a function declared again by a friend",
         "int h(int); template <class A> bs<firstn<A, sizeof(h(A()))>> f(A &&);
          struct k { friend int h(int); };
          template <class R> bs<firstn<R, sizeof(h(R()))>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "a function declared again with C linkage",
@@ -804,11 +827,13 @@ const ONE_DECL: &[(&str, &str)] = &[
          template <class A> bs<firstn<A, sizeof(h(A()))>> f(A &&);
          extern \"C\" int h(int);
          template <class R> bs<firstn<R, sizeof(h(R()))>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "a function declared again, a call that depends on nothing",
         "int h(int); template <class A> bs<firstn<A, sizeof(h(1))>> f(A &&);
          int h(int); template <class R> bs<firstn<R, sizeof(h(1))>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "one overload set, found in another order",
@@ -817,107 +842,126 @@ const ONE_DECL: &[(&str, &str)] = &[
            template <class A> bs<firstn<A, sizeof(h(A()))>> f(A &&); }
          namespace q { using z::h; using y::h;
            template <class R> bs<firstn<R, sizeof(h(R()))>> g(R &&); }",
+        ["", ""],
     ),
     (
         "a variable declared again",
         "extern int v; template <class A> bs<firstn<A, sizeof(v)>> f(A &&);
          extern int v; template <class R> bs<firstn<R, sizeof(v)>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "a static member defined later",
         "struct k { static int m; }; template <class A> bs<firstn<A, sizeof(k::m)>> f(A &&);
          int k::m; template <class R> bs<firstn<R, sizeof(k::m)>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "a namespace opened again",
         "namespace p { typedef int t; } template <class A> bs<first<A, p::t>> f(A &&);
          namespace p { } template <class R> bs<first<R, p::t>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "a member typedef of one type in two instantiations",
         "template <class T> struct S { typedef int t; template <class A> bs<first<A, t>> m(A); };
          template struct S<int>; template struct S<long>;",
+        ["S<int>().m(0)", "S<long>().m(0)"],
     ),
     (
         "one typedef through two using-declarations",
         "namespace z { typedef int t; }
          namespace p { using z::t; template <class A> bs<first<A, t>> f(A &&); }
          namespace q { using z::t; template <class A> bs<first<A, t>> f(A &&); }",
+        ["p::f(0)", "q::f(0)"],
     ),
     (
         "two typedefs of one name and one type",
         "namespace p { typedef int t; template <class A> bs<first<A, t>> f(A &&); }
          namespace q { typedef int t; template <class A> bs<first<A, t>> f(A &&); }",
+        ["p::f(0)", "q::f(0)"],
     ),
     (
         "two member typedefs of one name and one type",
         "struct M { typedef int t; }; struct N { typedef int t; };
          struct p : M { template <class A> bs<first<A, t>> f(A &&); };
          struct q : N { template <class A> bs<first<A, t>> f(A &&); };",
+        ["p().f(0)", "q().f(0)"],
     ),
 ];
 
 /// Declarations that print alike and are two, where no namespace tells them
 /// apart.
-const TWO_DECLS: &[(&str, &str)] = &[
+const TWO_DECLS: &[(&str, &str, [&str; 2])] = &[
     (
         "block-scope typedefs",
         "inline void f() { typedef int t; auto l = []<class A>(A) { return sizeof(bs<first<A, t>>); }; }
          inline void g() { typedef long t; auto l = []<class R>(R) { return sizeof(bs<first<R, t>>); }; }",
+        ["", ""],
     ),
     (
         "a member typedef in two instantiations",
         "template <class T> struct S { typedef T t; template <class A> bs<first<A, t>> m(A); };
          template struct S<int>; template struct S<long>;",
+        ["S<int>().m(0)", "S<long>().m(0)"],
     ),
     (
         "a member class in two instantiations",
         "template <class T> struct S { struct c { T i; }; template <class A> bs<first<A, c>> m(A); };
          template struct S<int>; template struct S<long>;",
+        ["S<int>().m(0)", "S<long>().m(0)"],
     ),
     (
         "a constant parameter of a member template in two instantiations",
         "template <class T, auto N> using firsta = T;
          template <class T> struct S { template <T N, class A> bs<firsta<A, N>> m(A); };
          template struct S<int>; template struct S<long>;",
+        ["S<int>().m<1>(0)", "S<long>().m<1>(0)"],
     ),
     (
         "one function through two using-declarations",
         "namespace z { int h(int); }
          namespace p { using z::h; template <class A> bs<firstn<A, sizeof(h(0))>> f(A &&); }
          namespace q { using z::h; template <class A> bs<firstn<A, sizeof(h(0))>> f(A &&); }",
+        ["p::f(0)", "q::f(0)"],
     ),
     (
         "two namespace aliases",
         "namespace z { typedef int t; }
          namespace p { namespace y = z; template <class A> bs<first<A, y::t>> f(A &&); }
          namespace q { namespace y = z; template <class A> bs<first<A, y::t>> f(A &&); }",
+        ["p::f(0)", "q::f(0)"],
     ),
     (
         "an overload declared between the uses",
         "int h(int); template <class A> bs<firstn<A, sizeof(h(A()))>> f(A &&);
          long h(char *); template <class R> bs<firstn<R, sizeof(h(R()))>> g(R &&);",
+        ["", ""],
     ),
     (
         "two function parameters of one name",
         "template <class A> auto f(A &&, int n) -> bs<firstn<A, sizeof(n)>>;
          template <class R> auto g(R &&, long n) -> bs<firstn<R, sizeof(n)>>;",
+        ["f(0, 1)", "g(0, 1)"],
     ),
     (
         "a kind without a rule, one text with two values",
         "template <class A> bs<firstn<A, __builtin_LINE()>> f(A &&);
          template <class R> bs<firstn<R, __builtin_LINE()>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "two members in an offsetof, which prints `...`",
         "template <class T> struct M { int m; int k; };
          template <class A> bs<firstn<A, __builtin_offsetof(M<A>, m)>> f(A &&);
          template <class R> bs<firstn<R, __builtin_offsetof(M<R>, k)>> g(R &&);",
+        ["f(0)", "g(0)"],
     ),
     (
         "a template template parameter with another default",
         "template <template <class = int> class X, class A> bs<first<A, X<>>> f(A &&, X<A>);
          template <template <class = long> class X, class A> bs<first<A, X<>>> g(A &&, X<A>);",
+        ["", ""],
     ),
 ];
 
@@ -953,10 +997,15 @@ fn a_spelling_that_names_another_declaration_marks_the_record() {
     for &row in DECLS {
         for other in ["A", "R"] {
             let [p, q] = decl_runs(row, other);
-            for (a, b) in [(&p, &q), (&q, &p)] {
-                let r = unit(&dir, 22, &format!("{DROPS}{a}\n{b}"));
-                if !one(&r, "alias:bs", row.0).2 {
-                    bad.push(format!("{} ({other}): {a}", row.0));
+            for (a, b, uses) in [(&p, &q, ["p", "q"]), (&q, &p, ["q", "p"])] {
+                // The templates' own runs, and those of `f<int>`: what an
+                // expression names can be gone after substitution.
+                let calls = uses.map(|n| format!("decltype({n}::f(0)) *{n}x;")).concat();
+                let r = unit(&dir, 22, &format!("{DROPS}{a}\n{b}\n{calls}"));
+                let bs: Vec<_> = r.iter().filter(|r| r.0 == "alias:bs").collect();
+                assert_eq!(bs.len(), 2, "{}: {r:?}", row.0);
+                for r in bs.iter().filter(|r| !r.2) {
+                    bad.push(format!("{} ({other}): {} in {a}", row.0, r.1));
                 }
             }
             // The same declaration through another parameter name.
@@ -975,21 +1024,45 @@ fn a_spelling_that_names_another_declaration_marks_the_record() {
         let r = unit(&dir, 22, &format!("{FOUND_LATER}{uses}"));
         assert!(r.iter().any(|r| r.0 == "alias:bs" && r.2), "{a}: {r:?}");
     }
-    for (what, body) in TWO_DECLS {
+    for (what, body, calls) in TWO_DECLS {
         let r = unit(&dir, 22, &format!("{DROPS}{body}"));
         assert!(r.iter().any(|r| r.0 == "alias:bs" && r.2), "{what}: {r:?}");
+        if let Some(r) = instantiated(&dir, body, calls) {
+            assert!(r.iter().all(|r| r.2), "{what}, instantiated: {r:?}");
+        }
     }
 }
 
 #[test]
 fn a_declaration_declared_again_does_not_mark_the_record() {
     let dir = scratch("spelling-one-decl");
-    for (what, body) in ONE_DECL {
+    for (what, body, calls) in ONE_DECL {
         let r = unit(&dir, 22, &format!("{DROPS}{body}"));
         // `default:sub` is marked: `iter<T>` and `iter<first<A, t>>`.
         assert!(r.iter().any(|r| r.0 == "alias:bs"), "{what}: {r:?}");
         assert!(!r.iter().any(|r| r.0 == "alias:bs" && r.2), "{what}: {r:?}");
+        if let Some(r) = instantiated(&dir, body, calls) {
+            assert!(!r.iter().any(|r| r.2), "{what}, instantiated: {r:?}");
+        }
     }
+}
+
+/// The records of `bs` that two calls add to `body`: the runs of the
+/// templates' specializations. `None` where a row has no calls: there an
+/// instantiation chooses one of the declarations and answers otherwise.
+fn instantiated(dir: &Path, body: &str, [f, g]: &[&str; 2]) -> Option<Vec<(String, String, bool)>> {
+    if f.is_empty() {
+        return None;
+    }
+    let records = |body: &str| {
+        let mut r = unit(dir, 22, &format!("{DROPS}{body}"));
+        r.retain(|r| r.0 == "alias:bs");
+        r
+    };
+    let before = records(body).len();
+    let mut after = records(&format!("{body}\ndecltype({f}) *call_f; decltype({g}) *call_g;"));
+    assert!(after.len() > before, "{body}: {after:?}");
+    Some(after.split_off(before))
 }
 
 /// A constant parameter of a dependent type, `int` or `long`: every order of
@@ -1203,6 +1276,9 @@ fn a_record_of_a_module_image_names_its_declarations() {
             "function in sizeof, looked up again later",
             "function in noexcept",
             "function in requires",
+            "class in a type requirement",
+            "function in a compound requirement",
+            "constant in a nested requirement",
             "variable template",
             "member of a dependent offsetof",
         ]
@@ -1450,4 +1526,200 @@ fn a_name_that_the_text_does_not_hold_does_not_mark_the_record() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Expressions of which the text leaves something out: what it is, the second
+/// parameter of one template, the use, and that parameter's arguments in two
+/// instantiations. Both print the text and are written at one place.
+const LEFT_OUT: &[(&str, &str, &str, &str, &str)] = &[
+    ("number of types", "class... U", "firstn<A, sizeof...(U)>", "char", "char, char"),
+    ("number of values", "int... N", "firstn<A, sizeof...(N) + 1>", "1", "1, 2"),
+    ("no element", "class... U", "firstn<A, sizeof...(U)>", "", "char"),
+    ("element of a pack", "int... N", "firstn<A, N...[0]>", "1", "2"),
+    ("type of a constant", "auto N", "firstn<A, N>", "(short)1", "1"),
+    ("two types without a suffix", "auto N", "firstn<A, N + 0>", "(short)1", "(__int128)1"),
+    ("type of a character", "auto N", "firstn<A, N>", "(signed char)1", "(unsigned char)1"),
+    ("type of an argument", "auto N", "first<A, va<N>>", "(short)1", "1"),
+    ("null pointers", "auto N", "first<A, va<N>>", "(int *)0", "(char *)0"),
+    ("null pointers in an operand", "auto N", "firstn<A, (N)>", "(int *)0", "nullptr"),
+    ("pointers to one variable", "auto N", "first<A, va<N>>", "&gl", "(const int *)&gl"),
+    ("pointers in an operand", "auto N", "firstn<A, (N)>", "&gl", "(void *)&gl"),
+    ("null member pointers", "auto N", "first<A, va<N>>", "(int M::*)0", "(char M::*)0"),
+    ("answer of requires", "class U", "firstn<A, requires { U().n; }>", "M", "int"),
+    ("answer, negated", "class U", "firstn<A, !requires { U().n; }>", "M", "int"),
+    ("answer in noexcept", "class U", "firstn<A, noexcept(requires { U().n; })>", "M", "int"),
+    ("type of a compound literal", "class U", "firstn<A, sizeof((U[]){1}) + 0>", "char", "int"),
+    ("value in `?:`", "int N", "firstn<A, (N ?: 1)>", "1", "2"),
+    ("index in offsetof", "int N", "firstn<A, __builtin_offsetof(M, a[N])>", "1", "2"),
+    ("value in throw", "int N", "firstn<A, sizeof(true ? 1 : throw N)>", "1", "2"),
+    ("list in parentheses", "int N", "firstn<A, sizeof(M(N))>", "1", "2"),
+];
+
+/// Two templates whose uses print alike.
+const LEFT_OUT_OF_TWO: &[(&str, &str, &str, bool)] = &[
+    (
+        "compound literals",
+        "firstn<$, sizeof((int[]){1}) + sizeof($)>",
+        "firstn<$, sizeof((int[]){1, 2}) + sizeof($)>",
+        true,
+    ),
+    ("`?:`", "firstn<$, (sizeof($) ?: 1)>", "firstn<$, (sizeof($) ?: 2)>", true),
+    (
+        "constant index in offsetof",
+        "firstn<$, __builtin_offsetof(M, a[1]) + sizeof($)>",
+        "firstn<$, __builtin_offsetof(M, a[2]) + sizeof($)>",
+        true,
+    ),
+    ("a cast shows it", "firstn<$, (long)1>", "firstn<$, (long)1>", false),
+];
+
+const LEFT_OUT_HEAD: &str = "\
+template <class T, auto N> using firstn = T;
+struct M { int n; int a[4]; };
+template <auto N> struct va { };
+extern int gl;
+";
+
+/// The two runs of a key are compared by what the text leaves out too: the
+/// value of `sizeof...(U)`, the answer of `requires { }`, the inside of `...`.
+#[test]
+fn what_the_text_leaves_out_marks_the_record() {
+    let dir = scratch("spelling-left-out");
+    let mut bad = Vec::new();
+    let mut check = |what: &str, body: String, real: bool| {
+        let r = cxx26(&dir, &format!("{LEFT_OUT_HEAD}{body}"));
+        let bs: Vec<_> = r.iter().filter(|r| r.0 == "alias:bs" && !r.1.contains('A')).collect();
+        assert!(!bs.is_empty(), "{what}: {r:?}");
+        if bs.iter().any(|r| r.2) != real {
+            bad.push(format!("{what}, expected {real}: {bs:?}"));
+        }
+    };
+    for (what, head, u, a, b) in LEFT_OUT {
+        for (a, b) in [(a, b), (b, a)] {
+            let call = |x: &str, args: &str| {
+                let comma = if args.is_empty() { "" } else { ", " };
+                format!("decltype(f<int{comma}{args}>(0)) *{x};\n")
+            };
+            let f = format!("template <class A, {head}> bs<{u}> f(A);\n");
+            check(what, format!("{f}{}{}", call("x", a), call("y", b)), true);
+        }
+    }
+    for (what, u, v, real) in LEFT_OUT_OF_TWO {
+        for (u, v) in [(u, v), (v, u)] {
+            let run = |f: &str, u: &str| {
+                format!("template <class A> bs<{}> {f}(A);\n", u.replace('$', "A"))
+            };
+            let uses = "decltype(f(0)) *x; decltype(g(0)) *y;";
+            check(what, format!("{}{}{uses}", run("f", u), run("g", v)), *real);
+        }
+    }
+    // Two packs of one length are no difference.
+    let packs = "\
+template <class A, class... U> bs<firstn<A, sizeof...(U)>> f(A);
+template <class A, class... U> bs<firstn<A, sizeof...(U)>> g(A);
+decltype(f<int, char>(0)) *x; decltype(g<int, long>(0)) *y;";
+    check("two packs of one length", packs.to_owned(), false);
+    // A statement expression stands only in a function's body.
+    for (a, b) in [(1, 2), (2, 1)] {
+        let f = "template <class A, int N> int f(A) { bs<firstn<A, ({ N; })>> *p = 0; return 0; }";
+        let calls = format!("int x = f<int, {a}>(0), y = f<int, {b}>(0);");
+        check("a statement expression", format!("{f}\n{calls}"), true);
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// [`unit`] at C++26 and level 22.
+fn cxx26(dir: &Path, body: &str) -> Vec<(String, String, bool)> {
+    let file = dir.join("t.cpp");
+    std::fs::write(&file, format!("{HEAD}{body}\n")).unwrap();
+    parse(&["-std=c++26", TARGET, "-fsyntax-only", file.to_str().unwrap()])
+}
+
+/// Uses whose comparison reads a place, and whether a module that holds them
+/// gets a declaration image.
+const PLACES: &[(&str, bool)] = &[
+    ("firstn<A, requires { A(); }>", false),
+    ("first<A, decltype(A())>", true),
+    ("firstn<A, sizeof((A[]){1})>", false),
+];
+
+/// A place read from a PCH, from a replayed module and from a module's image
+/// is the place of the later runs: the uses of `f<int, char>` in the header or
+/// module and of `f<int, long>` in its user are one place. A use written again
+/// elsewhere is another one.
+#[test]
+fn a_place_is_one_place_in_a_pch_and_in_a_module() {
+    let dir = scratch("spelling-places");
+    let (first, again) = ("f<int, char> *x;", "f<int, long> *y;");
+    for &(u, has_image) in PLACES {
+        let f = |name: &str| format!("template <class A, class B> using {name} = bs<{u}>;");
+        let decls = format!("{SHARED}{SHARED_DROPS}{}\n", f("f"));
+        std::fs::write(dir.join("t.h"), format!("{decls}extern {first}\n")).unwrap();
+        let module = format!("export module m;\nexport {{\n{decls}extern {first}\n}}\n");
+        std::fs::write(dir.join("m.cppm"), module).unwrap();
+        let base = ["-std=c++20", TARGET];
+        let mk = ["-fkiln-written-ref-keys", "-x", "c++-header", "t.h", "-o", "t.pch"];
+        kiln(&dir, &[&base[..], &mk].concat());
+        for (user, real) in
+            [(again.to_owned(), false), (format!("{} {}", f("g"), again.replace("f<", "g<")), true)]
+        {
+            std::fs::write(dir.join("use.cpp"), format!("{user}\n")).unwrap();
+            let read = ["-fkiln-dump-written-ref-spellings", "-fsyntax-only", "-v"];
+            let o = kiln(&dir, &[&base[..], &read, &["-include-pch", "t.pch", "use.cpp"]].concat());
+            assert!(o.stderr.contains("snapshot matches; restoring it"), "{}", o.stderr);
+            let key = |l: &&str| {
+                l.contains("key=default:bs@") && l.contains("<int>#1 ") && l.contains(" arg[0]=")
+            };
+            let l: Vec<_> = o.stdout.lines().filter(key).collect();
+            assert_eq!(l.len(), 1, "{u}: {}", o.stdout);
+            assert_eq!(l[0].contains(" order-dependent "), real, "PCH, {u}, {user}: {l:?}");
+            let (r, image) = import(&dir, "-fclang-compat=22", &["m"], &user);
+            assert_eq!(image, has_image, "{u}");
+            let bs: Vec<_> =
+                r.iter().filter(|r| r.0 == "default:bs" && r.1.contains("int")).collect();
+            assert_eq!(bs.len(), 1, "{u}: {r:?}");
+            assert_eq!(bs[0].2, real, "module, image {image}, {u}, {user}: {r:?}");
+        }
+    }
+}
+
+/// A place is compared and never kept: one program at other source locations
+/// dumps the same, from the unit and from its PCH.
+#[test]
+fn a_place_is_not_in_a_record() {
+    let dir = scratch("spelling-not-stored");
+    let uses = PLACES
+        .iter()
+        .enumerate()
+        .map(|(i, (u, _))| {
+            format!(
+                "template <class A, class B> bs<{u}> f{i}(A);
+                 template <class A, class B> bs<{u}> g{i}(A);
+                 extern decltype(f{i}<int, char>(0)) *x{i}; extern decltype(f{i}<int, long>(0)) *y{i};
+                 extern decltype(g{i}<int, char>(0)) *z{i};\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let mut dumps = Vec::new();
+    for pad in [0, 5000] {
+        let sub = dir.join(format!("at{pad}"));
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("pad.h"), format!("//{}\n", "x".repeat(pad))).unwrap();
+        let text = format!(
+            "#include \"pad.h\"\n{HEAD}template <class T, int N> using firstn = T;\n{uses}"
+        );
+        std::fs::write(sub.join("t.h"), text).unwrap();
+        std::fs::write(sub.join("empty.cpp"), "").unwrap();
+        let base = ["-std=c++20", TARGET];
+        let mk = ["-fkiln-written-ref-keys", "-x", "c++-header", "t.h", "-o", "t.pch"];
+        kiln(&sub, &[&base[..], &mk].concat());
+        let read = ["-fkiln-dump-written-ref-spellings", "-fsyntax-only", "-v"];
+        let pch = kiln(&sub, &[&base[..], &read, &["-include-pch", "t.pch", "empty.cpp"]].concat());
+        assert!(pch.stderr.contains("snapshot matches; restoring it"), "{}", pch.stderr);
+        let text = kiln(&sub, &[&base[..], &read, &["-include", "t.h", "empty.cpp"]].concat());
+        assert!(pch.stdout.contains(" order-dependent "), "{}", pch.stdout);
+        dumps.push((pch.stdout, text.stdout));
+    }
+    assert_eq!(dumps[0], dumps[1]);
 }

@@ -24063,10 +24063,21 @@ such a text is no difference:
   both and is flagged, since `b` is two declarations;
 - `__builtin_offsetof` prints `...` (WP-5738) and counts by its type and
   members;
+- where the text leaves something out, what it leaves out counts:
+  `sizeof...(U)` of a pack with elements by its value, `N...[0]` by the
+  element, a substituted constant whose text does not tell its type (`1` for
+  a `short`, `nullptr` for an `int *`) by that type, a requires-expression
+  whose requirements substitution dropped (`requires { }`) by its answer and
+  the place where it is written, and an expression printed as `...` (a
+  compound literal, `x ?: y`, `throw`, `typeid`) by its place and the values
+  and types in it. A place is compared inside one parse and never stored. For
+  a `short` parameter a written `vt<1>` and a substituted `vt<N>` are thereby
+  flagged without need, as they are for a `long` one, where the texts differ;
 - an expression kind without a rule (a lambda, a statement expression, a
-  generic selection) is equal only to one written at the same place. The walk
-  names every kind of expression, type, qualifier, template name and argument,
-  so a kind added later does not compile until it has a rule.
+  generic selection) is equal only to one written at the same place, with the
+  same values and types in it. The walk names every kind of expression, type,
+  qualifier, template name and argument, so a kind added later does not
+  compile until it has a rule.
 
 The flag says that two runs of one parse spelled the key differently. It is no
 part of the key's account and does not enter `cert=`: a flagged key can read
