@@ -11260,19 +11260,23 @@ needed later). Values of non-constant-context folding (`try_fold`) are
 - **Position** (WP-5556): the presumed file, line and column of the
   value are those of the LAST token of the outermost macro invocation
   around the use, as clang (`SourceLocExpr`, `getExpansionRange(Loc)
-  .getEnd()`): the closing `)` of a function-like macro's invocation,
+  .getEnd()`; its exceptions are in (d)): the closing `)` of a function-like macro's invocation,
   the name of an object-like macro. Without a macro it is the token
   itself. The use is the builtin's own location, or, for a default
   argument or default member initializer, the call's or construction's
   (above): the invocation around THAT decides, not one around the
-  default. That holds for every expression of the initializer that is
-  evaluated for the use, at run time as in constant evaluation: also for
+  default. That holds for every expression that an evaluation of the
+  initializer evaluates, at run time as in constant evaluation: also for
   an element of an array, a condition, or a builtin's argument, which
-  codegen may replace by a constant (spec/codegen.md, `Folds::uses`).
-  Two things in an initializer are not evaluated for the use and keep
-  their own place, as in clang: a builtin written directly in an
+  codegen may replace by a constant (spec/codegen.md, `Folds::uses`),
+  and for an index of `__builtin_offsetof` (`Sema::differs_per_use`).
+  Three things in an initializer are not evaluated for the use and keep
+  their own place. As in clang, a builtin written directly in an
   immediate invocation takes the end of ITS OWN invocation, and the body
-  of a lambda is written where it is. A statement expression (GCC
+  of a lambda is written where it is. A compound literal of array type
+  outside a function is one static object, initialized once and not in
+  each use ((e) below). The mask of `__builtin_shufflevector` is fixed
+  where it is written, which is a gap. A statement expression (GCC
   rejects one here) keeps its own place too, but that is a gap: clang
   takes the use for all of it except a constant variable's initializer
   (docs/status/deviations.md; WP-5746).
@@ -11320,13 +11324,29 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   (c) The body of a lambda in a class template's default member
   initializer: a call written there has its own place, in every
   instantiation, as in a class that is no template.
-  (d) A call of a function object (`operator()`, `operator[]`) in a macro
-  invocation in a template has the invocation's end at clang 19's level
-  too.
+  (d) At clang 19's level these have their place as at clang 22's, where
+  clang 19 has no place (line 0, column 0): a call of a function object
+  (`operator()`, `operator[]`) in a macro invocation in a template, and,
+  in a macro invocation or not, the call of the allocation function
+  (`void *operator new(std::size_t, SL = SL::current())`) by a
+  *new-expression* without placement arguments outside a template.
+  (e) A compound literal of array type (GNU) in an initializer outside a
+  function (`struct A { P p = ((const P[1]){ pos() })[0]; };`) is one
+  static object for the whole program, which is initialized once: its
+  elements have the place they are written in, as in GCC. In clang they
+  have the use's. A literal of class type, and one of array type in a
+  class of a function, are objects of each evaluation and have the use's.
+  *Another column than clang's*, outside a macro invocation only: the
+  allocation function's call by a *new-expression* with placement
+  arguments outside a template has the column of `new` (of `::` in
+  `::new`), in clang that of the `(` of the placement arguments; a call
+  `f()` of a function object `f` in a template has the column of `f`, in
+  clang, and in kiln outside a template, that of the `(`.
   Diagnostics, debug locations, `[[clang::annotate]]`, sanitizer
   locations and the `(lambda at F:L:C)` names keep the start
   (`SourceManager::expansion_loc`), as in clang.
-  Tests: `tests/conformance/support.srcloc/macro-end-*`, `use-fold-*`
+  Tests: `tests/conformance/support.srcloc/macro-end-*`, `use-fold-*`,
+  `use-array-new*`, `use-deep-run.cpp`, `use-lifetime-observe-run.cpp`
   and `use-differs-*` there,
   `basic.contract.eval/run-macro-site.cpp`,
   `meta.reflection.names/source-location-of-macro-run.cpp`,

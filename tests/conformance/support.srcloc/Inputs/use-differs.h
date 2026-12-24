@@ -1,5 +1,5 @@
 // The rows of use-differs-run.cpp and use-differs-19-run.cpp: places where
-// kiln takes the use and clang another place (docs/status/deviations.md).
+// kiln and clang take different places (docs/status/deviations.md).
 #include <cstdio>
 #include <source_location>
 #define ID(...) __VA_ARGS__
@@ -44,6 +44,60 @@ static void row(const char *name, P k, P r) { std::printf("%s %u:%u %u:%u\n", na
 #define STORED(name, type, value) \
   { static constexpr type k = type{}; static constexpr P c = value; const type *volatile q = &k; \
     [](const type &k) { row(#name, c, value); }(*q); }
+// GNU compound literals of array type: outside a function each is one
+// static object, so it has one value, that of the place it is written in.
+// (Only a const one can be read in a constant expression.)
+#line 200
+struct Literal { P p = ((const P[1]){ loc() })[0]; };
+struct LiteralBuiltin { P p = ((const P[2]){ { __builtin_LINE(), __builtin_COLUMN() }, {} })[0]; };
+struct LiteralPointer { const P *p = (const P[1]){ loc() }; };
+struct LiteralMutable { P p = ((P[1]){ loc() })[0]; };
+template <class T> struct LiteralTemplate { P p = ((const P[1]){ loc() })[0]; };
+constexpr P literal(const P *p = (const P[1]){ loc() }) { return p[0]; }
+// A literal of class type, and an array in a class of a function: the use.
+struct LiteralClass { P p = ((P){ SL::current().line(), SL::current().column() }); };
+// An operator new called by a new-expression, without and with placement
+// arguments.
+alignas(8) static unsigned char memory[64];
+struct Class_new {
+  static inline P at_new, at_array;
+  static void *operator new(decltype(sizeof 0), SL s = SL::current()) { at_new = at(s); return memory; }
+  static void *operator new[](decltype(sizeof 0), SL s = SL::current()) { at_array = at(s); return memory; }
+};
+template <class T> static P new_in_template() { new Class_new; return Class_new::at_new; }
+struct New {
+  static inline P at_new, at_array;
+  static void *operator new(decltype(sizeof 0), void *p, SL s = SL::current()) { at_new = at(s); return p; }
+  static void *operator new[](decltype(sizeof 0), void *p, SL s = SL::current()) { at_array = at(s); return p; }
+};
+// The function object again, without a macro.
+#line 230
+template <class T> static P call_plain() { return fn(); }
+static void place(const char *name, P p) { std::printf("%s %u:%u\n", name, p.l, p.c); }
+static void literals_and_new() {
+  struct Local { P p = ((const P[1]){ loc() })[0]; };
+#line 300
+  ROW(literal, Literal, Literal{}, v.p)
+  ROW(literal builtin, LiteralBuiltin, LiteralBuiltin{}, v.p)
+  place("literal pointer", LiteralPointer{}.p[0]);
+  place("literal mutable", LiteralMutable{}.p);
+  ROW(literal template, LiteralTemplate<int>, LiteralTemplate<int>{}, v.p)
+  ROW(literal argument, P, literal(), v)
+  ROW(literal class, LiteralClass, LiteralClass{}, v.p)
+  ROW(literal local, Local, Local{}, v.p)
+  new Class_new;                 place("new", Class_new::at_new);
+  new Class_new{};               place("new list", Class_new::at_new);
+  ID( new Class_new   );         place("new macro", Class_new::at_new);
+  new Class_new[2];              place("new array", Class_new::at_array);
+  ID( new Class_new[2]   );      place("new array macro", Class_new::at_array);
+  place("new template", new_in_template<int>());
+  new (memory) New;              place("placement", New::at_new);
+  ID( new (memory) New   );      place("placement macro", New::at_new);
+  new (memory) New[2];           place("placement array", New::at_array);
+  ID( new (memory) New[2]   );   place("placement array macro", New::at_array);
+  place("call without macro", call_plain<int>());
+}
+#line 47
 int main() {
   ROW(capture, Capture, ID( Capture{}  ), v.p)
   ROW(capture macro, CaptureMacro, CaptureMacro{}, v.p)
@@ -63,4 +117,5 @@ int main() {
   ROW(template, Template<int>, Template<int>{}, v.p)
   ROW(call, P, call<int>(), v)
   ROW(subscript, P, subscript<int>(), v)
+  literals_and_new();
 }
