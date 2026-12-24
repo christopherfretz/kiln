@@ -49272,6 +49272,7 @@ constexpr bool a = dc<P<int>>;",
 /// variable, the key leads to the variable's key or is not certified. The
 /// two worlds differ in the variable's value, which flips the constraint.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one row per constraint form and per holder")]
 fn wp5599_constraint_part_decided_where_written() {
     const V: &str = "isp_v<unsigned long>";
     // Whether the constraint's answer follows the variable's (else the
@@ -49396,6 +49397,7 @@ template <class T> constexpr bool dc = __is_constructible(T);
 /// the clause removed, the row's key is certified, or charged, or leads
 /// nowhere, against what is written here.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one row per clause of the walk")]
 fn wp5599_constraint_walk_clauses() {
     const PARTIAL: &str = "\
 template <class T, class C> struct F { F() = delete; };
