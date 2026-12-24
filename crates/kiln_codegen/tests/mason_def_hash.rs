@@ -291,6 +291,16 @@ const MUST_EQUAL: &[(&str, &str, &str)] = &[
         "int f() { struct L { int g(int a) { return a; } }; return L().g(1); }",
         "int f() { struct K { int g(int b) { return b; } }; return K().g(1); }",
     ),
+    // The written expression is hashed, not the first one of the unit that
+    // converts to the same constant (WP-6030).
+    (
+        "constant of a type-constraint: another spelling of it earlier in the unit",
+        "template <class T, int N> concept S = sizeof(T) >= N; \
+         template <S<2 - 1> T> int f(T) { return 1; } int u = f(0);",
+        "template <class T, int N> concept S = sizeof(T) >= N; \
+         template <S<1> T> int z(T) { return 0; } \
+         template <S<2 - 1> T> int f(T) { return 1; } int u = f(0);",
+    ),
     (
         "contract assertion skipped (X16)",
         "int f(int a) { return [a] { return a; }(); }",

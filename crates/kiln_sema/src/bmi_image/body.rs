@@ -4436,6 +4436,29 @@ mod tests {
         }
     }
 
+    /// The expression of a concept's constant argument is one written before
+    /// the record that names it, as every operand is (WP-6030).
+    #[test]
+    fn a_converted_argument_names_an_earlier_expression() {
+        let int = sample().bodies.exprs[0].ty.ty;
+        // The sample's `p` with an explicit argument list; its record is
+        // expression 1.
+        let with = |expr: u32, third: u32| {
+            let mut img = sample();
+            let p = &mut img.bodies.exprs[1].words;
+            assert_eq!(p[3], 0, "no explicit argument");
+            let args = [3, TA_CONVERTED, expr, third, 5, int, 0];
+            p.splice(3..4, args);
+            img
+        };
+        assert!(!sample().bodies.consts.is_empty());
+        let good = with(0, 0);
+        assert_eq!(decode(&encode(&good)), Ok(good));
+        for (expr, third) in [(1, 0), (2, 0), (99, 0), (NONE, 0), (0, 1)] {
+            assert!(decode(&encode(&with(expr, third))).is_err(), "{expr} {third}");
+        }
+    }
+
     /// WP-1132: a `_Generic` record round-trips; its operand list and its
     /// selection are validated.
     #[test]

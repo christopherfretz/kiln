@@ -5,7 +5,7 @@
 // have it (WP-6030).
 //@ expect: run
 //@ std: c++20
-//@ stdout: 1 4 | 4 8 | 1 | 7 8 9 | 4 8 | 10 11 12 13 | 1 14 | 15 16 17 18
+//@ stdout: 1 4 | 4 8 | 1 | 7 8 9 | 4 8 | 10 11 12 13 | 1 14 | 15 16 17 18 | 1 20 21
 template <class T, int N> concept Size = sizeof(T) == N;
 template <class T, auto N> concept Same = sizeof(T) == sizeof(N);
 
@@ -66,9 +66,24 @@ template <Size<4> auto V> int W<V>::m() { return 16; }
 template <Size<4> auto V> int r() { return 17; }
 template <Size<1> auto V> int r() { return 18; }
 
+// Two placeholders without a constraint are two templates too.
+template <auto V> int s() { return 1; }
+template <decltype(auto) V> int s() { return 2; }
+template <int V> concept OneS = requires { s<V>(); };
+
+// Constraints are compared by the converted constant: `N + 1` with `0` for
+// `N` is the atomic constraint of `1` ([temp.constr.atomic]/2), so the
+// second and the fourth are more constrained.
+template <class T, int N> concept AtLeast = sizeof(T) >= N;
+template <class T, int N> concept After = AtLeast<T, N + 1>;
+template <class T> requires After<T, 0> int t(T) { return 19; }
+template <class T> requires AtLeast<T, 1> && true int t(T) { return 20; }
+template <After<0> T> int u(T) { return 20; }
+template <AtLeast<1> T> requires true int u(T) { return 21; }
+
 extern "C" int printf(const char *, ...);
 int main() {
-  printf("%d %d | %d %d | %d | %d %d %d | %d %d | %d %d %d %d | %d %d | %d %d %d %d\n", f('a'), f(0), g(0), g(0LL),
+  printf("%d %d | %d %d | %d | %d %d %d | %d %d | %d %d %d %d | %d %d | %d %d %d %d | %d %d %d\n", f('a'), f(0), g(0), g(0LL),
          !OnePick<int>, i(0), j(0), k(0), l(0), l(0LL), m(&x), n(0), o(0), p(&x), !OneTwo<int>, one(0),
-         q<1>(), W<1>().m(), r<1>(), r<'a'>());
+         q<1>(), W<1>().m(), r<1>(), r<'a'>(), !OneS<1>, t(0), u(0));
 }
