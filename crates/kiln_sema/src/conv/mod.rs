@@ -213,7 +213,7 @@ pub(crate) fn cast_to(
 /// can still read its representation to choose a type or candidate.
 fn cast_to_fixed_arithmetic(s: &mut Sema<'_, '_>, ck: CastKind, e: ExprId, to: QualType) -> ExprId {
     let reads_value =
-        s.unevaluated == 0 || !s.ast.types.is_arithmetic(to) || !is_unscoped_enum(s, ty(s, e));
+        !s.in_unevaluated() || !s.ast.types.is_arithmetic(to) || !is_unscoped_enum(s, ty(s, e));
     cast_to_impl(s, ck, e, to, None, reads_value)
 }
 
@@ -777,7 +777,7 @@ fn cxx98_zero_constant_warning(s: &mut Sema<'_, '_>, e: ExprId, from: QualType, 
     if s.ast.types.builtin(from) == Some(kiln_ast::types::BuiltinType::Bool) {
         let d = s.diag(DiagId::sema_impcast_bool_to_null_pointer, at).arg(s.ty_arg(to));
         s.diag_runtime_behavior(d);
-    } else if s.unevaluated == 0 {
+    } else if !s.in_unevaluated() {
         let d = s.diag(DiagId::sema_c_non_literal_null, at).arg(s.ty_arg(to));
         s.emit(d);
     }

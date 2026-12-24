@@ -1581,7 +1581,7 @@ impl Sema<'_, '_> {
                 self.check_member_access(found, def, Some(def), loc);
             }
         }
-        if self.unevaluated == 0 {
+        if !self.in_unevaluated() || self.in_unevaluated_constant() {
             self.mark_function_referenced(f, loc);
         } else {
             self.exc_spec_needed(f, loc);

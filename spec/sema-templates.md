@@ -3764,20 +3764,54 @@ reports a dropped statement, part or declaration lookup.
   last member. References inside another instantiation, or during the
   end-of-TU drain, are not recorded: codegen emits those at first use.
   `tests/codegen/var_template_point_of_instantiation.cpp`.
-- A reference written in an unevaluated operand outside any
-  constant-evaluated context (`decltype(A<int>::value)`, `sizeof`,
-  `noexcept`) instantiates nothing: only the declaration is needed
-  (clang `isPotentiallyConstantEvaluatedContext` in
-  `DoMarkVarDeclReferenced`; [temp.inst]/4, /8). A template argument is
-  constant-evaluated, so `decltype(B<A<int>::value>{})` instantiates it.
-  The two contexts are counters, not a stack, so an unevaluated operand
-  inside a constant-evaluated one (`static_assert(sizeof(A<int>::value)
-  == 4)`) still instantiates, and so does a reference made while
-  instantiating or checking constraints (`inst.stack.frames` not empty:
-  `requires { A<T>::value; }` in a concept, a substituted `decltype` in
-  a signature), deviations that only instantiate more
-  (tests/conformance/temp.inst/static-member-init-unevaluated*.cpp,
-  static-member-init-template-argument.cpp; WP-1497).
+- A reference that is not potentially constant evaluated needs only the
+  declaration and instantiates nothing ([temp.inst]/4, /8;
+  [expr.const]/21-22). The innermost evaluation context decides
+  (`in_potentially_constant_evaluated`, spec/sema.md §5.1; clang
+  `isPotentiallyConstantEvaluatedContext` in `DoMarkVarDeclReferenced`):
+  - a name in an unevaluated operand is not, whatever encloses the
+    operand: a constant-expression (`static_assert(sizeof(A<int>::value)
+    == 4)`), a default template argument, a constraint, or an
+    instantiation (`requires { A<T>::value; }` in a concept, a
+    substituted `decltype` in a signature);
+  - a constant-expression nested in an unevaluated operand is: a template
+    argument (`decltype(B<A<int>::value>{})`), an array bound
+    (`sizeof(int[v<int>])`), the condition of an `if constexpr`; so is an
+    element of a braced-init-list (`sizeof(char{v<int>})`). A constexpr
+    function is instantiated in the same places (spec/sema.md §5.1);
+  - a constraint is not where it is written, apart from its
+    braced-init-lists: `template<class T> concept C = bool(!false ||
+    v<int>);` instantiates nothing. When the satisfaction of a
+    non-dependent atom or nested requirement is decided, the variables and
+    constexpr functions it names are instantiated, whether or not its
+    value needs them (`Sema::mark_shared_expr_referenced`). The atoms are
+    checked in order, so the second operand of `||` or `&&` counts only if
+    the first does not decide ([temp.constr.op]): `requires { requires true
+    || f<int>(); }` does not instantiate `f<int>`, but `requires
+    bool(true || f<int>())`, one atom, does. A requires-clause, a concept
+    and a constrained declaration substitute an atom only when it is checked
+    (`sat.rs`); a nested requirement is substituted as a whole, and
+    `Substituter::constraint_expr` and `Sema::note_shared_constraint` go
+    along its atoms by the same rule. All of them split a constraint with
+    `Sema::constraint_step`: at parentheses, `&&` and `||`; `!`, `?:` and a
+    concept-id are atoms. A first operand that is still
+    dependent decides nothing, and nothing the second names is instantiated
+    yet. Tests: expr.prim.req.nested/second-operand-not-needed*.cpp,
+    checked-operand-errors.cpp, expr.typeid/typeid-nested-requirement*.cpp.
+    Satisfaction is
+    decided once for the arguments; a requires-expression that is not
+    dependent is decided where it is written, also in a concept;
+  - what is instantiated for the operand (a body or initializer whose type
+    is deduced, a class, a default argument) has a context of its own, and
+    its names are referenced as they would be anywhere else.
+
+  Deducing the variable's own type (`decltype(v<int>)` of a `const auto v`)
+  instantiates its initializer on another path. Tests:
+  tests/conformance/temp.inst/static-member-init-unevaluated*.cpp,
+  static-member-init-template-argument.cpp,
+  static-member-init-instantiation-contexts.cpp,
+  static-member-order-*-run.cpp, unevaluated-body-emitted-run.cpp (WP-1497,
+  WP-5599).
 
 ### 4.7 Injected-class-name
 
@@ -5151,10 +5185,10 @@ A template argument and any other constant expression
 ([expr.const]/2, [expr.const]/22) are manifestly constant-evaluated and
 potentially evaluated even inside an unevaluated operand (`sizeof(A<f()>)`,
 `decltype(B<N + g()>{})`): the parser's `parse_constant_expr`
-(`enter_constant_expression`), `parse_requires_clause` / nested requirements
-(`enter_constant_evaluated`), and template substitution
+(`enter_constant_expression`), a constraint where it is written
+(`enter_constraint`, an unevaluated operand), and template substitution
 (`Substituter::constant_operand` / `constant_expand_exprs`, plus
-`enter_constant_evaluated` for `static_assert` messages) all run inside a
+`enter_constant_expression` for `static_assert` messages) all run inside a
 constant-evaluated context so neither shared nor dependent-rebuilt `consteval`
 or escalated immediate calls in unselected branches are evaluated as standalone
 immediate invocations. This covers template arguments, atomic constraints

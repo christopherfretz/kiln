@@ -33,6 +33,17 @@ const MAX_NOTE_DEPTH: u32 = 64;
 /// frame's outcome (the first error, if one was kept).
 type SubstOutcome<R> = (Option<R>, Result<(), Option<Diag>>);
 
+/// The parts of a constraint-expression ([`Sema::constraint_step`]).
+#[derive(Copy, Clone, Debug)]
+pub(crate) enum ConstraintStep {
+    Paren(ExprId),
+    /// The conversion to `bool` of an operand that is not an atom itself.
+    Cast(ExprId),
+    /// `&&` or `||` with its operands.
+    Operator(BinaryOp, ExprId, ExprId),
+    Atom,
+}
+
 impl Sema<'_, '_> {
     /// The associated constraints of template `tmpl` in order
     /// ([temp.constr.decl]/3, as clang 19 orders them): each template
@@ -649,45 +660,58 @@ impl Sema<'_, '_> {
         if depth > 256 {
             return self.sat_atom(entity, e, levels, recs, roots);
         }
-        let n = *self.ast.exprs.get(e);
-        match n.kind() {
-            ExprKind::ParenExpr => {
-                let o = self.ast.exprs.operand(e);
+        match self.constraint_step(e) {
+            ConstraintStep::Paren(o) | ConstraintStep::Cast(o) => {
                 self.sat_expr(entity, o, levels, recs, roots, depth + 1)
             }
+            ConstraintStep::Operator(BinaryOp::LAnd, l, r) => {
+                if !self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
+                    self.skip_constraint_roots(r, roots, depth + 1);
+                    return false;
+                }
+                self.sat_expr(entity, r, levels, recs, roots, depth + 1)
+            }
+            ConstraintStep::Operator(_, l, r) => {
+                let mark = recs.len();
+                if self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
+                    self.skip_constraint_roots(r, roots, depth + 1);
+                    return true;
+                }
+                if self.sat_expr(entity, r, levels, recs, roots, depth + 1) {
+                    recs.truncate(mark);
+                    return true;
+                }
+                false
+            }
+            ConstraintStep::Atom => self.sat_atom(entity, e, levels, recs, roots),
+        }
+    }
+
+    /// Where the constraint-expression `e` splits into atomic constraints
+    /// ([temp.constr.normal]/1): at parentheses and at the operators `&&` and
+    /// `||` only. `!`, `?:` and a concept-id are atoms here, the last with a
+    /// satisfaction of its own. Every walk that decides a constraint operand
+    /// by operand uses this.
+    pub(crate) fn constraint_step(&self, e: ExprId) -> ConstraintStep {
+        let ex = &self.ast.exprs;
+        match ex.get(e).kind() {
+            ExprKind::ParenExpr => ConstraintStep::Paren(ex.operand(e)),
             ExprKind::BinaryOperator
-                if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
+                if matches!(ex.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
             {
-                let [l, r] = self.ast.exprs.operands(e);
-                if self.ast.exprs.binary_op(e) == BinaryOp::LAnd {
-                    if !self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1);
-                        return false;
-                    }
-                    self.sat_expr(entity, r, levels, recs, roots, depth + 1)
-                } else {
-                    let mark = recs.len();
-                    if self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1);
-                        return true;
-                    }
-                    if self.sat_expr(entity, r, levels, recs, roots, depth + 1) {
-                        recs.truncate(mark);
-                        return true;
-                    }
-                    false
-                }
+                let [l, r] = ex.operands(e);
+                ConstraintStep::Operator(ex.binary_op(e), l, r)
             }
-            ExprKind::ImplicitCastExpr if self.ast.exprs.get(e).ty() == QualType::BOOL => {
-                let o = self.ast.exprs.operand(e);
-                let k = self.ast.exprs.get(self.ignore_parens(o)).kind();
+            ExprKind::ImplicitCastExpr if ex.get(e).ty() == QualType::BOOL => {
+                let o = ex.operand(e);
+                let k = ex.get(self.ignore_parens(o)).kind();
                 if k == ExprKind::BinaryOperator || k == ExprKind::ParenExpr {
-                    self.sat_expr(entity, o, levels, recs, roots, depth + 1)
+                    ConstraintStep::Cast(o)
                 } else {
-                    self.sat_atom(entity, e, levels, recs, roots)
+                    ConstraintStep::Atom
                 }
             }
-            _ => self.sat_atom(entity, e, levels, recs, roots),
+            _ => ConstraintStep::Atom,
         }
     }
 
@@ -695,31 +719,17 @@ impl Sema<'_, '_> {
     fn skip_constraint_roots(&self, e: ExprId, roots: &mut Option<Vec<RootSlot>>, depth: u32) {
         let Some(saved) = roots.as_mut() else { return };
         if depth <= 256 {
-            let node = self.ast.exprs.get(e);
-            match node.kind() {
-                ExprKind::ParenExpr => {
-                    self.skip_constraint_roots(self.ast.exprs.operand(e), roots, depth + 1);
+            match self.constraint_step(e) {
+                ConstraintStep::Paren(o) | ConstraintStep::Cast(o) => {
+                    self.skip_constraint_roots(o, roots, depth + 1);
                     return;
                 }
-                ExprKind::BinaryOperator
-                    if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
-                {
-                    let [left, right] = self.ast.exprs.operands(e);
+                ConstraintStep::Operator(_, left, right) => {
                     self.skip_constraint_roots(left, roots, depth + 1);
                     self.skip_constraint_roots(right, roots, depth + 1);
                     return;
                 }
-                ExprKind::ImplicitCastExpr if node.ty() == QualType::BOOL => {
-                    let inner = self.ast.exprs.operand(e);
-                    if matches!(
-                        self.ast.exprs.get(self.ignore_parens(inner)).kind(),
-                        ExprKind::BinaryOperator | ExprKind::ParenExpr
-                    ) {
-                        self.skip_constraint_roots(inner, roots, depth + 1);
-                        return;
-                    }
-                }
-                _ => {}
+                ConstraintStep::Atom => {}
             }
         }
         let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));

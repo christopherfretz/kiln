@@ -184,7 +184,7 @@ impl Sema<'_, '_> {
     /// Lambdas and unevaluated operands are not entered (their uses were
     /// decided where they were built).
     pub(crate) fn note_expansion_uses(&mut self, e: ExprId) {
-        if self.unevaluated > 0 || self.in_template() {
+        if self.in_unevaluated() || self.in_template() {
             return;
         }
         let mut stack = self.take_walk_stack(e);
@@ -762,9 +762,9 @@ impl Sema<'_, '_> {
         // `b + __idx` outside the Oven binding or escalate an enclosing
         // `constexpr` function).
         let saved_cleanup = self.cleanup;
-        self.enter_constant_evaluated();
+        let context = self.enter_constant_expression();
         let res = self.count_iterating_range_inner(mk_endpoints, diff, colon);
-        self.exit_constant_evaluated(None);
+        self.exit_constant_expression(None, context);
         self.cleanup = saved_cleanup;
         res
     }

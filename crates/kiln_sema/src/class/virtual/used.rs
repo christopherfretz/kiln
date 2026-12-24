@@ -36,7 +36,7 @@ pub(crate) struct VtableUse {
 impl Sema<'_, '_> {
     /// clang `MarkVTableUsed`: the vtable of `class` is used at `loc`.
     pub(crate) fn mark_vtable_used(&mut self, class: DeclId, loc: Loc) {
-        if self.unevaluated > 0 || self.in_template() {
+        if self.in_unevaluated() || self.in_template() {
             return;
         }
         let Some(def) = self.ast.definition(class) else { return };

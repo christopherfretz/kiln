@@ -16,10 +16,12 @@ use kiln_ast::types::{ArgView, BuiltinType, Nns, TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
+use super::shared::ConstraintValue;
 use super::{SubstFail, SubstResult, Substituter};
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
 use crate::templ::args::ArgLookup;
+use crate::templ::concepts::sat::ConstraintStep;
 
 /// Outcome of expanding a `CXXDependentScopeMemberExpr`'s definition-time
 /// found set (`TemplateTables::dependent_member_found`, WP-4869 / WP-4920).
@@ -116,35 +118,66 @@ impl Substituter<'_, '_, '_> {
     /// [`crate::Sema::act_on_constraint_binary`] so no operator lookup or
     /// candidate set is recorded on the spine, while atomic constraints go
     /// through [`Self::expr`].
+    ///
+    /// Where the satisfaction is decided at once (a nested requirement), the
+    /// operands are checked in order: what the second names is needed for
+    /// constant evaluation only if the first does not decide
+    /// ([temp.constr.op]/2, /3).
     pub(crate) fn constraint_expr(&mut self, e: ExprId) -> SubstResult<ExprId> {
+        self.constraint_operand(e, false).map(|(x, _)| x)
+    }
+
+    /// [`Self::constraint_expr`] for `e` or an operand of its spine, with its
+    /// value if `wanted` and its satisfaction is being decided.
+    fn constraint_operand(
+        &mut self,
+        e: ExprId,
+        wanted: bool,
+    ) -> SubstResult<(ExprId, ConstraintValue)> {
+        let deciding = self.sema.in_unevaluated() && self.sema.in_constant_expression();
         if !self.needs_rebuild(e) {
-            return self.expr(e);
+            if !deciding {
+                return Ok((self.expr(e)?, ConstraintValue::Unknown));
+            }
+            let x = self.unevaluated_operand(e)?;
+            let value = self.sema.note_shared_constraint(x, wanted);
+            return Ok((x, value));
         }
         self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
-        let n = *self.sema.ast.exprs.get(e);
-        match n.kind() {
-            ExprKind::ParenExpr => {
-                let o = self.constraint_expr(self.sema.ast.exprs.operand(e))?;
-                let end = self.sema.ast.exprs.end_loc(e).unwrap_or(n.loc());
-                let r = self.sema.act_on_paren(o, n.loc(), end);
+        let loc = self.sema.ast.exprs.get(e).loc();
+        match self.sema.constraint_step(e) {
+            ConstraintStep::Paren(o) => {
+                let (o, value) = self.constraint_operand(o, wanted)?;
+                let end = self.sema.ast.exprs.end_loc(e).unwrap_or(loc);
+                let r = self.sema.act_on_paren(o, loc, end);
                 self.inherit_written_extent(e, r);
-                Ok(r)
+                Ok((r, value))
             }
-            ExprKind::BinaryOperator
-                if matches!(self.sema.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
-            {
-                let op = self.sema.ast.exprs.binary_op(e);
-                let [l, r] = self.sema.ast.exprs.operands(e);
-                let l = self.constraint_expr(l)?;
-                let r = self.constraint_expr(r)?;
-                let x = self.sema.act_on_constraint_binary(op, l, r, n.loc());
+            // Made again with the requirement.
+            ConstraintStep::Cast(o) => self.constraint_operand(o, wanted),
+            ConstraintStep::Operator(op, l, r) => {
+                let (l, first) = self.constraint_operand(l, true)?;
+                let (r, value) = if deciding && !first.needs_second(op) {
+                    (self.unevaluated_operand(r)?, first)
+                } else {
+                    self.constraint_operand(r, wanted)?
+                };
+                let x = self.sema.act_on_constraint_binary(op, l, r, loc);
                 self.inherit_written_extent(e, x);
                 if self.sema.is_err_expr(x) {
                     return Err(SubstFail);
                 }
-                Ok(x)
+                Ok((x, value))
             }
-            _ => self.expr(e),
+            ConstraintStep::Atom => {
+                let x = self.expr(e)?;
+                let value = if deciding && wanted {
+                    self.sema.atomic_constraint_value(x)
+                } else {
+                    ConstraintValue::Unknown
+                };
+                Ok((x, value))
+            }
         }
     }
 
@@ -1317,7 +1350,9 @@ impl Substituter<'_, '_, '_> {
             // `TransformCXXTypeidExpr`, an expression operand is first
             // substituted as an unevaluated operand and substituted again,
             // potentially evaluated, if it turns out to be a glvalue of
-            // polymorphic class type (/3).
+            // polymorphic class type (/3). In a braced-init-list of an
+            // unevaluated operand only its variables are needed again:
+            // clang leaves the operand unevaluated there.
             ExprKind::CXXTypeidExpr => {
                 let pat_op = ex(self).typeid_operand(e);
                 match pat_op {
@@ -1334,7 +1369,12 @@ impl Substituter<'_, '_, '_> {
                         let operand = if self.sema.is_polymorphic_glvalue(u) {
                             // The unevaluated form is discarded.
                             self.sema.drop_typeid_invocations(u);
-                            Ok(self.expr(o)?)
+                            if self.sema.in_unevaluated_list() {
+                                self.sema.name_typeid_operand_again(u);
+                                Ok(u)
+                            } else {
+                                Ok(self.expr(o)?)
+                            }
                         } else {
                             Ok(u)
                         };
@@ -5401,6 +5441,13 @@ impl Substituter<'_, '_, '_> {
     /// The initializer-clauses `items` of a braced list, pack expansions
     /// expanded ([temp.variadic]/5).
     fn init_items(&mut self, items: &[ExprId]) -> SubstResult<Vec<InitItem>> {
+        let mark = self.sema.enter_init_list();
+        let r = self.init_items_in_list(items);
+        self.sema.exit_init_list(mark);
+        r
+    }
+
+    fn init_items_in_list(&mut self, items: &[ExprId]) -> SubstResult<Vec<InitItem>> {
         let mut out = Vec::with_capacity(items.len());
         for &x in items {
             match crate::templ::pack::expr_pattern(self.sema, x) {

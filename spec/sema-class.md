@@ -2330,8 +2330,8 @@ an error (§3.4).
   restores the enclosing state (WP-301,
   `tests/conformance/class.temporary/run-constant-expression-own-temporaries-order.cpp`):
   - entering a constant-evaluated context in the parser
-    (`enter_constant_evaluated`) records the cleanup state. Leaving it
-    (`exit_constant_evaluated(e)`, `end_constant_operand`) restores that
+    (`enter_constant_expression`) records the cleanup state. Leaving it
+    (`exit_constant_expression(e)`, `end_constant_operand`) restores that
     state at once when the parsed constant-expression `e` changed it or
     it has pending cleanups, and files `e` in `constant_outer_cleanups`
     (clang's `PopExpressionEvaluationContext` of a `ConstantEvaluated`

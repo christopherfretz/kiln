@@ -489,7 +489,7 @@ impl Sema<'_, '_> {
         };
         // [support.types.layout]/1: conditionally-supported unless
         // standard-layout (clang warns once, in evaluated contexts).
-        if !*warned && self.unevaluated == 0 && !self.is_standard_layout(def) {
+        if !*warned && !self.in_unevaluated() && !self.is_standard_layout(def) {
             let d = self.diag(DiagId::sema_offsetof_non_standard_layout, loc).arg(self.ty_arg(cur));
             self.emit(d);
             *warned = true;

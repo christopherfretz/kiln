@@ -4948,9 +4948,9 @@ impl Parser<'_, '_> {
                 let mut size = None;
                 if !self.at(Punct::RSquare) {
                     // An array bound is manifestly constant-evaluated.
-                    self.s.enter_constant_evaluated();
+                    let context = self.s.enter_array_bound();
                     size = self.parse_assignment_expr();
-                    self.s.exit_constant_evaluated(size);
+                    self.s.exit_constant_expression(size, context);
                     if size.is_none() {
                         d.invalid = true;
                         self.skip_until(&[Punct::RSquare], false, false);
@@ -7614,10 +7614,6 @@ impl Parser<'_, '_> {
 
     /// [`Self::parse_init_list`], with whether the designations were
     /// valid instead of dropping the list.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the designator forms and the list recovery in one loop"
-    )]
     fn parse_init_list_checked(&mut self) -> Result<(InitList, bool), ()> {
         if !self.stack_ok() {
             return Err(());
@@ -7629,6 +7625,22 @@ impl Parser<'_, '_> {
             let d = self.s.diag(DiagId::parse_c_empty_initializer, lbrace);
             self.emit(d);
         }
+        // [expr.const]/21: the elements are potentially constant evaluated
+        // even in an unevaluated operand (clang enters the context after a
+        // `{` that has elements).
+        let mark = if self.at(Punct::RBrace) { None } else { self.s.enter_init_list() };
+        let r = self.parse_init_list_items(lbrace);
+        self.s.exit_init_list(mark);
+        r
+    }
+
+    /// The elements of the braced-init-list opened at `lbrace`, and its
+    /// `}`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the designator forms and the list recovery in one loop"
+    )]
+    fn parse_init_list_items(&mut self, lbrace: Loc) -> Result<(InitList, bool), ()> {
         let mut items = Vec::new();
         let mut valid = true;
         while !self.at(Punct::RBrace) && !self.at_eof() {

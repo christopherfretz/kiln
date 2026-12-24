@@ -791,12 +791,13 @@ impl Sema<'_, '_> {
         let found = self.lookup_in_class(c, value, LookupKind::Ordinary);
         let Some(&d) = found.decls.first() else { return TupleLike::No };
         // The trait's constant value determines the binding count. This
-        // synthesized lookup does not create an odr-use.
-        self.enter_constant_evaluated();
+        // synthesized lookup does not create an odr-use, but reads the
+        // value: the constant-evaluated context is the innermost one.
         self.enter_unevaluated();
+        self.push_constant_evaluated();
         let e = self.build_decl_ref(d, loc);
+        self.pop_constant_evaluated();
         self.exit_unevaluated();
-        self.exit_constant_evaluated(Some(e));
         let (n, fail) = if self.is_err_expr(e) {
             (None, None)
         } else {

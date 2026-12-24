@@ -522,7 +522,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
-pub(crate) const FORMAT_VERSION: u32 = 362;
+/// Version 364 (WP-5599) replaces the skipped counter `Sema::unevaluated`
+/// (and what `Sema::immediate` counted of constant evaluation) by the
+/// skipped stack `Sema::eval_ctxs`, at its base when a snapshot is taken.
+pub(crate) const FORMAT_VERSION: u32 = 364;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

@@ -1129,7 +1129,7 @@ impl Substituter<'_, '_, '_> {
                         DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding
                     ) {
                         let _ = self.sema.capture_at_decl_ref(d, n.loc());
-                        if self.sema.in_template() && self.sema.unevaluated == 0 {
+                        if self.sema.in_template() && !self.sema.in_unevaluated() {
                             self.sema.note_potential_capture(x, d);
                         }
                     }

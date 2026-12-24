@@ -49,7 +49,7 @@ impl Sema<'_, '_> {
         );
         // P2718: a temporary of a for-range-initializer is extended to
         // `__range` (spec/sema-class.md §5.4).
-        if self.unevaluated == 0
+        if !self.in_unevaluated()
             && let Some(c) = self.extend_collector.as_mut()
         {
             c.push(m);
@@ -74,7 +74,7 @@ impl Sema<'_, '_> {
     pub(crate) fn materialize_discarded(&mut self, e: ExprId) -> ExprId {
         // Before C++17 only `-frange-for-ext-temps` collects, and
         // GCC 16.1 extends the discarded temporary there too.
-        if self.extend_collector.is_none() || self.unevaluated > 0 {
+        if self.extend_collector.is_none() || self.in_unevaluated() {
             return e;
         }
         let n = *self.ast.exprs.get(e);
@@ -144,12 +144,19 @@ impl Sema<'_, '_> {
         if matches!(
             n.kind(),
             ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
-        ) && self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated)
+        ) && self.decltype_calls.last().is_some_and(|x| self.directly_in_operand(x.0))
         {
             return e;
         }
         let loc = self.begin_loc(e);
-        let Some(dtor) = self.check_temporary_dtor(class, n.ty(), loc) else { return e };
+        // The destructor of an aggregate initialized from a list is
+        // referenced in the evaluation context of the list, as clang does.
+        let dtor = if n.kind() == ExprKind::InitListExpr {
+            self.in_init_list(|s| s.check_temporary_dtor(class, n.ty(), loc))
+        } else {
+            self.check_temporary_dtor(class, n.ty(), loc)
+        };
+        let Some(dtor) = dtor else { return e };
         // clang's `DiagnoseUseOfDecl` of a deleted destructor makes the
         // expression an error, so nothing initialized from it is checked
         // again (`auto l = [x = B()] {};`, WP-834).
@@ -235,7 +242,11 @@ impl Sema<'_, '_> {
     /// record its mark makes.
     pub(crate) fn mark_function_referenced_as(&mut self, f: DeclId, loc: Loc, kind: OdrUseKind) {
         self.note_function_reference(f, loc);
-        if self.unevaluated > 0 {
+        if self.in_unevaluated_constant() {
+            self.define_for_constant_evaluation(f, loc);
+            return;
+        }
+        if self.in_unevaluated() {
             return;
         }
         if self.in_template() {
@@ -244,7 +255,13 @@ impl Sema<'_, '_> {
             if self.ast.odr_uses.is_on() && !self.in_discarded_statement() {
                 self.note_odr_pattern(f, loc, kind);
             }
-            self.define_constexpr_special_in_template(f, loc);
+            if self.in_constant_expression() {
+                // `int p[char{f<1>()}];`, `static_assert(f<1>())`: the
+                // constant-expression is checked in the definition.
+                self.define_for_constant_evaluation(f, loc);
+            } else {
+                self.define_constexpr_special_in_template(f, loc);
+            }
             return;
         }
         let first = self.ast.first(f);
@@ -291,12 +308,67 @@ impl Sema<'_, '_> {
         self.mark_used_at(f, loc, kind);
     }
 
-    /// Defines and marks a constexpr defaulted special member of a
-    /// nondependent class at its use in a template. Constant evaluation
-    /// can need it while parsing the pattern (clang's
-    /// `NeededForConstantEvaluation`).
+    /// Function `f` is named at `loc` in an unevaluated operand or a
+    /// template definition, where no use is recorded: instantiates what
+    /// the expression may need of it for its constant evaluation.
+    pub(crate) fn note_needed_for_constant_evaluation(&mut self, f: DeclId, loc: Loc) {
+        if self.in_unevaluated_constant() || self.in_constant_expression() {
+            self.note_function_reference(f, loc);
+            self.define_for_constant_evaluation(f, loc);
+        }
+    }
+
+    /// Function `f` is named at `loc` where nothing is odr-used but the
+    /// expression is potentially constant evaluated: by an element of a
+    /// braced-init-list in an unevaluated operand, by a constraint whose
+    /// satisfaction is being decided, or by a constant-expression of a
+    /// template definition. A constexpr function is needed for constant
+    /// evaluation there ([expr.const]/21-22), so its definition is
+    /// instantiated or, for a defaulted special member, inheriting
+    /// constructor or closure conversion, made ([temp.inst]/5, clang's
+    /// `NeededForConstantEvaluation`). In a template definition too, where
+    /// `f` is not dependent, also in a value-dependent constant-expression.
+    pub(crate) fn define_for_constant_evaluation(&mut self, f: DeclId, loc: Loc) {
+        let first = self.ast.first(f);
+        if !self.declared_constexpr(first)
+            || self.func.as_ref().is_some_and(|s| self.ast.first(s.decl) == first)
+        {
+            return;
+        }
+        if self.in_template() {
+            self.define_constexpr_special_in_template(f, loc);
+        } else if self.inherited_ctor_base(first).is_some() {
+            self.define_inheriting_ctor(first, loc);
+        } else if let Some(kind) = self.special_kind_of(first) {
+            let spec = self.ast.decls.function(first).map(|x| x.spec).unwrap_or_default();
+            if spec.defaulted() != Defaulted::No && !spec.is_deleted() {
+                if kind == SpecialKind::Dtor && spec.is_trivial() {
+                    return;
+                }
+                self.define_implicit_special(first, kind, loc);
+                if self.ast.definition(first).is_some() && !self.defer_default_use(f, loc) {
+                    self.mark_used_as(f, Some(loc), OdrUseKind::ConstEvalDefinition);
+                }
+            }
+        }
+        self.define_lambda_conversion(first, loc);
+        self.note_used_for_instantiation(f, loc);
+    }
+
+    /// Defines a constexpr inheriting constructor, or defines and marks a
+    /// constexpr defaulted special member, of a nondependent class at its
+    /// use in a template. Constant evaluation can need it while parsing
+    /// the pattern (clang's `NeededForConstantEvaluation`).
     fn define_constexpr_special_in_template(&mut self, f: DeclId, loc: Loc) {
         let first = self.ast.first(f);
+        if self.inherited_ctor_base(first).is_some() {
+            if self.declared_constexpr(first)
+                && let Some(class) = self.ast.decls.get(first).ctx()
+            {
+                self.in_inst_context(class, |s| s.define_inheriting_ctor(first, loc));
+            }
+            return;
+        }
         let Some(kind) = self.special_kind_of(first) else { return };
         let spec = self.ast.decls.function(first).map(|x| x.spec).unwrap_or_default();
         if spec.defaulted() == Defaulted::No
@@ -317,7 +389,7 @@ impl Sema<'_, '_> {
 
     /// Whether some declaration of function `f` is `constexpr` or
     /// `consteval`.
-    fn declared_constexpr(&self, f: DeclId) -> bool {
+    pub(crate) fn declared_constexpr(&self, f: DeclId) -> bool {
         self.ast.redecls_of(f).any(|r| self.fn_spec(r).constexpr_kind() != ConstexprKind::None)
     }
 
@@ -342,7 +414,7 @@ impl Sema<'_, '_> {
     /// this, `B b(S{42});` in a function template loses its
     /// `ExprWithCleanups`, and the `S` temporary outlives the declaration.
     pub(crate) fn note_shared_temporaries(&mut self, e: ExprId) {
-        if self.unevaluated > 0 {
+        if self.in_unevaluated() {
             return;
         }
         self.note_own_temporaries(e);
@@ -784,7 +856,7 @@ impl Sema<'_, '_> {
     /// any depth is copied (WP-3292: it stopped below 256 levels, whose
     /// temporaries stayed shared).
     pub(crate) fn unshare_temporaries(&mut self, e: ExprId) -> Option<ExprId> {
-        let collect = self.extend_collector.is_some() && self.unevaluated == 0;
+        let collect = self.extend_collector.is_some() && !self.in_unevaluated();
         if self.ast.exprs.get(e).kind() == ExprKind::ExprWithCleanups {
             let o = self.ast.exprs.operand(e);
             let r = self.unshare_walk(o, collect)?;

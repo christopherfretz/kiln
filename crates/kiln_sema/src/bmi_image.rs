@@ -7599,14 +7599,17 @@ impl Sema<'_, '_> {
                 }
                 Payload::Spec { .. } => {
                     let loc = lo(self, r.loc);
-                    let s = self
-                        .image_spec(img, &mut tys, &ids, (i as u32, r), loc)
-                        .unwrap_or(self.ast.tu);
+                    let outer = std::mem::replace(&mut self.bmi.reforming_spec, true);
+                    let s = self.image_spec(img, &mut tys, &ids, (i as u32, r), loc);
+                    self.bmi.reforming_spec = outer;
+                    let s = s.unwrap_or(self.ast.tu);
                     self.image_fn_expl_decl(img, i as u32, s, loc, h.lexical);
                     s
                 }
                 Payload::Member { .. } => {
+                    let outer = std::mem::replace(&mut self.bmi.reforming_spec, true);
                     let m = self.image_member(&ids, r);
+                    self.bmi.reforming_spec = outer;
                     let loc = lo(self, r.loc);
                     self.image_member_expl_decl(img, i as u32, m, loc);
                     m

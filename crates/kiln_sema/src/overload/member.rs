@@ -417,7 +417,7 @@ impl Sema<'_, '_> {
     /// captured `this` when it was formed.
     pub(crate) fn note_implicit_this_of_dependent_call(&mut self, callee: ExprId) {
         let c = self.ignore_parens(callee);
-        if self.lambdas.is_empty() || self.unevaluated > 0 {
+        if self.lambdas.is_empty() || self.in_unevaluated() {
             return;
         }
         if let Some(x) = self.member_overload(c) {
@@ -664,7 +664,7 @@ impl Sema<'_, '_> {
                 !m.decls.iter().all(|&x| self.is_instance_member(self.templated_or_self(x)));
             if mixed
                 && self.lambdas.is_empty()
-                && self.unevaluated == 0
+                && !self.in_unevaluated()
                 && self.ast.call_op_lambda(self.ctx).is_some()
             {
                 // A generic lambda's call operator being instantiated:

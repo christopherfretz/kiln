@@ -286,10 +286,10 @@ impl Sema<'_, '_> {
         }
         let d = self.ast.first(d);
         self.lend_oven(oven, |s| {
-            let unevaluated = std::mem::take(&mut s.unevaluated);
+            let eval = s.push_evaluated();
             let discarded = s.func.as_mut().map(|f| std::mem::take(&mut f.discarded));
             s.note_var_referenced(d, loc);
-            s.unevaluated = unevaluated;
+            s.pop_eval_context(eval);
             if let (Some(f), Some(n)) = (s.func.as_mut(), discarded) {
                 f.discarded = n;
             }
@@ -310,10 +310,10 @@ impl Sema<'_, '_> {
     pub(super) fn use_reflected_function(&mut self, d: DeclId, loc: Loc, oven: &mut Oven) {
         let d = self.ast.first(d);
         self.lend_oven(oven, |s| {
-            let unevaluated = std::mem::take(&mut s.unevaluated);
+            let eval = s.push_evaluated();
             let discarded = s.func.as_mut().map(|f| std::mem::take(&mut f.discarded));
             s.mark_used_at(d, loc, kiln_ast::odr_uses::OdrUseKind::Reflection);
-            s.unevaluated = unevaluated;
+            s.pop_eval_context(eval);
             if let (Some(f), Some(n)) = (s.func.as_mut(), discarded) {
                 f.discarded = n;
             }

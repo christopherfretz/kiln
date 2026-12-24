@@ -378,3 +378,56 @@ fn template_kw_non_template_sfinae_not_odr_used() {
         out.stdout
     );
 }
+
+/// WP-5599: a defaulted constexpr member that a braced-init-list in an
+/// unevaluated operand needs is defined for constant evaluation and not
+/// odr-used; a trivial destructor is not defined for it.
+#[test]
+fn unevaluated_list_defines_for_constant_evaluation() {
+    let d = scratch("wp5599-unevaluated-list-odr-use");
+    std::fs::write(
+        d.join("list.cpp"),
+        "struct D { int x = 5; constexpr D() = default; constexpr D(const D &) = default;\n\
+         constexpr ~D() = default; };\n\
+         int a = sizeof(int{D(D{}).x});\n\
+         struct U { int x = 5; constexpr U() = default; };\n\
+         int b = sizeof(U{}.x);\n",
+    )
+    .unwrap();
+    let out = ok(&d, &["-fsyntax-only", "-fkiln-dump-odr-uses", "list.cpp"], &[]);
+    assert_eq!(out.stderr, "");
+    let row = |name: &str| {
+        let key = format!("\"{name}\"");
+        out.stdout
+            .lines()
+            .find(|l| l.contains(&key))
+            .unwrap_or_else(|| panic!("no row for {name} in:\n{}", out.stdout))
+    };
+    assert_eq!(row("D::D()"), "odr-use not-used const-eval-definition \"D::D()\"");
+    assert_eq!(row("D::~D()"), "odr-use unknown(trivial-destructor) - \"D::~D()\"");
+    assert_eq!(row("U::U()"), "odr-use not-used - \"U::U()\"");
+}
+
+/// WP-5599: a call uses the default argument of a closure whose
+/// lambda-expression is in a `decltype`: the variable it reads is odr-used,
+/// the constant variable it names is not.
+#[test]
+fn default_argument_in_an_unevaluated_operand_uses_no_constant() {
+    let d = scratch("wp5599-operand-default-argument-odr-use");
+    std::fs::write(
+        d.join("arg.cpp"),
+        "template <class T> constexpr int constant = 5;\n\
+         template <class T> int variable = 5;\n\
+         int f() {\n\
+         decltype([](int x = constant<int> + variable<int>) { return x; }) l; return l(); }\n",
+    )
+    .unwrap();
+    let out = ok(&d, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-odr-uses", "arg.cpp"], &[]);
+    assert_eq!(out.stderr, "");
+    for row in [
+        "odr-use not-used - \"constant<int>\"",
+        "odr-use used default-arg \"variable<int>\" witness 4:37 in \"f()\"",
+    ] {
+        assert!(out.stdout.lines().any(|l| l == row), "no `{row}` in:\n{}", out.stdout);
+    }
+}

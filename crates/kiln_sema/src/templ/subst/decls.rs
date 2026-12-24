@@ -573,6 +573,7 @@ impl Substituter<'_, '_, '_> {
         };
         let reads = self.sema.begin_written_var_init_reads(Some(v));
         let claimant = self.sema.enter_written_tl_claimant(v);
+        let eval = self.sema.enter_declaration_initializer();
         let i = self.initializer(init, style);
         self.sema.written_tl_claimant = claimant;
         let depth = self.sema.inst.stack.len();
@@ -587,6 +588,7 @@ impl Substituter<'_, '_, '_> {
                 Some(i) => s.act_on_init(v, i),
                 None => s.act_on_uninit(v),
             });
+            self.sema.exit_declaration_initializer(eval);
             self.sema.written_tl_claimant = claimant;
             self.sema.end_var_init_reads(reads, v);
             if let Some(ks) = var_init_key_scope {
@@ -637,8 +639,10 @@ impl Substituter<'_, '_, '_> {
                 self.sema.recover_err(&[], at)
             };
             self.sema.act_on_init(v, crate::init::Initializer::Expr(e));
+            self.sema.exit_declaration_initializer(eval);
             Ok(())
         } else {
+            self.sema.exit_declaration_initializer(eval);
             self.sema.end_var_init_reads(reads, v);
             if let Some(ks) = var_init_key_scope {
                 self.sema.key_scope_close_as(
@@ -2252,8 +2256,8 @@ impl Substituter<'_, '_, '_> {
         if fp != kiln_ast::fp::FpOverride::NONE {
             let _ = self.sema.ast.decls.cold.init_fp.insert(b, fp);
         }
-        let e = match self.sema.ast.exprs.get(def).kind() {
-            kiln_ast::expr::ExprKind::CXXDefaultArgExpr => return,
+        match self.sema.ast.exprs.get(def).kind() {
+            kiln_ast::expr::ExprKind::CXXDefaultArgExpr => {}
             // A deduction guide's placeholder ([`Sema::guide_default_placeholder`]):
             // another placeholder, of the substituted type.
             kiln_ast::expr::ExprKind::OpaqueValueExpr
@@ -2263,7 +2267,6 @@ impl Substituter<'_, '_, '_> {
                 let loc = self.sema.ast.exprs.get(def).loc();
                 let ph = self.sema.guide_default_placeholder(ty, loc);
                 let _ = self.sema.ast.decls.set_default_arg(b, ph);
-                return;
             }
             // `= {...}` with a dependent type or element: the list
             // as written, list-initializing the substituted type.
@@ -2276,13 +2279,20 @@ impl Substituter<'_, '_, '_> {
                 if let Ok(l) = self.init_list(def) {
                     self.sema.act_on_param_default_list(b, &l);
                 }
-                return;
             }
-            _ => self.expr(self.without_cleanups(def)),
-        };
-        if let Ok(e) = e {
-            // (A pattern's pack has no default argument to substitute.)
-            self.sema.act_on_param_default_arg(b, e, Loc::INVALID);
+            _ => {
+                let mark = self.sema.begin_operand_default_arg();
+                let e = self.expr(self.without_cleanups(def));
+                if let Ok(e) = e {
+                    // (A pattern's pack has no default argument to
+                    // substitute.)
+                    self.sema.act_on_param_default_arg(b, e, Loc::INVALID);
+                }
+                if let Some(mark) = mark {
+                    let arg = self.sema.ast.decls.param(b).and_then(|x| x.default_arg);
+                    self.sema.end_default_arg_uses(mark, arg);
+                }
+            }
         }
     }
 
@@ -2555,9 +2565,9 @@ impl Substituter<'_, '_, '_> {
             // `TransformStaticAssertDecl`'s `ConstantEvaluated` context): its
             // invocations are not immediate invocations, nor its
             // consteval-only values leaves (WP-1328).
-            self.sema.enter_constant_evaluated();
+            let context = self.sema.enter_constant_expression();
             let c = self.expr(sa.cond);
-            self.sema.exit_constant_evaluated(c.as_ref().ok().copied());
+            self.sema.exit_constant_expression(c.as_ref().ok().copied(), context);
             let c = c?;
             // The static_assert-message is parsed as a constant-expression
             // (`parse_constant_expr`) and is an unevaluated operand when the
@@ -2568,9 +2578,9 @@ impl Substituter<'_, '_, '_> {
             // are never evaluated as immediate invocations.
             let m = match sa.message {
                 Some(msg) => {
-                    self.sema.enter_constant_evaluated();
+                    let context = self.sema.enter_constant_expression();
                     let m = self.expr(msg);
-                    self.sema.exit_constant_evaluated(m.as_ref().ok().copied());
+                    self.sema.exit_constant_expression(m.as_ref().ok().copied(), context);
                     Some(m?)
                 }
                 None => None,
@@ -2595,9 +2605,9 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn consteval_block_decl(&mut self, d: DeclId) -> SubstResult<(DeclId, bool)> {
         let loc = self.sema.ast.decls.get(d).loc();
         let Some(sa) = self.sema.ast.decls.static_assert(d).copied() else { return Err(SubstFail) };
-        self.sema.enter_constant_evaluated();
+        let context = self.sema.enter_constant_expression();
         let c = self.expr(sa.cond);
-        self.sema.exit_constant_evaluated(c.as_ref().ok().copied());
+        self.sema.exit_constant_expression(c.as_ref().ok().copied(), context);
         let c = c?;
         // As for a `static_assert`: a failed evaluation leaves the
         // declaration, so the errors of the check are no error of the

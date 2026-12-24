@@ -275,7 +275,7 @@ impl Sema<'_, '_> {
         else {
             return;
         };
-        if self.unevaluated > 0
+        if self.in_unevaluated()
             || self.this_class().is_none_or(|(_, c)| self.ast.first(c) != self.ast.first(x))
         {
             return;

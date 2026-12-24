@@ -2306,7 +2306,7 @@ impl Sema<'_, '_> {
         } else {
             (e, ety)
         };
-        if self.in_template() && self.unevaluated == 0 {
+        if self.in_template() && !self.in_unevaluated() {
             *named = self.referenced_decl_of_callee(e).filter(|&f| self.kind_of(f).is_function());
         }
         let t = &self.ast.types;

@@ -826,6 +826,15 @@ pub(crate) enum MemberScope {
 /// and the deferred uses recorded while building the argument.
 pub type DefaultArgUses = (Option<DeclId>, Vec<(DeclId, Loc)>);
 
+/// What [`Sema::begin_default_arg_uses`] replaced, for
+/// [`Sema::end_default_arg_uses`].
+#[derive(Debug)]
+#[must_use = "the default argument stays open until its mark is given back"]
+pub struct DefaultArgMark {
+    uses: Option<DefaultArgUses>,
+    eval: Option<crate::eval_ctx::EvalMark>,
+}
+
 /// The instantiation engine's state (spec/sema-templates.md §11.2).
 #[derive(Debug, Default, kiln_snap::Snap)]
 pub struct InstState {
