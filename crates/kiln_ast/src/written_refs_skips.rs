@@ -62,9 +62,9 @@ pub enum SkipReason {
     RestOfDeclaration = 13,
     /// A part behind a failure that is nothing but a template parameter with
     /// `const`, `volatile`, pointers and references around it, or, in a
-    /// constraint, nothing but a parameter of the requires-expression or a
-    /// cast of one to its own scalar type (spec/ast.md §18.14.15). It names
-    /// no entity and instantiates nothing, so it is listed and not counted.
+    /// constraint, the arguments of a member call in which no class can take
+    /// part (spec/ast.md §18.14.15). It instantiates nothing, so it is listed
+    /// and not counted.
     ParameterOnly = 14,
     /// The lookup of an operator with the recorded failure inside one of its
     /// operands: without that operand there is nothing to look up for.

@@ -25360,22 +25360,9 @@ with that exception.
     `decltype(t)`, any template-id, an alias or alias template that names the
     parameter (`Id<T>`), the type of a non-type template parameter, a default
     template argument.
-  - *In a constraint* (WP-6247), an argument of the call `x.f(...)` that is
-    the last requirement of a requires-expression (alone or in
-    `{ } noexcept`), when no member `f` was found. The argument is a
-    parameter `u` of that requires-expression and no pack, or `static_cast`
-    of one to a reference to its own declared type (`static_cast<U &&>(u)`
-    with `U &&u`). For the cast, `U` is written as a type parameter of the
-    constrained template, which stands in no other template, and its argument
-    is an arithmetic type, an enumeration, `std::nullptr_t`, a pointer (not
-    one to a member), or a reference to one of these. Parentheses do not
-    matter. An argument without a template parameter leaves nothing open.
-    Every place behind the start of the requirement has to be one of these,
-    or the requirement counts.
-    g++ 13, 14 and 16.1 do go on into such arguments, and clang 19 and 22 do
-    not. So these count, because g++ completes the class there and a friend
-    defined in it is seen: a cast with a class `U`, with a reference to one
-    or with a pointer to member, and `sizeof(u)`.
+  - *In a constraint* (WP-6247), the arguments of the call `x.f(...)` that is
+    the last requirement of a requires-expression, when it is **a call
+    without a class** (below).
 - **Unrecorded** is a name that was looked up and has no row. It is no
   skip and has its own count.
 - `cert=1`: **every lookup and substitution the standard performs for the
@@ -25423,21 +25410,10 @@ where kiln sees that it is there (**Known false certificates**, points 1 and 2).
   of an operator; the arguments of a call by an unqualified name without
   template arguments that no declaration was chosen for, and of a call whose
   overload resolution failed. In a constraint that is also such a call by a
-  qualified name without template arguments (WP-6247), when the row of the
-  name has all the functions and function templates that the lookup at the
-  definition found, no function template among them can take that many
-  arguments, every function parameter of such a template is nothing but a
-  parameter (as for `parameter-only`) or not dependent, and no argument is a
-  pack expansion. Otherwise the arguments count, although they were
-  substituted: a template that can take them may have a constraint that one
-  level checks before the signature and another does not, and that is in no
-  line of the key; and g++ 13 deduces from the arguments before it counts
-  them, so for a parameter `Z<T>` it completes the class of the argument,
-  which g++ 14 and 16.1, clang 19 and 22 and kiln do not. They count too in a
-  call of a static member function, whose row does not say what was found. An
-  argument is substituted as a whole, whatever its type depends on. This
-  ground does not rest on an order the language leaves open, and it is the
-  only one inside a requirement of a constraint.
+  qualified name, when it is **a call without a class** (below). Otherwise the
+  arguments count, although they were substituted. This ground does not rest
+  on an order the language leaves open, and it is the only one inside a
+  requirement of a constraint.
 - *It stands in an earlier requirement*, or in the parameters, of the
   requires-expression that failed. A requirement of another
   requires-expression is judged there.
@@ -25456,6 +25432,55 @@ where kiln sees that it is there (**Known false certificates**, points 1 and 2).
   what failed. A trailing return type is left for the last step and is not
   covered.
 - *It is an argument of a partial specialization* whose constraints failed.
+
+**A call without a class** (WP-6247). That kiln substituted an argument, or
+left it out, does not show that another compiler completes the same classes
+for it. g++ goes on into the arguments of a member call whose name it does not
+find. clang converts the arguments behind the first one that does not fit.
+g++ 13 deduces from the arguments before it counts them. clang 19 substitutes
+a signature before it checks the constraint. So the arguments of a failed call
+in a constraint do not count only when no class can take part in the failure.
+That is decided on the expression tree and the substituted types, never on the
+text, and by this closed list. Whatever is not named here counts.
+
+- A type is *class-free* when it is built only from arithmetic types, `void`,
+  `std::nullptr_t` and complete enumerations declared in a namespace, with
+  pointers, references, arrays and cv-qualifiers. No class or union, no
+  specialization, no enumeration that is a member of a class, no pointer to
+  member, no function type. An enumeration completes nothing: a conversion
+  function or a constructor is looked for only when one side of a conversion
+  is a class, and the call is by a qualified name, so there is no
+  argument-dependent lookup.
+- An argument is *class-free* when it is, in parentheses or not, one of
+  - a parameter of a requires-expression that is no pack, or a `static_cast`
+    of one to a reference to its declared type (`static_cast<U &&>(u)` with
+    `U &&u`), and its type, with the argument of the constrained template in
+    place of a type parameter, is class-free;
+  - a literal (`nullptr` included, a user-defined one not);
+  - the name of a variable that is neither a class member nor a template
+    specialization, of a parameter or of an enumerator, that is not dependent
+    and has a class-free type.
+
+  Every operator, cast to another type, call, `sizeof`, lambda, braced list
+  and pack expansion counts, whatever its type is: `((void)u, 1)` has type
+  `int`, and g++ 13 completes the class of `u`.
+- *A member call* `x.f(...)`: `x` is class-free like an argument, so there is
+  no member to find. `f` is an identifier or an operator name without a
+  qualifier and without template arguments. The call is the whole last
+  requirement: `x.f(...);`, `{ x.f(...) };` or `{ x.f(...) } noexcept;`. With
+  a return-type-requirement (`{ x.f(...) } -> C<int>;`) it counts. A member
+  that was found and does not fit, or is deleted, ambiguous, inaccessible or a
+  data member, counts: `x` is a class there.
+- *A call by a qualified name* `n::f(...)` for which no declaration was
+  chosen: the lookup at the definition found only functions, none of them a
+  function template or a class member, and every parameter of each has a
+  class-free type. A function template counts even when it cannot take that
+  many arguments.
+- In both, every argument is class-free. One that is does not excuse the one
+  beside it.
+
+Some true certificates are not given for that reason, among them those for a
+pointer to a class.
 
 **Behind a failure.** A place behind the failure of a key does not count,
 and is listed under `behind-failure=`, when the failure is on record (a row

@@ -1,10 +1,9 @@
-//! The arguments of a call that a failed constraint left out, or that kiln
-//! did substitute although the call failed (spec/ast.md §18.14.15, "What was
-//! reached" and `parameter-only`, WP-6247). An argument that is nothing but a
-//! parameter is listed and does not count; any other one counts. g++ 13, 14
-//! and 16.1 go on into the arguments of a member call whose name is not
-//! found, so `static_cast<U &&>(u)` with a class type completes that class
-//! there, while clang 19, 22 and kiln stop at the name.
+//! The arguments of a call that failed in a constraint (spec/ast.md
+//! §18.14.15, "A call without a class", WP-6247). They do not count when no
+//! class can take part in the failure, by a closed list; every other argument
+//! counts. The programs with a class below give another exit code with one of
+//! g++ 13, 14, 16.1, clang 19 and 22 when a friend moves into `X`, where kiln
+//! has no trace of the class; the few that do not are marked.
 
 #![forbid(unsafe_code)]
 
@@ -18,10 +17,22 @@ use std::process::Command;
 use scratch::scratch;
 
 const COMMON: &str = "\
-template <class T> struct X { T *p; };
+struct Tag {};
+template <class T> struct X { T *p;
+#ifdef B
+  friend int flag(Tag) { return 0; }
+#endif
+  enum E { a };
+};
 template <class T> struct Y { using type = T; };
 template <class T> using Same = T;
 enum class E { a };
+struct K { enum E { a }; static int v; };
+extern X<int> &r;
+extern X<int> *q;
+extern char *str;
+extern int num;
+template <class T> extern int var;
 namespace n {
 int f(char *, float);
 int f(char *, double);
@@ -36,6 +47,20 @@ template <class T> int fv(T *, T, ...);
 int fp(char *, float);
 template <class T, class... R> int fp(T *, T, R...);
 template <class T> int g(T, float);
+int e(char *, E);
+int e(char *, E *);
+int ce(char *, X<int>::E);
+int ce(char *, float);
+int cp(char *, X<int> *);
+int cp(char *, float);
+int cr(char *, float &);
+int cr(char *, const double (&)[2]);
+int cr(char *, decltype(nullptr) *);
+int cr(char *, void *) = delete;
+int mp(char *, int K::*);
+int mp(char *, float);
+int fn(char *, int (*)(int));
+int fn(char *, float);
 int z1(char *, float);
 template <class T> int z1(Y<T>, int, int, int);
 int z2(char *, float);
@@ -49,6 +74,9 @@ template <class T> int z5(Same<T> *);
 struct M { static int s(float); static int s(double); template <class T> static int t(T, float, int); };
 }
 namespace u { using n::f; using n::f2; }
+int f(char *, float);
+int f(char *, double);
+template <class T, class U> concept Same2 = __is_same(T, U);
 ";
 
 /// What the dump says of a key: its account, its certificate, and the words
@@ -62,8 +90,8 @@ struct Said {
 
 /// A place that counts.
 const COUNTS: (bool, &[&str]) = (false, &["unknown"]);
-/// The place and the nested requirement around it.
-const COUNT_TWICE: (bool, &[&str]) = (false, &["unknown", "unknown"]);
+/// A place that does not count, and the nested requirement around it.
+const COUNT_OUTER: (bool, &[&str]) = (false, &["unknown", "parameter-only"]);
 /// A place that is listed and does not count.
 const LISTED: (bool, &[&str]) = (true, &["parameter-only"]);
 /// Nothing was left out.
@@ -72,73 +100,104 @@ const NONE: (bool, &[&str]) = (true, &[]);
 /// A concept over `T` and `U`, its arguments, and what its key says.
 type Form = (&'static str, &'static str, (bool, &'static [&'static str]));
 
-/// `T` has no member `foo`: the arguments are left out.
+/// `T` is no class: there is no member to look up, and the arguments are
+/// left out.
 const NO_SUCH_MEMBER: &[Form] = &[
-    ("requires(T &&t, U &&u) { static_cast<T &&>(t).foo(u); }", "int *, X<int>", LISTED),
-    ("requires(T &&t, U &&u) { static_cast<T &&>(t).foo((u)); }", "int *, X<int>", LISTED),
-    ("requires(T t, U u) { t.foo(u); }", "int *, X<int>", LISTED),
-    ("requires(T t, U u) { t.foo(6, u, u); }", "int *, X<int>", LISTED),
-    ("requires(T t, U u) { { t.foo(u) } noexcept; }", "int *, X<int>", LISTED),
-    ("requires(T t, U u) { t; t.foo(u); }", "int *, X<int>", LISTED),
-    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, X<int> *", LISTED),
-    ("requires(T t, U &&u) { t.foo((static_cast<U &&>((u)))); }", "int *, X<int> *", LISTED),
-    ("requires(T t, U u) { t.foo(static_cast<U &>(u)); }", "int *, X<int> **", LISTED),
-    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, X<int> *&", LISTED),
-    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, X<int> (*)(X<int>)", LISTED),
-    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, int", LISTED),
-    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, const double", LISTED),
+    ("requires(T &&t, U &&u) { static_cast<T &&>(t).foo(u); }", "int *, char", LISTED),
+    ("requires(T &&t, U &&u) { (static_cast<T &&>((t))).foo((u)); }", "int *, char", LISTED),
+    ("requires(T &&t, U &&u) { static_cast<T &&>(t) += static_cast<U &&>(u); }", "E, int", NONE),
+    ("requires(T t, U u) { t.foo(6, u, u); }", "int *, int **", LISTED),
+    ("requires(T t, U u) { t.operator<=>(u); }", "int, int", LISTED),
+    ("requires(T t, U u) { { t.foo(u) }; }", "int *, int", LISTED),
+    ("requires(T t, U u) { { t.foo(u) } noexcept; }", "int *, int", LISTED),
+    ("requires(T t, U u) { t; t.foo(u); }", "int *, int", LISTED),
+    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, int *", LISTED),
+    ("requires(T t, U &&u) { t.foo((static_cast<U &&>((u)))); }", "int *, int *", LISTED),
+    ("requires(T t, U u) { t.foo(static_cast<U &>(u)); }", "int *, int **", LISTED),
+    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, int *&", LISTED),
+    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int, const double", LISTED),
     ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, E", LISTED),
-    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, decltype(nullptr)", LISTED),
-    // A cast of a class, a reference to one and a pointer to member can
-    // complete a class. g++ does, and a definition of it is seen.
+    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "E, decltype(nullptr)", LISTED),
+    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int, int (&)[2]", LISTED),
+    ("requires(T t, const U *const &u) { t.foo(u); }", "int *, int", LISTED),
+    (
+        "requires(U u, char *p) { u.foo(u, p, num, str, E::a, 1.5, 'a', \"a\", nullptr, true); }",
+        "int, int",
+        LISTED,
+    ),
+    // The type names a class.
+    ("requires(T t, U u) { t.foo(u); }", "int *, X<int>", COUNTS),
+    ("requires(T t, U u) { t.foo(u); }", "int *, X<int> *", COUNTS),
+    ("requires(T t, U u) { t.foo(u); }", "X<int> *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u); }", "int *, int X<int>::*", COUNTS),
+    ("requires(T t, U u) { t.foo(u); }", "int *, X<int>::E", COUNTS),
+    ("requires(T t, U u) { t.foo(u); }", "int *, void (*)(X<int>)", COUNTS),
+    ("requires(T t, U u) { t.foo(u); }", "int *, int (*)(int)", COUNTS),
+    ("requires(T t, X<U> &u) { t.foo(u); }", "int *, int", COUNTS),
     ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, X<int>", COUNTS),
     ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, X<int> &", COUNTS),
-    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, int X<int>::*", COUNTS),
-    ("requires(T t, U u) { t.foo(sizeof(u)); }", "int *, X<int>", COUNTS),
-    // No parameter alone, or not of this requires-expression.
-    ("requires(T t, U u) { t.foo(u, sizeof(u)); }", "int *, X<int>", COUNTS),
-    ("requires(T t, U u) { t.foo(U()); }", "int *, X<int>", COUNTS),
-    ("requires(T t, U u) { t.foo((U)u); }", "int *, X<int> *", COUNTS),
-    ("requires(T t, U u) { t.foo(static_cast<U>(u)); }", "int *, X<int> *", COUNTS),
-    ("requires(T t, U u) { t.foo(static_cast<Same<U> &>(u)); }", "int *, X<int> *", COUNTS),
-    ("requires(T t, U u) { t.foo(static_cast<const U &>(u)); }", "int *, X<int> *", COUNTS),
-    ("requires(T t, U u) { t.foo(X<U>()); }", "int *, X<int>", COUNTS),
-    ("requires(U u) { requires requires(T t) { t.foo(u); }; }", "int *, X<int>", COUNT_TWICE),
-    // A place outside the arguments of the failed call.
-    ("requires(T t, U u) { t.foo(u); sizeof(X<U>); }", "int *, X<int>", COUNTS),
-    ("requires(T t, U u) { t.foo(u); t.foo(u); }", "int *, X<int>", COUNTS),
-    ("requires(T t, U u) { t.foo(u), sizeof(X<U>); }", "int *, X<int>", COUNTS),
-    ("requires(T t, U u) { sizeof(t.foo(u)) + sizeof(X<U>); }", "int *, X<int>", COUNTS),
+    ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int *, X<int> *", COUNTS),
+    ("requires(T t, U u) { t.foo(u, r); }", "int *, int", COUNTS),
+    // Another expression than those of the list.
+    ("requires(T t, U u) { t.foo(sizeof(u)); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u, sizeof(u)); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(U()); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo((U)u); }", "int *, int *", COUNTS),
+    ("requires(T t, U u) { t.foo(static_cast<U>(u)); }", "int *, int *", COUNTS),
+    ("requires(T t, U u) { t.foo(static_cast<Same<U> &>(u)); }", "int *, int *", COUNTS),
+    ("requires(T t, U u) { t.foo(static_cast<const U &>(u)); }", "int *, int *", COUNTS),
+    ("requires(T t, U u) { t.foo(__builtin_choose_expr(1, u, X<U>())); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u, K::v); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u, var<int>); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u, -1); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo({u}); }", "int *, int", COUNTS),
+    // The name called holds a type, or is no member of the object itself.
+    ("requires(T t, U u) { t->foo(u); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.X<U>::foo(u); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.template foo<X<U>>(u); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.operator X<U>(u); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { (*t).foo(u); }", "int *, int", COUNTS),
+    // Not a call that is the whole last requirement.
+    ("requires(T t, U u) { { t.foo(u) } -> Same2<int>; }", "int *, int", COUNTS),
+    ("requires(U u) { requires requires(T t) { t.foo(u); }; }", "int *, int", COUNT_OUTER),
+    ("requires(T t, U u) { t.foo(u); sizeof(X<U>); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u); t.foo(u); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u), sizeof(X<U>); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { sizeof(t.foo(u)) + sizeof(X<U>); }", "int *, int", COUNTS),
 ];
 
-/// The candidates were found, none fits, and every argument was substituted
-/// before that: nothing is left out. A template that can take that number of
-/// arguments can have a constraint that a level checks and another does not.
+/// Candidates were found and none fits: every argument was substituted
+/// before that, and nothing is listed when no class can take part.
 const NO_CANDIDATE_FITS: &[Form] = &[
     ("requires(T t, U u) { n::f(u, t); }", "int *, char *", NONE),
-    ("requires(T t, U u) { ::n::f(u, sizeof(X<T>), t); }", "int *, char *", NONE),
     ("requires(T t, U u) { u::f(u, t); }", "int *, char *", NONE),
-    ("requires(T t, U u) { n::f3(u, t); }", "int *, char *", NONE),
-    ("requires(T t, U u) { n::f3(u, t, t, t, t); }", "int *, char *", NONE),
-    ("requires(T t, U u) { n::f3(u, t, t); }", "int *, char *", COUNTS),
-    ("requires(T t, U u) { n::f3(u, t, t, t); }", "int *, char *", COUNTS),
+    ("requires(T t, char *p) { n::f(p, (static_cast<T &>(t))); }", "int *, int", NONE),
+    ("requires(T t, U u) { n::f(str, t); }", "int *, int", NONE),
+    ("requires(T t, U u) { n::f(u, t, 6, E::a, nullptr, num); }", "int *, char *", NONE),
+    ("requires(T t, U u) { n::e(u, t); }", "int *, char *", NONE),
+    ("requires(T t, U u) { n::f(t, u); }", "int, E", NONE),
+    ("requires(T t, U u) { n::cr(u, t); }", "int, char *", NONE),
+    // A template among the candidates, also one out by the number of the
+    // arguments: g++ 13 deduces before it counts them.
+    ("requires(T t, U u) { n::f3(u, t); }", "int *, char *", COUNTS),
+    ("requires(T t, U u) { n::f3(u, t, t, t, t); }", "int *, char *", COUNTS),
     ("requires(T t, U u) { n::f2(u, t); }", "int *, char *", COUNTS),
     ("requires(T t, U u) { u::f2(u, t); }", "int *, char *", COUNTS),
-    ("requires(T t, U u) { n::fd(u, t); }", "int *, char *", COUNTS),
-    ("requires(T t, U u) { n::fv(u, t); }", "int *, char *", COUNTS),
-    ("requires(T t, U u) { n::fp(u, t); }", "int *, char *", COUNTS),
     ("requires(T t, U u) { n::g(u, t); }", "int *, char *", COUNTS),
     ("requires(T t, U u) { n::g<U>(u, t, t); }", "int *, char *", COUNTS),
-    ("requires(T t, U u) { n::M::t(u, t); }", "int *, char *", COUNTS),
-    // g++ 13 deduces from the arguments before it counts them: a parameter
-    // that names a class template completes the class of an argument.
     ("requires(T t, U u) { n::z1(u, t); }", "int *, X<int>", COUNTS),
-    ("requires(T t, U u) { n::z2(u, t); }", "int *, X<int>", COUNTS),
-    ("requires(T t, U u) { n::z3(u, t); }", "int *, X<int>", COUNTS),
-    ("requires(T t, U u) { n::z4(u, t); }", "int *, X<int>", NONE),
-    ("requires(T t, U u) { n::z5(u, t); }", "int *, X<int>", COUNTS),
-    // The row of a failed call of a class member does not say what was found.
+    // A class member, or a parameter that names a class.
     ("requires(T t, U u) { n::M::s(t); }", "int *, char *", COUNTS),
+    ("requires(T t, U u) { n::M::t(u, t); }", "int *, char *", COUNTS),
+    ("requires(T t, U u) { n::ce(u, t); }", "int *, char *", COUNTS),
+    ("requires(T t, U u) { n::cp(u, t); }", "int *, char *", COUNTS),
+    ("requires(T t, U u) { n::mp(u, t); }", "int *, char *", COUNTS),
+    ("requires(T t, U u) { n::fn(u, t); }", "int *, char *", COUNTS),
+    // An argument that names one, or another expression than those listed.
+    ("requires(T t, U u) { n::f(u, t); }", "X<int>, char *", COUNTS),
+    ("requires(T t, U u) { n::f(u, t); }", "X<int> *, char *", COUNTS),
+    ("requires(T t, U u) { n::f(u, t); }", "X<int>::E, char *", COUNTS),
+    ("requires(T t, U u) { ::n::f(u, sizeof(X<T>), t); }", "int *, char *", COUNTS),
     // The failure is another one.
     ("requires(T t, U u) { T::f(u, sizeof(X<U>)); }", "int *, char *", COUNTS),
     (
@@ -147,6 +206,193 @@ const NO_CANDIDATE_FITS: &[Form] = &[
         COUNTS,
     ),
     ("requires(T t, U u) { n::f(u, t); sizeof(X<U>); }", "int *, char *", COUNTS),
+    // Not in this list: an unqualified name (WP-6350).
+    ("requires(T t, U u) { f(u, t); }", "int *, char *", NONE),
+];
+
+/// Each program lost its trace of a class once: what it adds to [`COMMON`],
+/// and the template whose key has to count. All of these read `cert=1` in an
+/// earlier form of the rule that asked only whether kiln had substituted the
+/// argument or whether it was a parameter.
+const WITH_A_CLASS: &[(&str, &str)] = &[
+    // clang converts the arguments behind the first that does not fit.
+    (
+        "template <class T, class U> concept C = requires(T t, U u) { n::f(t, u); };
+      constexpr bool c = C<int, X<int>>;",
+        "C",
+    ),
+    // `r` is not dependent. clang converts it.
+    (
+        "template <class T> concept C = requires(T t) { n::f(t, r); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    // The member was found: overload resolution, deduction, constraints.
+    (
+        "struct L { int foo(float, char *); int foo(float, float); };
+      template <class T, class U> concept C = requires(T t, U u, int *p) { t.foo(p, u); };
+      constexpr bool c = C<L, X<int>>;",
+        "C",
+    ),
+    (
+        "struct L { static int foo(float, char *); static int foo(float, float); };
+      template <class T, class U> concept C = requires(T t, U u, int *p) { t.foo(p, u); };
+      constexpr bool c = C<L, X<int>>;",
+        "C",
+    ),
+    (
+        "struct L { template <class V> int foo(Y<V>, int, int); };
+      template <class T, class U> concept C = requires(T t, U u) { t.foo(u); };
+      constexpr bool c = C<L, X<int>>;",
+        "C",
+    ),
+    (
+        "struct L { template <class V> requires (sizeof(V) > 100) typename Y<V>::type foo(V); };
+      template <class T, class U> concept C = requires(T t, U u) { t.foo(u); };
+      constexpr bool c = C<L, int>;",
+        "C",
+    ),
+    (
+        "struct L { private: int foo(int); };
+      template <class T, class U> concept C = requires(T t, U u) { t.foo(u); };
+      constexpr bool c = C<L, int>;",
+        "C",
+    ),
+    (
+        "struct L { int foo; };
+      template <class T, class U> concept C = requires(T t, U u) { t.foo(u); };
+      constexpr bool c = C<L, int>;",
+        "C",
+    ),
+    (
+        "struct L { int foo(int) = delete; };
+      template <class T, class U> concept C = requires(T t, U u) { t.foo(u); };
+      constexpr bool c = C<L, int>;",
+        "C",
+    ),
+    (
+        "struct P { int foo(int); }; struct Q { int foo(int); }; struct L : P, Q {};
+      template <class T, class U> concept C = requires(T t, U u) { t.foo(u); };
+      constexpr bool c = C<L, int>;",
+        "C",
+    ),
+    // An argument beside a plain one names a class of the enclosing template.
+    (
+        "template <class S> struct H { using In = X<S>;
+        template <class T, class U> requires (requires(T t, U u) { t.foo(u, sizeof(In)); })
+        static int ff(T, U);
+        template <class T, class U> static int ff(T, U, ...); };
+      constexpr int z = sizeof(H<int>::ff(static_cast<int *>(nullptr), 0));",
+        "H<int>::ff",
+    ),
+    (
+        "template <class S> struct H { using In = X<S>;
+        template <class T, class U> requires (requires(T t, U u) { t.foo(u, In()); })
+        static int ff(T, U);
+        template <class T, class U> static int ff(T, U, ...); };
+      constexpr int z = sizeof(H<int>::ff(static_cast<int *>(nullptr), 0));",
+        "H<int>::ff",
+    ),
+    (
+        "template <class S> struct H { using In = X<S>;
+        template <class T, class U> requires (requires(T t, U u) { t.foo(u, noexcept(In())); })
+        static int ff(T, U);
+        template <class T, class U> static int ff(T, U, ...); };
+      constexpr int z = sizeof(H<int>::ff(static_cast<int *>(nullptr), 0));",
+        "H<int>::ff",
+    ),
+    (
+        "template <class S> struct H { struct In { X<S> x; };
+        template <class T, class U> requires (requires(T t, U u) { t.foo(u, sizeof(In)); })
+        static int ff(T, U);
+        template <class T, class U> static int ff(T, U, ...); };
+      constexpr int z = sizeof(H<int>::ff(static_cast<int *>(nullptr), 0));",
+        "H<int>::ff",
+    ),
+    (
+        "template <class S> struct H { template <class V> using In = X<S>;
+        template <class T, class U> requires (requires(T t, U u) { t.foo(u, sizeof(In<int>)); })
+        static int ff(T, U);
+        template <class T, class U> static int ff(T, U, ...); };
+      constexpr int z = sizeof(H<int>::ff(static_cast<int *>(nullptr), 0));",
+        "H<int>::ff",
+    ),
+    // The parameter of the enclosing template has the same index as `T`.
+    (
+        "template <class S> struct H {
+        template <class T> requires (requires(T t, S &&u) { t.foo(static_cast<S &&>(u)); })
+        static int ff(T);
+        template <class T> static int ff(T, ...); };
+      constexpr int z = sizeof(H<X<int>>::ff(static_cast<int *>(nullptr)));",
+        "H<X<int>>::ff",
+    ),
+    // A macro writes the argument.
+    (
+        "#define SZ(a) sizeof(a)
+      template <class T, class U> concept C = requires(T t, U u) { t.foo(u, SZ(X<U>)); };
+      constexpr bool c = C<int *, int>;",
+        "C",
+    ),
+    (
+        "#define SZ(a) sizeof(a)
+      template <class T, class U> concept C = requires(T t, U u) { t.foo(SZ(X<U>), u); };
+      constexpr bool c = C<int *, int>;",
+        "C",
+    ),
+    // The class of a candidate's parameter has a constructor template.
+    (
+        "struct L { template <class V> requires (sizeof(V) > 100)
+        L(V, typename Y<V>::type * = nullptr); };
+      namespace n { int k(L, char *); int k(L, float); }
+      template <class T, class U> concept C = requires(T t, U u) { n::k(u, t); };
+      constexpr bool c = C<int *, int>;",
+        "C",
+    ),
+    // The conversion function of a lambda is deduced.
+    (
+        "template <class T, class U> concept C = requires(T t) {
+        n::f([]<class V = X<U>, int = sizeof(V)>() {}, t); };
+      constexpr bool c = C<int *, int>;",
+        "C",
+    ),
+    // Two arguments in one place of the text.
+    (
+        "template <class T, class... U> concept C =
+        requires(T t, U &&...u) { n::f(t, static_cast<U &&>(u)...); };
+      constexpr bool c = C<int *, X<int>>;",
+        "C",
+    ),
+    // The operands of an argument name a class, and its type does not.
+    (
+        "template <class T, class U> concept C = requires(T t, U &u) { n::f(t, ((void)u, 1)); };
+      constexpr bool c = C<int *, X<int>>;",
+        "C",
+    ),
+    (
+        "template <class T, class U> concept C =
+        requires(T t, U &u) { n::f(t, u.*(int U::*)nullptr); };
+      constexpr bool c = C<int *, X<int>>;",
+        "C",
+    ),
+    (
+        "template <class T, class U> concept C =
+        requires(T t, U &u) { n::f(static_cast<U &>(u), t, 1); };
+      constexpr bool c = C<int *, X<int>>;",
+        "C",
+    ),
+    (
+        "template <class T> concept C = requires(T t) { n::f(t, ((void)r, 1)); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    // Not false: g++ completes the class where the concept is defined, which
+    // is in no key. It counts because the list is closed.
+    (
+        "template <class T> concept C =
+        requires(T t) { n::f(t, r.*(int X<int>::*)nullptr); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
 ];
 
 fn kiln(dir: &Path, level: u32, args: &[&str]) -> String {
@@ -222,6 +468,22 @@ fn one_form_at_a_time() {
     }
 }
 
+/// Each program that a class takes part in, without the friend and with it.
+#[test]
+fn a_class_in_the_call_counts() {
+    for (i, &(text, key)) in WITH_A_CLASS.iter().enumerate() {
+        let dir = scratch(&format!("left-class-{i}"));
+        fs::write(dir.join("u.cpp"), format!("{COMMON}{text}\n")).unwrap();
+        for level in [19, 22] {
+            for friend in ["-UB", "-DB"] {
+                let dump = kiln(&dir, level, &[&DUMP[..], &[friend, "u.cpp"]].concat());
+                let is = said(&dump, key);
+                assert!(!is.cert && is.unaccounted != "0", "{level} {friend} {text}: {is:?}");
+            }
+        }
+    }
+}
+
 /// The concepts in a precompiled header and in a module file, checked there
 /// or in the unit.
 #[test]
@@ -273,7 +535,8 @@ namespace fmt {
 enum class form { fixed };
 int to_chars(char *, char *, float);
 int to_chars(char *, char *, double, form, int);
-template <class I> int to_chars(char *, char *, I, int = 10);
+int to_chars(char *, char *, int, int = 10);
+int to_chars(char *, char *, bool, int = 10) = delete;
 template <class T> concept Float =
     requires(T t, char *p) { fmt::to_chars(p, p, t, fmt::form::fixed, 6); };
 }

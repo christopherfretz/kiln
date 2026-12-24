@@ -864,7 +864,7 @@ impl Sema<'_, '_> {
     /// type, and nothing but one of its template type parameters (or its expansion)
     /// with `const`, `volatile`, `*`, `&` and `&&` around it: substituting it
     /// looks up no name and instantiates nothing.
-    pub(super) fn is_parameter_only(&self, decl: DeclId, part: RegionPart, index: u16) -> bool {
+    fn is_parameter_only(&self, decl: DeclId, part: RegionPart, index: u16) -> bool {
         let ast = &self.ast;
         let own = self.template_param_depth(decl);
         let Some(pattern) = ast.template_info(decl).and_then(|i| i.pattern) else { return false };
@@ -967,9 +967,9 @@ impl Sema<'_, '_> {
     /// that the lookups of `s` needed: the qualifier of a name, the object
     /// expression of a member, the operands of an operator, the arguments of
     /// a call by an unqualified name that no declaration was chosen for, of
-    /// such a call by a qualified name whose candidates are known
-    /// ([`Self::is_failed_qualified_call`]) and of the call whose overload
-    /// resolution failed. No lookup can take
+    /// such a call by a qualified name in which no class can take part
+    /// ([`Self::is_failed_call_without_class`]) and of the call whose
+    /// overload resolution failed. No lookup can take
     /// place before they are substituted, so this does not rest on an order
     /// between other parts, which the language does not give (a conversion
     /// to a type, a trailing return type, the operand of a fold).
@@ -1009,7 +1009,7 @@ impl Sema<'_, '_> {
                 }
                 RefRole::Expr if missed => self
                     .expr_naming(roots, r.range.lo, RefRole::Expr)
-                    .filter(|&call| self.is_failed_qualified_call(row, call)),
+                    .filter(|&call| self.is_failed_call_without_class(s, call)),
                 RefRole::Member | RefRole::Operator => self.expr_naming(roots, r.range.lo, r.role),
                 _ => None,
             };
@@ -1133,7 +1133,7 @@ impl Sema<'_, '_> {
 
     /// The end of the template argument list that starts at `at`, by its
     /// text. `None` when there is none, or it cannot be read plainly.
-    pub(super) fn template_args_end(&self, at: Loc) -> Option<Loc> {
+    fn template_args_end(&self, at: Loc) -> Option<Loc> {
         let sm = self.diags.sm();
         let (file, off) = sm.offset_of(at)?;
         let text = sm.text(file).as_bytes();
@@ -1265,7 +1265,7 @@ impl Sema<'_, '_> {
     /// [`Sema::expr_range`] of `e`, up to the end of its last operand: the
     /// `)` of `sizeof (x)` is not stored, and the range of the expression, or
     /// of one that ends with it, would stop at `sizeof`.
-    pub(super) fn whole_range(&self, e: ExprId) -> Span {
+    fn whole_range(&self, e: ExprId) -> Span {
         let mut r = self.expr_range(e);
         let mut last = e;
         while self.ast.exprs.end_loc(last).is_none()
