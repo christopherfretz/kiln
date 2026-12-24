@@ -496,6 +496,11 @@ fn objects_beside_the_current_instantiation_refuse() {
             R::DependentMemberQualifier,
         ),
         (
+            "auto_star",
+            "template <class T> struct C : IB, None { int f() { auto *p = this; return p->In::IB::m(); } }; int g() { return C<int>().f(); }",
+            R::DependentMemberQualifier,
+        ),
+        (
             "auto_reference",
             "template <class T> struct C : IB, None { int f() { auto &r = *this; return r.In::IB::m(); } }; int g() { return C<int>().f(); }",
             R::DependentMemberQualifier,
