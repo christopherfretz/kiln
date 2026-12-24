@@ -7372,6 +7372,17 @@ impl Sema<'_, '_> {
             for d in delegs {
                 accounted &= self.record_delegation_on_holder(holder, d);
             }
+            // The specialization's own extent holds the selection
+            // (`instantiate_var_spec_decl`), so an uncertified key has set
+            // its bit, which a variable's walk reads before it gets here.
+            // Charged all the same.
+            debug_assert!(
+                holder != ExtentHolder::VarBit
+                    || accounted
+                    || self.extent_bit(self.ast.first(var))
+                    || self.late_pending(LateNode::Extent(self.ast.first(var))),
+                "a partial selection a variable's bit cannot rely on left no bit"
+            );
             return holder == ExtentHolder::VarBit && !accounted;
         }
         let ExtentHolder::Key(id) = holder else { return true };
@@ -9237,6 +9248,12 @@ impl Sema<'_, '_> {
                 || s.var_init_callees_charge(var, callees);
             match s.late_collect_end(outer) {
                 Some(edges) => waits = edges,
+                // Fails closed; no program is known that gets here. Waits
+                // are not recorded in a verifier's replay of an alias, which
+                // finds the variables its first run initialized, nor while a
+                // module's declaration image is built. There the initializer
+                // names nothing from outside the image, and the keys of its
+                // own unit follow the declarations: nothing to rely on yet.
                 None => return true,
             }
             charges

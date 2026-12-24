@@ -202,6 +202,8 @@ impl Sema<'_, '_> {
         if self.key_scopes.reads_muted.get() != 0 {
             return;
         }
+        // Before the test: `late_collect_end` has to see a read that cannot
+        // be recorded.
         if let Some(c) = self.key_scopes.late_collect.borrow_mut().as_mut() {
             c.push(source);
         }
