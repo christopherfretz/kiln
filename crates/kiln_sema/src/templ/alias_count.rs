@@ -92,7 +92,7 @@ impl Sema<'_, '_> {
 
     /// Whether an argument of `written` is an instantiation-dependent
     /// expression where the key `list` has its value.
-    fn alias_key_disagrees(&self, list: ArgListId, written: ArgListId) -> bool {
+    pub(super) fn alias_key_disagrees(&self, list: ArgListId, written: ArgListId) -> bool {
         let t = &self.ast.types;
         let dep = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
         list != written

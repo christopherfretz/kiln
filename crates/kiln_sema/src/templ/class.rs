@@ -24,6 +24,7 @@ use crate::scope::{Scope, ScopeKind};
 use crate::templ::args::{ConvertedArgs, LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
+use crate::templ::use_count::AliasUse;
 use crate::templ::written;
 
 /// The parse state set aside while an instantiation runs in the context
@@ -676,6 +677,8 @@ impl Sema<'_, '_> {
         self.probe_named_extent(tmpl);
         self.templ.conv_done = None;
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        let counted = self.counted_alias_use(conv.canonical, conv.sugared);
+        self.count_alias_use(counted, AliasUse::Use, loc);
         // The template-id's spelling (spec/ast.md §18.14.13): how many
         // converted arguments it wrote, and whether substitution formed it.
         let conv_spelling = self.templ.conv_done.filter(|c| c.template == tmpl);
@@ -754,6 +757,7 @@ impl Sema<'_, '_> {
                 self.note_subst_key_use(d);
             }
             self.count_alias_read(key, dependent, u, loc);
+            self.count_alias_use(counted, AliasUse::Read, loc);
             return Ok(self.alias_spec_type(name, list, u, conv, written_count));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
@@ -883,6 +887,8 @@ impl Sema<'_, '_> {
             self.key_scopes.shadow_alias_replays -= 1;
         }
         let sfinae_trapped = self.sfinae_errors() > trapped;
+        let lambda_made = self.ast.exprs.lambdas.len() != lambdas;
+        let access_checked = self.access_checks != checks;
         let cacheable = self.access_checks == checks
             && !sfinae_trapped
             && self.diags.error_count() == errors_before
@@ -1009,6 +1015,7 @@ impl Sema<'_, '_> {
         {
             let inserted = self.inst.alias_cache.insert(key, u).is_none();
             self.count_alias_store(key, conv.sugared, u, loc);
+            self.count_alias_use(counted, AliasUse::Stored, loc);
             if inserted
                 && self.key_scopes.image_builds != 0
                 && let Some(d) = deleg
@@ -1020,6 +1027,19 @@ impl Sema<'_, '_> {
             } else {
                 self.written_memos.rhs.remove(&key);
             }
+        } else {
+            let why = if lambda_made {
+                "lambda"
+            } else if access_checked {
+                "access"
+            } else if !cacheable {
+                "error"
+            } else if availability_checked {
+                "availability"
+            } else {
+                "other"
+            };
+            self.count_alias_use(counted, AliasUse::Unstored(why), loc);
         }
         Ok(self.alias_spec_type(name, list, u, conv, written_count))
     }

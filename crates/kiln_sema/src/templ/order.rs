@@ -243,6 +243,9 @@ impl Sema<'_, '_> {
             Some(deduced) => self.partial_constraints_ok(partial, &p, list, deduced, who, poi, key),
             None => None,
         };
+        if let Some(deduced) = r {
+            self.note_formed(partial, &params, deduced, poi);
+        }
         let keys_before = self.ast.written_refs.subst_key_len();
         let droppable = key.is_some_and(|k| {
             let stable = self.ast.exprs.lambdas.len() == lambdas;

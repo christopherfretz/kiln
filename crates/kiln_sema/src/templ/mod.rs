@@ -42,6 +42,7 @@ pub mod subst;
 mod ttarg;
 mod ttarg22;
 pub mod ttpkind;
+mod use_count;
 pub mod var;
 pub(crate) mod written;
 
@@ -3936,6 +3937,7 @@ impl Sema<'_, '_> {
     pub(crate) fn keep_member_template_args(&mut self, e: ExprId, list: ArgListId) {
         if !self.expr_needs_template_rebuild(e) {
             self.note_folded_template_args(list, self.ast.exprs.get(e).loc());
+            self.count_shared_template_id(list, self.ast.exprs.get(e).loc(), Some(e));
         }
         let list = self.resolved_written_arg_list_id(list);
         let _ = self.ast.exprs.set_member_template_args(e, list);

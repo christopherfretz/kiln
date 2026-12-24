@@ -699,6 +699,12 @@ impl Sema<'_, '_> {
         if let Some(m) = wmark {
             self.end_written_spec_deduction(m, ft, r.as_ref().ok().copied());
         }
+        if let Ok(f) = r
+            && let Some((_, x)) = self.ast.spec_info(f)
+        {
+            let args = x.args;
+            self.note_formed(ft_first, &params, args, loc);
+        }
         self.end_trait_oper_watch(trait_mark, r.is_err());
         if let Some(site) = site {
             self.end_signature_mangling(site);

@@ -3344,6 +3344,11 @@ impl Sema<'_, '_> {
             self.note_folded_template_args(targs, loc);
         }
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, flags);
+        if let Some(targs) = extra.and_then(|r| r.template_args)
+            && n.kind().is_function()
+        {
+            self.count_shared_template_id(targs, loc, Some(e));
+        }
         if (flags == ExprFlags::REFERS_TO_ENCLOSING
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar)
             && self.captured_by_copy_in_dependent_object_lambda(d))
