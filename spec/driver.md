@@ -4639,8 +4639,9 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
   `--version` and a crash report call `unknown`; a build without git or
   `.git` succeeds. `$KILN_GIT_SHA` wins in each case. The commit is right
   after each commit, checkout, reset, merge, rebase or other update of
-  `HEAD`, and a build without one runs no script and compiles nothing
-  ("When the commit is read" below; WP-6076). `long_version()` is
+  `HEAD`, except the limits in "When the commit is read" below (WP-6076).
+  A build without such an update runs no script and compiles nothing,
+  except the runs named there. `long_version()` is
   `<v> (<sha>)` or `<v> (unknown)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
 
@@ -4648,10 +4649,12 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
 
 `git_commit` (`crates/kiln_driver/src/git_commit.rs`, WP-6076) finds the
 commit for the build script, and the files whose change makes cargo run
-the script again. Only paths that exist are named: cargo runs a script on
-every build while a named path is missing. In a linked work tree and in a
-submodule they are that work tree's own, as `git rev-parse --git-path`
-gives them.
+the script again. Only paths that exist are named: cargo runs a script
+on every build while a named path is missing. `git rev-parse --git-path`
+gives the paths. A submodule has all of them for itself. A linked work
+tree has only its own `HEAD` (with `reftable`, one `tables.list`); the
+branch's file, `packed-refs` and the reflog are the repository's, shared
+by its work trees.
 
 | Case | Watched |
 |---|---|
@@ -4673,10 +4676,28 @@ built is in the next build.
 `GIT_WORK_TREE` and `GIT_COMMON_DIR` do not count, which a hook of another
 repository has set. So a checkout of kiln whose git directory only these
 variables name has no commit of its own: such a build sets `KILN_GIT_SHA`.
-Not seen until something else runs the script: a source tree that becomes a
-git repository (or in which git starts to work) after the build, a linked
-work tree whose `.git` file is taken away after the build, and a symbolic
-ref between `HEAD` and the branch that is pointed at another branch.
+Not seen until something else runs the script: a source tree that
+becomes a git repository (or in which git starts to work) after the
+build, a linked work tree or a submodule whose `.git` file is taken away
+after the build, and a symbolic ref between `HEAD` and the branch that
+is pointed at another branch.
+
+Two more limits; WP-6177 is to remove them, and until then such a build
+sets `KILN_GIT_SHA`:
+
+- Names that are not UTF-8. While `HEAD` names a branch whose name is
+  not, only `HEAD` is watched (without `reftable`): no commit on the
+  branch is seen, also not after `git pack-refs`, and the old commit
+  stays. The script before WP-6076 watched `packed-refs` too and named
+  the right commit again after `git pack-refs`. A work tree has no
+  commit (`unknown`) when its own path is not UTF-8, as before, or, for
+  a linked one, when the path of its main repository is not; there the
+  script before WP-6076 found the commit.
+- `HEAD` kept as a symbolic link (git's `core.preferSymlinkRefs`): a
+  checkout of another branch is not seen, because the file the link
+  points to is what is looked at. A later commit on that branch is seen
+  only if the branch of the last build had a file then, and was not only
+  in `packed-refs`. It was so before WP-6076.
 
 ### Build identity
 
