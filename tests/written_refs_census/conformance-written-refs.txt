@@ -1,4 +1,4 @@
-files=592
+files=601
 spec-misses=125
 spec-misses by frame:  instantiation 14  keyless-frame 2  committed-repeat 11  discarded-no-key 98
 withheld-run=944
@@ -6,12 +6,12 @@ inert-key-commits=23
 dependent-no-account-commits=0
 failed-run-no-remark=3
 place-incomplete:  unrecorded-selection 719  unswept:spec-replay 2
-written-rows-under-declared-performer=52
-extent-charges: a=379 b=181 c=266 d=392 e=70 f=18 g=3612 h=47 i=1657 j=80
+written-rows-under-declared-performer=53
+extent-charges: a=379 b=181 c=270 d=392 e=72 f=18 g=3612 h=47 i=1657 j=80
 extent-drops: none=2328 blocked=445 repeat=48  by-decl: ns=2278 class=11 class-tmpl=28 fn=251 fn-tmpl=8 var=218 var-tmpl=0 alias=27 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=658 reason=20 cycle=0 dead=0
-operand-rows: made=3186 unkeyed=42 unattributed=0
-discarded-only: keys=563 roots=839 more=3 unplaced=3
+operand-rows: made=3192 unkeyed=42 unattributed=0
+discarded-only: keys=568 roots=846 more=3 unplaced=3
 kind=alias keys=2033 complete=850 certified=824 no-account=0 rows=1623 unkeyed=15 failed=62 rejected=0 diverged=3
   unaccounted by role:   operator 1  type 1
   unaccounted by reason: silent 2  miss 1175  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
@@ -27,12 +27,12 @@ kind=constexpr-body keys=21 complete=21 certified=21 no-account=0 rows=24 unkeye
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=456 complete=217 certified=208 no-account=0 rows=639 unkeyed=0 failed=449 rejected=7 diverged=74
+kind=deduce keys=461 complete=222 certified=213 no-account=0 rows=647 unkeyed=0 failed=454 rejected=7 diverged=74
   unaccounted by role:   expr 3  operator 9
   unaccounted by reason: silent 0  miss 86  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 12
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=478 complete=284 certified=268 no-account=0 rows=529 unkeyed=18 failed=19 rejected=0 diverged=4
+kind=default keys=479 complete=285 certified=269 no-account=0 rows=530 unkeyed=18 failed=19 rejected=0 diverged=4
   unaccounted by role:   operator 1  type 2
   unaccounted by reason: silent 3  miss 184  delegation:alias 1  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
@@ -47,7 +47,7 @@ kind=partial keys=1121 complete=749 certified=600 no-account=0 rows=1259 unkeyed
   unaccounted by reason: silent 50  miss 174  delegation:alias 1  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 28  short-circuit 0  after-failure 58
   foreign: 0  expanded: 0
-kind=sat keys=730 complete=396 certified=336 no-account=18 rows=776 unkeyed=1
+kind=sat keys=731 complete=397 certified=337 no-account=18 rows=778 unkeyed=1
   unaccounted by role:   expr 14  member 3  operator 16  type 2
   unaccounted by reason: silent 35  miss 257  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 6

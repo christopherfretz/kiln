@@ -319,7 +319,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// of a bare missing place in its key's account (spec/ast.md §18.14.12). An
 /// older image can hold such a key with an account of zero, which is malformed
 /// here: its source capsule is replayed instead.
-pub const IMAGE_VERSION: u32 = 262;
+/// Version 263 (WP-5763) carries the candidates each resolved call and
+/// operator had (`AdlSetRec::found`, `cand_rows`, `token_less_cand_rows`) in
+/// `refs`: an older image has none, which would read as "not recorded".
+pub const IMAGE_VERSION: u32 = 263;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -8707,6 +8710,9 @@ mod tests {
         assert!(!img.gated.is_empty());
         let bytes = encode(&img);
         assert_eq!(decode(&bytes), Ok(img));
+        // Version 225, without the candidates of successful calls (WP-5763).
+        let old = [&225u32.to_le_bytes()[..], &bytes[4..]].concat();
+        assert_eq!(decode(&old), bad("unsupported version"));
     }
 
     #[test]

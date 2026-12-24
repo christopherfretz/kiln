@@ -27,6 +27,7 @@
 //! | `pseudo_dtors` | state: the written qualifier and destroyed type's name of each qualified `CXXPseudoDestructorExpr` (§18.11.1, WP-5579) |
 //! | `formed.rows`, `formed.classes`, `formed.reasons` (as `formed_rows`, `formed_classes`, `formed_reasons`) | state: what each class or alias template-id row formed (§18.12.10 (b), WP-5450) |
 //! | `formed.max_decl` | rebuilt from `formed.classes` |
+//! | `candidates.rows`, `candidates.token_less` (as `candidate_rows`, `candidate_token_less`) | state: the ordinary candidates of the resolved calls and operators (§18.13.11, WP-5763); token-less ids follow the compaction. The argument-dependent part is in `adl_sets` |
 //! | `udir_candidates`, `token_less_udir_candidates` | state: the candidate routes through using-directives of the ordinary lookups of non-dependent calls, operators and literal operators (§18.16.7, WP-5417); token-less ids follow the compaction |
 //! | `def_only` | state: the definition-only routes of member-access qualifier components (§18.16.9, WP-5764) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
@@ -55,6 +56,7 @@ use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::candidates::CandidateTable;
 use super::formed::FormedTable;
 use super::made_by::MadeBy;
 use super::pseudo_dtor::{PseudoDtorLink, links_ok};
@@ -131,6 +133,11 @@ pub struct WrittenRefsSection {
     /// The rows that formed no class (0) or failed (1), strictly sorted
     /// by row. A marked row in neither list formed a dependent type.
     formed_reasons: Vec<(WrittenRefId, u8)>,
+    /// The ordinary candidates of the resolved calls and operators, strictly
+    /// sorted by row (§18.13.11, WP-5763).
+    candidate_rows: Vec<(WrittenRefId, FoundSetId)>,
+    /// The same for live token-less selections, by their carried ids.
+    candidate_token_less: Vec<(TokenLessId, FoundSetId)>,
     found_rows: Vec<(WrittenRefId, FoundSetId)>,
     found_sets: Vec<FoundSetRec>,
     found_decls: Vec<FoundDecl>,
@@ -334,6 +341,7 @@ impl WrittenRefs {
             && self.subst.token_less_made_by.is_empty()
             && self.subst.deduction_inputs.is_empty()
             && self.token_less_udir_candidates.is_empty()
+            && self.candidates.token_less.is_empty()
         {
             Vec::new()
         } else {
@@ -456,6 +464,14 @@ impl WrittenRefs {
             formed_rows: self.formed.rows.clone(),
             formed_classes: self.formed.classes.clone(),
             formed_reasons: self.formed.reasons.clone(),
+            candidate_rows: self.candidates.rows.clone(),
+            // The compaction keeps the order.
+            candidate_token_less: self
+                .candidates
+                .token_less
+                .iter()
+                .filter_map(|&(id, s)| Some((tl_remap.get(id.index()).copied()??, s)))
+                .collect(),
             found_rows: self.found_rows.clone(),
             found_sets: self.found_sets.clone(),
             found_decls: self.found_decls.clone(),
@@ -1390,6 +1406,11 @@ impl WrittenRefs {
             std::mem::take(&mut s.formed_reasons),
             &s.entries,
         )?;
+        let candidates = CandidateTable::from_section(
+            std::mem::take(&mut s.candidate_rows),
+            std::mem::take(&mut s.candidate_token_less),
+            (n, s.token_less.len(), s.found_sets.len()),
+        )?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
             && s.extra.windows(2).all(|w| w[0].0 < w[1].0)
             && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
@@ -1413,7 +1434,7 @@ impl WrittenRefs {
         if !ok {
             return Err("a written-reference id out of range");
         }
-        let adl_index = Self::validate_adl_sets(&s.adl_sets)?;
+        let adl_index = Self::validate_adl_sets(&s.adl_sets, s.found_sets.len())?;
         let udir_chain_index = Self::validate_udir_chains(&s)?;
         let qual_path_index = Self::validate_qual_paths(&s)?;
         let (single_route_index, empty_route_index, route_index) = Self::validate_routes(&s)?;
@@ -1490,6 +1511,7 @@ impl WrittenRefs {
             dtor_companions: s.dtor_companions,
             pseudo_dtors: s.pseudo_dtors,
             formed,
+            candidates,
             groups: s.groups,
             group_decls: s.group_decls,
             token_less: s.token_less,
@@ -1518,9 +1540,15 @@ impl WrittenRefs {
         })
     }
 
-    fn validate_adl_sets(adl_sets: &[AdlSet]) -> Result<HashMap<AdlSet, AdlSetId>, &'static str> {
+    fn validate_adl_sets(
+        adl_sets: &[AdlSet],
+        found_sets: usize,
+    ) -> Result<HashMap<AdlSet, AdlSetId>, &'static str> {
         let mut adl_index = HashMap::with_capacity(adl_sets.len());
         for (i, set) in adl_sets.iter().enumerate() {
+            if set.found().is_some_and(|f| f.index() >= found_sets) {
+                return Err("an argument-dependent set's candidates out of range");
+            }
             if !Self::adl_set_ok(set) {
                 return Err("an argument-dependent set's bringer slices are malformed");
             }
@@ -5433,5 +5461,121 @@ mod tests {
         bad.udir_candidates[0].1 = wild;
         assert!(WrittenRefs::from_section(bad, true).is_err());
         let _ = tl_live;
+    }
+
+    /// spec/ast.md §18.13.11, WP-5763: the ordinary candidates of rows and
+    /// token-less selections follow rollback and compaction, the
+    /// argument-dependent ones are part of the interned associated set, and
+    /// a section that names what it does not hold is refused.
+    #[test]
+    fn candidates_follow_rollback_compaction_and_validate() {
+        use crate::written_refs::{
+            FOUND_INCOMPLETE_UNMAPPED, TokenLessCause, TokenLessRole, TokenLessSelection,
+        };
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        let oper = WrittenRef { role: RefRole::Operator, ..entry(RefQualifier::NONE) };
+        let cand = [FoundDecl { decl: tu, found: tu }];
+        refs.set_on(true);
+        let w = refs.push(oper).unwrap();
+        let plain = refs.push(oper).unwrap();
+        let ord = refs.intern_found(&cand, RefLookup::Unqualified, 0);
+        refs.set_on(false);
+        refs.set_ordinary_candidates(w, ord);
+        assert_eq!(refs.call_candidates(w), None, "nothing is recorded while off");
+        refs.set_on(true);
+        refs.set_ordinary_candidates(w, ord);
+
+        // One associated set, three found sets: three ids, which agree but
+        // for the candidates.
+        let base = AdlSet::new(&[tu], &[], &[]);
+        let some = refs.intern_found(&cand, RefLookup::Adl, 0);
+        let none = refs.intern_found(&[], RefLookup::Adl, 0);
+        let lost = refs.intern_found(&[], RefLookup::Adl, FOUND_INCOMPLETE_UNMAPPED);
+        let ids = [Some(some), Some(none), Some(lost), None]
+            .map(|f| refs.intern_adl(base.clone().with_found(f)));
+        for (i, a) in ids.iter().enumerate() {
+            for b in &ids[i + 1..] {
+                assert_ne!(a, b);
+                assert!(refs.adl_equal_but_candidates(Some(*a), Some(*b)));
+            }
+        }
+        let other = refs.intern_adl(AdlSet::new(&[], &[], &[]).with_found(Some(some)));
+        assert!(!refs.adl_equal_but_candidates(Some(ids[0]), Some(other)));
+        assert_eq!(refs.adl_without_candidates(ids[0]), ids[3]);
+        // The union keeps every candidate and every cause.
+        assert_eq!(refs.union_adl_candidates(ids[1], ids[0]), ids[0]);
+        let both = refs.union_adl_candidates(ids[0], ids[2]);
+        let both = refs.found_set(refs.adl_set_of(both).found().unwrap());
+        assert_eq!((both.decls, both.flags), (&cand[..], FOUND_INCOMPLETE_UNMAPPED));
+
+        // An associated set without a found set answers nothing, and
+        // neither does a row without any record.
+        refs.set_adl(w, base.clone());
+        assert_eq!(refs.call_candidates(w), None);
+        assert_eq!(refs.call_candidates(plain), None);
+        refs.set_adl(w, base.with_found(Some(lost)));
+        let c = refs.call_candidates(w).unwrap();
+        assert_eq!(c.iter().collect::<Vec<_>>(), cand);
+        assert_eq!(c.incomplete(), FOUND_INCOMPLETE_UNMAPPED);
+        assert_eq!(refs.incomplete_candidate_rows(), [1, 0, 0, 0, 0]);
+
+        let row = |loc, spec| TokenLessSelection {
+            cause: TokenLessCause::Decl(tu),
+            loc: Loc::from_raw(loc),
+            holder: Some(tu),
+            spec,
+            entity: None,
+            found: None,
+            udir: None,
+            adl: None,
+            routes: None,
+            index: 0,
+            role: TokenLessRole::RangeNe,
+            how: RefLookup::Builtin,
+            flags: 0,
+        };
+        let tl_dead = refs.push_token_less(row(1, Some(tu))).unwrap();
+        let tl_live = refs.push_token_less(row(2, None)).unwrap();
+        refs.set_token_less_ordinary_candidates(tl_dead, ord);
+        refs.set_token_less_ordinary_candidates(tl_live, ord);
+        // A rollback drops the sets of the rows it truncates.
+        let mark = refs.mark(ast.decls.len());
+        let refs = &mut ast.written_refs;
+        let gone = refs.push(oper).unwrap();
+        let tl_gone = refs.push_token_less(row(3, None)).unwrap();
+        refs.set_ordinary_candidates(gone, ord);
+        refs.set_token_less_ordinary_candidates(tl_gone, ord);
+        refs.truncate(mark);
+        assert_eq!(refs.ordinary_candidates(w), Some(ord));
+        assert_eq!(refs.ordinary_candidates(gone), None);
+        assert_eq!(refs.token_less_ordinary_candidates(tl_gone), None);
+        refs.drop_token_less_matching(0, |s| s.is_some());
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        assert_eq!(rd.remaining(), 0);
+        let (refs, back) = (&ast.written_refs, &back.written_refs);
+        assert_eq!(back.call_candidates(w), refs.call_candidates(w));
+        // The live token-less row is compacted from index 1 to 0.
+        assert_eq!(back.token_less_ordinary_candidates(TokenLessId::from_index(0)), Some(ord));
+        assert_eq!(back.token_less_ordinary_candidates(TokenLessId::from_index(1)), None);
+
+        let refused = |edit: &dyn Fn(&mut WrittenRefsSection)| {
+            let mut bad = refs.section();
+            edit(&mut bad);
+            WrittenRefs::from_section(bad, true).is_err()
+        };
+        assert!(!refused(&|_| {}));
+        let wild = FoundSetId::from_index(999);
+        assert!(refused(&|s| s.candidate_rows.push((WrittenRefId::from_index(9), ord))));
+        assert!(refused(&|s| s.candidate_rows.push((w, ord))));
+        assert!(refused(&|s| s.candidate_rows[0].1 = wild));
+        assert!(refused(&|s| s.candidate_token_less.push((TokenLessId::from_index(5), ord))));
+        assert!(refused(&|s| s.candidate_token_less[0].1 = wild));
+        assert!(refused(&|s| s.adl_sets.push(AdlSet::new(&[], &[], &[]).with_found(Some(wild)))));
     }
 }

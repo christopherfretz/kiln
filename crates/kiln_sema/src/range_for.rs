@@ -4,6 +4,8 @@
 //! P2718 lifetime extension of the for-range-initializer's temporaries
 //! (spec/sema.md §7.8, spec/sema-class.md §5.4).
 
+use std::sync::Arc;
+
 use crate::subst_failed::Stash;
 use kiln_ast::decl::{DeclFlags, DeclKind, InitStyle, VarSpec};
 use kiln_ast::expr::{BinaryOp, ExprKind, Radix, StorageDuration, UnaryOp};
@@ -22,6 +24,7 @@ use crate::init::{InitList, Initializer};
 use crate::lookup::{Found, LookupKind};
 use crate::overload::{CandidateKind, IcsOptions, OvlOutcome, SetKind};
 use crate::templ::auto::{AutoFail, AutoInit};
+use crate::written_candidates::CallLookup;
 
 /// A for-range-initializer as parsed.
 #[derive(Debug)]
@@ -65,6 +68,9 @@ pub struct RangeForHead {
     /// Selection attempts raised while completing the range type, attached to
     /// `RangeBegin` (or `DeclInit` at `:`) once the statement is finished.
     range_attempts: crate::written_keys::AttemptBuf,
+    /// What the lookups of the statement's five calls found: its rows are
+    /// made after the body, which can hold any number of other calls.
+    lookups: Vec<Arc<CallLookup>>,
 }
 
 /// clang's `BeginEndFunction` (the `%select{begin|end}` argument).
@@ -437,7 +443,7 @@ impl Sema<'_, '_> {
                 self.finish_decl_init_attempts(Some(parts.loop_var), parts.colon, drained);
             }
         }
-        res
+        res.map(|head| RangeForHead { lookups: self.call_lookups_at(head.colon), ..head })
     }
 
     #[allow(
@@ -472,6 +478,7 @@ impl Sema<'_, '_> {
             oper_set: parts.oper_set,
             pattern_stmt: parts.pattern_stmt,
             range_attempts: crate::written_keys::AttemptBuf::new(),
+            lookups: Vec::new(),
         };
         if self.is_dependent_type(range_var_ty) {
             // The range is implicitly used as a placeholder; the loop
@@ -1085,7 +1092,9 @@ impl Sema<'_, '_> {
         }
         self.end_set(set);
         let ule = self.build_overload_ref(DeclName::ident(sym), &[], &[], None, true, None, colon);
+        let saved = self.ovl.protocol_call.replace(ule);
         let call = self.act_on_call(ule, &[range], colon, colon);
+        self.ovl.protocol_call = saved;
         if self.is_err_expr(call) {
             return (Status::DiagnosticIssued, None);
         }
@@ -1207,6 +1216,7 @@ impl Sema<'_, '_> {
         if head.begin.is_none() {
             self.note_dependent_range_for_opers(stmt, head.loc, head.oper_set, head.pattern_stmt);
         } else if self.records_written_refs() {
+            self.keep_again(head.lookups);
             let begin_id = self.note_token_less_range_for(
                 stmt,
                 head.pattern_stmt,

@@ -1023,6 +1023,14 @@ static_assert(alignof(typename [: saved :]) == 16);
         bytes
     }
 
+    /// A file name, the edit that gives a snapshot section format version
+    /// `v`, and why this kiln does not use it.
+    fn other_format(v: u32) -> (String, Box<Edit>, String) {
+        let edit = move |b: &[u8]| [&b[..8], &v.to_le_bytes()[..], &b[12..]].concat();
+        let why = format!("its section has format version {v}, expected {}", format_version());
+        (format!("v{v}.pch"), Box::new(edit), why)
+    }
+
     /// WP-5603: snapshots before version 369 hold the tree of a failed root
     /// slot. One is refused by its number, with the ordinary warning, and
     /// the replayed header gives the roots of a textual include.
@@ -1104,20 +1112,18 @@ static_assert(alignof(typename [: saved :]) == 16);
         // build whose snapshotted types differ): the configuration
         // differs, so the consumer warns and replays.
         let cur = format_version();
-        let newer = cur + 1;
-        let version: Box<Edit> =
-            Box::new(move |b: &[u8]| [&b[..8], &newer.to_le_bytes()[..], &b[12..]].concat());
         let schema: Box<Edit> = Box::new(|b: &[u8]| {
             let mut b = b.to_vec();
             b[12] ^= 0x5a;
             b
         });
-        let newer_name = format!("v{newer}.pch");
-        let newer_why = format!("its section has format version {newer}, expected {cur}");
+        // 362: the last without the candidates of successful calls (WP-5763).
         for (name, edit, why) in [
-            (newer_name.as_str(), version, newer_why.as_str()),
-            ("schema.pch", schema, "written by another build (schema hash)"),
+            other_format(cur + 1),
+            other_format(362),
+            ("schema.pch".into(), schema, "written by another build (schema hash)".into()),
         ] {
+            let name = name.as_str();
             std::fs::write(d.join(name), with_section(&pch, edit)).unwrap();
             let o = compile(name, &[]);
             assert_eq!(o.code, 0, "{name}: {}", o.stderr);
