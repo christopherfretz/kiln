@@ -315,7 +315,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 261 (WP-5745) carries what a substitution key skipped
 /// (§18.14.15) and what its certificate leaves out (§18.14.11), behind two
 /// more key flags.
-pub const IMAGE_VERSION: u32 = 261;
+/// Version 262 (WP-5838) has the layout of version 261 and requires the charge
+/// of a bare missing place in its key's account (spec/ast.md §18.14.12). An
+/// older image can hold such a key with an account of zero, which is malformed
+/// here: its source capsule is replayed instead.
+pub const IMAGE_VERSION: u32 = 262;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

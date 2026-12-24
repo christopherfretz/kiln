@@ -44,6 +44,9 @@ struct OffsetofOut<'a> {
     /// The member names recorded in the written-reference table so far
     /// (the rest are recorded unresolved after an error; WP-2471).
     noted: usize,
+    /// The designator is the parse's own, not a substitution's rebuild:
+    /// its names are recorded.
+    written: bool,
 }
 
 impl Sema<'_, '_> {
@@ -308,6 +311,31 @@ impl Sema<'_, '_> {
         comps: &[OffsetofComponent],
         rparen: Loc,
     ) -> ExprId {
+        self.build_offsetof(loc, ty, comps, rparen, true)
+    }
+
+    /// The offsetof expression again with its operand substituted (clang
+    /// `RebuildOffsetOfExpr`). The parse recorded the designator's names;
+    /// a substitution with no instantiation open (the partial ordering of
+    /// [temp.spec.partial.order]) records none (spec/ast.md §18.4).
+    pub(crate) fn rebuild_builtin_offsetof(
+        &mut self,
+        loc: Loc,
+        ty: QualType,
+        comps: &[OffsetofComponent],
+        rparen: Loc,
+    ) -> ExprId {
+        self.build_offsetof(loc, ty, comps, rparen, false)
+    }
+
+    fn build_offsetof(
+        &mut self,
+        loc: Loc,
+        ty: QualType,
+        comps: &[OffsetofComponent],
+        rparen: Loc,
+        written: bool,
+    ) -> ExprId {
         // A dependent operand type or a value-dependent index defers the
         // whole designator to instantiation (clang `BuildBuiltinOffsetOf`
         // builds a dependent `OffsetOfExpr`; [temp.dep.constexpr]).
@@ -322,7 +350,9 @@ impl Sema<'_, '_> {
                 OffsetofComponent::Field { .. } => false,
             });
         if dependent {
-            self.note_written_dependent_offsetof(ty, comps);
+            if written {
+                self.note_written_dependent_offsetof(ty, comps);
+            }
             let st = self.size_type();
             return self.builder().dependent_offsetof(st, ty, comps, loc, rparen);
         }
@@ -332,8 +362,13 @@ impl Sema<'_, '_> {
         let mut steps = Vec::new();
         let mut nodes = Vec::new();
         let mut invalid = false;
-        let mut out =
-            OffsetofOut { indices: &mut indices, steps: &mut steps, nodes: &mut nodes, noted: 0 };
+        let mut out = OffsetofOut {
+            indices: &mut indices,
+            steps: &mut steps,
+            nodes: &mut nodes,
+            written,
+            noted: 0,
+        };
         if !self.offsetof_steps(loc, ty, comps, &mut out, &mut invalid) {
             // Every member name after the error names nothing
             // (spec/ast.md §18.2, §18.4; WP-2471).
@@ -342,8 +377,10 @@ impl Sema<'_, '_> {
                 OffsetofComponent::Field { end, .. } => Some(end),
                 OffsetofComponent::Index { .. } => None,
             });
-            for end in rest.skip(noted).collect::<Vec<_>>() {
-                self.note_written_offsetof_member(end, None, false);
+            if written {
+                for end in rest.skip(noted).collect::<Vec<_>>() {
+                    self.note_written_offsetof_member(end, None, false);
+                }
             }
             return self.recover_err(&indices, loc);
         }
@@ -504,7 +541,9 @@ impl Sema<'_, '_> {
             return None;
         }
         let chain = self.offsetof_member_chain(&found.decls);
-        self.note_written_offsetof_member(end, chain.last().copied(), false);
+        if out.written {
+            self.note_written_offsetof_member(end, chain.last().copied(), false);
+        }
         out.noted += 1;
         let Some(&field) = chain.last() else {
             let d = self

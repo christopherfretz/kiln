@@ -42,6 +42,7 @@
 //! | `subst.deduction_failed_regions` (as `subst_deduction_failed_regions`) | state: the regions the carried `Deduce`-step `Failed` keys failed in (§18.14.12, WP-5001), so that a consumer's pass contradicts a key only when it substituted one of them |
 //! | `subst.key_skips`, `subst.skipped_names`, `subst.key_exempt` (as `subst_key_skips`, `subst_skipped_names`, `subst_key_exempt`) | state: what each key skipped, could not record or reached at an exempt place (§18.14.11, §18.14.15, WP-5745) |
 //! | `subst.inst_caller_events` (as `subst_inst_caller_events`) | state: the attempt events each instantiation gave its caller, which a reuse gives its own (§18.9.3, WP-4987) |
+//! | `subst.attempts` | rebuilt from the closures' owners at the first use after a restore (§18.14.3, WP-5613) |
 //! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges`, `subst.conserved_certified`, `subst.late_charges`, `subst.late_work` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `dependent_type_qualifiers` | not carried: the parse-time qualifier links proven to denote dependent types. The set only grows within a translation unit (a rollback drops the links of the entries it truncates), no snapshot serializes it, and its keys are never reused by a later parse |
@@ -868,6 +869,25 @@ impl WrittenRefs {
                 return Err("a place-incomplete flag names a key out of range");
             }
         }
+        // A bare missing place is in the account (WP-5838), beside the charge
+        // of the skipped places (WP-5745). An unknown reason fails closed to a
+        // bare missing place, so its key is charged here.
+        for &(key, byte) in &s.subst_place_incomplete {
+            let skipped = s
+                .subst_key_skips
+                .binary_search_by_key(&key, |r| r.0)
+                .map_or(0, |i| s.subst_key_skips[i].1.charged);
+            let k = &mut s.subst_keys[key.index()];
+            if k.unaccounted() != Some(skipped)
+                || PlaceIncomplete::from_u8_fail_closed(byte).is_exempt()
+            {
+                continue;
+            }
+            if PlaceIncomplete::from_u8(byte).is_some() {
+                return Err("a key without a place has a zero account");
+            }
+            k.unaccounted = skipped.saturating_add(1).min(super::SUBST_UNACCOUNTED_MAX);
+        }
         let key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete> = s
             .subst_place_incomplete
             .drain(..)
@@ -975,6 +995,7 @@ impl WrittenRefs {
             key_diverged: s.subst_key_diverged.drain(..).collect(),
             deduction_passed: s.subst_deduction_passed.drain(..).collect(),
             deduction_failed_regions: s.subst_deduction_failed_regions.drain(..).collect(),
+            attempts: super::attempts::AttemptClosures::default(),
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
             key_skips: s.subst_key_skips.drain(..).collect(),
             skipped_names: std::mem::take(&mut s.subst_skipped_names),
@@ -4760,6 +4781,23 @@ mod tests {
         unknown_reason.subst_place_incomplete = vec![(ded_key, 250)];
         let decoded = WrittenRefs::from_section(unknown_reason, true).unwrap();
         assert_eq!(decoded.subst_place_incomplete(ded_key), Some(PlaceIncomplete::Unplaced));
+        // WP-5838: the stored account holds the charge of a bare missing
+        // place. An unknown reason charges an account of zero; a known one on
+        // such an account is malformed.
+        for (stored, byte, want) in [
+            (0, 250, Ok(Some(1))),
+            (2, 250, Ok(Some(2))),
+            (2, PlaceIncomplete::Unplaced as u8, Ok(Some(2))),
+            (0, PlaceIncomplete::ConstEval as u8, Ok(Some(0))),
+            (0, PlaceIncomplete::Unplaced as u8, Err("a key without a place has a zero account")),
+        ] {
+            let mut s = section.clone();
+            s.subst_keys[ded_key.index()].unaccounted = stored;
+            s.subst_place_incomplete = vec![(ded_key, byte)];
+            let got = WrittenRefs::from_section(s, true)
+                .map(|refs| refs.subst_key(ded_key).unaccounted());
+            assert_eq!(got, want, "{stored} {byte}");
+        }
     }
 
     #[test]
