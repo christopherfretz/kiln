@@ -1,6 +1,7 @@
 //! spec/driver.md "Options of a GCC driver's command" (WP-6144): with a GCC
 //! driver as its program, a command may have GCC's code-generation options.
-//! kiln reads, ignores and records them. The drivers here cannot run.
+//! kiln does what some ask for, and reads, ignores and records the others. The
+//! drivers here cannot run.
 
 mod gcc_driver_file;
 mod scratch;
@@ -14,6 +15,7 @@ use gcc_driver_file::{gcc_driver, install, installation, other_program};
 use kiln_diag::SharedBuffer;
 use kiln_driver::args::Args;
 use kiln_driver::env::Environment;
+use kiln_driver::exact_path::{ExactPathConfig, ExactPathEdit, ExactPathError, run_exact_path};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end, run_preprocess};
 use kiln_driver::gcc_selection::gcc_selection;
 use kiln_driver::{Io, SharedWriter, run_as};
@@ -54,14 +56,20 @@ fn host(name: &str) -> Host {
 
 /// The driver's status and standard error.
 fn run(program: &str, words: &[&str]) -> (i32, String) {
-    let err = SharedBuffer::new();
+    let (code, _, err) = output(program, words);
+    (code, err)
+}
+
+/// The driver's status, standard output and standard error.
+fn output(program: &str, words: &[&str]) -> (i32, String, String) {
+    let (out, err) = (SharedBuffer::new(), SharedBuffer::new());
     let io = Io {
-        stdout: Box::new(SharedBuffer::new()),
+        stdout: Box::new(out.clone()),
         stderr: SharedWriter::new(err.clone()),
         stdin: Box::new(std::io::empty()),
     };
     let code = run_as(program, &strings(words), io);
-    (code, err.contents())
+    (code, out.contents(), err.contents())
 }
 
 const LINKER: &str = "clang++-19";
@@ -135,6 +143,9 @@ fn forms() {
         &["--param=inline-unit-growth=40", "--param=max-inline-insns-auto=5"],
         &["-ffinite-loops", "-fstack-reuse=all", "-fmalloc-dce=2", "-ftoplevel-reorder"],
         &["-fno-isolate-erroneous-paths-attribute", "-fno-keep-gc-roots-live"],
+        &["-ftree-dce", "-finline-atomics", "-fno-aggressive-loop-optimizations"],
+        // They do not change what `-falign-functions=<n>` asks for.
+        &["-falign-functions", "-fno-align-functions"],
     ] {
         assert_eq!(host.ignored(words), words);
     }
@@ -190,6 +201,15 @@ fn still_unknown() {
         "-fno-isolate-erroneous-paths-dereference",
         "-fkeep-gc-roots-live",
         "-fmin-function-alignment=16",
+        "-flive-patching",
+        "-flive-patching=inline-clone",
+        "-flive-patching=inline-only-static",
+        "-fno-inline-atomics",
+        "-fno-tree-dce",
+        // GCC refuses these values.
+        "-falign-functions=64:x",
+        "-falign-functions=8:7:6:5:4",
+        "-malign-functions=17",
         // GCC lists these, and no rule takes them.
         "-mdefault",
         "-fno-live-patching",
@@ -280,8 +300,15 @@ fn known_options_come_first() {
     }
 }
 
-/// What `-v` adds for the one option whose promise is not always kept.
+/// What `-v` adds for an option whose promise is not always kept.
 const LIMIT: &str = "; see the limit in docs/KNOWN_ISSUES.md, \"Flags and attributes\"";
+
+const LIMITED: [&str; 4] = [
+    "-fno-lifetime-dse",
+    "-flifetime-dse=0",
+    "-flifetime-dse=1",
+    "-fno-aggressive-loop-optimizations",
+];
 
 /// `-v`'s lines for the ignored options.
 fn lines(verbose: &str) -> Vec<&str> {
@@ -290,7 +317,7 @@ fn lines(verbose: &str) -> Vec<&str> {
         .filter_map(|line| {
             let (option, rest) = line.strip_prefix("GCC option '")?.split_once('\'')?;
             let limit = rest.strip_prefix(" of the command's program read and ignored")?;
-            let wanted = if option == "-fno-lifetime-dse" { LIMIT } else { "" };
+            let wanted = if LIMITED.contains(&option) { LIMIT } else { "" };
             assert_eq!(limit, wanted, "{option}");
             Some(option)
         })
@@ -311,8 +338,16 @@ fn record() {
     let rest: Vec<&str> = err.lines().filter(|l| !l.starts_with("GCC option '")).collect();
     assert_eq!(rest, without.lines().collect::<Vec<_>>());
 
+    // Each option with a limit says so, and no other form or value does.
+    let limits = [&LIMITED[..], &["-flifetime-dse", "-flifetime-dse=2", "-v"]].concat();
+    let (code, err) = host.check(&host.gxx, &limits);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(lines(&err), limits[..limits.len() - 1]);
+
     // `--version` says nothing about them.
-    assert_eq!(run(&host.gxx, &["--version", "-fgcse"]), run(&host.gxx, &["--version"]));
+    let version = output(&host.gxx, &["--version"]);
+    assert!(version.1.starts_with("kiln"), "{version:?}");
+    assert_eq!(output(&host.gxx, &["--version", "-fgcse"]), version);
 
     let command = |words: &[&str]| strings(&[&[TARGET, &*host.main], words].concat());
     let args = Args::parse_as(&host.gxx, &command(&words));
@@ -417,28 +452,29 @@ fn a_pch_does_not_depend_on_them() {
     assert!(code == 1 && err.contains("signed char was enabled in precompiled file"), "{err}");
 }
 
-/// The scanner's `clang-context-hash` names what a module is built with.
+/// The scanner's `clang-context-hash`, which names what a module is built
+/// with, for `words` after its format. The scanner is a process: it goes to
+/// the directory of a database's entry.
+fn scanned_hash(words: &[&str]) -> String {
+    let mut scanner = std::process::Command::new(
+        Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln-scan-deps"),
+    );
+    let output = scanner.arg("-format=experimental-full").args(words).output().unwrap();
+    let err = String::from_utf8(output.stderr).unwrap();
+    assert_eq!((output.status.code(), &*err), (Some(0), ""), "{words:?}");
+    let out = String::from_utf8(output.stdout).unwrap();
+    out.lines().find(|l| l.contains("\"clang-context-hash\"")).unwrap().to_owned()
+}
+
+/// That of this host's `g++` with `options`.
+fn context_hash(host: &Host, options: &[&str]) -> String {
+    scanned_hash(&[&["--", &*host.gxx, TARGET, "-c"], options, &[&*host.main]].concat())
+}
+
 #[test]
 fn a_context_hash_does_not_depend_on_them() {
     let host = host("gcc-options-hash");
-    let hash = |options: &[&str]| {
-        let out = SharedBuffer::new();
-        let err = SharedBuffer::new();
-        let io = Io {
-            stdout: Box::new(out.clone()),
-            stderr: SharedWriter::new(err.clone()),
-            stdin: Box::new(std::io::empty()),
-        };
-        let command = [
-            &["-format=experimental-full", "--", &*host.gxx, TARGET, "-c"],
-            options,
-            &[&*host.main],
-        ];
-        let code = run_as("kiln-scan-deps", &strings(&command.concat()), io);
-        assert_eq!((code, &*err.contents()), (0, ""), "{options:?}");
-        let out = out.contents();
-        out.lines().find(|l| l.contains("\"clang-context-hash\"")).unwrap().to_owned()
-    };
+    let hash = |options: &[&str]| context_hash(&host, options);
     let without = hash(&["-O2"]);
     assert_eq!(hash(&["-fgcse", "-O2", "-fno-lifetime-dse", "-fgcse"]), without);
     assert_eq!(hash(&["--param", "inline-unit-growth=40", "-O2", "-fweb"]), without);
@@ -446,7 +482,29 @@ fn a_context_hash_does_not_depend_on_them() {
     // A response file counts by its words.
     let file = host.root.join("options.rsp");
     fs::write(&file, "-O2 -fgcse").unwrap();
-    assert_eq!(hash(&[&format!("@{}", file.display())]), without);
+    let at = format!("@{}", file.display());
+    assert_eq!(hash(&[&at]), without);
+    // In a compilation database too.
+    let database = |options: &str| {
+        let command = format!("{} {TARGET} -c {options} {}", host.gxx, host.main);
+        let entry = format!(
+            "[{{\"directory\": \"{}\", \"file\": \"{}\", \"command\": \"{command}\"}}]",
+            host.root.display(),
+            host.main
+        );
+        let path = host.root.join("compile_commands.json");
+        fs::write(&path, entry).unwrap();
+        scanned_hash(&["-compilation-database", &text(&path)])
+    };
+    assert_eq!(database(&at), database("-O2"));
+    assert_ne!(database(&at), database("-O1"));
+    // Behind a launcher.
+    let launched = |options: &[&str]| {
+        let command = ["--", "ccache", &*host.gxx, TARGET, "-DX=1"];
+        scanned_hash(&[&command, options, &["-c", &*host.main]].concat())
+    };
+    assert_eq!(launched(&["-fgcse"]), launched(&[]));
+    assert_ne!(launched(&["-DY"]), launched(&[]));
 
     // The value of another option can be spelled like one.
     for (name, value) in [("-fgcse", 1), ("-fweb", 2)] {
@@ -458,9 +516,12 @@ fn a_context_hash_does_not_depend_on_them() {
     assert_ne!(include("-fgcse"), include("-fweb"));
     let with = |file: &str| hash(&["-I", &text(&host.root), "-include", file]);
     assert_eq!(include("-fgcse"), with("-fgcse"));
-    // The same behind a launcher, and with words that become more or fewer.
-    let moved = ["-Wp,-DB,-DC", "-Xpreprocessor", "-DD"];
-    assert_eq!(hash(&[&moved[..], &["-fgcse"]].concat()), hash(&moved));
+    // Words that become more, and words that become fewer.
+    fs::write(&host.main, "int main() {}\n").unwrap();
+    for moved in [&["-Wp,-DB,-DC"][..], &["-Xpreprocessor", "-DD"]] {
+        assert_eq!(hash(&[moved, &["-fgcse", "-O2"]].concat()), hash(&[moved, &["-O2"]].concat()));
+        assert_ne!(hash(&[moved, &["-fgcse", "-O1"]].concat()), hash(&[moved, &["-O2"]].concat()));
+    }
 }
 
 /// `-fno-lifetime-dse` keeps the stores before an object's constructor and
@@ -573,18 +634,269 @@ fn a_replaced_global_delete_loses_the_destructors_stores() {
     }
 }
 
+/// The known limit of `-fno-aggressive-loop-optimizations`
+/// (`docs/KNOWN_ISSUES.md` "Flags and attributes"), pinned as it is: g++
+/// prints 7 with the option. The loop runs past the end of an array.
+#[test]
+fn a_loop_past_an_array_uses_its_bound() {
+    const PROGRAM: &str = r#"
+        extern "C" int printf(const char *, ...);
+        int a[4];
+        int pad[100];
+        __attribute__((noinline)) int turns(int n) {
+            int c = 0;
+            for (int i = 0; i < n; i++) {
+                a[i] = 1;
+                c++;
+                if (i >= 6) break;
+            }
+            return c;
+        }
+        int main() { printf("%d\n", turns(8)); }
+    "#;
+    if !have_linker() {
+        return;
+    }
+    let host = host("gcc-options-loop-limit");
+    fs::write(host.root.join("loop.cpp"), PROGRAM).unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (optimize, printed) in [("-O0", "7\n"), ("-O2", "8\n")] {
+            let words = [level, optimize, "-fno-aggressive-loop-optimizations"];
+            assert_eq!(host.link_and_run(&[host.object("loop", &words)]), printed, "{words:?}");
+        }
+    }
+}
+
+/// `-fno-optimize-sibling-calls`: `dlsym(RTLD_NEXT, ...)` looks in the
+/// libraries after the one that its return address is in. As a jump out of
+/// `next_symbol` it would find the wrapper itself, 1.
+#[test]
+fn a_call_in_tail_position_returns_to_its_caller() {
+    const WRAPPER: &str = r#"
+        extern "C" void *dlsym(void *, const char *);
+        extern "C" int version() { return 1; }
+        extern "C" void *next_symbol(const char *name) { return dlsym((void *)-1l, name); }
+    "#;
+    const MAIN: &str = r#"
+        extern "C" int printf(const char *, ...);
+        extern "C" void *next_symbol(const char *);
+        int main() {
+            auto next = (int (*)())next_symbol("version");
+            printf("%d\n", next ? next() : -1);
+        }
+    "#;
+    if !have_linker() {
+        return;
+    }
+    let host = host("gcc-options-sibling");
+    fs::write(host.root.join("real.cpp"), "extern \"C\" int version() { return 2; }\n").unwrap();
+    fs::write(host.root.join("wrapper.cpp"), WRAPPER).unwrap();
+    fs::write(host.root.join("start.cpp"), MAIN).unwrap();
+    let library = |name: &str, words: &[&str]| {
+        let object = host.object(name, &[words, &["-fPIC"]].concat());
+        let library = text(&host.root.join(format!("lib{name}.so")));
+        let mut link = std::process::Command::new(LINKER);
+        assert!(link.args(["-shared", &object, "-o", &library]).status().unwrap().success());
+        library
+    };
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for optimize in ["-O0", "-O1", "-O2", "-O3"] {
+            let words = [level, optimize, "-fno-optimize-sibling-calls"];
+            let start = host.object("start", &[level, optimize]);
+            // The last one is needed though nothing names a symbol of it.
+            let objects = [
+                start,
+                "-Wl,--no-as-needed".to_owned(),
+                library("wrapper", &words),
+                library("real", &[level]),
+            ];
+            assert_eq!(host.link_and_run(&objects), "2\n", "{words:?}");
+        }
+    }
+}
+
+/// `-falign-functions=<n>` and its other spellings: the addresses of
+/// functions of different sizes.
+#[test]
+fn addresses_of_functions() {
+    const PROGRAM: &str = r#"
+        extern "C" int printf(const char *, ...);
+        volatile int v;
+        __attribute__((noinline)) void one() { v = 1; }
+        __attribute__((noinline)) void two() { v = 1; v = 2; }
+        __attribute__((noinline)) static void three() { v = 1; v = 2; v = 3; v = 4; }
+        struct S { __attribute__((noinline)) static void four() { v = v * 3; v = v / 7; } };
+        int main() {
+            one(), two(), three(), S::four();
+            unsigned long all = 0;
+            void (*functions[])() = {one, two, three, S::four};
+            for (auto f : functions) all |= (unsigned long)f;
+            printf("%lu\n", all % 256);
+        }
+    "#;
+    if !have_linker() {
+        return;
+    }
+    let host = host("gcc-options-align");
+    fs::write(host.root.join("align.cpp"), PROGRAM).unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for options in [
+            &["-falign-functions=256"][..],
+            &["-falign-functions=129"],
+            &["-falign-functions=256:128", "-fno-align-functions"],
+            &["-malign-functions=8"],
+            &["-falign-functions=256", "-malign-functions=2"],
+            &["-malign-functions=2", "-falign-functions=2", "-falign-functions=256:4:16"],
+        ] {
+            let words = [&[level, "-O2"], options].concat();
+            assert_eq!(host.link_and_run(&[host.object("align", &words)]), "0\n", "{words:?}");
+        }
+    }
+}
+
+/// What kiln does stays in the command, and only GCC's own spellings need a
+/// GCC driver.
+#[test]
+fn what_kiln_does() {
+    let host = host("gcc-options-done");
+    let every_program = ["-fno-optimize-sibling-calls", "-falign-functions=64"];
+    let words = [&every_program[..], &["-falign-functions=64:32", "-malign-functions=6"]].concat();
+    assert_eq!(host.ignored(&words), [""; 0]);
+    assert_eq!(Args::parse_as(&host.gxx, &strings(&words)).argv, words);
+    for program in ["kiln++", "clang++"] {
+        assert_eq!(host.check(program, &every_program), (0, String::new()));
+        for option in &words[2..] {
+            let error = format!("{program}: error: unknown argument: '{option}'\n");
+            assert_eq!(host.check(program, &[option]), (1, error));
+        }
+    }
+    for program in [&*host.gxx, "clang++"] {
+        for value in ["x", "", "65537", "-1"] {
+            let (code, err) = host.check(program, &[&format!("-falign-functions={value}")]);
+            let wanted =
+                format!("error: invalid integral value '{value}' in '-falign-functions={value}'\n");
+            assert!(code == 1 && err.ends_with(&wanted), "{err}");
+        }
+    }
+}
+
+/// The options that change the code.
+const DONE: [&[&str]; 4] =
+    [&[], &["-fno-optimize-sibling-calls"], &["-falign-functions=64"], &["-malign-functions=5"]];
+
+/// Two commands that differ in them share no snapshot of a precompiled
+/// header and no context hash.
+#[test]
+fn a_build_depends_on_what_kiln_does() {
+    let host = host("gcc-options-identity");
+    let header = text(&host.root.join("h.h"));
+    let pch = text(&host.root.join("h.pch"));
+    fs::write(&header, "const int mark = 1;\n").unwrap();
+    fs::write(&host.main, "static const int copy = mark;\n").unwrap();
+    let note = |options: &[&str], more: &[&str]| {
+        let words = [&[TARGET, "-fkiln-pch-snapshot", "-v"], options, more].concat();
+        let (code, err) = run(&host.gxx, &words);
+        assert_eq!(code, 0, "{err}");
+        let mut notes = err.lines().filter_map(|l| Some(l.split_once("': snapshot ")?.1));
+        notes.next().unwrap().to_owned()
+    };
+    let sets = DONE;
+    let mut hashes = Vec::new();
+    for writer in sets {
+        assert_eq!(note(writer, &["-x", "c++-header", &header, "-o", &pch]), "written");
+        for reader in sets {
+            let note = note(reader, &["-include-pch", &pch, "-fsyntax-only", &host.main]);
+            let used = note == "matches; restoring it";
+            assert_eq!(used, writer == reader, "{writer:?} {reader:?}: {note}");
+        }
+        hashes.push(context_hash(&host, writer));
+    }
+    for (i, hash) in hashes.iter().enumerate() {
+        assert!(!hashes[..i].contains(hash), "{:?}", sets[i]);
+    }
+}
+
+/// Nor does a session go on with another value.
+#[test]
+fn a_session_compares_them() {
+    let host = host("gcc-options-session");
+    let options = || {
+        let mut options = FrontEndOptions::default();
+        options.decl_extents = true;
+        options.record_lookups = true;
+        options
+    };
+    let command =
+        |words: &[&str]| strings(&[&[TARGET, "-fsyntax-only", &*host.main], words].concat());
+    let sets = DONE;
+    for one in sets {
+        let parsed = run_front_end(&host.gxx, &command(one), options(), |fe| {
+            let config = ExactPathConfig::from_front_end(fe);
+            sets.map(|other| {
+                let edit = ExactPathEdit::default();
+                let words = command(other);
+                let (ast, sm) = (fe.ast, fe.sm);
+                let run =
+                    run_exact_path(ast, sm, &config, &host.gxx, &words, options(), &edit, |_| ());
+                match run {
+                    Ok(_) => true,
+                    Err(ExactPathError::ConfigMismatch { .. }) => false,
+                    Err(other) => panic!("{other:?}"),
+                }
+            })
+        });
+        assert_eq!(parsed.unwrap().value, Some(sets.map(|other| other == one)), "{one:?}");
+    }
+}
+
+/// A module file is taken with any value, and an inline function of the
+/// module gets the importer's.
+#[test]
+fn an_importer_decides() {
+    let host = host("gcc-options-module");
+    let module = text(&host.root.join("m.cppm"));
+    let bmi = text(&host.root.join("m.pcm"));
+    let source = "export module m;\nexport inline int one(int x) { return x; }\n";
+    fs::write(&module, source).unwrap();
+    fs::write(&host.main, "import m;\nint use() { return one(9); }\n").unwrap();
+    let import = format!("-fmodule-file=m={bmi}");
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for producer in DONE {
+            let words = [TARGET, level, "-std=c++20", "--precompile", &module, "-o", &bmi];
+            let words = [&words[..], producer].concat();
+            assert_eq!(run(&host.gxx, &words), (0, String::new()));
+            for (importer, wanted) in DONE.into_iter().zip([(0, ""), (2, ""), (0, "64"), (0, "32")])
+            {
+                let words = [TARGET, level, "-std=c++20", &*import, &*host.main];
+                let words = [&words[..], &["-S", "-emit-llvm", "-o", "-"]].concat();
+                let (code, ir, err) = output(&host.gxx, &[&words[..], importer].concat());
+                assert_eq!((code, &*err), (0, ""), "{producer:?} {importer:?}");
+                let one = ir.lines().find(|l| l.starts_with("define linkonce_odr")).unwrap();
+                let align = one.split_once(" align ").map_or("", |(_, rest)| &rest[..2]);
+                let attributes = ir.matches("\"disable-tail-calls\"=\"true\"").count();
+                assert_eq!((attributes.min(2), align), wanted, "{producer:?} {importer:?}\n{ir}");
+            }
+        }
+    }
+}
+
 /// A `-MJ` fragment names kiln as its program, which does not know them.
 #[test]
 fn a_fragment_leaves_them_out() {
     let host = host("gcc-options-mj");
-    let fragments =
-        [&["-fno-lifetime-dse", "--param", "inline-unit-growth=40"][..], &[]].map(|w| {
-            let fragment = text(&host.root.join("fragment.json"));
-            let (code, err) = host.check(&host.gxx, &[w, &["-MJ", &*fragment]].concat());
-            assert_eq!(code, 0, "{err}");
-            fs::read_to_string(fragment).unwrap()
-        });
+    let fragments = [
+        &["-fno-lifetime-dse", "--param", "inline-unit-growth=40"][..],
+        &[],
+        &["-malign-functions=6"],
+    ]
+    .map(|w| {
+        let fragment = text(&host.root.join("fragment.json"));
+        let (code, err) = host.check(&host.gxx, &[w, &["-MJ", &*fragment]].concat());
+        assert_eq!(code, 0, "{err}");
+        fs::read_to_string(fragment).unwrap()
+    });
     assert_eq!(fragments[0], fragments[1]);
+    assert_eq!(fragments[0], fragments[2]);
     assert!(fragments[0].contains("-fsyntax-only"), "{}", fragments[0]);
 }
 
@@ -669,11 +981,11 @@ fn the_check_with_some_compilers() {
     let found = |line: &str| (Some(1), line.to_owned());
     assert_eq!(
         changed(&all, "-fmoved", "*-fno-both*"),
-        found("no longer safe to ignore: ignored optimizer plain,no 13,14 - -fboth: now macros")
+        found("no longer safe to take: ignored optimizer plain,no 13,14 - -fboth: now macros")
     );
     assert_eq!(
         changed(&format!("{both} -fnever"), "-fmoved -fgone", "none"),
-        found("no longer safe to ignore: ignored optimizer plain,no 13 - -fgone: now other")
+        found("no longer safe to take: ignored optimizer plain,no 13 - -fgone: now other")
     );
     assert_eq!(
         changed(&format!("{all} -fadded"), "-fmoved", "none"),

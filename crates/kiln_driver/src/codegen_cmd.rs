@@ -234,6 +234,8 @@ fn codegen_flag_options(a: &Args, cpu: Option<String>, x86: bool) -> CodegenOpti
         trapv_handler: f.trapv_handler(),
         wrapv_pointer: f.wrapv_pointer(a.predef.clang_compat == ClangCompat::Clang22),
         null_pointer_is_valid: f.null_pointer_is_valid(),
+        disable_tail_calls: f.disable_tail_calls,
+        function_align: f.function_align(),
         no_builtin: a.no_builtin(),
         no_builtin_fns: a.no_builtin_fns(),
         target_cpu: cpu,

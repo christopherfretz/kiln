@@ -2230,6 +2230,10 @@ fn codegen_flags_classes() {
         &["-fstrict-overflow"],
         &["-fno-delete-null-pointer-checks"],
         &["-fdelete-null-pointer-checks"],
+        &["-foptimize-sibling-calls"],
+        &["-fno-optimize-sibling-calls"],
+        &["-falign-functions=0"],
+        &["-falign-functions=32"],
         &["-Wp,-D_FORTIFY_SOURCE=2"],
         &["-Xpreprocessor", "-DX=1"],
         // WP-813: `-fcf-protection` other than `none` is x86-only.

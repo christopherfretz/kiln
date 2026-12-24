@@ -2168,6 +2168,8 @@ impl Args {
                     Some(GccOption::MissingValue) => {
                         a.errors.push(ArgError::MissingValue(arg.to_owned()));
                     }
+                    // It stays in the command, which it changes.
+                    Some(GccOption::Honoured(option)) => option.set(&mut a.codegen),
                     Some(GccOption::Ignored(option)) => {
                         ignored.push(i - 1);
                         a.gcc_ignored_options.push(option);
