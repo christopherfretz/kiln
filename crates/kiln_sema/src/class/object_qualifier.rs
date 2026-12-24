@@ -47,14 +47,12 @@ pub(crate) enum PatternObject {
     /// A member or local class of the template: known, but another one in a
     /// specialization ([`Sema::is_open_object_class`]).
     Class,
-    /// `t<P...>` with class template `t`'s own parameters: the current
-    /// instantiation inside `t`.
-    OwnArgs(DeclId),
-    /// `x` of `x->`, itself of a member or local class.
+    /// The same for `x` of `x->` when `x` itself has the class.
     ArrowClass,
-    /// `x` of `x->`, itself of a class template specialization written out
-    /// (`C<T> &x`, `C<T *> &x`): the type as written.
-    ArrowSpec(QualType),
+    /// A class template specialization written out (`C<T>`, `C<T *>`; the
+    /// type as written): the current instantiation inside the template or
+    /// partial specialization that it names.
+    Spec(QualType),
 }
 
 impl Sema<'_, '_> {
@@ -162,7 +160,7 @@ impl Sema<'_, '_> {
     pub(crate) fn pattern_object(&self, bt: QualType, arrow: bool) -> PatternObject {
         let t = &self.ast.types;
         let of_class = arrow && !t.is_pointer(bt);
-        let obj = if arrow && !of_class { t.pointee(bt).unwrap_or(bt) } else { bt };
+        let obj = if of_class { bt } else { t.pointee(bt).filter(|_| arrow).unwrap_or(bt) };
         if !t.is_dependent(obj) {
             return PatternObject::Known;
         }
@@ -176,25 +174,16 @@ impl Sema<'_, '_> {
             };
         }
         let canon = t.canonical(obj);
-        for ty in [obj, canon] {
-            if let TypeView::TemplateSpecialization { name, args, .. } = t.view(ty.ty())
-                && let Some(td) = t.template_decl(name)
-                && self.kind_of(td) == DeclKind::ClassTemplate
-            {
-                if of_class {
-                    return PatternObject::ArrowSpec(obj);
-                }
-                if self.names_own_args(td, args) {
-                    return PatternObject::OwnArgs(td);
-                }
-            }
-        }
-        PatternObject::Dependent
+        let spec = [obj, canon].into_iter().any(|ty| {
+            matches!(t.view(ty.ty()), TypeView::TemplateSpecialization { name, .. }
+                if t.template_decl(name).is_some_and(|d| self.kind_of(d) == DeclKind::ClassTemplate))
+        });
+        if spec { PatternObject::Spec(obj) } else { PatternObject::Dependent }
     }
 
     /// Whether the current context is in class `c`, or in a friend defined in
     /// it (whose own context is the namespace).
-    pub(crate) fn encloses_lexically(&self, c: DeclId) -> bool {
+    pub(crate) fn encloses_with_friends(&self, c: DeclId) -> bool {
         let c = self.ast.first(c);
         let mut cur = Some(self.ctx);
         for _ in 0..10_000 {
@@ -204,7 +193,9 @@ impl Sema<'_, '_> {
             }
             // A specialization of a friend template: the template is in `c`.
             let d = self.ast.spec_info(d).map_or(d, |(_, i)| i.template);
-            cur = self.ast.decls.lexical_ctx(d);
+            // Of a member defined outside its class, the class.
+            let class = |&x: &DeclId| kiln_ast::assoc::is_class_kind(self.kind_of(x));
+            cur = self.ast.decls.lexical_ctx(d).filter(class).or(self.ast.decls.get(d).ctx());
         }
         false
     }

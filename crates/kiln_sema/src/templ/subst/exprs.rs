@@ -12,6 +12,7 @@ use kiln_ast::expr::{
 use kiln_ast::ids::{ArgListId, NnsId, RawId};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::reflect::Reflectee;
+use kiln_ast::templates::PartialSpecInfo;
 use kiln_ast::types::{ArgView, BuiltinType, Nns, TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
@@ -3185,10 +3186,11 @@ impl Substituter<'_, '_, '_> {
     /// object's class again ([`Self::relook_member_root`]): the object is
     /// type-dependent and no class was known at the definition
     /// ([`Sema::begin_member_qualifier`]'s `MemberScope::Dependent`).
-    /// [`PatternObject::OwnArgs`] when the object is `t<P...>`, the current
-    /// instantiation if the instantiated function is a member of the
-    /// specialization the object becomes (`this->acme::B::f()`, `p->...`
-    /// with `p` an `S*` in `S`: the class was known at the definition,
+    /// [`PatternObject::Spec`] when the object is a `C<...>` written out,
+    /// the current instantiation if the instantiated function is a member
+    /// or a friend of the specialization the object becomes
+    /// (`this->acme::B::f()`, `p->...` with `p` a `C<T *> *` in the partial
+    /// specialization `C<T *>`: the class was known at the definition,
     /// looked up there, and its qualifier stands, as clang's
     /// `BuildCXXNestedNameSpecifier` with the current instantiation as
     /// the lookup context).
@@ -3198,36 +3200,31 @@ impl Substituter<'_, '_, '_> {
 
     /// Whether the qualifier of a member access whose pattern object was
     /// `relook` is looked up again on substituted object `base`: not for
-    /// a known class, nor for `own<P...>` when `base` is the specialization
-    /// of `own` that encloses the function being instantiated (the
-    /// pattern's object was the current instantiation).
+    /// a known class, nor when the pattern's object was the current
+    /// instantiation: the class of `base` encloses the function being
+    /// instantiated (or the friend's definition) and is instantiated from
+    /// what the pattern's type names.
     fn relook_applies(&self, relook: PatternObject, base: ExprId, arrow: bool) -> bool {
         let t = &self.sema.ast.types;
         let bt = self.sema.ety(base);
-        let obj = match relook {
-            PatternObject::Known => return false,
-            PatternObject::Dependent => return true,
-            // `x` itself, before its `operator->`.
-            PatternObject::ArrowClass | PatternObject::ArrowSpec(_) => Some(bt),
-            _ if arrow => t.pointee(bt).or_else(|| t.element(bt)),
-            _ => Some(bt),
+        // `x` itself for `x->` on a class, before its `operator->`.
+        let obj = match t.pointee(bt).or_else(|| t.element(bt)) {
+            Some(o) if arrow => o,
+            _ => bt,
         };
-        let Some(rec) = obj.and_then(|o| t.as_record(o)) else { return true };
-        let ast = &self.sema.ast;
-        let rec = ast.definition(rec).unwrap_or(rec);
-        let encloses = self.sema.encloses(rec, self.sema.ctx);
+        let Some(rec) = t.as_record(obj) else {
+            return !matches!(relook, PatternObject::Known);
+        };
+        let rec = self.sema.ast.definition(rec).unwrap_or(rec);
         match relook {
-            PatternObject::OwnArgs(own) => {
-                let from = ast
-                    .spec_info(rec)
-                    .or_else(|| ast.spec_info(ast.first(rec)))
-                    .map(|(_, i)| i.template);
-                !(from.is_some_and(|f| ast.first(f) == ast.first(own)) && encloses)
+            PatternObject::Known => false,
+            PatternObject::Dependent => true,
+            PatternObject::Class | PatternObject::ArrowClass => {
+                !self.sema.encloses(rec, self.sema.ctx)
             }
-            PatternObject::ArrowSpec(ty) => {
-                !((encloses || self.sema.encloses_lexically(rec)) && self.names_pattern_of(ty, rec))
+            PatternObject::Spec(ty) => {
+                !(self.sema.encloses_with_friends(rec) && self.names_pattern_of(ty, rec))
             }
-            _ => !encloses,
         }
     }
 
@@ -3236,27 +3233,21 @@ impl Substituter<'_, '_, '_> {
     /// that `rec`, which `ty` became, was instantiated from
     /// ([temp.dep.type]/1.2, /1.3).
     fn names_pattern_of(&self, ty: QualType, rec: DeclId) -> bool {
+        use kiln_ast::types::TypeView;
         let ast = &self.sema.ast;
-        let mut q = ty;
-        let args = loop {
-            if let kiln_ast::types::TypeView::TemplateSpecialization {
-                args, alias: false, ..
-            } = ast.types.view(q.ty())
-            {
-                break args;
-            }
-            let n = ast.types.desugar_once(q);
-            if n == q {
-                return false;
-            }
-            q = n;
+        // The canonical type has the default arguments that `ty` omits
+        // (`Sema::dependent_class_spec_type`).
+        let TypeView::TemplateSpecialization { args, .. } =
+            ast.types.view(ast.types.canonical(ty).ty())
+        else {
+            return false;
         };
         let mut cur = rec;
         // A member class template's is instantiated with the class around it.
         for _ in 0..64 {
             let Some(p) = self.pattern_of_inst_class(cur) else { return false };
             let named = match ast.partial_spec_info(p) {
-                Some((_, i)) => self.names_partial_args(args, i.args),
+                Some((_, i)) => self.names_partial_args(args, i),
                 None => {
                     ast.described_template(p).is_some_and(|t| self.sema.names_own_args(t, args))
                 }
@@ -3269,13 +3260,10 @@ impl Substituter<'_, '_, '_> {
         false
     }
 
-    /// Whether the arguments `written` of the pattern are those of a partial
-    /// specialization, `partial`, given that both are the same once
+    /// Whether the arguments `written` of the pattern are those of partial
+    /// specialization `partial`, given that both are the same once
     /// substituted: only what depends on a template parameter can differ.
-    /// An argument that is not written is the default one, which cannot be
-    /// told here from another that became the same; it counts as the same.
-    fn names_partial_args(&self, written: ArgListId, partial: ArgListId) -> bool {
-        use kiln_ast::types::ArgView;
+    fn names_partial_args(&self, written: ArgListId, partial: &PartialSpecInfo) -> bool {
         let t = &self.sema.ast.types;
         let flat = |l: ArgListId| {
             t.args(l).iter().flat_map(|a| match a.view() {
@@ -3284,14 +3272,10 @@ impl Substituter<'_, '_, '_> {
             })
         };
         let fixed = |a| !t.arg_flags(a).intersects(TypeFlags::DEPENDENT_INSTANTIATION);
-        let mut written = flat(written);
-        flat(partial).all(|&p| match written.next() {
-            Some(&w) => t.canonical_arg(w) == t.canonical_arg(p) || (fixed(w) && fixed(p)),
-            None => !matches!(p.view(), ArgView::Type(q) if matches!(
-                t.view(q.ty()),
-                kiln_ast::types::TypeView::PackExpansion { .. }
-            )),
-        }) && written.next().is_none()
+        flat(written).count() == flat(partial.args).count()
+            && flat(written)
+                .zip(flat(partial.args))
+                .all(|(&w, &p)| t.canonical_arg(w) == t.canonical_arg(p) || (fixed(w) && fixed(p)))
     }
 
     /// The object of member access `e`, substituted as `base`, before the

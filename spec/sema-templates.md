@@ -5319,9 +5319,30 @@ here because the GCC cases reaching them are template tests:
     base can hide it.
 
   The class that encloses the access (`this->N::f()`, `p->N::f()` with
-  `p` an `S *` in `S`, in a friend defined in `S` too) is the current
-  instantiation, or as a local class cannot change without its member
-  function, and is not open.
+  `p` an `S *` in `S`) is the current instantiation, or as a local class
+  cannot change without its member function, and is not open: the
+  definition's `N` stands, also when the class has a dependent base with
+  another `N`. So it does for the pattern of a class template, partial
+  specialization or member class template in a friend (or friend template)
+  defined in it, and for the class written out with its own arguments
+  ([temp.dep.type]/1.1, /1.3): `C<T>` in the primary template, `C<T *>`
+  in the partial specialization `C<T *>`, `C<T, int, Ts...>`, an alias of
+  these. Any other arguments (`C<U>` in a member template of `C<T>`, also
+  where `U` becomes `T`; `C<T, I + 0>`) name an unknown specialization,
+  and `N` is looked up again.
+
+  *How the instantiation tells.* Nothing is stored at the definition. The
+  substitution compares the type that the pattern's object has with the
+  class that it becomes (`Substituter::relook_applies`): the object was
+  the current instantiation if the class encloses the instantiated
+  function (`Sema::encloses_with_friends`: for a friend, the class it is
+  defined in) and the written arguments are those of the template or
+  partial specialization from which the class is instantiated
+  (`Substituter::names_pattern_of`; a member class template's is reached
+  through the instantiations of the classes around it). The arguments
+  compared are the canonical type's, which holds the default ones that
+  the source omits: `C<T *>` names the partial specialization
+  `C<T *, T *>` with `class U = T`, but `C<T *, U>` never.
 
   For `x->N::B::m()` on an `x` of class type, which is
   `x.operator->()->N::B::m()` ([over.ref]/1), the class of `x` itself
