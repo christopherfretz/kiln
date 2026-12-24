@@ -26587,8 +26587,9 @@ mod tests {
     }
 
     /// WP-6088: a `Deduction` key may have a row on a resolved name of a
-    /// member's qualifier or destructor name in its region, and on no other
-    /// resolved name there, nor on any name outside it.
+    /// member's qualifier or destructor name in its region, unless the row says
+    /// what the definition found, and on no other resolved name there, nor on
+    /// any name outside it. The same for its failure point.
     #[test]
     fn verifier_accepts_rows_on_relooked_member_qualifiers_only() {
         use kiln_ast::QualType;
@@ -26654,6 +26655,10 @@ mod tests {
                 flags: REF_UNRESOLVED,
                 how: RefLookup::None,
             });
+            // `A` found where the definition found it is no answer of a lookup in
+            // the object's class.
+            let own = SubstRef { entity: Some(tu), flags: 0, ..rows[0] };
+            let rows = [&rows[..], &[own]].concat();
             s.set_verify_written_substitutions(true);
             let _ = s.ast.written_refs.commit_subst_with_account(
                 SubstKind::Deduction,
@@ -26673,6 +26678,26 @@ mod tests {
                     ..SubstAccountCommit::default()
                 },
             );
+            // A key that failed at the parameter's type.
+            let other_args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::ERROR)]);
+            let _ = s.ast.written_refs.commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Failed,
+                tu,
+                other_args,
+                DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
+                &[],
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    failure: Some(SubstFail {
+                        entry: Some(p),
+                        child: SubstFail::NO_CHILD,
+                        reason: FailReason::MISMATCH,
+                    }),
+                    ..SubstAccountCommit::default()
+                },
+            );
             s.report_written_ref_faults();
             let outside: Vec<String> = sink
                 .take()
@@ -26680,10 +26705,12 @@ mod tests {
                 .map(|d| d.message)
                 .filter(|m| m.contains("outside its recorded region"))
                 .collect();
-            assert_eq!(outside.len(), 4, "{outside:?}");
-            for (w, m) in [p, q, c, x].into_iter().zip(&outside) {
+            assert_eq!(outside.len(), 6, "{outside:?}");
+            for (w, m) in [p, q, c, x, a].into_iter().zip(&outside) {
                 assert!(m.contains(&format!("row entry {} is", w.index())), "{outside:?}");
             }
+            let failure = format!("failure entry {} is", p.index());
+            assert!(outside[5].contains(&failure), "{outside:?}");
         });
     }
 

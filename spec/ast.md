@@ -20387,8 +20387,9 @@ are there), account and attempt fields, and the expanded nodes
 (sorted). The identity index is rebuilt. An invalid restore includes
 key runs that fail to tile the rows in order, a repeated identity, an
 outcome incompatible with its kind (§18.14 and §18.14.12), a row with
-an out-of-range or non-`DEPENDENT` entry, an out-of-range set or an
-expanded node outside the pattern. Each key needs one root span.
+an out-of-range entry, a row or a failure point on a non-`DEPENDENT` entry
+that `subst_resolved_entry_ok` refuses (§18.14.11, WP-6088), an out-of-range
+set or an expanded node outside the pattern. Each key needs one root span.
 Those spans must tile the slots in key order, and every slot tag must
 be known. A `PartialMatch` root has `Args` slots followed by `Type`
 or `NotReached` slots. When the match failed, and only then, `Failed` can
@@ -23137,11 +23138,31 @@ qualifier, or a name of its destructor name, that the definition resolved and
 the substitution found as something else in the object's class (`A` of
 `dv<T *>()->A::size`, §18.9.1) has a row on an entry that is not dependent.
 A row on any other resolved name is still a fault.
+`WrittenRefs::subst_resolved_entry_ok(ast, id, entry, row)` is that
+exception, for every kind of key and for a failure point; the reader of a
+snapshot (§18.14.5) asks the same function. The entry and the member it
+belongs to are in one span of the key's region. An expanded row, a key with
+foreign rows and a key without a recorded region have no span to compare
+with, so there only the form counts. The row names a declaration with the
+name of the entry, or nothing; it names the declaration that the definition
+found only if it was found as a member (`how=member`) or in a naming class
+(`dv<T *>()->Q::B::~B()` where the class has another `Q`, derived from the
+definition's).
+Two faults are not found. The object's class is not in a row, so a row that
+names a declaration of the right name which is no member of that class is
+accepted. And where one part of the region has the same name before two
+members (`dv<T *>()->A::q[dv<T *>()->A::size]`), a row of the first `A` that
+stands on the second is accepted.
 `subst_region` yields only the entries that need an account, so it does not
-have this one; `WrittenRefs::subst_region_contains(ast, id, entry)` says that
+have such an entry; `WrittenRefs::subst_region_contains(ast, id, entry)` says that
 it is written in the region. A reader that wants every lookup of the key
-reads `subst_rows(id)`, not the rows of the region's entries (WP-6088;
-`tests/conformance/written_refs/failed-deduction-member-qualifier-relooked.cpp`).
+reads `subst_rows(id)`, not the rows of the region's entries. One lookup is
+not there: `subst_rows(id)` has no row for a first name of a member qualifier
+that the object's class does not have (§18.9.1), although a base class that
+gains the name changes the answer (WP-6088;
+`tests/conformance/written_refs/failed-deduction-member-qualifier-relooked.cpp`,
+`failed-deduction-member-qualifier-relooked-forms.cpp`,
+`keys-member-qualifier-relooked.cpp`).
 Because deduction executes in non-lexical phases,
 omits unused template defaults, defers non-local `noexcept(expr)` per DR1330,
 and delegates associated constraints to `Satisfaction` keys, `Deduction` keys
