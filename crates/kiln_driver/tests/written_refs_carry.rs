@@ -19057,7 +19057,7 @@ static_assert(hw_chain_h_A<int>::value == want);
 ///
 /// `plain` is charged too: the trait of `Cw` completes `D6C`, whose base a
 /// template chooses, and another specialization of `Pick` flips the answer
-/// (`holder_charges_*` in crates/kiln_parse/tests/written_refs.rs run that
+/// (`holder_charges_*` in `crates/kiln_parse/tests/written_refs.rs` run that
 /// twin). In `clean` the trait completes nothing.
 #[test]
 fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
