@@ -4805,7 +4805,12 @@ impl Sema<'_, '_> {
     /// The innermost namespace (or the translation unit) enclosing the
     /// current context.
     pub(crate) fn enclosing_namespace(&self) -> Option<DeclId> {
-        let mut ns = self.ctx;
+        self.namespace_around(self.ctx)
+    }
+
+    /// The innermost namespace that is or encloses context `ns`, past a
+    /// linkage specification or an `export` block.
+    pub(crate) fn namespace_around(&self, mut ns: DeclId) -> Option<DeclId> {
         for _ in 0..10_000 {
             if matches!(
                 self.ast.decls.get(ns).kind(),

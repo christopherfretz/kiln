@@ -239,11 +239,12 @@ impl Sema<'_, '_> {
         // namespace. kiln and clang take one found in an inline namespace
         // of it for that, and clang drops the attributes; for g++ the friend
         // declares another template.
+        let namespace =
+            |c: Option<DeclId>| c.and_then(|c| self.namespace_around(c)).map(|n| self.ast.first(n));
         let deeper = template
             && self.ast.decls.get(d).misc().friend() != FriendKind::None
             && self.ast.decls.lexical_ctx(d) == Some(self.ctx)
-            && self.ast.decls.get(first).ctx().map(|c| self.ast.first(c))
-                != Some(self.ast.first(self.enclosing_namespace().unwrap_or(self.ast.tu)));
+            && namespace(self.ast.decls.get(first).ctx()) != namespace(Some(self.ctx));
         if template && self.in_templated_class(Some(self.ctx)) || deeper {
             FriendRule::GivesNone
         } else {

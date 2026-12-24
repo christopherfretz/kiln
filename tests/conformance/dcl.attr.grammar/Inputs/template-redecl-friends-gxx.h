@@ -23,6 +23,11 @@ struct Outer::M { char c; int i; };
 template <class T> struct Outer::MT { char c; T i; };
 CHECK(Outer::M, 5, 1);
 CHECK(Outer::MT<int>, 5, 1);
+// A linkage specification around the first declaration is no namespace.
+extern "C++" { template <class T> struct Linkage; }
+struct FL { template <class T> friend struct PACKED Linkage; };
+template <class T> struct Linkage { char c; T i; };
+CHECK(Linkage<int>, 5, 1);
 template <class T> struct OuterTemplate {
   struct M;
   friend struct PACKED M;
