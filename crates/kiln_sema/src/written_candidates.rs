@@ -153,10 +153,15 @@ impl Sema<'_, '_> {
         args: &[ExprId],
     ) -> Option<Arc<CallLookup>> {
         let args: Vec<Option<ExprId>> = args.iter().map(|&e| self.lookup_operand(e)).collect();
+        // An operand no record compares fits any; one is the same expression,
+        // since a resolution has an operand of class or enumeration type.
         let hit = |l: &&Arc<CallLookup>| {
+            let mut pairs = l.operands.iter().zip(&args);
             l.name == name
                 && l.loc == loc
-                && l.operands.iter().zip(&args).all(|(a, b)| a.is_none() || b.is_none() || a == b)
+                && l.operands.len() == args.len()
+                && pairs.clone().all(|(a, b)| a.is_none() || b.is_none() || a == b)
+                && pairs.any(|(a, b)| a.is_some() && a == b)
         };
         self.written_walk_prov.call_lookups.0.iter().rev().find(hit).cloned()
     }
@@ -292,5 +297,41 @@ impl Sema<'_, '_> {
             let s = self.intern_cands(c, RefLookup::Unqualified, 0);
             self.ast.written_refs.set_token_less_ordinary_candidates(id, s);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two records at one location, `f - y` with `f` an overloaded name
+    /// (`None`) and `-x`. Each answers for its own operands only: the same
+    /// number of them, and at least one that is the same expression.
+    #[test]
+    fn a_record_answers_for_its_own_operands() {
+        crate::written_keys::tests::with_sema(|s| {
+            let loc = Loc::INVALID;
+            let mut operand = |ty, v| s.nttp_int_literal(ty, v, loc);
+            let (f, x) = (operand(QualType::INT, 1), operand(QualType::INT, 2));
+            let (y, z) = (operand(QualType::INT, 3), operand(QualType::INT, 4));
+            let overloaded = operand(QualType::OVERLOAD, 5);
+            let minus = DeclName::operator(OO::Minus);
+            let mut keep = |operands: &[Option<ExprId>]| {
+                let facts = (AssocSet::default(), 0, 0);
+                let operands = operands.iter().copied();
+                s.keep_call_lookup(minus, loc, operands, facts, Vec::new(), Vec::new());
+            };
+            keep(&[None, Some(y)]);
+            keep(&[Some(x)]);
+            // The number of operands of the record found.
+            let found =
+                |args: &[ExprId]| s.kept_call_lookup(minus, loc, args).map(|l| l.operands.len());
+            assert_eq!(found(&[f, y]), Some(2), "`f` is resolved when the row is made");
+            assert_eq!(found(&[x]), Some(1));
+            // As many operands: `x - z` is not `-x`.
+            assert_eq!(found(&[x, z]), None);
+            // One the same expression: `z - g`, `g` overloaded, is not `f - y`.
+            assert_eq!(found(&[z, overloaded]), None);
+        });
     }
 }

@@ -23614,7 +23614,7 @@ impl Sema<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::Sema;
     use crate::templ::stack::FrameKind;
     use crate::written_keys::KeyMode;
@@ -23625,7 +23625,7 @@ mod tests {
     use kiln_ast::{ArgListId, DeclId, RawId};
     use kiln_source::{Loc, Span};
 
-    fn with_sema(f: impl FnOnce(&mut Sema<'_, '_>)) {
+    pub(crate) fn with_sema(f: impl FnOnce(&mut Sema<'_, '_>)) {
         with_diagnostics(|s, _| f(s));
     }
 
