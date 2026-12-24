@@ -7560,11 +7560,21 @@ after selection and on any odr-use:
 - **In a template definition written in a discarded statement**
   (`Sema::in_discarded_template`, WP-5852: a generic lambda; in a template
   also the statement's plain lambdas and local classes) a variable is held
-  back likewise. An instantiation that keeps the expression odr-uses it then
-  (`var_use_held_back`, `mark_held_back_vars`): the variables of the
-  expression in the order they are written, before the functions it uses, as
-  they are queued in any other definition. Tests:
-  `temp.inst/discarded-generic-lambda-{start,order}-run.cpp`. In any other template
+  back likewise. An instantiation of the body that keeps the expression
+  odr-uses it then (`var_use_held_back`, `mark_held_back_vars`): the variables
+  of the expression in the order they are written, before what the functions
+  it uses name, unless the lambda's definition defined those already (for a
+  deduced return type). Beside a defaulted member that is not `constexpr`
+  clang and GCC have the other order
+  (`temp.inst/defaulted-noexcept-constructor-order-run.cpp`, WP-6326). The
+  lambda's default argument is not covered: at compat 19 its variables start
+  in reverse, or after what the body names
+  (`temp.inst/discarded-generic-lambda-default-arg-19-run.cpp`, WP-6326).
+  Converting the lambda to a function pointer in the statement instantiates
+  the body only if it can be `constexpr`, or at compat 19 where a pointer is
+  initialized (`temp.inst/discarded-generic-lambda-converted-run.cpp`,
+  WP-5982). Tests: `temp.inst/discarded-generic-lambda-{start,order}-run.cpp`.
+  In any other template
   definition a non-dependent name still queues the variable at once, although
   nothing may instantiate the template (clang waits; cured by WP-5674).
 - **`constexpr`, `consteval` or deduced-return specializations** are
