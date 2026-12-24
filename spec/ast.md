@@ -25348,17 +25348,34 @@ with that exception.
   part with no parameter of the template being deduced is not a skipped
   substitution. Text that was substituted before the failure is not
   skipped wherever it is written, by the rules under **What was reached**.
-- **`parameter-only`** is listed and does **not** count: a function
-  parameter's declared type or the return type that consists of one type
-  parameter of the template being deduced (or its pack expansion) with
-  nothing but `const`, `volatile`, `*`, `&` and `&&` around it. No name is
-  looked up for it and nothing is instantiated, so it can only fail softly
-  in a deduction that has failed already. The definition is closed. These
-  all count: an array, a function type, a pointer to member (`T C::*`,
-  `U T::*`), `T *__restrict`, `sizeof(T)`, `T()`, `decltype(t)`, any
-  template-id, an alias or alias template that names the parameter
-  (`Id<T>`), the type of a non-type template parameter, a default template
-  argument.
+- **`parameter-only`** is listed and does **not** count. No name is looked
+  up for such a part and nothing is instantiated, so it can only fail softly
+  in a substitution that has failed already. The definition is closed. It has
+  two forms:
+  - *In a deduction*, a function parameter's declared type or the return type
+    that consists of one type parameter of the template being deduced (or its
+    pack expansion) with nothing but `const`, `volatile`, `*`, `&` and `&&`
+    around it. These all count: an array, a function type, a pointer to
+    member (`T C::*`, `U T::*`), `T *__restrict`, `sizeof(T)`, `T()`,
+    `decltype(t)`, any template-id, an alias or alias template that names the
+    parameter (`Id<T>`), the type of a non-type template parameter, a default
+    template argument.
+  - *In a constraint* (WP-6247), an argument of the call `x.f(...)` that is
+    the last requirement of a requires-expression (alone or in
+    `{ } noexcept`), when no member `f` was found. The argument is a
+    parameter `u` of that requires-expression and no pack, or `static_cast`
+    of one to a reference to its own declared type (`static_cast<U &&>(u)`
+    with `U &&u`). For the cast, `U` is written as a type parameter of the
+    constrained template, which stands in no other template, and its argument
+    is an arithmetic type, an enumeration, `std::nullptr_t`, a pointer (not
+    one to a member), or a reference to one of these. Parentheses do not
+    matter. An argument without a template parameter leaves nothing open.
+    Every place behind the start of the requirement has to be one of these,
+    or the requirement counts.
+    g++ 13, 14 and 16.1 do go on into such arguments, and clang 19 and 22 do
+    not. So these count, because g++ completes the class there and a friend
+    defined in it is seen: a cast with a class `U`, with a reference to one
+    or with a pointer to member, and `sizeof(u)`.
 - **Unrecorded** is a name that was looked up and has no row. It is no
   skip and has its own count.
 - `cert=1`: **every lookup and substitution the standard performs for the
@@ -25405,9 +25422,18 @@ where kiln sees that it is there (**Known false certificates**, points 1 and 2).
   function's or a variable's; the object expression of a member; the operands
   of an operator; the arguments of a call by an unqualified name without
   template arguments that no declaration was chosen for, and of a call whose
-  overload resolution failed. An argument is substituted as a whole, whatever
-  its type depends on. This ground does not rest on an order the language
-  leaves open, and it is the only one inside a requirement of a constraint.
+  overload resolution failed. In a constraint that is also such a call by a
+  qualified name without template arguments (WP-6247), when the row of the
+  name has all the functions and function templates that the lookup at the
+  definition found, no function template among them can take that many
+  arguments, and no argument is a pack expansion. A template that can take
+  them may have a constraint that one level checks before the signature and
+  another does not, and that is in no line of the key: the arguments count
+  then, although they were substituted. They count too in a call of a static
+  member function, whose row does not say what was found. An argument is
+  substituted as a whole, whatever its type depends on. This ground does not
+  rest on an order the language leaves open, and it is the only one inside a
+  requirement of a constraint.
 - *It stands in an earlier requirement*, or in the parameters, of the
   requires-expression that failed. A requirement of another
   requires-expression is judged there.
@@ -25500,7 +25526,7 @@ word is a claim about what every supported compiler does.
 | `disjunct-after-satisfied` | the right side of `\|\|` in a constraint, skipped whole | yes |
 | `rest-of-declaration` | a later part of a function template's declaration, by the list below; not counted | yes |
 | `fold-element-after-deciding` | a fold element behind the one that decided | no |
-| `parameter-only` | a part that is nothing but a parameter, by the definition above; not counted | no |
+| `parameter-only` | a part that is nothing but a parameter, or a cast of one to its own type, by the definition above; not counted | no |
 | `unknown` | everything else | no |
 
 The words are never merged, and a place that cannot tell is `unknown`.

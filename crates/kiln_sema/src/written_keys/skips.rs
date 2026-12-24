@@ -550,13 +550,14 @@ impl Sema<'_, '_> {
                     let at = refs.get(w).range.lo;
                     !done.iter().any(|d| d.lo <= at && at < d.hi)
                 };
-                if let Some(at) = self.parameter_behind(
-                    self.region_names(s, |_, _| true)
-                        .map(|x| x.0)
-                        .filter(|&w| within(w) && open(w)),
-                    None,
-                    from.filter(|&p| range.lo <= p && p <= range.hi),
-                ) {
+                let names: Vec<WrittenRefId> = self
+                    .region_names(s, |_, _| true)
+                    .map(|x| x.0)
+                    .filter(|&w| within(w) && open(w))
+                    .collect();
+                let from = from.filter(|&p| range.lo <= p && p <= range.hi);
+                if let Some((at, word)) = self.left_in_requirement(s, e, from, &names) {
+                    let reason = if word == SkipReason::Unknown { reason } else { word };
                     operands.push(SkippedName::operand(at, reason));
                 }
             }
@@ -902,7 +903,7 @@ impl Sema<'_, '_> {
     /// the template name in front of the parameter if there is one, else the
     /// parameter. `own`: only parameters of that template level, without
     /// that many given ones.
-    fn parameter_behind(
+    pub(super) fn parameter_behind(
         &self,
         names: impl Iterator<Item = WrittenRefId>,
         own: Option<(u16, u16)>,
@@ -965,8 +966,10 @@ impl Sema<'_, '_> {
     /// The text of the expressions `roots` (in `range`, when one is given)
     /// that the lookups of `s` needed: the qualifier of a name, the object
     /// expression of a member, the operands of an operator, the arguments of
-    /// a call by an unqualified name that no declaration was chosen for and
-    /// of the call whose overload resolution failed. No lookup can take
+    /// a call by an unqualified name that no declaration was chosen for, of
+    /// such a call by a qualified name whose candidates are known
+    /// ([`Self::is_failed_qualified_call`]) and of the call whose overload
+    /// resolution failed. No lookup can take
     /// place before they are substituted, so this does not rest on an order
     /// between other parts, which the language does not give (a conversion
     /// to a type, a trailing return type, the operand of a fold).
@@ -1004,6 +1007,9 @@ impl Sema<'_, '_> {
                 RefRole::Expr | RefRole::Member if rejected || unqualified => {
                     self.expr_naming(roots, r.range.lo, RefRole::Expr)
                 }
+                RefRole::Expr if missed => self
+                    .expr_naming(roots, r.range.lo, RefRole::Expr)
+                    .filter(|&call| self.is_failed_qualified_call(row, call)),
                 RefRole::Member | RefRole::Operator => self.expr_naming(roots, r.range.lo, r.role),
                 _ => None,
             };
@@ -1127,7 +1133,7 @@ impl Sema<'_, '_> {
 
     /// The end of the template argument list that starts at `at`, by its
     /// text. `None` when there is none, or it cannot be read plainly.
-    fn template_args_end(&self, at: Loc) -> Option<Loc> {
+    pub(super) fn template_args_end(&self, at: Loc) -> Option<Loc> {
         let sm = self.diags.sm();
         let (file, off) = sm.offset_of(at)?;
         let text = sm.text(file).as_bytes();
@@ -1259,7 +1265,7 @@ impl Sema<'_, '_> {
     /// [`Sema::expr_range`] of `e`, up to the end of its last operand: the
     /// `)` of `sizeof (x)` is not stored, and the range of the expression, or
     /// of one that ends with it, would stop at `sizeof`.
-    fn whole_range(&self, e: ExprId) -> Span {
+    pub(super) fn whole_range(&self, e: ExprId) -> Span {
         let mut r = self.expr_range(e);
         let mut last = e;
         while self.ast.exprs.end_loc(last).is_none()
