@@ -49670,6 +49670,49 @@ template <class T> requires V<{constraint}> struct S {{ }};
     }
 }
 
+/// WP-5599: a `typeid` inside a `sizeof` evaluates nothing, so its variable is
+/// not instantiated and an ill-formed initializer takes nothing from the
+/// satisfaction key: the key is the one the well-formed twin has. It holds a
+/// row for `r` where `A<T, 15>` depends on `T`; else the row is the pattern's.
+/// Only the dependent, ill-formed one is charged, which is one charge too many.
+/// The twin of `expr.typeid/polymorphic-operand-constant-not-needed.cpp`.
+#[test]
+fn wp5599_unevaluated_typeid_in_a_constraint_keeps_the_certificate() {
+    for operand in ["typeid(A<{}, 15>::r)", "A<{}, 15>::r"] {
+        for (arg, rows) in [("int", 0), ("T", 1)] {
+            for init in ["p0", "T::none"] {
+                for compat in [19, 22] {
+                    let unit = format!(
+                        "\
+#pragma GCC diagnostic ignored \"-Wunevaluated-expression\"
+namespace std {{ class type_info {{ public: virtual ~type_info(); }}; }}
+struct P {{ constexpr virtual ~P() {{}} }};
+inline constexpr P p0{{}};
+template <class T, int N> struct A {{ static constexpr const P &r = {init}; }};
+template <class T> concept K = sizeof({}) > 0 && sizeof(T) > 0;
+static_assert(K<int>);
+",
+                        operand.replace("{}", arg)
+                    );
+                    let w = ConstraintKeys::parse(&unit, compat);
+                    let key = if arg == "T" && init == "T::none" {
+                        "<int> rows=1 unaccounted=1 cert=0".to_owned()
+                    } else {
+                        format!("<int> rows={rows} unaccounted=0 cert=1")
+                    };
+                    assert!(
+                        w.dump
+                            .lines()
+                            .any(|l| l.starts_with("keys  key=sat:K@") && l.ends_with(&key)),
+                        "compat={compat}, {key}:\n{unit}\n{}",
+                        w.dump
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// WP-5599: every form of a constraint that names a variable specialization
 /// or a static data member without a template parameter, in three versions of
 /// the variable's value: false, true, and made true by an explicit
