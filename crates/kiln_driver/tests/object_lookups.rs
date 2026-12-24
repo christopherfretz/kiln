@@ -369,6 +369,35 @@ int main() { S<D> s; return s.f() + s.g(&s); }
     });
 }
 
+/// The same where one specialization has the namespace and another a member of
+/// its base. Every compiler calls `legacy::B::m` in both; the rows say what the
+/// class has, and no query takes them as evidence.
+#[test]
+fn the_current_instantiation_with_a_member_in_one_specialization() {
+    let src = "\
+namespace legacy { struct B { int m() { return 1; } }; }
+struct D : legacy::B {};
+struct H { struct legacy { struct B { int m() { return 2; } }; }; };
+struct E : legacy::B, H, H::legacy::B {};
+template <class T> struct C : T { int t() { return this->legacy::B::m(); } };
+int u = C<D>{}.t() + C<E>{}.t();
+";
+    each_mode("object_lookup_this_two_specializations", src, |fe, what| {
+        let row = component(fe, 5, "legacy");
+        let site = fe.ast.written_refs.object_site(row).unwrap();
+        let outcomes: Vec<_> = site.rows().iter().map(|r| r.outcome.name()).collect();
+        assert_eq!(outcomes, ["not-found", "different"], "{what}");
+        for text in ["legacy", "B"] {
+            assert_refused(
+                fe,
+                component(fe, 5, text),
+                RequalReason::DependentMemberQualifier,
+                what,
+            );
+        }
+    });
+}
+
 /// The current instantiation without a dependent base has the members of its
 /// pattern: a new first name is looked up there, and nothing else changes.
 #[test]
@@ -439,9 +468,9 @@ fn a_new_first_name_on_the_current_instantiation() {
 }
 
 /// Another specialization of the class around the access is no current
-/// instantiation, one written out (`C<T>`) is an object of dependent type like
-/// any other, and a dependent base of the class or of one around it can
-/// have the new name.
+/// instantiation, one written out (`C<T>`) or deduced (`auto`) is an object of
+/// dependent type like any other, and a dependent base of the class or of one
+/// around it can have the new name.
 #[test]
 fn objects_beside_the_current_instantiation_refuse() {
     use RequalReason as R;
@@ -459,6 +488,16 @@ fn objects_beside_the_current_instantiation_refuse() {
         (
             "pointer_written_out",
             "template <class T> struct C : IB, None { int f(C<T> *p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }",
+            R::DependentMemberQualifier,
+        ),
+        (
+            "auto_pointer",
+            "template <class T> struct C : IB, None { int f() { auto p = this; return p->In::IB::m(); } }; int g() { return C<int>().f(); }",
+            R::DependentMemberQualifier,
+        ),
+        (
+            "auto_reference",
+            "template <class T> struct C : IB, None { int f() { auto &r = *this; return r.In::IB::m(); } }; int g() { return C<int>().f(); }",
             R::DependentMemberQualifier,
         ),
         (
