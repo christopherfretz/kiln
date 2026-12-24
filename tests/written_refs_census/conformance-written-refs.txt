@@ -7,14 +7,14 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 690  unswept:spec-replay 2
 written-rows-under-declared-performer=42
-extent-charges: a=380 b=335 c=327 d=475 e=69 f=15 g=3982 h=43 i=1571 j=86
-extent-drops: none=2230 blocked=530 repeat=46  by-decl: ns=2172 class=27 class-tmpl=28 fn=253 fn-tmpl=8 var=293 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
+extent-charges: a=380 b=335 c=328 d=475 e=69 f=15 g=3984 h=43 i=1571 j=86
+extent-drops: none=2232 blocked=530 repeat=46  by-decl: ns=2174 class=27 class-tmpl=28 fn=253 fn-tmpl=8 var=293 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=654 reason=20 cycle=0 dead=0
-operand-rows: made=3199 unkeyed=41 unattributed=0
+operand-rows: made=3200 unkeyed=41 unattributed=0
 discarded-only: keys=524 roots=776 more=3 unplaced=3
-kind=alias keys=2369 complete=939 certified=913 no-account=0 rows=1626 unkeyed=14 failed=61 rejected=0 diverged=3
+kind=alias keys=2371 complete=940 certified=914 no-account=0 rows=1627 unkeyed=14 failed=61 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 1429  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 1430  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=561 complete=232 certified=221 no-account=0 rows=522 unkeyed=0
@@ -1190,6 +1190,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=cleanenum::RT
   kind=alias unaccounted=1 no-account=0 tus=1 template=cleanin::RI
   kind=alias unaccounted=1 no-account=0 tus=1 template=cleanin::RT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=cleankey::K
   kind=alias unaccounted=1 no-account=0 tus=1 template=d_clsdefault_entity_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=d_fndefault_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=dfa::R

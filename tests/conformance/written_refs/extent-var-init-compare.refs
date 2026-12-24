@@ -897,6 +897,26 @@
 448:19-448:20  expr  'n' -> I<1>::n@16:50 q=448:15 in=static_assert@448:1
 448:29-448:31  nns  'rt' -> cleanenum::rt@447:7 in=static_assert@448:1 routes=ord(cleanenum@439:11->cleanenum::rt@447:7)
 448:33-448:34  expr  'n' -> I<1>::n@16:50 q=448:29 in=static_assert@448:1
+453:45-453:47  type  'Mb' -> cleankey::Mb@453:8 in=(anonymous)@453:49 how=injected
+454:13-454:15  type  'Mb' -> cleankey::Mb@453:8 in=cleankey::Op::m@454:16 routes=ord(cleankey@452:11->cleankey::Mb@453:8)
+454:41-454:43  type  'Op' -> cleankey::Op@454:8 in=(anonymous)@454:45 how=injected
+455:33-455:35  type  'Op' -> cleankey::Op@454:8 in=cleankey::K@455:26 routes=ord(cleankey@452:11->cleankey::Op@454:8)
+455:41-455:43  type  'Op' -> cleankey::Op@454:8 in=cleankey::K@455:26 routes=ord(cleankey@452:11->cleankey::Op@454:8)
+455:38-455:40  operator  '==' -> cleankey::Op::operator==@454:24 in=cleankey::K@455:26 how=member adl-ns=cleankey@452:11 adl-cls=cleankey::Op@454:8 adl-bring=cleankey@452:11<-cleankey::Op@454:8 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=cleankey::Op@454:8:()
+455:30-455:31  template  'I' -> I@16:25 in=cleankey::K@455:26 routes=ord(::->I@16:25)
+456:33-456:34  type  'T' -> T@456:17 in=cleankey::D@456:26
+456:40-456:41  type  'T' -> T@456:17 in=cleankey::D@456:26
+456:37-456:39  operator  '==' -> (dependent) in=cleankey::D@456:26 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+456:37-456:39  operator  '==' -> cleankey::Op::operator==@454:24 spec=cleankey::D@456:26 how=member adl-ns=cleankey@452:11 adl-cls=cleankey::Op@454:8 adl-bring=cleankey@452:11<-cleankey::Op@454:8 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=cleankey::Op@454:8:()
+456:37-456:39  operator  '==' -> cleankey::Op::operator==@454:24 key=alias:cleankey::D@456:26<cleankey::Op> how=member adl-ns=cleankey@452:11 adl-cls=cleankey::Op@454:8 adl-bring=cleankey@452:11<-cleankey::Op@454:8 routes=none
+456:30-456:31  template  'I' -> I@16:25 in=cleankey::D@456:26 routes=ord(::->I@16:25)
+457:11-457:12  template  'K' -> cleankey::K@455:26 in=cleankey::k@457:7 routes=ord(cleankey@452:11->cleankey::K@455:26)
+458:13-458:15  type  'Op' -> cleankey::Op@454:8 in=cleankey::d@458:7 routes=ord(cleankey@452:11->cleankey::Op@454:8)
+458:11-458:12  template  'D' -> cleankey::D@456:26 in=cleankey::d@458:7 routes=ord(cleankey@452:11->cleankey::D@456:26)
+459:15-459:16  nns  'k' -> cleankey::k@457:7 in=static_assert@459:1 routes=ord(cleankey@452:11->cleankey::k@457:7)
+459:18-459:19  expr  'n' -> I<1>::n@16:50 q=459:15 in=static_assert@459:1
+459:28-459:29  nns  'd' -> cleankey::d@458:7 in=static_assert@459:1 routes=ord(cleankey@452:11->cleankey::d@458:7)
+459:31-459:32  expr  'n' -> I<1>::n@16:50 q=459:28 in=static_assert@459:1
 keys  key=alias:above1::K@94:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:above1::K@94:26<int> place=written:template@100:11
 keys  key=alias:above1::K@94:26<int> root[0]=I<(Op{{}} == Op{{}}) ? 1 : 2>
@@ -1037,6 +1057,14 @@ keys  key=alias:cleanin::RT@434:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:cleanin::RT@434:26<int> place=written:template@436:12
 keys  key=alias:cleanin::RT@434:26<int> root[0]=I<t>
 keys  key=alias:cleanin::RT@434:26<int> unaccounted-misses=1
+keys  key=alias:cleankey::D@456:26<cleankey::Op> rows=1 unaccounted=0 cert=1
+keys  key=alias:cleankey::D@456:26<cleankey::Op> place=written:template@458:11
+keys  key=alias:cleankey::D@456:26<cleankey::Op> made=spec:456:37-456:39 operator '==' -> cleankey::Op::operator==@454:24 spec=cleankey::D@456:26 how=member adl-ns=cleankey@452:11 adl-cls=cleankey::Op@454:8 adl-bring=cleankey@452:11<-cleankey::Op@454:8 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=cleankey::Op@454:8:()
+keys  key=alias:cleankey::D@456:26<cleankey::Op> root[0]=I<(cleankey::Op{{}} == cleankey::Op{{}}) ? 1 : 2>
+keys  key=alias:cleankey::K@455:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:cleankey::K@455:26<int> place=written:template@457:11
+keys  key=alias:cleankey::K@455:26<int> root[0]=I<(Op{{}} == Op{{}}) ? 1 : 2>
+keys  key=alias:cleankey::K@455:26<int> unaccounted-misses=1
 keys  key=alias:empty::RI@359:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:empty::RI@359:26<int> place=written:template@361:12
 keys  key=alias:empty::RI@359:26<int> root[0]=I<i>
@@ -1272,3 +1300,4 @@ token-less  419:24  defaulted-cmp-member[0] -> clean::Mb::operator==@418:28 in=c
 token-less  429:25  defaulted-cmp-member[0] -> (builtin) in=cleanin::In::operator==@429:25 how=builtin routes=none
 token-less  430:24  defaulted-cmp-member[0] -> cleanin::In::operator==@429:25 in=cleanin::Op::operator==@430:24 how=member adl-ns=cleanin@428:11 adl-cls=cleanin::In@429:8 adl-bring=cleanin@428:11<-cleanin::In@429:8 routes=none
 token-less  441:23  defaulted-cmp-member[0] -> (builtin) in=cleanenum::Op::operator==@441:23 how=builtin adl-ns=cleanenum@439:11 adl-enum=cleanenum::E@440:12 adl-bring=cleanenum@439:11<-cleanenum::E@440:12 routes=none
+token-less  454:24  defaulted-cmp-member[0] -> cleankey::Mb::operator==@453:28 in=cleankey::Op::operator==@454:24 how=member adl-ns=cleankey@452:11 adl-cls=cleankey::Mb@453:8 adl-bring=cleankey@452:11<-cleankey::Mb@453:8 routes=none

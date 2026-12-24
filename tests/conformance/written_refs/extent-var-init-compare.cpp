@@ -447,3 +447,14 @@ using ri = RI<int>;
 using rt = RT<int>;
 static_assert(ri::n == 1 && rt::n == 1);
 }
+// The alias writes the comparison: `K` has no dependent operand and is charged
+// from the class, `D` evaluates it itself and walks the body.
+namespace cleankey {
+struct Mb { constexpr bool operator==(const Mb &) const { return true; } };
+struct Op { Mb m; bool operator==(const Op &) const = default; };
+template <class T> using K = I<(Op{} == Op{}) ? 1 : 2>;
+template <class T> using D = I<(T{} == T{}) ? 1 : 2>;
+using k = K<int>;
+using d = D<Op>;
+static_assert(k::n == 1 && d::n == 1);
+}

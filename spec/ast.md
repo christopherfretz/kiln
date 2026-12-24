@@ -21525,12 +21525,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   leaves it complete (over-reporting, `extent-var-init-module-key-image.cpp`). A defaulted comparison has a body only once a use outside a template has defined
   it, so a variable's walk charges for the comparison from its class alone, whatever the variable's type
   and whatever uses the unit has: when it compares a base, or a member (or array element) of class or
-  enumeration type, whose own operator can run a body. A defaulted `!=`, `<`, `>`, `<=` or `>=` is read
+  enumeration type, whether or not the operator that compares it runs a body. A defaulted `!=`, `<`, `>`, `<=` or `>=` is read
   through the class's own `==` or `<=>`: charged unless that is one defaulted operator over built-in
   members. A comparison of built-in members only runs no body and stays complete (`struct Op { int m;
   bool operator==(const Op &) const = default; };`). This over-reports: `Op{} == Op{}` over a member
-  whose `operator==` returns `true` charges the variable. A key that evaluates the comparison itself
-  walks its body, which that evaluation defined. The functions of the comparison category types of
+  whose `operator==` returns `true`, whose own `==` is defaulted over built-in members, or whose type
+  is an enumeration without an operator of its own charges the variable. A key that evaluates the comparison itself,
+  because an operand depends on a template parameter (`T{} == T{}`), walks its body, which that
+  evaluation defined; a comparison no operand of which is dependent, written in an alias template
+  (`I<(Op{} == Op{}) ? 1 : 2>`), charges the alias from the class as it does a variable. The functions of the comparison category types of
   `std` are taken as built-in here. A pattern's value-dependent
   initializer is not walked this way: its `VarInit` key accounts it. The walk runs whether or not the
   unit has recorded a miss yet, so a reader's verdict does not follow what unrelated code precedes it.
