@@ -637,29 +637,37 @@ fn a_guide_whose_class_clause_fails_at_level_19_has_a_key() {
             "struct X {{ static constexpr bool v = {value}; }};\n\
              template<class T> requires (T::v) struct G {{ G(T, int) {{}} }};\n\
              template<class T> concept KG = requires(T t) {{ G(t, 1); }};\n\
-             static_assert({answer}KG<X>);\n"
+             static_assert({answer}KG<X>);\n\
+             template<class T> concept Again = requires(T t) {{ G(t, 2); }};\n\
+             static_assert({answer}Again<X>);\n"
         );
         let dir = scratch(&format!("constraint-accounts-class-clause-{value}"));
         std::fs::write(dir.join("a.cpp"), source).unwrap();
         for level in ["22", "19"] {
             let text = dump(&dir, "c++20", level, &[], "a.cpp");
-            let checked = "made=expr 'v' -> X::v; place=subst:sat:KG<X>; root[0]=X::v";
+            let places = "place=subst:sat:Again<X>; place=subst:sat:KG<X>";
+            let checked = format!("made=expr 'v' -> X::v; {places}; root[0]=X::v");
             let expected = match (value, level) {
                 ("true", _) => format!("<X> rows=1 unaccounted=1 cert=0; {checked}"),
                 (_, "22") => format!("<X> rows=1 unaccounted=1 unsatisfied cert=0; {checked}"),
-                _ => "<X> rows=0 unaccounted=2 unsatisfied cert=0; place=subst:sat:KG<X>; \
-                      root[0]=failed; unaccounted-silent=expr 'v'"
-                    .to_owned(),
+                _ => format!(
+                    "<X> rows=0 unaccounted=2 unsatisfied cert=0; {places}; root[0]=failed; \
+                     unaccounted-silent=expr 'v'"
+                ),
             };
             assert_eq!(
                 keys(&text, "deduction guide"),
                 [expected],
                 "{value}, level {level}\n{text}"
             );
-            let reader = keys(&text, "KG");
+            // `Again` finds the key that `KG` made.
             let edge = "delegation=sat:<deduction guide for G>@2:";
-            assert!(text.lines().any(|l| l.contains("key=sat:KG@") && l.contains(edge)), "{text}");
-            assert!(reader.len() == 1 && reader[0].contains(" cert=0;"), "{reader:?}");
+            for name in ["KG", "Again"] {
+                let reader = keys(&text, name);
+                let key = format!("key=sat:{name}@");
+                assert!(text.lines().any(|l| l.contains(&key) && l.contains(edge)), "{text}");
+                assert!(reader.len() == 1 && reader[0].contains(" cert=0;"), "{reader:?}");
+            }
         }
     }
 }

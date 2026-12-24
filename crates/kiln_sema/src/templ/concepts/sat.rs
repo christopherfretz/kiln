@@ -579,8 +579,10 @@ impl Sema<'_, '_> {
         let Some(first) = roots.first_mut() else { return };
         *first = RootSlot::FAILED;
         self.key_scope_delegate(kind, template, args, 0);
-        if self.ast.written_refs.subst_delegation_key(d).is_none()
-            && let Some(id) = self.key_scope_open_with_region(kind, template, guide, args, 0, None)
+        if self.ast.written_refs.subst_delegation_key(d).is_some() {
+            self.note_subst_key_use(d);
+        } else if let Some(id) =
+            self.key_scope_open_with_region(kind, template, guide, args, 0, None)
         {
             self.key_scope_set_root(id, &roots);
             let _ = self.key_scope_close_as(id, true, KeyOutcome::Unsatisfied);
