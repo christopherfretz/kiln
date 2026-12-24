@@ -1395,9 +1395,17 @@ virtual/in-memory buffers), and a relative one is rejected as
   through any number of links, is the one replaced, with the temporary
   file beside that file. The file is written in place where no temporary
   file can be made beside it, and when the link names no file yet; a
-  loop of links is an error. All of this holds for the `-emit-pch` record
-  too. A stamp of the module cache is also renamed into place, or written
-  in place where a file that is not a regular one is there.
+  loop of links is an error, and so is a file that may not be opened for
+  writing, though the directory would allow the rename. Two limits of
+  writing through a link. The rename makes a new file: one that is open
+  elsewhere keeps the old content there, and in a sticky directory another
+  user's file cannot be replaced, which is an error. Where the file is
+  written in place, a concurrent reader can see a half-written file, which
+  it rejects with a checksum error. A path that is not a link is replaced
+  even if the file there is read-only (WP-6122). All of this holds for
+  the `-emit-pch` record too. A stamp of the module cache is also renamed
+  into place, or written in place where a file that is not a regular one
+  is there.
 
 The format version changes whenever the layout does; the reader accepts
 only its own. `kiln_pp::bmi` holds the format because a capsule is

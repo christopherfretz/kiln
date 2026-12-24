@@ -4,7 +4,7 @@
 #![allow(dead_code, reason = "each test program uses its own part")]
 
 use std::fs::File;
-use std::os::unix::fs::FileTypeExt as _;
+use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
@@ -54,6 +54,20 @@ impl Fifo {
 /// Whether `path` itself is a symbolic link.
 pub fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
+}
+
+/// Makes `path` a file that says OLD and that nobody may write; `false`
+/// if this user may write it all the same, as root may. The part of a
+/// test that needs the refusal is then skipped: it runs only as an
+/// ordinary user.
+pub fn read_only(path: &Path) -> bool {
+    std::fs::write(path, "OLD").unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let refused = File::options().write(true).open(path).is_err();
+    if !refused {
+        eprintln!("skipping: root may write a read-only file");
+    }
+    refused
 }
 
 /// Runs `cmd` for at most two minutes: a compiler that waits on a FIFO

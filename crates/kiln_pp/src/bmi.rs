@@ -858,10 +858,12 @@ fn sections(r: &mut R<'_>) -> Res<Vec<Section>> {
 ///   number of links, is the one replaced, with the temporary file beside
 ///   that. Where none can be made there, or the link names no file yet,
 ///   the file is written in place, as opening the link for writing does.
+///   A file that opening the link for writing would refuse (a read-only
+///   one) is an error and stays.
 ///
 /// # Errors
-/// The I/O error of resolving the link, or of creating, writing or
-/// renaming the file.
+/// The I/O error of resolving the link or opening its file, or of
+/// creating, writing or renaming the file.
 pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let in_place =
         |mut f: std::fs::File| -> io::Result<()> { f.write_all(bytes).and_then(|()| f.flush()) };
@@ -871,7 +873,11 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
     let target = if link {
         match std::fs::canonicalize(path) {
-            Ok(target) => target,
+            Ok(target) => {
+                // Not cut here: the rename replaces it as a whole.
+                std::fs::OpenOptions::new().write(true).open(&target)?;
+                target
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return in_place(std::fs::File::create(path)?);
             }

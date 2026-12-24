@@ -14,7 +14,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use output_target::{Fifo, is_link, output};
+use output_target::{Fifo, is_link, output, read_only};
 
 fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
@@ -94,9 +94,19 @@ fn sources(d: &Path) {
 
 #[track_caller]
 fn run(d: &Path, k: &Kind) -> Output {
+    run_to(d, k, "T")
+}
+
+/// [`run`] with the output `out` in place of `T`.
+#[track_caller]
+fn run_to(d: &Path, k: &Kind, out: &str) -> Output {
     let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
     let mut c = Command::new(kilnpp);
-    c.args(k.args).current_dir(d).env_remove("KILN_BACKEND").env_remove("KILN_STATS_LOG");
+    let args = k.args.iter().map(|a| match a.strip_suffix('T') {
+        Some(option) if option.is_empty() || option.ends_with('=') => format!("{option}{out}"),
+        _ => (*a).to_owned(),
+    });
+    c.args(args).current_dir(d).env_remove("KILN_BACKEND").env_remove("KILN_STATS_LOG");
     output(&mut c)
 }
 
@@ -236,18 +246,21 @@ fn a_linked_file_is_written_in_place_without_a_temporary() {
         let d = scratch::scratch("out-in-place");
         sources(&d);
         let long = "n".repeat(255);
-        std::fs::write(d.join(&long), "OLD").unwrap();
+        // Longer than any output: what is written in place is cut too.
+        let old = "OLD ".repeat(100_000);
+        std::fs::write(d.join(&long), &old).unwrap();
         std::fs::hard_link(d.join(&long), d.join("other")).unwrap();
         symlink(&long, d.join("T")).unwrap();
         compile(&d, k);
         assert!(is_link(&d.join("T")), "{}", k.name);
-        check(k, &std::fs::read(d.join(&long)).unwrap());
-        check(k, &std::fs::read(d.join("other")).unwrap());
+        let now = std::fs::read(d.join(&long)).unwrap();
+        check(k, &now);
+        assert!(!now.ends_with(b"OLD "), "{}: the old file's end is still there", k.name);
+        assert!(std::fs::read(d.join("other")).unwrap() == now, "{}: the other name", k.name);
 
         let dir = d.join("read-only");
         std::fs::create_dir(&dir).unwrap();
-        // Longer than any output: what is written in place is cut too.
-        std::fs::write(dir.join("real"), "OLD ".repeat(100_000)).unwrap();
+        std::fs::write(dir.join("real"), &old).unwrap();
         std::fs::remove_file(d.join("T")).unwrap();
         symlink("read-only/real", d.join("T")).unwrap();
         let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
@@ -259,6 +272,46 @@ fn a_linked_file_is_written_in_place_without_a_temporary() {
         let now = std::fs::read(dir.join("real")).unwrap();
         check(k, &now);
         assert!(!now.ends_with(b"OLD "), "{}: the old file's end is still there", k.name);
+    }
+}
+
+/// Without a link the output is never written in place: where no temporary
+/// file can be made beside it, here because its name would be too long,
+/// that is an error and the earlier file stays whole.
+#[test]
+fn a_file_without_a_link_is_never_written_in_place() {
+    for k in renamed_kinds() {
+        let d = scratch::scratch("out-direct");
+        sources(&d);
+        let long = "n".repeat(255);
+        std::fs::write(d.join(&long), "OLD").unwrap();
+        let o = run_to(&d, k, &long);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{}: {err}", k.name);
+        assert!(err.contains("unable to open output file"), "{}: {err}", k.name);
+        assert_eq!(std::fs::read(d.join(&long)).unwrap(), b"OLD", "{}", k.name);
+    }
+}
+
+/// A link to a file that may not be written: an error, as clang's, and
+/// both stay, although the directory would allow the rename. Skipped as
+/// root, who may write any file: this runs only as an ordinary user.
+#[test]
+fn a_link_to_a_read_only_file_is_an_error() {
+    for k in renamed_kinds() {
+        let d = scratch::scratch("out-read-only-file");
+        sources(&d);
+        if !read_only(&d.join("real")) {
+            return;
+        }
+        symlink("real", d.join("T")).unwrap();
+        let o = run(&d, k);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{}: {err}", k.name);
+        assert!(err.contains("unable to open output file 'T'"), "{}: {err}", k.name);
+        assert!(is_link(&d.join("T")), "{}", k.name);
+        assert_eq!(std::fs::read(d.join("real")).unwrap(), b"OLD", "{}", k.name);
+        assert_eq!(temporaries(&d), [""; 0], "{}", k.name);
     }
 }
 

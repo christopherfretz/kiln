@@ -1262,8 +1262,11 @@ compared with clang++-19), `preprocess_unreadable_pch` (`-E`);
 - A symbolic link given as the PCH's `-o` stays, and the file it names is
   replaced (`tests/output_paths.rs`). clang 22 renames its temporary file
   over the link and leaves the file it named as it was. Deliberate
-  (WP-6019): an output path the user named never becomes another kind of
-  file; kiln's module files, as clang's, and its objects do the same.
+  (WP-6019), and the same as kiln's and clang's module files. An object is
+  written through a link too, but a tool that kiln runs can replace or
+  remove a link: the in-place `llvm-objcopy` of `-c -g -gz`, the linker
+  when it links onto a link to a file, and `llc` when it fails after it
+  opened the output (a bad `asm`).
 - `-fpch-preprocess` is an unknown argument; `-fpch-codegen` and
   `-fpch-debuginfo` are accepted and emit nothing (a PCH is not an
   object).

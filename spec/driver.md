@@ -3905,11 +3905,14 @@ never sets `HOD_FALLBACK_LLC`/`--fallback`.
   a symbolic link is written through (WP-6019; before, the path was
   removed). An input that fails after hod failed (an error here, or `opt`
   or `llc` failing in the fallback) leaves no stale or partial object: a
-  regular file is removed; a symbolic link stays and the regular file it
-  names is emptied, as is a file that cannot be removed; anything else
-  is not touched. The default route keeps the earlier object when `opt`
-  or `llc` fails before the output is opened; here hod may already have
-  cut or half written it. A decline (hod touches no file) ends as the
+  regular file is removed; the regular file a symbolic link names is
+  emptied, as is a file that cannot be removed; anything else is not
+  touched, nor is a file that cannot be opened for writing, which neither
+  hod nor `llc` can have cut. kiln itself never removes the link; `llc`
+  does when it fails after it opened the output (a bad `asm`), as without
+  hod, so the link is resolved before hod runs. The default route keeps
+  the earlier object when `opt` or `llc` fails before the output is
+  opened; here hod may already have cut or half written it. A decline (hod touches no file) ends as the
   default route does. What hod wrote to a device or a FIFO before it
   failed has been read and cannot be taken back.
   hod's own bugs, `internal-error` and `internal-panic` (a panic hod

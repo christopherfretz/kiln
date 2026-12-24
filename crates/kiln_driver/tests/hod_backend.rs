@@ -14,7 +14,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use output_target::{Fifo, is_link};
+use output_target::{Fifo, is_link, read_only};
 
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
@@ -1052,4 +1052,119 @@ fn a_failed_input_leaves_no_object_and_keeps_special_files() {
             std::fs::remove_file(&o).unwrap();
         }
     }
+}
+
+/// `llc` opens the output and then fails, as on a bad `asm`: it removes
+/// the path, so the link itself, but has written to the file the link
+/// names. No object is left there either: not where the link names no
+/// file at first, nor at the end of a chain, nor when hod removed the
+/// link before `llc` ran.
+#[test]
+fn an_object_written_through_a_link_that_is_gone_is_emptied() {
+    let d = scratch("late");
+    let llvm = stub_llvm(&d);
+    let llc = "while [ \"$1\" != -o ]; do shift; done\ncat > /dev/null\n\
+               printf LLC > \"$2\"\nrm -f \"$2\"\nexit 1";
+    script(&d.join("llvm/bin/llc"), llc);
+    script(&d.join("llvm/bin/opt"), "cat");
+    let hod = d.join("hod");
+    let flag = format!("--hod={}", hod.display());
+    std::fs::create_dir(d.join("sub")).unwrap();
+    std::fs::create_dir(d.join("deep")).unwrap();
+    let removes = "printf PARTIAL > \"$out\"\nrm -f \"$out\"\nexit 1";
+    for then in ["exit 1", FAIL, removes] {
+        fake_hod(&hod, &d, then);
+        // The link, what it names, and the file at the end.
+        for (names, real, old) in [
+            ("real", "real", true),
+            ("real", "real", false),
+            ("sub/next", "deep/real", true),
+            ("sub/next", "deep/real", false),
+        ] {
+            let what = format!("{then}: {names}, {old}");
+            let (o, real) = (d.join("a.o"), d.join(real));
+            if old {
+                std::fs::write(&real, "OLD").unwrap();
+            }
+            std::os::unix::fs::symlink(names, &o).unwrap();
+            if names == "sub/next" {
+                std::os::unix::fs::symlink("../deep/real", d.join(names)).unwrap();
+            }
+            let args = ["-fkiln-backend=hod", &flag, &llvm];
+            let out = compile(&d, &[], &args, "inline.cpp", "a.o");
+            assert_eq!(out.status.code(), Some(1), "{what}: {}", text(&out.stderr));
+            assert!(std::fs::symlink_metadata(&o).is_err(), "{what}: llc removed the link");
+            assert_eq!(std::fs::read(&real).unwrap(), b"", "{what}: the link's file");
+            std::fs::remove_file(&real).unwrap();
+            let _ = std::fs::remove_file(d.join("sub/next"));
+        }
+    }
+}
+
+/// A file that may not be written: neither hod nor `llc` can have cut it,
+/// so it stays when the input fails, also behind a link, as on the default
+/// route. A file that may be written, in a directory that does not let it
+/// be removed, is emptied. Skipped as root, who may do both: this runs
+/// only as an ordinary user.
+#[test]
+fn a_failed_input_keeps_a_read_only_file() {
+    let d = scratch("discard-read-only");
+    let llvm = stub_llvm(&d);
+    let llc =
+        "while [ \"$1\" != -o ]; do shift; done\ncat > /dev/null\n: 2>/dev/null > \"$2\"\nexit 1";
+    script(&d.join("llvm/bin/llc"), llc);
+    script(&d.join("llvm/bin/opt"), "cat");
+    let hod = d.join("hod");
+    let flag = format!("--hod={}", hod.display());
+    if !read_only(&d.join("real")) {
+        return;
+    }
+    assert!(read_only(&d.join("file.o")));
+    std::os::unix::fs::symlink("real", d.join("link.o")).unwrap();
+    std::fs::create_dir(d.join("dir")).unwrap();
+    let mode = |m| {
+        let m = std::fs::Permissions::from_mode(m);
+        std::fs::set_permissions(d.join("dir"), m).unwrap();
+    };
+    for then in ["exit 1", FAIL] {
+        fake_hod(&hod, &d, then);
+        for env in [&[][..], &[("KILN_HOD_STRICT", "1")]] {
+            let fail = |out: &str| {
+                let args = ["-fkiln-backend=hod", &flag, &llvm];
+                let o = compile(&d, env, &args, "inline.cpp", out);
+                assert_eq!(o.status.code(), Some(1), "{then}, {out}: {}", text(&o.stderr));
+            };
+            fail("file.o");
+            assert_eq!(read(&d.join("file.o")), b"OLD", "{then}, {env:?}");
+            fail("link.o");
+            assert!(is_link(&d.join("link.o")), "{then}, {env:?}");
+            assert_eq!(read(&d.join("real")), b"OLD", "{then}, {env:?}");
+            std::fs::write(d.join("dir/a.o"), "OLD").unwrap();
+            mode(0o555);
+            fail("dir/a.o");
+            mode(0o755);
+            assert_eq!(std::fs::read(d.join("dir/a.o")).unwrap(), b"", "{then}, {env:?}");
+        }
+    }
+}
+
+/// Two inputs, the first compiled by `llc` after hod failed on it, the
+/// second failing in `llc` after a decline: both objects stay.
+#[test]
+fn a_failed_input_keeps_the_object_of_an_earlier_one() {
+    let d = scratch("two-inputs");
+    let llvm = stub_llvm(&d);
+    let llc = "while [ \"$1\" != -o ]; do shift; done\ncat > /dev/null\n\
+               [ \"$2\" = inline.o ] && exit 1\nprintf LLC > \"$2\"";
+    script(&d.join("llvm/bin/llc"), llc);
+    script(&d.join("llvm/bin/opt"), "cat");
+    let hod = d.join("hod");
+    fake_hod(&hod, &d, &format!("[ \"$out\" = plain.o ] && exit 1\n{DECLINE}"));
+    let flag = format!("--hod={}", hod.display());
+    std::fs::write(d.join("inline.o"), "OLD").unwrap();
+    let args = ["-c", "-fkiln-backend=hod", &flag, &llvm, "plain.cpp", "inline.cpp"];
+    let o = run(&d, &[], &args);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert_eq!(text(&read(&d.join("plain.o"))), "LLC");
+    assert_eq!(text(&read(&d.join("inline.o"))), "OLD");
 }

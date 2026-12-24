@@ -482,6 +482,56 @@ fn special_files_at_the_output_path_stay() {
     }
 }
 
+/// The input fails in the fallback (`opt`, or `llc` before or after it
+/// opened the output): after a decline the earlier object stays, as on
+/// the default route; after a failure or a panic none is left, and the
+/// file a symbolic link names is emptied (WP-6019).
+#[test]
+fn a_failed_fallback_discards_only_after_a_failure() {
+    let d = scratch("fallback-fails");
+    let llvm = stub_llvm(&d);
+    let late = "while [ \"$1\" != -o ]; do shift; done\ncat > /dev/null\n\
+                printf LLC > \"$2\"\nrm -f \"$2\"\nexit 1";
+    for fake in ["decline", "fail", "panic"] {
+        for (what, opt, llc) in [
+            ("opt", "cat > /dev/null\nexit 1", "cat > /dev/null"),
+            ("llc", "cat", "cat > /dev/null\nexit 1"),
+            ("llc, late", "cat", late),
+        ] {
+            script(&d.join("llvm/bin/opt"), opt);
+            script(&d.join("llvm/bin/llc"), llc);
+            let (a, real) = (d.join("a.o"), d.join("real"));
+            let fail = || {
+                let run = ["-c", "-fkiln-backend=hod", &llvm, "inline.cpp", "-o", "a.o"];
+                let o = wrap(&d, fake, &[], &[&run]);
+                assert_eq!(o.status.code(), Some(1), "{fake}, {what}: {}", text(&o.stderr));
+            };
+            let gone = |p: &Path| std::fs::symlink_metadata(p).is_err();
+            let kept = fake == "decline" && what != "llc, late";
+            std::fs::write(&a, "OLD").unwrap();
+            fail();
+            assert_eq!(gone(&a), !kept, "{fake}, {what}");
+            if kept {
+                assert_eq!(read(&a), b"OLD", "{fake}, {what}");
+                std::fs::remove_file(&a).unwrap();
+            }
+            std::fs::write(&real, "OLD").unwrap();
+            std::os::unix::fs::symlink("real", &a).unwrap();
+            fail();
+            assert_eq!(gone(&a), what == "llc, late", "{fake}, {what}");
+            let now = std::fs::read(&real).unwrap();
+            let want: &[u8] = match (fake, what) {
+                // The default route's outcome, not touched by kiln.
+                ("decline", "llc, late") => b"LLC",
+                ("decline", _) => b"OLD",
+                _ => b"",
+            };
+            assert_eq!(now, want, "{fake}, {what}");
+            let _ = std::fs::remove_file(&a);
+        }
+    }
+}
+
 /// A panic in the back end, on its own thread or on a thread it started:
 /// contained, the warning with `internal-panic`, the LLVM route's object;
 /// then a deliberate crash later in the same process is reported as its
