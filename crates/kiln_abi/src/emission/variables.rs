@@ -3,7 +3,7 @@ use kiln_ast::decl::{DeclKind, TemplLinkKind, TlsKind};
 use kiln_ast::expr::{CastKind, ExprKind, ValueCategory};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::{DeclId, ExprId, StmtId};
 use kiln_source::fx::FxHashSet;
 
 use super::Emit;
@@ -158,6 +158,21 @@ impl Emit<'_> {
     /// captures are evaluated where they are used, although the using
     /// expression does not own them ([`kiln_ast::expr::ExprArena::children`]).
     pub fn may_have_side_effects(&self, e: ExprId) -> bool {
+        self.side_effects(e, None)
+    }
+
+    /// [`Emit::may_have_side_effects`] for a caller that looks at the bodies
+    /// of statement expressions itself: they are added to `bodies`.
+    pub fn may_have_side_effects_outside_bodies(
+        &self,
+        e: ExprId,
+        bodies: &mut Vec<StmtId>,
+    ) -> bool {
+        self.side_effects(e, Some(bodies))
+    }
+
+    /// Without `bodies` a statement expression is an effect.
+    fn side_effects(&self, e: ExprId, mut bodies: Option<&mut Vec<StmtId>>) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let mut stack = vec![e];
@@ -200,6 +215,10 @@ impl Emit<'_> {
                 {
                     return true;
                 }
+                ExprKind::StmtExpr => match bodies.as_deref_mut() {
+                    Some(b) => b.push(exprs.stmt_expr_body(x)),
+                    None => return true,
+                },
                 // Every call, also one to a `const` or `pure` function: clang
                 // drops a variable initialized by one, but which declaration
                 // the attribute is from is not decided well enough here to
@@ -208,7 +227,6 @@ impl Emit<'_> {
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
                 | ExprKind::UserDefinedLiteral
-                | ExprKind::StmtExpr
                 | ExprKind::CXXNewExpr
                 | ExprKind::CXXDeleteExpr
                 | ExprKind::AtomicExpr

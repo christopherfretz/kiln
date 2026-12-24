@@ -767,7 +767,10 @@ them, the aggregate path included (a reversed `<=>` with a class result).
       ptr e)`, and `__builtin_constant_p(x)` that the frontend could not
       fold is `zext (call i1 @llvm.is.constant.<ty>(x))` for an integer,
       enumeration or floating operand without side effects, else `0`
-      (clang `CGBuiltin`; spec/landed/codegen/WP-1288.md).
+      (clang `CGBuiltin`; spec/landed/codegen/WP-1288.md). A statement
+      expression here has the side effects of what its body evaluates
+      (`Cg::operand_may_have_side_effects`, clang `SideEffectFinder`;
+      WP-5909).
       The unwinder builtins (WP-1428, clang `EmitBuiltinExpr`):
       `__builtin_dwarf_cfa()` is `call ptr @llvm.eh.dwarf.cfa(i32 0)`,
       `__builtin_sponentry()` (AArch64) `call ptr @llvm.sponentry.p0()`,
