@@ -3674,8 +3674,8 @@ mod tests {
             ast.builder().template_type_parm(head, 0, 0, false, false)
         };
         for &Name(text, qualifier, is) in names {
-            let named = decl(&mut ast, text);
-            let entity = if is == NameIs::Through { decl(&mut ast, "Target") } else { named };
+            let written = decl(&mut ast, text);
+            let entity = if is == NameIs::Through { decl(&mut ast, "Target") } else { written };
             let resolved = !matches!(is, NameIs::Dependent | NameIs::Member);
             let link = qualifier
                 .map_or(RefQualifier::NONE, |q| RefQualifier::entry(WrittenRefId::from_index(q)));
@@ -3683,7 +3683,7 @@ mod tests {
                 .written_refs
                 .push(WrittenRef {
                     entity: resolved.then_some(entity),
-                    found: (is == NameIs::Through).then_some(named),
+                    found: (is == NameIs::Through).then_some(written),
                     role: if is == NameIs::Member { RefRole::Member } else { RefRole::Type },
                     flags: match is {
                         NameIs::Resolved | NameIs::Through | NameIs::Dtor => 0,
