@@ -542,6 +542,14 @@ impl Sema<'_, '_> {
             }
             return Some(c);
         }
+        // [class.abstract]/3: a by-value parameter the constructor
+        // initializes is an object of an abstract class.
+        if ctx == ConvCtx::Argument && self.require_non_abstract_alloc(at, to) {
+            if !attempts.is_unused() {
+                self.propagate_selection_attempts(attempts);
+            }
+            return Some(self.recover(to, &[c], begin));
+        }
         let x = conv::raw_cast(
             self,
             CastKind::ConstructorConversion,

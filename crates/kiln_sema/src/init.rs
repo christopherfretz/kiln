@@ -1528,6 +1528,14 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let e = self.init_list_entity_unbound(ty, l, entity, ctx, param);
         if ctx == ConvCtx::Argument && !self.is_err_expr(e) {
+            // [class.abstract]/3: a by-value parameter constructed from
+            // the list. `f({g()})` is no such object: the call's result is
+            // the parameter ([dcl.init.list]/3.2), as in `f(g())`.
+            if self.ast.exprs.get(self.ignore_implicit(e)).kind() == ExprKind::CXXConstructExpr
+                && self.require_non_abstract_alloc(l.lbrace, ty)
+            {
+                return self.recover(ty, &[e], l.lbrace);
+            }
             self.maybe_bind_temporary(e)
         } else {
             e

@@ -1154,6 +1154,12 @@ virtual base 'A'`).
   Tests: `tests/conformance/class.abstract/abstract-result-of-conversion.cpp`,
   `abstract-result-of-conversion-sfinae.cpp`,
   `abstract-result-of-conversion-ok.cpp`.
+  Also WP-5869: a by-value parameter initialized by a constructor from another
+  type or from a braced list (`f(1)`, `f({})`; `construct_converted`,
+  `init_list_entity`), not only from an object of the class. A call's result
+  passed on, `f(g())` or `f({g()})`, initializes the parameter itself and
+  stays accepted from C++17 on, as in clang
+  (`abstract-parameter-constructed.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.
