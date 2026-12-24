@@ -292,7 +292,42 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-pub const IMAGE_VERSION: u32 = 225;
+/// Version 231 (WP-5557) has the layout of version 225 and requires a
+/// template's defaulted comparisons to use the operators unqualified lookup
+/// finds at the `= default`: stored bodies, types and rows of an older image
+/// can name the operator argument-dependent lookup alone selected.
+/// Version 238 (WP-5764) carries the definition-only routes of member-access
+/// qualifier components (`def_only`, after `formed`) in `refs`.
+/// Version 242 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Older images hold the earlier roots.
+/// Version 256 (WP-5556): constants that a source-location builtin inside a
+/// macro invocation went into (array bounds, template arguments, `constexpr`
+/// variables) are those of the invocation's last token. Older images hold
+/// those of its start and must replay.
+/// Version 259 (WP-5579) carries the written qualifiers of
+/// pseudo-destructors (`pseudo_dtors`, after `dtor_companions`) in `refs`.
+/// Version 260 (WP-5693) keeps the layout. The `order_dependent` flag of a
+/// key's spelling record compares template parameters by identity (position,
+/// or place where they are written) and not by name: an older image can lack
+/// the flag for two parameters of one name, and can hold it for a mere
+/// difference in names.
+/// Version 261 (WP-5745) carries what a substitution key skipped
+/// (§18.14.15) and what its certificate leaves out (§18.14.11), behind two
+/// more key flags.
+/// Version 262 (WP-5838) has the layout of version 261 and requires the charge
+/// of a bare missing place in its key's account (spec/ast.md §18.14.12). An
+/// older image can hold such a key with an account of zero, which is malformed
+/// here: its source capsule is replayed instead.
+/// Version 263 (WP-5763) carries the candidates each resolved call and
+/// operator had (`AdlSetRec::found`, `cand_rows`, `token_less_cand_rows`) in
+/// `refs`: an older image has none, which would read as "not recorded".
+/// Version 264 (WP-5819) has the layout of version 263. In it, a choice made by
+/// a completion that no type names (`++p`, `p[1]`) has a place, so the bare
+/// missing place of a key is a defect. An older image can hold such a key for
+/// valid code, which the self-check of a dump rejects: its source capsule is
+/// replayed instead.
+pub const IMAGE_VERSION: u32 = 264;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6759,6 +6794,14 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             profile_texprs: FxHashMap::default(),
         })
     }
+
+    /// [`Writer::collect`], failed by a refusal a caller went on without
+    /// ([`body::BodyState::pseudo_dtor_refused`]). That refusal came before
+    /// any other the collection stopped at, so it is the reason.
+    fn collect_image(&mut self) -> W<()> {
+        let collected = self.collect();
+        if self.bs.pseudo_dtor_refused { Err(body::PSEUDO_DTOR_IN_TYPE) } else { collected }
+    }
 }
 
 /// The declaration kinds the image carries; the fallback reason for the
@@ -6844,7 +6887,7 @@ impl Sema<'_, '_> {
             Ok(w) => w,
             Err(why) => return none(why),
         };
-        if let Err(why) = w.collect() {
+        if let Err(why) = w.collect_image() {
             return none(why);
         }
         (w.img.files, w.img.slocs) = w.lt.into_inner().finish();
@@ -6876,7 +6919,7 @@ impl Sema<'_, '_> {
                 return Some(out);
             }
         };
-        if let Err(why) = w.collect() {
+        if let Err(why) = w.collect_image() {
             out.unit = Some(why);
         }
         out.module.clone_from(&w.img.module);
@@ -7013,7 +7056,10 @@ impl Sema<'_, '_> {
         // The matches the records re-run are the unit's: their keys come
         // from the image (spec/ast.md §18.14.5).
         self.key_scopes.image_builds += 1;
+        // The records do not say where a class is written (spec/ast.md §6.1).
+        let mark = self.ast.image_mark();
         self.build_image_records(img, main, files);
+        self.ast.note_restored_from_image(mark);
         self.key_scopes.image_builds -= 1;
         if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
             let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);
@@ -7661,6 +7707,9 @@ impl Sema<'_, '_> {
             }
             debug_assert_eq!(ids.len(), i);
             ids.push(d);
+            // WP-5557: a later record can complete a specialization that
+            // evaluates it.
+            self.image_defaulted_cmp(img, i as u32, &ids, main);
             // WP-5134: as sema links it, once declared.
             if let Ok(k) = img.pattern_friend_links.binary_search_by_key(&(i as u32), |&(f, _)| f) {
                 let p = ids[img.pattern_friend_links[k].1 as usize];
@@ -7893,13 +7942,13 @@ impl Sema<'_, '_> {
         let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
         let tl_to = self.ast.written_refs.token_less_mark();
         self.image_refs(img, &mut tys, &cx);
+        let tl_units = tl_to..self.ast.written_refs.token_less_mark();
         // A section initializer instantiated while the records were read
         // (a member of placeholder type) came before them: a row of it
         // one of the unit's rows shadows is one replay never records
         // (WP-5042; WP-5041 row 16).
         self.drop_shadowed_token_less(tl_from, tl_to);
         self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
-        self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
         self.image_mark_specs(img, &ids, main);
         self.image_fn_spec_uses(img, &ids, main);
@@ -7941,6 +7990,10 @@ impl Sema<'_, '_> {
             self.image_source_loc_use(e, at, ctx, location);
         }
         self.image_diagnose_if_rechecks(&built, img.bodies.exprs.len() as u32);
+        // Every specialization the unit completed is complete, and its
+        // defaulted comparisons are checked: the unit's own row for a
+        // member has the routes too (WP-5557).
+        self.drop_repeated_cmp_rows(tl_from, tl_units);
         self.module_owner_changed();
     }
 
@@ -8662,6 +8715,9 @@ mod tests {
         assert!(!img.gated.is_empty());
         let bytes = encode(&img);
         assert_eq!(decode(&bytes), Ok(img));
+        // Version 225, without the candidates of successful calls (WP-5763).
+        let old = [&225u32.to_le_bytes()[..], &bytes[4..]].concat();
+        assert_eq!(decode(&old), bad("unsupported version"));
     }
 
     #[test]

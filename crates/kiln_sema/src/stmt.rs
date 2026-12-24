@@ -594,7 +594,9 @@ impl Sema<'_, '_> {
             let t = self.ast.exprs.get(e).ty();
             if self.ast.types.as_record(t).is_some() && !self.is_complete(t) {
                 let loc = self.ast.exprs.get(e).loc();
-                if !self.instantiation_fails(t, loc) && !self.is_complete(t) {
+                let place = self.expr_row_performer(e);
+                let fails = self.completing_in(place, loc, |s| s.instantiation_fails(t, loc));
+                if !fails && !self.is_complete(t) {
                     let msg =
                         self.diag(DiagId::sema_incomplete_type_required, loc).arg(self.ty_arg(t));
                     self.emit(msg);
