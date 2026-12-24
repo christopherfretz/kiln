@@ -1702,9 +1702,11 @@ impl<'a> Cg<'a> {
         if ast.decls.get(d).misc().expl_inst_directive() {
             return Ok(());
         }
-        // [temp.inst]/7: a specialization this unit only declares has no
-        // initializer yet, so a definition of it would be an empty copy
-        // the linker can keep (WP-5674).
+        // [temp.inst]/7: a specialization this unit only declares. A guard,
+        // see [`Self::is_declared_only_var_spec`]: a use Sema missed fails
+        // at the link instead of reading 0. Of a specialization that is
+        // only named nothing would be emitted without it either
+        // ([`Self::var_must_emit`]); no known program needs it (WP-5674).
         if self.is_declared_only_var_spec(d) {
             return Ok(());
         }
@@ -2062,6 +2064,8 @@ impl<'a> Cg<'a> {
             }
             _ => false,
         };
+        // The last one is a guard: a use Sema missed fails at the link
+        // instead of reading 0; no known program needs it (WP-5674).
         if !instantiated
             || self.is_explicit_inst_declaration(first)
             || self.held.contains(&first)
@@ -2087,7 +2091,11 @@ impl<'a> Cg<'a> {
     }
 
     /// [`Ast::is_declared_only_var_spec`]: `d` is never defined here, and
-    /// a reference to it names the external symbol.
+    /// a reference to it names the external symbol. A definition of it
+    /// would be an empty copy that the linker can keep. Sema instantiates
+    /// what the unit uses, so code generation refers to no such `d` unless
+    /// Sema missed a use; the three callers turn that into a link error
+    /// (`tests/var_spec_missed_use.rs`; WP-5674).
     pub(crate) fn is_declared_only_var_spec(&self, d: DeclId) -> bool {
         self.ast.is_declared_only_var_spec(d, &self.handed_over_vars)
     }

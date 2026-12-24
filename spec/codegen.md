@@ -276,8 +276,12 @@ clang's `CodeGenModule` pipeline:
    definition. This is clang's `VarDecl::isThisDeclarationADefinition`,
    `DeclarationOnly` until `IsCompleteDefinition` is set. A definition would be
    a weak symbol with a guard and a destructor registration but no constructor
-   call, and the linker keeps it if its object comes first
-   (tests/codegen/var_template_named_only*.cpp,
+   call, and the linker keeps it if its object comes first. The three are
+   guards: Sema instantiates every specialization the unit uses, and no known
+   program changes without them. If Sema misses a use, the program fails at
+   the link instead of reading 0
+   (`crates/kiln_codegen/tests/var_spec_missed_use.rs` makes such an AST;
+   tests/codegen/var_template_named_only*.cpp,
    tests/conformance/temp.inst/var-template-named-only*.cpp).
 
    Inside a top-level namespace, linkage specification or export block

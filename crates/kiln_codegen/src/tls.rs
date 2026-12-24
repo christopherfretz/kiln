@@ -71,6 +71,9 @@ impl Cg<'_> {
     /// is only declared here.
     fn tls_var_def(&self, first: DeclId) -> Option<DeclId> {
         let ast = self.ast;
+        // A guard: a use Sema missed goes through the wrapper of a variable
+        // defined elsewhere and fails at the link instead of reading 0; no
+        // known program needs it (WP-5674).
         if self.is_declared_only_var_spec(first) {
             return None;
         }

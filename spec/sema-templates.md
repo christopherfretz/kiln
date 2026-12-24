@@ -3711,9 +3711,10 @@ reports a dropped statement, part or declaration lookup.
   the specialization it names, outside unevaluated operands, in
   `InstState::template_arg_uses` keyed by the definition's first
   declaration (`note_template_arg_use`), and each instantiation of that
-  definition marks the recorded functions referenced after its body
-  (`mark_template_arg_uses`), except those in a constexpr `if` branch
-  the substitution discarded (`Substituter::discarded`, [stmt.if]/2).
+  definition marks the recorded functions referenced
+  (`begin_template_arg_uses`, `end_template_arg_uses`), except those in a
+  constexpr `if` branch the substitution discarded
+  (`drop_template_arg_uses`, [stmt.if]/2).
   clang 22 does not instantiate them; GCC 16 does
   (`temp.inst/function-template-argument-instantiated.cpp`). An argument
   in the body of a non-generic lambda (nested or not) is recorded under
@@ -3736,6 +3737,102 @@ reports a dropped statement, part or declaration lookup.
   behaviour (a recorded decision, WP-1603 (1), docs/status/deviations.md
   "Template argument in a member declaration",
   `temp.inst/function-template-argument-member-declaration.cpp`).
+- A variable follows the rule functions have (WP-5674): a reference written in
+  the definition of a templated function or class, a discarded statement, a
+  default argument or a default member initializer does not require its
+  definition ([temp.inst]/12, [stmt.if]/2), so
+  `Sema::note_var_referenced` instantiates only a variable that may be usable
+  in constant expressions there. The use is made again where it counts: by the
+  substitution of the template, which also walks the expressions it shares
+  with the pattern (`reference_shared_decl`); by a call that uses the default
+  argument or a constructor that uses the member initializer
+  (`queue_default_arg_uses`); and, for a non-type template argument, which is
+  converted once, from the record above (`note_template_arg_vars`). A class
+  template's member declarations have such a record under the class, replayed
+  when the class is instantiated (`mark_class_template_arg_uses`), and the
+  initializer of a data member one under the member, replayed when that
+  initializer is instantiated (`var_init`, `instantiate_nsdmi`). A
+  specialization named before its template's definition and first used after it
+  is queued there. An instantiation that a default argument or default member
+  initializer requires is not part of it: `in_inst_context` sets
+  `default_arg_uses` aside, so that the uses in another template's member
+  initializer are made when that is instantiated, not when the outer argument
+  is used (`temp.inst/default-argument-nested-instantiation-run.cpp`). Tests:
+  `temp.inst/var-template-not-instantiated-run.cpp`,
+  `var-template-use-instantiated-run.cpp`,
+  `var-template-default-argument-run.cpp`, `var-template-use-place-*-run.cpp`,
+  `var-template-named-then-used-*run.cpp`.
+- "In the definition" is a matter of the declaration context
+  (`Sema::in_dependent_definition`, clang's
+  `CurContext->isDependentContext()`): a template head alone does not make it
+  dependent. So the initializer of a variable template at namespace scope or in
+  a class that is not a template, a default template argument there, and an
+  argument in an alias template's type use the functions and variables they name
+  non-dependently where they are written, although the template is never
+  instantiated, and those in a member template's head when its class is
+  instantiated (WP-5674). A default template argument that is itself the name
+  or the address of a function template specialization uses nothing, with every
+  compiler. [temp.inst]/12 can be read either way; GCC instantiates nothing in
+  these places (docs/status/deviations.md). Test:
+  `temp.inst/var-template-uninstantiated-initializer-run.cpp`.
+- The order of these uses is the order of dynamic initialization, which
+  [basic.start.dynamic]/1 leaves open for implicitly instantiated variables and
+  which programs see. It is clang's (WP-5674). `mark_shared_expr_referenced`
+  walks in written order, the template arguments of a name before the name. An
+  expression is formed again after its operands (clang's `TreeTransform` drops
+  implicit nodes on the way down), so what it uses itself comes after what all
+  its operands name:
+  1. a member function template named through an object, and `operator()`;
+  2. the implicit conversions of the operands, in their order, inside out: the
+     conversion function or constructor, then the destructor of the temporary;
+     those in a braced list belong to the expression around the list;
+  3. the default arguments or default member initializers it uses;
+  4. any other operator function, the constructor of a written temporary and
+     then its destructor, the allocation and deallocation functions.
+
+  The array bounds of a variably modified type that `sizeof` or a cast names
+  are operands of it (a GNU extension; `temp.inst/shared-vla-bound-run.cpp`).
+  The expression operand of `sizeof` is evaluated if its type is variably
+  modified (C17 6.5.3.4/2): `build_trait_expr` makes its uses with
+  `mark_operand_evaluated`, as for the operand of a `typeid`.
+  A free function and a member function that is not a template are used where
+  they are named, before the arguments. The destructor of a temporary that is
+  written is used before its operands instead, unless the temporary is a call
+  argument, the right operand of a binary operator, the operand of a cast, an
+  initializer or a returned value (`TransformInitializer`). The operands of a
+  `new` go size, placement arguments, initializer; those of a rewritten
+  comparison as written; a `delete` uses the destructor before the
+  deallocation function; aggregate initialization uses the destructor of a
+  member's class before the member's conversion, that of a base after
+  ([dcl.init.aggr]/8; `temp.inst/shared-list-element-destructor-run.cpp`). In
+  a parenthesized one the default member initializers come before the
+  conversions, and a member's destructor after its conversion. A
+  fold-expression is the exception: its initial operand, then its elements
+  from the first to the last, are substituted before they are combined, in a
+  right fold too, where clang goes from the last element to the first and
+  combines each one before the next (docs/status/deviations.md). Three orders
+  are not clang's yet, each among those that [basic.start.dynamic]/1 leaves
+  open: a default argument or default member initializer
+  outside a template makes its uses in the order in which it was parsed (clang
+  walks it from the outside in); a member function that is not a template,
+  called on an object that depends on a template parameter, is used after the
+  arguments; and the destructor of a temporary that is formed again because an
+  operand of it depends on a template parameter is always used after the
+  operands. The recorded template arguments are used where they stand among the
+  body's other uses
+  (`begin_template_arg_uses`, `make_template_arg_uses_before`), not after the
+  body. A use made by an instantiation of the drain puts a variable that waits
+  in an outer queue already on the current one too (`queue_var_use`): the
+  definition whose initializer reads it is handed over after it, so the
+  initializer finds the value. Tests:
+  `temp.inst/var-template-written-order-run.cpp`,
+  `var-template-operand-order-run.cpp`,
+  `var-template-conversion-order-run.cpp`,
+  `var-template-coroutine-order-run.cpp`,
+  `var-template-implicit-order-run.cpp`,
+  `var-template-right-fold-order-run.cpp`,
+  `var-template-initialization-order-run.cpp`,
+  `tests/codegen/var_template_use_place.cpp`.
 - Each definition the drain instantiates is recorded in
   `TemplateTables::end_of_tu_defs` for codegen (spec/codegen.md §2a),
   in clang's order ([temp.point]/7: the end of the TU is a point of
@@ -4676,8 +4773,9 @@ with a `VarTemplateSpecialization` decl.
   handed to code generation like any other; a static data member declared as
   an array of unknown bound takes the definition's type, so its bound, with or
   without an initializer. A member partial specialization without an
-  initializer is such a definition if it was declared in the class; one first
-  declared outside it is a declaration only (clang). A reference or a `const`
+  initializer is such a definition too, first declared in the class or outside
+  it ([basic.def]/2; clang takes the second for a declaration and leaves its
+  specializations undefined, spec/ast.md §29.1). A reference or a `const`
   integer whose definition lacks the initializer it needs is not
   instantiated at the end of the unit: clang instantiates a variable usable in
   constant expressions at its reference only, so it stays undefined without a
@@ -4874,10 +4972,10 @@ WP-070b):
   the error at the definition, noted at the use (primary, partial
   specialization, out-of-line static data member template). An
   explicit specialization of a static data member without an
-  initializer is a declaration ([temp.expl.spec]/14), and an
-  out-of-class member partial specialization without one is not
-  instantiated as a definition (`is_spec_of_out_of_line_def`;
-  `dcl.init.general/const-default-init-var-template.cpp`).
+  initializer is a declaration ([temp.expl.spec]/14). The error for an
+  out-of-class member partial specialization without one is given at its
+  own declaration, not again at the use
+  (`dcl.init.general/const-default-init-var-template.cpp`).
 - [temp.expl.spec]/14 (WP-572): that declaration
   (`template<> int C<char>::n;`, `template<> int S::v<char>;`) is not a
   definition for any purpose: `Ast::is_member_spec_declaration` (shared
