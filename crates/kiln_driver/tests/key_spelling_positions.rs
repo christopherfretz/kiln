@@ -1861,6 +1861,28 @@ fn an_exception_specification_counts_where_the_type_lacks_it() {
             }
         }
     }
+    // The typedef as an argument: no expression reads the specification, so
+    // before C++17 nothing else in the form parts the two uses.
+    for (p, q, real) in [(" noexcept", "", true), ("", "", false)] {
+        let run = |ns: &str, a: &str, s: &str| {
+            let t = format!("void f(){s}; typedef decltype(&f) t;");
+            format!("namespace {ns} {{ {t} template <class {a}> bs<first<{a}, t>> g({a}); }}\n")
+        };
+        for other in ["A", "R"] {
+            let runs = [run("p", "A", p), run("q", other, q)].concat();
+            std::fs::write(&file, format!("{SHARED}{runs}")).unwrap();
+            for std in ["-std=c++14", "-std=c++17"] {
+                for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+                    let args = [std, TARGET, compat, "-w", "-fsyntax-only", file.to_str().unwrap()];
+                    assert_eq!(
+                        one(&parse(&args), "default:bs", &runs).2,
+                        real,
+                        "{std} {compat}: {runs}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// The answer of `noexcept` on its own: without sized deallocation the class

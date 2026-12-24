@@ -217,8 +217,9 @@ SRCDIR="$SRC${P_SOURCE_SUBDIR:+/$P_SOURCE_SUBDIR}"
 JFLAG=()
 case "${MAKEFLAGS:-}" in
   *--jobserver-auth=fifo:*)
-    fifo="${MAKEFLAGS##*--jobserver-auth=fifo:}"; fifo="${fifo%% *}"
-    [ -p "$fifo" ] || JFLAG=(-j "$JOBS") ;;
+    # A fifo, or the terminal device of a managed job server.
+    js="${MAKEFLAGS##*--jobserver-auth=fifo:}"; js="${js%% *}"
+    [ -p "$js" ] || { [ -c "$js" ] && (exec 9<> "$js" && [ -t 9 ]) 2> /dev/null; } || JFLAG=(-j "$JOBS") ;;
   *) JFLAG=(-j "$JOBS") ;;
 esac
 
