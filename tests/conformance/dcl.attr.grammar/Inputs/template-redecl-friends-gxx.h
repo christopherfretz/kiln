@@ -225,6 +225,18 @@ CHECK(Nested<int>::T<int>::M, 8, 4);
 CHECK(Nested<int>::T<short>::M, 3, 1);
 CHECK(Nested<short>::T<int>::M, 5, 1);
 
+// A class in a function template's block, with `aligned(16)` on the definition
+// too. clang: 8, 4 and 16, 16 with `i` at 4, with a warning.
+template <class T> void localAfter() {
+  struct S { char c; T i; };
+  struct ALIGNED(16) A { char c; T i; };
+  struct F { friend struct PACKED S; friend struct PACKED A; };
+  CHECK(S, 5, 1);
+  CHECK(A, 16, 16);
+  static_assert(__builtin_offsetof(A, i) == 1);
+}
+template void localAfter<int>();
+
 // Neither compiler's answer (docs/status/deviations.md): the friend's
 // attribute as in g++, the others merged as in clang.
 // `ms_struct` on the friend, `packed` on the definition. clang: 2, 1; g++: 6, 1.

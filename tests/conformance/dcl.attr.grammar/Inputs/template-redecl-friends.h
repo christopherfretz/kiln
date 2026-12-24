@@ -196,15 +196,6 @@ struct DependentAfterFriend {
 };
 CHECK(DependentAfter<int>, 8, 4);
 
-// A friend declaration after the definition of a class in a function template's
-// block gives nothing; kiln and clang warn. clang: 8, 4; g++: 5, 1.
-template <class T> void localAfter() {
-  struct S { char c; T i; };
-  struct F { friend struct PACKED S; };
-  CHECK(S, 8, 4);
-}
-template void localAfter<int>();
-
 // A template that an unqualified friend reaches through a using-declaration
 // gets nothing. clang: 8, 4 for each; g++: 5, 1 and 64, 64.
 namespace used {

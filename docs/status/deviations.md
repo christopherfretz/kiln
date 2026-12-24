@@ -133,7 +133,8 @@ Tests: `tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-*.cpp`
 | `packed` on a friend after `S<int>` was instantiated: `S<int>`, a later `S<short>` (WP-6197) | 8, 3, with a warning | 8, 4, with a warning | 8, 3 |
 | the same with `aligned(64)` | 8, 64, with a warning | 8, 4, with a warning | 8, 64 |
 | `packed` on a friend of member class `M` in a class that is defined out of class template `K`, after `M`'s definition: `K<int>::M`, `K<short>::M`, also when `K<int>` itself is instantiated already (WP-6197) | 5, 3 | 8, 4, with a warning | 5, 3 |
-| the same after `K<int>::M` was instantiated | 8, 3, with a warning | 8, 4, with a warning | 8, 3 |
+| `packed` or `aligned(64)` on a friend after the definition of a class in the block of a function template, of a member function of a class template or of a generic lambda (WP-6197) | 5; 64 | 8, with a warning | 5; 64 |
+| `packed` on the friend of member class `M` above after `K<int>::M` was instantiated | 8, 3, with a warning | 8, 4, with a warning | 8, 3 |
 | `aligned(128)` on the friend alone, a class template at namespace scope | 128 | 8 | 128 |
 | `packed` first, `aligned(64)` on the friend, a class template at namespace scope | 64 | 5 | 64 |
 | `aligned(64)` first, `aligned(128)` on the friend, a member class template defined in its class | 64 | 128 | 64 |
@@ -141,7 +142,6 @@ Tests: `tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-*.cpp`
 | `packed` or `aligned(64)` on an unqualified friend that reaches a class template of another namespace through a *using-declaration*, before its definition | 8 | 8 | 5; 64 |
 | `packed` or `aligned(64)` on a friend template with a *qualified* name in a templated class, instantiated or not, before the definition: `template<class U> struct F { template<class T> friend struct __attribute__((packed)) ::S; };` (an unqualified name: 8 everywhere) | 8 | 8 | 5; 64 |
 | the same after the definition (kiln before WP-5800: 5; 64) | 8 | 8, with a warning | 5; 64 |
-| `packed` on a friend after the definition of a class in the block of a function template | 8, with a warning | 8, with a warning | 5 |
 
 **Two units that see the friend declarations in different orders** (the
 class template at namespace scope, `template<class T> struct S;`

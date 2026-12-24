@@ -5879,10 +5879,10 @@ use. They go onto the definition; a specialization instantiated before has its
 own copy of the attributes and keeps its layout. A member class of a class
 template is instantiated by its own use, not with the class it is in. clang's
 warning (`sema_attribute_precede_definition`) comes once per attribute, if a
-class instantiated before goes without it. `ms_struct` and `gcc_struct` after
-the definition are always dropped with that warning, and so is every attribute
-after the definition of a class in the block of a function template (as in
-clang; g++ counts `packed` there). The exceptions:
+class instantiated before goes without it. A class in the block of a templated
+function is instantiated with the whole block, so its friend's always
+count. `ms_struct` and `gcc_struct` after the definition are always dropped
+with that warning. The exceptions:
 
 - Its `aligned` counts only if no earlier declaration of the class has one: a
   friend declaration grants access and does not restate the class's

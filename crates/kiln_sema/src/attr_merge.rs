@@ -183,7 +183,7 @@ impl Sema<'_, '_> {
         let ns = self.ast.is_file_context(d);
         let def = self.ast.definition(d);
         if let Some(def) = def {
-            let counts = self.friend_layout_counts_after_def(d, def);
+            let counts = self.friend_layout_counts_after_def(d);
             let (late, rest): (Vec<AttrId>, Vec<AttrId>) =
                 own.iter().partition(|&&a| gnu_layout_attr(self.ast.attrs.get(a)));
             *own = rest;
@@ -297,22 +297,15 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the GNU `packed` and `aligned` of a friend declaration of
-    /// class `d` after its definition `def` still count, as in g++, so that
-    /// a unit with the friend before the definition and one with it after
-    /// agree: for a class template and a member class of a template, whose
-    /// definition `def` gets them for the specializations instantiated from
-    /// then on. One instantiated before has its own copy of the attributes
-    /// and stays as it is ([`Self::instances_of`]). Not with a dependent
-    /// `aligned` on another declaration, nor for a class of a function
-    /// template's block.
-    pub(crate) fn friend_layout_counts_after_def(&mut self, d: DeclId, def: DeclId) -> bool {
-        let member = || {
-            let ctx = self.ast.decls.get(def).ctx();
-            ctx.is_some_and(|c| self.ast.decls.record(c).is_some())
-        };
-        (self.ast.described_template(self.ast.first(def)).is_some() || member())
-            && self.friend_rule(d) == FriendRule::Merges
-            && !self.has_dependent_aligned(d)
+    /// class `d` after its definition still count, as in g++, so that a
+    /// unit with the friend before the definition and one with it after
+    /// agree. The definition gets them for the classes instantiated from
+    /// then on; one instantiated before has its own copy of the
+    /// attributes and stays as it is ([`Self::instances_of`]). A class of a
+    /// templated function's block is instantiated with the whole block, so
+    /// never before. Not with a dependent `aligned` on another declaration.
+    pub(crate) fn friend_layout_counts_after_def(&mut self, d: DeclId) -> bool {
+        self.friend_rule(d) == FriendRule::Merges && !self.has_dependent_aligned(d)
     }
 
     /// The classes made so far from class `pattern`, a class template's, a
