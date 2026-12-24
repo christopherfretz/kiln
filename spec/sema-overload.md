@@ -1442,7 +1442,7 @@ last stays (clang names the own declaration).
 
 **Not covered.** The row of a call that writes all arguments, where only
 the first of two using-declarations in a scope finds a default argument
-(WP-NNNN): with `namespace p { extern "C" int cf(int, int = 1); }`,
+(WP-6149): with `namespace p { extern "C" int cf(int, int = 1); }`,
 `namespace r { extern "C" int cf(int, int); }` and
 `namespace C { using p::cf; using r::cf; }`, `C::cf(1, 2)` names `p`'s
 declaration by rule 1, clang the last one, `r`'s. The function called is

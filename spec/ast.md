@@ -25294,12 +25294,26 @@ table holds `found`. The rules:
   the first directive. A path counts only when the namespace scope where
   lookup stopped encloses its `scope`. A path whose names appear farther
   out was never searched.
-- **Order.** The order is stable and part of the answer. Of a qualified
-  name's hits the selected ones come first (`keep_qualified_candidates`;
-  for a function found more than once the one of spec/sema-overload.md §7,
-  "Declarations of one function in several scopes", WP-5941), then the
-  others in lookup order. For an unqualified name, whichever hit is
-  selected, routes without directives come first, in lookup order;
+- **Order.** The order is stable and part of the answer. Which route comes
+  first, by kind of lookup (WP-5941):
+  - *Qualified by a namespace, also through directives:* the hits lookup
+    kept, one for each entity, before the hits they stand for. So of the
+    routes to one function the first is that of the row's hit
+    (spec/sema-overload.md §7, "Declarations of one function in several
+    scopes").
+  - *Qualified by a class, or a member access:* the first in the order of
+    the class's lookup table, whichever is selected.
+  - *Unqualified, stopping at a block:* the first found in the block,
+    whichever is selected.
+  - *Unqualified, stopping at a namespace:* the first in the order of the
+    namespace's lookup table, whichever is selected, and any route
+    without directives before a directive route.
+  - *Argument-dependent:* after the ordinary routes; the associated
+    namespaces in their order, each in the order of its lookup table,
+    whichever is selected.
+
+  `route_selected` tells the selected route in every kind. The routes of an
+  unqualified name without directives come first, in lookup order;
   then the directive routes, sorted by their paths compared directive by
   directive in declaration order (the order the directives were
   declared in the translation unit, a precompiled prefix's and an
