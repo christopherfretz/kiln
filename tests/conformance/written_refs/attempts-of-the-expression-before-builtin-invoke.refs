@@ -1,0 +1,29 @@
+9:29-9:30  type  'T' -> T@9:17 in=E@9:27
+9:27-9:28  spec-target  'E' -> E@8:27 in=E@9:27
+11:23-11:24  type  'T' -> T@10:17 in=Callee::operator()@11:59
+11:45-11:46  type  'U' -> U@11:19 in=Callee::operator()@11:59
+11:43-11:44  nns  'E' -> E@8:27 in=Callee::operator()@11:59 routes=ord(::->E@8:27)
+11:51-11:55  type  'type' -> (dependent) q=11:43 in=Callee::operator()@11:59 dep-lookup=type-member
+11:51-11:55  type  'type' -> E<int *>::type@9:42 spec=Callee<int>::operator()<int, int>@11:59
+11:57-11:58  type  'U' -> U@11:19 in=Callee::operator()@11:59
+13:35-13:36  type  'T' -> T@13:17 in=Plain::operator()@13:37
+15:23-15:24  type  'T' -> T@14:17 in=Deref::operator*@15:67
+15:45-15:46  type  'U' -> U@15:19 in=Deref::operator*@15:67
+15:43-15:44  nns  'E' -> E@8:27 in=Deref::operator*@15:67 routes=ord(::->E@8:27)
+15:51-15:55  type  'type' -> (dependent) q=15:43 in=Deref::operator*@15:67 dep-lookup=type-member
+15:51-15:55  type  'type' -> E<char *>::type@9:42 spec=Deref<char>::operator*<char, int>@15:67
+15:63-15:64  type  'U' -> U@15:19 in=Deref::operator*@15:67
+15:57-15:62  template  'Plain' -> Plain@13:27 in=Deref::operator*@15:67 routes=ord(::->Plain@13:27)
+17:12-17:18  template  'Callee' -> Callee@10:27 in=f@17:24 routes=ord(::->Callee@10:27)
+17:36-17:52  expr  '__builtin_invoke' -> __builtin_invoke@17:36 in=invoke@17:5 how=builtin routes=none
+17:53-17:54  expr  'f' -> f@17:24 in=invoke@17:5
+18:19-18:24  template  'Deref' -> Deref@14:27 in=f@18:31 routes=ord(::->Deref@14:27)
+18:43-18:59  expr  '__builtin_invoke' -> __builtin_invoke@17:36 in=invoke_deref@18:6 how=builtin routes=none
+18:61-18:62  expr  'f' -> f@18:31 in=invoke_deref@18:6
+18:60-18:61  operator  '*' -> Deref<char>::operator*<char, typename E<char *>::type>@15:67 found=Deref<char>::operator*@15:67 in=invoke_deref@18:6 how=member adl-ns=:: adl-cls=Deref@14:27 adl-bring=::<-Deref@14:27 routes=none search=operator*:member+unqualified+adl()
+keys  key=partial:E@9:27<char *> rows=0 unaccounted=0 cert=1
+keys  key=partial:E@9:27<char *> place=written:operator@18:60
+keys  key=partial:E@9:27<char *> root[0]=char *
+keys  key=partial:E@9:27<int *> rows=0 unaccounted=0 cert=1
+keys  key=partial:E@9:27<int *> place=unplaced reason=unswept:hook
+keys  key=partial:E@9:27<int *> root[0]=int *

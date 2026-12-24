@@ -5664,6 +5664,8 @@ impl Sema<'_, '_> {
     /// Drains any stashed expression attempts for synthetic expressions built
     /// since `expr_mark` (for example inside type-trait evaluation) into `out`,
     /// preserving their note-time home stamps.
+    /// `expr_mark` is `exprs.len()` before them, which is the index of the last
+    /// expression that existed: its attempts wait for its own place (WP-5938).
     pub(crate) fn drain_expr_attempts_since(&mut self, expr_mark: usize, out: &mut AttemptBuf) {
         if self.key_scopes.expr_attempts.is_empty() {
             return;
@@ -5673,7 +5675,7 @@ impl Sema<'_, '_> {
             .expr_attempts
             .keys()
             .copied()
-            .filter(|e| e.index() as usize >= expr_mark)
+            .filter(|e| e.index() as usize > expr_mark)
             .collect();
         for e in matching {
             if let Some((_, _, v)) = self.key_scopes.expr_attempts.remove(&e) {
