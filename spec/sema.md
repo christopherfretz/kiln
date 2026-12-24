@@ -12513,6 +12513,13 @@ clang `CheckCompletedExpr` → `CheckForIntOverflow` →
     any other failure whose notes are not about an uninitialized read, a
     leak, an unknown initializer, an undefined callee or an unhandled
     exception;
+  - reportable too (WP-5804): a read of a variable whose verdict is "not
+    constant" ("initializer of 'm' is not a constant expression", with
+    `declared here`). The verdict is taken at its declaration and final
+    (spec/ast.md §25.1), so a definition that follows does not help:
+    after `extern const int v; static const int m = v + 1;` the function
+    `constexpr int h() { return m; }` is reported also when `v` is defined
+    next, as in clang. `m` itself is no error;
   - a non-member or static function without parameters returning a
     scalar or `void` is evaluated as a call (`Oven::evaluate_call`);
     any other body is walked in order (constructor mem-initializers and

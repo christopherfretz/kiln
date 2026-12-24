@@ -500,7 +500,9 @@ impl Sema<'_, '_> {
                 n.msg.starts_with("in call to ")
                     || n.msg.contains("uninitialized")
                     || n.msg.contains("was not deallocated")
-                    || n.msg.starts_with("initializer of ")
+                    // Of a variable without a verdict yet; one that is not
+                    // constant stays so (spec/ast.md §25.1).
+                    || n.msg.starts_with("initializer of ") && n.msg.ends_with(" is unknown")
                     || n.msg.starts_with("undefined ")
                     || n.msg.starts_with("unhandled exception")
                     // A kiln limitation, not a clang failure (WP-962).

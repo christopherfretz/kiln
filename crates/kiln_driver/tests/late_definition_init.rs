@@ -39,6 +39,8 @@
 
 #[path = "late_definition_init/final_verdict.rs"]
 mod final_verdict;
+#[path = "late_definition_init/never_constant.rs"]
+mod never_constant;
 mod scratch;
 
 use std::collections::BTreeMap;

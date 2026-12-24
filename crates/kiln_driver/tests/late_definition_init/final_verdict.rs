@@ -8,23 +8,23 @@ use std::process::{Command, Output};
 
 use super::{FACTS, TRIPLE, data, scratch};
 
-const LEVELS: [&str; 2] = ["-fclang-compat=22", "-fclang-compat=19"];
+pub(crate) const LEVELS: [&str; 2] = ["-fclang-compat=22", "-fclang-compat=19"];
 
 /// `kiln++` with exactly `args`, in `dir`.
-fn kiln(dir: &Path, args: &[&str]) -> Output {
+pub(crate) fn kiln(dir: &Path, args: &[&str]) -> Output {
     let exe = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
     Command::new(exe).current_dir(dir).arg(TRIPLE).args(args).output().unwrap()
 }
 
 /// [`kiln`], which must succeed: what it writes to the two streams.
-fn ok(dir: &Path, args: &[&str]) -> (String, String) {
+pub(crate) fn ok(dir: &Path, args: &[&str]) -> (String, String) {
     let o = kiln(dir, args);
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(o.status.success(), "{args:?}: {err}");
     (String::from_utf8(o.stdout).unwrap(), err)
 }
 
-fn exit(dir: &Path, args: &[&str]) -> i32 {
+pub(crate) fn exit(dir: &Path, args: &[&str]) -> i32 {
     ok(dir, &[args, &["-o", "a.exe"]].concat());
     Command::new(dir.join("a.exe")).status().unwrap().code().unwrap()
 }
