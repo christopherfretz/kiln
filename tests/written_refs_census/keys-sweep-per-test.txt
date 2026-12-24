@@ -96,6 +96,15 @@ tests/conformance/dcl.attr.deprecated/dependent-template-id.cpp unrecorded-selec
 tests/conformance/dcl.attr.deprecated/explicit-inst-partial-spec-deprecated.cpp unrecorded-selection=9
 tests/conformance/dcl.attr.deprecated/member-class-and-friend-tag.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.deprecated/member-class-partial-and-typename-clang22.cpp unrecorded-selection=1
+tests/conformance/dcl.attr.grammar/template-redecl-attrs-no-diag.cpp unrecorded-selection=2
+tests/conformance/dcl.attr.grammar/template-redecl-class-layout-aarch64.cpp unrecorded-selection=3
+tests/conformance/dcl.attr.grammar/template-redecl-class-layout-x86-64.cpp unrecorded-selection=3
+tests/conformance/dcl.attr.grammar/template-redecl-class-module.cpp unrecorded-selection=3
+tests/conformance/dcl.attr.grammar/template-redecl-class-partial-align.cpp unrecorded-selection=5
+tests/conformance/dcl.attr.grammar/template-redecl-class-pch.cpp unrecorded-selection=3
+tests/conformance/dcl.attr.grammar/template-redecl-class-run.cpp unrecorded-selection=3
+tests/conformance/dcl.attr.grammar/template-redecl-mixed-ir-aarch64.cpp unrecorded-selection=1
+tests/conformance/dcl.attr.grammar/template-redecl-mixed-ir-x86-64.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.no-builtin/wildcard-std-move-run.cpp unrecorded-selection=31
 tests/conformance/dcl.attr.noreturn/gnu-noreturn-declarator-positions.cpp unrecorded-selection=3
 tests/conformance/dcl.attr.noreturn/gnu-noreturn-function-type.cpp unrecorded-selection=2
