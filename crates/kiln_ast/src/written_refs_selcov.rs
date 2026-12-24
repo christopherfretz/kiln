@@ -8,6 +8,8 @@
 
 #[path = "written_refs_selcov_alias.rs"]
 mod alias;
+#[path = "written_refs_selcov_enclosing.rs"]
+mod enclosing;
 #[path = "written_refs_selcov_evidence.rs"]
 mod evidence;
 #[path = "written_refs_instantiation.rs"]
@@ -238,8 +240,22 @@ pub struct SelectionGroup {
     /// The parts paired with `part`, one per other declaration that writes
     /// it.
     pub parts: Vec<PatternPart>,
-    /// The twins of the site, one per element of `parts`.
+    /// The twins of the site, one per element of `parts`. A site in a class
+    /// head that a member's declaration repeats names the class's
+    /// declarations only ([`WrittenRefs::selection_copies`] has every copy).
     pub twins: Vec<WrittenRefId>,
+}
+
+impl SelectionGroup {
+    /// The members of the group of `site` that a substitution can reach,
+    /// with their parts: all but the sites in repeated class heads.
+    fn substituted(&self, site: WrittenRefId) -> (Vec<WrittenRefId>, Vec<&PatternPart>) {
+        let Some(part) = &self.part else { return (vec![site], Vec::new()) };
+        std::iter::once((site, part))
+            .chain(self.twins.iter().copied().zip(&self.parts))
+            .filter(|(_, p)| !p.span.part.is_enclosing())
+            .unzip()
+    }
 }
 
 /// Whether one declaration alone writes a part of this kind.
@@ -324,6 +340,8 @@ pub struct SelectionCoverageIndex {
     misses_of: FxHashMap<DeclId, u32>,
     /// The first translation-unit miss, which takes priority over local misses.
     unit_miss: Option<u32>,
+    /// The class heads that out-of-class declarations repeat.
+    enclosing: enclosing::EnclosingIndex,
     /// Instantiation and live-row tables for the substitution-evidence check.
     evidence: evidence::EvidenceIndex,
     instantiation: instantiation::InstantiationIndex,
@@ -352,6 +370,7 @@ impl SelectionCoverageIndex {
             + self.unrecorded.capacity()
             + self.constraint_roots.capacity() * size_of::<((DeclId, u32), ExprId)>()
             + self.open_keys.capacity() * size_of::<(DeclId, Vec<(SubstKind, SubstKeyId)>)>()
+            + self.enclosing.heap_bytes()
             + self.evidence.heap_bytes()
             + self.instantiation.heap_bytes()
             + self
@@ -1363,6 +1382,7 @@ impl WrittenRefs {
                 Some(((decl, span.lo), constraint_root(self, ast, sm, decl, span)?))
             })
             .collect();
+        index.enclosing = self.enclosing_index(ast, &index);
         index.evidence = evidence::build(self, ast, sm);
         index.instantiation = instantiation::InstantiationIndex::build(self);
         let uncovered_friends_by_record = collect_uncovered_friends(ast);
@@ -1390,6 +1410,12 @@ impl WrittenRefs {
             if entry.flags & REF_DEPENDENT == 0 {
                 continue;
             }
+            // No substitution reads a repeated class head, so its sites say
+            // nothing about the selections of the declaration.
+            let part = self.pattern_part_of(&index, id);
+            if part.is_some_and(|p| p.span.part.is_enclosing()) {
+                continue;
+            }
             if !index.spliced_pattern[id.index()]
                 && entry.enclosing.is_some_and(|enc| enclosed_in_alias_template_pattern(ast, enc))
             {
@@ -1400,7 +1426,6 @@ impl WrittenRefs {
             if is_uncovered_friend_site(self, ast, sm, owner, id, &uncovered_friends_by_record) {
                 index.member_friend[id.index()] = true;
             }
-            let part = self.pattern_part_of(&index, id);
             let lacks_part = Self::redeclared(ast, owner)
                 && part.is_none_or(|p| !self.part_covers_owner(ast, p, owner));
             if lacks_part
@@ -1699,9 +1724,29 @@ impl WrittenRefs {
         Ok(true)
     }
 
-    /// The parts of the other declarations of `part`'s entity paired with
-    /// it, or the declaration that leaves the group open and why.
+    /// The parts paired with `part`, or the declaration that leaves the
+    /// group open and why: those of the other declarations of its entity,
+    /// and between a class's head and its copies in out-of-class
+    /// declarations as [`enclosing`] says.
     fn twin_parts(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+        part: &PatternPart,
+    ) -> Result<Vec<PatternPart>, (DeclId, OpenWhy)> {
+        if part.span.part.is_enclosing() {
+            let base = ix.enclosing.base_of(ast, part)?;
+            let mut out = vec![base];
+            out.extend(self.entity_twin_parts(ast, ix, &base)?);
+            return Ok(out);
+        }
+        let mut out = self.entity_twin_parts(ast, ix, part)?;
+        out.extend_from_slice(ix.enclosing.copies_of(ast, ix, part)?);
+        Ok(out)
+    }
+
+    /// [`Self::twin_parts`] among the declarations of `part`'s entity.
+    fn entity_twin_parts(
         &self,
         ast: &Ast,
         ix: &SelectionCoverageIndex,
@@ -1852,9 +1897,7 @@ impl WrittenRefs {
         let Ok(g) = self.selection_group(ast, ix, id) else {
             return None;
         };
-        let members: Vec<WrittenRefId> =
-            std::iter::once(id).chain(g.twins.iter().copied()).collect();
-        let group_parts: Vec<&PatternPart> = g.part.iter().chain(&g.parts).collect();
+        let (members, group_parts) = g.substituted(id);
         evidence::gap(self, ast, &ix.evidence, &members, &group_parts, id, g.part.as_ref())
     }
 
@@ -1954,15 +1997,17 @@ impl WrittenRefs {
             }
             Err(gap) => return incomplete(gap),
         };
-        let parts: Vec<&PatternPart> = group.part.iter().chain(&group.parts).collect();
-        for (n, &m) in members.iter().enumerate() {
-            let part = if n == 0 { group.part.as_ref() } else { group.parts.get(n - 1) };
-            if let Some(kind) = self.uncovered_kind(ast, ix, (&members, &parts), m, part, true) {
+        // The rows of the group are those of the members a substitution
+        // reads; a repeated class head only has to be recorded and paired.
+        let (reached, parts) = group.substituted(id);
+        for (n, &m) in reached.iter().enumerate() {
+            let part = parts.get(n).copied();
+            if let Some(kind) = self.uncovered_kind(ast, ix, (&reached, &parts), m, part, true) {
                 return incomplete(CoverageGap::Uncovered { kind });
             }
         }
         let mut owners: Vec<DeclId> = Vec::new();
-        for &m in &members {
+        for &m in &reached {
             if let Some(o) = self.site_owner(ast, m) {
                 owners.push(ast.first(o));
                 if let Some(t) = ast.described_template(o) {
@@ -2136,6 +2181,14 @@ impl WrittenRefs {
                 ends.push(span.hi);
             }
         }
+        if ix.unrecorded.is_empty() && ix.image_entry.is_empty() {
+            faults.extend(
+                ix.enclosing
+                    .unrecorded()
+                    .iter()
+                    .map(|&d| (ast.decls.get(d).loc(), "a repeated class head lacks a part")),
+            );
+        }
         for (id, entry) in self.iter() {
             if entry.flags & REF_DEPENDENT == 0
                 || ix.unrecorded.get(id.index()).copied().unwrap_or(false)
@@ -2143,8 +2196,12 @@ impl WrittenRefs {
                 continue;
             }
             let Some(owner) = self.site_owner(ast, id) else { continue };
+            // The sites of a member variable template are not covered, but
+            // each of them lies in a part.
             if !Self::redeclared(ast, owner)
-                || self.uncovered_kind(ast, ix, (&[id], &[]), id, None, false).is_some()
+                || self
+                    .uncovered_kind(ast, ix, (&[id], &[]), id, None, false)
+                    .is_some_and(|kind| kind != Uncovered::MemberVarTemplate)
             {
                 continue;
             }

@@ -27247,7 +27247,23 @@ keys read, keys on records (on the declaration itself, never read by a key:
   definitions receive no `Members` part);
 - `Args` on an out-of-line member declarator that repeats its class
   partial's template argument list. This span belongs to the member and
-  does not participate in the partial's key account.
+  does not participate in the partial's key account;
+- `EnclosingNttpType(depth)`, `EnclosingTtpParams(depth)` and
+  `EnclosingConstraint(depth)`: the type of a non-type parameter, the
+  parameter list of a template template parameter and a type-constraint or
+  the requires-clause of a template head that a declaration written outside
+  its class repeats for an enclosing class template, a member class template
+  or a partial specialization of one (`template <class T> requires (C<T>)
+  void G<T>::m() {}`; WP-5691). The parts are on the declaration the head is
+  written for: a member function, a member class, a static data member, a
+  member enumeration, a member template, a member partial specialization, or
+  a friend declaration that names a member. `depth` is the head's template
+  depth, 0 for the outermost one, and `ordinal` counts that head's parts of
+  the kind in source order. They are recorded only for a head that kiln has
+  compared with the class's own head and found equivalent
+  ([temp.over.link]/6, [temp.class]/3): a head that does not match is
+  diagnosed and has no part. No key reads them
+  (`RegionPart::belongs_to` is false), and none is ever substituted.
 
 A declaration of a templated function with no such span gets an empty
 `ReturnType` span, which marks its region as recorded. The index paints
@@ -27258,7 +27274,9 @@ of its entries.
 **Twins.** Two parts of a twin kind in two declarations of one entity
 (`Ast::redecls_of`, explicit-instantiation directives left out) pair when
 their `(part, index, ordinal)` agree and both legs hold. A partial's `Args`
-parts also pair with the copies in its out-of-line member declarations.
+parts also pair with the copies in its out-of-line member declarations, and
+the `NttpType`, `TtpParams` and `Constraint` parts of a class with the
+`Enclosing` copies of its head (see "Copies of a class's head").
 
 1. *Equivalence.* `pattern_part_root(ast, ix, part)` gives the written
    AST root of a twin part. A constraint's span must identify one
@@ -27353,6 +27371,43 @@ closed across all silent requirement positions without any row exemption.
 **No exemption.** Rows of the entry's group or of a twin do not clear
 Clause A, Clause B, Clause C, or `requires-expr`. They are tested after the existing
 `Uncovered` kinds; the first kind that applies is reported.
+
+**Copies of a class's head (WP-5691).** Kiln substitutes the head of the
+class, never a copy of it, so a copy has no row of its own and names the
+part of the class it repeats. The class is found from the copy's declaration
+and the head's depth, never by comparing names. The copy pairs with the class part of
+the same kind and ordinal if both heads have the same number of such parts
+and both legs above hold; the class part is the one of the declaration that
+the class's other declarations are compared with. Then
+
+- the twins of a site in the class's head are its copies in the class's
+  other declarations and every `Enclosing` copy, in source order;
+- the twins of a site in a copy are the sites of the class's own
+  declarations. The other copies are not listed: the class's site names
+  them. A class with *n* members defined outside it has *n* copies, so the
+  lists together are linear in *n*.
+- `selection_copies(ast, ix, id)` returns all of them, the class's sites
+  and every copy, from any member of the group. An edit of one copy must be
+  made in each of them ([temp.over.link]/6), so the requalification
+  queries `dependent_site_admissible` and
+  `dependent_site_respell_admissible` ask it, and refuse with
+  `UnverifiedSelection` if it has no complete answer.
+
+The answer of a copy is that of the class's part: its keys, misses, open
+accounts and uncovered kinds. A copy that cannot be paired is
+`Incomplete(OpenGroup)`, and so is each site of the class's head from then
+on. This is the answer for
+
+- a qualified friend declaration that names a member and repeats its class's
+  head (`template <class U> requires (C<U>) friend void G<U>::m();`), whether
+  or not the head is recorded: the class it names is not followed;
+- a member of an explicit specialization or of an instantiated class
+  (`template <> template <class U> requires (C<U>) void G<int>::I<U>::m() {}`),
+  where the member class that the head is compared with was substituted;
+- a class of which one member's head has no region table.
+
+A declaration of a member with no repeated head (`template <> void
+G<int>::m()`) writes no copy and changes nothing.
 
 The twins of an entry are the entries at its offset in the paired parts.
 `selection_group(ast, ix, id)` returns them with the parts, or the gap that
@@ -27491,13 +27546,15 @@ adds four further checks, each fault a `drv_verify_written_refs`:
    and every covered `DEPENDENT` entry whose owner has more than one
    written declaration lies in an innermost span covering its owner (or a
    shared decl-specifier-seq span covering its owner, which fails closed as
-   `UnclassifiedPosition`).
+   `UnclassifiedPosition`). A repeated class head has a part for every part
+   of the head it repeats; no kind of member is exempt (WP-5691).
 2. *Evidence enumeration.* Every concrete class, function, and variable
    specialization in `ast.decls` that instantiates a pattern is present in
    the substitution-evidence index (or its pattern is marked fail-closed).
 3. *Twin sweep.* For each closed group with a recorded resolution, replay
    its reached part and the unread twins for the same specialization or
-   key arguments in a private semantic state. Local satisfaction replay
+   key arguments in a private semantic state. An `Enclosing` copy is not
+   replayed: the AST keeps no parameter list for it. Local satisfaction replay
    uses the original argument levels and point of instantiation. Carried
    keys obtain a point from their recorded selection places. A replay that
    reproduces the recorded choices checks each twin's result and

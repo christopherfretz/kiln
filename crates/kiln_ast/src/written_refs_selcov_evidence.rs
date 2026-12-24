@@ -681,7 +681,10 @@ fn is_keyed_part(refs: &WrittenRefs, ast: &Ast, part: &PatternPart) -> bool {
         | RegionPart::Contract
         | RegionPart::Body
         | RegionPart::Members
-        | RegionPart::FunctionDefault => false,
+        | RegionPart::FunctionDefault
+        | RegionPart::EnclosingNttpType
+        | RegionPart::EnclosingTtpParams
+        | RegionPart::EnclosingConstraint => false,
     }
 }
 

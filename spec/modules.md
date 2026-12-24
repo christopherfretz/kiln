@@ -6301,7 +6301,12 @@ carried selection place, its place, template declaration word, optional key
 index, optional specialization declaration word, completeness flag, and
 per-parameter `(kind, operand expr words)` list (operands from uncarried bodies
 fail closed by degrading `Deduced` to `Other` and setting `complete = 0`;
-spec/ast.md §18.14.12). Version 214 (WP-5165) carries the
+spec/ast.md §18.14.12). Version 254 (WP-5691) carries the region parts of
+a class head that an out-of-class member declaration repeats
+(`EnclosingNttpType`, `EnclosingTtpParams`, `EnclosingConstraint`) in
+`refs`. A copy whose entries the image does not carry is written as an
+empty span, so the class's answer in the importer is
+`incomplete(open-group)` (spec/ast.md §18.19). Version 214 (WP-5165) carries the
 unit's quiet-window count (`suspended_instantiations`), parsed template
 argument-list spans (`arg_lists`), and the selection-coverage region
 parts (`DeclType`, `EnumBase`, `Contract`, `Body`, `Members`,

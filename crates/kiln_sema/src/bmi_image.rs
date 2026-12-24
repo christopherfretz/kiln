@@ -298,7 +298,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
-pub const IMAGE_VERSION: u32 = 238;
+/// Version 254 (WP-5691) records the class heads that out-of-class member
+/// declarations repeat as region spans (`RegionPart::Enclosing*`) in
+/// `refs`. An older image would answer that a class head has no copies.
+pub const IMAGE_VERSION: u32 = 254;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

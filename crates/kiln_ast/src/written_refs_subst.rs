@@ -420,10 +420,15 @@ impl WrittenRefs {
         &self.entries[lo..hi]
     }
 
-    /// Whether `decl` has a recorded region table (even if empty).
+    /// Whether `decl` has a recorded region table (even if empty). A table
+    /// that holds only the class heads it repeats (§18.19) is none: it says
+    /// nothing about the declaration's own parts.
     #[inline]
     pub fn has_subst_region(&self, decl: DeclId) -> bool {
-        self.subst.regions.contains_key(&decl)
+        self.subst.regions.contains_key(&decl) && {
+            let spans = self.subst_region_spans(decl);
+            spans.is_empty() || spans.iter().any(|s| !s.part.is_enclosing())
+        }
     }
 
     /// Whether `decl` has at least one recorded region span belonging to
@@ -5435,10 +5440,13 @@ mod tests {
             (16, RegionPart::Body),
             (17, RegionPart::Members),
             (18, RegionPart::FunctionDefault),
+            (19, RegionPart::EnclosingNttpType),
+            (20, RegionPart::EnclosingTtpParams),
+            (21, RegionPart::EnclosingConstraint),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(19), None);
+        assert_eq!(RegionPart::from_u8(22), None);
         for part in [
             RegionPart::DeclType,
             RegionPart::EnumBase,
@@ -5446,6 +5454,9 @@ mod tests {
             RegionPart::Body,
             RegionPart::Members,
             RegionPart::FunctionDefault,
+            RegionPart::EnclosingNttpType,
+            RegionPart::EnclosingTtpParams,
+            RegionPart::EnclosingConstraint,
         ] {
             assert!(SubstKind::ALL.into_iter().all(|kind| !part.belongs_to(kind)));
         }

@@ -3756,6 +3756,18 @@ pub enum RegionPart {
     Members = 17,
     /// A function parameter's written default argument (§18.19; no key reads it).
     FunctionDefault = 18,
+    /// The type of a non-type template parameter in a class's template head
+    /// that an out-of-class member declaration repeats (`index` = the head's
+    /// template depth; §18.19; no key reads it).
+    EnclosingNttpType = 19,
+    /// A template template parameter's own list in a repeated class head
+    /// (`index` as [`RegionPart::EnclosingNttpType`]).
+    EnclosingTtpParams = 20,
+    /// The requires-clause or a type-constraint of a repeated class head
+    /// (`index` as [`RegionPart::EnclosingNttpType`]). After the two others:
+    /// a placeholder type-constraint has the extent of its parameter's type,
+    /// and the later part classifies the entry, as in the class's own head.
+    EnclosingConstraint = 21,
 }
 
 impl RegionPart {
@@ -3781,13 +3793,39 @@ impl RegionPart {
             16 => Some(RegionPart::Body),
             17 => Some(RegionPart::Members),
             18 => Some(RegionPart::FunctionDefault),
+            19 => Some(RegionPart::EnclosingNttpType),
+            20 => Some(RegionPart::EnclosingTtpParams),
+            21 => Some(RegionPart::EnclosingConstraint),
             _ => None,
         }
     }
 
+    /// The part of an out-of-class member declaration that repeats this part
+    /// of its class's template head ([temp.mem]/1; §18.19 "Copies of a class's head").
+    pub const fn repeated(self) -> Option<RegionPart> {
+        match self {
+            RegionPart::NttpType => Some(RegionPart::EnclosingNttpType),
+            RegionPart::TtpParams => Some(RegionPart::EnclosingTtpParams),
+            RegionPart::Constraint => Some(RegionPart::EnclosingConstraint),
+            _ => None,
+        }
+    }
+
+    /// Whether the part lies in a repeated class head. Such a span says
+    /// nothing about the declaration's own parts.
+    pub const fn is_enclosing(self) -> bool {
+        matches!(
+            self,
+            RegionPart::EnclosingNttpType
+                | RegionPart::EnclosingTtpParams
+                | RegionPart::EnclosingConstraint
+        )
+    }
+
     /// Whether this part belongs to a substitution key of `kind`. The
     /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`,
-    /// `Members`, `FunctionDefault`, §18.19) belong to none.
+    /// `Members`, `FunctionDefault` and the `Enclosing` parts, §18.19) belong
+    /// to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {

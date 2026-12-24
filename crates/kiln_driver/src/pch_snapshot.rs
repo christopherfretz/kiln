@@ -524,7 +524,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// their site form in the transient walk provenance.
 /// Version 363 (WP-5596) carries the overlay of the lexical lists
 /// (`Ast::lexical_lists`).
-pub(crate) const FORMAT_VERSION: u32 = 363;
+/// Version 383 (WP-5691) records the class heads that out-of-class member
+/// declarations repeat (`RegionPart::Enclosing*`, `HeadBuild::repeats_class`).
+pub(crate) const FORMAT_VERSION: u32 = 383;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

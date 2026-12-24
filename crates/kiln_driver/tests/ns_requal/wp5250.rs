@@ -1580,6 +1580,87 @@ int main() { return modern::holder(legacy::X{}); }
     }
 }
 
+/// `[temp.over.link]/6`, `[temp.class]/3`: a member defined outside its class
+/// repeats the class's head. Both copies of a name are checked, whichever of
+/// them is asked, and a head that is not followed to its class refuses.
+#[test]
+fn case_11_class_head_copies_of_out_of_class_members() {
+    let program = |before: &str, after: &str| {
+        format!(
+            "\
+{before}namespace legacy {{
+struct X {{}};
+constexpr bool ok(X) {{ return true; }}
+// CUT
+template <class T> requires (ok(T{{}}))
+struct Holder {{ int m(); }};
+template <class T> requires (ok(T{{}}))
+int Holder<T>::m() {{ return 4; }}
+{after}}}
+int main() {{ return legacy::Holder<legacy::X>{{}}.m(); }}
+"
+        )
+    };
+    let refusing = program("template <class T>\nconstexpr bool ok(T) { return false; }\n", "");
+    let admissible = program("", "");
+    let admissible_edited = "\
+namespace legacy {
+struct X {};
+constexpr bool ok(X) { return true; }
+}
+namespace modern {
+template <class T> requires (ok(T{}))
+struct Holder { int m(); };
+template <class T> requires (ok(T{}))
+int Holder<T>::m() { return 4; }
+}
+int main() { return modern::Holder<legacy::X>{}.m(); }
+";
+    let befriended = program(
+        "",
+        "struct F { template <class U> requires (ok(U{})) friend int Holder<U>::m(); };\n",
+    );
+    for compat in [19u8, 22] {
+        let answers = |src: &str| {
+            parse_dep(compat, "-std=c++20", true, &[], src, |fe| {
+                let session = cut_two(
+                    fe,
+                    src,
+                    openings_named(fe, "legacy")[0],
+                    "// CUT",
+                    SplitSide::Retained,
+                    SplitSide::Moved,
+                    "modern",
+                );
+                let sites =
+                    [0, 1].map(|n| dep_ref_at_nth(fe, src, "ok(T{})", n, "", RefRole::Expr));
+                let answers = sites.map(|site| {
+                    dependent_site_admissible(&session, site, TemplateIdObserver::CXX20)
+                });
+                (sites, answers)
+            })
+        };
+        let (_, [class, copy]) = answers(&refusing);
+        assert!(matches!(class, Err(R::Gained { .. })), "compat={compat}: got {class:?}");
+        assert_eq!(class, copy, "compat={compat}");
+
+        let (sites, [class, copy]) = answers(&admissible);
+        let lost: Vec<_> =
+            class.as_ref().unwrap().definition.iter().map(|lost| lost.member).collect();
+        assert_eq!(lost, sites, "compat={compat}: both copies lose the moved candidate");
+        assert_eq!(class, copy, "compat={compat}");
+
+        let (_, answers) = answers(&befriended);
+        for answer in answers {
+            assert!(
+                matches!(answer, Err(R::NoEvidence(N::Coverage(CoverageGap::OpenGroup { .. })))),
+                "compat={compat}: got {answer:?}"
+            );
+        }
+        assert_clang_matches(compat, "-std=c++20", "c11_member", &admissible, admissible_edited);
+    }
+}
+
 /// Evidence gates (`[module.unit]`, `[cpp.replace]`, selection coverage):
 /// active modules, macro-expanded sites, disabled keys, uncovered member
 /// variable templates, and open selection groups fail closed with `NoEvidence`.

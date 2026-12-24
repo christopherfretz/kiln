@@ -3982,3 +3982,482 @@ void use() {
         );
     }
 }
+
+/// Declarations of a namespace, a function found by argument-dependent
+/// lookup and one found at the definition, for a class head's `ok(T{})`.
+const REPEATED_HEAD: &str = "namespace n { struct X { using x = int; }; constexpr bool ok(X) { return true; } }\n\
+    constexpr bool ok(int) { return true; }\n";
+
+/// Out-of-class forms: name, text after [`REPEATED_HEAD`], the name asked
+/// for, and for each place it is written the expected answer. `#n` stands for
+/// the position of the `n`th place, from 0.
+///
+/// No head has a constant non-type argument in a concept-id
+/// (`Sized<T, 1>`): such a head is not yet matched with its class's.
+const REPEATED_HEADS: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "member_function",
+        "template<class T> requires (ok(T{})) struct G { void m(); };\n\
+         template<class T> requires (ok(T{})) void G<T>::m() {}\n\
+         void use() { G<n::X>{}.m(); }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "every_kind_of_member",
+        "template<class T> requires (ok(T{})) struct G {\n\
+           G(); ~G(); operator T(); static int s; struct N; enum E : int; enum class C;\n\
+         };\n\
+         template<class T> requires (ok(T{})) G<T>::G() {}\n\
+         template<class T> requires (ok(T{})) G<T>::~G() {}\n\
+         template<class T> requires (ok(T{})) G<T>::operator T() { return {}; }\n\
+         template<class T> requires (ok(T{})) int G<T>::s = 1;\n\
+         template<class T> requires (ok(T{})) struct G<T>::N { int i; };\n\
+         template<class T> requires (ok(T{})) enum G<T>::E : int { e };\n\
+         template<class T> requires (ok(T{})) enum class G<T>::C { c };\n\
+         G<n::X> u;\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1,#2,#3,#4,#5,#6,#7 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "member_of_a_member_class",
+        "template<class T> requires (ok(T{})) struct G { struct N { void m(); }; };\n\
+         template<class T> requires (ok(T{})) void G<T>::N::m() {}\n\
+         void use() { G<n::X>::N{}.m(); }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "trailing_clause_of_the_member",
+        "template<class T> requires (ok(T{})) struct G { void m() requires (ok(T{})); };\n\
+         template<class T> requires (ok(T{})) void G<T>::m() requires (ok(T{})) {}\n\
+         void use() { G<n::X>{}.m(); }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#2 rows=2",
+            "complete part=Constraint[0] twins=#3 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+            "complete part=Constraint[0] twins=#1 rows=2",
+        ],
+    ),
+    (
+        "abbreviated_member",
+        "template<class T> requires (ok(T{})) struct G { void m(auto); };\n\
+         template<class T> requires (ok(T{})) void G<T>::m(auto) {}\n\
+         void use() { G<n::X>{}.m(1); }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "member_template_head_of_the_class",
+        "template<class T> requires (ok(T{})) struct G {\n\
+           template<class U> requires (ok(U{})) void m(U);\n\
+         };\n\
+         template<class T> requires (ok(T{})) template<class U> requires (ok(U{}))\n\
+         void G<T>::m(U) {}\n\
+         void use() { G<n::X>{}.m(n::X{}); }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "member_template_head_of_its_own",
+        "template<class T> requires (ok(T{})) struct G {\n\
+           template<class U> requires (ok(U{})) void m(U);\n\
+         };\n\
+         template<class T> requires (ok(T{})) template<class U> requires (ok(U{}))\n\
+         void G<T>::m(U) {}\n\
+         void use() { G<n::X>{}.m(n::X{}); }\n",
+        "ok(U",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=Constraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "two_repeated_heads",
+        "template<class T> struct G { template<class U> requires (ok(U{})) struct N { void m(); }; };\n\
+         template<class T> template<class U> requires (ok(U{})) void G<T>::N<U>::m() {}\n\
+         void use() { G<n::X>::N<n::X>{}.m(); }\n",
+        "ok(U",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[1] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "member_variable_template",
+        "template<class T> requires (ok(T{})) struct G { template<class U> static int s; };\n\
+         template<class T> requires (ok(T{})) template<class U> int G<T>::s = 1;\n\
+         int use() { return G<n::X>::s<int>; }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "member_partial_specialization",
+        "template<class T> requires (ok(T{})) struct G { template<class U> struct N {}; };\n\
+         template<class T> requires (ok(T{})) template<class U> struct G<T>::N<U*> {};\n\
+         G<n::X>::N<int*> u;\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "partial_specialization",
+        "template<class T> struct G {};\n\
+         template<class T> requires (ok(T{})) struct G<T*> { void m(); };\n\
+         template<class T> requires (ok(T{})) void G<T*>::m() {}\n\
+         void use() { G<n::X*>{}.m(); }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "class_declared_twice",
+        "template<class T> requires (ok(T{})) struct G;\n\
+         template<class T> requires (ok(T{})) struct G { void m(); };\n\
+         template<class T> requires (ok(T{})) void G<T>::m() {}\n\
+         void use() { G<n::X>{}.m(); }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1,#2 rows=2",
+            "complete part=Constraint[0] twins=#0,#2 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#1,#0 rows=2",
+        ],
+    ),
+    (
+        "explicit_specialization_of_a_member",
+        "template<class T> requires (ok(T{})) struct G { void m(); };\n\
+         template<class T> requires (ok(T{})) void G<T>::m() {}\n\
+         template<> void G<n::X>::m() {}\n\
+         void use() { G<n::X>{}.m(); }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "type_constraint",
+        "template<class T, class U> concept C = true;\n\
+         template<C<typename n::X::x> T, C<decltype(ok(T{}))> U> struct G { void m(); };\n\
+         template<C<typename n::X::x> T, C<decltype(ok(T{}))> U> void G<T, U>::m() {}\n\
+         void use() { G<n::X, int>{}.m(); }\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "non_type_parameter",
+        "template<class T, typename T::x V> struct G { void m(); };\n\
+         template<class T, typename T::x V> void G<T, V>::m() {}\n\
+         void use() { G<n::X, 1>{}.m(); }\n",
+        "x V",
+        &[
+            "incomplete(uncovered(spliced-pattern)) part=NttpType[1] twins=#1 rows=2",
+            "incomplete(uncovered(spliced-pattern)) part=EnclosingNttpType[0] twins=#0 rows=2",
+        ],
+    ),
+    (
+        "template_template_parameter",
+        "template<int> struct A {};\n\
+         template<class T, template<typename T::x> class U> struct G { void m(); };\n\
+         template<class T, template<typename T::x> class U> void G<T, U>::m() {}\n\
+         void use() { G<n::X, A>{}.m(); }\n",
+        "x> class",
+        &[
+            "incomplete(uncovered(spliced-pattern)) part=TtpParams[1] twins=#1 rows=1",
+            "incomplete(uncovered(spliced-pattern)) part=EnclosingTtpParams[0] twins=#0 rows=1",
+        ],
+    ),
+    (
+        "befriended_member",
+        "template<class T> requires (ok(T{})) struct G { void m(); };\n\
+         struct F { template<class U> requires (ok(U{})) friend void G<U>::m(); };\n\
+         template<class T> requires (ok(T{})) void G<T>::m() {}\n\
+         void use() { G<n::X>{}.m(); }\n",
+        "ok(T",
+        &["incomplete(open-group(no-region))", "incomplete(open-group(no-region))"],
+    ),
+];
+
+/// [temp.mem]/1, [temp.over.link]/6: a declaration outside its class repeats
+/// the heads of the enclosing class templates. The class's site names every
+/// copy, a copy names the class's sites, and both have the class's rows.
+#[test]
+fn repeated_class_heads_pair_with_the_class() {
+    check_site_table("selection-coverage-repeated-heads", REPEATED_HEADS);
+}
+
+/// Checks each program of `table` after [`REPEATED_HEAD`] at both levels.
+fn check_site_table(dir: &str, table: &[(&str, &str, &str, &[&str])]) {
+    let dir = scratch(dir);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for &(name, text, needle, expected) in table {
+            let source = format!("{REPEATED_HEAD}{text}");
+            let file = format!("{name}.cpp");
+            std::fs::write(dir.join(&file), &source).unwrap();
+            let out = kiln(
+                &dir,
+                &[
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-selection-coverage",
+                    &file,
+                ],
+            );
+            assert!(
+                out.status.success(),
+                "{compat} {name}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let dump = String::from_utf8(out.stdout).unwrap();
+            let sites = positions(&source, needle);
+            assert_eq!(sites.len(), expected.len(), "{name}");
+            for (site, want) in sites.iter().zip(expected) {
+                let want = sites
+                    .iter()
+                    .enumerate()
+                    .fold((*want).to_owned(), |want, (n, at)| want.replace(&format!("#{n}"), at));
+                assert_eq!(section(&dump, site), [want], "{compat} {name} {site}\n{dump}");
+            }
+        }
+    }
+}
+
+/// The two reported programs: a variable template of the library, and a call
+/// that also is the member's trailing requires-clause.
+#[test]
+fn repeated_class_heads_of_the_reports() {
+    let dir = scratch("selection-coverage-repeated-heads-reports");
+    let library = "#include <type_traits>\n\
+        template <class T> requires (std::is_integral_v<T>) struct G { void m(); };\n\
+        template <class T> requires (std::is_integral_v<T>) void G<T>::m() {}\n";
+    let call = "namespace n { struct X{}; constexpr bool g(X){return true;} }\n\
+        template<class T> requires (g(T{}))\n\
+        struct S { bool m() requires (g(T{})); };\n\
+        template<class T> requires (g(T{}))\n\
+        bool S<T>::m() requires (g(T{})) { return true; }\n\
+        bool b = S<n::X>{}.m();\n";
+    std::fs::write(dir.join("library.cpp"), library).unwrap();
+    std::fs::write(dir.join("call.cpp"), call).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (file, lines) in [
+            ("library.cpp", &[][..]),
+            (
+                "call.cpp",
+                &[
+                    ("2:29", "complete part=Constraint[0] twins=4:29 rows=2"),
+                    ("3:31", "complete part=Constraint[0] twins=5:26 rows=2"),
+                    ("4:29", "complete part=EnclosingConstraint[0] twins=2:29 rows=2"),
+                    ("5:26", "complete part=Constraint[0] twins=3:31 rows=2"),
+                ],
+            ),
+        ] {
+            let out = kiln(
+                &dir,
+                &[
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "-fkiln-dump-selection-coverage",
+                    file,
+                ],
+            );
+            assert!(
+                out.status.success(),
+                "{compat} {file}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let dump = String::from_utf8(out.stdout).unwrap();
+            for &(site, want) in lines {
+                assert_eq!(section(&dump, site), [want], "{compat} {file} {site}\n{dump}");
+            }
+        }
+    }
+}
+
+/// A head that is not equivalent to the class's keeps its diagnostic.
+#[test]
+fn a_different_repeated_head_is_diagnosed() {
+    let dir = scratch("selection-coverage-repeated-heads-mismatch");
+    let class = "namespace n { constexpr bool ok(int) { return true; } }\n\
+        constexpr bool other(int) { return true; }\n\
+        template<class T> requires (ok(T{})) struct G {\n\
+          void m(); static int s; struct N; enum E : int;\n\
+          template<class U> void t(U);\n\
+        };\n";
+    for member in [
+        "void G<T>::m() {}",
+        "int G<T>::s = 1;",
+        "struct G<T>::N {};",
+        "enum G<T>::E : int { e };",
+        "template<class U> void G<T>::t(U) {}",
+    ] {
+        std::fs::write(
+            dir.join("mismatch.cpp"),
+            format!("{class}template<class T> requires (other(T{{}})) {member}\n"),
+        )
+        .unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out = kiln(
+                &dir,
+                &[
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-selection-coverage",
+                    "mismatch.cpp",
+                ],
+            );
+            let diagnostic = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{compat} {member}");
+            assert!(
+                diagnostic.contains(
+                    "mismatch.cpp:7:28: error: requires clause differs in template redeclaration"
+                ),
+                "{compat} {member}: {diagnostic}"
+            );
+            assert!(!diagnostic.contains("written-refs"), "{compat} {member}: {diagnostic}");
+        }
+    }
+}
+
+/// A prefix and a module carry the copies: the answers are the textual ones,
+/// also with the class in the prefix and the members in the main file.
+#[test]
+fn prefix_and_module_carry_repeated_class_heads() {
+    let dir = scratch("selection-coverage-repeated-heads-carry");
+    let class = "namespace n { struct X {}; constexpr bool ok(X) { return true; } }\n\
+        template<class T> requires (ok(T{})) struct G {\n\
+          void m();\n\
+          template<class U> requires (ok(U{})) struct N;\n\
+        };\n";
+    let members = "template<class T> requires (ok(T{})) void G<T>::m() {}\n\
+        template<class T> requires (ok(T{})) template<class U> requires (ok(U{}))\n\
+        struct G<T>::N { int i; };\n";
+    let use_ = "void use() { G<n::X>{}.m(); G<n::X>::N<n::X> u{}; }\n";
+    std::fs::write(dir.join("class.hpp"), class).unwrap();
+    std::fs::write(dir.join("both.hpp"), format!("{class}{members}")).unwrap();
+    std::fs::write(dir.join("class_main.cpp"), format!("{members}{use_}")).unwrap();
+    std::fs::write(dir.join("both_main.cpp"), use_).unwrap();
+    std::fs::write(
+        dir.join("lib.cppm"),
+        format!("export module lib;\nexport {{\n{class}}}\n{members}"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import lib;\n{use_}")).unwrap();
+    std::fs::write(
+        dir.join("image.cppm"),
+        "export module image;\n\
+         export struct X { using x = int; };\n\
+         export template<class T, typename T::x V> struct G { void m(); };\n\
+         template<class T, typename T::x V> void G<T, V>::m() {}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("import_image.cpp"), "import image;\nvoid use() { G<X, 1>{}.m(); }\n")
+        .unwrap();
+    let coverage = |args: &[&str]| {
+        let mut all = vec!["-fsyntax-only", "-fkiln-dump-selection-coverage"];
+        all.extend_from_slice(args);
+        let out = kiln(&dir, &all);
+        let diagnostic = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {diagnostic}");
+        let dump = String::from_utf8(out.stdout).unwrap();
+        let mut lines: Vec<String> =
+            dump.lines().filter(|l| l.starts_with("coverage  ")).map(str::to_owned).collect();
+        lines.sort();
+        (lines, diagnostic)
+    };
+    let make = |args: &[&str]| {
+        let out = kiln(&dir, args);
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let keys = "-fkiln-written-ref-keys";
+        for (header, main) in [("class.hpp", "class_main.cpp"), ("both.hpp", "both_main.cpp")] {
+            make(&[compat, keys, "-x", "c++-header", header, "-o", "p.pch"]);
+            let (restored, why) = coverage(&[compat, "-v", "-include-pch", "p.pch", main]);
+            assert!(why.contains("matches; restoring it"), "{why}");
+            let (textual, _) = coverage(&[compat, keys, "-include", header, main]);
+            assert_eq!(restored, textual, "{compat} {header}");
+            assert_eq!(
+                textual.iter().filter(|l| l.contains(" part=EnclosingConstraint[0] ")).count(),
+                2,
+                "{textual:?}"
+            );
+            assert!(textual.iter().all(|l| l.contains("  complete part=")), "{textual:?}");
+        }
+        let import = |module: &str, use_: &str| {
+            let image = [compat, keys, "-fkiln-bmi-image"];
+            let (source, file) = (format!("{module}.cppm"), format!("{module}.pcm"));
+            let mut build = image.to_vec();
+            build.extend(["--precompile", "-x", "c++-module", &source, "-o", &file]);
+            make(&build);
+            let of_module = format!("-fmodule-file={module}={file}");
+            let mut read = image.to_vec();
+            read.extend(["-v", &of_module, use_]);
+            coverage(&read)
+        };
+        // An image holds no expression of a class's head: this module is
+        // imported by its source.
+        let (imported, _) = import("lib", "import.cpp");
+        let at = |line: u32, col: u32| format!("lib.cppm:{line}:{col}");
+        let expected = [
+            (at(4, 29), format!("part=Constraint[0] twins={},{} rows=2", at(9, 29), at(10, 29))),
+            (at(6, 29), format!("part=Constraint[0] twins={} rows=2", at(10, 66))),
+            (at(9, 29), format!("part=EnclosingConstraint[0] twins={} rows=2", at(4, 29))),
+            (at(10, 29), format!("part=EnclosingConstraint[0] twins={} rows=2", at(4, 29))),
+            (at(10, 66), format!("part=Constraint[0] twins={} rows=2", at(6, 29))),
+        ]
+        .map(|(site, rest)| format!("coverage  {site}  complete {rest}"));
+        for line in expected {
+            assert!(imported.contains(&line), "{compat}: {line}\n{imported:#?}");
+        }
+        // A dependent type is carried, and with it both parts and their pair.
+        let (imported, why) = import("image", "import_image.cpp");
+        assert!(why.contains("imported 'image' from its declaration image"), "{why}");
+        let gap = "incomplete(uncovered(module-image-pattern))";
+        for line in [
+            format!(
+                "coverage  image.cppm:3:38  {gap} part=NttpType[1] twins=image.cppm:4:31 rows=2"
+            ),
+            format!(
+                "coverage  image.cppm:4:31  {gap} part=EnclosingNttpType[0] twins=image.cppm:3:38 rows=2"
+            ),
+        ] {
+            assert!(imported.contains(&line), "{compat}: {line}\n{imported:#?}");
+        }
+    }
+}

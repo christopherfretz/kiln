@@ -108,6 +108,9 @@ impl Sema<'_, '_> {
             let twins: Vec<_> = group
                 .parts
                 .into_iter()
+                // No substitution reads a repeated class head, and the AST
+                // does not keep its list: the parser compared the heads.
+                .filter(|p| !p.span.part.is_enclosing())
                 .filter(|p| !runs.contains_key(&(run, *p)))
                 .filter_map(copy)
                 .collect();
