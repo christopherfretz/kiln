@@ -2936,10 +2936,29 @@ impl Parser<'_, '_> {
         None
     }
 
+    /// At `X<T>::G` or `X<T>::template G<A>` (up to token `end`) before
+    /// `(` or `{`, where the lookahead finds a class or alias template `G`
+    /// in the primary `X` but `X<T>` is an unknown specialization
+    /// ([temp.dep.type]/6). Written without `typename`, the name is not a
+    /// type here ([temp.res.general]/4), so it is an id-expression whose
+    /// instantiation fails if it does name a type or a class template, as
+    /// for a member type (clang's `err_typename_missing`; WP-6256).
+    fn at_unknown_member_class_template(&self, end: usize) -> bool {
+        matches!(Self::punct_of(self.tok_at(end)), Some(Punct::LParen | Punct::LBrace))
+            && self.follows_unknown_specialization(self.pos())
+    }
+
     /// A primary expression starting with a name or `::`: a functional
     /// cast of a type name, or an id-expression.
     fn parse_name_primary(&mut self, loc: Loc) -> PExpr {
-        if let Some((end, NameClass::Type(..), name)) = self.scan_name(self.pos()) {
+        let scanned = self.scan_name(self.pos());
+        if let Some((end, NameClass::Type(..) | NameClass::TypeTemplate(_), _)) = scanned
+            && end > self.pos() + 1
+            && self.at_unknown_member_class_template(end)
+        {
+            return self.parse_id_expression_rest();
+        }
+        if let Some((end, NameClass::Type(..), name)) = scanned {
             // An unqualified type name not followed by `(` or `{` is
             // not looked at as a type (clang only annotates it before
             // those), so the id-expression names a type.

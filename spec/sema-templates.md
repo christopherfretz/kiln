@@ -2228,6 +2228,19 @@ template" with "class template declared here", and a call of it "called
 object type 'A::template X<int>' is not a function or function pointer"
 (`temp.names/template-kw-instantiated-to-type-template.cpp`).
 
+A class or alias template named after a class template with dependent
+arguments (`M<Q>::G(x)`, `M<Q>::G{x}`, `M<Q>::template G<A>(x)`; WP-6256)
+is a member of an unknown specialization too, although the parser's
+lookahead finds it in the primary `M`. Without `typename` it is not a type
+in a function-style cast ([temp.res.general]/4): the primary expression is
+an id-expression (`Parser::at_unknown_member_class_template`), as it
+already was for a member type (`M<Q>::C(x)`) and for `Q::G(x)`. Naming a
+template, it is then clang's "use of class template 'M<X>::G' requires
+template arguments" at the instantiation, or a substitution failure.
+Contexts that imply `typename`, the current instantiation and a
+non-dependent `M<X>` are not affected.
+Tests: `temp.res.general/member-class-template-without-typename{,-run}.cpp`.
+
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`
 inside `C`'s definition, or a `CXXDependentScopeMemberExpr` carrying its

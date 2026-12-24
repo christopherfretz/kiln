@@ -2234,12 +2234,26 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// [`Parser::scan_name_walk`] from token `i`, the first component
     /// after a `::` whose scope `scope` is already known.
+    fn scan_name_walk_in(&self, i: usize, scope: Option<DeclId>) -> Result<ScannedName, ScanStop> {
+        self.scan_name_walk_dep(i, scope).map(|(n, _)| n)
+    }
+
+    /// Whether the qualifier of the name at token `i` names an unknown
+    /// specialization ([`Parser::scan_name_walk_dep`]).
+    pub(crate) fn follows_unknown_specialization(&self, i: usize) -> bool {
+        self.scan_name_walk_dep(i, None).is_ok_and(|((_, split, ..), dep)| dep && !split)
+    }
+
+    /// [`Parser::scan_name_walk_in`], also whether the qualifier names an
+    /// unknown specialization (a class template with dependent arguments
+    /// outside its own scope, [temp.dep.type]/6): a type name after it is
+    /// already `Dependent`, a class template name stays one.
     #[allow(clippy::too_many_lines, reason = "single qualified-name scanning loop")]
-    fn scan_name_walk_in(
+    fn scan_name_walk_dep(
         &self,
         mut i: usize,
         scope: Option<DeclId>,
-    ) -> Result<ScannedName, ScanStop> {
+    ) -> Result<(ScannedName, bool), ScanStop> {
         use ScanStop::NoName;
         if !self.stack_ok() {
             return Err(NoName);
@@ -2324,7 +2338,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 let (nondep, with_args) = self.class_with_args(class, split, end, close);
                 (nondep_class, class) = (nondep_class | nondep, with_args);
                 if split {
-                    return Ok((close, true, class, name, qual));
+                    return Ok(((close, true, class, name, qual), dep_tid));
                 }
                 end = close + 1;
             }
@@ -2397,7 +2411,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             {
                 class = NameClass::Dependent;
             }
-            return Ok((end, false, class, name, qual));
+            return Ok(((end, false, class, name, qual), dep_tid));
         }
     }
 
