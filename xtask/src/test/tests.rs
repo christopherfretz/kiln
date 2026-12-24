@@ -618,6 +618,37 @@ fn a_set_held_variable_check_is_inherited() {
     assert_eq!(var(true), None);
 }
 
+/// [`runner::kiln_env`] asks the harness's own environment, seen in a
+/// child process of this test with the variable at `0`, and without it.
+#[test]
+fn a_switched_off_held_variable_check_stays_off() {
+    const CHILD: &str = "XTASK_TEST_HELD_VARS_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let mut c = Command::new("kiln++");
+        runner::kiln_env(&mut c, Path::new("llvm"));
+        let set = c.get_envs().find(|(k, _)| *k == "KILN_VERIFY_HELD_VARS");
+        println!("child sets {:?}", set.map(|(_, v)| v));
+        return;
+    }
+    let name = concat!(module_path!(), "::a_switched_off_held_variable_check_stays_off");
+    let (_, name) = name.split_once("::").unwrap();
+    let child = |outer: Option<&str>| {
+        let mut c = Command::new(std::env::current_exe().unwrap());
+        c.args([name, "--exact", "--nocapture"]).env(CHILD, "1");
+        match outer {
+            Some(v) => c.env("KILN_VERIFY_HELD_VARS", v),
+            None => c.env_remove("KILN_VERIFY_HELD_VARS"),
+        };
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let (_, set) = text.split_once("child sets ").expect("the child ran the test");
+        set.lines().next().unwrap().to_owned()
+    };
+    assert_eq!(child(Some("0")), "None");
+    assert_eq!(child(None), r#"Some(Some("1"))"#);
+}
+
 /// The GCC oracle (`spec/harness.md` "GCC oracle") against the fake kiln
 /// and the fake GCC of `xtask/fixtures/fake-gcc`: verdicts, run output,
 /// and the advisory outcome of a GCC crash, ICE or `sorry`.
