@@ -160,16 +160,6 @@ pub(super) fn is_abbreviated_or_lambda(ast: &Ast, d: DeclId) -> bool {
         })
 }
 
-/// Whether `d` is the template of an implicit deduction guide
-/// ([over.match.class.deduct]/1), whose account is as new as those of
-/// [`is_abbreviated_or_lambda`] (WP-5685).
-pub(super) fn is_implicit_guide(ast: &Ast, d: DeclId) -> bool {
-    ast.template_info(d).and_then(|i| i.pattern).is_some_and(|p| {
-        let p = ast.decls.get(p);
-        p.kind() == DeclKind::CXXDeductionGuide && p.flags().contains(DeclFlags::IMPLICIT)
-    })
-}
-
 /// What is known of a type or of a template argument, the less the smaller.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Known {
@@ -324,12 +314,6 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
                 .is_none_or(|t| known(ast, t, args) == Known::Open),
             TraitReads::Functions => true,
         },
-        // The guide of a member class template names its own constant
-        // parameter where the constructor names the class template's.
-        ExprKind::SubstNonTypeTemplateParmExpr => {
-            known(ast, n.ty(), args) < Known::Finished
-                && constant_parameter(ast, e).is_none_or(|p| args.get(p) < Known::Finished)
-        }
         // A form not proven to select nothing, and any kind added later.
         _ => true,
     }
@@ -482,9 +466,6 @@ fn known(ast: &Ast, mut t: QualType, args: &Arguments) -> Known {
             TypeView::CanonTemplateTypeParm { depth, index, .. } => {
                 return at.reach(args.get((depth, index)));
             }
-            // The guide of a member class template names its own parameter
-            // where the constructor names the class template's.
-            TypeView::SubstTemplateTypeParm { replacement, .. } => replacement,
             TypeView::Decltype { expr, .. } => {
                 let mut e = expr;
                 while ast.exprs.get(e).kind() == ExprKind::ParenExpr {
@@ -510,17 +491,12 @@ fn known(ast: &Ast, mut t: QualType, args: &Arguments) -> Known {
     at.reach(Known::Open)
 }
 
-/// The depth and index of the constant template parameter `e` names, or
-/// that a deduction guide names in the place of another one. Its type can be
-/// any dependent type (`decltype(g(T()))`), but its argument has one that
-/// [`arg_known`] looks at.
+/// The depth and index of the constant template parameter `e` names. Its
+/// type can be any dependent type (`decltype(g(T()))`), but its argument has
+/// one that [`arg_known`] looks at.
 fn constant_parameter(ast: &Ast, mut e: ExprId) -> Option<(u32, u32)> {
-    loop {
-        e = match ast.exprs.get(e).kind() {
-            ExprKind::ParenExpr => ast.exprs.operand(e),
-            ExprKind::SubstNonTypeTemplateParmExpr => ast.exprs.subst_replacement(e),
-            _ => break,
-        };
+    while ast.exprs.get(e).kind() == ExprKind::ParenExpr {
+        e = ast.exprs.operand(e);
     }
     let named = ast.exprs.get(e);
     if named.kind() != ExprKind::DeclRefExpr {

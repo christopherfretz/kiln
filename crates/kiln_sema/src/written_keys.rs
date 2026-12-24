@@ -881,12 +881,6 @@ enum ExtentKind {
     /// when a cached satisfaction or atom check runs with no active recording
     /// holder (WP-5094, WP-5099).
     Probe,
-    /// The formation of a constrained implicit deduction guide
-    /// ([`Sema::form_guide`], WP-5685). `outer`: enclosing arguments are
-    /// substituted, so an edge is a miss of the guide. `missed`: the guide
-    /// missed by such an edge or by a bit of a declaration it is formed
-    /// from, which the holder below does not observe.
-    Guide { outer: bool, missed: bool },
 }
 
 #[derive(Debug)]
@@ -3594,7 +3588,6 @@ impl Sema<'_, '_> {
         if target.holder != ExtentHolder::Extent || target.suppressed {
             return;
         }
-        self.note_guide_edge(identity);
         let Some(ext) = self.key_scopes.extents.get(target.index) else { return };
         if ext.missed {
             return;
@@ -12186,7 +12179,6 @@ impl Sema<'_, '_> {
         if holder != ExtentHolder::Extent || self.trait_form_initializer(var).is_some() {
             return false;
         }
-        self.note_guide_edge(d);
         let Some(ext) = self.key_scopes.extents.last() else { return false };
         if ext.missed || self.is_no_value_suppressed(ExtentHolder::Extent) {
             return false;
@@ -19593,13 +19585,23 @@ impl Sema<'_, '_> {
     /// nothing is written (a range-based `for`, a conversion to `bool`, an
     /// initialisation): no region entry stands for the selection, and one
     /// that fails leaves no record. One miss, so that neither the key nor
-    /// its caller is certified (spec/ast.md §18.14.11).
+    /// its caller is certified (spec/ast.md §18.14.11). The key of an
+    /// implicit deduction guide always has one (WP-5685).
     fn add_token_less_miss(&self, s: &mut KeyScope) {
-        if s.kind != SubstKind::Satisfaction || s.dependent_args || s.has_miss() {
+        if s.kind != SubstKind::Satisfaction {
             return;
         }
         let d =
             SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
+        if WrittenRefs::checks_implicit_guide(&self.ast, d) {
+            // A miss of its own, whatever else the key counts: a charge for
+            // a delegation is taken back when its target gets a key.
+            s.misses = s.misses.max(1);
+            return;
+        }
+        if s.dependent_args || s.has_miss() {
+            return;
+        }
         if self.ast.written_refs.selects_without_token(&self.ast, d) {
             s.misses = 1;
         }
@@ -19850,9 +19852,6 @@ impl Sema<'_, '_> {
         let Some(region_key) = self.written_key_pattern_region(s.region_decl, s.kind) else {
             return KeyAccount { unaccounted: SUBST_NO_ACCOUNT, ..KeyAccount::default() };
         };
-        if s.kind == SubstKind::Satisfaction && self.guide_account_withheld(s.template) {
-            return KeyAccount { unaccounted: SUBST_NO_ACCOUNT, ..KeyAccount::default() };
-        }
         // Lazily memoize sorted `R` per `(region_key, kind)`.
         let region_entries =
             self.key_scopes.region_cache.entry((region_key, s.kind)).or_insert_with(|| {

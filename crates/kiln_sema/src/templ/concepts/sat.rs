@@ -13,6 +13,7 @@ use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeFlags};
 use kiln_ast::written_refs::{
     KeySpelling, RootSlot, SpellingRest, SubstDelegation, SubstKind, SubstOutcome as KeyOutcome,
+    WrittenRefs,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -551,6 +552,40 @@ impl Sema<'_, '_> {
             records.clear();
         }
         Satisfaction { ok, records }
+    }
+
+    /// The signature of implicit guide `guide` failed for the canonical
+    /// `args`. Before clang 22 that comes before the constraints are
+    /// checked, and a guide has no `Deduction` key that could say so: its
+    /// satisfaction key does, unsatisfied with a failed root, as when a
+    /// check at level 22 meets the failure (WP-5685). It evaluates nothing.
+    pub(crate) fn record_unchecked_guide(&mut self, guide: DeclId, args: ArgListId) {
+        let (kind, template) = (SubstKind::Satisfaction, self.ast.first(guide));
+        let d = SubstDelegation { kind, template, args, extra: 0 };
+        let dependent = TypeFlags::DEPENDENT_INSTANTIATION
+            | TypeFlags::INSTANTIATION_DEPENDENT
+            | TypeFlags::UNEXPANDED_PACK;
+        if !self.ast.written_refs.subst_keys_on()
+            || !WrittenRefs::checks_implicit_guide(&self.ast, d)
+            || self.ast.types.arg_list_flags(args).intersects(dependent)
+        {
+            return;
+        }
+        let mut roots = Some(Vec::new());
+        for e in self.associated_constraints(guide) {
+            self.skip_constraint_roots(e, &mut roots, 0);
+        }
+        let mut roots = roots.unwrap_or_default();
+        let Some(first) = roots.first_mut() else { return };
+        *first = RootSlot::FAILED;
+        self.key_scope_delegate(kind, template, args, 0);
+        if self.ast.written_refs.subst_delegation_key(d).is_none()
+            && let Some(id) = self.key_scope_open_with_region(kind, template, guide, args, 0, None)
+        {
+            self.key_scope_set_root(id, &roots);
+            let _ = self.key_scope_close_as(id, true, KeyOutcome::Unsatisfied);
+            self.note_completed_written_substitution(Some(d));
+        }
     }
 
     /// Rechecks the reached copy of a single constraint part in the

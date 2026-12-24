@@ -20655,12 +20655,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   be one function), in a subscript of a known array or pointer, and in an
   assignment to a known operand that is neither a class nor an enumeration
   (`n = x`).
-  The same holds for the key of every implicit deduction guide, whatever form
-  the clause has on the class template or on the constructor (WP-5685): the
-  key of the constructor or of the class template can be certified where its
-  guide's is not.
-  A parameter that the guide of a member class template names in the place of
-  the class template's own is judged as that one is, by its argument.
+  The check of an implicit deduction guide is never trivial: it always has a
+  key, whatever its clauses name (WP-5685; "Forms with and without a region"
+  below).
   A built-in type trait written in the constraint itself that looks into a
   class made from a template completes it, which is
   a substitution without a record of its own. It counts beside a name too, and
@@ -20701,24 +20698,29 @@ Over-reporting is acceptable; under-reporting is a defect.
   aggregate deduction candidates and the guide of `C()`. It repeats the
   `Constraint` spans of those declarations, and only those, so it has no
   `Deduction` region (WP-5685); without the spans of a constrained one it
-  gets none and its key reads `unaccounted=?`. Forming a constrained guide is
-  a declaration extent of its own that sets the guide's declaration bit,
-  which its key reads as a miss when it opens: when the bit of the class
-  template or of the constructor is set, or that of a member template one of
-  them was instantiated from, and when the arguments of the enclosing class
-  template specializations took another key or a declaration that can miss, a
-  certified one as well, because an extent keeps no edges. So the key is
-  never certified where the one of a function template with the same clause,
-  or the constructor's own, is not. The bits are those a PCH and a module
-  have already; built without keys they are absent, as is the region, and
-  the key reads `unaccounted=?`. The guide of a member class template of a
-  class template that is itself constrained has no account either: that
-  clause is checked without the enclosing arguments (WP-5676).
+  gets none and its key reads `unaccounted=?`.
+  The key of an implicit guide is never certified: it counts one miss of its
+  own beside the names without a row, so `unaccounted=` is `?` or at least 1,
+  and `cert=0`; WP-5676 and WP-6022 may change that.
+  The reason is that no account of the guide has what its clauses read where
+  they are written, nor what forming the guide substituted into them (the
+  arguments of the enclosing class template specializations). A client reads
+  from the key which guide was checked, with which arguments, its outcome and
+  the rows of its names; the keys of the class template and of the
+  constructor keep their own verdicts.
   The outcome of the key is the
   one of the guide's own satisfaction check, which runs as for a function
   template with the constructor's requires-clause as its trailing one: at
   level 22 a parameter type that fails before that clause is checked makes
-  the key unsatisfied and leaves its names counted. The selection-coverage
+  the key unsatisfied and leaves its names counted. At level 19 the signature
+  comes first, and with it the class template's own clause, checked for the
+  type the guide returns; when it fails, no constraint of the guide is
+  checked. A function template has a `Deduction` key that says so. The guide,
+  if it is constrained, gets its satisfaction key all the same, `unsatisfied`
+  with `root[0]=failed`, no rows and its names counted: the outcome says that
+  the guide is not viable, not that a clause was evaluated. A check that ends
+  in a hard error commits no key, a guide's like any other's; its reader
+  names the check as `unaccounted-delegation=`. The selection-coverage
   index (§18.19) does not take the region of a declaration that no one wrote.
   These have no region, so their satisfaction keys read `unaccounted=?`:
   - a lambda written in a template or in a generic lambda, itself generic or

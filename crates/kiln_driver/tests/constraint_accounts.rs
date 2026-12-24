@@ -471,10 +471,24 @@ const GUIDES: &str = "template<class T, class U> concept D = sizeof(T) == sizeof
     struct Y { using x = int; static constexpr bool v = true; static constexpr bool w = true; };\n\
     struct Z { using x = char; static constexpr bool v = true; static constexpr bool w = false; };\n";
 
-/// Checks that the implicit deduction guides formed for `form` have the keys
-/// `expected`, the ones of the guide written in `control`.
+/// Checks that the guide written in `control` has the keys `expected`, and
+/// that the implicit guides formed for `form` have the same ones but for the
+/// miss that each of them counts.
 fn guide_keys(name: &str, form: &str, control: &str, expected: &[&str]) {
-    same_keys(name, "deduction guide", &[GUIDES], form, control, expected);
+    let of = "deduction guide";
+    has_keys(&format!("{name}-control"), of, &format!("{GUIDES}{control}"), expected);
+    let implicit: Vec<String> = expected.iter().map(|k| with_own_miss(k)).collect();
+    let implicit: Vec<&str> = implicit.iter().map(String::as_str).collect();
+    has_keys(name, of, &format!("{GUIDES}{form}"), &implicit);
+}
+
+/// The key of an implicit guide that is `key` in a written one: it counts a
+/// miss of its own and is never certified (spec/ast.md §18.14.11).
+fn with_own_miss(key: &str) -> String {
+    let (before, rest) = key.split_once(" unaccounted=").unwrap();
+    let (count, rest) = rest.split_once(' ').unwrap();
+    let count: u32 = count.parse().unwrap();
+    format!("{before} unaccounted={} {rest}", count + 1).replace("cert=1", "cert=0")
 }
 
 /// An implicit guide has the associated constraints of the class template and
@@ -560,7 +574,10 @@ fn an_implicit_guides_key_names_the_constraint_that_failed() {
 /// At level 22 a trailing requires-clause is checked after the parameter
 /// types are substituted, by the same key. A name that fails there makes the
 /// key unsatisfied, with every name of the constraints counted: a guide of a
-/// constructor with a clause reads as a function template with one.
+/// constructor with a clause reads as a function template with one. Level 19
+/// substitutes the signature first and checks no constraint: a function
+/// template has a `Deduction` key that says so, and a guide, which has no
+/// such key, the same satisfaction key as at level 22, without rows.
 #[test]
 fn an_implicit_guides_failed_signature_leaves_its_constraints_open() {
     let last =
@@ -573,31 +590,86 @@ fn an_implicit_guides_failed_signature_leaves_its_constraints_open() {
         "{GUIDES}template<class T> requires (T::v)\n\
          void G(T, typename T::x, typename T::q) requires (T::w);\n{last}"
     );
-    for (name, of, place, source) in
-        [("guide", "deduction guide", "template", form), ("function", "G", "expr", control)]
-    {
+    let open =
+        "root[0]=failed; root[1]=-; unaccounted-silent=expr 'v'; unaccounted-silent=expr 'w'";
+    let first = |unaccounted: u32| {
+        format!(
+            "<Y> rows=2 unaccounted={unaccounted} foreign=2 unsatisfied cert=0; made=type 'x' -> Y::x"
+        )
+    };
+    for (name, of, source, expected) in [
+        (
+            "guide",
+            "deduction guide",
+            form,
+            [
+                vec![format!("{}; place=spec-entry:template; {open}", first(3))],
+                vec![format!(
+                    "<Y> rows=0 unaccounted=3 unsatisfied cert=0; place=spec-entry:template; {open}"
+                )],
+            ],
+        ),
+        (
+            "function",
+            "G",
+            control,
+            [vec![format!("{}; place=spec-entry:expr; {open}", first(2))], vec![]],
+        ),
+    ] {
         let dir = scratch(&format!("constraint-accounts-signature-{name}"));
         std::fs::write(dir.join("a.cpp"), source).unwrap();
-        assert_eq!(
-            keys(&dump(&dir, "c++20", "22", &[], "a.cpp"), of),
-            [format!(
-                "<Y> rows=2 unaccounted=2 foreign=2 unsatisfied cert=0; made=type 'x' -> Y::x; \
-                 place=spec-entry:{place}; root[0]=failed; root[1]=-; \
-                 unaccounted-silent=expr 'v'; unaccounted-silent=expr 'w'"
-            )],
-            "{name}"
-        );
-        let text = dump(&dir, "c++20", "19", &[], "a.cpp");
-        assert_eq!(keys(&text, of), [""; 0], "{name}");
+        for (level, expected) in ["22", "19"].into_iter().zip(expected) {
+            let text = dump(&dir, "c++20", level, &[], "a.cpp");
+            assert_eq!(keys(&text, of), expected, "{name}, level {level}\n{text}");
+        }
     }
 }
 
-/// A constraint without a lookup in substitution records no key, and a name
-/// in a parameter type of the constructor keeps its row, which says what the
-/// guide selects: twins that differ in the class of `g`, or in its overload,
+/// Level 19 checks the class template's clause while it substitutes the type
+/// that the guide returns: where it fails, the guide's own check does not
+/// run. The guide has a key all the same, so that the concept that asked is
+/// not certified: another `X::v` is another answer. Level 22 checks the
+/// guide.
+#[test]
+fn a_guide_whose_class_clause_fails_at_level_19_has_a_key() {
+    for (value, answer) in [("true", ""), ("false", "!")] {
+        let source = format!(
+            "struct X {{ static constexpr bool v = {value}; }};\n\
+             template<class T> requires (T::v) struct G {{ G(T, int) {{}} }};\n\
+             template<class T> concept KG = requires(T t) {{ G(t, 1); }};\n\
+             static_assert({answer}KG<X>);\n"
+        );
+        let dir = scratch(&format!("constraint-accounts-class-clause-{value}"));
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        for level in ["22", "19"] {
+            let text = dump(&dir, "c++20", level, &[], "a.cpp");
+            let checked = "made=expr 'v' -> X::v; place=subst:sat:KG<X>; root[0]=X::v";
+            let expected = match (value, level) {
+                ("true", _) => format!("<X> rows=1 unaccounted=1 cert=0; {checked}"),
+                (_, "22") => format!("<X> rows=1 unaccounted=1 unsatisfied cert=0; {checked}"),
+                _ => "<X> rows=0 unaccounted=2 unsatisfied cert=0; place=subst:sat:KG<X>; \
+                      root[0]=failed; unaccounted-silent=expr 'v'"
+                    .to_owned(),
+            };
+            assert_eq!(
+                keys(&text, "deduction guide"),
+                [expected],
+                "{value}, level {level}\n{text}"
+            );
+            let reader = keys(&text, "KG");
+            let edge = "delegation=sat:<deduction guide for G>@2:";
+            assert!(text.lines().any(|l| l.contains("key=sat:KG@") && l.contains(edge)), "{text}");
+            assert!(reader.len() == 1 && reader[0].contains(" cert=0;"), "{reader:?}");
+        }
+    }
+}
+
+/// A guide has a key where its constraint has no lookup in substitution, and a
+/// name in a parameter type of the constructor keeps its row, which says what
+/// the guide selects: twins that differ in the class of `g`, or in its overload,
 /// have rows with different targets.
 #[test]
-fn a_guide_without_a_key_keeps_the_rows_of_its_signature() {
+fn a_guide_keeps_the_rows_of_its_signature() {
     let twins = [
         (
             "own",
@@ -626,12 +698,16 @@ fn a_guide_without_a_key_keeps_the_rows_of_its_signature() {
             let text = dump(&dir, "c++20", level, &[], "a.cpp");
             let rows: Vec<&str> = text
                 .lines()
-                .filter(|l| l.contains(" 'g' -> "))
+                .filter(|l| !l.starts_with("keys ") && l.contains(" 'g' -> "))
                 .filter(|l| l.contains(" spec=O<int>::<deduction guide for I>@"))
                 .filter_map(|l| l.split(" -> ").nth(1)?.split(' ').next())
                 .collect();
             assert_eq!(rows, [target], "{name}, level {level}\n{text}");
-            assert_eq!(keys(&text, "deduction guide"), [""; 0], "{name}, level {level}");
+            let key = &keys(&text, "deduction guide")[..];
+            assert!(
+                key.len() == 1 && key[0].contains(" unaccounted=1 foreign=1 cert=0;"),
+                "{key:?}"
+            );
         }
     }
 }
@@ -651,9 +727,9 @@ fn a_guides_name_that_was_substituted_before_is_unaccounted() {
          M<Y>::G g{{Y(), Y()}};\nM<Y>::G h{{Y(), Y(), 1}};\n"
         ),
         &[
-            "<Y, int> rows=1 unaccounted=1 cert=0; made=expr 'w' -> Y::w; place=written:template; \
+            "<Y, int> rows=1 unaccounted=2 cert=0; made=expr 'w' -> Y::w; place=written:template; \
              root[0]=D<int, typename Y::x>; root[1]=Y::w; unaccounted-silent=type 'x'",
-            "<Y> rows=1 unaccounted=1 cert=0; made=expr 'w' -> Y::w; place=written:template; \
+            "<Y> rows=1 unaccounted=2 cert=0; made=expr 'w' -> Y::w; place=written:template; \
              root[0]=Y::w; root[1]=Y::v; unaccounted-silent=expr 'v'",
         ],
     );
@@ -2001,11 +2077,12 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
 
 /// The region an implicit guide repeats is of no text of its own: each part
 /// of the class template and its constructor keeps one line, with the rows
-/// of the guide's check under it.
+/// of the guide's check under it. The guide's key is open, so the names of
+/// the constraints it repeats are not complete.
 #[test]
 fn coverage_has_no_part_of_an_implicit_guide() {
     for level in ["22", "19"] {
-        let rows = if level == "22" { 7 } else { 6 };
+        let (rows, key) = if level == "22" { (7, 0) } else { (6, 1) };
         assert_eq!(
             coverage(
                 "guide",
@@ -2017,9 +2094,9 @@ fn coverage_has_no_part_of_an_implicit_guide() {
                 )
             ),
             [
-                "4:32  complete part=Constraint[0] rows=3".to_owned(),
+                format!("4:32  incomplete(key-account#{key}) part=Constraint[0] rows=3"),
                 format!("4:63  complete part=ParamType[1] rows={rows}"),
-                "4:79  complete part=Constraint[0] rows=4".to_owned(),
+                format!("4:79  incomplete(key-account#{key}) part=Constraint[0] rows=4"),
             ]
         );
     }
@@ -2590,12 +2667,11 @@ fn verdicts(name: &str, level: &str, item: &str, scope: &str, uses: &str) -> Vec
     (0..CLAUSES.len()).map(|i| of.map(|n| cert(&n.replace('#', &i.to_string()))).concat()).collect()
 }
 
-/// The key of an implicit guide reads what its clauses read where they are
-/// written and what the arguments of the enclosing classes read in them: it
-/// is not certified where the key of a function template with the same
-/// clause, or the constructor's own, is not.
+/// The key of an implicit guide is there for every clause and never
+/// certified, whatever the keys of a function template with the same clause
+/// and of the constructor or class template say, which keep their verdicts.
 #[test]
-fn an_implicit_guide_is_certified_as_a_template_with_its_clause() {
+fn an_implicit_guide_has_a_key_that_is_not_certified() {
     let member = "template<class T> struct G# { G#(T) requires CLAUSE {} };\n\
                   template<class T> static void F#(T) requires CLAUSE {}\n";
     let plain = member.replace("static ", "");
@@ -2627,18 +2703,15 @@ fn an_implicit_guide_is_certified_as_a_template_with_its_clause() {
             &plain,
             "",
             use_of("", "1"),
-            "000 111 111 00- 000 00- 000 000 010 000 000 ---",
+            "000 011 011 00- 000 00- 000 000 010 000 000 0--",
         ),
-        ("class", class, "", use_of("", "1"), "000 111 111 000 000 000 000 000 111 000 000 ---"),
-        ("head", head, "", use_of("", "1, 2"), "000 111 111 000 000 000 000 000 010 000 000 ---"),
+        ("class", class, "", use_of("", "1"), "000 011 011 000 000 000 000 000 011 000 000 0--"),
+        ("head", head, "", use_of("", "1, 2"), "000 011 011 000 000 000 000 000 010 000 000 0--"),
     ];
     for level in ["22", "19"] {
         for (name, item, scope, uses, expected) in &cases {
             let found = verdicts(&format!("guide-{name}"), level, item, scope, uses);
-            for (clause, v) in CLAUSES.iter().zip(&found) {
-                let certified = !v.starts_with('0');
-                assert!(!(certified && v[1..].contains('0')), "{name} {level}: {clause}: {v}");
-            }
+            assert!(found.iter().all(|v| v.starts_with('0')), "{name} {level}: {found:?}");
             assert_eq!(found.join(" "), *expected, "{name}, level {level}");
         }
     }
@@ -2721,22 +2794,22 @@ fn guides_account_over_a_pch_and_a_module() {
         GUIDED,
         GUIDED_USE,
         &[
-            "<G<Y>> rows=1 unaccounted=1 unsatisfied cert=0",
-            "<Y, Y> rows=1 unaccounted=0 cert=1",
-            "<Y> rows=1 unaccounted=0 cert=1",
-            "<Y> rows=1 unaccounted=0 cert=1",
-            "<Y> rows=2 unaccounted=0 cert=1",
-            "<Z> rows=2 unaccounted=0 unsatisfied cert=1",
+            "<G<Y>> rows=1 unaccounted=2 unsatisfied cert=0",
+            "<Y, Y> rows=1 unaccounted=1 cert=0",
+            "<Y> rows=1 unaccounted=1 cert=0",
+            "<Y> rows=1 unaccounted=1 cert=0",
+            "<Y> rows=2 unaccounted=1 cert=0",
+            "<Z> rows=2 unaccounted=1 unsatisfied cert=0",
         ],
     );
 }
 
-/// What a clause reads where it is written is in the declaration bit of the
-/// constructor or the class template, which a PCH and a module carry: no
-/// guide is certified over them either. `A` is an aggregate, `h` takes the
-/// copy deduction candidate, `E` has no constructor and no member.
+/// The guide of a carried class template has a key where its clause names
+/// nothing that is looked up in substitution, in each form. `A` is an
+/// aggregate, `h` takes the copy deduction candidate, `E` has no constructor
+/// and no member.
 #[test]
-fn a_guide_reads_the_declaration_bits_of_a_carried_class() {
+fn a_guide_of_a_carried_class_has_a_key_in_each_form() {
     let declared = "export struct Y { static constexpr bool v = true, w = true; };\n\
         export template<class T> constexpr bool V = T::v || T::w;\n\
         export template<class T> struct B { B(T) requires (V<Y>) {} };\n\
@@ -2767,8 +2840,8 @@ fn a_guide_reads_the_declaration_bits_of_a_carried_class() {
 
 /// The clause of a constructor of a member class template is checked with the
 /// arguments of the enclosing classes: `n` tells which constructor's guide
-/// was selected. What those arguments took is not the guide's own reading,
-/// so its key is not certified, over a PCH and a module as in one unit.
+/// was selected. A name that those arguments took has no row and is counted
+/// beside the guide's own miss, over a PCH and a module as in one unit.
 #[test]
 fn a_member_templates_guide_reads_the_enclosing_arguments() {
     let head = "export struct Y { static constexpr bool v = true; };\n\
@@ -2789,27 +2862,27 @@ fn a_member_templates_guide_reads_the_enclosing_arguments() {
     };
     let plain = one("G(T, int) requires (O::v)");
     for (name, declared, of, n, expected) in [
-        ("outer-true", &plain, "M<Y>::G g{X(), 1}", 1, "<X> rows=0 unaccounted=1 cert=0"),
+        ("outer-true", &plain, "M<Y>::G g{X(), 1}", 1, "<X> rows=0 unaccounted=2 cert=0"),
         (
             "outer-false",
             &plain,
             "M<X>::G g{Y(), 1}",
             7,
-            "<Y> rows=0 unaccounted=1 unsatisfied cert=0",
+            "<Y> rows=0 unaccounted=2 unsatisfied cert=0",
         ),
         (
             "outer-template",
             &one("template<Q<O> S> G(T, S) requires (O::v)"),
             "M<Y>::G g{X(), X()}",
             1,
-            "<X, X> rows=0 unaccounted=1 cert=0",
+            "<X, X> rows=0 unaccounted=2 cert=0",
         ),
         (
             "outer-two-levels",
             &two("G(T, int) requires (O::v && !N::v)"),
             "M<Y>::K<X>::G g{X(), 1}",
             1,
-            "<X> rows=0 unaccounted=3 cert=0",
+            "<X> rows=0 unaccounted=4 cert=0",
         ),
     ] {
         let uses = format!("{of};\nstatic_assert(decltype(g)::n == {n});\n");
@@ -2817,65 +2890,187 @@ fn a_member_templates_guide_reads_the_enclosing_arguments() {
     }
 }
 
-/// A selection without a token counts in a guide's key beside a name too,
-/// also where the clause is in a written template-head, whose own key does
-/// not show one that fails (WP-5788): the conversion of an `A` to `bool` has
-/// no row. A clause that only names a concept is certified in each form.
+/// The head of a class template at namespace scope.
+const OPEN_CLASS: &str = "template<class T> struct G {";
+
+/// A program in two versions with two answers.
+struct Unshown {
+    name: &'static str,
+    /// The types, with `@` for the edit.
+    types: &'static str,
+    /// The text in front of a constructor and behind it.
+    around: [&'static str; 2],
+    clause: &'static str,
+    arg: &'static str,
+    /// The clause holds with the first one.
+    edits: [&'static str; 2],
+}
+
+const UNSHOWN: [Unshown; 7] = [
+    // The type-constraint of a requirement whose expression names no
+    // parameter is not checked for the guide (WP-6022), only when the
+    // constructor is called.
+    Unshown {
+        name: "return-type",
+        types: "struct X { static constexpr bool v = @; };\ntemplate<class T, class S> concept P = S::v;",
+        around: [OPEN_CLASS, "};"],
+        clause: "requires { { 0 } -> P<T>; }",
+        arg: "X",
+        edits: ["true", "false"],
+    },
+    Unshown {
+        name: "noexcept",
+        types: "struct X { static constexpr bool v = @; };\ntemplate<class T, class S> concept P = S::v;",
+        around: [OPEN_CLASS, "};"],
+        clause: "requires { { 1 } noexcept -> P<T>; }",
+        arg: "X",
+        edits: ["true", "false"],
+    },
+    // A name in a requirement behind the one that fails.
+    Unshown {
+        name: "requires-parameter",
+        types: "struct X { static constexpr bool v = true; @ };",
+        around: [OPEN_CLASS, "};"],
+        clause: "requires(T y) { y.f(); requires T::v; }",
+        arg: "X",
+        edits: ["int f() const;", ""],
+    },
+    // The enclosing class template's argument.
+    Unshown {
+        name: "enclosing",
+        types: "struct Y { constexpr explicit operator bool() const { return @; } };\nstruct X {};",
+        around: [
+            "template<class O> struct M { template<class T> struct G {",
+            "}; };\ntemplate<class T> using A = M<Y>;",
+        ],
+        clause: "(bool(O()))",
+        arg: "X",
+        edits: ["true", "false"],
+    },
+    // What an argument written outside templates is made of.
+    Unshown {
+        name: "underlying-type",
+        types: "template<class> struct R { using type = @; };\nenum X : typename R<int>::type {};",
+        around: [OPEN_CLASS, "};"],
+        clause: "(sizeof(T) == 4)",
+        arg: "X",
+        edits: ["int", "char"],
+    },
+    Unshown {
+        name: "base",
+        types: "struct B {}; struct N {};\ntemplate<class> struct R : @ {};\nstruct X : R<int> {};",
+        around: [OPEN_CLASS, "};"],
+        clause: "(__is_base_of(B, T))",
+        arg: "X",
+        edits: ["B", "N"],
+    },
+    Unshown {
+        name: "member",
+        types: "template<class> struct R { @ i; };\nstruct X { R<int> r; };",
+        around: [OPEN_CLASS, "};"],
+        clause: "(sizeof(T) == 4)",
+        arg: "X",
+        edits: ["int", "char"],
+    },
+];
+
+/// Programs in two versions that differ where the guide's key shows nothing:
+/// each version has another answer. The guide's key is there, counts a miss
+/// and is not certified, nor is the concept that asked for the deduction.
 #[test]
-fn a_guides_key_counts_a_selection_without_a_token() {
-    let types = "struct A { static constexpr bool k = true; };\n\
-        struct B : A { constexpr explicit operator bool() const { return true; } };\n\
-        template<class T> concept C = T::k;\n";
-    let uses = "template<class T> concept Q = requires(T t) { S(1, t); };\n\
-        bool a = Q<A>, b = Q<B>;\n";
-    for (name, declared) in [
-        ("abbreviated", "template<class T> struct S { S(T, auto u) requires CLAUSE {} };\n"),
-        (
-            "written-head",
-            "template<class T> struct S { template<class U> requires CLAUSE S(T, U) {} };\n",
-        ),
-        ("class", "template<class T, class U> requires CLAUSE struct S { S(T, U) {} };\n"),
-    ] {
-        let clause = |of: &str| {
-            let of = of.replace('U', if name == "abbreviated" { "decltype(u)" } else { "U" });
-            format!("{types}{}{uses}", declared.replace("CLAUSE", &of))
-        };
-        let mixed = clause("(U::k && bool(U()))");
-        let named = clause("C<U>");
-        for level in ["22", "19"] {
-            for (source, expected) in [
-                (
-                    &mixed,
-                    [
-                        "<int, A> rows=1 unaccounted=1 unsatisfied cert=0",
-                        "<int, B> rows=1 unaccounted=1 cert=0",
-                    ],
-                ),
-                (
-                    &named,
-                    [
-                        "<int, A> rows=0 unaccounted=0 cert=1",
-                        "<int, B> rows=0 unaccounted=0 cert=1",
-                    ],
-                ),
-            ] {
-                let dir = scratch(&format!("constraint-accounts-guide-beside-{name}"));
-                std::fs::write(dir.join("a.cpp"), source).unwrap();
-                let text = dump(&dir, "c++20", level, &[], "a.cpp");
-                let found = keys(&text, "deduction guide");
-                let heads: Vec<&str> = found.iter().map(|k| k.split(';').next().unwrap()).collect();
-                // Level 19 checks the class template's clause for `S<int, A>`
-                // before the guide's: a clause that fails has no guide's key.
-                let first = usize::from(name == "class" && level == "19" && source == &mixed);
-                assert_eq!(heads, expected[first..], "{name}, level {level}\n{text}");
+fn a_guides_key_does_not_vouch_for_what_it_does_not_show() {
+    for Unshown { name, types, around: [before, after], clause, arg, edits } in UNSHOWN {
+        let class = if name == "enclosing" { "M<Y>::G" } else { "G" };
+        // The clause on the constructor, and on the class template.
+        for on_class in [false, true] {
+            // WP-5676: the class template's own clause is checked without
+            // the enclosing arguments.
+            if on_class && name == "enclosing" {
+                continue;
             }
+            for (edit, answer) in edits.into_iter().zip(["", "!"]) {
+                let text = if on_class {
+                    let class = before.replace("struct G", &format!("requires {clause} struct G"));
+                    format!("{class} G(T, int) {{}} {after}")
+                } else {
+                    format!("{before} G(T, int) requires {clause} {{}} {after}")
+                };
+                let source = format!(
+                    "{}\n{text}\n\
+                     template<class T> concept KG = requires(T t) {{ {class}(t, 1); }};\n\
+                     static_assert({answer}KG<{arg}>);\n",
+                    types.replace('@', edit)
+                );
+                let dir = scratch("constraint-accounts-guide-shows");
+                std::fs::write(dir.join("a.cpp"), source).unwrap();
+                for level in ["22", "19"] {
+                    let what = format!("{name}, on the class {on_class}, `{edit}`, level {level}");
+                    let text = dump(&dir, "c++20", level, &[], "a.cpp");
+                    let guide = keys(&text, "deduction guide");
+                    assert_eq!(guide.len(), 1, "{what}\n{text}");
+                    let counted = !guide[0].contains(" unaccounted=0 ");
+                    assert!(counted && guide[0].contains(" cert=0;"), "{what}: {guide:?}");
+                    let reader = keys(&text, "KG");
+                    assert!(
+                        reader.len() == 1 && reader[0].contains(" cert=0;"),
+                        "{what}: {reader:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Two guides that kiln checks otherwise than their constructors: a
+/// type-constraint that names a parameter behind an expression that names
+/// none is not checked (WP-6022), and a constructor template's nested
+/// requirement is checked with the class's argument (WP-5676). Both keys
+/// say `satisfied` where the constructor's says `unsatisfied`; they do not
+/// vouch for it, nor does the concept that read the deduced type.
+#[test]
+fn a_guide_checked_otherwise_than_its_constructor_is_not_certified() {
+    let rest = "G(...) {} static constexpr int n = sizeof(T); };\n\
+        template<class T, class S> G(T, S, long) -> G<char[7]>;\n\
+        template<class T, class S> concept K = requires(T t, S s) {\n\
+        requires decltype(G(t, s, 1))::n == 7; };\nconstexpr bool k = K<F, N>;\n";
+    let types = "struct F { static constexpr bool v = true; int f() const; };\n\
+        struct N { static constexpr bool v = false; };\n\
+        template<class T, class S> concept P = S::v;\n";
+    for (name, constructor, args) in [
+        (
+            "return-type",
+            "template<class T> struct G { template<class S> G(T, S, int) \
+             requires requires { { 0 } -> P<S>; } {}\n",
+            "<F, N>",
+        ),
+        (
+            "class-argument",
+            "template<class T> struct G { template<class S> \
+             requires (requires(S y) { y.f(); requires S::v; }) G(T, S, int) {}\n",
+            "<F, N>",
+        ),
+    ] {
+        let dir = scratch(&format!("constraint-accounts-guide-otherwise-{name}"));
+        std::fs::write(dir.join("a.cpp"), format!("{types}{constructor}{rest}")).unwrap();
+        for level in ["22", "19"] {
+            let text = dump(&dir, "c++20", level, &[], "a.cpp");
+            let guide = keys(&text, "deduction guide");
+            assert_eq!(guide.len(), 1, "{name}, level {level}\n{text}");
+            assert!(guide[0].starts_with(args), "{name}, level {level}: {guide:?}");
+            assert!(!guide[0].contains(" unaccounted=0 "), "{name}, level {level}: {guide:?}");
+            assert!(guide[0].contains(" cert=0;"), "{name}, level {level}: {guide:?}");
+            let reader = keys(&text, "K");
+            assert!(reader.len() == 1 && reader[0].contains(" cert=0;"), "{name}: {reader:?}");
+            // The constructor's own key has the right outcome.
+            let own = text.lines().find(|l| l.contains("key=sat:G<F>::G@") && l.contains(" rows="));
+            assert!(own.is_some_and(|l| l.contains(" unsatisfied ")), "{name}: {own:?}\n{text}");
         }
     }
 }
 
 /// The side of a `||` that is not evaluated has no row and is counted, in a
 /// guide's key as in the constructor's own key and a function template's:
-/// the output names it. Where both sides are evaluated each key is certified.
+/// the output names it. The guide's key counts its own miss as well.
 #[test]
 fn a_guides_key_counts_the_side_that_is_not_evaluated() {
     let source = "struct Y { static constexpr bool k = true; };\n\
@@ -2890,10 +3085,10 @@ fn a_guides_key_counts_the_side_that_is_not_evaluated() {
     for level in ["22", "19"] {
         let text = dump(&dir, "c++20", level, &[], "a.cpp");
         for (of, args, expected) in [
-            ("deduction guide", "<Y, Y>", skipped),
+            ("deduction guide", "<Y, Y>", "rows=1 unaccounted=2 cert=0"),
             ("S<Y>::S", "<Y>", skipped),
             ("Fn", "<Y, Y>", skipped),
-            ("deduction guide", "<N, Y>", both),
+            ("deduction guide", "<N, Y>", "rows=2 unaccounted=1 cert=0"),
             ("S<N>::S", "<Y>", both),
             ("Fn", "<N, Y>", both),
         ] {
@@ -2902,132 +3097,51 @@ fn a_guides_key_counts_the_side_that_is_not_evaluated() {
             let key = found.iter().find(|k| k.starts_with(&head));
             let key = key.unwrap_or_else(|| panic!("{of}, level {level}: no `{head}`\n{text}"));
             let named = key.matches("unaccounted-silent=expr 'k'").count();
-            assert_eq!(named, usize::from(expected == skipped), "{of}, level {level}: {key}");
-        }
-    }
-}
-
-/// The guide of a member class template names its own parameters where the
-/// constructor names those of the class template. `sizeof` of such a
-/// constant parameter selects like that of a parameter of a class template
-/// outside of a class: by the type its argument has, whatever the class
-/// template around it was given (WP-5685).
-#[test]
-fn a_member_class_templates_guide_judges_its_own_parameters() {
-    let types = "struct Meta {};\n\
-        struct X : Meta { using t = int; static constexpr bool k = true; int i = 0; };\n\
-        template<class T> struct Box { static constexpr bool k = true; int i = 0; };\n\
-        struct Y { using t = Box<int>; static constexpr bool k = true; };\n\
-        inline constexpr X cx{}; inline constexpr Box<int> cb{};\n";
-    let size = "T::k && sizeof(N) != 0";
-    // The constant parameter, the enclosing argument, the clause, the
-    // argument of `T`, and whether the key's account is closed.
-    for (parm, outer, clause, arg, closed) in [
-        ("int N = 0", "int", size, "X", true),
-        ("int N = 0", "int", size, "Box<int>", true),
-        ("int N = 0", "Box<int>", size, "X", true),
-        ("int N = 0", "int", "T::k && sizeof((N)) != 0", "X", true),
-        ("typename T::t N = typename T::t()", "int", size, "X", true),
-        ("typename T::t N = typename T::t()", "int", size, "Y", false),
-        ("O N = O{}", "int", size, "X", true),
-        ("O N = O{}", "X", size, "X", true),
-        ("O N = O{}", "Box<int>", size, "X", false),
-        ("O N = cx", "const X &", size, "X", true),
-        ("O N = cb", "const Box<int> &", size, "X", false),
-        ("int N = 0", "int", "T::k && sizeof(T) != 0", "X", true),
-        ("int N = 0", "int", "T::k && sizeof(T) != 0", "Box<int>", false),
-        ("int N = 0", "int", "T::k && __is_base_of(Meta, T)", "X", true),
-        ("int N = 0", "int", "T::k && !__is_base_of(Meta, T)", "Box<int>", false),
-        ("int N = 0", "int", "!__is_base_of(Meta, T)", "Box<int>", false),
-        // Nothing to account for: no key.
-        ("int N = 0", "int", "__is_base_of(Meta, T)", "X", true),
-    ] {
-        let class =
-            format!("template<class T, {parm}> struct I {{ I(T) requires ({clause}) {{}} }};");
-        for (form, source) in [
-            (
-                "member",
-                format!(
-                    "template<class O> struct M {{ {class} }};\n{arg} d; M<{outer}>::I i{{d}};\n"
-                ),
-            ),
-            ("control", format!("using O = {outer};\n{class}\n{arg} d; I i{{d}};\n")),
-        ] {
-            let dir = scratch(&format!("constraint-accounts-guide-parameter-{form}"));
-            std::fs::write(dir.join("a.cpp"), format!("{types}{source}")).unwrap();
-            for level in ["22", "19"] {
-                let text = dump(&dir, "c++20", level, &[], "a.cpp");
-                let found = keys(&text, "deduction guide");
-                let account =
-                    if closed { " unaccounted=0 cert=1" } else { " unaccounted=1 cert=0" };
-                let what = format!("{form}: {parm}, {outer}, {clause}, {arg}, level {level}");
-                assert_eq!(found.len(), usize::from(!closed || clause.contains("::k")), "{what}");
-                for key in found {
-                    assert!(key.split(';').next().unwrap().ends_with(account), "{what}: {key}");
-                }
-            }
-        }
-    }
-}
-
-/// A clause that only takes the size of such a parameter has no name to give
-/// it a row. Where the size is that of a specialization, the guide's key has
-/// to be there and count it, as a function template's in the same class does.
-#[test]
-fn a_guides_key_counts_the_size_of_its_own_parameter() {
-    let types = "struct X {};\ntemplate<class T> struct Box { int i = 0; };\n\
-        struct Y { using t = Box<int>; };\nstruct Z { using t = int; };\n";
-    for (parm, outer, counted) in [
-        ("O N = O{}", "Box<int>", true),
-        ("Box<O> N = Box<O>{}", "int", true),
-        ("typename O::t N = typename O::t{}", "Y", true),
-        ("O N = O{}", "X", false),
-        ("typename O::t N = typename O::t{}", "Z", false),
-    ] {
-        let source = format!(
-            "{types}template<class O> struct M {{\n\
-             template<class T, {parm}> struct I {{ I(T) requires (sizeof(N) != 0) {{}} }};\n\
-             template<class T, {parm}> static void F(T) requires (sizeof(N) != 0) {{}} }};\n\
-             M<{outer}>::I i{{X()}};\nvoid g() {{ M<{outer}>::F(X()); }}\n"
-        );
-        let dir = scratch("constraint-accounts-guide-size");
-        std::fs::write(dir.join("a.cpp"), source).unwrap();
-        for level in ["22", "19"] {
-            let text = dump(&dir, "c++20", level, &[], "a.cpp");
-            for of in ["deduction guide", "::F"] {
-                let found = keys(&text, of);
-                let what = format!("{of}: {parm}, {outer}, level {level}");
-                assert_eq!(found.len(), usize::from(counted), "{what}\n{text}");
-                let open = |k: &String| k.contains(" rows=0 unaccounted=1 cert=0");
-                assert!(found.iter().all(open), "{what}: {found:?}");
-            }
+            assert_eq!(
+                named,
+                usize::from(expected.starts_with("rows=1")),
+                "{of}, level {level}: {key}"
+            );
         }
     }
 }
 
 /// The guide of a member class template that is itself constrained checks
 /// that clause without the enclosing arguments (WP-5676, which has to turn
-/// this): its key claims no account, and the clause is not complete.
+/// this). Its key counts a miss like any other guide's and the clause is not
+/// complete. Where such a check ends in an error, valid programs that they
+/// are, no key is committed: the concept that asked names the check it has no
+/// record of.
 #[test]
-fn a_constrained_member_class_templates_guide_has_no_account() {
+fn a_constrained_member_class_templates_guide_is_not_certified() {
     let source = "struct Y { static constexpr bool v = true; };\n\
         struct X { static constexpr bool v = false; };\n\
         template<class O> struct M { template<class T> requires (O::v) struct G {\n\
         G(T, int) {} G(...) {} static constexpr int n = sizeof(T); };\n\
         template<class T> G(T, long) -> G<char[7]>; };\n\
         M<Y>::G g{X(), 1};\n";
-    let dir = scratch("constraint-accounts-withheld");
+    let failing = "struct A {};\ntemplate<class O> struct M {\n\
+        template<class T> requires (__is_class(T)) struct G { G(T, int) {} }; };\n\
+        template<class T> concept KG = requires(T t) { M<A>::G(t, 1); };\n\
+        constexpr bool kg = KG<A>;\n";
+    let dir = scratch("constraint-accounts-member-class");
     std::fs::write(dir.join("a.cpp"), source).unwrap();
+    std::fs::write(dir.join("b.cpp"), failing).unwrap();
     for level in ["22", "19"] {
         let found = keys(&dump(&dir, "c++20", level, &[], "a.cpp"), "deduction guide");
         assert!(!found.is_empty());
         for key in found {
-            assert!(key.contains(" unaccounted=? ") && key.contains(" cert=0"), "{level}: {key}");
+            assert!(!key.contains(" unaccounted=0 ") && key.contains(" cert=0"), "{level}: {key}");
         }
         assert_eq!(
-            clause_coverage("withheld", level, source, "requires (O::v)"),
-            (vec!["incomplete(key-account".to_owned()], true),
+            clause_coverage("member-class", level, source, "requires (O::v)").0,
+            ["incomplete(key-account"],
             "level {level}"
         );
+        let text = dump(&dir, "c++20", level, &[], "b.cpp");
+        let reader = keys(&text, "KG");
+        assert!(reader.len() == 1 && reader[0].contains(" unaccounted=1 "), "{level}: {reader:?}");
+        let named = "unaccounted-delegation=sat:M<A>::<deduction guide for G>@";
+        assert!(text.contains(named), "level {level}\n{text}");
     }
 }

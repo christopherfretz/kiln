@@ -31,7 +31,7 @@ use super::{
     WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
     dump_udir,
 };
-use crate::decl::DeclKind;
+use crate::decl::{DeclFlags, DeclKind};
 use crate::ids::{ArgListId, DeclId, ExprId};
 use crate::mem::MemRow;
 use crate::names::DeclName;
@@ -867,8 +867,12 @@ impl WrittenRefs {
     /// returns `false`. So does a constraint that can make a selection with
     /// no token (a range-based `for`, a conversion to `bool`, an
     /// initialisation; [`trivial::constraints_can_select`]): it leaves no
-    /// region entry.
+    /// region entry. The check of an implicit deduction guide is never
+    /// trivial ([`Self::checks_implicit_guide`]).
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        if Self::checks_implicit_guide(ast, d) {
+            return false;
+        }
         self.region_without_lookup(ast, d).is_some_and(|target| {
             d.kind != SubstKind::Satisfaction
                 || !trivial::constraints_can_select(ast, target, d, trivial::Named::Selects)
@@ -880,10 +884,8 @@ impl WrittenRefs {
     /// stands for it, and one that fails leaves no row. For a constraint
     /// that names nothing that needs an account, in any form; for one that
     /// also has such a name, in the forms of
-    /// [`trivial::is_abbreviated_or_lambda`] and for an implicit deduction
-    /// guide, whatever form its class template and constructor have, and in
-    /// any form for a trait that completes a class made from a template
-    /// (`__is_empty(X<T>)`).
+    /// [`trivial::is_abbreviated_or_lambda`], and in any form for a trait
+    /// that completes a class made from a template (`__is_empty(X<T>)`).
     pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         if d.kind != SubstKind::Satisfaction {
             return false;
@@ -892,14 +894,25 @@ impl WrittenRefs {
             return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
         }
         let target = Self::subst_written_decl(ast, d.template);
-        let named = if trivial::is_abbreviated_or_lambda(ast, target)
-            || trivial::is_implicit_guide(ast, target)
-        {
+        let named = if trivial::is_abbreviated_or_lambda(ast, target) {
             trivial::Named::Accounted
         } else {
             trivial::Named::Read
         };
         trivial::constraints_can_select(ast, target, d, named)
+    }
+
+    /// Whether `d` is the constraint check of an implicit deduction guide
+    /// ([over.match.class.deduct]/1). Such a check always has a key, and the
+    /// key always a miss of its own (spec/ast.md §18.14.11, WP-5685): its
+    /// clauses belong to the class template and the constructor, and what
+    /// forming the guide read of them is in no account.
+    pub fn checks_implicit_guide(ast: &crate::Ast, d: SubstDelegation) -> bool {
+        d.kind == SubstKind::Satisfaction
+            && ast.template_info(d.template).and_then(|i| i.pattern).is_some_and(|p| {
+                let p = ast.decls.get(p);
+                p.kind() == DeclKind::CXXDeductionGuide && p.flags().contains(DeclFlags::IMPLICIT)
+            })
     }
 
     /// The written declaration whose region answers for `d`, when no entry

@@ -2360,6 +2360,7 @@ impl Sema<'_, '_> {
                 Ok(spec)
             }
             Some((_, failed)) => {
+                self.record_unchecked_guide(ft, canonical);
                 let mut diag = failed.err().flatten();
                 let spec = self.ast.templates.find_spec(ft, canonical);
                 let mut memo = false;
