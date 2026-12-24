@@ -178,8 +178,6 @@ enum Known {
     /// ([`Need::Layout`]), but in a constructor, an operator or another
     /// function that is selected without being named.
     Laid,
-    /// A reference to such a class.
-    LaidRef,
     /// It is not: a closed class, an array.
     Finished,
     /// A pointer to such a class, or to a member of one. Only a conversion to
@@ -420,7 +418,7 @@ fn trait_instantiates(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
     let mut types = ast.lists.iter::<QualType>(ex.type_trait_args(e)).skip(read);
     types.any(|t| match known(ast, t, args) {
         Known::Open => true,
-        Known::OpenRef | Known::OpenPointer | Known::LaidRef => converts,
+        Known::OpenRef | Known::OpenPointer => converts,
         Known::Laid => read_functions,
         Known::Finished | Known::Pointer | Known::Number => false,
     })
@@ -497,7 +495,6 @@ impl Behind {
             (true, true) => Known::OpenPointer,
             (true, false) => Known::Pointer,
             (false, true) if self.reference => Known::OpenRef,
-            (false, false) if inner == Known::Laid && self.reference => Known::LaidRef,
             (false, false) if self.array && inner != Known::Laid => Known::Finished,
             (false, _) => inner,
         }
@@ -708,7 +705,6 @@ fn reads_a_definition(ast: &Ast, e: ExprId) -> Option<Need> {
         // specialization.
         ExprKind::DeclRefExpr => ex.decl_ref_extra(e).is_none(),
         ExprKind::ParenExpr
-        | ExprKind::ConstantExpr
         | ExprKind::PackExpansionExpr
         | ExprKind::CXXNoexceptExpr
         | ExprKind::SizeOfPackExpr => true,
@@ -736,14 +732,11 @@ fn reads_a_definition(ast: &Ast, e: ExprId) -> Option<Need> {
             };
             return Some(if of_a_type { Need::Layout } else { Need::All });
         }
-        // For another trait the walk looks at the types it is asked about.
-        ExprKind::TypeTraitExpr => {
-            !matches!(trait_reads(ex.type_trait(e)), TraitReads::Shape)
-                || ast
-                    .lists
-                    .iter::<QualType>(ex.type_trait_args(e))
-                    .all(|t| names_arguments(ast, t, 0))
-        }
+        // What the trait reads of these types the walk looks at.
+        ExprKind::TypeTraitExpr => ast
+            .lists
+            .iter::<QualType>(ex.type_trait_args(e))
+            .all(|t| names_arguments(ast, t, 0)),
         // The concept has a check of its own for its arguments.
         ExprKind::ConceptSpecializationExpr => ex
             .concept_spec_args(e)

@@ -17,7 +17,7 @@ use crate::attr::AttrKind;
 use crate::decl::{
     DeclFlags, DeclKind, DefinitionBits, FieldData, FriendTarget, ParamData, VarPlaceholder,
 };
-use crate::expr::{ExprKind, TraitKind};
+use crate::expr::ExprKind;
 use crate::ids::{AttrId, DeclId, ExprId, NnsId, QualType};
 use crate::types::{ExcSpec, FuncProto, Nns, TypeView};
 use kiln_source::fx::FxHashSet;
@@ -47,7 +47,7 @@ pub(super) fn closed(ast: &Ast, t: QualType, need: Need) -> bool {
 /// be a member of a specialization, which its own name tells.
 pub(super) fn enumeration_closed(ast: &Ast, e: DeclId) -> bool {
     let mut walk = Walk { ast, seen: FxHashSet::default(), types: vec![], exprs: vec![] };
-    walk.enumeration(e, false) && walk.run()
+    walk.around(e) && walk.enumeration(e, false) && walk.run()
 }
 
 /// What the walk has begun to read of a declaration.
@@ -108,32 +108,16 @@ impl Walk<'_> {
             TypeView::LValueRef(x) | TypeView::RValueRef(x) => {
                 need == Need::Layout || self.need(x, need)
             }
-            // One to a function has another size than one to an object.
-            TypeView::MemberPointer { pointee, class } => {
-                self.need(pointee, Need::Name) && self.need(class.into(), Need::Name)
-            }
-            TypeView::IncompleteArray(x) | TypeView::Paren(x) => self.need(x, need),
-            TypeView::QualifiedArray { base, .. } => self.need(base.into(), need),
-            TypeView::Function(p) => {
-                // Before C++17 the exception specification is no part of it.
-                let whole = self.ast.types.proto(t);
-                whole.is_none_or(|w| self.exceptions(w)) && self.function(&p, need)
-            }
+            TypeView::Function(p) => self.function(&p, need),
             TypeView::Record(d) => self.class(d, need),
-            TypeView::Enum(d) => {
-                written_outside_templates(self.ast, d)
-                    && (need == Need::Name || self.enumeration(d, false))
-            }
+            TypeView::Enum(d) => self.enumeration(d, false),
             TypeView::Typedef { decl, underlying } => {
-                self.named(decl) && self.alignment(decl) && self.need(underlying, need)
-            }
-            TypeView::Using { shadow, underlying } => {
-                self.named(shadow) && self.need(underlying, need)
+                self.alignment(decl);
+                self.need(underlying, need)
             }
             TypeView::Elaborated { nns, named, .. } => {
                 nns.is_none_or(|n| self.qualifier(n)) && self.need(named, need)
             }
-            TypeView::Decltype { expr: e, .. } => self.type_of(e, need),
             _ => false,
         }
     }
@@ -221,8 +205,8 @@ impl Walk<'_> {
         true
     }
 
-    /// The alignments written on `d` and on the declarations before it.
-    fn alignment(&mut self, d: DeclId) -> bool {
+    /// Reads the alignments written on `d` and on the declarations before it.
+    fn alignment(&mut self, d: DeclId) {
         let ast = self.ast;
         for d in ast.self_and_prev(d) {
             for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
@@ -232,9 +216,7 @@ impl Walk<'_> {
                     self.types.extend(QualType::from_raw(a.b).map(|t| (t, Need::Layout)));
                 }
             }
-            self.exprs.extend(ast.decls.cold.alignment.get(d));
         }
-        true
     }
 
     /// The type that enumeration `e` is stored in: the one it is written
@@ -248,9 +230,7 @@ impl Walk<'_> {
         }
         let e = ast.definition_unaudited(first).unwrap_or(first);
         let Some(data) = ast.decls.enumeration(e) else { return false };
-        if !(self.around(first) && self.alignment(e)) {
-            return false;
-        }
+        self.alignment(e);
         if data.is_fixed() {
             let Some(t) = data.int_type else { return false };
             self.types.push((t, Need::Layout));
@@ -279,7 +259,7 @@ impl Walk<'_> {
         if !self.seen.insert((first, Part::Of(need))) {
             return true;
         }
-        if !(written_outside_templates(ast, first) && self.around(first)) {
+        if !self.named(first) {
             return false;
         }
         if need == Need::Name {
@@ -290,13 +270,10 @@ impl Walk<'_> {
         // The type of a capture is that of what is captured, not one written.
         let captures =
             ast.closure_lambda(d).is_some_and(|l| !ast.exprs.lambdas.get(l).captures.is_empty());
-        if data.defn.contains(DefinitionBits::BEING_DEFINED)
-            || !data.defn.contains(DefinitionBits::COMPLETE)
-            || captures
-            || !self.alignment(d)
-        {
+        if captures || !data.defn.contains(DefinitionBits::COMPLETE) {
             return false;
         }
+        self.alignment(d);
         for b in ast.decls.bases(d, &ast.lists) {
             if b.pack_expansion {
                 return false;
@@ -315,32 +292,26 @@ impl Walk<'_> {
                 let Some(init) = f.init else { return false };
                 self.exprs.push(init);
             }
-            return self.alignment(m) && n.ty().is_some_and(|t| self.need(t, need));
+            self.alignment(m);
+            return n.ty().is_some_and(|t| self.need(t, need));
         }
         // An implicit member comes from the bases and the other members.
         if need != Need::All || n.flags().contains(DeclFlags::IMPLICIT) {
             return true;
         }
         match n.kind() {
-            // A name of a base's member or of one of an anonymous union.
-            DeclKind::AccessSpec
-            | DeclKind::ConstructorUsingShadow
-            | DeclKind::Empty
-            | DeclKind::IndirectField
-            | DeclKind::StaticAssert
-            | DeclKind::Using
-            | DeclKind::UsingShadow => true,
-            DeclKind::Typedef | DeclKind::TypeAlias => {
-                self.alignment(m) && n.ty().is_some_and(|t| self.need(t, need))
+            DeclKind::AccessSpec => true,
+            DeclKind::Typedef | DeclKind::TypeAlias => n.ty().is_some_and(|t| self.need(t, need)),
+            DeclKind::Var => {
+                self.alignment(m);
+                self.static_member(m)
             }
-            DeclKind::Var => self.alignment(m) && self.static_member(m),
             DeclKind::CXXRecord => self.class(m, need),
             DeclKind::Enum => self.enumeration(m, true),
-            // A friend is found through the class as a member of it is.
+            // A friend is found through the class as a member of it is. The
+            // class also has the declaration of a befriended function itself.
             DeclKind::Friend => match ast.decls.friend_target(m) {
-                FriendTarget::Decl(f) => {
-                    ast.decls.get(f).kind() == DeclKind::ClassTemplate || self.function_of(f)
-                }
+                FriendTarget::Decl(_) => true,
                 FriendTarget::Type { ty, .. } => self.need(ty, Need::Name),
             },
             _ => self.function_of(m),
@@ -348,12 +319,16 @@ impl Walk<'_> {
     }
 
     /// Whether `f` is a function, and what is written on it is closed. That of
-    /// a template is not.
+    /// a template is not, nor a type deduced from what `return` gives: a
+    /// template can choose the statement, or its operand.
     fn function_of(&mut self, f: DeclId) -> bool {
         let ast = self.ast;
         // A default argument can come with a later declaration.
         for f in ast.redecls_of(f) {
             let Some(data) = ast.decls.function(f) else { return false };
+            if data.spec.return_deduced() {
+                return false;
+            }
             for p in ast.lists.iter::<DeclId>(data.params) {
                 let Some(p) = ast.decls.param(p) else { return false };
                 if p.default_arg.is_none() && p.flags & ParamData::DEFAULT_ARG_PENDING != 0 {
@@ -362,7 +337,6 @@ impl Walk<'_> {
                 self.exprs.extend(p.default_arg);
             }
         }
-        self.exprs.extend(ast.templates.trailing_requires.get(f));
         self.exprs.extend(ast.decls.cold.explicit_expr.get(f));
         let mut attrs = ast.lists.iter::<AttrId>(ast.attrs.of_decl(f));
         !attrs.any(|a| ast.attrs.get(a).kind == AttrKind::ENABLE_IF)
@@ -385,54 +359,19 @@ impl Walk<'_> {
             })
     }
 
-    /// Whether variable `d` has a closed value.
+    /// Whether variable `d` has a closed value: what it is initialized with,
+    /// converted to its type.
     fn value(&mut self, d: DeclId) -> bool {
         let ast = self.ast;
         if !self.seen.insert((d, Part::Value)) {
             return true;
         }
-        let Some(v) = ast.decls.var(d) else { return false };
+        let (Some(v), Some(t)) = (ast.decls.var(d), ast.decls.get(d).ty()) else { return false };
         self.exprs.extend(v.init);
-        v.init.is_some() && self.declared(d)
-    }
-
-    /// Whether variable `d` has a closed type, or one that its initializer
-    /// gives it.
-    fn declared(&mut self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let Some(v) = ast.decls.var(d) else { return false };
-        if !self.named(d) {
-            return false;
+        if v.spec.placeholder() == VarPlaceholder::None {
+            self.types.push((t, Need::Layout));
         }
-        if v.spec.placeholder() != VarPlaceholder::None {
-            self.exprs.extend(v.init);
-            return v.init.is_some();
-        }
-        ast.decls.get(d).ty().is_some_and(|t| self.need(t, Need::Layout))
-    }
-
-    /// Whether the type of `e` is closed, for `decltype` and `sizeof`.
-    fn type_of(&mut self, mut e: ExprId, need: Need) -> bool {
-        let ex = &self.ast.exprs;
-        while ex.get(e).kind() == ExprKind::ParenExpr {
-            e = ex.operand(e);
-        }
-        if ex.get(e).kind() != ExprKind::DeclRefExpr {
-            self.exprs.push(e);
-            return true;
-        }
-        let d = ex.decl(e);
-        if ast_is_var(self.ast, d) && need != Need::All {
-            return self.reference(e) && self.declared(d);
-        }
-        self.expr(e)
-    }
-
-    /// The name of declaration reference `e`, but for its declaration.
-    fn reference(&mut self, e: ExprId) -> bool {
-        self.ast.exprs.decl_ref_extra(e).is_none_or(|x| {
-            x.template_args.is_none() && x.qualifier.is_none_or(|q| self.qualifier(q))
-        })
+        v.init.is_some() && self.named(d)
     }
 
     /// Whether constant expression `e` is closed; its operands are put on the
@@ -441,43 +380,27 @@ impl Walk<'_> {
         let ast = self.ast;
         let ex = &ast.exprs;
         match ex.get(e).kind() {
-            ExprKind::IntegerLiteral
-            | ExprKind::CharacterLiteral
-            | ExprKind::CXXBoolLiteralExpr => true,
-            ExprKind::ParenExpr
-            | ExprKind::ConstantExpr
+            ExprKind::IntegerLiteral | ExprKind::CXXBoolLiteralExpr => true,
+            ExprKind::ConstantExpr
             | ExprKind::ImplicitCastExpr
             | ExprKind::UnaryOperator
-            | ExprKind::BinaryOperator
-            | ExprKind::ConditionalOperator => {
+            | ExprKind::BinaryOperator => {
                 ex.children_into(e, &ast.lists, &mut self.exprs);
                 true
             }
-            ExprKind::CStyleCastExpr
-            | ExprKind::CXXFunctionalCastExpr
-            | ExprKind::CXXStaticCastExpr => {
-                ex.children_into(e, &ast.lists, &mut self.exprs);
-                ex.cast_written_type(e).is_some_and(|t| self.need(t, Need::Layout))
-            }
-            ExprKind::UnaryExprOrTypeTraitExpr if ex.trait_kind(e) != TraitKind::VecStep => {
-                match ex.trait_type_arg(e) {
-                    Some(t) => match ast.types.view(ast.types.canonical(t).ty()) {
-                        // The size is that of what it refers to.
-                        TypeView::LValueRef(_) | TypeView::RValueRef(_) => false,
-                        _ => self.need(t, Need::Layout),
-                    },
-                    None => {
-                        ex.first_child(e, &ast.lists).is_some_and(|x| self.type_of(x, Need::Layout))
-                    }
-                }
-            }
+            // The size of a reference is that of what it refers to.
+            ExprKind::UnaryExprOrTypeTraitExpr => ex
+                .trait_type_arg(e)
+                .is_some_and(|t| !ast.types.is_reference(t) && self.need(t, Need::Layout)),
             ExprKind::DeclRefExpr => {
                 let d = ex.decl(e);
-                self.reference(e)
+                let qualifier = ex.decl_ref_extra(e).and_then(|x| x.qualifier);
+                qualifier.is_none_or(|q| self.qualifier(q))
                     && match ast.decls.get(d).kind() {
-                        DeclKind::EnumConstant => ast.decls.get(d).ctx().is_some_and(|en| {
-                            written_outside_templates(ast, en) && self.enumeration(en, true)
-                        }),
+                        DeclKind::EnumConstant => {
+                            let e = ast.decls.get(d).ctx();
+                            e.is_some_and(|e| self.named(e) && self.enumeration(e, true))
+                        }
                         DeclKind::Var => self.value(d),
                         _ => false,
                     }
@@ -485,8 +408,4 @@ impl Walk<'_> {
             _ => false,
         }
     }
-}
-
-fn ast_is_var(ast: &Ast, d: DeclId) -> bool {
-    ast.decls.get(d).kind() == DeclKind::Var
 }

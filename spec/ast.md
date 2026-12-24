@@ -20538,44 +20538,44 @@ Over-reporting is acceptable; under-reporting is a defect.
   trait that only reads the form of a type and the arguments of a concept, when
   the types written there are made of parameters, pointers, references, arrays
   and specializations of class templates. A `sizeof` or `alignof` of such a
-  type asks for the *layout* of the arguments, points 1 to 9 below without the
+  type asks for the *layout* of the arguments, points 1 to 7 below without the
   functions and static members of a class. Any other form asks for everything.
   The walk reads a type as it is written, because the canonical type of
   `typename Tr<int>::type` is only `int`. This is the list of what is closed.
   Any other type, and a class that is not complete, is not:
   1. a built-in type;
-  2. an array of a closed type, without a bound or with a closed bound;
+  2. an array of a closed type with a closed bound;
   3. a pointer or a reference, for the layout; otherwise what it refers to is
-     closed as well, a class or an enumeration behind a pointer by its name
-     alone;
-  4. a pointer to member whose class and type are closed by their names;
-  5. a name that a `typedef` or an alias declaration outside templates gives
-     to a closed type. The bases of each class around that declaration, and of
-     each class that the name is qualified with, are closed, and so is an
-     alignment written there;
-  6. by its name alone, a class or an enumeration written outside templates;
-     a function type whose parameter types, result and `noexcept` operand are
-     closed;
-  7. `decltype` of a closed expression or of a variable with a closed type;
-  8. an enumeration whose alignment and whose underlying type are closed or,
+     closed as well, a class behind a pointer by its name alone;
+  4. a name that a `typedef` or an alias declaration gives to a closed type.
+     The bases of each class around the declaration that uses it, and of each
+     class that the name is qualified with, are closed, and so is an alignment
+     written on it;
+  5. by its name alone, a class written outside templates; a function type
+     whose parameter types, result and `noexcept` operand are closed. A
+     parameter written as an array or a function is not closed;
+  6. an enumeration whose alignment and whose underlying type are closed or,
      without a fixed one, the initializers of its enumerators. An imported
      enumerator for which no initializer is kept is not closed, because the
      interface of a module does not tell whether one was written;
-  9. a class whose alignment, bases, non-static data members, their
+  7. a class whose alignment, bases, non-static data members, their
      alignments and their bit widths are closed, and which is no lambda with
      captures. For more than the layout its other members and its friends are
-     closed too: the parameters, results, default arguments, `noexcept`,
-     `explicit` and `requires` operands of functions, default member
-     initializers, static data members with the values of constant ones,
-     member types and enumerators. A member template, a friend function
-     template, a `using enum` declaration and the attribute `enable_if` are
-     not closed.
+     closed too: the parameters, results, default arguments, `noexcept` and
+     `explicit` operands of functions, default member initializers, static
+     data members with the values of constant ones, member types and
+     enumerators. A function whose return type is deduced is not closed, a
+     lambda without a written one included, because a template can choose the
+     `return` statement or its operand; nor is a template or a declaration of
+     another kind (`using`, `static_assert`, an anonymous union) among the
+     members or friends, or the attribute `enable_if`.
 
-  A closed expression is a literal of integer, character or boolean type; a
-  parenthesized one; a built-in operator, a conditional and a cast to a closed
-  type between closed ones; `sizeof` and `alignof` of a closed type that is no
-  reference; an enumerator of a closed enumeration; and a variable with a
-  closed type and a closed initializer.
+  A closed expression is an integer or boolean literal; a built-in unary or
+  binary operator between closed ones; `sizeof` and `alignof` of a closed type
+  that is no reference; an enumerator of a closed enumeration; and a variable
+  outside templates with a closed type and a closed initializer. Any other
+  expression is not closed, one in parentheses included.
+
   A reason to count that lies in a class made from a template is counted
   although the specialization could be named: a certificate of such a check
   comes back when the key reaches the records of the class (WP-5834). The

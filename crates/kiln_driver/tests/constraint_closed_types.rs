@@ -215,6 +215,77 @@ fn what_is_not_read_is_counted() {
     }
     let incomplete = concept_of(&dir, "struct D;", "requires { sizeof(T); }", "D");
     assert_eq!(incomplete, [(false, false); 2]);
+    // Nor is a class that is being defined.
+    let source = "template<class T> concept Any = true;\n\
+        template<class T> concept K = Any<T> && requires (T *p) { p->i; };\n\
+        struct D { int i; char c[1 + K<D>]; };\n";
+    for level in ["22", "19"] {
+        assert_eq!(found(&dir, source, level, "sat:K"), [[(false, false)], [(false, false)]]);
+    }
+}
+
+/// The `cert=` of the keys that start with `keys  key=` and `of`, at one level
+/// without and with `-DFLIP`, and whether each constraint holds.
+fn found(dir: &Path, source: &str, level: &str, of: &str) -> [Vec<(bool, bool)>; 2] {
+    let start = format!("keys  key={of}@");
+    [false, true].map(|flip| {
+        let text = dump(dir, source, level, flip);
+        let heads = text.lines().filter(|l| l.starts_with(&start) && l.contains(" rows="));
+        heads.map(|l| (l.ends_with(" cert=1"), !l.contains(" unsatisfied "))).collect()
+    })
+}
+
+/// The arguments of a key can hold an open type in other places than an
+/// argument of the constraint's own: the type of a constant argument, and the
+/// arguments of the classes around the declaration.
+#[test]
+fn every_argument_that_a_key_names_is_read() {
+    let dir = scratch("constraint-closed-types-arguments");
+    let before = "template<class> struct Tr { using type = int; };\n#ifdef FLIP\n\
+        template<> struct Tr<int> { using type = char; };\n#endif\n\
+        enum G : typename Tr<int>::type {};\n\
+        char (&ask(int))[1]; char (&ask(char))[2];\n";
+    let value = "template<auto N> concept K = requires { requires sizeof(ask(N)) == 1; };\n\
+        bool a = K<G{}>;\n";
+    let around = "template<class T> struct H {\n\
+        static int g(auto u) requires requires (T t) { requires sizeof(ask(t)) == 1; };\n\
+        static char g(...); };\nint a[sizeof(H<G>::g(1))];\n";
+    // Nothing else in the clause depends on the class around the template.
+    let only_around = "template<class> concept Any = true;\ntemplate<class T> struct H {\n\
+        template<class V> static int g(V) requires (Any<V> && sizeof(T) == 4);\n\
+        static char g(...); };\nint a[sizeof(H<G>::g(1))];\n";
+    let sources = [(value, "sat:K"), (around, "sat:H<G>::g"), (only_around, "sat:H<G>::g")];
+    for (source, of) in sources {
+        for level in ["22", "19"] {
+            let answers = found(&dir, &format!("{before}{source}"), level, of);
+            assert_eq!(answers, [[(false, true)], [(false, false)]], "{source}{level}");
+        }
+    }
+}
+
+/// A call through a pointer can convert to a class that a template makes,
+/// whether the class is a parameter of the function or of a function that it
+/// takes a pointer to, or the result through a pointer to member. No program
+/// is known where that changes the answer of a conversion: it counts.
+#[test]
+fn a_pointer_that_leads_to_a_specialization_is_counted() {
+    let dir = scratch("constraint-closed-types-pointers");
+    let before = "template<class T> struct X { T t; }; struct P {};\n\
+        template<class T> concept Any = true;\n\
+        template<class T> concept K = Any<T> && !__is_convertible(T, int);\n";
+    for (arg, certified) in [
+        ("void (*)(void (*)(X<int>))", false),
+        ("void (*)(void (*)(P))", true),
+        ("X<int> P::*", false),
+        ("X<int> (P::*)()", false),
+        ("P P::*", true),
+    ] {
+        for level in ["22", "19"] {
+            let source = format!("{before}bool a = K<{arg}>;\n");
+            let answers = found(&dir, &source, level, "sat:K");
+            assert_eq!(answers, [[(certified, true)], [(certified, true)]], "{arg} {level}");
+        }
+    }
 }
 
 /// Known gap, WP-6056: a type that the clause names itself, and not through an
