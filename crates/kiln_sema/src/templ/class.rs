@@ -3550,10 +3550,11 @@ impl Sema<'_, '_> {
     /// A call uses parameter `p`'s default argument. Outside a dependent
     /// declaration context, queue the instantiations deferred while building it.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
-        let Some(uses) = self.deferred_default_arg_uses(p) else { return };
         if self.in_discarded_statement() {
             return;
         }
+        self.define_default_constant_vars(p);
+        let Some(uses) = self.deferred_default_arg_uses(p) else { return };
         if self.in_template() {
             // A template head alone leaves its enclosing declaration
             // context nondependent. This includes the parameters of a
@@ -3588,13 +3589,15 @@ impl Sema<'_, '_> {
     /// References recorded while parsing the default argument of parameter `p`
     /// or the default member initializer of field `p`.
     pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
-        let arg = self
-            .ast
-            .decls
-            .param(p)
-            .and_then(|x| x.default_arg)
-            .or_else(|| self.ast.decls.field(p).and_then(|x| x.init))?;
+        let arg = self.default_arg_or_init(p)?;
         self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
+    }
+
+    /// The default argument of parameter `p` or the default member
+    /// initializer of field `p`.
+    pub(crate) fn default_arg_or_init(&self, p: DeclId) -> Option<kiln_ast::ExprId> {
+        let arg = self.ast.decls.param(p).and_then(|x| x.default_arg);
+        arg.or_else(|| self.ast.decls.field(p).and_then(|x| x.init))
     }
 }
 

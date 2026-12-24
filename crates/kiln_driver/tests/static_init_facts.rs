@@ -15,8 +15,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use kiln_ast::Ast;
+use kiln_ast::consts::{ConstValue, PtrBase, Scalar};
 use kiln_ast::ids::DeclId;
-use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
+use kiln_ast::static_init::{
+    NotEvaluatedWhy, NotPlain, StaticDestruction, StaticInit, StaticInitFact, StaticPlain,
+};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 /// A fresh temporary directory, removed when dropped.
@@ -50,6 +53,9 @@ fn ident(ast: &Ast, d: DeclId) -> &str {
 /// The recorded fact of every named variable that has one, by name (a
 /// name with several facts keeps the first; the tests use distinct
 /// names).
+///
+/// Whether the variable is plain is left out ([`UNSAID`]):
+/// `static_init_plain.rs` tests that answer.
 fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact>) {
     let s = Scratch::new("facts");
     let main = s.write("main.cpp", src);
@@ -63,6 +69,7 @@ fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact
         let mut m = BTreeMap::new();
         for d in fe.ast.decls.ids() {
             if let Some(f) = fe.ast.static_init_fact(d) {
+                let f = StaticInitFact { plain: UNSAID, ..f };
                 m.entry(ident(fe.ast, d).to_owned()).or_insert(f);
             }
         }
@@ -70,6 +77,72 @@ fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact
     })
     .unwrap();
     (s, r.value.unwrap())
+}
+
+/// `Ast::static_init_value` answers for a variable whose word is `constant`
+/// and has an initializer to evaluate, and for no other: not for one whose
+/// value the end of the unit would give (`late`, `folded`), nor for a
+/// value that names an automatic object.
+#[test]
+fn value_of_constant_words_only() {
+    let s = Scratch::new("value");
+    let main = s.write(
+        "main.cpp",
+        "constexpr int f();\n\
+         int late = f();\n\
+         inline int t() { static int folded = f(); return folded; }\n\
+         int inst = sizeof(t());\n\
+         int seven = 7; const double half = 0.5; int zero; constinit thread_local long tl = 3;\n\
+         int &ref = seven; struct S { int a; }; S s{4}; S trivial;\n\
+         int run(); int dyn = run();\n\
+         template <class T> struct M { static int member; };\n\
+         template <class T> int M<T>::member = 5;\n\
+         int g() { return t() + M<int>::member; }\n\
+         constexpr int f() { return 9; }\n",
+    );
+    let cl: Vec<String> =
+        ["-fsyntax-only", "-std=c++20", "-w", &main].iter().map(|&a| a.to_owned()).collect();
+    let values = |on: bool| {
+        let mut o = FrontEndOptions::default();
+        o.static_init_facts = on;
+        run_front_end("kiln++", &cl, o, |fe| {
+            let ast = fe.ast;
+            let mut m = BTreeMap::new();
+            for d in ast.decls.ids().filter(|&d| ast.decls.var(d).is_some()) {
+                if let Some(v) = ast.static_init_value(d) {
+                    let text = match ast.consts.get(v) {
+                        ConstValue::Scalar(Scalar::Int { bits, .. }) => bits.words()[0].to_string(),
+                        ConstValue::Scalar(Scalar::Pointer { base: PtrBase::Decl(x), .. }) => {
+                            format!("&{}", ident(ast, x))
+                        }
+                        ConstValue::Scalar(Scalar::Float { .. }) => "float".to_owned(),
+                        ConstValue::Aggregate(_) => "aggregate".to_owned(),
+                        ConstValue::Scalar(_) => "other".to_owned(),
+                    };
+                    m.insert(ident(ast, d).to_owned(), text);
+                }
+            }
+            m
+        })
+        .unwrap()
+        .value
+        .unwrap()
+    };
+    assert!(values(false).is_empty());
+    let got: Vec<(String, String)> = values(true).into_iter().collect();
+    let got: Vec<(&str, &str)> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    assert_eq!(
+        got,
+        [
+            ("half", "float"),
+            ("inst", "4"),
+            ("member", "5"),
+            ("ref", "&seven"),
+            ("s", "aggregate"),
+            ("seven", "7"),
+            ("tl", "3"),
+        ]
+    );
 }
 
 /// Compiles `src` to IR with the option off and on, and asserts the two
@@ -93,8 +166,10 @@ fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
     (s, off)
 }
 
+const UNSAID: StaticPlain = StaticPlain::No(NotPlain::Other);
+
 fn fact(init: StaticInit, destruction: StaticDestruction) -> StaticInitFact {
-    StaticInitFact { init, destruction: Some(destruction) }
+    StaticInitFact { init, destruction: Some(destruction), plain: UNSAID }
 }
 
 use StaticDestruction::{Constant as DConst, Registered, Trivial};
@@ -263,7 +338,8 @@ fn inline_and_variable_templates() {
 /// why; code generation then decides on its own.
 #[test]
 fn failed_evaluation_is_not_evaluated() {
-    let not_evaluated = |why| StaticInitFact { init: NotEvaluated(why), destruction: None };
+    let not_evaluated =
+        |why| StaticInitFact { init: NotEvaluated(why), destruction: None, plain: UNSAID };
     let deep = "constexpr int g(int n) { return n ? g(n - 1) : 0; }\n\
                 int deep = g(100000);\n";
     check(deep, &[], &[("deep", not_evaluated(NotEvaluatedWhy::DepthLimit))]);
@@ -316,7 +392,7 @@ fn off_records_nothing_and_dump_shows_on() {
     let on = dump(true);
     assert!(
         on.lines().any(|l| l.contains("VarDecl dyn 'int'")
-            && l.ends_with("static-init=dynamic static-destroy=trivial")),
+            && l.ends_with("static-init=dynamic static-destroy=trivial static-plain=other")),
         "{on}"
     );
 }

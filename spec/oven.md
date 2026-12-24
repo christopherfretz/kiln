@@ -3258,7 +3258,26 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   potentially-constant one is (`const auto p = (int (*)(int))(void
   (*)())&f;` folds `p(1)` to a direct call): `VarDecl::evaluateValue`
   re-evaluates any variable without constant initialization in
-  `EM_ConstantFold`.
+  `EM_ConstantFold`. In C++ that re-fold keeps an infinite or NaN result
+  whatever `set_fold_float_ub` says (`Oven::refold_var_init`): the object
+  is cached, so its value cannot depend on which fold reads it first
+  (WP-5584).
+- *Arrays of unknown bound* (WP-5584): the storage of `extern const int
+  a[];` has no size (`TyKind::Opaque`), so the fast path finds no extent
+  for an index. In a fold the error arms of `PtrAdd` and `PtrSub` then
+  scale the index by the element size without a bound (`vm.rs`
+  `unsized_add`, `unsized_sub`; clang `CheckArraySize`, which only notes
+  `note_constexpr_unsized_array_indexed` and goes on). The fold is impure
+  (never memoized: the bound can come later), and a strict evaluation
+  still fails on an index. A negative index fails in both. The difference
+  of two equal addresses needs no bound and is accepted strictly
+  (`a - a`). An order comparison within such an object fails if an offset
+  is not 0, as clang's `LValue` has no known size to compare in.
+  `==` and `!=` of an address in such an array and one in another object
+  fail in both (`Fault::PtrZeroCmp`; the array could have no elements,
+  clang `isZeroSized`). `__builtin_object_size` of type 1 or 3 of a
+  subobject of an element does not need the bound (`unsized_object_size`).
+  `crates/kiln_driver/tests/late_definition_init`
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
   is an address constant only through casts is static data, never a
@@ -5242,6 +5261,8 @@ a statement expression) is materialized and its parts loaded.
   complex-to-bool is "either part non-zero"); `__real`/`__imag` as
   lvalues and rvalues; `__builtin_complex`; list initialization
   `{re, im}`; GNU imaginary constants (`2.0i`: a `+0` real part).
+  A list of one element holds the whole value, as in clang: `{1}` is
+  1 + 0i, and a complex element keeps both parts (WP-5584).
 - **Arithmetic (`complex.rs`, `Op::Cx`):** floating `*` and `/` follow C11
   Annex G as clang's `HandleComplexComplexMul`/`Div` do, on `APFloat`
   operators that never fail (NaN and infinity are values). Integer
@@ -5275,7 +5296,8 @@ a statement expression) is materialized and its parts loaded.
   and wider elements kiln keeps clang's Annex G formula, where GCC
   rounds correctly with MPC (an open question for M6).
 - Tests: `tests/conformance/ext.complex/constexpr.cpp`,
-  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`.
+  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`,
+  `one-element-list-run.cpp`.
 
 ### Exceptions — Landed (WP-357, WP-368)
 P3068 (C++26, `__cpp_constexpr_exceptions` 202411L): a throw-expression,

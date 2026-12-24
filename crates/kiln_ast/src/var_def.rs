@@ -172,7 +172,7 @@ impl Ast {
     /// specialization is the first declaration. For an explicit
     /// specialization of a member of a class template, the instantiated
     /// in-class declaration it redeclares; else `first(d)`.
-    fn entity_first(&self, d: DeclId) -> DeclId {
+    pub fn entity_first(&self, d: DeclId) -> DeclId {
         use crate::templates::SpecKind;
         let first = self.first(d);
         let template = match self.spec_info(first) {

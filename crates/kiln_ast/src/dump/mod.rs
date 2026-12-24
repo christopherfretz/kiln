@@ -1773,6 +1773,8 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                     self.line.push_str(" static-destroy=");
                     self.line.push_str(x.name());
                 }
+                self.line.push_str(" static-plain=");
+                self.line.push_str(f.plain.name());
             }
         } else if let Some(p) = decls.param(d) {
             let p = *p;

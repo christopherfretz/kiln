@@ -750,8 +750,11 @@ const VERSIONED: u32 = u32::MAX;
 /// using-directives (WP-4655).
 /// Version 11 is WP-5556's. Version 12 also requires the unqualified
 /// lookup of a template's defaulted comparison (WP-5557).
-const VERSION: u32 = 12;
-const EVAL_POLICY_VERSION: u32 = 12;
+/// Version 13 also requires a variable's initializer to be decided at its
+/// declaration, and arithmetic on addresses in an array of unknown bound to
+/// fold (WP-5584).
+const VERSION: u32 = 13;
+const EVAL_POLICY_VERSION: u32 = 13;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

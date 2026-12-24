@@ -822,6 +822,11 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer decided the initialization and destruction of static and
+/// thread variables at their declarations (WP-5584).
+const STATIC_INIT_VERDICTS: &str = "static initialization verdicts";
+const STATIC_INIT_VERDICTS_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -869,6 +874,7 @@ fn identity_and_list(
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+        add(STATIC_INIT_VERDICTS, STATIC_INIT_VERDICTS_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1278,6 +1284,11 @@ fn cxx_policy_difference(
                 FOLDED_OPERAND_COVERAGE,
                 FOLDED_OPERAND_COVERAGE_POLICY,
                 "written-reference folded operand coverage differs",
+            ),
+            (
+                STATIC_INIT_VERDICTS,
+                STATIC_INIT_VERDICTS_POLICY,
+                "static initialization verdicts differ",
             ),
         ] {
             if component(id, name) != Some(policy) {
@@ -2629,6 +2640,20 @@ mod tests {
         );
     }
 
+    /// WP-5584: a snapshot of a compiler that decided static
+    /// initialization at the end of the unit has no verdicts to restore.
+    #[test]
+    fn static_init_verdicts_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        current.retain(|(name, _)| name != STATIC_INIT_VERDICTS);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("static initialization verdicts differ"),
+        );
+    }
+
     fn with<'a>(extra: &[&'a str]) -> Vec<&'a str> {
         [BASE, extra].concat()
     }
@@ -3645,6 +3670,67 @@ int g = a + b;
         ) -> R,
     ) -> R {
         with_restored_pch_layout(pch_s, use_s, flags, true, inspect)
+    }
+
+    /// WP-5787: whether a variable is plain (spec/ast.md §25.7) is computed
+    /// by the unit that asks: the same answers with the header restored
+    /// from a snapshot, which holds none, as with it included as text. The
+    /// producer's option makes no difference.
+    #[test]
+    fn static_plain_survives_real_pch_restore() {
+        use super::Capture;
+        use crate::SharedWriter;
+        use crate::front_end::{FrontEndOptions, run_front_end};
+
+        const FACTS: &str = "-fkiln-static-init-facts";
+        fn words(ast: &kiln_ast::Ast) -> Vec<String> {
+            let word = |d| {
+                let fact = ast.decls.var(d)?.spec.static_init_fact()?;
+                let name = ast.symbols().as_str(ast.decls.get(d).name().as_ident()?).to_owned();
+                Some(format!("{name} {} {}", fact.init.name(), fact.plain.name()))
+            };
+            ast.decls.ids().filter_map(word).collect()
+        }
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5787-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let pch = d.join("carried.pch").to_str().unwrap().to_owned();
+        let programs = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/static_init_plain");
+        let [header, source] = ["h", "cpp"].map(|ext| format!("{programs}/carried.{ext}"));
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let cl = ["-std=c++20", "-fsyntax-only", "-w", compat, FACTS, "-include"];
+            let cl: Vec<String> =
+                cl.iter().chain(&[&*header, &source]).map(|&a| a.into()).collect();
+            let text = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| words(fe.ast));
+            let text = text.unwrap().value.unwrap();
+            for want in [
+                "m constant yes",
+                "n dynamic overflow",
+                "v early-static non_finite",
+                "to_later constant other",
+            ] {
+                assert!(text.iter().any(|w| w == want), "{want}: {text:?}");
+            }
+            for producer in [&[][..], &[FACTS]] {
+                let cl = ["-std=c++20", "-fkiln-pp-record", "-w", compat, "-fkiln-pch-snapshot"];
+                let cl = [&cl[..], producer, &["-x", "c++-header", &header, "-o", &pch]].concat();
+                let err = Capture::default();
+                let rc = crate::run_as(
+                    "kiln++",
+                    &cl.into_iter().map(String::from).collect::<Vec<_>>(),
+                    crate::Io {
+                        stdout: Box::new(Capture::default()),
+                        stderr: SharedWriter::new(err.clone()),
+                        stdin: Box::new(std::io::empty()),
+                    },
+                );
+                assert_eq!(rc, 0, "{}", err.text());
+                let flags = ["-w", compat, "-fkiln-pch-snapshot", FACTS];
+                let restored = with_restored_pch(&pch, &source, &flags, |_, _, ast, _| words(ast));
+                assert_eq!(restored, text, "{compat} {producer:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Produces the declaration image `pcm` of the module interface

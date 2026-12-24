@@ -2073,6 +2073,34 @@ impl Ast {
         self.redecls_of(d).find_map(|r| self.decls.var(r)?.spec.static_init_fact())
     }
 
+    /// The value variable `d`'s entity is constant-initialized with: its
+    /// [`Ast::object_value`], only where the recorded fact is
+    /// [`crate::static_init::StaticInit::Constant`] (§25.2). For a reference
+    /// the pointer to what it binds. `None` for every other word (an
+    /// *early static* variable's value is computed where it is emitted and
+    /// not stored), without a fact, and for a variable that is only
+    /// zero-initialized (no initializer, a trivial default construction).
+    pub fn static_init_value(&self, d: DeclId) -> Option<ConstValueId> {
+        match self.static_init_fact(d)?.init {
+            crate::static_init::StaticInit::Constant => self.object_value(d),
+            _ => None,
+        }
+    }
+
+    /// Whether variable `d`'s initialization was settled as dynamic at its
+    /// declaration ([`crate::decl::VarSpec::is_init_final`], on the
+    /// declaration holding the initializer; §25.1).
+    pub fn is_init_final(&self, d: DeclId) -> bool {
+        self.redecls_of(d).any(|r| self.decls.var(r).is_some_and(|v| v.spec.is_init_final()))
+    }
+
+    /// Whether variable `d` was found at its declaration to need its
+    /// destructor registered ([`crate::decl::VarSpec::is_dtor_final`], on
+    /// the declaration holding the initializer; §25.1).
+    pub fn is_dtor_final(&self, d: DeclId) -> bool {
+        self.redecls_of(d).any(|r| self.decls.var(r).is_some_and(|v| v.spec.is_dtor_final()))
+    }
+
     /// The previous declaration of `d`'s entity (a template's follows its
     /// pattern's, as for [`Ast::first`] and [`Ast::latest`]).
     pub fn prev(&self, d: DeclId) -> Option<DeclId> {
