@@ -1,21 +1,23 @@
-//! GNU make jobserver client (fifo style), so the processes xtask spawns
-//! share one host-wide parallelism pool with cargo and rustc
+//! GNU make jobserver client (the `fifo:<path>` style), so the processes
+//! xtask spawns share one host-wide parallelism pool with cargo and rustc
 //! (`spec/harness.md` "Jobserver").
 //!
 //! When `MAKEFLAGS` carries `--jobserver-auth=fifo:<path>` (make 4.4's fifo
-//! style; `scripts/env.sh` exports it when the shared pool is live), every
+//! style; `scripts/env.sh` exports it when the shared pool is live), the path
+//! is a fifo, or the terminal device of a managed job server, which tells
+//! taken tokens from returned ones that way ([`Channel`]). Either way every
 //! child started through [`crate::util::process`] holds a [`Token`] for its
 //! lifetime. Like make, the process owns one *implicit* token: one child may
 //! run without taking anything from the pool, every further concurrent child
-//! reads one byte from the fifo and writes the same byte back when it exits.
+//! reads one byte from the path and writes the same byte back when it exits.
 //! `-j N` stays the number of worker threads, so it is an upper bound on
 //! in-flight children; the pool can only lower it. Without a jobserver (no
 //! `MAKEFLAGS`, the older `--jobserver-fds=R,W` form, which needs inherited
-//! descriptors, or a fifo that cannot be opened) [`Client::acquire`] is free
+//! descriptors, or a path that cannot be used) [`Client::acquire`] is free
 //! and `-j` alone bounds the parallelism, exactly as before.
 //!
 //! Waiting is done by one lazily started helper thread blocked in `read` on
-//! the fifo, never by the workers themselves: a worker blocked in `read`
+//! the path, never by the workers themselves: a worker blocked in `read`
 //! could not notice that the implicit token became free in the meantime.
 //! Tokens are released by `Drop`, so a panicking worker, a child killed by
 //! the memory cap or the timeout, and an early `?` return all give the token
@@ -44,10 +46,10 @@ pub fn global() -> &'static Client {
     static SIGNALS: Once = Once::new();
     let client = GLOBAL.get_or_init(|| {
         let flags = std::env::var("MAKEFLAGS").unwrap_or_default();
-        let Some(path) = fifo_from_makeflags(&flags) else { return Client::none() };
+        let Some(path) = path_from_makeflags(&flags) else { return Client::none() };
         Client::open(&path).unwrap_or_else(|e| {
             eprintln!(
-                "xtask: warning: cannot use jobserver fifo {} ({e}); falling back to -j",
+                "xtask: warning: cannot use job server {} ({e}); falling back to -j",
                 path.display()
             );
             Client::none()
@@ -300,9 +302,10 @@ fn hold_panics_while_interrupted() {
     }));
 }
 
-/// The fifo of the last `--jobserver-auth=` word of `MAKEFLAGS` when it is
-/// the `fifo:<path>` form (make passes the last one as authoritative).
-pub fn fifo_from_makeflags(flags: &str) -> Option<PathBuf> {
+/// The path of the last `--jobserver-auth=` word of `MAKEFLAGS` when it is
+/// the `fifo:<path>` form (make passes the last one as authoritative). The
+/// form says `fifo:` for a terminal device too.
+pub fn path_from_makeflags(flags: &str) -> Option<PathBuf> {
     flags
         .split_ascii_whitespace()
         .filter_map(|w| w.strip_prefix("--jobserver-auth="))
@@ -321,7 +324,8 @@ pub struct Client {
 #[derive(Debug)]
 struct Pool {
     path: PathBuf,
-    fifo: File,
+    channel: Channel,
+    file: File,
     state: Mutex<State>,
     /// Workers waiting for a token.
     workers: Condvar,
@@ -340,7 +344,7 @@ struct State {
     /// Reads the helper still has to do (including one in flight).
     requested: usize,
     helper_started: bool,
-    /// The fifo failed; acquisition degrades to `-j` alone.
+    /// The job server failed; acquisition degrades to `-j` alone.
     broken: bool,
     /// Pool bytes held by live [`Token`]s (returned by
     /// [`Client::release_all`] if the process is interrupted).
@@ -348,7 +352,7 @@ struct State {
     /// [`Client::release_all`] ran: every byte went back, so tokens dropped
     /// later return nothing and new ones are free (the process is exiting).
     released: bool,
-    /// The helper is in (or just back from) a `read` of the fifo, so it may
+    /// The helper is in (or just back from) a `read` of the path, so it may
     /// hold a byte nobody has accounted for yet.
     reading: bool,
 }
@@ -374,17 +378,15 @@ impl Client {
         Self { pool: None }
     }
 
-    /// Connects to the fifo at `path` (opened read+write, so neither end
-    /// ever sees EOF or EPIPE).
+    /// Connects to the job server at `path` (opened read+write, so neither
+    /// end of a fifo ever sees EOF or EPIPE). Anything but a fifo or a
+    /// terminal device in raw mode is refused.
     pub fn open(path: &Path) -> std::io::Result<Self> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileTypeExt as _;
-            if !std::fs::metadata(path)?.file_type().is_fifo() {
-                return Err(std::io::Error::other("not a fifo"));
-            }
-        }
-        let fifo = OpenOptions::new().read(true).write(true).open(path)?;
+        let channel = Channel::of(path)?;
+        let file = match channel {
+            Channel::Fifo => OpenOptions::new().read(true).write(true).open(path)?,
+            Channel::Terminal => open_terminal(path)?,
+        };
         let state = State {
             implicit_free: true,
             spare: Vec::new(),
@@ -399,7 +401,8 @@ impl Client {
         Ok(Self {
             pool: Some(Arc::new(Pool {
                 path: path.to_owned(),
-                fifo,
+                channel,
+                file,
                 state: Mutex::new(state),
                 workers: Condvar::new(),
                 helper: Condvar::new(),
@@ -407,9 +410,15 @@ impl Client {
         })
     }
 
-    /// `fifo:<path>`, or `None` without a jobserver.
+    /// `fifo:<path>` or `terminal:<path>`, or `None` without a jobserver.
     pub fn describe(&self) -> Option<String> {
-        self.pool.as_ref().map(|p| format!("fifo:{}", p.path.display()))
+        self.pool.as_ref().map(|p| {
+            let form = match p.channel {
+                Channel::Fifo => "fifo",
+                Channel::Terminal => "terminal",
+            };
+            format!("{form}:{}", p.path.display())
+        })
     }
 
     /// Blocks until a slot is available: the implicit token if it is free,
@@ -466,9 +475,9 @@ impl Client {
     }
 
     /// Writes every pool byte this process holds (by live tokens, or read
-    /// for waiting workers) back to the fifo, and returns how many. After
-    /// it, dropping a token returns nothing and acquiring is free: it is
-    /// the last act of an interrupted process. Idempotent.
+    /// for waiting workers) back to the job server, and returns how many.
+    /// After it, dropping a token returns nothing and acquiring is free: it
+    /// is the last act of an interrupted process. Idempotent.
     pub fn release_all(&self) -> usize {
         let Some(pool) = &self.pool else { return 0 };
         let bytes: Vec<u8> = {
@@ -506,13 +515,15 @@ impl Pool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns `byte` to the shared pool.
+    /// Returns `byte` to the shared pool. A failure (a terminal whose server
+    /// is gone gives EIO) is reported without panicking: this runs in `Drop`
+    /// and on the signal path.
     fn give_back(&self, byte: u8) {
-        if let Err(e) = (&self.fifo).write_all(&[byte]) {
-            eprintln!(
+        if let Err(e) = (&self.file).write_all(&[byte]) {
+            say(format_args!(
                 "xtask: warning: lost a jobserver token: write to {} failed: {e}",
                 self.path.display()
-            );
+            ));
         }
     }
 }
@@ -533,7 +544,7 @@ fn helper(pool: &Pool) {
             st.reading = true;
         }
         let mut byte = [0u8; 1];
-        let r = (&pool.fifo).read_exact(&mut byte);
+        let r = (&pool.file).read_exact(&mut byte);
         let mut st = pool.lock();
         st.requested = st.requested.saturating_sub(1);
         st.reading = false;
@@ -549,16 +560,120 @@ fn helper(pool: &Pool) {
                 pool.workers.notify_all();
             }
             Err(e) => {
-                eprintln!(
-                    "xtask: warning: jobserver read from {} failed ({e}); falling back to -j",
-                    pool.path.display()
-                );
+                // First, so a failing message cannot leave a worker waiting.
                 st.broken = true;
                 pool.workers.notify_all();
+                drop(st);
+                // A terminal whose server has closed it reads as ended, or
+                // fails (EIO) if the read was waiting; a fifo open read+write
+                // never ends.
+                let why = if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                    "the job server closed it".to_owned()
+                } else {
+                    e.to_string()
+                };
+                say(format_args!(
+                    "xtask: warning: jobserver read from {} failed ({why}); falling back to -j",
+                    pool.path.display()
+                ));
                 return;
             }
         }
     }
+}
+
+/// What a `--jobserver-auth=fifo:<path>` path is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    /// One pool that every client reads from and writes to.
+    Fifo,
+    /// A terminal device handed out by a managed job server: what a client
+    /// writes back reaches the server and no other client, so the server
+    /// alone puts tokens in.
+    Terminal,
+}
+
+impl Channel {
+    /// The form of `path`, from its file type alone (nothing is opened). The
+    /// error names the type found.
+    #[cfg(unix)]
+    fn of(path: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::FileTypeExt as _;
+        let t = std::fs::metadata(path)?.file_type();
+        let found = if t.is_fifo() {
+            return Ok(Self::Fifo);
+        } else if t.is_char_device() {
+            return Ok(Self::Terminal);
+        } else if t.is_file() {
+            "a regular file"
+        } else if t.is_dir() {
+            "a directory"
+        } else if t.is_socket() {
+            "a socket"
+        } else {
+            "a block device"
+        };
+        Err(std::io::Error::other(format!("{found}, not a fifo or a terminal device")))
+    }
+
+    #[cfg(not(unix))]
+    fn of(_: &Path) -> std::io::Result<Self> {
+        Ok(Self::Fifo)
+    }
+}
+
+/// Opens a managed job server's terminal device: read+write, blocking, and
+/// with `O_NOCTTY`, so that an xtask that leads a session does not get it as
+/// its controlling terminal (it would be stopped or hung up on through it).
+/// Refused unless it is a terminal in raw mode ([`not_raw`]).
+fn open_terminal(path: &Path) -> std::io::Result<File> {
+    use std::io::IsTerminal as _;
+    let Some((_, no_ctty)) = OPEN_FLAGS else {
+        return Err(std::io::Error::other("a terminal device is not supported on this platform"));
+    };
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true);
+    custom_flags(&mut opts, no_ctty);
+    let file = opts.open(path)?;
+    if !file.is_terminal() {
+        return Err(std::io::Error::other("a character device, not a fifo or a terminal device"));
+    }
+    // The terminal modes are behind `tcgetattr`, which `std` does not have
+    // and xtask, `forbid(unsafe_code)`, cannot call: `stty` prints those of
+    // its standard input, which is this very descriptor.
+    let out = std::process::Command::new("stty")
+        .arg("-a")
+        .env("LC_ALL", "C")
+        .stdin(file.try_clone()?)
+        .output()
+        .map_err(|e| std::io::Error::other(format!("cannot check its mode with `stty`: {e}")))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(std::io::Error::other(format!("`stty` cannot read its mode: {}", why.trim())));
+    }
+    match not_raw(&String::from_utf8_lossy(&out.stdout)) {
+        None => Ok(file),
+        Some(setting) => Err(std::io::Error::other(format!(
+            "a terminal device that is not in raw mode (no `{setting}`), so not a job server's"
+        ))),
+    }
+}
+
+/// The first setting of raw mode that `stty -a`'s output lacks. In any other
+/// mode the token discipline breaks: with echo, a byte written back can be
+/// read again besides reaching the server (a token out of nothing); in line
+/// mode a token is not readable before a newline; with `min` 0 a read ends
+/// without a byte; and the translations change a byte or make it a signal.
+fn not_raw(stty: &str) -> Option<&'static str> {
+    const FLAGS: [&str; 11] = [
+        "-echo", "-echonl", "-icanon", "-isig", "-iexten", "-istrip", "-inlcr", "-igncr", "-icrnl",
+        "-ixon", "-opost",
+    ];
+    const VALUES: [&str; 2] = ["min = 1", "time = 0"];
+    let words: Vec<&str> = stty.split_ascii_whitespace().collect();
+    let entries: Vec<&str> = stty.split([';', '\n']).map(str::trim).collect();
+    let flag = FLAGS.into_iter().find(|f| !words.contains(f));
+    flag.or_else(|| VALUES.into_iter().find(|v| !entries.contains(v)))
 }
 
 impl Drop for Token {
@@ -600,15 +715,18 @@ const JOBSERVER_USAGE: &str = "\
 usage: cargo xtask jobserver <status|refill> [--fifo <path>] [--jobs <n>]
 
   status   print the idle tokens in the pool (read without blocking and put
-           straight back)
+           straight back). The terminal device of a managed job server is
+           only named: its tokens are the server's to count
   refill   top the pool up to <n> idle tokens: count them with non-blocking
            reads, write them back plus the missing ones with non-blocking
            writes. Only meaningful while no client holds tokens (no build or
            test running): tokens in use come back on top. A pool above <n>
-           is reported and left alone.
+           is reported and left alone. Refused on a terminal device: a
+           managed job server refills its pool itself
 
-  --fifo <path>  default: MAKEFLAGS' --jobserver-auth=fifo:, else
-                 $KILN_JOBSERVER_FIFO, else /run/kiln/jobserver.fifo
+  --fifo <path>  the job server's path; default: MAKEFLAGS'
+                 --jobserver-auth=fifo:, else $KILN_JOBSERVER_FIFO, else
+                 /run/kiln/jobserver.fifo
   --jobs <n>     the pool size; default $KILN_JOBS, else 20
 ";
 
@@ -664,7 +782,16 @@ fn jobserver_cmd(args: impl IntoIterator<Item = String>) -> Result<Option<String
         },
     };
     let target = if cmd == "refill" { Some(jobs) } else { None };
-    let r = refill(&fifo, target).map_err(|e| format!("{}: {e}", fifo.display()))?;
+    let failed = |e: std::io::Error| format!("{}: {e}", fifo.display());
+    if target.is_none() && Channel::of(&fifo).map_err(failed)? == Channel::Terminal {
+        open_terminal(&fifo).map_err(failed)?;
+        return Ok(Some(format!(
+            "jobserver {}: a terminal device, so a managed job server: ask that server for its \
+             tokens (reading them here would take them)",
+            fifo.display()
+        )));
+    }
+    let r = refill(&fifo, target).map_err(failed)?;
     let at = fifo.display();
     Ok(Some(match target {
         None => format!("jobserver {at}: {} idle token(s) of {jobs}", r.idle),
@@ -683,7 +810,7 @@ const DEFAULT_POOL: usize = 20;
 
 fn default_fifo() -> PathBuf {
     let flags = std::env::var("MAKEFLAGS").unwrap_or_default();
-    fifo_from_makeflags(&flags)
+    path_from_makeflags(&flags)
         .or_else(|| std::env::var_os("KILN_JOBSERVER_FIFO").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("/run/kiln/jobserver.fifo"))
 }
@@ -696,8 +823,8 @@ struct Refill {
     added: usize,
 }
 
-/// `O_NONBLOCK` for `OpenOptionsExt::custom_flags` (a plain constant; no
-/// `libc` dependency for one number).
+/// `(O_NONBLOCK, O_NOCTTY)` for `OpenOptionsExt::custom_flags` (plain
+/// constants; no `libc` dependency for two numbers).
 #[cfg(all(
     any(target_os = "linux", target_os = "android"),
     not(any(
@@ -709,16 +836,16 @@ struct Refill {
         target_arch = "powerpc64"
     ))
 ))]
-const O_NONBLOCK: Option<i32> = Some(0o4000);
+const OPEN_FLAGS: Option<(i32, i32)> = Some((0o4000, 0o400));
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+const OPEN_FLAGS: Option<(i32, i32)> = Some((0x0004, 0x2_0000));
 #[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
     target_os = "freebsd",
     target_os = "netbsd",
     target_os = "openbsd",
     target_os = "dragonfly"
 ))]
-const O_NONBLOCK: Option<i32> = Some(0x0004);
+const OPEN_FLAGS: Option<(i32, i32)> = Some((0x0004, 0x8000));
 #[cfg(not(any(
     all(
         any(target_os = "linux", target_os = "android"),
@@ -738,28 +865,34 @@ const O_NONBLOCK: Option<i32> = Some(0x0004);
     target_os = "openbsd",
     target_os = "dragonfly"
 )))]
-const O_NONBLOCK: Option<i32> = None;
+const OPEN_FLAGS: Option<(i32, i32)> = None;
+
+/// `opts.custom_flags(flags)` where there is such a thing.
+fn custom_flags(opts: &mut OpenOptions, flags: i32) {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(opts, flags);
+    #[cfg(not(unix))]
+    let _ = (opts, flags);
+}
 
 /// Drains the fifo without blocking, writes the bytes back, and with
-/// `Some(target)` adds `+` bytes up to `target` idle tokens.
+/// `Some(target)` adds `+` bytes up to `target` idle tokens. Only for a
+/// fifo: the tokens in a terminal device are its server's.
 fn refill(path: &Path, target: Option<usize>) -> std::io::Result<Refill> {
     use std::io::ErrorKind;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileTypeExt as _;
-        if !std::fs::metadata(path)?.file_type().is_fifo() {
-            return Err(std::io::Error::other("not a fifo"));
-        }
+    if Channel::of(path)? == Channel::Terminal {
+        open_terminal(path)?;
+        return Err(std::io::Error::other(
+            "a terminal device, so a managed job server: tokens are neither read from it nor \
+             written into it here, that server refills its pool itself",
+        ));
     }
-    let Some(flag) = O_NONBLOCK else {
+    let Some((flag, _)) = OPEN_FLAGS else {
         return Err(std::io::Error::other("non-blocking open is not supported on this platform"));
     };
     let mut opts = OpenOptions::new();
     opts.read(true).write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, flag);
-    #[cfg(not(unix))]
-    let _ = flag;
+    custom_flags(&mut opts, flag);
     let mut f = opts.open(path)?;
     let mut got = Vec::new();
     let mut buf = [0u8; 64];
@@ -793,7 +926,7 @@ mod tests {
 
     #[test]
     fn parses_makeflags() {
-        let f = |s: &str| fifo_from_makeflags(s);
+        let f = |s: &str| path_from_makeflags(s);
         assert_eq!(f(""), None);
         assert_eq!(f("-j8"), None);
         assert_eq!(
@@ -968,6 +1101,11 @@ mod tests {
         assert_eq!(idle(&path, 1), 1);
     }
 }
+
+/// The client over a terminal device, as a managed job server hands it out
+/// (WP-5979).
+#[cfg(all(test, target_os = "linux"))]
+mod terminal_tests;
 
 /// SIGINT/SIGTERM delivered to a real (re-executed) process at each phase
 /// (WP-1436).

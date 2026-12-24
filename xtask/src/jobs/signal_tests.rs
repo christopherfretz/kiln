@@ -8,6 +8,7 @@
 //! deadline, never by a sleep.
 
 use super::refill;
+use super::terminal_tests::Server;
 use crate::util::process;
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
@@ -107,6 +108,8 @@ struct Case {
     limits: Option<(u64, u64, u64)>,
     /// Deliver the signal a second time, once the cleanup is under way.
     twice: bool,
+    /// The pool is a managed job server's terminal device, not a fifo.
+    terminal: bool,
 }
 
 struct Outcome {
@@ -177,12 +180,13 @@ fn has_thread(pid: u32, name: &str) -> bool {
 
 fn run(case: &Case) -> Outcome {
     let tag = format!(
-        "{}-{}-{}{}{}",
+        "{}-{}-{}{}{}{}",
         std::process::id(),
         case.phase,
         case.signal,
         if case.dead_reader { "-dead" } else { "" },
         if case.twice { "-twice" } else { "" },
+        if case.terminal { "-terminal" } else { "" },
     );
     let dir = std::env::temp_dir().join(format!("kiln-xtask-signal-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -192,12 +196,14 @@ fn run(case: &Case) -> Outcome {
     assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success(), "mkfifo");
     let mut holder: File = OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
     holder.write_all(&[b'+'; POOL]).unwrap();
+    let mut server = case.terminal.then(|| Server::start(POOL, &[]).expect("a terminal"));
+    let pool = server.as_ref().map_or(&fifo, |s| &s.path);
 
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args(["--exact", "jobs::signal_tests::probe", "--nocapture", "--test-threads=1", "-q"])
         .env(PROBE, case.phase)
         .env(PROBE_DIR, &dir)
-        .env("MAKEFLAGS", format!("--jobserver-auth=fifo:{}", fifo.display()))
+        .env("MAKEFLAGS", format!("--jobserver-auth=fifo:{}", pool.display()))
         .env_remove(LIMITS)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -268,6 +274,10 @@ fn run(case: &Case) -> Outcome {
         std::thread::sleep(Duration::from_millis(10));
     }
     // Every token is back, exactly once.
+    if let Some(server) = &mut server {
+        let (tokens, _) = server.settle(POOL);
+        assert_eq!(tokens, "abcd", "pool after {} ({stderr})", case.phase);
+    }
     assert_eq!(refill(&fifo, None).unwrap().idle, POOL, "pool after {} ({stderr})", case.phase);
     drop(holder);
     Outcome { status, stderr, after_signal }
@@ -357,4 +367,43 @@ fn stuck_cleanup_is_bounded() {
     killed_by(&o, SIGTERM);
     assert!(o.after_signal < Duration::from_secs(30), "{:?}", o.after_signal);
     assert!(o.stderr.contains("exiting anyway"), "{}", o.stderr);
+}
+
+/// The same over a terminal device (WP-5979): the held bytes reach the
+/// server, each the one that was read, exactly once.
+fn terminal(case: Case) -> Option<Outcome> {
+    Server::start(0, &[])?; // python3 is there
+    let signal = case.signal;
+    let o = run(&Case { terminal: true, ..case });
+    killed_by(&o, signal);
+    assert!(!o.stderr.contains("falling back"), "{}", o.stderr);
+    Some(o)
+}
+
+#[test]
+fn terminal_sigterm_while_tests_run() {
+    let case = Case { phase: "tests", signal: SIGTERM, ..Case::default() };
+    let Some(o) = terminal(case) else { return };
+    assert!(o.stderr.contains("killed 3 child process(es)"), "{}", o.stderr);
+}
+
+#[test]
+fn terminal_sigint_while_tests_run_with_stderr_reader_gone() {
+    terminal(Case { phase: "tests", signal: SIGINT, dead_reader: true, ..Case::default() });
+}
+
+#[test]
+fn terminal_sigterm_between_spawns() {
+    terminal(Case { phase: "between", signal: SIGTERM, ..Case::default() });
+}
+
+#[test]
+fn terminal_second_signal_exits_at_once() {
+    terminal(Case {
+        phase: "ignores-term",
+        signal: SIGTERM,
+        limits: Some((60_000, 60_000, 60_000)),
+        twice: true,
+        ..Case::default()
+    });
 }

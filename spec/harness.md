@@ -1861,7 +1861,7 @@ prevent that, so the harness makes the failure honest and cheap:
   `Child`, pipe or `File` is kept in a long-lived collection (the live
   table holds pids only); every descriptor xtask opens is close-on-exec
   (Rust's `std` opens them so), so a child inherits only its three standard
-  streams. The jobserver is the fifo form (`MAKEFLAGS` names a path that a
+  streams. The jobserver is the `fifo:` form (`MAKEFLAGS` names a path that a
   client opens itself, "Jobserver"), so no descriptor is handed down to
   children either.
 
@@ -2032,9 +2032,25 @@ make **jobserver client** (`xtask/src/jobs.rs`), like the cargo and rustc
 it runs alongside:
 
 - **What is honoured.** `MAKEFLAGS` containing `--jobserver-auth=fifo:<path>`
-  (make 4.4's fifo style; the last such word wins). `scripts/env.sh` exports
-  it when the host pool is live. The fifo is opened read+write; a token is
+  (make 4.4's style; the last such word wins). `scripts/env.sh` exports
+  it when the host pool is live. The path is opened read+write; a token is
   one byte read from it, and the same byte is written back on release.
+- **What the path may be (WP-5979).** One of two forms, both spelt `fifo:`
+  in `MAKEFLAGS`:
+  - a **fifo**: one pool that every client reads from and writes to;
+  - a **terminal device** (`/dev/pts/N`), which a managed job server gives
+    each build so that it can tell a taken token from a returned one: what a
+    client writes back reaches the server only, and the server alone puts
+    tokens in. xtask opens it with `O_NOCTTY`, so it never becomes xtask's
+    controlling terminal, and accepts it only in **raw mode**: no echo, no
+    line mode, no signal characters, no translation, `min` 1 and `time` 0.
+    With echo a byte written back could also be read again, a token out of
+    nothing; and a terminal in another mode is somebody's session. `std` has
+    no call for the terminal modes, so the `stty` program prints them, on
+    the opened descriptor; a terminal whose mode cannot be read is refused.
+    This is checked once, when the path is opened.
+  - Anything else (a regular file, a directory, `/dev/null`, ...) is refused
+    with a warning that names the type found, see "Fallback".
 - **Scope.** Every child started through `util::process` (`run`,
   `run_with_input`, `run_measured`) holds one token for its whole lifetime:
   each compiler, oracle and test-binary process of `cargo xtask test`, each
@@ -2044,7 +2060,7 @@ it runs alongside:
   measured wall clock start once the token is held. Helper invocations of
   `git` and `cargo` are not counted (cargo is a client itself).
 - **The implicit token.** As with make, the xtask process owns one token
-  that is not in the pool: one child may run without reading the fifo;
+  that is not in the pool: one child may run without reading the path;
   each further concurrent child needs a pool byte. So N concurrent xtask
   processes on a pool of P tokens run at most P + N children.
 - **`-j`** stays the number of worker threads, so it is an upper bound on
@@ -2077,7 +2093,7 @@ it runs alongside:
      - From then on, every new spawn fails with `Interrupted`, so a worker
        that sees its test die cannot start the next one.
   2. Every pool byte the process still holds (by live tokens, or already
-     read for waiting workers) is written back to the fifo. This happens
+     read for waiting workers) is written back to the path. This happens
      only after step 1, so an orphan never runs on a returned token. Tokens
      whose children were reaped in step 1 went back through their normal
      `Drop`. The jobserver helper thread reads no more bytes from then on;
@@ -2134,12 +2150,17 @@ it runs alongside:
 - **SIGKILL cannot be handled.** No process can catch it, so `kill -9`
   (including the kernel OOM killer), or any other fatal signal xtask does
   not catch, loses the tokens xtask held, as it would for make and cargo.
-  Restore the pool with `cargo xtask jobserver refill`.
+  Restore a fifo's pool with `cargo xtask jobserver refill`. A managed job
+  server takes the missing tokens back itself once the build it served ends.
 - **`cargo xtask jobserver status|refill [--fifo <path>] [--jobs <n>]`.**
-  - The fifo is `MAKEFLAGS`' `fifo:` path, else `$KILN_JOBSERVER_FIFO`,
+  - The path is `MAKEFLAGS`' `fifo:` path, else `$KILN_JOBSERVER_FIFO`,
     else `/run/kiln/jobserver.fifo`.
   - `<n>` is `$KILN_JOBS`, else 20, as for `scripts/jobserver.sh`.
-  - Both open the fifo read+write with `O_NONBLOCK`. They count the idle
+  - On a terminal device neither reads or writes: `refill` fails, because the
+    pool belongs to the managed job server, and `status` says which form it
+    found and does not count (a read would take the tokens). A fifo does not
+    show who owns it, so do not refill one that a server manages.
+  - Both open a fifo read+write with `O_NONBLOCK`. They count the idle
     tokens by reading until `EWOULDBLOCK` and write the same bytes back.
   - `refill` also writes `+` bytes up to `<n>` idle tokens. It is only
     correct while no client holds tokens (nothing building or testing):
@@ -2150,11 +2171,21 @@ it runs alongside:
     platforms both fail with an error.
 - **Fallback.** With no `MAKEFLAGS`, the descriptor forms
   (`--jobserver-auth=R,W`, `--jobserver-fds=R,W`, which need inherited
-  descriptors), a path that is not a fifo or cannot be opened (a warning
-  is printed), or a later fifo I/O error (warning; acquisition becomes
+  descriptors), a path that is neither form or cannot be opened (a warning
+  is printed), or a later read error (warning; acquisition becomes
   free), `-j` alone bounds the parallelism exactly as without a jobserver.
+  A terminal device whose server has closed it gives such a read error (end
+  of file, or EIO for a read that was waiting).
 - The run header names the pool: `N jobs (jobserver fifo:<path>)`
-  (`xtask libcxx`: `(-j N, jobserver fifo:<path>)`).
+  (`xtask libcxx`: `(-j N, jobserver fifo:<path>)`), with `terminal:<path>`
+  for a terminal device.
+- **The scripts** follow the same rule. `scripts/env.sh` takes either form
+  from `$KILN_JOBSERVER_FIFO`; without that variable, a terminal device that
+  `MAKEFLAGS` names already stays, as the shell then runs under a managed
+  job server. `scripts/oss/oss-build.sh` adds its own `-j` only when
+  `MAKEFLAGS` names neither form. Both check that the path is a terminal,
+  not its mode, as make and cargo do. `scripts/neon-intrinsic-census.py` is
+  a client itself and checks the mode.
 
 ### Heavy test serialization
 
@@ -2823,10 +2854,11 @@ fails, when the log holds no call, or when:
   allows itself and everything below it, also in its canonical form):
   the target directory (test scratch directories, `xdg-cache`, the
   run's `TMPDIR`), `/dev/null`, `/proc/self`, `/proc/thread-self`, the
-  jobserver FIFO a `--jobserver-auth=fifo:<path>` in `MAKEFLAGS` or
-  `CARGO_MAKEFLAGS` names (opened read-write for tokens, written
-  nothing to; a development machine's pool), and each `--allow`
-  (relative to the root). Read-only opens and failed writes pass.
+  job server's path (a fifo or a terminal device) that a
+  `--jobserver-auth=fifo:<path>` in `MAKEFLAGS` or `CARGO_MAKEFLAGS` names
+  (opened read-write for tokens, written nothing to; a development
+  machine's pool), and each `--allow` (relative to the root). Read-only
+  opens and failed writes pass.
 
 The job builds first (`cargo build -p kiln_driver -p xtask`), so cargo's
 writes to `$CARGO_HOME` are not traced, then traces
@@ -3377,6 +3409,13 @@ or infrastructure error. Parse errors name their line.
   within pool + implicit token with every byte returned
   (`bounds_concurrency_by_pool_plus_implicit`), a freed implicit token
   wakes a waiter, and a panicking holder returns its token.
+- `xtask/src/jobs/terminal_tests.rs` (WP-5979): the same client over a
+  terminal device. A helper, `xtask/fixtures/terminal-job-server.py`, holds
+  the server's side of a pseudo-terminal pair and hands out distinct bytes,
+  so a byte that no client had read, one written twice or one kept is seen.
+  Also: a hang-up, a terminal in its default mode, the other file types,
+  `refill` and `status`, and an xtask that leads a session. Skipped without
+  `python3`.
 - `xtask/src/jobs/signal_tests.rs` (WP-1436, "Jobserver", Signals): each
   test re-executes the test binary as a probe with a 4-token fifo and `sh`
   stub children in one phase, sends the signal, and asserts the probe died
@@ -3388,7 +3427,8 @@ or infrastructure error. Parse errors name their line.
   `sigterm_between_spawns`, `second_signal_exits_at_once` (a step ignoring
   SIGTERM, 60 s limits) and `stuck_cleanup_is_bounded` (the same with a 1 s
   bound). The limits come from `KILN_XTASK_TEST_SIGNAL_MS`, which only the
-  test build reads. About 1 s in all.
+  test build reads. `terminal_*` repeats four of them over a terminal
+  device. About 2 s in all.
 - `xtask/src/gen_pp.rs`: the generator's options, and idempotent generation
   over a fake header tree.
 - `xtask/src/test/tests.rs`:
