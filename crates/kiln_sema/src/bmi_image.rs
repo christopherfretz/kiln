@@ -5951,6 +5951,25 @@ impl Writer<'_, '_, '_> {
         self.alias_converted_section();
         // Last: only locations the sections above carry.
         self.splits_section();
+        self.member_like_friends()
+    }
+
+    /// The importer completes a class specialization before the constraints
+    /// are in, so it would take a friend template constrained on the class's
+    /// parameters ([temp.friend]/9) for one of the namespace's
+    /// (`is_member_like_friend_template`): its importers replay the unit
+    /// (WP-6030). After every other refusal, whose reasons stay the first.
+    fn member_like_friends(&mut self) -> W<()> {
+        let mut friends: Vec<DeclId> =
+            self.s.ast.templates.member_like_friend.iter().map(|(t, _)| t).collect();
+        friends.sort_unstable();
+        for t in friends {
+            let why = "a friend template constrained on its class template's parameters";
+            if self.census.is_none() {
+                return Err(why);
+            }
+            self.census_fail(t, why, false);
+        }
         Ok(())
     }
 

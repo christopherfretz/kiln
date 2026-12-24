@@ -714,6 +714,100 @@ fn kind2_declaration_image_reverted_trait() {
     assert!(notes.is_empty(), "{notes:?}");
 }
 
+/// A unit that instantiated a class with a friend template constrained on
+/// the class's parameters ([temp.friend]/9) writes no declaration image:
+/// its importers replay it and keep the friend apart from a template of the
+/// namespace with an equal head, for a constant and for a type, and give it
+/// the same symbol as without `-fkiln-bmi-image`. A class that is not
+/// instantiated does not hinder the image (WP-6030).
+#[test]
+fn kind2_declaration_image_member_like_friend() {
+    const WHY: &str =
+        "(no declaration image: a friend template constrained on its class template's parameters)";
+    let d = scratch("image-member-like-friend");
+    let concepts = "template <class T, int N> concept S = sizeof(T) >= N;\n\
+                    template <class T, class U> concept Same = sizeof(T) == sizeof(U);\n";
+    let constant = "template <int N> struct A {\n\
+                    template <S<N> T> friend int g(T, A) { return 1; }\n};\n";
+    let ty = "template <class U> struct A {\n\
+              template <Same<U> T> friend int g(T, A) { return 1; }\n};\n";
+    for (class, arg, head) in [(constant, "1", "S<1> T"), (ty, "int", "Same<int> T")] {
+        let export = |x: &str| x.replace("template <", "export template <");
+        let class = class.replacen("template <", "export template <", 1);
+        std::fs::write(
+            d.join("v.cppm"),
+            format!("export module v;\n{}{class}export inline A<{arg}> a;\n", export(concepts)),
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("u.cpp"),
+            format!(
+                "module v;\ntemplate <{head}> int g(T, A<{arg}>) {{ return 2; }}\n\
+                 int t() {{ return ::g(0, a); }}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("u2.cpp"),
+            format!("import v;\ntemplate <{head}> int g(T, A<{arg}>);\n"),
+        )
+        .unwrap();
+        std::fs::write(d.join("w.cpp"), "import v;\nint t() { return g(0, a); }\n").unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let mut irs = Vec::new();
+            for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+                let o = kiln(&d, &[level, image, "-v", "--precompile", "v.cppm", "-o", "v.pcm"]);
+                assert_eq!(o.code, 0, "{level} {image}: {}", o.stderr);
+                assert_eq!(o.stderr.contains(WHY), image == "-fkiln-bmi-image", "{}", o.stderr);
+                for u in ["u.cpp", "u2.cpp"] {
+                    let o = kiln(&d, &[level, image, "-fsyntax-only", "-fmodule-file=v=v.pcm", u]);
+                    assert_eq!(o.code, 0, "{level} {image} {u}: {}", o.stderr);
+                }
+                let o = kiln(
+                    &d,
+                    &[
+                        level,
+                        image,
+                        "-S",
+                        "-emit-llvm",
+                        "-fmodule-file=v=v.pcm",
+                        "w.cpp",
+                        "-o",
+                        "w.ll",
+                    ],
+                );
+                assert_eq!(o.code, 0, "{level} {image}: {}", o.stderr);
+                let ir = std::fs::read_to_string(d.join("w.ll")).unwrap();
+                assert!(ir.contains("@_ZW1vF1g"), "a friend's symbol: {ir}");
+                irs.push(ir);
+            }
+            assert_eq!(irs[0], irs[1], "{level}: the same IR with and without the option");
+        }
+        // The friend is the only reason: declared and not instantiated, or
+        // constrained on no parameter of the class, it keeps the image. An
+        // older reason stays the one reported.
+        let concepts = export(concepts);
+        let object = format!("export inline A<{arg}> a;\n");
+        let free = class.replace("S<N> T", "S<1> T").replace("Same<U> T", "Same<int> T");
+        assert_ne!(class, free);
+        let image = "with a declaration image of ";
+        let fragment = "(no declaration image: a global module fragment)";
+        for (head, class, object, note) in [
+            ("", &class, "", image),
+            ("", &free, &object, image),
+            ("", &class, &object, WHY),
+            ("module;\n#include \"g.h\"\n", &class, &object, fragment),
+        ] {
+            std::fs::write(d.join("g.h"), "struct G {};\n").unwrap();
+            let text = format!("{head}export module n;\n{concepts}{class}{object}");
+            std::fs::write(d.join("n.cppm"), &text).unwrap();
+            let o = kiln(&d, &["-v", "-fkiln-bmi-image", "--precompile", "n.cppm", "-o", "n.pcm"]);
+            assert_eq!(o.code, 0, "{}", o.stderr);
+            assert!(o.stderr.contains(note), "{text}\n{}", o.stderr);
+        }
+    }
+}
+
 /// Stage S2 (§11.11 "Part 2a", WP-1064): inline, constexpr and consteval
 /// bodies and variable initializers come from the image alone. With the
 /// unit's source blanked in the capsule, an importer still evaluates

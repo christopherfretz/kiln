@@ -7253,7 +7253,8 @@ impl Sema<'_, '_> {
             None
         } else if friend && d.qualifier.is_none() && self.friend_template_apart {
             // Constrained on an enclosing template's parameters: its own
-            // template, not one of another scope ([temp.friend]/9).
+            // template, not one of another scope ([temp.friend]/9). The
+            // other order: `Sema::is_member_like_friend_template`.
             None
         } else if friend && d.qualifier.is_none() {
             // Redeclaration lookup in the namespace sees hidden friends,
@@ -11694,6 +11695,7 @@ impl Sema<'_, '_> {
                 !via_inline
                     && self.kind_of(x) == DeclKind::FunctionTemplate
                     && !self.is_dependent_friend_fn(x)
+                    && !self.is_member_like_friend_template(x)
             })
             .map(|(x, _)| x)
             .collect();
@@ -11926,6 +11928,9 @@ impl Sema<'_, '_> {
         let k = self.kind_of(cand);
         if k == DeclKind::FunctionTemplate {
             new_fn.head?;
+            if self.is_member_like_friend_template(cand) {
+                return None;
+            }
             let p = self.pattern_of(cand).map(|p| self.ast.latest(p))?;
             let head = self.ast.template_info(cand).map(|i| i.params);
             if !self.ast.decls.get(p).has(DeclFlags::INVALID)

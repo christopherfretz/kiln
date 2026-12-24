@@ -130,6 +130,9 @@ impl Sema<'_, '_> {
                 }
                 let Some(p) = self.pattern_of(d).map(|p| self.ast.latest(p)) else { continue };
                 if k == DeclKind::FunctionTemplate {
+                    if self.is_member_like_friend_template(d) {
+                        continue;
+                    }
                     let head = self.ast.template_info(d).map(|i| i.params);
                     if self.fn_corresponds(p, head, new) && found(self, p) {
                         return Some(p);

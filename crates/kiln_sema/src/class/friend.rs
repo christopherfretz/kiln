@@ -371,6 +371,20 @@ impl Sema<'_, '_> {
         cs.iter().any(|&c| self.expr_names_enclosing(c, max_depth, &enclosing_records, 0))
     }
 
+    /// Whether function template `t` is a friend of a class template
+    /// specialization whose constraints name that class template's
+    /// parameters: it "does not declare the same function template as a
+    /// declaration in any other scope" ([temp.friend]/9, clang
+    /// `isMemberLikeConstrainedFriend`; WP-6030). So no namespace-scope
+    /// declaration, qualified definition or friend of another class
+    /// redeclares it, whichever of the two comes first: redeclaration
+    /// matching skips it. A friend declared later than its namespace-scope
+    /// twin gets the same answer from [`Sema::friend_template_apart`].
+    pub(crate) fn is_member_like_friend_template(&self, t: DeclId) -> bool {
+        let m = &self.ast.templates.member_like_friend;
+        m.get(t).is_some() || m.get(self.ast.first(t)).is_some()
+    }
+
     /// Collects all constraint expressions held by `self.pending_friend_cmp`
     /// (including nested template template parameter heads).
     pub(crate) fn collect_pending_friend_constraints(&self) -> Vec<kiln_ast::ExprId> {
