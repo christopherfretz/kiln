@@ -1276,7 +1276,6 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdExprData", "offsetof_layout", E, Role::Record("Box<[OffsetofStep]>")),
     cold("ColdExprData", "offsetof_designator", E, Role::Record("(QualType, Box<[OffsetofNode]>)")),
     cold("ColdExprData", "splice_args", E, Role::ArgList),
-    cold("ColdExprData", "requires_levels", E, Role::Record("RequiresLevels")),
     cold("ColdExprData", "default_arg_rewritten", E, E),
     cold("ColdExprData", "fp_round", E, Role::Record("fp::FpRound")),
     cold("ColdExprData", "fp_env", E, v("environment-dependent FP scope flag")),

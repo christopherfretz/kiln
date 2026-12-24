@@ -1470,25 +1470,12 @@ impl Ast {
             }
             K::RequiresExpr => match self.requires_of(e) {
                 Some(r) => {
-                    // A copy that waits for its levels has the pattern's
-                    // requirements: the levels tell two copies apart, and
-                    // a copy from the pattern (WP-5676).
-                    let levels = x.requires_levels(e);
-                    let detail = u32::from(levels.is_some());
-                    w.out.extend([tag(k, detail), self.lists.len(r.params) as u32]);
+                    w.out.extend([tag(k, 0), self.lists.len(r.params) as u32]);
                     for p in self.lists.iter::<DeclId>(r.params) {
                         self.emit_opt_type(self.decls.get(p).ty(), w);
                     }
                     let reqs = self.templates.requirements(r);
                     w.out.push(reqs.len() as u32);
-                    if let Some(l) = levels {
-                        let (i, n) = l.pack.unwrap_or((NONE, NONE));
-                        w.out.extend([i, n, self.lists.len(l.locals) as u32]);
-                        for v in self.lists.iter::<DeclId>(l.locals) {
-                            self.decl_words(v, w);
-                        }
-                        self.emit_args(Some(l.args), w);
-                    }
                     for req in reqs {
                         match *req {
                             Requirement::Simple(s) => {

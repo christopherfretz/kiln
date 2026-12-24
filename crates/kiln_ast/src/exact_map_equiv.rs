@@ -3478,23 +3478,8 @@ impl SemEquiv<'_> {
                 if op.len() != np.len() {
                     return SigCheck::SignatureChanged;
                 }
-                let mut acc = SigCheck::Equal;
-                match (ox.requires_levels(oe), nx.requires_levels(ne)) {
-                    (None, None) => {}
-                    (Some(a), Some(b)) => {
-                        let av: Vec<DeclId> = self.old_ast.lists.iter(a.locals).collect();
-                        let bv: Vec<DeclId> = self.new_ast.lists.iter(b.locals).collect();
-                        if a.pack != b.pack || av.len() != bv.len() {
-                            return SigCheck::SignatureChanged;
-                        }
-                        seq_check!(acc, self.same_arg_list(a.args, b.args, depth + 1));
-                        for (&a, &b) in av.iter().zip(&bv) {
-                            seq_check!(acc, self.same_entity(a, b, depth + 1));
-                        }
-                    }
-                    _ => return SigCheck::SignatureChanged,
-                }
                 let saved_len = self.active_pairs.len();
+                let mut acc = SigCheck::Equal;
                 for (&a, &b) in op.iter().zip(&np) {
                     let step = self.same_opt_type(
                         self.old_ast.decls.get(a).ty(),

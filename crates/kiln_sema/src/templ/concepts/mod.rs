@@ -152,10 +152,6 @@ pub struct ConceptState {
     /// The requires-expressions a partial substitution left as their
     /// pattern ([`DeferredRequires`]), by the copy it returned.
     pub(crate) deferred_requires: FxHashMap<ExprId, DeferredRequires>,
-    /// What the patterns of those copies name, by pattern and number of
-    /// levels (`used::RequiresNames`). A cache: computed again when absent.
-    #[snap(skip)]
-    pub(crate) requires_names: FxHashMap<(ExprId, u16), used::RequiresNames>,
     /// While a concept's constraint is checked with a parameter mapping
     /// whose substitution failed for some parameters (§8.3): the concept
     /// and the failed parameters, one bit per index. An atom naming one is

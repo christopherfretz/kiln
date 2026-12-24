@@ -1912,47 +1912,6 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   `Mangler::encoding` guards active encodings against cycles (failing
   closed as an unmangleable expression rather than overflowing the stack;
   WP-3926).
-- **A requires-expression that waits for its levels** (`levels.rs`,
-  WP-5676; spec/sema-templates.md §8.5). Its requirements have the
-  pattern's parameters. A parameter of a substituted level is mangled as
-  its argument, any other with its depth less the substituted levels
-  outside it, as clang mangles the substituted expression. `sizeof` and
-  `alignof` of a type settled by the levels are their value, `typename
-  O::x`, `O::v` and `O::x::v` of a known class the type and the entity, a
-  reference to a reference is collapsed. A name must not depend on what the
-  rest of the translation unit instantiates, and a requirement completes no
-  class before those in front of it are satisfied
-  ([expr.prim.req.general]/5). So the members and the size of an implicit
-  instantiation are not read (`Mangler::known_definition`), except for the
-  classes the requires-expression is written in and an unscoped
-  enumeration, and of the class templates only those it is written in are
-  resolved to a specialization (`Mangler::written_in`). Clang 22
-  instantiates the class there, and rejects the program when the definition
-  is ill-formed: `sizeof(S<int>)` is `Lm1E` in its name, here `st1SIiE`;
-  `S<int>::v` is `L_ZN1SIiE1vE`, here `sr1SIiE1v`. A declaration of the
-  class template (a static data member, function, enumerator, field, member
-  class or template, a name of a using-declaration) is the known
-  specialization's: `s` in a copy for `M<Y>` is `L_ZN1MI1YE1sEE`; without
-  that, `M<Y>::A<T>` and `M<Z>::A<T>` would be two types with one name. A
-  static data member of a member class `L` (`L::k`, `L::D::k`) has the same
-  name, `L_ZN1MI1YE1L1kEE`; for its enumerators, types and size `L` is the
-  qualifier with the arguments (`Mangler::copied_qualifier`):
-  `srN1MI1YE1L1EE1e`. A dependent candidate
-  of the copy is keyed with its levels (`Sub::Framed`) and is the same
-  candidate as one of the rest of the signature when both are spelled the
-  same without back-references. Where clang 22 resolves more by the
-  substitution, the name is another one, but still one per type: a
-  concept-id as a nested requirement whose arguments are all known or
-  retained is the concept's own constraint in clang (`QltLm1EstT_` for
-  `Sm<O, T>`); a member of another class template's specialization with
-  known arguments is the entity (`L_ZN1SI1YE1vEE` for `S<O>::v`, here
-  `sr1SI1YE1v`); a specialization of a variable or class template with known
-  arguments is `L_Z...E` there and `sr...`, or the template-id, here (`w<int>`);
-  a call of an overloaded member function names the function chosen there
-  (`L_ZN1MI1YE1fEiE`, here `sr1MI1YE1f`); `sizeof` of an array, a call or a
-  destructor call is a value there; a fold expression over a known pack is
-  expanded there; a closure type is numbered by its class (`UlvE_`), here
-  it is `Ut_3$_0`, as in every requires-expression.
 - **Dependent-base arguments** (WP-4413). A qualified name inherited
   through a class with a dependent base can make a call or template-id
   dependent for mangling. Calls preserve whether the original lookup used

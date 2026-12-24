@@ -772,9 +772,6 @@ impl<'a> Reach<'a> {
         if let Some(&args) = ast.exprs.cold.splice_args.get(e) {
             self.mark_args(args);
         }
-        if let Some(l) = ast.exprs.cold.requires_levels.get(e) {
-            self.mark_args(l.args);
-        }
         if let Some(&c) = ast.exprs.cold.default_imm.get(e) {
             self.mark_const(c);
         }

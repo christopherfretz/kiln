@@ -328,8 +328,6 @@ impl Substituter<'_, '_, '_> {
             pairs: self.pairs.clone(),
             pack: self.pack_index.map(|i| (i, self.pack.expanding.as_ref().map_or(0, |e| e.0))),
         };
-        let levels = self.sema.requires_levels(&d);
-        let _ = self.sema.ast.exprs.set_requires_levels(x, levels);
         self.sema.inst.concepts.deferred_requires.insert(x, d);
         x
     }

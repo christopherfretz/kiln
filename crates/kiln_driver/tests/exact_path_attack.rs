@@ -18,14 +18,6 @@ use kiln_driver::exact_path::{
 };
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
-const COPIES: &str = "struct Y { char c[1]; }; struct Z { char c[2]; };
-template<bool B> struct V {};
-template<class O> struct M {
-  template<class T> using A = V<requires { requires sizeof(T) == 2; requires sizeof(O) == 1; }>;
-};
-template<class T> using AY = typename M<Y>::template A<T>;
-template<class T> using AZ = typename M<Z>::template A<T>;";
-
 const CONCEPTS: &str =
     "template<class T> concept C1 = true;\ntemplate<class T> concept C2 = sizeof(T) > 0;";
 
@@ -331,16 +323,6 @@ fn attack_med1_constraints_and_template_heads_reject_swaps() {
         sw,
     );
 
-    // Two copies of one requires-expression with other levels (WP-5676).
-    assert_all_rejected(
-        "requires-expression-levels",
-        COPIES,
-        &["template<class T> void r(AY<T>*){}", "template<class T> void r(AZ<T>*){}"],
-        &["template<class T> void r(AZ<T>*){}", "template<class T> void r(AY<T>*){}"],
-        "B",
-        sw,
-    );
-
     assert_all_rejected(
         "constrained-auto-nttp",
         CONCEPTS,
@@ -570,7 +552,6 @@ fn positive_valid_moves_map_cleanly_under_deny_by_default() {
         ("valid-requires-clause", CONCEPTS, "template<class T> requires C1<T> void f(T){}", "B"),
         ("valid-type-constraint", CONCEPTS, "template<C1 T> void g(T){}", "B"),
         ("valid-trailing-requires", CONCEPTS, "template<class T> void h(T) requires C1<T> {}", "B"),
-        ("valid-requires-expression-levels", COPIES, "template<class T> void r(AY<T>*){}", "B"),
         ("valid-constrained-auto-nttp", CONCEPTS, "template<C1 auto N> void na(){}", "B"),
         ("valid-ttp", "", "template<template<class> class TT> void tt(TT<int>){}", "B"),
         ("valid-unnamed-type-param", "struct { int a; } ua;", "void w(decltype(ua)){}", "B"),
