@@ -257,7 +257,6 @@ fn every_failure_of_the_list_has_the_word() {
         ("type", beside("", "", "typename T::nope", "acme::E")),
         ("member", beside("", ", T t", "t.nope", "acme::E")),
         ("callee", beside("", ", T &t", "t.nope()", "acme::E")),
-        ("argument", beside("", "", "hit(-T::nope)", "acme::E")),
         ("base", beside("typedef acme::E En; struct B : En {};\n", ", T t", "t.nope", "B")),
         ("name_int", beside("", "", "T::nope", "int")),
         ("type_int", beside("", "", "typename T::nope", "int")),
@@ -270,7 +269,16 @@ fn every_failure_of_the_list_has_the_word() {
         ("std_type", beside(&trait_of("std"), &format!(", {type_of}"), "t < u", "int")),
         ("builtin", beside("", ", __remove_cvref(T) t, U u", "t != u", "int")),
     ];
-    check(&programs.iter().map(|(n, p)| (*n, p.clone(), "sat:C@", LATER_HIT)).collect::<Vec<_>>());
+    let mut programs: Vec<Program<'_>> =
+        programs.iter().map(|(n, p)| (*n, p.clone(), "sat:C@", LATER_HIT)).collect();
+    // The lookup of `-` is of the failed requirement.
+    programs.push((
+        "argument",
+        beside("", "", "hit(-T::nope)", "acme::E"),
+        "sat:C@",
+        &[("-", UNKNOWN), ("hit", LATER)],
+    ));
+    check(&programs);
 }
 
 const LATER_HIT: &[(&str, &str)] = &[("hit", LATER)];
