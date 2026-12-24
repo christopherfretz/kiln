@@ -1,5 +1,5 @@
 // The comments check the named entity: + USED, - no USED,
-// r REFERENCED only, n neither bit, d Clang 19's discarded-default difference,
+// r REFERENCED only, n neither bit, d used by a discarded statement's default (level 19),
 // o Clang marks an unused out-of-class defaulted member used,
 // c Clang marks a defaulted comparison used even in a template pattern,
 // s Kiln marks a static data member initializer's callee used in a pattern.
