@@ -663,8 +663,8 @@ impl Sema<'_, '_> {
             Target::Unresolved if relooked_dtor => {}
             Target::Unresolved => self.push_written_spec_unresolved(w, keys, pattern),
         }
-        // An overload set (`x.N::B::template f<int>` before its call) does
-        // not have the qualifier.
+        // An overload set (`x.N::B::g` or `x.N::B::t<int>` before its call)
+        // does not have the qualifier.
         self.note_written_spec_qualifiers(w, keys, nns.or(fallback_nns));
         false
     }

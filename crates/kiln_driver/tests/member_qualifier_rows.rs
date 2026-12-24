@@ -15,13 +15,13 @@ const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
 /// begin with `H` give a class derived from them a member of that name.
 const HEAD: &str = "\
 namespace legacy { namespace In {
-struct Base { int m() { return 1; } int v = 1; static int s() { return 1; } template <class U> int f() { return 1; } };
+struct Base { int m() { return 1; } int v = 1; static int s() { return 1; } template <class U> int f() { return 1; } int o(int) { return 1; } int o(char) { return 1; } };
 template <class U> struct TB { int t() { return 1; } };
 } }
 namespace legacy { using TD = In::Base; using In::Base; namespace NA = In; }
 namespace AN = legacy;
 struct D : legacy::In::Base, legacy::In::TB<int> {};
-struct HL { struct legacy { struct In { struct Base { int m() { return 2; } }; }; }; };
+struct HL { struct legacy { struct In { struct Base { int m() { return 2; } template <class U> int f() { return 2; } int o(int) { return 2; } int o(char) { return 2; } }; }; }; };
 struct E : legacy::In::Base, HL, HL::legacy::In::Base {};
 ";
 
@@ -276,6 +276,75 @@ int u = f(D{}) + m(D{});
         assert!(rows.len() == 1 && rows[0].starts_with("'X' -> A::X@"), "{mode}: {rows:?}");
         assert_eq!(rows, nns(dump, 4, true), "{mode}");
     });
+}
+
+/// An overload set or a member template-id has no qualifier once it is
+/// rebuilt, before its call selects a member: its qualifier has the rows that
+/// it has before a member with one function, whatever the object's class says
+/// about the first name.
+#[test]
+fn rows_before_an_overload_set() {
+    // `QQ` is the access after the object, `CC` the specialization's class.
+    let objects = [
+        ("object", "template <class T> int g(T x) { return x.QQ; } int u = g(CC{});"),
+        (
+            "operator_arrow",
+            "template <class T> struct P { T *t; T *operator->() { return t; } }; template <class T> int g(P<T> x) { return x->QQ; } int c(P<CC> p) { return g(p); }",
+        ),
+        (
+            "local_class",
+            "template <class T> int g() { struct L : T {} l; return l.QQ; } int u = g<CC>();",
+        ),
+        (
+            "member_class",
+            "template <class T> struct A { struct M : T {} x; int g() { return x.QQ; } }; int u = A<CC>{}.g();",
+        ),
+    ];
+    let names = [
+        ("absent", "", "legacy::In::Base", "D", 3),
+        ("other", "", "legacy::In::Base", "E", 3),
+        ("same", "using legacy::In::Base;", "Base", "D", 1),
+    ];
+    let members = [
+        ("one", "m()"),
+        ("overloads", "o(1)"),
+        ("dependent_argument", "o(int(sizeof(T)))"),
+        ("template_id", "f<int>()"),
+        ("template_keyword", "template f<int>()"),
+    ];
+    for (object, program) in objects {
+        for (case, head, qualifier, class, count) in names {
+            // Each member is on the same line of its own file, so that a class
+            // of the template has one position.
+            let rows_of = |member: &str, access: &str| {
+                let access = format!("{qualifier}::{access}");
+                let program = program.replace("QQ", &access).replace("CC", class);
+                let src = format!("{HEAD}{head}\n/*P*/ {program}\n");
+                let modes = std::cell::RefCell::new(Vec::new());
+                let label = format!("member_rows_set_{object}_{case}_{member}");
+                each_mode(&label, &src, |dump, _| {
+                    modes.borrow_mut().push(nns(dump, line_of(&src, "/*P*/"), true));
+                });
+                modes.into_inner()
+            };
+            let one = rows_of(members[0].0, members[0].1);
+            assert_eq!(one.len(), 4, "{object} {case}");
+            for rows in &one {
+                assert_eq!(rows.len(), count, "{object} {case}: {rows:?}");
+                assert!(
+                    match case {
+                        "absent" => rows.iter().all(|r| r.contains("routes=")),
+                        "other" => rows[0].contains("-> HL::legacy@"),
+                        _ => rows[0].contains(" naming=") && rows[0].ends_with(" how=member"),
+                    },
+                    "{object} {case}: {rows:?}"
+                );
+            }
+            for (member, access) in &members[1..] {
+                assert_eq!(rows_of(member, access), one, "{object} {case} {member}");
+            }
+        }
+    }
 }
 
 /// Naming the variable template instantiates `g` for a class with a `legacy`

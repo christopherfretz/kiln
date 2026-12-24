@@ -15294,12 +15294,14 @@ classification for the supported patterns.
   either. A type named first on an object of a member or local class has rows
   without routes, because its entry has no definition-only record (§18.16.9).
   Tests: `crates/kiln_driver/tests/member_qualifier_rows.rs`.
-- **A qualifier before a member template's arguments (WP-5661).** The
-  dependent components of the qualifier in `x.T::X::template f<int>()` have
-  the rows they have in `x.T::X::m()`: what `X` names in each
-  specialization. Only the member had one before, because the access is
-  rebuilt as an overload set, which has no qualifier of its own, before its
-  call selects a member (test `rows_before_member_template_arguments`).
+- **A qualifier before an overload set or a member template-id (WP-5661).**
+  Every component of the qualifier in `x.acme::B::g(1)` with several `g`, in
+  `x.acme::B::t<int>()` and in `x.T::X::template f<int>()` has the rows it
+  has before a member that is one function (`x.acme::B::m()`), for each kind
+  of object and each answer of its class above. Only the member had a row
+  before, because the access is rebuilt as an overload set, which has no
+  qualifier of its own, before its call selects a member (tests
+  `rows_before_an_overload_set`, `rows_before_member_template_arguments`).
 - **Where only a name in the class has a row (WP-5792).** For a name that the
   template itself declares and for a destructor name, the substitution leaves
   no other record than what the object's class finds: an entity other than the
