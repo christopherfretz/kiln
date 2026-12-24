@@ -1990,9 +1990,6 @@ impl WrittenRefs {
         if let Some(index) = ix.applicable_miss(&owners, sites, None) {
             return incomplete(CoverageGap::Miss { index });
         }
-        if let Some(key) = members.iter().find_map(|&m| ix.keyless.key_at(m)) {
-            return incomplete(CoverageGap::KeyAccount { key });
-        }
         for p in &parts {
             let mut open = ix.open_keys.get(&p.decl).into_iter().flatten();
             if let Some(&(_, key)) = open.find(|(k, _)| p.span.part.belongs_to(*k)) {
@@ -2015,6 +2012,9 @@ impl WrittenRefs {
             {
                 return incomplete(CoverageGap::KeyAccount { key });
             }
+        }
+        if let Some(key) = members.iter().find_map(|&m| ix.keyless.key_at(m)) {
+            return incomplete(CoverageGap::KeyAccount { key });
         }
         SelectionCoverage::Complete
     }
@@ -2095,19 +2095,19 @@ impl WrittenRefs {
         if let Some(index) = ix.applicable_miss(&owners, part_sites, extra_miss) {
             return incomplete(CoverageGap::Miss { index });
         }
-        let keyless =
-            holders.iter().flat_map(|&r| ix.parts_of(r)).find_map(|p| ix.keyless.key_in(p));
-        if let Some(key) = keyless.or_else(|| ix.keyless_holders.get(&identity).copied()) {
-            return incomplete(CoverageGap::KeyAccount { key });
-        }
         let params = decls
             .iter()
             .filter_map(|&r| head_of(ast, r))
             .flat_map(|head| ast.lists.iter::<DeclId>(ast.templates.param_list(head).params));
-        for r in holders.into_iter().chain(params) {
+        for r in holders.iter().copied().chain(params) {
             if let Some(&(_, key)) = ix.open_keys.get(&r).and_then(|v| v.first()) {
                 return incomplete(CoverageGap::KeyAccount { key });
             }
+        }
+        let keyless =
+            holders.iter().flat_map(|&r| ix.parts_of(r)).find_map(|p| ix.keyless.key_in(p));
+        if let Some(key) = keyless.or_else(|| ix.keyless_holders.get(&identity).copied()) {
+            return incomplete(CoverageGap::KeyAccount { key });
         }
         SelectionCoverage::Complete
     }

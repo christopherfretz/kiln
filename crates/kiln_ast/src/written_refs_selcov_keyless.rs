@@ -11,14 +11,13 @@
 //! constraint, every part of the written declaration is closed; a lambda's
 //! parts are those of the declaration it is written in as well.
 
-use std::cmp::Ordering;
-
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
 
 use super::requires::RequiresSpans;
 use super::{PatternPart, REF_DEPENDENT, SubstKeyId, SubstKind, WrittenRefId, WrittenRefs};
 use crate::Ast;
+use crate::exact_map::ExactTuPosition;
 use crate::expr::{BinaryOp, ExprKind};
 use crate::ids::{DeclId, ExprId, QualType};
 
@@ -237,58 +236,40 @@ fn constraint_atoms(ast: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
     }
 }
 
-/// The first and last token of `atom`; `None` when they are not in the
-/// text of one translation unit in this order. The concept-id of a
-/// type-constraint does not always carry the location of its written
-/// arguments: it reaches to the declared parameter then.
+/// The first and last token of `atom`; `None` when they cannot be placed in
+/// this order. The concept-id of a type-constraint does not always carry the
+/// location of its written arguments: it reaches to the declared parameter
+/// then.
 fn atom_extent(
     ast: &Ast,
     sm: &SourceManager,
     atom: ExprId,
     param: Option<DeclId>,
 ) -> Option<(Place, Place)> {
-    let (mut lo, mut hi) = (Place::of(sm, ast.begin_loc(atom))?, Place::of(sm, ast.end_loc(atom))?);
+    let mut lo = Place::of(sm, ast.begin_loc(atom))?;
+    let mut hi = Place::of(sm, ast.end_loc(atom))?;
     if let Some(param) = param {
         for at in [ast.exprs.get(atom).loc(), ast.decls.get(param).loc()] {
             let Some(at) = Place::of(sm, at) else { continue };
-            if at.order(&lo) == Ordering::Less {
+            if at.pos < lo.pos {
                 lo = at;
-            } else if at.order(&hi) == Ordering::Greater {
+            } else if at.pos > hi.pos {
                 hi = at;
             }
         }
     }
-    let root = |p: &Place| sm.offset_of(p.path[0]).map(|(file, _)| file);
-    (lo.order(&hi) != Ordering::Greater && root(&lo) == root(&hi)).then_some((lo, hi))
+    (lo.pos <= hi.pos).then_some((lo, hi))
 }
 
-/// A token's place in the text of its translation unit: the locations of
-/// the `#include`s it is under, outermost first, then its own expansion
-/// location. Two places compare in the order of the text: locations of one
-/// inclusion are ordered, and two inclusions are entered at different places.
+/// A token and its place in the text of the translation unit.
 struct Place {
-    path: Vec<Loc>,
     token: Loc,
+    pos: ExactTuPosition,
 }
 
 impl Place {
     fn of(sm: &SourceManager, token: Loc) -> Option<Self> {
-        let mut at = sm.expansion_loc(token);
-        sm.offset_of(at)?;
-        let mut path = vec![at];
-        loop {
-            at = sm.include_loc(at);
-            if !at.is_valid() {
-                break;
-            }
-            path.push(at);
-        }
-        path.reverse();
-        Some(Self { path, token })
-    }
-
-    fn order(&self, other: &Self) -> Ordering {
-        self.path.cmp(&other.path)
+        Some(Self { token, pos: ExactTuPosition::new(sm, token)? })
     }
 }
 
@@ -296,8 +277,15 @@ impl Place {
 struct Places {
     /// Sorted: the entries of one inclusion are next to each other.
     entries: Vec<(Loc, WrittenRefId)>,
-    /// Per inclusion its `#include` path and its entries.
-    inclusions: Vec<(Vec<Loc>, std::ops::Range<usize>)>,
+    inclusions: Vec<Inclusion>,
+}
+
+/// The entries of one inclusion of a file, and the places of the first and
+/// the last of them.
+struct Inclusion {
+    entries: std::ops::Range<usize>,
+    first: ExactTuPosition,
+    last: ExactTuPosition,
 }
 
 impl Places {
@@ -306,19 +294,20 @@ impl Places {
             .iter()
             .filter(|(_, e)| e.flags & REF_DEPENDENT != 0)
             .map(|(id, e)| (sm.expansion_loc(e.range.lo), id))
-            .filter(|&(at, _)| sm.offset_of(at).is_some())
+            .filter(|&(at, _)| at.is_file())
             .collect();
         entries.sort_unstable();
         let mut inclusions = Vec::new();
         let mut lo = 0;
         while let Some(&(at, _)) = entries.get(lo) {
-            let start = sm.loc_in_range_of(at, 0);
-            let len =
-                entries[lo..].partition_point(|&(other, _)| sm.loc_in_range_of(other, 0) == start);
-            let mut path = Place::of(sm, at).map(|p| p.path).unwrap_or_default();
-            path.pop();
-            inclusions.push((path, lo..lo + len.max(1)));
-            lo += len.max(1);
+            let end = sm.entry_bounds(at).map_or(at, |(_, end)| end.max(at));
+            let hi = lo + entries[lo..].partition_point(|&(other, _)| other <= end);
+            if let (Some(first), Some(last)) =
+                (ExactTuPosition::new(sm, at), ExactTuPosition::new(sm, entries[hi - 1].0))
+            {
+                inclusions.push(Inclusion { entries: lo..hi, first, last });
+            }
+            lo = hi;
         }
         Self { entries, inclusions }
     }
@@ -335,17 +324,21 @@ impl Places {
         // Tokens of one macro invocation expand at one place: there the
         // span decides, when both ends are in one file.
         let span = RequiresSpans::of(sm, lo.token, hi.token);
-        let ends = [lo.path.last(), hi.path.last()];
-        for (path, entries) in &self.inclusions {
-            let place = |at: Loc| path.iter().copied().chain([at]);
-            let entries = &self.entries[entries.clone()];
-            let first =
-                entries.partition_point(|&(at, _)| place(at).cmp(lo.path.iter().copied()).is_lt());
-            let end =
-                entries.partition_point(|&(at, _)| place(at).cmp(hi.path.iter().copied()).is_le());
+        let ends = [sm.expansion_loc(lo.token), sm.expansion_loc(hi.token)];
+        for i in &self.inclusions {
+            if i.last < lo.pos || i.first > hi.pos {
+                continue;
+            }
+            let entries = &self.entries[i.entries.clone()];
+            let before = |at| ExactTuPosition::new(sm, at).is_some_and(|p| p < lo.pos);
+            let after = |at| ExactTuPosition::new(sm, at).is_some_and(|p| p > hi.pos);
+            let first = entries.partition_point(|&(at, _)| before(at));
+            let end = entries.partition_point(|&(at, _)| !after(at));
             for &(at, id) in entries.get(first..end).unwrap_or_default() {
-                let at_end = ends.contains(&Some(&at));
-                if !at_end || span.is_empty() || span.contains(sm, refs.get(id).range.lo) {
+                if !ends.contains(&at)
+                    || span.is_empty()
+                    || span.contains(sm, refs.get(id).range.lo)
+                {
                     f(id);
                 }
             }
