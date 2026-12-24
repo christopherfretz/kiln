@@ -1,16 +1,16 @@
-files=578
+files=579
 spec-misses=41
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 25
-withheld-run=937
+withheld-run=938
 inert-key-commits=23
 dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 694  unswept:spec-replay 2
 written-rows-under-declared-performer=42
-extent-charges: a=360 b=181 c=265 d=392 e=66 f=13 g=3600 h=43 i=1625 j=80
-extent-drops: none=2259 blocked=445 repeat=48  by-decl: ns=2209 class=11 class-tmpl=28 fn=251 fn-tmpl=8 var=218 var-tmpl=0 alias=27 enum=0 field=0 param=0 concept=0 other=0
+extent-charges: a=360 b=181 c=265 d=392 e=66 f=13 g=3600 h=43 i=1631 j=80
+extent-drops: none=2259 blocked=446 repeat=48  by-decl: ns=2209 class=11 class-tmpl=28 fn=252 fn-tmpl=8 var=218 var-tmpl=0 alias=27 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=653 reason=20 cycle=0 dead=0
-operand-rows: made=3172 unkeyed=41 unattributed=0
+operand-rows: made=3173 unkeyed=41 unattributed=0
 discarded-only: keys=520 roots=766 more=3 unplaced=3
 kind=alias keys=2028 complete=849 certified=823 no-account=0 rows=1616 unkeyed=14 failed=61 rejected=0 diverged=3
   unaccounted by role:   none
@@ -47,10 +47,10 @@ kind=partial keys=1093 complete=740 certified=592 no-account=0 rows=1226 unkeyed
   unaccounted by reason: silent 45  miss 158  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 28  short-circuit 0  after-failure 53
   foreign: 0  expanded: 0
-kind=sat keys=727 complete=396 certified=336 no-account=18 rows=772 unkeyed=1
-  unaccounted by role:   expr 14  member 3  operator 16  type 2
-  unaccounted by reason: silent 35  miss 252  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 0  short-circuit 6
+kind=sat keys=733 complete=396 certified=336 no-account=18 rows=773 unkeyed=1
+  unaccounted by role:   expr 20  member 3  operator 21  type 2
+  unaccounted by reason: silent 46  miss 252  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 0  short-circuit 10
   foreign: 0  expanded: 0
 kind=var-init keys=27 complete=27 certified=27 no-account=0 rows=11 unkeyed=0
   unaccounted by role:   none
@@ -1674,6 +1674,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=1 no-account=0 tus=1 template=KVD
   kind=sat unaccounted=1 no-account=0 tus=1 template=MappedN
   kind=sat unaccounted=1 no-account=0 tus=1 template=NS
+  kind=sat unaccounted=1 no-account=0 tus=1 template=NestedReq
   kind=sat unaccounted=1 no-account=0 tus=1 template=ProbeNested
   kind=sat unaccounted=1 no-account=0 tus=1 template=ProbeSat
   kind=sat unaccounted=1 no-account=0 tus=1 template=RSDf
@@ -1695,6 +1696,8 @@ unaccounted leaves by template family:
   kind=sat unaccounted=1 no-account=0 tus=1 template=VD2::~VD2<T>
   kind=sat unaccounted=1 no-account=0 tus=1 template=ValueCaller
   kind=sat unaccounted=1 no-account=0 tus=1 template=ValueFromPartial
+  kind=sat unaccounted=1 no-account=0 tus=1 template=direct_and
+  kind=sat unaccounted=1 no-account=0 tus=1 template=direct_or
   kind=sat unaccounted=1 no-account=0 tus=1 template=evidence::ViaCachedMismatch
   kind=sat unaccounted=1 no-account=0 tus=1 template=evidence::ViaCachedValue
   kind=sat unaccounted=1 no-account=0 tus=1 template=evidence::ViaMismatch
@@ -1714,7 +1717,10 @@ unaccounted leaves by template family:
   kind=sat unaccounted=1 no-account=0 tus=1 template=g8d7
   kind=sat unaccounted=1 no-account=0 tus=1 template=g_dep
   kind=sat unaccounted=0 no-account=1 tus=1 template=h()::(anonymous class)::operator()
+  kind=sat unaccounted=1 no-account=0 tus=1 template=local_or
   kind=sat unaccounted=0 no-account=1 tus=1 template=nested(A)::(anonymous class)::operator()
+  kind=sat unaccounted=1 no-account=0 tus=1 template=nested_and
+  kind=sat unaccounted=1 no-account=0 tus=1 template=nested_or
   kind=sat unaccounted=1 no-account=0 tus=1 template=operator==
   kind=sat unaccounted=1 no-account=0 tus=1 template=soundness::BoxFour
   kind=sat unaccounted=1 no-account=0 tus=1 template=soundness::DtCmp::~DtCmp<T>
