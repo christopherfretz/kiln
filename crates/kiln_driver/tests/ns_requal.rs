@@ -3979,3 +3979,6 @@ mod wp5580;
 
 #[path = "ns_requal/wp5596.rs"]
 mod wp5596;
+
+#[path = "ns_requal/wp6279.rs"]
+mod wp6279;

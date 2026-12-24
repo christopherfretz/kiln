@@ -3300,7 +3300,7 @@ fn check_namespace_spelling_impl(
         && (lookup.is_elaborated_at(row.range.lo).map_err(|_| R::NoEvidence)?
             || is_elaborated_tag_use(session, row, &original))
     {
-        kind = LookupKind::Tag;
+        kind = LookupKind::Elaborated;
     }
     let path = spelling_path(lookup, target, proposed)?;
     if whole_nns && path.is_empty() {

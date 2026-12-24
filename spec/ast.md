@@ -2530,8 +2530,10 @@ and read-only tooling queries on a finished `Ast`:
   or friend redeclares. `Elaborated` is the lookup of a reference
   `struct S` ([basic.lookup.elab]/1): it finds what `Type` finds, except a
   typedef-name for a tag of its own name and scope
-  (`Ast::typedef_names_own_tag`) beside a tag, and tags only in C
-  (WP-6279).
+  (`Ast::typedef_names_own_tag`) beside a tag, and tags only in C. The
+  requalification queries ask it for the name of an
+  elaborated-type-specifier, so a typedef-name or type template beside the
+  tag, or in front of it, refuses the spelling (WP-6279).
 - **`LookupEdgeProvider` trait:** yields a primary namespace's local ordinary
   entries (`local_ordinary`) and its namespace-scope using-directives
   (`using_directives`, `has_no_using_directives`). `Ast` implements

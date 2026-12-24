@@ -479,7 +479,7 @@ fn diagnose_qualifier_unstable(
         && (edited.is_elaborated_at(row.range.lo).ok() == Some(true)
             || is_elaborated_tag_use(session, row, &original))
     {
-        kind = LookupKind::Tag;
+        kind = LookupKind::Elaborated;
     }
     let forward_class = namespace_forward_class_head(ast, id, row);
     let declared_head = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
