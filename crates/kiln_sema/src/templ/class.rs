@@ -4097,7 +4097,10 @@ impl Substituter<'_, '_, '_> {
                 // invalid (a field, typedef or enumeration whose type
                 // fails) makes the specialization invalid.
                 invalid |= sub.sema.ast.decls.get(x).has(DeclFlags::INVALID);
-                sub.member_link(x, m);
+                // `enum_decl` recorded an enumeration, ahead of its enumerators.
+                if n.kind() != DeclKind::Enum {
+                    sub.member_link(x, m);
+                }
                 if let Some(l) = local.as_deref_mut() {
                     sub.collect_local_method(spec, x, m, l);
                 }

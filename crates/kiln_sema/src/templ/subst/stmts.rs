@@ -1186,9 +1186,7 @@ impl Substituter<'_, '_, '_> {
                 if let Some(super::DeclOrPack::Decl(x)) = self.locals.get(&d) {
                     return Ok(*x);
                 }
-                let x = self.enum_decl(d)?;
-                self.locals.insert(d, super::DeclOrPack::Decl(x));
-                Ok(x)
+                self.enum_decl(d)
             }
             // A block-scope function declaration ([basic.scope.block],
             // [temp.inst]/3): declared again with the substituted

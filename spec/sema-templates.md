@@ -3426,6 +3426,19 @@ declaration-only `template<> struct A<int>::N;`:
    declared once (WP-600,
    `class.mem.general/opaque-enum-redeclared-template-run.cpp`); one
    defined out of line is defined with the class from that definition.
+   An enumeration is declared before its enumerator list
+   ([basic.scope.pdecl]), so `enum_decl` records the instantiated
+   enumeration as the instance of the pattern's (the member map and link
+   for a member, `locals` at block scope) right after `act_on_tag` and
+   before it substitutes the enumerators; its callers do not record it. A
+   value that names the enumeration (`Y = sizeof(M)`, `M::X`, `requires {
+   M(0); }`) then names the one being defined, incomplete unless its
+   underlying type is fixed. A value of an out-of-line definition that
+   names a member declared after the opaque declaration is clang's "no
+   member 'f' in 'A<int>'; it has not yet been instantiated"
+   (`member_not_reached`) (WP-5944,
+   `temp.inst/member-enum-names-itself.cpp`,
+   `dcl.enum/block-enum-names-itself-in-template.cpp`).
 5. `template enum ...`: a qualified name is "enumerations cannot be
    explicitly instantiated". An unqualified name, like `template<> enum
    E ...`, gives "enumeration cannot be a template" at the token after

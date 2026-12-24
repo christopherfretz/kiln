@@ -3206,8 +3206,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// Diagnoses a pattern member `d` absent from `inst_parent`: a pack-expanded
     /// dependent `using typename Ts::In...;` (`[namespace.udecl]/1`,
     /// `[temp.variadic]/5`) instantiated with an empty pack reports
-    /// `err_using_decl_empty_pack`; any other silently missing member hits the
-    /// §4.6 guard (`lookup_dropped`).
+    /// `err_using_decl_empty_pack`; a member declared after the one being
+    /// instantiated is "not yet instantiated"; any other silently missing
+    /// member hits the §4.6 guard (`lookup_dropped`).
     fn missing_instantiated_member(
         &mut self,
         d: DeclId,
@@ -3230,7 +3231,46 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             self.sema.emit(diag);
             return;
         }
+        if self.member_not_reached(d, inst_parent) {
+            // clang `err_member_not_yet_instantiated`, given like the guard
+            // only when no error explains the missing member.
+            if self.sema.diags.error_count() == 0 {
+                let name = self.sema.decl_name_str(name);
+                let at = self.sema.ast.decls.get(d).loc();
+                let note = self.sema.diag(kiln_diag::DiagId::note_non_instantiated_member_here, at);
+                let diag = self
+                    .sema
+                    .diag(kiln_diag::DiagId::sema_member_not_yet_instantiated, loc)
+                    .arg(name)
+                    .arg(self.ctx_arg(inst_parent))
+                    .with_note(note);
+                self.sema.emit(diag);
+            }
+            return;
+        }
         self.lookup_dropped(name, inst_parent, loc);
+    }
+
+    /// Whether class `inst` is still being instantiated and its
+    /// instantiation has not reached pattern member `d` (WP-5944): the
+    /// value of an out-of-class member enumeration, defined at its opaque
+    /// declaration, names a member declared after that. The member whose
+    /// own declaration is being instantiated has been reached, and so has
+    /// each one before a recorded member.
+    fn member_not_reached(&self, d: DeclId, inst: DeclId) -> bool {
+        if self.sema.kind_of(inst) != DeclKind::CXXRecord
+            || !self.sema.class_being_defined(inst)
+            || self.sema.inst.stack.member_salt == d.index()
+        {
+            return false;
+        }
+        let Some(pattern) = self.sema.ast.decls.get(d).ctx() else { return false };
+        self.sema
+            .ast
+            .decls
+            .members(pattern)
+            .skip_while(|&m| m != d)
+            .all(|m| self.find_member_of(inst, m).is_none())
     }
 
     /// The guard on `find_instantiated_decl`'s last resort: a declaration
