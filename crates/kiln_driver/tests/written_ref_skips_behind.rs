@@ -31,6 +31,7 @@ struct M { int m; };
 struct B {
   void f(int) = delete;
   using num = int;
+  struct Open;
 protected:
   B(int);
 public:
@@ -255,6 +256,19 @@ fn a_failure_the_operand_does_not_share() {
     each("requires", "(requires { FAIL; }) + S<T>()", "T::v", |tag, found| {
         assert!(found.is_none(), "{tag}: stopped");
     });
+}
+
+/// A failure that is not on the list (an incomplete class), and a listed one
+/// inside an expression that is not (`throw`): the operator around it counts.
+#[test]
+fn an_unlisted_failure_or_form_takes_nothing_out() {
+    for (n, form) in ["-T::Open::v", "&T::Open::v == 0", "-(throw T::v, 1)"].into_iter().enumerate()
+    {
+        each(&format!("unlisted-{n}"), form, "", |tag, found| {
+            let k = found.unwrap_or_else(|| panic!("{tag}: went on"));
+            assert!(k.unaccounted > 0 && !k.cert && k.behind == 0, "{tag}: {:?}", k.at);
+        });
+    }
 }
 
 /// Behind a name that is not accessible every compiler goes on to the
