@@ -319,7 +319,10 @@ using-declarations are not. Two templates of which neither is more
 specialized are the error "ambiguously refers to more than one function
 template" alone. The friend is checked against the specialization: exception
 specification, calling convention, `= 0`, default arguments, and that it
-defines nothing. Only that specialization gets access.
+defines nothing. Only that specialization gets access. An attribute after
+the declarator-id appertains to the function ([dcl.meaning.general]/1), so
+the friend need not be a definition ([dcl.attr.grammar]/7); it has no effect
+on the specialization.
 
 In a class template, a friend whose type depends on the class's parameters
 is matched for each specialization of the class, among the functions and
