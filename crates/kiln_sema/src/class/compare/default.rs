@@ -169,7 +169,7 @@ impl Sema<'_, '_> {
     /// a comparison category of `std`.
     fn cmp_returns_other_class(&self, f: DeclId) -> bool {
         let types = &self.ast.types;
-        let ret = self.ast.decls.get(f).ty().and_then(|t| types.proto(t)).map(|p| p.ret());
+        let ret = self.ast.decls.get(f).ty().and_then(|t| types.proto(t)).map(FuncProto::ret);
         ret.is_none_or(|t| {
             self.cmp_category_of(t).is_none()
                 && types.builtin(t) != Some(BuiltinType::Bool)
