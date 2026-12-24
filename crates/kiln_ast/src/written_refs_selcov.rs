@@ -1756,6 +1756,9 @@ impl WrittenRefs {
         if unique_part(part.span.part) {
             return Ok(out);
         }
+        if let Some(open) = ix.enclosing.member_open(ast, part.decl) {
+            return Err(open);
+        }
         let partial =
             (part.span.part == RegionPart::Args).then(|| written_partial(ast, part.decl)).flatten();
         let owner = partial.unwrap_or(part.decl);

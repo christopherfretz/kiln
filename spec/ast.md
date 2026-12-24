@@ -27409,6 +27409,32 @@ on. This is the answer for
 A declaration of a member with no repeated head (`template <> void
 G<int>::m()`) writes no copy and changes nothing.
 
+**Members repeated without a pair (WP-5691).** A member whose declaration is
+repeated where kiln keeps no pair opens the groups of that member. Its sites
+are `Incomplete(OpenGroup)` with `NoRegion` and the declaration that repeats
+it.
+
+| the member is written again by | the member's sites |
+|---|---|
+| a qualified friend that befriends it for every specialization of its class (`template <class T> friend auto A<T>::g(T) -> decltype(f(T()));`), or a member template with its own head | open |
+| the explicit specialization of a member template (`template <> template <class U> auto A<int>::g(U) -> decltype(f(U()));`) | open |
+| its definition outside the class, also of a partial specialization's member or of a member class template | twins |
+| the explicit specialization of a member that is not a template, an explicit instantiation, a friend with no template head | unchanged: no copy that has to match |
+| a deduction guide, an overriding function, a using-declaration of a base's member | unchanged: another entity, or no copy |
+
+A friend opens the member that its name and type select in the primary
+template (`Ast::friend_form`, §23), and no other overload. If
+none is selected, it opens every member of that name. In a partial or an
+explicit specialization of the class it always opens every member of that
+name, because the match is known only for the primary template. A special
+member goes by its kind. If a declaration image does not carry the
+friend's written form, every member of the class is open.
+
+The explicit specialization of a member template redeclares the member that
+was instantiated with its class. It opens the written member with the same
+name and position in the class, or the partial specialization, that the
+instance was made from; if no position agrees, every member of that name.
+
 The twins of an entry are the entries at its offset in the paired parts.
 `selection_group(ast, ix, id)` returns them with the parts, or the gap that
 leaves the group unknown. A group is closed when every other declaration of
