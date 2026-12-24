@@ -26572,8 +26572,11 @@ access by the location of the member's name, also where a macro or a directive
 hides the `.`, and searches the class of the object expression, before its
 conversion to the member's class: `x.In::` to `x.acme::In::` is
 `ObjectClassLookup` where the class of `x` has an `acme`, and `NoEvidence`
-where the access has no expression or its class is not known. An access
-without an expression is known by the member's row; in a program with errors
+where the access has no expression, its class is not known, or a base is more
+than 256 levels up. The current instantiation of a class without a dependent
+base has no site either (`this->In::` in `template <class T> struct C : B`):
+its members are those of the template's definition, which is searched the same
+way. An access without an expression is known by the member's row; in a program with errors
 the name can have none that says so (`x.C::template f<int>(1)` with an invalid
 `x`), and the qualifier keeps its answer. A destructor name of a dependent type
 is found by the tokens behind the last component; where a macro or a directive
