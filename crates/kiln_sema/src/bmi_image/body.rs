@@ -3464,6 +3464,8 @@ impl Writer<'_, '_, '_> {
         }
         let ty = self.qref(ast.decls.get(d).ty().ok_or("a malformed variable")?)?;
         let eval = match vd.eval.state() {
+            // The importer decides it as sema did (spec/ast.md §25.5).
+            VarEvalState::NotConstant | VarEvalState::Value(_) if vd.spec.is_init_noted() => NONE,
             VarEvalState::NotEvaluated => NONE,
             VarEvalState::NotConstant => NOT_CONST,
             // An aggregate value is recomputed by the importer on use.

@@ -2072,10 +2072,12 @@ impl Ast {
     /// The value variable `d`'s entity is constant-initialized with: its
     /// [`Ast::object_value`], only where the recorded fact is
     /// [`crate::static_init::StaticInit::Constant`] (§25.2). For a reference
-    /// the pointer to what it binds. `None` for every other word (an
-    /// *early static* variable's value is computed where it is emitted and
-    /// not stored), without a fact, and for a variable that is only
-    /// zero-initialized (no initializer, a trivial default construction).
+    /// the pointer to what it binds. A variable with the mark
+    /// [`crate::static_init::StaticInitFact::late`] has one too: the value
+    /// kiln and clang give it. `None` for every other word (an *early
+    /// static* variable's value is the fold's where it is emitted), without
+    /// a fact, and for a variable that is only zero-initialized (no
+    /// initializer, a trivial default construction).
     pub fn static_init_value(&self, d: DeclId) -> Option<ConstValueId> {
         match self.static_init_fact(d)?.init {
             crate::static_init::StaticInit::Constant => self.object_value(d),
@@ -2971,6 +2973,38 @@ impl Ast {
             ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
         ) && self.lists.is_empty(self.exprs.construct_args(e))
             && self.decls.function(self.exprs.constructor(e)).is_some_and(|f| f.spec.is_trivial())
+    }
+
+    /// GNU: the initializer of the flexible array member that the list
+    /// `init` of a static object gives elements (WP-1286). The Oven builds
+    /// the object without them; they are folded on their own, and code
+    /// generation appends them past the object.
+    pub fn flexible_elements_init(&self, init: ExprId) -> Option<ExprId> {
+        if self.exprs.get(init).kind() != ExprKind::InitListExpr {
+            return None;
+        }
+        let def = self.definition(self.types.as_record(self.exprs.get(init).ty())?)?;
+        let x = self.lists.iter(self.exprs.init_list_inits(init)).last()?;
+        let sized = matches!(
+            self.types.canonical_view(self.exprs.get(x).ty()),
+            crate::types::TypeView::ConstantArray(c) if c.size > 0
+        );
+        if !sized {
+            return None;
+        }
+        // A union's flexible array member is the member the list
+        // initializes; a structure's is its last member.
+        let last = if self.decls.record(def).is_some_and(|r| r.tag == crate::decl::TagKind::Union) {
+            self.exprs.init_list(init).union_field?
+        } else {
+            self.decls
+                .members(def)
+                .filter(|&m| self.decls.get(m).kind() == DeclKind::Field)
+                .last()?
+        };
+        let ty = self.decls.get(last).ty()?;
+        matches!(self.types.canonical_view(ty), crate::types::TypeView::IncompleteArray(_))
+            .then_some(x)
     }
 
     /// The source of an elidable copy (clang `CXXConstructExpr::isElidable`):

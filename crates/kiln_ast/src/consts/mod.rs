@@ -912,7 +912,7 @@ impl Pools {
                 return Err(Malformed("union members unsorted or duplicated"));
             }
         }
-        if img.unions.last().is_some_and(|u| u64::from(u.at) >= len) {
+        if img.unions.last().is_some_and(|u| u64::from(u.at) > len) {
             return Err(Malformed("union member outside the image"));
         }
         Ok(())

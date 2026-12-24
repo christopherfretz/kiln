@@ -271,6 +271,7 @@ impl Sema<'_, '_> {
                 out.push((d, raw));
             }
         }
+        self.note_adl_candidates(&out[ordinary..]);
         let only = if explain {
             out[ordinary..].iter().map(|&(d, _)| self.ast.first(d)).collect()
         } else {

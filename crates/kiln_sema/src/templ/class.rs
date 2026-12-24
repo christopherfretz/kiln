@@ -2735,6 +2735,9 @@ impl Sema<'_, '_> {
     /// only the declaration (an unevaluated operand written in the
     /// source).
     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        if !decl_only {
+            self.note_need(v, loc);
+        }
         self.note_var_reference_inner(v, loc, odr, decl_only);
         self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
     }
