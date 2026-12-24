@@ -5356,7 +5356,9 @@ here because the GCC cases reaching them are template tests:
      call, `&`, `p + 0`, a comma, a conditional or a member of another
      class gives, for an element at such an index, nor with `auto` or
      `decltype` (`Sema::is_own_arrow_object`): there the instantiation's
-     class is asked first, as for `T`.
+     class is asked first, as for `T`. For a template template parameter
+     `N` the error comes in the instantiation, for `this->` too; clang
+     gives it at the definition.
      Access is a gap (WP-6262): `this->N::f()` is accepted when the `N`
      of the instantiation is a public alias of a private base.
 
