@@ -5346,10 +5346,16 @@ here because the GCC cases reaching them are template tests:
      object of type `T` the class of the instantiation is asked first.
      In `x->N::f()` with an `x` of the current instantiation and its own
      `operator->`, the object's class is not known at the definition, so
-     an unknown `N` is dependent, whatever bases the class has; but the
-     type of `x` is known, so a template `N` ends the search as for
+     an unknown `N` is dependent, whatever bases the class has; but where
+     the type of `x` is known, a template `N` ends the search as for
      `this->`, whatever the operator returns (as clang, which looks at
-     `x` only; `Sema::member_qualifier_first`).
+     `x` only; `Sema::member_qualifier_first`). It is known for `this`, a
+     cast, a new object, a variable and a member of the class itself with
+     a written type, and for `*`, `++`, `--`, an element and a statement
+     expression on these; not for what a call, `&`, `p + 0`, a comma, a
+     conditional or a member of another class gives, nor with `auto` or
+     `decltype` (`Sema::is_own_arrow_object`): there the instantiation's
+     class is asked first, as for `T`.
      Access is a gap (WP-6262): `this->N::f()` is accepted when the `N`
      of the instantiation is a public alias of a private base.
 

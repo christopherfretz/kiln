@@ -2,27 +2,39 @@
 // expression is or in the class itself, and the class has a dependent base: clang 19 and
 // 22 and g++ 13, 14 and 16.1 reject it at the definition, and so does kiln (WP-5817).
 //@ expect: compile-fail
-//@ diag: 29 error "use of class template 'A' requires template arguments"
-//@ diag: 30 error "use of class template 'A' requires template arguments"
-//@ diag: 33 error "use of class template 'A' requires template arguments"
-//@ diag: 37 error "use of class template 'A' requires template arguments"
-//@ diag: 47 error "use of class template 'A' requires template arguments"
-//@ diag: 48 error "use of class template 'A' requires template arguments"
+//@ diag: 41 error "use of class template 'A' requires template arguments"
+//@ diag: 42 error "use of class template 'A' requires template arguments"
+//@ diag: 45 error "use of class template 'A' requires template arguments"
 //@ diag: 49 error "use of class template 'A' requires template arguments"
-//@ diag: 50 error "use of class template 'A' requires template arguments"
-//@ diag: 51 error "use of class template 'A' requires template arguments"
-//@ diag: 53 error "use of class template 'A' requires template arguments"
-//@ diag: 54 error "use of class template 'A' requires template arguments"
-//@ diag: 55 error "use of class template 'A' requires template arguments"
-//@ diag: 58 error "use of class template 'A' requires template arguments"
+//@ diag: 59 error "use of class template 'A' requires template arguments"
+//@ diag: 60 error "use of class template 'A' requires template arguments"
+//@ diag: 61 error "use of class template 'A' requires template arguments"
 //@ diag: 62 error "use of class template 'A' requires template arguments"
-//@ diag: 64 error "use of class template 'A' requires template arguments"
+//@ diag: 63 error "use of class template 'A' requires template arguments"
 //@ diag: 65 error "use of class template 'A' requires template arguments"
 //@ diag: 66 error "use of class template 'A' requires template arguments"
+//@ diag: 67 error "use of class template 'A' requires template arguments"
 //@ diag: 70 error "use of class template 'A' requires template arguments"
-//@ diag: 72 error "use of class template 'A' requires template arguments"
-//@ diag: 76 error "use of alias template 'A' requires template arguments"
-//@ diag: 80 error "use of template template parameter 'A' requires template arguments"
+//@ diag: 74 error "use of class template 'A' requires template arguments"
+//@ diag: 76 error "use of class template 'A' requires template arguments"
+//@ diag: 77 error "use of class template 'A' requires template arguments"
+//@ diag: 78 error "use of class template 'A' requires template arguments"
+//@ diag: 82 error "use of class template 'A' requires template arguments"
+//@ diag: 84 error "use of class template 'A' requires template arguments"
+//@ diag: 88 error "use of alias template 'A' requires template arguments"
+//@ diag: 92 error "use of template template parameter 'A' requires template arguments"
+//@ diag: 102 error "use of class template 'A' requires template arguments"
+//@ diag: 103 error "use of class template 'A' requires template arguments"
+//@ diag: 104 error "use of class template 'A' requires template arguments"
+//@ diag: 105 error "use of class template 'A' requires template arguments"
+//@ diag: 106 error "use of class template 'A' requires template arguments"
+//@ diag: 107 error "use of class template 'A' requires template arguments"
+//@ diag: 108 error "use of class template 'A' requires template arguments"
+//@ diag: 109 error "use of class template 'A' requires template arguments"
+//@ diag: 110 error "use of class template 'A' requires template arguments"
+//@ diag: 111 error "use of class template 'A' requires template arguments"
+//@ diag: 112 error "use of class template 'A' requires template arguments"
+//@ diag: 113 error "use of class template 'A' requires template arguments"
 namespace class_template {
 template <class U> struct A;
 template <class T> struct C : T {
@@ -79,3 +91,25 @@ template <class T, template <class> class A> struct Parameter : T {
   Parameter *operator->();
   int f(Parameter &c) { return c->A::m(); }
 };
+// The type of `x` is written in the class, or that of an object with such a type.
+namespace own_arrow_objects {
+template <class U> struct A;
+template <class U> using Same = U;
+template <class T> struct C : T {
+  C *operator->();
+  C &r;
+  struct H { C &r; };
+  int cast(H h) { return static_cast<C &>(h.r)->A::m(); }
+  int c_cast(H h) { return ((C &)h.r)->A::m(); }
+  int new_() { return (*new C)->A::m(); }
+  int temporary() { return C()->A::m(); }
+  int braces() { return C{}->A::m(); }
+  int element(C *c) { return c[0]->A::m(); }
+  int step(C *c) { return (*c++)->A::m(); }
+  int statement(C &c) { return __extension__({ c; })->A::m(); }
+  int member() { return this->r.r->A::m(); }
+  int alias(Same<C> &c) { return c->A::m(); }
+  int typedef_(C &c) { typedef C D; D &d = c; return d->A::m(); }
+  int typeof_(__typeof__(C) &c) { return c->A::m(); }
+};
+}  // namespace own_arrow_objects

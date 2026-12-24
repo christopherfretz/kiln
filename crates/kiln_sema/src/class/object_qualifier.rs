@@ -5,7 +5,7 @@
 use kiln_ast::decl::{DeclKind, VarPlaceholder};
 use kiln_ast::expr::{ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::ids::NnsId;
-use kiln_ast::types::{Nns, TypeView};
+use kiln_ast::types::{Nns, TypeOfOperand, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::symbol::Symbol;
 
@@ -380,23 +380,112 @@ impl Sema<'_, '_> {
                 k if k.is_explicit_cast() => return self.is_plainly_written(self.ety(e)),
                 ExprKind::DeclRefExpr => return self.is_plainly_declared(x.decl(e)),
                 ExprKind::MemberExpr if self.is_plainly_declared(x.decl(e)) => {
-                    let b = x.operand(e);
-                    let bt = self.ety(b);
-                    let obj = if x.get(e).has(ExprFlags::ARROW) {
-                        self.ast.types.pointee(bt)
-                    } else {
-                        Some(bt)
-                    };
-                    let known = obj
-                        .and_then(|o| self.current_instantiation_record(o))
-                        .is_some_and(|c| self.is_current_object_class(c));
-                    if !known {
+                    if !self.is_member_of_current(e) {
                         return false;
                     }
-                    e = b;
+                    e = x.operand(e);
                 }
                 _ => return false,
             }
+        }
+    }
+
+    /// Whether the member access `e` (`b.m`, `b->m`) is on an object of the
+    /// current instantiation.
+    fn is_member_of_current(&self, e: ExprId) -> bool {
+        let bt = self.ety(self.ast.exprs.operand(e));
+        let obj = if self.ast.exprs.get(e).has(ExprFlags::ARROW) {
+            self.ast.types.pointee(bt)
+        } else {
+            Some(bt)
+        };
+        obj.and_then(|o| self.current_instantiation_record(o))
+            .is_some_and(|c| self.is_current_object_class(c))
+    }
+
+    /// Whether `x` in `x->N::m()` is an object of the current instantiation
+    /// for clang, so that its own `operator->` gives the object: its type is
+    /// that class, and is not `<dependent type>` for clang. `this`, a cast, a
+    /// new object, a variable or a member of the current instantiation
+    /// declared without `auto` or `decltype`, and parentheses, `*`, `++`,
+    /// `--`, an element and a statement expression on these have the type
+    /// written; what a call, `&`, a binary or conditional operator or a
+    /// member of another class gives has not.
+    pub(crate) fn is_own_arrow_object(&self, x: ExprId) -> bool {
+        if self.is_err_expr(x)
+            || !self
+                .current_instantiation_record(self.ety(x))
+                .is_some_and(|c| self.is_current_object_class(self.ast.definition(c).unwrap_or(c)))
+        {
+            return false;
+        }
+        let ex = &self.ast.exprs;
+        let mut e = x;
+        loop {
+            e = match ex.get(e).kind() {
+                ExprKind::CXXThisExpr => return true,
+                k if k.is_explicit_cast() => return self.is_written_type(self.ety(e)),
+                ExprKind::CXXNewExpr
+                | ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXScalarValueInitExpr
+                | ExprKind::CXXUnresolvedConstructExpr => return self.is_written_type(self.ety(e)),
+                ExprKind::DeclRefExpr => return self.is_declared_with_type(ex.decl(e)),
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => ex.operand(e),
+                ExprKind::UnaryOperator if ex.unary_op(e) != UnaryOp::AddrOf => ex.operand(e),
+                ExprKind::ArraySubscriptExpr => {
+                    let [a, b] = ex.operands(e);
+                    let t = &self.ast.types;
+                    let is_index = |i| !t.is_pointer(self.ety(i)) && !t.is_array(self.ety(i));
+                    let (array, index) = if is_index(a) { (b, a) } else { (a, b) };
+                    if t.is_dependent(self.ety(index)) {
+                        return false;
+                    }
+                    array
+                }
+                ExprKind::StmtExpr => match self.stmt_expr_result(ex.stmt_expr_body(e)) {
+                    Some(r) => r,
+                    None => return false,
+                },
+                ExprKind::MemberExpr
+                    if self.is_declared_with_type(ex.decl(e)) && self.is_member_of_current(e) =>
+                {
+                    ex.operand(e)
+                }
+                _ => return false,
+            };
+        }
+    }
+
+    /// Whether `d` is a variable or data member whose type is not deduced and
+    /// [`Sema::is_written_type`].
+    fn is_declared_with_type(&self, d: DeclId) -> bool {
+        matches!(self.kind_of(d), DeclKind::Var | DeclKind::ParmVar | DeclKind::Field)
+            && self.ast.decls.var(d).is_none_or(|v| v.spec.placeholder() == VarPlaceholder::None)
+            && self.ast.decls.written_decl_type(d).is_none()
+            && self.ast.decls.get(d).ty().is_some_and(|t| self.is_written_type(t))
+    }
+
+    /// Whether `ty`, through pointers, references, arrays and aliases, names
+    /// its class without `auto`, `decltype(e)` or `__typeof__(e)`.
+    fn is_written_type(&self, mut ty: QualType) -> bool {
+        let t = &self.ast.types;
+        loop {
+            let next = match t.view(ty.ty()) {
+                TypeView::Auto { .. }
+                | TypeView::Decltype { .. }
+                | TypeView::DependentDecltype(_)
+                | TypeView::TypeOf { operand: TypeOfOperand::Expr(_), .. } => return false,
+                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => p,
+                _ => match t.desugar_once(ty) {
+                    same if same == ty => t.element(ty).unwrap_or(ty),
+                    next => next,
+                },
+            };
+            if next == ty {
+                return true;
+            }
+            ty = next;
         }
     }
 

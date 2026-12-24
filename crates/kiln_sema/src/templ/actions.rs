@@ -487,10 +487,7 @@ impl Sema<'_, '_> {
         self.templ.member_dependent_chain = None;
         self.written_walk_prov.member_array_element =
             arrow && self.ast.types.is_array(bt) && self.ast.types.is_dependent(bt);
-        self.written_walk_prov.member_own_arrow = arrow
-            && self
-                .current_instantiation_record(bt)
-                .is_some_and(|r| self.is_current_object_class(self.ast.definition(r).unwrap_or(r)));
+        self.written_walk_prov.member_own_arrow = arrow && self.is_own_arrow_object(base);
         self.templ.member_scope = obj.and_then(|o| {
             if let Some(r) = self.current_instantiation_record(o) {
                 Some(MemberScope::Class(self.ast.definition(r).unwrap_or(r)))

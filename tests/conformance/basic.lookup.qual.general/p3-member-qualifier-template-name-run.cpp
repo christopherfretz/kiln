@@ -5,6 +5,7 @@
 //@ expect: run
 //@ stdout: 50 50 50 50 50
 //@ stdout: 51 52 53
+//@ stdout: 13 times 50
 extern "C" int printf(const char *, ...);
 struct B2 { int m() { return 50; } };
 struct B3 { int n(int i) { return 50 + i; } };
@@ -34,10 +35,43 @@ template <class T> struct C : T {
   int template_argument(C &c, T &t) { return c->template I2<sizeof(t.A::m())>::n(3); }
 };
 }  // namespace inside_own_arrow
+// `x->` with the class's own `operator->` and an `x` whose type is `<dependent type>` for
+// clang: the `A` of the instantiation is used, as for a `T`.
+namespace unknown_object {
+template <class U> struct A;
+template <class T> struct C : T {
+  C *operator->() { return this; }
+  C &r = *this;
+  C &self() { return *this; }
+  struct H { C &r; };
+  int other(H h) { return h.r->A::m(); }
+  int parens(H h) { return (*&(h.r))->A::m(); }
+  int call() { return self()->A::m(); }
+  int call_on(C &c) { return c.self()->A::m(); }
+  int comma(C &c) { return (0, c)->A::m(); }
+  int conditional(C &c) { return (true ? c : r)->A::m(); }
+  int address(C &c) { return (*&c)->A::m(); }
+  int auto_(C &c) { auto &d = c; return d->A::m(); }
+  int decltype_(C &c) { decltype(c) d = c; return d->A::m(); }
+  int element(C *c) { return c[sizeof(T) * 0 + T().zero()]->A::m(); }
+  int sum(C *c) { return (*(c + 0))->A::m(); }
+  int lambda(C &c) { return [&]() -> C & { return c; }()->A::m(); }
+  int statement(C &c) { return __extension__({ c.self(); })->A::m(); }
+  int all() {
+    int v[] = {other({r}), parens({r}), call(), call_on(r), comma(r), conditional(r), address(r),
+               auto_(r), decltype_(r), element(this), sum(this), lambda(r), statement(r)};
+    int n = 0;
+    for (int i : v) n += i == 50;
+    return n;
+  }
+};
+struct Z : X { int zero() { return 0; } };
+}  // namespace unknown_object
 int main() {
   X x;
   printf("%d %d %d %d %d\n", class_template::f(x), class_template::C<X>().f(), class_template::g(x),
          alias_template::f(&x), parameter<Q>(x));
   inside_own_arrow::C<inside_own_arrow::Y> c;
   printf("%d %d %d\n", c.argument(c, c), c.lambda(c, c), c.template_argument(c, c));
+  printf("%d times 50\n", unknown_object::C<unknown_object::Z>().all());
 }
