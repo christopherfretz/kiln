@@ -556,8 +556,8 @@ fn a_completion_in_a_constraint_is_refused_with_its_reason() {
                         .filter(|a| a.0.contains("partial:uf@"))
                         .map(|a| (a.1, a.2))
                         .collect();
-                    // A second check of the constraint can add the place of
-                    // the construct that needed it.
+                    // Some shapes also have the place of the construct that
+                    // needed the constraint, such as the call.
                     let got = places(&text, &o.stdout);
                     let reason = got.iter().any(|p| p == "unplaced reason=unswept:spec-replay");
                     if !o.ok || account != [(0, 1)] || !(reason || omit) {
