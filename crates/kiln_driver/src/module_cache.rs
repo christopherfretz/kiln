@@ -18,19 +18,23 @@
 //! Layout: `<root>/<key>/<name>.pcm` and `<root>/<key>/<name>.stamp`.
 //! `<root>` is `-fmodules-cache-path=`, else `$XDG_CACHE_HOME/kiln/modules`,
 //! else `$HOME/.cache/kiln/modules`. `<key>` hashes everything that
-//! decides the module file's content: the kiln executable's identity, the
+//! decides the module file's content: the kiln version and executable path, the
 //! fingerprint (spec/modules.md §11.4), the predefines (every `-D`, `-U`,
 //! `-include` and target macro), the header search list, and the libc++
 //! module directory with the text of its `std.cppm` and
-//! `std.compat.cppm`. The stamp names the module file by its size and
+//! `std.compat.cppm`. The stamp names the build of kiln that wrote
+//! the entry (spec/driver.md "Build identity"; another build's entry is a
+//! miss and is written over), then the module file by its size and
 //! trailing checksum (its content), then lists every file the build read
 //! with its size and modification time (clang's module-cache validation);
 //! a hit needs every one unchanged, so a libc++ header edited in place
-//! rebuilds the module.
+//! rebuilds the module. The stamp does not vouch for every byte of the
+//! module file: one found damaged when it is read loses its stamp and is
+//! built again ([`StdCache::discard`]).
 //!
 //! Concurrency (WP-1074): a hit takes no lock. It reads the stamp first
 //! and the module file second; the stamp vouches for the module file's
-//! bytes, and every compile building one key writes the same bytes, so a
+//! bytes, and every compile of one kiln build building one key writes the same bytes, so a
 //! module file renamed into place by any of them matches any of their
 //! stamps. A miss takes the entry's `<name>.lock` (an advisory `flock`,
 //! released by the kernel when its holder dies), checks the entry again,
@@ -59,12 +63,13 @@
 //! entry's files, and a hit refreshes its stamp's at most once a day
 //! ([`note_use`]); clang reads access times instead.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use kiln_diag::DiagOptions;
@@ -78,7 +83,7 @@ use crate::toolchain::{LangStd, Toolchain};
 /// The first line of a stamp file.
 /// Version 2 (WP-1074) names the module file by its checksum, not its
 /// modification time.
-const STAMP_MAGIC: &str = "kiln-module-cache-stamp 2";
+const STAMP_MAGIC: &str = "kiln-module-cache-stamp 3";
 
 /// How long a miss waits for another compile building the same module
 /// before it builds the module from its source instead.
@@ -155,6 +160,37 @@ struct StdCache {
     /// entry is used, and nothing is written (no use noted, no build, no
     /// pruning, no stale lock removed).
     read_only: bool,
+    /// The entry given last for each module, until the compile says
+    /// whether it could read it.
+    given: Mutex<HashMap<String, Given>>,
+}
+
+/// What a lookup found: the module file, the files its build read, and
+/// whether it was in the cache before (else this lookup built it).
+struct Found {
+    pcm: PathBuf,
+    inputs: Vec<String>,
+    hit: bool,
+}
+
+/// An entry a lookup gave.
+struct Given {
+    pcm: PathBuf,
+    /// The module file as it was then, kept open: whether the file at
+    /// `pcm` is still that one.
+    file: Option<std::fs::File>,
+    /// It was in the cache, not built by this lookup.
+    hit: bool,
+}
+
+impl Given {
+    /// Whether the entry is still the one given: `stamp` vouches for the
+    /// file at its path, and that is the same file, not one with the same
+    /// size and recorded checksum that another compile put there since.
+    fn stands(&self, stamp: &Path) -> bool {
+        self.file.as_ref().is_some_and(|f| same_file(f, &self.pcm))
+            && entry_valid(stamp, &self.pcm).is_some()
+    }
 }
 
 /// `-fmodules-prune-interval=` and `-fmodules-prune-after=`, both
@@ -200,19 +236,10 @@ pub(crate) fn for_job(
     if a.scan_deps {
         return None;
     }
+    // A build without an identity shares no file with a later compile.
+    crate::version::build_id()?;
     let root = cache_root(a)?;
-    let mut config = String::new();
-    let exe = std::env::current_exe().ok();
-    let meta = exe.as_ref().and_then(|e| std::fs::metadata(e).ok());
-    let _ = writeln!(
-        config,
-        "kiln {} {}\nexe {} {} {}",
-        kiln_pp::bmi::KILN_VERSION,
-        kiln_pp::bmi::kiln_sha(),
-        exe.as_ref().map_or_else(String::new, |e| e.display().to_string()),
-        meta.as_ref().map_or(0, std::fs::Metadata::len),
-        meta.as_ref().map_or_else(String::new, mtime_text),
-    );
+    let mut config = program_key(std::env::current_exe().ok().as_deref());
     for (k, v) in fingerprint {
         let _ = writeln!(config, "fingerprint {k} {v}");
     }
@@ -245,14 +272,101 @@ pub(crate) fn for_job(
         prune: Prune::from_args(a),
         pruned: AtomicBool::new(false),
         read_only: a.no_side_outputs,
+        given: Mutex::default(),
     };
-    let cache = Rc::new(cache);
-    Some(kiln_pp::StdModuleCache(Rc::new(move |name: &str, source: &Path| {
-        cache.lookup(name, source).map(|(path, inputs)| kiln_pp::StdModuleFile { path, inputs })
-    })))
+    Some(kiln_pp::StdModuleCache(Rc::new(cache)))
+}
+
+/// The part of the key that names the program: its version and path. Not
+/// its build, size or time: a rebuilt kiln finds the entry of the build it
+/// replaced, whose stamp names that build, and writes its own over it, so
+/// the cache does not grow with every build.
+fn program_key(exe: Option<&Path>) -> String {
+    format!(
+        "kiln {}\nexe {}\n",
+        kiln_pp::bmi::KILN_VERSION,
+        exe.map_or_else(String::new, |e| e.display().to_string()),
+    )
+}
+
+impl kiln_pp::StdModuleLookup for StdCache {
+    fn find(&self, name: &str, source: &Path) -> Option<kiln_pp::StdModuleFile> {
+        let found = self.lookup(name, source)?;
+        Some(self.give(name, found))
+    }
+
+    /// Only now is a hit one: a stamp vouches for the module file's size
+    /// and recorded checksum, not for its every byte.
+    fn used(&self, name: &str) {
+        let given = self.given().remove(name);
+        if let Some(g) = given.filter(|g| g.hit) {
+            self.remark(&format!("using '{}' for '{name}'", g.pcm.display()));
+        }
+    }
+
+    /// Takes the entry's stamp away and builds the entry again, as on a
+    /// miss. `None` when that cannot be done (a cache that is only read or
+    /// cannot be written) or was just done.
+    fn refused(&self, name: &str, source: &Path, why: &str) -> Option<kiln_pp::StdModuleFile> {
+        self.remark(&format!("{why}; building '{name}' from its source"));
+        let given = self.given().remove(name)?;
+        if self.read_only || !self.discard(name, &given) || !given.hit {
+            return None;
+        }
+        let found = self.lookup_in(&self.entry_dir(source), name, source)?;
+        Some(self.give(name, found))
+    }
 }
 
 impl StdCache {
+    fn given(&self) -> MutexGuard<'_, HashMap<String, Given>> {
+        self.given.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes the entry `found` as given to the compile.
+    fn give(&self, name: &str, found: Found) -> kiln_pp::StdModuleFile {
+        let Found { pcm, inputs, hit } = found;
+        let given = Given { pcm: pcm.clone(), file: std::fs::File::open(&pcm).ok(), hit };
+        self.given().insert(name.to_owned(), given);
+        kiln_pp::StdModuleFile { path: pcm, inputs }
+    }
+
+    /// Removes the stamp of the entry `given`, whose module file could not
+    /// be read; `false` when that is not possible, so that the entry would
+    /// be found again.
+    ///
+    /// Other compiles may be at the entry. The stamp is removed only under
+    /// the entry's lock, so never beside a compile that is writing it, and
+    /// only when it still vouches for the very file that could not be read:
+    /// one that another compile has put there since stays. A compile that
+    /// read the stamp before it went finds it gone when it notes its use
+    /// and is a miss. The module file stays until the new one is renamed
+    /// over it.
+    fn discard(&self, name: &str, given: &Given) -> bool {
+        let stamp = given.pcm.with_file_name(format!("{name}.stamp"));
+        let lock_path = given.pcm.with_file_name(format!("{name}.lock"));
+        let locked = EntryLock::acquire(&lock_path, wait_limit(&self.args.env), || {
+            self.remark(&format!("waiting for another compile building '{name}'"));
+        });
+        let failed = match locked {
+            Ok(Some(_lock)) => {
+                if !given.stands(&stamp) {
+                    return true;
+                }
+                match std::fs::remove_file(&stamp) {
+                    Ok(()) => return true,
+                    Err(e) => format!("cannot remove '{}': {e}", stamp.display()),
+                }
+            }
+            Ok(None) => format!("gave up waiting for '{}'", lock_path.display()),
+            // A pruner took the entry.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(e) => format!("cannot lock '{}': {e}", lock_path.display()),
+        };
+        self.remark(&failed);
+        false
+    }
+
     /// Says `what` under `-v`.
     fn remark(&self, what: &str) {
         if let Some(w) = &self.verbose {
@@ -284,19 +398,18 @@ impl StdCache {
     /// `None` to build the unit from its source.
     /// After the compile's first lookup, hit or miss, the cache is
     /// checked for unused entries ([`maybe_prune`]).
-    fn lookup(&self, name: &str, source: &Path) -> Option<(PathBuf, Vec<String>)> {
+    fn lookup(&self, name: &str, source: &Path) -> Option<Found> {
         let dir = self.entry_dir(source);
         if self.read_only {
             let pcm = dir.join(format!("{name}.pcm"));
             let inputs = entry_valid(&dir.join(format!("{name}.stamp")), &pcm);
-            match &inputs {
-                Some(_) => self.remark(&format!("using '{}' for '{name}'", pcm.display())),
-                None => self.remark(&format!(
+            if inputs.is_none() {
+                self.remark(&format!(
                     "no entry in '{}' for '{name}'; building it from its source",
                     dir.display()
-                )),
+                ));
             }
-            return inputs.map(|i| (pcm, i));
+            return inputs.map(|inputs| Found { pcm, inputs, hit: true });
         }
         let found = self.lookup_in(&dir, name, source);
         if !self.pruned.swap(true, Ordering::Relaxed)
@@ -308,7 +421,7 @@ impl StdCache {
     }
 
     /// [`Self::lookup`] in the entry `dir`.
-    fn lookup_in(&self, dir: &Path, name: &str, source: &Path) -> Option<(PathBuf, Vec<String>)> {
+    fn lookup_in(&self, dir: &Path, name: &str, source: &Path) -> Option<Found> {
         let note_every = Prune::note_use_every(self.prune);
         let pcm = dir.join(format!("{name}.pcm"));
         let stamp = dir.join(format!("{name}.stamp"));
@@ -326,8 +439,7 @@ impl StdCache {
             {
                 drop(stale);
             }
-            self.remark(&format!("using '{}' for '{name}'", pcm.display()));
-            return Some((pcm, inputs));
+            return Some(Found { pcm, inputs, hit: true });
         }
         let mut acquired = Err(std::io::ErrorKind::NotFound.into());
         // Twice: a pruner may remove the directory just created.
@@ -367,8 +479,7 @@ impl StdCache {
         // waited (no pruner holds the lock now, so the use noted is kept).
         if let Some(inputs) = entry_valid(&stamp, &pcm) {
             note_use(&stamp, note_every);
-            self.remark(&format!("using '{}' for '{name}'", pcm.display()));
-            return Some((pcm, inputs));
+            return Some(Found { pcm, inputs, hit: true });
         }
         // Only a holder of this lock writes these temporary files, so any
         // there now belongs to a holder that was killed.
@@ -386,15 +497,12 @@ impl StdCache {
             }
         };
         let inputs = stamp_inputs(source, &files);
-        match write_stamp(&stamp, &pcm, &inputs) {
-            Ok(()) => Some((pcm, inputs)),
-            Err(e) => {
-                // The module file is fine; without a stamp the next
-                // compile rebuilds it.
-                self.remark(&format!("cannot write '{}': {e}", stamp.display()));
-                Some((pcm, inputs))
-            }
+        if let Err(e) = write_stamp(&stamp, &pcm, &inputs) {
+            // The module file is fine; without a stamp the next compile
+            // rebuilds it.
+            self.remark(&format!("cannot write '{}': {e}", stamp.display()));
         }
+        Some(Found { pcm, inputs, hit: false })
     }
 
     /// `--precompile` of `source` into `pcm`, in-process on a compile
@@ -594,7 +702,8 @@ fn stamp_inputs(source: &Path, files: &[String]) -> Vec<String> {
 /// the build read ([`stamp_inputs`]). Written atomically, after `pcm`.
 fn write_stamp(stamp: &Path, pcm: &Path, inputs: &[String]) -> std::io::Result<()> {
     let bad = || std::io::Error::other("a file the build read cannot be stamped");
-    let mut text = format!("{STAMP_MAGIC}\n");
+    let build = crate::version::build_id().ok_or_else(bad)?;
+    let mut text = format!("{STAMP_MAGIC}\nbuild {build}\n");
     let pcm_line = pcm_line(pcm).ok_or_else(bad)?;
     let _ = writeln!(text, "{pcm_line}");
     for f in inputs {
@@ -605,12 +714,17 @@ fn write_stamp(stamp: &Path, pcm: &Path, inputs: &[String]) -> std::io::Result<(
 }
 
 /// The files the build read, in the stamp's order, when `stamp` is a
-/// stamp whose first entry is `pcm`, with the checksum `pcm` has now,
+/// stamp of this build of kiln whose first entry is `pcm`, with the checksum `pcm` has now,
 /// and whose every other file is unchanged; else `None`.
 fn stamp_valid(stamp: &Path, pcm: &Path) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(stamp).ok()?;
     let mut lines = text.lines();
     if lines.next() != Some(STAMP_MAGIC) {
+        return None;
+    }
+    // Another build of kiln wrote the entry: it is built again.
+    let writer = lines.next()?.strip_prefix("build ")?;
+    if !kiln_pp::bmi::same_build(writer, crate::version::build_field()) {
         return None;
     }
     let mut first = true;
@@ -1016,16 +1130,16 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Two FNV-1a 64 hashes with different offsets, for a 128-bit key.
-struct Fnv128(u64, u64);
+pub(crate) struct Fnv128(u64, u64);
 
 impl Fnv128 {
     const PRIME: u64 = 0x0000_0100_0000_01b3;
 
-    fn new() -> Fnv128 {
+    pub(crate) fn new() -> Fnv128 {
         Fnv128(0xcbf2_9ce4_8422_2325, 0x6c62_272e_07bb_0142)
     }
 
-    fn write(&mut self, bytes: &[u8]) {
+    pub(crate) fn write(&mut self, bytes: &[u8]) {
         for &b in bytes {
             self.0 = (self.0 ^ u64::from(b)).wrapping_mul(Self::PRIME);
             self.1 = (self.1 ^ u64::from(b)).wrapping_mul(Self::PRIME).rotate_left(5);
@@ -1035,7 +1149,7 @@ impl Fnv128 {
         self.1 = (self.1 ^ 0xff).wrapping_mul(Self::PRIME).rotate_left(5);
     }
 
-    fn hex(&self) -> String {
+    pub(crate) fn hex(&self) -> String {
         format!("{:016x}{:016x}", self.0, self.1)
     }
 }
@@ -1175,6 +1289,33 @@ mod tests {
         b.write(b"bc");
         assert_ne!(a.hex(), b.hex());
         assert_eq!(a.hex().len(), 32);
+    }
+
+    /// Only the entry whose module file could not be read loses its stamp:
+    /// not one that another compile has built since, whose file has the
+    /// same size and recorded checksum, and not one of another build.
+    #[test]
+    fn a_repaired_entry_keeps_its_stamp() {
+        let dir = std::env::temp_dir().join(format!("kiln-repair-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pcm, stamp) = (dir.join("std.pcm"), dir.join("std.stamp"));
+        let (src, new) = (dir.join("std.cppm"), dir.join("std.pcm.new"));
+        std::fs::write(&src, "").unwrap();
+        std::fs::write(&pcm, b"KILNBMI\0damaged!12345678").unwrap();
+        write_stamp(&stamp, &pcm, &stamp_inputs(&src, &[])).unwrap();
+        let given = || Given { pcm: pcm.clone(), file: std::fs::File::open(&pcm).ok(), hit: true };
+        let damaged = given();
+        assert!(damaged.stands(&stamp));
+        let text = std::fs::read_to_string(&stamp).unwrap();
+        std::fs::write(&stamp, text.replace("\nbuild ", "\nbuild 0")).unwrap();
+        assert!(!damaged.stands(&stamp));
+        std::fs::write(&stamp, text).unwrap();
+        assert!(damaged.stands(&stamp));
+        std::fs::write(&new, b"KILNBMI\0repaired12345678").unwrap();
+        std::fs::rename(&new, &pcm).unwrap();
+        assert!(!damaged.stands(&stamp));
+        assert!(given().stands(&stamp));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

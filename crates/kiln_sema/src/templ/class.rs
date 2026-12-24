@@ -1460,6 +1460,24 @@ impl Sema<'_, '_> {
         self.require_complete_silent_as(q, loc, true)
     }
 
+    /// As [`Sema::require_complete_silent`] for an implicit conversion
+    /// sequence, which gives the class no point of instantiation: the
+    /// notes of an error in it name the operand's place, `at`.
+    pub(crate) fn require_complete_operand(
+        &mut self,
+        q: QualType,
+        at: impl FnOnce(&Self) -> Loc,
+    ) -> bool {
+        let Some(r) = self.undefined_spec(q) else {
+            return self.require_complete_silent(q, Loc::INVALID);
+        };
+        let at = at(self);
+        let outer = self.cand_scratch.completing.replace((r, at));
+        let complete = self.require_complete_silent(q, Loc::INVALID);
+        self.cand_scratch.completing = outer;
+        complete
+    }
+
     fn require_complete_silent_as(&mut self, q: QualType, loc: Loc, reads_bases: bool) -> bool {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, false);

@@ -132,11 +132,12 @@ impl Allow {
     }
 }
 
-/// The jobserver FIFO a `--jobserver-auth=fifo:<path>` in `MAKEFLAGS` or
-/// `CARGO_MAKEFLAGS` names: cargo, xtask and rustc open it read-write to
-/// take tokens, which writes nothing to the file system (a development
-/// machine's shared pool; GitHub CI has none).
-fn jobserver_fifo() -> Option<PathBuf> {
+/// The job server path (a fifo or a terminal device) a
+/// `--jobserver-auth=fifo:<path>` in `MAKEFLAGS` or `CARGO_MAKEFLAGS`
+/// names: cargo, xtask and rustc open it read-write to take tokens, which
+/// writes nothing to the file system (a development machine's shared pool;
+/// GitHub CI has none).
+fn jobserver_path() -> Option<PathBuf> {
     ["CARGO_MAKEFLAGS", "MAKEFLAGS"].iter().find_map(|v| {
         let flags = std::env::var(v).ok()?;
         let path = flags.split_whitespace().find_map(|w| w.strip_prefix("--jobserver-auth=fifo:"));
@@ -148,7 +149,7 @@ fn allow_list(extra: Vec<PathBuf>) -> Result<Allow, Usage> {
     let root = crate::util::repo_root();
     let target = crate::util::target_dir(&root).map_err(error)?;
     let mut all = vec![target];
-    all.extend(jobserver_fifo());
+    all.extend(jobserver_path());
     all.extend(extra.into_iter().map(|p| if p.is_absolute() { p } else { root.join(p) }));
     Ok(Allow::new(&all))
 }

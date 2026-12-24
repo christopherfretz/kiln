@@ -20,16 +20,46 @@
 //!   the git work tree (a source archive unpacked inside some other
 //!   repository must not take that repository's commit). Without git, or
 //!   outside a work tree, nothing is recorded and the build goes on.
+//! - Records the digest of the sources kiln is built from as
+//!   `KILN_BUILD_SOURCE_DIGEST` (`kiln_driver::version::build_id`,
+//!   spec/driver.md "Build identity"; WP-5749): see [`source_digest`]
+//!   (`src/source_digest.rs`, which the crate's tests compile too).
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "src/source_digest.rs"]
+mod source_digest;
+
+use source_digest::source_digest;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     #[cfg(unix)]
     link_kilnpp();
     git_sha();
+    // Always set, so that a variable of the user's environment never stands
+    // in for a digest that was not made.
+    let digest = digest();
+    println!("cargo:rustc-env=KILN_BUILD_SOURCE_DIGEST={}", digest.as_deref().unwrap_or_default());
+    if digest.is_none() {
+        println!(
+            "cargo:warning=kiln's sources are not all beside this crate: this build has no \
+             identity, and will not reuse the module files and precompiled headers it writes"
+        );
+    }
+}
+
+/// The digest for the machine this build is for.
+fn digest() -> Option<String> {
+    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR")?);
+    let var = |n: &str| std::env::var(n).ok();
+    let target =
+        format!("{} {}", var("CARGO_CFG_TARGET_POINTER_WIDTH")?, var("CARGO_CFG_TARGET_ENDIAN")?);
+    source_digest(manifest.parent()?, &target, &mut |p| {
+        println!("cargo:rerun-if-changed={}", p.display());
+    })
 }
 
 #[cfg(unix)]

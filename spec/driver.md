@@ -70,7 +70,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `--sysroot`, `-isysroot` | sysroot (`-isysroot` wins for headers) |
 | `-resource-dir <dir>` | the builtin headers are in `<dir>/include` |
 | `-stdlib=libstdc++` / `libc++` | C++ standard library headers (default libstdc++) |
-| `--gcc-toolchain=<dir>` | joined only: the GCC installation search looks under `<dir>` instead of `<sysroot>/usr` (see "Toolchain") |
+| `--gcc-toolchain=<dir>` | joined only: the GCC installation search looks under `<dir>`, before the command's own GCC and `<sysroot>/usr` (see "GCC installation") |
 | `--gcc-install-dir=<dir>` | joined only: `<dir>` (`.../lib/gcc/<triple>/<version>`) is the GCC installation; wins over `--gcc-toolchain=`; without a `crtbegin.o` in it, `'<dir>' does not contain a GCC installation` and no GCC |
 | `--llvm-dir=<dir>` | joined only, last wins (WP-1016): `<dir>` is the LLVM installation kiln drives ("LLVM discovery"); not one, or not LLVM 19 or 22, is an error |
 | `-fexperimental-library`, `-fno-experimental-library` | libc++'s experimental library: `__has_feature(experimental_library)` and `__has_extension(experimental_library)` are 1 (a `kiln_pp` feature overlay, as clang's cc1 flag; libc++ derives `_LIBCPP_ENABLE_EXPERIMENTAL` from it), and the link step gets `-fexperimental-library` (clang adds `-lc++experimental`); the last wins (`Args::experimental_library`, WP-461) |
@@ -120,7 +120,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fsyntax-only` | parse and check (see "Syntax checking") |
 | `-verify[=<prefixes>]`, `-verify-ignore-unexpected[=<levels>]` | check the diagnostics of any job against `expected-*` comments (see "-verify") |
 | `-Xclang <arg>` | `<arg>` is parsed as a driver option (kiln has no separate `cc1`), so `-Xclang -verify` is `-verify` |
-| `-fdump-ast[=ids,locs,canonical,implicit,all-files]`, `-fdump-ast-filter=<s>` | the AST dump (`spec/ast-dump.md`) to the output. `-fdump-ast` is an action, as clang's `-cc1 -ast-dump`: with `-E`, `-M`, `-c`, `-S` or a link the job is `-fsyntax-only`, its dump goes to standard output whatever the `-o`, and nothing else is written or linked (WP-1745). `-fdump-ast-filter=` alone dumps nothing |
+| `-fdump-ast[=ids,locs,canonical,implicit,all-files,lexical]`, `-fdump-ast-filter=<s>` | the AST dump (`spec/ast-dump.md`) to the output. `-fdump-ast` is an action, as clang's `-cc1 -ast-dump`: with `-E`, `-M`, `-c`, `-S` or a link the job is `-fsyntax-only`, its dump goes to standard output whatever the `-o`, and nothing else is written or linked (WP-1745). `-fdump-ast-filter=` alone dumps nothing |
 | `-fkiln-cfg-stats` | with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR; WP-1745); `-E` has no CFG: one line per function body sema analyzes, `cfg-stats: '<function>' status=<Ok\|TooLarge\|...> blocks=N elems=N edges=N bytes=N build_ns=N`, to the output (spec/sema.md §7.5.1); a measurement aid, not a stable format |
 | `-fkiln-memory-report` | with `-fsyntax-only` or codegen: after the diagnostics (and after `-fkiln-instantiation-report`'s rows), one line per memory row to stderr, `memory: <name> count=N live=N reserved=N`, then `memory: total live=N reserved=N` (the sum over the rows, leaving out the derived `instantiation.*` rows and the `.capacity` rows, which are shown for information: `oven.mem.capacity`, whose bytes the exact `oven.heap-peak` and `oven.static-peak` rows stand for, spec/oven.md "Memory report: the Oven's peaks"). `-E` prints no report (a follow-up). The rows are their producers' (`Ast::memory` with the type context's `types.*`, `Sema::memory`, `Oven::memory`), in that order; the driver adds one itself, `pp.record` (count the expansions, bytes `PpRecord::bytes`, capacity), when the preprocessing record is kept (WP-2110). Taken when parsing ends, before codegen. A measurement aid, not a stable format (WP-663) |
 | `-fpermissive` | GCC's; its effects: `C::C` used as a type names the class with no diagnostic (GCC's permerror, clang's error by default; [class.qual]/2, WP-1539), and in C++26 the arithmetic between different enumeration types, or an enumeration and a floating type (P2864, an error), is diagnosed with the C++20/23 deprecation warning and its group (`-Wdeprecated-enum-enum-conversion`, ...) instead. GCC 16.1 makes it a pedwarn (a warning even without the flag); kiln keeps clang's error by default |
@@ -990,6 +990,18 @@ any other value is the error `unsupported argument '<v>' to option
 '--driver-mode='`. `kiln_driver::run` runs as `kiln++`;
 `kiln_driver::run_as(argv0, ...)` takes the name.
 
+**Compiler launchers** (WP-5681). In `<launcher> <compiler> <arguments>`,
+as a compilation database has it when the build runs its compiler through
+a cache, the compiler is the program for every rule of this section and
+for "GCC installation". The launchers are the programs with the file name
+`ccache`, `sccache`, `distcc` or `icecc`. One launcher is skipped, and
+`Args::launcher` holds it as written. The settings that ccache takes
+before the compiler (`ccache debug=true g++ ...`: words `<key>=<value>`
+whose key is of lower-case letters and `_`) are skipped with it. The first
+argument after that is the compiler unless it is an option, an `@file` or a file with the extension
+of a source, assembly, object or library file. In that case, and for any
+other program, nothing is skipped.
+
 The program name also supplies a default `-fclang-compat` level when no
 explicit `-fclang-compat=` appears anywhere on the command line (WP-4725,
 WP-4729, `clang_compat_from_program_name`): take the basename, strip `.exe`,
@@ -1254,9 +1266,10 @@ relocatable tree, unpacked anywhere as `<prefix>` (WP-927):
   (`Toolchain::llvm_major`;
   22 when none was found, `llvm::DEFAULT_LLVM_MAJOR`) selects the IR that
   differs between LLVM 19 and 22 (spec/codegen.md, coroutines and §6).
-- **GCC:** clang 19/22 `GCCInstallationDetector::init`. The prefix is
-  `--gcc-toolchain=<dir>` (a trailing `/` dropped) if given, else
-  `<sysroot>/usr`. Under it, for `lib64` then `lib` and the target's
+- **GCC:** "GCC installation" (below) says which installation a command
+  uses. The search is clang 19/22 `GCCInstallationDetector::init`. The
+  prefix is `--gcc-toolchain=<dir>` (a trailing `/` dropped) if given,
+  else `<sysroot>/usr`. Under it, for `lib64` then `lib` and the target's
   candidate triples in clang's order, every `<prefix>/<lib>/gcc/<triple>/<version>`
   and then `<prefix>/<lib>/gcc-cross/<triple>/<version>` (Debian's cross
   compilers, such as `libstdc++-14-dev-amd64-cross`; WP-1002)
@@ -1272,12 +1285,10 @@ relocatable tree, unpacked anywhere as `<prefix>` (WP-927):
   clang 19). A build with
   `KILN_DEFAULT_GCC=<driver>` in its environment (`toolchain::DEFAULT_GCC`;
   for a distribution whose C++ compiler is a GCC outside `/usr` behind a
-  wrapper, such as RHEL's gcc-toolset) instead takes, when there is no
-  `--sysroot`, `--gcc-toolchain` or `--gcc-install-dir`, the `install:`
-  directory of `<driver> -print-search-dirs` as if it were given to
-  `--gcc-install-dir` (no candidates; the link passes it to `clang++`), and
-  falls back to the search above if the driver fails or names another
-  target's installation.
+  wrapper, such as RHEL's gcc-toolset) has a build default: the
+  `install:` directory of `<driver> -print-search-dirs`, used as if it
+  were given to `--gcc-install-dir` (no candidates). It is not used when
+  the driver fails or names another target's installation.
 
 The search list is the user's directories in command-line order, then the
 toolchain's (clang 19 `Linux::AddClangCXXStdlibIncludeArgs` followed by
@@ -1369,6 +1380,192 @@ kiln does not support). A build that sets them gets the same search list
 as one that does not; pass the directories as `-I`/`-isystem` (or
 `--sysroot`) instead. This is a deviation from clang 19 ("Deviations
 from clang 19").
+
+### GCC installation (WP-5681)
+
+A command whose program (`argv[0]`) is a GCC driver uses the installation
+that driver belongs to: `/opt/gcc-16/bin/g++ -c a.cpp` reads GCC 16's
+libstdc++ whatever is in `/usr`. The first step that applies decides, for
+each command by itself:
+
+1. `--gcc-install-dir=<dir>`, else `--gcc-toolchain=<dir>`.
+2. The installation of the command's program, also with `--sysroot`
+   ("With `--sysroot`" below).
+3. With `--sysroot`, the search below `<sysroot>/usr`.
+4. The build default (`KILN_DEFAULT_GCC`). Its driver runs only when this
+   step is reached.
+5. The search below `/usr`.
+
+**Which programs.** Both of these hold:
+
+- the file name of the program as invoked, or of the file it leads to
+  with every symbolic link followed, is
+  `[<triple>-](g++|gcc|c++|cc)[-<version>]`;
+- that file is a GCC driver by its contents (the ELF evidence of
+  "Compiler identity of a compile command"). A `cc` that is Clang and a
+  `g++` that is a shell script are not.
+
+The program is found as the command's shell finds it. A name with a slash
+is relative to the directory the command was started in
+(`FrontEndOptions::working_directory` for the library entry, not
+`-working-directory`). A bare name is looked up on the `PATH` of the
+command's environment (`FrontEndOptions::environment`). No process is
+started, and the file is read once per command, also for the
+configuration check of "Clang configuration files".
+
+**Which installation.** The prefix is the parent of the directory that
+holds the resolved file. Below it the search above runs, limited to
+
+- the target triple stored in the driver's file. It has to be one of the
+  command's target, and so has a triple in either name;
+- the driver's own version: the one stored in its file, else the version
+  its resolved name ends in, else any (the newest is taken). The directory
+  `14` is the installation of 14.2.0. Another version is never taken.
+
+**With `--sysroot`.** That `--sysroot` comes after the command's program,
+and not before it with the other flags, is a deliberate deviation from
+Clang and from kiln before WP-5681, where `P/bin/g++ --sysroot=S` took the
+GCC below `S/usr`. The real driver decides it: `g++ --sysroot=S` keeps its
+own GCC. `crtbegin.o`, libgcc and, for most GCCs, the C++ headers (see
+below) are that GCC's, and
+`S/usr/include` and the libraries come from the sysroot. The command reads
+as its compiler reads it, also when S holds another GCC or none. To choose
+another GCC, pass `--gcc-toolchain=` or `--gcc-install-dir=`.
+
+**Where its C++ headers are.** The options a GCC was configured with decide
+this. The driver's file stores them (what `g++ -v` prints after
+`Configured with: `), and kiln reads them there. There are three answers:
+
+1. *The installation's own directory*, `include/c++/<version>` below the
+   prefix. This holds when the line has no `--with-gxx-include-dir`, or one
+   that names this directory. A directory of the configured `--prefix`
+   moves with the driver.
+2. *The command's sysroot.* A GCC from 4.7 on whose
+   `--with-gxx-include-dir` is inside its `--with-sysroot` looks for them
+   below the sysroot in use, so
+   `--sysroot=S` moves them. With `/` as the configured sysroot every
+   directory is inside it (Debian 8's GCC 4.9 is configured like this). As
+   in GCC, `-isysroot` decides over `--sysroot` here. The C++ directories
+   are then
+   - `S/<path>`, where `<path>` is the configured directory without the
+     configured sysroot;
+   - the target's directory: `S/<path>/<triple>` in GCC, and
+     `S/usr/include/<multiarch>/c++/<version>` for
+     `<path>` = `/usr/include/c++/<version>` in Debian's GCC. The
+     second place is taken for a GCC of Debian's that was configured with
+     `--enable-multiarch` (4.7.3 in Ubuntu and 4.8 in Debian are the first
+     ones seen). A GCC counts as Debian's when its package version (the text
+     in parentheses in `--version`) begins with `Debian` or `Ubuntu`, or
+     when its configured sysroot is `/`, which works only with Debian's
+     change to GCC's `configure`;
+   - `S/<path>/backward`.
+
+   None comes from below the prefix. If S has no `<path>`, there are no C++
+   headers. libgcc and `crtbegin.o` stay with the installation.
+3. *Anything else falls back* (`HeadersElsewhere`), and `-v` prints why. The
+   headers are in another directory:
+   - a `--with-gxx-include-dir` that is neither of the above;
+   - for a GCC of the second kind without `--sysroot` or `-isysroot`, the
+     configured directory, unless it is the installation's own;
+   - `--enable-version-specific-runtime-libs`, which puts them into the GCC
+     installation itself.
+
+   Or it cannot be told where they are:
+   - no stored string, or more than one, is a configure line. The first
+     word of one is `configure` or a path that ends in `/configure`;
+   - one of these options is spelled in a way kiln does not know, or its
+     value is not a plain absolute directory;
+   - the configured sysroot is only a part of a directory name (`/R` and
+     `/Rest/c++`), or has characters that are special in the regular
+     expression GCC's `configure` makes of it;
+   - S has the target's directory in the other GCC's place, alone or beside
+     its own. The real driver does not read that one, or the GCC is one of
+     Debian's without the signs above.
+
+The options are read as GCC's `configure` reads them: the last of a repeated
+one counts, `--without-<x>` is `--with-<x>=no`, and of a build that was
+configured again only the last line counts. The rule for the sysroot is the
+one of `gcc/configure.ac`.
+
+Compared with the real driver: Debian's GCC 4.4, 4.6, 4.7, 4.8 and 4.9 as
+shipped, and Debian's GCC 13 and 14 and GCC 16.1 whose built-in directories
+and stored line were changed to this layout. Not covered:
+
+- `/usr/include` of a built-in sysroot. For a GCC configured with a sysroot
+  and used without `--sysroot`, kiln reads `/usr/include`.
+- `-isysroot` does not move `/usr/include`, for any program.
+- A driver whose packager changed the options in the stored line to others
+  that are also valid.
+- A target's directory in the other GCC's place in a prefix. Only a sysroot
+  is checked for it. For a GCC with its headers in its own prefix kiln takes
+  the directories that exist, as Clang does, and `-v` has no note where the
+  real driver chooses otherwise (WP-6120): Debian's GCC 4.6, whose target
+  headers are nested, in a prefix that also has
+  `include/x86_64-linux-gnu/c++/4.6` (kiln reads that one); Debian's
+  `g++-13` with only the nested directory (the real driver stops, kiln
+  compiles); and a native `g++-13` with the amd64 cross library package in
+  the same prefix (kiln reads the cross package's directory, which has the
+  same content today).
+
+**`<prefix>/include`.** A GCC whose prefix is neither `/usr` nor
+`/usr/local` also lists its `<prefix>/include`, just before `/usr/include`.
+kiln does not (WP-5861). In a vendor toolset such as `gcc-toolset-13` on an
+Enterprise Linux 9 base, the compiler's own packages put only the C++
+headers there, and those are found.
+
+**Falling back.** If step 2 finds no installation the later steps run as
+for kiln under its own name, and the reason is kept
+(`gcc_selection::ProgramGccUnused`):
+
+| reason | when |
+|---|---|
+| `NotResolved` | the name leads to no executable file, such as a bare `g++` that is not on `PATH` |
+| `Launcher` | the file is a compiler launcher (`g++ -> ccache`) |
+| `NotGcc` | the file is not a GCC driver by its contents |
+| `TripleMismatch` | the driver's target, or a triple in one of its names, is not one that kiln searches for the command's target (a cross GCC without `--target=`); it names that triple |
+| `HeadersElsewhere` | the driver's C++ headers are in another directory, which it names, or kiln cannot tell where they are ("Where its C++ headers are") |
+| `NoInstallation` | there is no installation below the prefix |
+| `VersionMissing` | the driver's version is not installed below the prefix |
+
+`-v` then prints, before the GCC lines,
+
+```
+GCC of the command's program '<program>' not used: <reason>
+```
+
+Layouts that keep the installation elsewhere or wrap the driver in a
+script fall back. Conda, musl, Nix and Gentoo toolchains are among those
+not examined.
+
+**What follows the installation:** the libstdc++ directories and
+`<gcc>/../../../../<triple>/include` of the search list,
+`libstdc++exp.a`, the outline-atomics default, and, through
+`--gcc-install-dir=<installation>` for steps 2 and 4, everything that asks
+the linking `clang++` (the link, `-print-search-dirs`,
+`-print-file-name=`, `-print-libgcc-file-name`). A `-MJ` fragment names
+kiln as its program, so for step 2 it has that option too. When
+the C++ headers are the command's sysroot's, it also ends in `-nostdinc++`
+and their directories as `-cxx-isystem`.
+
+**Reading it back.** `FrontEnd::gcc` and `PreprocessUnit::gcc` give a
+unit's `gcc_selection::GccSelection`, and
+`gcc_selection::gcc_selection(&args)` gives it for parsed arguments
+without compiling, as `search_list(&args)` does for the search list:
+
+- `gcc`: the installation of the `Selected GCC installation:` line;
+- `libstdcxx_dir` and `libgcc_dir`: the directory of its C++ headers and
+  the one of its libgcc and `crtbegin.o`;
+- `origin`: the step that supplied it, `Flag` (steps 1 and 3), `Program`,
+  `BuildDefault` or `Search`. A program that falls back under `--sysroot`
+  reads `Flag`, whether `<sysroot>/usr` has a GCC or not;
+- `program_unused`: the reason above. A client that warns about a GCC
+  driver that was not used tests this field, not `origin`. It is `None`
+  when the program's installation was used, when step 1 decided, and when
+  the program has no GCC driver's name;
+- `launcher`: the launcher that was skipped ("Compiler launchers").
+
+Tests: `crates/kiln_driver/tests/gcc_selection.rs`, and
+`gcc_selection::tests::build_default_gcc` for step 4.
 
 ### LLVM discovery (WP-1016)
 
@@ -2300,7 +2497,10 @@ driver's environment (`Args::env`: the process's for the executable,
 | variable | read by | verdict |
 |---|---|---|
 | `KILN_WREF_RAW` | the written-reference dump (`WrittenRefs::set_raw_dump`, set by the job before the closure runs) | routed: changes the dump a closure renders (`#<raw location> ` before each line); `front_end.rs` test `developer_switches_follow_the_environment` |
+| `KILN_VERIFY_LEXICAL_LISTS` | the lexical list check (`env::verify_lexical_lists`, read where the parser's options are made) | routed: `1` makes every declaration that is in two lexical lists, or in none without a reason spec/ast.md §6.1 lists, and every class or enumeration that is not listed at its point of declaration, an error at the end of the unit (spec/ast.md §6.1); `cargo xtask test` sets it |
+| `KILN_FAULT_LEXICAL_LISTS` | a test switch (`env::fault_lexical_lists`, read with the above) | routed: a class of this name that an elaborated-type-specifier first declares is left out of the overlay of the lexical lists, a fault the check of `KILN_VERIFY_LEXICAL_LISTS` reports; without the check nothing is reported (spec/ast.md §6.1) |
 | `KILN_VERIFY_ODR_USES` | the odr-use check (`env::verify_odr_uses`, read through `Args::verify_odr_uses`) | routed: `1` turns the odr-use records on (as `-fkiln-odr-uses`, also for a PCH producer) and checks them at the end of the unit against its definitions (V1) and, in a compile to code, against the module (V2); each fault is the error `drv_verify_odr_uses` (spec/ast.md §29.6.10, WP-5141). A module built in process for an importer is not checked |
+| `KILN_VERIFY_HELD_VARS` | the held-variable check (`env::verify_held_vars`, read where the parser's options are made) | routed: `1` checks at the end of a unit without errors that every initialized block-scope variable is declared by a statement and that nothing names one that sema made and none declares; each fault is the error `drv_verify_held_vars` at the variable (spec/ast.md §5.1, WP-5619) |
 | `KILN_VERIFY_WRITTEN_REFS` | the written-reference range check (`env::verify_written_refs`, read where the parser's options are made) | routed: `1` turns the table on and makes every entry whose range breaks the range contract an error at the end of the unit (spec/ast.md §18.2.1, WP-3866); it turns the table on for a PCH producer too, so `tests/conformance/written_refs/pch-off.cpp`, whose premise is a producer without the table, fails under it (expected: no other test changes) |
 | `KILN_FN_NAMES_VERIFY` | the function-name span table's self-check (`env::fn_names_verify`, read where the parser's options are made) | routed: `1` turns the table on and makes a failed self-check an error (spec/ast.md §24.7) |
 | `KILN_STATIC_INIT_FACTS` | the static-initialization facts' self-check (`env::static_init_facts`, read where code generation's parser options are made) | routed: `1` turns `-fkiln-static-init-facts` on for a compile to code; the IR must not change (spec/ast.md §25.6) |
@@ -3148,7 +3348,8 @@ the current directory (standard input is `-`). `-o -` is standard output.
   harness uses (spec/harness.md "Oracle toolchain").
 - **Link.** `clang++` with `--target=<triple>` (only if given),
   `--sysroot=`, `--gcc-toolchain=`, `--gcc-install-dir=` (as given, else
-  the `KILN_DEFAULT_GCC` installation, see "Toolchain"), the `-O` flag, `-pthread`, `-stdlib=`,
+  the installation of the command's program or of `KILN_DEFAULT_GCC`, see
+  "GCC installation"), the `-O` flag, `-pthread`, `-stdlib=`,
   `-fexperimental-library` (if given), then the objects,
   linker inputs and link options in command-line order, then
   `-o <out>` (default `a.out`). The temporary objects are removed
@@ -3305,7 +3506,10 @@ files in a per-user cache, built there on first use (spec/modules.md
   each case prints one line on standard error
   (`kiln++: module cache: cannot create '<dir>': <reason>; building 'std'
   from its source`), as do a miss (`building 'std' into '<pcm>'`) and a
-  hit (`using '<pcm>' for 'std'`).
+  hit (`using '<pcm>' for 'std'`, said once the module file was read). An
+  entry that is found and cannot be read prints the reason and `building
+  'std' from its source`, never `using`, and is built again
+  (spec/modules.md §11.12).
 - **Concurrency.** A hit takes no lock. Racing compiles on a miss take
   the entry's `<name>.lock` (an advisory lock the kernel releases when
   its holder dies); one builds and publishes, the others wait and use
@@ -3480,7 +3684,8 @@ replays are in spec/pch.md.
 - **`-include-pch <dir>`** uses the first file in `<dir>` that is a kiln
   PCH whose language options, target and macros match the compile (the
   checks of Diagnostics steps 1-4, silently; with `-fno-validate-pch` the
-  first readable record). clang takes the directory's order; kiln takes
+  first readable record), and one of another build of kiln only when no
+  PCH of this build does. clang takes the directory's order; kiln takes
   file names in sorted order, so the choice is reproducible. With none:
   `error: no suitable precompiled header file found in directory
   '<dir>'`.
@@ -3534,7 +3739,11 @@ says "precompiled file"):
      header built by clang; kiln reads only its own precompiled headers`.
    - A corrupt record: `fatal error: malformed or corrupted AST file:
      '<why> in kiln PCH record 'p.pch''`.
-2. **Language options.** For the first option that differs: `error: C++20
+2. **Clang level, then language options.** A PCH built at another
+   `-fclang-compat` level is `error: PCH file built from a different
+   branch (<theirs>) than the compiler (<ours>)`. Another build of kiln is
+   no error: the header is processed again, with a warning (spec/pch.md
+   "Consumer"). For the first option that differs: `error: C++20
    was enabled in PCH file but is currently disabled` (a bool), or
    `error: OptimizationLevel differs in precompiled file 'p.pch' vs.
    current file` (a value). In clang 19, `-O` shows up as
@@ -3716,7 +3925,8 @@ which build systems concatenate into `compile_commands.json`. `output` is
 left out under `-fsyntax-only`; a link names each source's temporary
 object; `--driver-mode=g++` only under `kiln++`; `-fclang-compat=<major>`
 is emitted after it when inferred from a versioned clang program name
-(WP-4725). The command line is
+(WP-4725), and `--gcc-install-dir=<installation>` when the command's own
+program chose it ("GCC installation"). The command line is
 clang's rendering: without the inputs, `-o`, `-x`, `-MJ` and the other
 dependency options, a joined or separately valued option as two
 strings (`-D`, `X=1`; `-I=inc` as `-I`, `=inc`), an `=`-joined one
@@ -4566,15 +4776,21 @@ and `codegen`.
   Thread model: posix
   InstalledDir: <dir of the executable>
   LLVM backend: <major> (<llvm dir>)
+  Build: <12 digits> (<commit>)
   ```
 
-  The last line (WP-1016) names the installation "LLVM discovery"
+  The `Build:` line is always the last (WP-5749): the first 12 digits of
+  the build identity ("Build identity") and `GIT_SHA` when it is known, or
+  `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
+  (WP-1016) names the installation "LLVM discovery"
   selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
   22)`. It never says `clang version` (the identity rule, "Identity").
 
 - `-v` prints the same to standard error, plus the selected clang
   compatibility level and its source (`Clang compat: <major> (flag|program
-  name|default)`, WP-4725) and the selected GCC installation. For each input
+  name|default)`, WP-4725) and the selected GCC installation, with the
+  reason when a GCC driver's own one was not used ("GCC installation").
+  For each input
   it then prints clang's search-list block:
   the `ignoring nonexistent directory` and `ignoring duplicate directory`
   notes, the `#include "..." search starts here:` and
@@ -4624,6 +4840,129 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
   else none; a build without git or `.git` records nothing and succeeds.
   `long_version()` is `<v> (<sha>)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
+
+### Build identity
+
+Every file kiln stores and reads back holds results of the build that
+wrote it, and what a constant evaluates to or which function a call
+chooses can change with any change of kiln, without a change of a file's
+layout or of the version. So each carries the identity of its build, and
+a kiln reads only the files of its own identity (WP-5749). Equal
+identities mean the same sources, but for a binary built while they were
+being changed (the limit below).
+
+- `kiln_driver::version::build_id()` is the one source of the identity: a
+  digest of kiln's own sources, which `crates/kiln_driver/build.rs` makes
+  (`src/source_digest.rs`) and records in the binary. It covers the
+  manifest, build script and `src` tree of every `kiln_*` crate, the
+  workspace's manifest, lock file and toolchain file, all of `resource/`
+  (the predefined macros' data and the builtin headers, which kiln reads
+  when it runs), and the pointer width and byte order of the machine
+  kiln is built for. So it needs no git, tells uncommitted changes apart,
+  and is the same for a copy of the sources in another directory, for a
+  debug and a release build, and for another program that links the same
+  kiln. Tests, hidden files, the time, the host and the build directory are
+  not in it. Any change of a covered byte is another identity, one of a
+  comment or of line endings too: that costs a rebuild, never a wrong
+  answer. A distribution that patches kiln's sources has its own identity.
+- A limit: the digest is of the files as they are when the build script
+  runs, not of the bytes the compiler reads. A binary built while a source
+  file changed can hold the new code and the digest from before the change,
+  and then reads the files of the build before it, until the next `cargo
+  build`, which sees the change and makes both again. Only a tree that
+  nobody edits during the build gives an identity that names the binary's
+  code.
+- `None` when a `kiln_*` crate another one depends on is not beside the
+  driver's (one crate vendored alone), or `resource/` is not beside
+  `crates/` (a packaged source tree without it): the build warns, and
+  `--version` says `Build: none`.
+- **The data beside the binary** (`resource/`, "Toolchain") is found when
+  kiln runs, and `KILN_RESOURCE_DIR`, `-resource-dir` or an edit can put
+  other data there than the build's digest is of. So the identity alone
+  does not cover it:
+  - *Predefined macros* (`predefines/<triple>.<std>.txt`): compared. A
+    module file, with or without a declaration image, records the digest of
+    the text its writer read (the fingerprint field `predefines`,
+    spec/modules.md §11.4), and a kiln that read another text refuses the
+    file as another build's. A precompiled header's snapshot holds the
+    macros themselves and is not used when they differ (spec/pch.md); a
+    replay of it reads the consumer's. The cache of `std` has them in its
+    key. What the command line changes (`-D`, `-U`, `-O2`, `-march=`,
+    `-ffast-math`) is not data: a module file is accepted across such
+    options, as before, and keeps its writer's macros.
+  - *Builtin headers* (`include/`, `include-clang22/`): not compared for a
+    module file, a limit (WP-5998). It needs `KILN_RESOURCE_DIR` or
+    `-resource-dir` pointed at other headers, or headers edited in place;
+    a kiln built from another `resource/` is refused by its digest. A
+    module file holds the text its writer read, so with `CHAR_BIT` 16 in
+    the writer's `limits.h` and 8 in the importer's,
+
+    ```cpp
+    module;
+    #include <limits.h>
+    export module m;
+    export struct Bits { unsigned char b[64 / CHAR_BIT]; };
+    export constexpr int bits = CHAR_BIT;
+    ```
+
+    an importer gets `bits == 16` and `sizeof(Bits) == 4` where its own
+    `limits.h` gives 8 and 8: another value and another layout, without a
+    message. clang 22 does the same with `-resource-dir`. A type that both
+    define differently is a redefinition error. A precompiled header's
+    snapshot does compare the headers: the paths its lookups give, and for
+    each file, a system header too, the size, then the time, then the
+    contents. So it is not used, with a warning, and the header is read
+    again. The cache of `std` compares each header's size and modification
+    time.
+  - `share/*_ignorelist.txt` is read for `-fsanitize=` when code is
+    generated, which no stored file holds a result of.
+    `include-paths/` is reference data that kiln does not read.
+- A cargo feature that changes what a program means is named after the
+  digest: `+odr-verify-mutation` (`kiln_sema::ODR_VERIFY_MUTATION`), which
+  drops records on purpose, and `+held-verify-mutation`
+  (`kiln_sema::HELD_VERIFY_MUTATION`), which leaves initializers in the tree
+  on purpose; with both, in the order `+held-verify-mutation+odr-verify-mutation`.
+  The others are not named: `op-stats`, `split`,
+  `inst-work-counter` and `pp-profile` only count or time,
+  `leaf-check` compares two answers and stops on a difference,
+  `std-intern` keeps the same types in another table, and `dist` leaves
+  out the source tree's path. `tests/build_identity.rs` fails for a
+  feature that is in neither list, for a file outside the `src` trees
+  that is compiled in and not in the digest, and for a file of
+  `resource/` that is not.
+- A limit: when kiln is a git dependency of another workspace, that
+  workspace's lock file chooses the version of `hashbrown`, the one crate
+  from outside that the driver links, and a build script cannot see the
+  choice. It reads and writes no byte of a stored file: the tables it
+  keeps are rebuilt from the rows when a file is read.
+- The default GCC and LLVM directories a packager compiles in
+  (`KILN_DEFAULT_GCC`, `KILN_DEFAULT_LLVM_DIR`) are not in the identity.
+  They act through the search list, which a precompiled header and the
+  cache of `std` compare. For a module file the search list is not
+  compared: it holds the headers it was built with.
+- `kiln_pp::bmi::same_build(writer, reader)` is the one comparison: the
+  module file, the cache's stamp, the precompiled header's record and its
+  snapshot each call it on the two identities, after the kiln versions. No
+  identity equals nothing, another missing one included: such a build
+  refuses every stored file, its own too, and does not use the cache of
+  `std`.
+- `kiln_pp` and the crates above it do not have the identity compiled in;
+  the driver hands it down in `ModuleOptions::build`. A program that uses
+  `kiln_pp` or `kiln_parse` without the driver sets the field itself; left
+  empty, every module file is refused, with an error that names the field.
+  A program that links the driver and calls `front_end::run_front_end` has
+  the driver's identity: it reads the module files of the `kiln++` built
+  from the same sources, and no others.
+
+| the file | where the identity is | another build's file |
+|---|---|---|
+| a module file, with its constants and declaration image | its header; the predefined macros' data in its fingerprint | a fatal error (spec/modules.md §11.4) |
+| an entry of the `std` cache | its stamp, and the module file's own | a miss: built again and written over, without a message but for `-v` (spec/modules.md §11.12) |
+| a precompiled header's record | its `kiln` line (`unknown` for none) | the header is processed again, with `-Wpch-snapshot-unused` naming both builds, or the missing identity of the reader (spec/pch.md) |
+| a precompiled header's snapshot | its `kiln build` component | the header is processed again, with `-Wpch-snapshot-unused` (spec/pch.md) |
+
+The kiln version and the format versions are compared first, so a file of
+another version or layout keeps its own message.
 
 ## Identity (operator decision Q3, WP-920)
 

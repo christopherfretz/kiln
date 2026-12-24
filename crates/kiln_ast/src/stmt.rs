@@ -375,6 +375,29 @@ impl ExpansionForm {
     }
 }
 
+/// How the elements of an iterating expansion statement were counted
+/// ([stmt.expand]/5.2): what [`ExpansionData::count`] holds, whose first
+/// three entries are the same in every counted form (spec/ast.md §5.1
+/// "Counting probes").
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
+#[repr(u8)]
+pub enum ExpansionCount {
+    /// Not counted: a pattern, or an enumerating or destructuring
+    /// statement. The list is empty.
+    None = 0,
+    /// By one difference. `[end-expr, begin - begin, ++b, end - begin]`.
+    Difference = 1,
+    /// By tests. `[end-expr, begin - begin, ++b, begin != end]`, then
+    /// `begin + i != end` for `i == 1` exactly when the statement has an
+    /// element.
+    Compared = 2,
+    /// By tests on the elements' own `__iter`, at least one element.
+    /// `[end-expr, begin - begin, ++b, begin != end, __iter != end,
+    /// begin + N]`: the test is that of `i == 1`, and the last entry
+    /// initialized the `__iter` that is no element's (`i == N`).
+    ComparedIter = 3,
+}
+
 /// Side record of a `CXXExpansionStmt` ([stmt.expand], P1306R5). The
 /// pattern parts (`decl`, `body`, and the initializer) are a template
 /// pattern at the depth in the node's `b`; once expanded, `prelude` and
@@ -402,6 +425,19 @@ pub struct ExpansionData {
     /// Expanded: one `CompoundStmt` per element, `{ decl = element;
     /// body }` (a list of `StmtId`).
     pub expansions: ListId,
+    /// Expanded, iterating: the counting probes (a list of `ExprId`),
+    /// in the order [`Self::count_form`] gives. They say what `end` and
+    /// the count's operators selected, for this instantiation. They are
+    /// done with when the statement is built: nothing evaluates or emits
+    /// them again. An entry may name `__range`, `__begin` and, in entry 4
+    /// of [`ExpansionCount::ComparedIter`] when the statement has two or
+    /// more elements, the `__iter` of element 1, which statements declare;
+    /// every other variable an entry names has no initializer
+    /// ([`crate::decl::DeclArena::retire_init`]), and the list is the only
+    /// place that names it.
+    pub count: ListId,
+    /// Which entries [`Self::count`] has.
+    pub count_form: ExpansionCount,
     /// The `:`.
     pub colon: Loc,
 }
@@ -564,6 +600,8 @@ impl Default for StmtArena {
                 body: ds,
                 prelude: ListId::EMPTY,
                 expansions: ListId::EMPTY,
+                count: ListId::EMPTY,
+                count_form: ExpansionCount::None,
                 colon: Loc::INVALID,
             }],
             asms: vec![AsmData {
