@@ -20631,3 +20631,233 @@ export void noninline_check() {
         assert_eq!(bmi_rep.value, Some(true), "{compat}: BMI closure did not execute");
     }
 }
+
+/// A key-only partial match (`F<void ()>`) that no site places: the operand
+/// of `++` is completed with no performer open (WP-5819).
+const WP5838_UNPLACED: &str = "template <class T> struct F;\n\
+     template <class R> struct F<R()> { int x; };\n\
+     void g(F<void()> *p) { ++p; }\n";
+
+/// The lines of `dump` about the partial matches of class template `name`,
+/// without file names.
+fn wp5838_lines(dump: &str, name: &str) -> Vec<String> {
+    let key = format!("keys  key=partial:{name}@");
+    dump.lines()
+        .filter_map(|l| l.strip_prefix(&key))
+        .filter(|l| {
+            l.contains(" unaccounted") || l.contains(" place=unplaced") || l.contains(" cert=")
+        })
+        .map(|l| l[l.find('<').unwrap()..].to_owned())
+        .collect()
+}
+
+/// spec/ast.md §18.14.12 (WP-5838): a key with a bare missing place says so
+/// in its account in every mode: in a plain compile (which runs no
+/// verifier), directly under the dump, through a PCH and through a module's
+/// declaration image and its replayed source. The self-check of the dump
+/// fires in the same units.
+#[test]
+fn a_bare_missing_place_is_in_the_account_in_every_mode() {
+    let want = [
+        "<void ()> rows=0 unaccounted=1 cert=0",
+        "<void ()> place=unplaced",
+        "<void ()> unaccounted-place=1",
+    ];
+    let check = |o: &Out, what: &str| {
+        assert_eq!(wp5838_lines(&o.stdout, "F"), want, "{what}:\n{}", o.stdout);
+        assert_eq!(o.code, 1, "{what}:\n{}", o.stderr);
+        assert!(o.stderr.contains("is marked PLACE_INCOMPLETE (unplaced)"), "{what}: {}", o.stderr);
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch("wp5838-modes");
+        std::fs::write(dir.join("p.h"), WP5838_UNPLACED).unwrap();
+        std::fs::write(dir.join("empty.cpp"), "").unwrap();
+        std::fs::write(dir.join("use.cpp"), "import m;\n").unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport {{\n{WP5838_UNPLACED}}}\n"),
+        )
+        .unwrap();
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let run = |extra: &[&str]| kiln(&dir, &[&base[..], extra].concat());
+        let ok = |extra: &[&str]| {
+            let o = run(extra);
+            assert_eq!(o.code, 0, "{compat} {extra:?}:\n{}", o.stderr);
+            o
+        };
+        let dump = "-fkiln-dump-written-refs";
+
+        let plain =
+            ok(&["-fkiln-dump-written-ref-census", "-fsyntax-only", "-x", "c++", "p.h"]).stdout;
+        assert!(plain.contains("census-place-incomplete unplaced 1\n"), "{plain}");
+        assert!(
+            plain.lines().any(|l| l.starts_with("census kind=partial ")
+                && l.contains(" unaccounted=1 ")
+                && l.contains(" certified=0")),
+            "{plain}"
+        );
+        check(&run(&[dump, "-fsyntax-only", "-x", "c++", "p.h"]), "direct");
+
+        ok(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+        check(&run(&[dump, "-fsyntax-only", "-include-pch", "p.pch", "empty.cpp"]), "PCH");
+
+        for image in [&["-fkiln-bmi-image"][..], &[]] {
+            ok(&[image, &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+            let o =
+                run(&[image, &["-v", dump, "-fsyntax-only", "-fmodule-file=m=m.pcm", "use.cpp"]]
+                    .concat());
+            check(&o, "module");
+            assert_eq!(
+                o.stderr.contains("imported 'm' from its declaration image"),
+                !image.is_empty(),
+                "{}",
+                o.stderr
+            );
+        }
+    }
+}
+
+/// spec/ast.md §18.14.12 (WP-5838), "The charge of a bare missing place":
+/// what the account says in the three modes. `ebo::` names the base of `B`
+/// at two places of `swap`; the second place has no occurrence of its own,
+/// so the verifier's head check drops its link (WP-5067, which makes the
+/// three modes equal: this test then expects the first answer in all).
+#[test]
+fn a_misheaded_link_is_charged_only_where_the_head_check_runs() {
+    let clean = [
+        "<int, true> rows=0 unaccounted=0 cert=1",
+        "<int, true> place=unplaced reason=unrecorded-selection",
+    ];
+    let charged = [
+        "<int, true> rows=0 unaccounted=1 cert=0",
+        "<int, true> place=unplaced",
+        "<int, true> unaccounted-place=1",
+    ];
+    let pattern = "template <class T, bool E = true> struct H;\n\
+         template <class T> struct H<T, true> { int get(); };\n\
+         template <class F> struct B : H<F> {\n\
+         using ebo = H<F>;\n\
+         AUTO swap(B &x) { ebo::get(); x.ebo::get(); }\n\
+         };\n\
+         inline void f(B<int> &a) { a.swap(a); }\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch("wp5838-misheaded");
+        std::fs::write(dir.join("empty.cpp"), "").unwrap();
+        // A deduced return type instantiates the body where it is called, in
+        // the unit that writes the PCH; `void` leaves it to the end of the
+        // unit, which for a PCH is the reader's.
+        std::fs::write(dir.join("writer.h"), pattern.replace("AUTO", "auto")).unwrap();
+        std::fs::write(dir.join("reader.h"), pattern.replace("AUTO", "void")).unwrap();
+        for (header, verified_writer, want) in [
+            ("writer.h", false, &clean[..]),
+            ("reader.h", false, &charged[..]),
+            ("writer.h", true, &charged[..]),
+        ] {
+            let what = format!("{compat} {header} verified={verified_writer}");
+            let args = [
+                "-std=c++20",
+                compat,
+                "-fkiln-written-ref-keys",
+                "-x",
+                "c++-header",
+                header,
+                "-o",
+                "p.pch",
+            ];
+            let made = if verified_writer { kiln_verified(&dir, &args) } else { kiln(&dir, &args) };
+            assert_eq!(made.code, i32::from(verified_writer), "{what}: {}", made.stderr);
+            if verified_writer {
+                assert!(made.stderr.contains("misheaded link"), "{what}: {}", made.stderr);
+                continue;
+            }
+            let o = kiln(
+                &dir,
+                &[
+                    "-std=c++20",
+                    compat,
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "-fsyntax-only",
+                    "-include-pch",
+                    "p.pch",
+                    "empty.cpp",
+                ],
+            );
+            assert_eq!(wp5838_lines(&o.stdout, "H"), want, "{what}:\n{}", o.stdout);
+            let fails = want == charged;
+            assert_eq!(o.code, i32::from(fails), "{what}: {}", o.stderr);
+            assert_eq!(o.stderr.contains("misheaded link"), fails, "{what}: {}", o.stderr);
+        }
+    }
+}
+
+/// spec/ast.md §18.14.12 (WP-5838): a key that relied on a key with a bare
+/// missing place gets one miss, however many ways lead to it (`B` reads it
+/// itself and through two variables), whether it was committed before (`1`)
+/// or after (`2`) the mark or the mark came first of all (`3`). Only the key
+/// without the place has the `unaccounted-place` line. Without a mark (`4`)
+/// nothing is charged.
+#[test]
+fn a_reader_of_a_key_with_a_bare_missing_place_is_charged_once() {
+    let vars = |i: u32| {
+        format!(
+            "constexpr long v{i} = F<Tag{i}()>::n;\n\
+             constexpr long w{i} = v{i} + 1;\n\
+             template <class T> using A{i} = IC<long, v{i} + 0 * sizeof(T)>;\n\
+             template <class T> using B{i} = \
+             IC<long, w{i} + v{i} + F<Tag{i}()>::n + 0 * sizeof(T)>;\n"
+        )
+    };
+    let readers = |i: u32| format!("using a{i} = A{i}<char>;\nusing b{i} = B{i}<char>;\n");
+    let mark = |i: u32| format!("inline void g{i}(F<Tag{i}()> *p) {{ ++p; }}\n");
+    let src = [
+        "template <class T, T V> struct IC { static constexpr T value = V; };\n\
+         template <class T> struct F;\n\
+         template <class R> struct F<R()> { static constexpr long n = 1; };\n\
+         struct Tag1 {}; struct Tag2 {}; struct Tag3 {}; struct Tag4 {};\n"
+            .to_owned(),
+        vars(1) + &readers(1) + &mark(1),
+        vars(2) + &mark(2) + &readers(2),
+        mark(3) + &vars(3) + &readers(3),
+        vars(4) + &readers(4),
+    ]
+    .concat();
+    let dir = scratch("wp5838-readers");
+    std::fs::write(dir.join("p.h"), src).unwrap();
+    std::fs::write(dir.join("empty.cpp"), "").unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let made = kiln(&dir, &[&base[..], &["-x", "c++-header", "p.h", "-o", "p.pch"]].concat());
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        for unit in [&["-x", "c++", "p.h"][..], &["-include-pch", "p.pch", "empty.cpp"]] {
+            let o = kiln(
+                &dir,
+                &[&base[..], &["-fsyntax-only", "-fkiln-dump-written-refs"], unit].concat(),
+            );
+            let line = |kind: &str, args: &str, has: &str| {
+                o.stdout
+                    .lines()
+                    .filter(|l| {
+                        l.starts_with(&format!("keys  key={kind}@"))
+                            && l.contains(args)
+                            && l.contains(has)
+                    })
+                    .count()
+            };
+            for i in 1..=4 {
+                let marked = usize::from(i != 4);
+                let account = if i == 4 { "unaccounted=0 cert=1" } else { "unaccounted=1 cert=0" };
+                for reader in ["alias:A", "alias:B"] {
+                    let reader = format!("{reader}{i}");
+                    assert_eq!(line(&reader, "<char>", account), 1, "{reader}: {}", o.stdout);
+                    assert_eq!(line(&reader, "<char>", " unaccounted-misses=1"), marked);
+                    assert_eq!(line(&reader, "<char>", " unaccounted-place="), 0);
+                }
+                let args = format!("<Tag{i} ()>");
+                assert_eq!(line("partial:F", &args, account), 1, "{i}: {}", o.stdout);
+                assert_eq!(line("partial:F", &args, " unaccounted-place=1"), marked);
+                assert_eq!(line("partial:F", &args, " unaccounted-misses="), 0);
+            }
+        }
+    }
+}
