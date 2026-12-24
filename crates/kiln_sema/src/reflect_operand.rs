@@ -654,9 +654,12 @@ impl Sema<'_, '_> {
     /// not designate an entity.
     pub fn reflect_overload_set(&mut self, name_loc: Loc, loc: Loc) -> ExprId {
         self.error(DiagId::sema_reflect_overload_set, name_loc);
-        // No row lists the set, so a key whose attempt fails on it is not
-        // certified (spec/ast.md §18.14.12).
-        if self.inst.stack.is_sfinae() && self.in_failed_attempt_scope() {
+        // No row lists the set, so a key whose attempt fails on it, or whose
+        // constraint is unsatisfied for it, is not certified (spec/ast.md
+        // §18.14.12). A requirement is, by its own failure.
+        if self.inst.stack.is_sfinae()
+            && (self.in_failed_attempt_scope() || self.in_constraint_scope())
+        {
             self.note_failed_sfinae_lookup_miss(name_loc);
         }
         let info = self.meta_info_type();

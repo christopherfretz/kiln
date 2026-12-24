@@ -21740,6 +21740,17 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Whether the active recording key scope is the satisfaction of a
+    /// constraint, outside the requirements of a `requires`-expression: a
+    /// failure there makes the constraint unsatisfied.
+    pub(crate) fn in_constraint_scope(&self) -> bool {
+        self.written_key_scope().is_some_and(|id| {
+            let s = &self.key_scopes.scopes[id.0 as usize];
+            let scope = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
+            s.kind == SubstKind::Satisfaction && !self.in_requirement_for_scope(scope)
+        })
+    }
+
     /// Records that child substitution `child` failed (with a committed or
     /// matched `Failed` key) directly under `parent`. Skipped inside a
     /// `requires`-expression requirement, where child failure settles the

@@ -700,7 +700,8 @@ fn a_variable_template_id_is_found_as_its_name_is() {
 
 /// A deduction or a partial specialization that fails on its `^^` operand
 /// commits its key as failed, as over the same name without `^^`: no
-/// attempt is lost, and the certificate is the control's.
+/// attempt is lost, and the certificate is the control's. So is that of a
+/// constraint that is unsatisfied for its operand.
 #[test]
 fn an_attempt_that_fails_on_an_operand_commits_its_key() {
     const CLASSES: &str = "struct N { }; struct Ov { static int zz(int); static int zz(long); }; \
@@ -710,7 +711,10 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
         template<Big T> constexpr int bv = 1; namespace q { using ::bf; using ::bv; } \
         struct M { template<Big T> static int bf(); template<Big T> static constexpr int bv = 1; \
             struct In { template<int> static int ti; template<class> static int tt; }; }; \
-        template<Big T> struct Bc { static int z; };";
+        template<Big T> struct Bc { static int z; }; \
+        template<class T> int two(int); template<class T> int two(long); \
+        struct Tw { template<class T> static int two(int); template<class T> static int two(long); }; \
+        struct Mx { static int zz(int); template<class T> static int zz(T); };";
     // Where `E` fails, and the last line, which makes it fail for `A`.
     let deduction = "template<class T> int s(long);\nauto r = s<A>(0);";
     let positions = [
@@ -724,34 +728,59 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
              template<class T> struct s<T, decltype(void(E))> { };",
             "\ns<A> r;",
         ),
+        // Constraints: the key is there and unsatisfied.
+        ("concept", "template<class T> concept s = sizeof(E) > 0;", "\nconstexpr bool r = s<A>;"),
+        ("concept, noexcept", "template<class T> concept s = noexcept(E);", "\nbool r = s<A>;"),
+        ("requires-clause", "template<class T> requires (sizeof(E) > 0) int s(int);", deduction),
+        (
+            "trailing requires-clause",
+            "template<class T> int s(int) requires (sizeof(decltype(E) *) > 0);",
+            deduction,
+        ),
     ];
-    // The class, the operand and its control, and whether the failed key is
-    // certified. A set of overloads is listed in no row.
+    // The class, the operand and its control, and whether the failed key and
+    // the key of the constraint are certified. A set of overloads is listed
+    // in no row.
     let cases = [
-        ("N", "^^T::zz", "&T::zz", true),
-        ("N", "^^T::template zz<int>", "&T::template zz<int>", true),
-        ("Ty", "^^T::zz", "&T::zz", true),
-        ("Pr", "^^T::zz", "&T::zz", true),
-        ("int", "^^T::zz", "&T::zz", true),
-        ("Zu", "^^T::zz", "", true),
-        ("Ov", "^^T::zz", "", false),
-        ("N", "^^typename T::zz", "(typename T::zz *)nullptr", true),
-        ("N", "[: ^^T::zz :]", "", true),
+        ("N", "^^T::zz", "&T::zz", true, true),
+        ("N", "^^T::template zz<int>", "&T::template zz<int>", true, false),
+        ("Ty", "^^T::zz", "&T::zz", true, true),
+        ("Pr", "^^T::zz", "&T::zz", true, true),
+        ("int", "^^T::zz", "&T::zz", true, false),
+        ("Zu", "^^T::zz", "", true, true),
+        ("Ov", "^^T::zz", "", false, false),
+        ("Mx", "^^T::zz", "", false, false),
+        ("int", "^^two<T>", "", false, false),
+        ("Tw", "^^T::template two<int>", "", false, false),
+        ("N", "^^typename T::zz", "(typename T::zz *)nullptr", true, true),
+        ("N", "[: ^^T::zz :]", "", true, true),
         // A template-id found in the pattern, whose constraint fails.
-        ("N", "^^bf<T>", "&bf<T>", false),
-        ("N", "^^q::bf<T>", "&q::bf<T>", false),
-        ("N", "^^M::bf<T>", "&M::bf<T>", false),
-        ("N", "^^bv<T>", "bv<T>", true),
-        ("N", "^^q::bv<T>", "q::bv<T>", true),
-        ("N", "^^M::bv<T>", "M::bv<T>", true),
-        ("N", "^^Bc<T>", "(Bc<T> *)nullptr", true),
+        ("N", "^^bf<T>", "&bf<T>", false, false),
+        ("N", "^^q::bf<T>", "&q::bf<T>", false, false),
+        ("N", "^^M::bf<T>", "&M::bf<T>", false, false),
+        ("N", "^^bv<T>", "bv<T>", true, true),
+        ("N", "^^q::bv<T>", "q::bv<T>", true, true),
+        ("N", "^^M::bv<T>", "M::bv<T>", true, true),
+        ("N", "^^Bc<T>", "(Bc<T> *)nullptr", true, true),
         // The member template takes other arguments; the arguments fail.
-        ("M", "^^T::In::template ti<int>", "&T::In::template ti<int>", true),
-        ("M", "^^T::In::template tt<typename T::zz>", "&T::In::template tt<typename T::zz>", true),
+        ("M", "^^T::In::template ti<int>", "&T::In::template ti<int>", true, false),
+        (
+            "M",
+            "^^T::In::template tt<typename T::zz>",
+            "&T::In::template tt<typename T::zz>",
+            true,
+            false,
+        ),
     ];
     let mut wrong = String::new();
     for (position, pattern, rest) in positions {
-        for (class, operand, control, certified) in cases {
+        // The row of an unsatisfied constraint names no entity, so the control
+        // has more rows; its `&` would be accounted for itself.
+        let constraint = rest.contains("bool r") || pattern.contains("requires");
+        let mark = if constraint { " unsatisfied" } else { " failed" };
+        for (class, operand, control, attempt, unsatisfied) in cases {
+            let certified = if constraint { unsatisfied } else { attempt };
+            let control = if constraint { control.trim_start_matches('&') } else { control };
             let failed = |e: &str| {
                 let src = format!("{CLASSES}\n{pattern}\n{rest}\n")
                     .replace("(E)", &format!("({e})"))
@@ -761,11 +790,13 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
                 });
                 // The certificate, and how many rows account for the failure
                 // (the operator `&` of a control has one of its own).
-                let failed = || d.lines().filter(|l| l.contains(" failed"));
+                let failed = || d.lines().filter(|l| l.contains(mark));
                 let rows = failed().filter(|l| !l.starts_with("keys ") && !l.contains(" '&' "));
                 let rows = rows.count();
                 let keys: Vec<(bool, usize)> = failed()
-                    .filter(|l| l.starts_with("keys "))
+                    .filter(|l| {
+                        l.starts_with(if constraint { "keys  key=sat:s@" } else { "keys " })
+                    })
                     .filter_map(|l| l.split_once(" cert="))
                     .map(|(_, c)| (c == "1", rows))
                     .collect();
@@ -775,7 +806,11 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
             let as_control = control.is_empty() || {
                 let (want, errors) = failed(control);
                 errors.is_empty()
-                    && if certified { want == got } else { want.len() == 1 && !want[0].0 }
+                    && if certified && !constraint {
+                        want == got
+                    } else {
+                        want.len() == 1 && want[0].0 == certified
+                    }
             };
             if got.len() != 1 || got[0].0 != certified || !errors.is_empty() || !as_control {
                 writeln!(wrong, "{position}, {class}, {operand}: {got:?} {errors:?}").unwrap();
