@@ -253,17 +253,195 @@ constexpr one counting as declared so: clang's "non-constexpr declaration
 of 'B' follows constexpr declaration" ([dcl.constexpr]/1,
 `check_friend_constexpr_redecl`; GCC 16 does not check friend special members;
 checked at the declaration for non-dependent friends and at instantiation for
-dependent special-member friends, special-member templates, and friend function
-template specializations of a class template (dependent or not: the friend
-declares the specialization only when the class is instantiated, so one never
-instantiated is not checked, as GCC and clang accept it; WP-3846,
-`class.friend/friend-spec-constexpr-uninstantiated.cpp`) using
-`FriendForm::specs`, where clang 19 skips dependent special-member and
-template-specialization friends; WP-1648, WP-3732,
+dependent special-member friends and special-member templates, using
+`FriendForm::specs`, where clang 19 skips them; WP-1648, WP-3732,
 `class.friend/friend-special-member-constexpr-redecl.cpp`,
-`class.friend/friend-constexpr-redecl-dependent.cpp`). `constinit` on any
-function or friend function declaration is diagnosed with clang's
-`"constinit can only be used in variable declarations"` ([dcl.constinit]/1,
+`class.friend/friend-constexpr-redecl-dependent.cpp`).
+
+A friend declaration that names a function template *specialization*
+([temp.friend]/1.2, /1.3) does not take part in that agreement: it neither
+gives the specialization `constexpr` or `consteval` nor takes one away,
+whatever it writes, and the specialization has what its template (or its
+explicit specialization) declares (WP-5928). The reason is [temp.friend]/8:
+such a friend shall not use `inline`, `constexpr` or `consteval` at all, so
+leaving the template's specifier out is the only form the text allows. A
+friend that repeats or adds `constexpr` or `consteval` is ill-formed by the
+text and accepted, as in clang and GCC (docs/status/deviations.md). That
+holds for a template-id
+(`friend int f<T>(T);`, `friend int B::f<int>(int);`) and for a member,
+constructor or conversion function specialization the friend's type deduces
+(`friend int B::f(int);`, `friend B::B(int);`), in an ordinary class and in a
+class template, at every compat level; so `data(m)` below is a constant
+expression, and libstdc++'s `<experimental/simd>`, which befriends `__data`
+this way, compiles:
+
+```cpp
+template <class T> struct M;
+template <class T> constexpr int data(const M<T> &);
+template <class T> struct M { friend int data<T>(const M &); T v; };
+```
+
+One friend that names a specialization is compared
+(`friend_specifier_compared`): in a class that is no part of a template (an
+explicit specialization of a class template is none either), one that names an
+*explicit specialization declared before it* writes what that declares, as
+clang and GCC require. There [dcl.constexpr]/1 (every declaration of the
+function has the specifier) and [temp.friend]/8 (this one shall not use it)
+contradict each other when the explicit specialization is `constexpr`; kiln
+follows /1 with both compilers:
+
+```cpp
+template <class T> constexpr int f(T x) { return x; }
+struct A { friend int f<int>(int); };        // valid
+template <> constexpr int f<int>(int x) { return x + 1; }
+struct B { friend int f<int>(int); };        // error
+template <class T> struct C { friend int f<int>(int); }; // accepted
+```
+
+Deviations (docs/status/deviations.md): clang accepts the friend and takes its
+specifier for the specialization, so that `data(m)` is no longer constant, and
+makes the last comparison in a class template too; GCC 14 and 16 accept the
+friend in a class template with kiln's meaning (GCC 13 not where the type
+deduces a member's specialization) and reject every friend that differs in an
+ordinary class. Every other friend is an ordinary redeclaration and is
+compared: a function, a function template, a non-template member (of a class
+template specialization too), a member template, a constructor (WP-3846,
+WP-5928, `class.friend/friend-spec-constexpr-{instantiated,uninstantiated}.cpp`,
+`class.friend/friend-spec-constexpr-{keeps-template,ordinary-class,library-form,pch,module}-run.cpp`,
+`class.friend/friend-spec-constexpr-added-not-constant.cpp`,
+`class.friend/friend-spec-consteval-stays-immediate.cpp`,
+`class.friend/friend-explicit-spec-constexpr-redecl.cpp`,
+`class.friend/friend-explicit-spec-constexpr-class-template-run.cpp`,
+`class.friend/friend-nonspec-constexpr-redecl.cpp`).
+
+A qualified friend function declaration without a template argument list
+([temp.friend]/1; WP-5992, WP-4031) names, in this order: a non-template
+function of the qualifier's class or namespace with the friend's type; else
+the specialization of a function template that the type deduces, as an
+explicit specialization's does ([temp.deduct.decl],
+`declare_deduced_spec_friend`); else nothing, "does not match any
+declaration". Lookup is the qualified declarator's
+(`qualified_ns_friend_templates`): inline namespaces and templates that only
+a friend declaration introduced are seen, using-directives and the templates
+that a using-declaration names are not. A non-template function that a
+using-declaration names is seen: with the friend's parameter types it is the
+error "cannot befriend target of using declaration", as in clang. In a
+namespace that holds also beside a matching template of the namespace's own;
+in a class kiln then takes the class's own template, where clang gives the
+error (WP-6175). The friend defines nothing; it is checked as every friend that
+names a specialization (below) and, for a namespace, for another calling
+convention and `= 0`. Only that specialization gets access. An attribute after
+the declarator-id appertains to the function ([dcl.meaning.general]/1), so the
+friend need not be a definition ([dcl.attr.grammar]/7); it has no effect on the
+specialization.
+
+Of several templates that match, the most specialized one is chosen; without
+one, the friend is the error "ambiguously refers to more than one function
+template" alone. kiln orders them by their parameters and constraints: the
+return type takes no part in the choice yet, except between conversion
+function templates, though [temp.deduct.partial]/3.3 orders by the whole
+function type (WP-6164). So kiln accepts the first friend below and befriends
+`f<int, A>`, where clang and GCC report an ambiguity, and reports each of the
+others as ambiguous, where clang and GCC accept it:
+
+```cpp
+struct A { int z; };
+namespace n1 {
+template <class R, class T> R f(T &);
+template <class... T> int f(T...);
+}
+class S1 { friend int n1::f(A &); };  // accepted, should be an error
+namespace n2 {
+template <class R, class T> R f(T &);
+template <class T> int f(T &);
+}
+class S2 { friend int n2::f(A &); };  // rejected, should be accepted
+template <class U> class S3 { friend int n2::f(S3 &); };
+S3<int> s;                            // rejected, should be accepted
+namespace n4 {
+template <class To, class Fr> To cast(const Fr &);
+template <class Fr> int cast(const Fr &);
+}
+class S4 { friend int ::n4::cast(const S4 &); };  // rejected likewise
+```
+
+In a class template, a friend whose type depends on the class's parameters
+is matched for each specialization of the class, among the functions and
+templates declared by then. One whose type does not is matched at the
+definition, and an error is given there without an instantiation; for a
+namespace it is matched again in each specialization
+(`instantiate_deduced_spec_friend`), and its exception specification compared
+with the function found there, for a class the member's specialization
+stays the friend. GCC 13, 14 and 16.1 accept the friends of a class template
+that name a specialization this way. In a namespace they give it no access; as
+a member of a class GCC 13 gives access to that specialization, and to no
+other, and GCC 14 and 16.1 give none. Tests:
+`temp.friend/qualified-friend-deduced-specialization-*.cpp`,
+`temp.friend/qualified-friend-class-and-class-template-{run,denied}.cpp`.
+
+A friend that names a function template specialization, by a template-id or by
+deduction, is checked further, whatever its specifiers
+(`check_friend_spec_written`, `check_friend_spec_access`; WP-5928):
+
+- a default argument is an error ([temp.friend]/8, [dcl.fct.default]/4), "must
+  be the only declaration", or "must be a definition" when the friend depends
+  on a template parameter;
+- a trailing requires-clause is an error ([temp.friend]/9): "friend
+  specialization cannot have a trailing requires clause unless it declares a
+  function template" for a template-id or a member of a class template
+  specialization, otherwise the error of a non-templated function or, in a
+  class template, of a friend that must be a definition. The friend is
+  dropped, except one that names a special member;
+- its exception specification must match the specialization's
+  ([except.spec]/4), a dependent one in each instantiation. In a class
+  template, a `noexcept(expr)` of a template-id that depends on nothing
+  (`friend int f<int>(int) noexcept(sizeof(int) == 4);`) is compared only when
+  the class template is instantiated; clang compares it at the definition
+  (ill-formed, no diagnostic required, when nothing instantiates it);
+- a member's specialization must be accessible ([class.friend]/9): where the
+  friend is written when it depends on nothing, and in each instantiation of
+  its class.
+
+The last two do not apply to a friend whose class depends on a template
+parameter (`friend int O<T>::I::m(T);`, `friend O<T>::O(T);`): kiln, like
+clang, asks for no access there and does not compare the exception
+specification of a member template's specialization that the type deduces
+(deviation, docs/status/deviations.md). What is still checked: the access to a
+non-template member function with an ordinary name (`friend int O<T>::g(T);`;
+not to a constructor, destructor or conversion function), and the exception
+specification of a non-template member, of a special member and of a
+template-id. clang checks the access and the exception specification of a
+specialization of `O<T>`'s own member template, `friend int O<T>::m(T);`, and
+the access to `O<T>`'s own conversion function, `friend O<T>::operator int();`
+(GCC too), which kiln does not, and does not compare the exception
+specification of a friend `O<T>::O(T)`, which kiln does. A friend `friend int
+O<int>::I::m(T);` names a class that depends on nothing and is checked.
+
+Before WP-5928 a friend that names a member template or a conversion function
+template of a class depending on a template parameter was rejected when its
+`constexpr` or `consteval` differed from the template's. That error also stood
+in for the checks missing here: `friend int O<T>::m(T);` or `friend int
+O<T>::m<T>(T);` for a private `template <class V> constexpr int m(V);` was
+rejected, with a matching specifier it was not. The specifiers are no longer
+compared, so such programs are accepted now whatever the specifiers. The check
+in each instantiation is WP-6069.
+
+All four apply to a friend that names a non-template constructor, destructor
+or conversion function too. A friend that depends on a template parameter only
+in its `noexcept` is compared in each instantiation; clang rejects it at the
+definition whatever the value, and misses a difference in a friend `B::m(T *)`
+whose `noexcept` reads `T`. Tests:
+`class.friend/friend-spec-{default-arg,default-arg-ctor,definition-default-arg}.cpp`,
+`class.friend/friend-spec-requires{,-default-arg,-two-declarators}.cpp`,
+`class.friend/friend-spec-{exception-spec,exception-spec-dependent}.cpp`,
+`class.friend/friend-spec-{private,private-ok}.cpp`,
+`class.friend/friend-spec-access-per-instantiation{,-ok}.cpp`,
+`class.friend/friend-special-member-invalid-member.cpp`,
+`class.friend/friend-spec-{dependent-class,dependent-class-member,concrete-class}.cpp`,
+`class.friend/friend-spec-sibling-member-class.cpp`.
+
+`constinit` on any function or friend function declaration is diagnosed with
+clang's `"constinit can only be used in variable declarations"` ([dcl.constinit]/1,
 `sema_constinit_non_var`; WP-3732, `class.friend/friend-constinit-invalid.cpp`).
 A match in the pattern itself (a member class of the current
 instantiation, `friend M::M(T);`) is also befriended in the pattern, for
@@ -410,6 +588,14 @@ namespace of the definition.
 `private` for `class`, else `public`); cold map `friends: record → ListId`
 (befriended functions' first decls and classes), built at `}`, used only by
 access checks — friend name lookup goes through the namespace table (§2.3).
+A befriended member function of another class (`friend int M::m();`) is a
+redeclaration in `M`'s redeclaration chain whose lexical context is the
+befriending class, so `Ast::members(P)` lists it although it is not a member
+of `P` ([class.friend]/1). Everything that asks what `P` itself declares walks
+`Ast::own_members(P)`, which leaves it out: whether `P` is polymorphic or
+abstract, its layout, vtable and key function, its copy operations and how it
+is passed, its overriders and the hidden-virtual and missing-`override`
+warnings, its allocation functions, and its debug info elements (WP-5993).
 A [temp.friend]/5 friend (`template<class T> friend class A<T>::Member;`,
 `template<class T> friend void A<T>::f();`) is its `FriendDecl` in that list;
 whether it befriends a member of a specialization of `A` is decided by
@@ -2121,7 +2307,11 @@ a port of the clang 19 function it names.
   `less`, `equal` and `greater` ([cmp.categories.pre]; the `equivalent`
   value is not looked up; `strong-ordering-values.cpp`, WP-1497). The implicit `operator==` of a defaulted
   `<=>` ([class.compare.default]/4) is declared at `}`
-  (`declare_implicit_equality`), `default implicit-inline`. With an
+  (`declare_implicit_equality`), `default implicit-inline`. It has the
+  `<=>`'s trailing requires-clause as it stands, so that clause names the
+  `<=>`'s parameters: a constraint check of the `==` takes those as the
+  parameters in scope (`implicit_equality_source`, WP-5795,
+  `implicit-eq-names-parameter{,-unsatisfied}.cpp`). With an
   explicit object parameter the object parameter is the first of the two
   compared ones, so `(this C, C)` by value is valid like
   `(this const C&, const C&)` and a mixed pair is the "must have the same
@@ -2756,7 +2946,7 @@ the `-Wdangling-gsl` extensions to more `std` members and the
 | copy-init from `T`/derived | elision for prvalue `T`; else copy/move ctor (derived glvalue: `DerivedToBase` then ctor) |
 | copy-init from other type | user-defined conversion (S3O): `ConstructorConversion` around `CXXConstructExpr`, or `UserDefinedConversion` around the conversion call; `explicit` ctors excluded (`no viable conversion from 'int' to 'T4'` + candidate notes incl. `explicit constructor is not a candidate`) |
 | list-init, aggregate | `InitListExpr`: C++17 base elements first (each initialized from its element, brace elision applies), then fields; designated initializers name direct members only, bases are then initialized from `{}`. A base element's outermost constructor call is `NonVirtualBase` (clang `EK_Base`; codegen calls C2) when it copies/moves a source of the base or a derived class (a same-class prvalue is materialized first, §5.5) or braced/value-initializes (or fills) a non-aggregate base (`as_base_subobject`); a converting constructor's temporary (`D{5, 6}`) stays `Complete`. Paren aggregate init does the same |
-| list-init, non-aggregate | at `-fclang-compat<22` (clang 19) in C++11 and later, a single undesignated element of `T` or a derived class first (DR1467 as clang 19 applies it to every class): initialized from it as from `T x = e` (copy-list) or `T x(e)` (direct-list), so no initializer-list ctor is considered and a copy-list init never picks an explicit ctor; the elided prvalue carries no `InitListExpr` wrapper and the ctor no `list` flag (clang's `RewrapReferenceInitList` / `IsInitListCopy`, a dump-only deviation shared with the aggregate case). Otherwise [over.match.list] two phases (initializer-list ctors, then all ctors); `CXXConstructExpr` with `list`; narrowing as M2; a nested braced-init-list element (`G g{{1, 2}}`) is a braced call argument converted by [over.ics.list] (WP-152); designators remain `sema_unsupported`. At `-fclang-compat>=22` (clang 20+, CWG2137 [over.match.list], [over.ics.list]) the shortcut is gone: [over.match.list] runs first, so `B{b}` picks `B(std::initializer_list<B>)`; only when no initializer-list ctor is viable, a single element that is a prvalue of `T` (cv-unqualified same class) initializes the object directly (elision, [dcl.init.general]/17.6.1), outside base-subobject init. Tests: `dcl.init.list/dr1467-single-element{,-clang19}.cpp` |
+| list-init, non-aggregate | at `-fclang-compat<22` (clang 19) in C++11 and later, a single undesignated element of `T` or a derived class first (DR1467 as clang 19 applies it to every class): initialized from it as from `T x = e` (copy-list) or `T x(e)` (direct-list), so no initializer-list ctor is considered and a copy-list init never picks an explicit ctor; the copy is flagged `list` and is a `CXXTemporaryObjectExpr` for a written `T{x}`, else a `CXXConstructExpr` (WP-5987: the substitution takes a list-flagged `CXXConstructExpr` for a list without a type, `Substituter::braced_source`, so `f<U>(T{x})` in a template would be instantiated as `f<U>({x})`); the elided prvalue carries no `InitListExpr` wrapper (clang's `RewrapReferenceInitList` / `IsInitListCopy`, a dump-only deviation shared with the aggregate case). Otherwise [over.match.list] two phases (initializer-list ctors, then all ctors); `CXXConstructExpr` with `list`; narrowing as M2; a nested braced-init-list element (`G g{{1, 2}}`) is a braced call argument converted by [over.ics.list] (WP-152); designators remain `sema_unsupported`. At `-fclang-compat>=22` (clang 20+, CWG2137 [over.match.list], [over.ics.list]) the shortcut is gone: [over.match.list] runs first, so `B{b}` picks `B(std::initializer_list<B>)`; only when no initializer-list ctor is viable, a single element that is a prvalue of `T` (cv-unqualified same class) initializes the object directly (elision, [dcl.init.general]/17.6.1), outside base-subobject init. Tests: `dcl.init.list/dr1467-single-element{,-clang19}.cpp`, `temp.dep.expr/braced-temporary-of-same-class-*.cpp` |
 | reference to class | derived-to-base glvalue binding, else temporary through conversion (`materialize_temporary`, §5.3) |
 
 ### 5.7 `std::initializer_list`
@@ -3812,7 +4002,9 @@ access, out-of-line declarator scope.**
   entering both class and namespace qualifier scopes for unqualified name
   lookup (standard-over-clang for namespace-qualified friends per C++23
   [basic.lookup.unqual]/6, matching GCC 16), pushing the scopes from the
-  qualifier's context to the current one (`push_scopes_between`) and
+  qualifier's context to the current one (`push_scopes_between`; a linkage
+  specification or `export` block on the way is entered as a transparent
+  scope, at which lookup does not stop, WP-5997) and
   setting `Sema.ctx` to the qualifier's definition
   (`Sema.declarator_records`, which records `friend` and the pre-declarator
   `saved_ctx` so `tag_decl_context` unwinds qualified friend scopes to the

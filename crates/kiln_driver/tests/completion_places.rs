@@ -158,8 +158,14 @@ fn token_at<'a>(text: &'a str, at: &str) -> Option<&'a str> {
 /// The places of the `uf<A *>` choices of a dump, with the token at each
 /// instead of its position: `tokenless:type-query[++]`.
 fn places(text: &str, dump: &str) -> Vec<String> {
+    places_of("partial:uf@", text, dump)
+}
+
+/// The same for the keys that begin with `key`.
+fn places_of(key: &str, text: &str, dump: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for l in dump.lines().filter(|l| l.starts_with("keys  key=partial:uf@")) {
+    let of_key = |l: &&str| l.strip_prefix("keys  key=").is_some_and(|k| k.starts_with(key));
+    for l in dump.lines().filter(of_key) {
         let Some((_, place)) = l.split_once(" place=") else { continue };
         let place = match place.split_once('@') {
             // A key inside another one's substitution.
@@ -578,8 +584,9 @@ fn a_completion_in_a_constraint_is_refused_with_its_reason() {
 }
 
 /// Rejected programs: the members of `uf<A *>`, the rest of the program, the
-/// one error, and the places of the choice.
-const REJECTED: [(&str, &str, &str, &[&str]); 8] = [
+/// one error, and the places of the choice; after `sat`, those of the
+/// constraint of an `operator co_await`.
+const REJECTED: [(&str, &str, &str, &[&str]); 10] = [
     (
         "bool await_ready(); void await_suspend(std::coroutine_handle<>);",
         "Co f(C &r) { co_await r; }",
@@ -609,6 +616,34 @@ const REJECTED: [(&str, &str, &str, &[&str]); 8] = [
         "struct W { C &operator co_await(); };\nCo f(W &r) { co_await r; }",
         "no member named 'await_resume'",
         &["tokenless:type-query[co_await]"],
+    ),
+    // `await_transform` chose `ug<A *>`, whose `operator co_await` gives the
+    // awaiter: the choice that the awaitable holds.
+    (
+        "bool await_ready(); void await_suspend(std::coroutine_handle<>);",
+        "template <class F> struct ug;\n\
+         template <class A> struct ug<A *> { C &operator co_await(); };\n\
+         struct T { struct promise_type : Co::promise_type {\n\
+         T get_return_object(); ug<int *> &await_transform(C); }; };\n\
+         T f(C *p) { co_await *p; }",
+        "no member named 'await_resume'",
+        &["tokenless:type-query[co_await]"],
+    ),
+    // The key of a constraint that the awaiter's call holds.
+    (
+        "bool await_ready(); void await_suspend(std::coroutine_handle<>);",
+        "struct G { };\n\
+         template <class T> constexpr int vt = 0;\n\
+         template <class T> constexpr int vt<T *> = 1;\n\
+         template <class U> C &operator co_await(U &) requires (vt<U *> == 1);\n\
+         Co f(G g) { co_await g; }",
+        "no member named 'await_resume'",
+        &[
+            "tokenless:type-query[co_await]",
+            "sat tokenless:promise-final-suspend[f]",
+            "sat tokenless:promise-initial-suspend[f]",
+            "sat unplaced reason=unswept:hook",
+        ],
     ),
     (
         "int x;",
@@ -653,6 +688,8 @@ fn a_rejected_program_has_one_error_and_its_places() {
             assert!(bare(&o.stdout).is_none(), "{level}: {text}{}", o.stdout);
             let mut got = places(&text, &o.stdout);
             got.retain(|p| p != "unplaced reason=unrecorded-selection");
+            let sat = places_of("sat:operator co_await@", &text, &o.stdout);
+            got.extend(sat.into_iter().map(|p| format!("sat {p}")));
             assert_eq!(got, want, "{level}: {text}");
         }
     }

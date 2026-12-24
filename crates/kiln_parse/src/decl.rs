@@ -639,9 +639,7 @@ impl Parser<'_, '_> {
         }
         let rbrace = if self.at(Punct::RBrace) { end } else { Loc::INVALID };
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);
-        if self.ext_on() {
-            self.ext_namespace_rows(&opened, &name_spans, open, rbrace, begin);
-        }
+        self.ext_namespace_rows(&opened, &name_spans, open, rbrace, begin);
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);
         }
@@ -846,6 +844,9 @@ impl Parser<'_, '_> {
             self.lead_decl_attrs = outer;
             self.lead_decl_had_attrs = outer_had;
             self.lead_decl_other_attrs = outer_other;
+            if let Some(ls) = ls {
+                self.s.note_lexical_body(ls, loc, self.prev_lo());
+            }
         }
         self.ext_locus(ls, loc);
         self.ext_finish_one(ls, begin);

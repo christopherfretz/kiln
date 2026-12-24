@@ -298,16 +298,36 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
-/// Version 249 (WP-5838) has the layout of version 238 and requires the charge
+/// Version 242 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Older images hold the earlier roots.
+/// Version 256 (WP-5556): constants that a source-location builtin inside a
+/// macro invocation went into (array bounds, template arguments, `constexpr`
+/// variables) are those of the invocation's last token. Older images hold
+/// those of its start and must replay.
+/// Version 259 (WP-5579) carries the written qualifiers of
+/// pseudo-destructors (`pseudo_dtors`, after `dtor_companions`) in `refs`.
+/// Version 260 (WP-5693) keeps the layout. The `order_dependent` flag of a
+/// key's spelling record compares template parameters by identity (position,
+/// or place where they are written) and not by name: an older image can lack
+/// the flag for two parameters of one name, and can hold it for a mere
+/// difference in names.
+/// Version 261 (WP-5745) carries what a substitution key skipped
+/// (§18.14.15) and what its certificate leaves out (§18.14.11), behind two
+/// more key flags.
+/// Version 262 (WP-5838) has the layout of version 261 and requires the charge
 /// of a bare missing place in its key's account (spec/ast.md §18.14.12). An
 /// older image can hold such a key with an account of zero, which is malformed
 /// here: its source capsule is replayed instead.
-/// Version 251 (WP-5819) has the layout of version 249. In it, a choice made by
+/// Version 263 (WP-5763) carries the candidates each resolved call and
+/// operator had (`AdlSetRec::found`, `cand_rows`, `token_less_cand_rows`) in
+/// `refs`: an older image has none, which would read as "not recorded".
+/// Version 264 (WP-5819) has the layout of version 263. In it, a choice made by
 /// a completion that no type names (`++p`, `p[1]`) has a place, so the bare
 /// missing place of a key is a defect. An older image can hold such a key for
 /// valid code, which the self-check of a dump rejects: its source capsule is
 /// replayed instead.
-pub const IMAGE_VERSION: u32 = 251;
+pub const IMAGE_VERSION: u32 = 264;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6774,6 +6794,14 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             profile_texprs: FxHashMap::default(),
         })
     }
+
+    /// [`Writer::collect`], failed by a refusal a caller went on without
+    /// ([`body::BodyState::pseudo_dtor_refused`]). That refusal came before
+    /// any other the collection stopped at, so it is the reason.
+    fn collect_image(&mut self) -> W<()> {
+        let collected = self.collect();
+        if self.bs.pseudo_dtor_refused { Err(body::PSEUDO_DTOR_IN_TYPE) } else { collected }
+    }
 }
 
 /// The declaration kinds the image carries; the fallback reason for the
@@ -6859,7 +6887,7 @@ impl Sema<'_, '_> {
             Ok(w) => w,
             Err(why) => return none(why),
         };
-        if let Err(why) = w.collect() {
+        if let Err(why) = w.collect_image() {
             return none(why);
         }
         (w.img.files, w.img.slocs) = w.lt.into_inner().finish();
@@ -6891,7 +6919,7 @@ impl Sema<'_, '_> {
                 return Some(out);
             }
         };
-        if let Err(why) = w.collect() {
+        if let Err(why) = w.collect_image() {
             out.unit = Some(why);
         }
         out.module.clone_from(&w.img.module);
@@ -7028,7 +7056,10 @@ impl Sema<'_, '_> {
         // The matches the records re-run are the unit's: their keys come
         // from the image (spec/ast.md §18.14.5).
         self.key_scopes.image_builds += 1;
+        // The records do not say where a class is written (spec/ast.md §6.1).
+        let mark = self.ast.image_mark();
         self.build_image_records(img, main, files);
+        self.ast.note_restored_from_image(mark);
         self.key_scopes.image_builds -= 1;
         if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
             let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);
@@ -8684,6 +8715,9 @@ mod tests {
         assert!(!img.gated.is_empty());
         let bytes = encode(&img);
         assert_eq!(decode(&bytes), Ok(img));
+        // Version 225, without the candidates of successful calls (WP-5763).
+        let old = [&225u32.to_le_bytes()[..], &bytes[4..]].concat();
+        assert_eq!(decode(&old), bad("unsupported version"));
     }
 
     #[test]

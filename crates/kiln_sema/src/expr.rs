@@ -2175,7 +2175,8 @@ impl Sema<'_, '_> {
     }
 
     pub(crate) fn find_attr(&self, d: DeclId, kind: AttrKind) -> Option<AttrId> {
-        let mut cur = Some(d);
+        let own = self.ast.class_keeps_own_attrs(d);
+        let mut cur = Some(if own { self.ast.definition(d).unwrap_or(d) } else { d });
         let mut n = 0;
         while let Some(x) = cur {
             if let Some(a) = self
@@ -2187,7 +2188,7 @@ impl Sema<'_, '_> {
                 return Some(a);
             }
             n += 1;
-            if n > 4096 {
+            if own || n > 4096 {
                 break;
             }
             cur = self.ast.prev(x);
@@ -8254,6 +8255,9 @@ impl Sema<'_, '_> {
             return self.recover_err(&[base], loc);
         }
         let base = self.resolve_single_overload_candidate(base);
+        // Before either recovery below, which calls a function named without a
+        // call: the written `->` is applied to the function, not to the call.
+        self.note_applied_arrow(base, arrow);
         if let Some(call) = self.member_base_needs_call(base, arrow) {
             return self.act_on_member_in_kw(
                 call,
@@ -8368,7 +8372,10 @@ impl Sema<'_, '_> {
     ) -> Result<(ExprId, bool), ExprId> {
         if arrow && self.ast.types.as_record(self.ety(base)).is_some() {
             match self.arrow_base(base, op_loc) {
-                crate::overload::arrow::ArrowBase::Arrow(e) => Ok((e, true)),
+                crate::overload::arrow::ArrowBase::Arrow(e) => {
+                    self.note_applied_arrow_chain(e);
+                    Ok((e, true))
+                }
                 crate::overload::arrow::ArrowBase::Dot => Ok((base, false)),
                 crate::overload::arrow::ArrowBase::Err => Err(self.recover_err(&[base], loc)),
             }

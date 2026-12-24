@@ -1023,12 +1023,19 @@ fn regression_gate_written_refs_corpus_orphans() {
     // as the argument of an alias template's reference template parameter
     // (`SN2<SM2<Meta>::s>`, lines 261, 283 and 366), an extent no walk
     // reaches. 80 since late-charge-selection.cpp: the same form once per
-    // section (`YB1<SB1<IC<long, 0>>::s>` and its three twins). 81 since
-    // subst-place-completing-tokens.cpp (the files before it count 79): the
+    // section (`YB1<SB1<IC<long, 0>>::s>` and its three twins). 110 since
+    // failed-attempt-arrow.cpp (11: ten nodes of the `x->` of an overloaded
+    // `operator->`, one `x->template g`) and failed-attempt-root-slots.cpp
+    // (20: the `T(x)` or `T{x}` of a `new`), nodes of an instantiated
+    // attempt that no walk reaches, the same without its fix (WP-5648). 126
+    // since failed-attempt-arrow-object.cpp: nine `x->T::template size` and
+    // seven `x->` of an overloaded `operator->`, again nodes of an attempt
+    // and the same without its fix (WP-5648). 128 since
+    // subst-place-completing-tokens.cpp: the
     // two string literals of `asm("" : : "m"(r))` (line 33), which the
     // statement keeps as text and not as expressions (spec/ast.md, table of
     // the nodes left unattached, category 2); the operand `r` is reached.
-    const MAX_EXTENT_ORPHANS: usize = 81;
+    const MAX_EXTENT_ORPHANS: usize = 128;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;

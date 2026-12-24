@@ -433,8 +433,8 @@
 131:63-131:64  type  'A' -> A@131:35 in=(anonymous)@131:64
 132:57-132:70  expr  'x_addr_mf_ret' -> (dependent) in=x_addr_mf_A@132:26 held def=1+adl
 132:57-132:70  expr  'x_addr_mf_ret' def=x_addr_mf_ret@131:40
-132:57-132:70  expr  'x_addr_mf_ret' -> x_addr_mf_ret<IC<int, 2>, x_addr_mf_S, int>@131:40 found=x_addr_mf_ret@131:40 spec=x_addr_mf_A@132:26 adl-ns= routes=ord(::->x_addr_mf_ret@131:40)
-132:57-132:70  expr  'x_addr_mf_ret' -> x_addr_mf_ret<IC<int, 2>, x_addr_mf_S, int>@131:40 found=x_addr_mf_ret@131:40 key=alias:x_addr_mf_A@132:26<int> adl-ns= routes=ord(::->x_addr_mf_ret@131:40)
+132:57-132:70  expr  'x_addr_mf_ret' -> x_addr_mf_ret<IC<int, 2>, x_addr_mf_S, int>@131:40 found=x_addr_mf_ret@131:40 spec=x_addr_mf_A@132:26 adl-ns= routes=ord(::->x_addr_mf_ret@131:40) cand=adl()+incomplete:unsearched
+132:57-132:70  expr  'x_addr_mf_ret' -> x_addr_mf_ret<IC<int, 2>, x_addr_mf_S, int>@131:40 found=x_addr_mf_ret@131:40 key=alias:x_addr_mf_A@132:26<int> adl-ns= routes=ord(::->x_addr_mf_ret@131:40) cand=adl()+incomplete:unsearched
 132:72-132:83  nns  'x_addr_mf_S' -> x_addr_mf_S@130:8 in=x_addr_mf_A@132:26 routes=ord(::->x_addr_mf_S@130:8)
 132:87-132:88  type  'T' -> T@132:17 in=x_addr_mf_A@132:26
 132:85-132:86  expr  'f' -> (dependent) q=132:72 in=x_addr_mf_A@132:26 def=1
@@ -534,8 +534,8 @@
 152:63-152:64  type  'A' -> A@152:35 in=(anonymous)@152:64
 153:57-153:70  expr  'x_addr_mc_ret' -> (dependent) in=x_addr_mc_A@153:26 held def=1+adl
 153:57-153:70  expr  'x_addr_mc_ret' def=x_addr_mc_ret@152:40
-153:57-153:70  expr  'x_addr_mc_ret' -> x_addr_mc_ret<IC<int, 2>, x_addr_mc_S<int>, int>@152:40 found=x_addr_mc_ret@152:40 spec=x_addr_mc_A@153:26 adl-ns= routes=ord(::->x_addr_mc_ret@152:40)
-153:57-153:70  expr  'x_addr_mc_ret' -> x_addr_mc_ret<IC<int, 2>, x_addr_mc_S<int>, int>@152:40 found=x_addr_mc_ret@152:40 key=alias:x_addr_mc_A@153:26<int> adl-ns= routes=ord(::->x_addr_mc_ret@152:40)
+153:57-153:70  expr  'x_addr_mc_ret' -> x_addr_mc_ret<IC<int, 2>, x_addr_mc_S<int>, int>@152:40 found=x_addr_mc_ret@152:40 spec=x_addr_mc_A@153:26 adl-ns= routes=ord(::->x_addr_mc_ret@152:40) cand=adl()+incomplete:unsearched
+153:57-153:70  expr  'x_addr_mc_ret' -> x_addr_mc_ret<IC<int, 2>, x_addr_mc_S<int>, int>@152:40 found=x_addr_mc_ret@152:40 key=alias:x_addr_mc_A@153:26<int> adl-ns= routes=ord(::->x_addr_mc_ret@152:40) cand=adl()+incomplete:unsearched
 153:84-153:85  type  'T' -> T@153:17 in=x_addr_mc_A@153:26
 153:72-153:83  nns  'x_addr_mc_S' -> x_addr_mc_S@151:27 in=x_addr_mc_A@153:26 routes=ord(::->x_addr_mc_S@151:27)
 153:99-153:100  type  'T' -> T@153:17 in=x_addr_mc_A@153:26
@@ -603,8 +603,8 @@
 172:50-172:51  nns  'C' -> C@172:26 in=(anonymous)@172:54
 173:59-173:74  expr  'x_addr_ovsm_ret' -> (dependent) in=x_addr_ovsm_A@173:26 held def=1+adl
 173:59-173:74  expr  'x_addr_ovsm_ret' def=x_addr_ovsm_ret@172:31
-173:59-173:74  expr  'x_addr_ovsm_ret' -> x_addr_ovsm_ret<IC<int, 2>, x_addr_ovsm_S>@172:31 found=x_addr_ovsm_ret@172:31 spec=x_addr_ovsm_A@173:26 how=both adl-ns=:: adl-cls=IC@26:32 adl-bring=::<-IC@26:32 routes=ord(::->x_addr_ovsm_ret@172:31),adl-ns(::->x_addr_ovsm_ret@172:31)
-173:59-173:74  expr  'x_addr_ovsm_ret' -> x_addr_ovsm_ret<IC<int, 2>, x_addr_ovsm_S>@172:31 found=x_addr_ovsm_ret@172:31 key=alias:x_addr_ovsm_A@173:26<int> how=both adl-ns=:: adl-cls=IC@26:32 adl-bring=::<-IC@26:32 routes=ord(::->x_addr_ovsm_ret@172:31),adl-ns(::->x_addr_ovsm_ret@172:31)
+173:59-173:74  expr  'x_addr_ovsm_ret' -> x_addr_ovsm_ret<IC<int, 2>, x_addr_ovsm_S>@172:31 found=x_addr_ovsm_ret@172:31 spec=x_addr_ovsm_A@173:26 how=both adl-ns=:: adl-cls=IC@26:32 adl-bring=::<-IC@26:32 routes=ord(::->x_addr_ovsm_ret@172:31),adl-ns(::->x_addr_ovsm_ret@172:31) cand=adl(x_addr_ovsm_ret@172:31)+incomplete:unsearched
+173:59-173:74  expr  'x_addr_ovsm_ret' -> x_addr_ovsm_ret<IC<int, 2>, x_addr_ovsm_S>@172:31 found=x_addr_ovsm_ret@172:31 key=alias:x_addr_ovsm_A@173:26<int> how=both adl-ns=:: adl-cls=IC@26:32 adl-bring=::<-IC@26:32 routes=ord(::->x_addr_ovsm_ret@172:31),adl-ns(::->x_addr_ovsm_ret@172:31) cand=adl(x_addr_ovsm_ret@172:31)+incomplete:unsearched
 173:76-173:89  nns  'x_addr_ovsm_S' -> x_addr_ovsm_S@168:8 in=x_addr_ovsm_A@173:26 routes=ord(::->x_addr_ovsm_S@168:8)
 173:93-173:94  type  'T' -> T@173:17 in=x_addr_ovsm_A@173:26
 173:91-173:92  expr  'f' -> (dependent) q=173:76 in=x_addr_ovsm_A@173:26 def=2
@@ -701,7 +701,7 @@ keys  key=alias:x_addr_mc_A@153:26<int> delegation=partial:PS@38:38<int, x_addr_
 keys  key=alias:x_addr_mc_A@153:26<int> place=written:nns@154:15
 keys  key=alias:x_addr_mc_A@153:26<int> made=spec:153:105-153:110 expr 'value' -> IC<int, 2>::value@26:56 spec=x_addr_mc_A@153:26 routes=member(IC<int, 2>@26:32->IC<int, 2>::value@26:56)
 keys  key=alias:x_addr_mc_A@153:26<int> made=spec:153:111-153:112 operator '+' -> (builtin) spec=x_addr_mc_A@153:26 how=builtin routes=none
-keys  key=alias:x_addr_mc_A@153:26<int> made=spec:153:57-153:70 expr 'x_addr_mc_ret' -> x_addr_mc_ret<IC<int, 2>, x_addr_mc_S<int>, int>@152:40 found=x_addr_mc_ret@152:40 spec=x_addr_mc_A@153:26 adl-ns= routes=ord(::->x_addr_mc_ret@152:40)
+keys  key=alias:x_addr_mc_A@153:26<int> made=spec:153:57-153:70 expr 'x_addr_mc_ret' -> x_addr_mc_ret<IC<int, 2>, x_addr_mc_S<int>, int>@152:40 found=x_addr_mc_ret@152:40 spec=x_addr_mc_A@153:26 adl-ns= routes=ord(::->x_addr_mc_ret@152:40) cand=adl()+incomplete:unsearched
 keys  key=alias:x_addr_mc_A@153:26<int> made=spec:153:71-153:72 operator '&' -> (builtin) spec=x_addr_mc_A@153:26 how=builtin routes=none
 keys  key=alias:x_addr_mc_A@153:26<int> made=spec:153:97-153:98 expr 'f' -> x_addr_mc_S<int>::f<int>@151:65 found=x_addr_mc_S<int>::f@151:65 spec=x_addr_mc_A@153:26
 keys  key=alias:x_addr_mc_A@153:26<int> root[0]=IC<int, decltype(x_addr_mc_ret(&x_addr_mc_S<int>::f<int>))::value + 0>
@@ -719,7 +719,7 @@ keys  key=alias:x_addr_mcs_A@146:26<int> unaccounted-misses=1
 keys  key=alias:x_addr_mf_A@132:26<int> rows=5 unaccounted=1 cert=0
 keys  key=alias:x_addr_mf_A@132:26<int> delegation=partial:PS@38:38<int, x_addr_mf, void>
 keys  key=alias:x_addr_mf_A@132:26<int> place=written:nns@133:15
-keys  key=alias:x_addr_mf_A@132:26<int> made=spec:132:57-132:70 expr 'x_addr_mf_ret' -> x_addr_mf_ret<IC<int, 2>, x_addr_mf_S, int>@131:40 found=x_addr_mf_ret@131:40 spec=x_addr_mf_A@132:26 adl-ns= routes=ord(::->x_addr_mf_ret@131:40)
+keys  key=alias:x_addr_mf_A@132:26<int> made=spec:132:57-132:70 expr 'x_addr_mf_ret' -> x_addr_mf_ret<IC<int, 2>, x_addr_mf_S, int>@131:40 found=x_addr_mf_ret@131:40 spec=x_addr_mf_A@132:26 adl-ns= routes=ord(::->x_addr_mf_ret@131:40) cand=adl()+incomplete:unsearched
 keys  key=alias:x_addr_mf_A@132:26<int> made=spec:132:71-132:72 operator '&' -> (builtin) spec=x_addr_mf_A@132:26 how=builtin routes=none
 keys  key=alias:x_addr_mf_A@132:26<int> made=spec:132:85-132:86 expr 'f' -> x_addr_mf_S::f<int>@130:46 found=x_addr_mf_S::f@130:46 spec=x_addr_mf_A@132:26
 keys  key=alias:x_addr_mf_A@132:26<int> made=spec:132:93-132:98 expr 'value' -> IC<int, 2>::value@26:56 spec=x_addr_mf_A@132:26 routes=member(IC<int, 2>@26:32->IC<int, 2>::value@26:56)
@@ -811,7 +811,7 @@ keys  key=alias:x_addr_ovsm_A@173:26<int> rows=5 unaccounted=1 cert=0
 keys  key=alias:x_addr_ovsm_A@173:26<int> delegation=partial:PS@38:38<int, x_addr_ovsm, void>
 keys  key=alias:x_addr_ovsm_A@173:26<int> place=written:nns@174:15
 keys  key=alias:x_addr_ovsm_A@173:26<int> made=spec:173:105-173:106 operator '+' -> (builtin) spec=x_addr_ovsm_A@173:26 how=builtin routes=none
-keys  key=alias:x_addr_ovsm_A@173:26<int> made=spec:173:59-173:74 expr 'x_addr_ovsm_ret' -> x_addr_ovsm_ret<IC<int, 2>, x_addr_ovsm_S>@172:31 found=x_addr_ovsm_ret@172:31 spec=x_addr_ovsm_A@173:26 how=both adl-ns=:: adl-cls=IC@26:32 adl-bring=::<-IC@26:32 routes=ord(::->x_addr_ovsm_ret@172:31),adl-ns(::->x_addr_ovsm_ret@172:31)
+keys  key=alias:x_addr_ovsm_A@173:26<int> made=spec:173:59-173:74 expr 'x_addr_ovsm_ret' -> x_addr_ovsm_ret<IC<int, 2>, x_addr_ovsm_S>@172:31 found=x_addr_ovsm_ret@172:31 spec=x_addr_ovsm_A@173:26 how=both adl-ns=:: adl-cls=IC@26:32 adl-bring=::<-IC@26:32 routes=ord(::->x_addr_ovsm_ret@172:31),adl-ns(::->x_addr_ovsm_ret@172:31) cand=adl(x_addr_ovsm_ret@172:31)+incomplete:unsearched
 keys  key=alias:x_addr_ovsm_A@173:26<int> made=spec:173:75-173:76 operator '&' -> (builtin) spec=x_addr_ovsm_A@173:26 how=builtin routes=none
 keys  key=alias:x_addr_ovsm_A@173:26<int> made=spec:173:91-173:92 expr 'f' -> x_addr_ovsm_S::f<int>@169:57 found=x_addr_ovsm_S::f@169:57 spec=x_addr_ovsm_A@173:26
 keys  key=alias:x_addr_ovsm_A@173:26<int> made=spec:173:99-173:104 expr 'value' -> IC<int, 2>::value@26:56 spec=x_addr_ovsm_A@173:26 routes=member(IC<int, 2>@26:32->IC<int, 2>::value@26:56)
@@ -828,7 +828,9 @@ keys  key=alias:x_addr_ovt_A@78:26<int> made=spec:78:99-78:100 operator '+' -> (
 keys  key=alias:x_addr_ovt_A@78:26<int> root[0]=IC<int, decltype(x_addr_ovt_ret(&x_addr_ovt_f<int>))::value + 0>
 keys  key=alias:x_addr_ovt_A@78:26<int> unaccounted-misses=1
 keys  key=alias:x_addr_ovtp_A@86:26<int> rows=5 unaccounted=1 cert=0
+keys  key=alias:x_addr_ovtp_A@86:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:x_addr_ovtp_A@86:26<int> delegation=partial:PS@38:38<int, x_addr_ovtp, void>
+keys  key=alias:x_addr_ovtp_A@86:26<int> delegation=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1
 keys  key=alias:x_addr_ovtp_A@86:26<int> place=written:nns@87:15
 keys  key=alias:x_addr_ovtp_A@86:26<int> made=spec:86:102-86:103 operator '+' -> (builtin) spec=x_addr_ovtp_A@86:26 how=builtin routes=none
 keys  key=alias:x_addr_ovtp_A@86:26<int> made=spec:86:59-86:74 expr 'x_addr_ovtp_ret' -> x_addr_ovtp_ret<IC<int, 2>, int>@85:31 found=x_addr_ovtp_ret@85:31 spec=x_addr_ovtp_A@86:26 how=both adl-ns=:: adl-cls=IC@26:32 adl-bring=::<-IC@26:32 routes=ord(::->x_addr_ovtp_ret@85:31),adl-ns(::->x_addr_ovtp_ret@85:31)
@@ -846,6 +848,13 @@ keys  key=alias:x_addr_warm_A@70:26<int> made=spec:70:76-70:89 expr 'x_addr_warm
 keys  key=alias:x_addr_warm_A@70:26<int> made=spec:70:96-70:101 expr 'value' -> IC<int, 2>::value@26:56 spec=x_addr_warm_A@70:26 routes=member(IC<int, 2>@26:32->IC<int, 2>::value@26:56)
 keys  key=alias:x_addr_warm_A@70:26<int> root[0]=IC<int, decltype(x_addr_warm_ret(&x_addr_warm_f<int>))::value + 0>
 keys  key=alias:x_addr_warm_A@70:26<int> unaccounted-misses=1
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 rows=0 unaccounted=1 failed cert=0
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 skipped-reason=unknown:1
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 skipped-at=84:18 reason=unknown
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 fail=sema_template_arg_must_be_expr
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 place=spec:expr@86:59 in=x_addr_ovtp_A@86:26
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 place=subst:alias:x_addr_ovtp_A@86:26<int>
 keys  key=partial:PS@38:38<int, x_addr, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PS@38:38<int, x_addr, void> fail=sema_typename_nested_not_found at=38:81
 keys  key=partial:PS@38:38<int, x_addr, void> delegation=sat:Cw@35:28<Wrap<int>>

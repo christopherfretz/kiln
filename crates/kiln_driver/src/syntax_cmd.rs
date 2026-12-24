@@ -20,6 +20,7 @@ use kiln_sema::target::Target;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::front_end::Hooks;
+use crate::gcc_selection::GccSelection;
 use crate::pp_cmd::{Job, JobResult, PpInputs};
 use crate::{SharedWriter, make_engine};
 
@@ -28,7 +29,7 @@ use crate::{SharedWriter, make_engine};
 pub struct SyntaxJob<'j>(pub Job<'j>);
 
 /// The dump options of `-fdump-ast=<opts>` (`ids`, `locs`, `canonical`,
-/// `implicit`, `all-files`), or the unknown option.
+/// `implicit`, `all-files`, `lexical`), or the unknown option.
 pub fn dump_options<'a>(
     opts: &str,
     filter: Option<String>,
@@ -48,6 +49,7 @@ pub fn dump_options<'a>(
             "canonical" => d.canonical_types = true,
             "implicit" => d.implicit = true,
             "all-files" => d.all_files = true,
+            "lexical" => d.lexical = true,
             _ => return Err(o.to_owned()),
         }
     }
@@ -389,6 +391,9 @@ impl SyntaxJob<'_> {
             drain_inst_chains: a.drain_inst_chains,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
+            verify_lexical_lists: crate::env::verify_lexical_lists(&a.env),
+            fault_lexical_lists: crate::env::fault_lexical_lists(&a.env),
+            verify_held_vars: crate::env::verify_held_vars(&a.env),
             decl_extents: a.decl_extents,
             ns_layout: !a.no_ns_layout,
             clause_extents: a.clause_extents,
@@ -712,6 +717,7 @@ impl SyntaxJob<'_> {
                 main: main_id,
                 args: job.args,
                 search_identity,
+                gcc: GccSelection::of(job.args, job.toolchain),
             };
             h.see(&unit, &mut pp);
         }
@@ -757,6 +763,7 @@ impl SyntaxJob<'_> {
         }
         if a.dump_written_refs {
             tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
+            tu.ast.written_refs.set_entity_dump(a.dump_key_entities);
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
         if a.dump_selection_coverage {

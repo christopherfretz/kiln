@@ -1,0 +1,227 @@
+16:3-16:4  type  'A' -> n::A@13:8 in=n::A::operator+=@16:6 how=injected
+16:17-16:18  type  'I' -> n::I@9:8 in=(anonymous)@16:18 routes=ord(n@8:11->n::I@9:8)
+17:3-17:4  type  'A' -> n::A@13:8 in=n::A::operator=@17:6 how=injected
+17:16-17:17  type  'I' -> n::I@9:8 in=(anonymous)@17:17 routes=ord(n@8:11->n::I@9:8)
+18:18-18:19  type  'I' -> n::I@9:8 in=(anonymous)@18:19 routes=ord(n@8:11->n::I@9:8)
+19:18-19:19  type  'I' -> n::I@9:8 in=(anonymous)@19:19 routes=ord(n@8:11->n::I@9:8)
+19:21-19:22  type  'A' -> n::A@13:8 in=(anonymous)@19:22 how=injected
+20:18-20:19  type  'A' -> n::A@13:8 in=(anonymous)@20:19 how=injected
+20:21-20:22  type  'I' -> n::I@9:8 in=(anonymous)@20:22 routes=ord(n@8:11->n::I@9:8)
+21:18-21:19  type  'I' -> n::I@9:8 in=(anonymous)@21:19 routes=ord(n@8:11->n::I@9:8)
+21:21-21:22  type  'I' -> n::I@9:8 in=(anonymous)@21:22 routes=ord(n@8:11->n::I@9:8)
+22:18-22:19  type  'I' -> n::I@9:8 in=(anonymous)@22:19 routes=ord(n@8:11->n::I@9:8)
+22:21-22:22  type  'A' -> n::A@13:8 in=(anonymous)@22:22 how=injected
+24:1-24:2  type  'A' -> n::A@13:8 in=n::operator+=@24:4 routes=ord(n@8:11->n::A@13:8)
+24:15-24:16  type  'A' -> n::A@13:8 in=(anonymous)@24:18 routes=ord(n@8:11->n::A@13:8)
+25:1-25:2  type  'A' -> n::A@13:8 in=n::operator+=@25:4 routes=ord(n@8:11->n::A@13:8)
+25:15-25:16  type  'A' -> n::A@13:8 in=(anonymous)@25:18 routes=ord(n@8:11->n::A@13:8)
+25:20-25:21  type  'A' -> n::A@13:8 in=(anonymous)@25:23 routes=ord(n@8:11->n::A@13:8)
+27:1-27:2  type  'A' -> n::A@13:8 in=n::operator-=@27:4 routes=ord(n@8:11->n::A@13:8)
+27:15-27:16  type  'A' -> n::A@13:8 in=(anonymous)@27:18 routes=ord(n@8:11->n::A@13:8)
+27:20-27:21  type  'I' -> n::I@9:8 in=(anonymous)@27:21 routes=ord(n@8:11->n::I@9:8)
+28:1-28:2  type  'A' -> n::A@13:8 in=n::operator-=@28:4 routes=ord(n@8:11->n::A@13:8)
+28:15-28:16  type  'A' -> n::A@13:8 in=(anonymous)@28:18 routes=ord(n@8:11->n::A@13:8)
+29:1-29:2  type  'A' -> n::A@13:8 in=n::operator-@29:3 routes=ord(n@8:11->n::A@13:8)
+29:13-29:14  type  'A' -> n::A@13:8 in=(anonymous)@29:14 routes=ord(n@8:11->n::A@13:8)
+29:16-29:17  type  'I' -> n::I@9:8 in=(anonymous)@29:17 routes=ord(n@8:11->n::I@9:8)
+30:1-30:2  type  'A' -> n::A@13:8 in=n::operator-@30:3 routes=ord(n@8:11->n::A@13:8)
+30:13-30:14  type  'A' -> n::A@13:8 in=(anonymous)@30:14 routes=ord(n@8:11->n::A@13:8)
+31:12-31:13  base  'A' -> n::A@13:8 in=n::D@31:8 routes=ord(n@8:11->n::A@13:8)
+39:1-39:2  type  'B' -> m::B@38:8 in=m::operator+=@39:4 routes=ord(m@33:11->m::B@38:8)
+39:15-39:16  type  'B' -> m::B@38:8 in=(anonymous)@39:18 routes=ord(m@33:11->m::B@38:8)
+39:20-39:21  type  'J' -> m::J@34:8 in=(anonymous)@39:21 routes=ord(m@33:11->m::J@34:8)
+40:1-40:2  type  'B' -> m::B@38:8 in=m::operator-=@40:4 routes=ord(m@33:11->m::B@38:8)
+40:15-40:16  type  'B' -> m::B@38:8 in=(anonymous)@40:18 routes=ord(m@33:11->m::B@38:8)
+40:20-40:21  type  'J' -> m::J@34:8 in=(anonymous)@40:21 routes=ord(m@33:11->m::J@34:8)
+41:1-41:2  type  'B' -> m::B@38:8 in=m::operator-=@41:4 routes=ord(m@33:11->m::B@38:8)
+41:15-41:16  type  'B' -> m::B@38:8 in=(anonymous)@41:18 routes=ord(m@33:11->m::B@38:8)
+41:20-41:21  type  'B' -> m::B@38:8 in=(anonymous)@41:23 routes=ord(m@33:11->m::B@38:8)
+46:12-46:13  nns  'n' -> n@8:11 in=a@46:17 routes=ord(::->n@8:11)
+46:15-46:16  type  'A' -> n::A@13:8 q=46:12 in=a@46:17 routes=qual(n@8:11->n::A@13:8)
+46:20-46:21  nns  'n' -> n@8:11 in=d@46:25 routes=ord(::->n@8:11)
+46:23-46:24  type  'D' -> n::D@31:8 q=46:20 in=d@46:25 routes=qual(n@8:11->n::D@31:8)
+47:3-47:4  expr  'a' -> a@46:17 in=plain@46:6
+47:5-47:7  operator  '+=' -> n::A::operator+=@16:6 in=plain@46:6 how=member adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=none search=operator+=:member+unqualified+adl(n::operator+=@24:4,n::operator+=@25:4)
+48:3-48:4  expr  'd' -> d@46:25 in=plain@46:6
+48:5-48:7  operator  '+=' -> n::A::operator+=@16:6 in=plain@46:6 how=member adl-ns=n@8:11 adl-cls=n::D@31:8,n::A@13:8 adl-bring=n@8:11<-n::D@31:8,n::A@13:8 routes=none search=operator+=:member+unqualified+adl(n::operator+=@24:4,n::operator+=@25:4)
+49:3-49:4  expr  'a' -> a@46:17 in=plain@46:6
+49:5-49:7  operator  '-=' -> n::operator-=@27:4 in=plain@46:6 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+50:3-50:4  expr  'd' -> d@46:25 in=plain@46:6
+50:5-50:7  operator  '-=' -> n::operator-=@27:4 in=plain@46:6 how=adl adl-ns=n@8:11 adl-cls=n::D@31:8,n::A@13:8 adl-bring=n@8:11<-n::D@31:8,n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+51:4-51:5  expr  'a' -> a@46:17 in=plain@46:6
+51:6-51:8  operator  '-=' -> n::operator-=@27:4 in=plain@46:6 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+51:17-51:19  operator  '-=' -> n::operator-=@27:4 in=plain@46:6 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+53:3-53:4  expr  'a' -> a@46:17 in=plain@46:6
+53:8-53:9  expr  'f' -> f@43:5 in=plain@46:6 routes=ord(::->f@43:5)
+53:5-53:7  operator  '-=' -> n::operator-=@27:4 in=plain@46:6 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+54:3-54:4  expr  'a' -> a@46:17 in=plain@46:6
+54:7-54:8  expr  'f' -> f@43:5 in=plain@46:6 routes=ord(::->f@43:5)
+54:5-54:6  operator  '-' -> n::operator-@29:3 in=plain@46:6 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-@29:3) search=operator-:member+unqualified+adl(n::operator-@29:3,n::operator-@30:3)
+55:4-55:5  expr  'a' -> a@46:17 in=plain@46:6
+55:3-55:4  operator  '-' -> n::operator-@30:3 in=plain@46:6 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-@30:3) search=operator-:member+unqualified+adl(n::operator-@29:3,n::operator-@30:3)
+56:3-56:4  expr  'a' -> a@46:17 in=plain@46:6
+56:5-56:6  operator  '=' -> n::A::operator=@17:6 in=plain@46:6 how=member routes=none search=operator=:member
+57:3-57:4  expr  'a' -> a@46:17 in=plain@46:6
+57:4-57:5  operator  '[' -> n::A::operator[]@18:7 close=57:11 in=plain@46:6 how=member routes=none search=operator[]:member
+58:3-58:4  expr  'a' -> a@46:17 in=plain@46:6
+58:13-58:14  expr  'a' -> a@46:17 in=plain@46:6
+58:4-58:5  operator  '[' -> n::A::operator[]@19:7 close=58:14 in=plain@46:6 how=member routes=none search=operator[]:member
+59:3-59:4  expr  'a' -> a@46:17 in=plain@46:6
+59:5-59:6  expr  'a' -> a@46:17 in=plain@46:6
+59:4-59:5  operator  '[' -> n::A::operator[]@20:7 close=59:14 in=plain@46:6 how=member routes=none search=operator[]:member
+60:3-60:4  expr  'a' -> a@46:17 in=plain@46:6
+60:4-60:5  operator  '(' -> n::A::operator()@21:7 close=60:19 in=plain@46:6 how=member routes=none search=operator():member+conversions
+61:3-61:4  expr  'a' -> a@46:17 in=plain@46:6
+61:13-61:14  expr  'a' -> a@46:17 in=plain@46:6
+61:4-61:5  operator  '(' -> n::A::operator()@22:7 close=61:14 in=plain@46:6 how=member routes=none search=operator():member+conversions
+67:16-67:17  nns  'n' -> n@8:11 in=a@67:21 routes=ord(::->n@8:11)
+67:19-67:20  type  'A' -> n::A@13:8 q=67:16 in=a@67:21 routes=qual(n@8:11->n::A@13:8)
+67:24-67:25  nns  'm' -> m@33:11 in=b@67:29 routes=ord(::->m@33:11)
+67:27-67:28  type  'B' -> m::B@38:8 q=67:24 in=b@67:29 routes=qual(m@33:11->m::B@38:8)
+68:11-68:12  expr  'a' -> a@67:21 in=one_place@67:6 exp=68:3
+68:7-68:9  operator  '-=' -> n::operator-=@27:4 in=one_place@67:6 exp=68:3 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+68:14-68:15  expr  'b' -> b@67:29 in=one_place@67:6 exp=68:3
+68:7-68:9  operator  '-=' -> m::operator-=@40:4 in=one_place@67:6 exp=68:3 how=adl adl-ns=m@33:11 adl-cls=m::B@38:8 adl-bring=m@33:11<-m::B@38:8 routes=adl-ns(m@33:11->m::operator-=@40:4) search=operator-=:member+unqualified+adl(m::operator-=@40:4,m::operator-=@41:4)
+66:45-66:46  operator  ',' -> (builtin) in=one_place@67:6 exp=68:3 how=builtin adl-ns=n@8:11,m@33:11 adl-cls=n::A@13:8,m::B@38:8 adl-bring=n@8:11<-n::A@13:8;m@33:11<-m::B@38:8 routes=none search=operator,:member+unqualified+adl()
+69:11-69:12  expr  'b' -> b@67:29 in=one_place@67:6 exp=69:3
+69:7-69:9  operator  '-=' -> m::operator-=@41:4 in=one_place@67:6 exp=69:3 how=adl adl-ns=m@33:11 adl-cls=m::B@38:8 adl-bring=m@33:11<-m::B@38:8 routes=adl-ns(m@33:11->m::operator-=@41:4) search=operator-=:member+unqualified+adl(m::operator-=@40:4,m::operator-=@41:4)
+69:14-69:15  expr  'b' -> b@67:29 in=one_place@67:6 exp=69:3
+69:7-69:9  operator  '-=' -> m::operator-=@41:4 in=one_place@67:6 exp=69:3 how=adl adl-ns=m@33:11 adl-cls=m::B@38:8 adl-bring=m@33:11<-m::B@38:8 routes=adl-ns(m@33:11->m::operator-=@41:4) search=operator-=:member+unqualified+adl(m::operator-=@40:4,m::operator-=@41:4)
+66:45-66:46  operator  ',' -> (builtin) in=one_place@67:6 exp=69:3 how=builtin adl-ns=m@33:11 adl-cls=m::B@38:8 adl-bring=m@33:11<-m::B@38:8 routes=none search=operator,:member+unqualified+adl()
+70:3-70:4  expr  'b' -> b@67:29 in=one_place@67:6
+70:5-70:7  operator  '+=' -> m::operator+=@39:4 in=one_place@67:6 how=adl adl-ns=m@33:11 adl-cls=m::B@38:8 adl-bring=m@33:11<-m::B@38:8 routes=adl-ns(m@33:11->m::operator+=@39:4) search=operator+=:member+unqualified+adl(m::operator+=@39:4)
+72:49-72:50  type  'T' -> T@72:17 in=a@72:51
+72:54-72:55  type  'U' -> U@72:26 in=b@72:56
+73:11-73:12  expr  'a' -> a@72:51 in=inst_one_place@72:34 exp=73:3
+73:7-73:9  operator  '-=' -> (dependent) in=inst_one_place@72:34 exp=73:3 search=operator-=:per-instantiation(member,adl)
+73:7-73:9  operator  '-=' -> m::operator-=@40:4 spec=inst_one_place<m::B, n::A>@72:34 how=adl adl-ns=m@33:11 adl-cls=m::B@38:8 adl-bring=m@33:11<-m::B@38:8 routes=adl-ns(m@33:11->m::operator-=@40:4) search=operator-=:member+unqualified+adl(m::operator-=@40:4,m::operator-=@41:4)
+73:7-73:9  operator  '-=' -> n::operator-=@27:4 spec=inst_one_place<n::A, m::B>@72:34 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+73:14-73:15  expr  'b' -> b@72:56 in=inst_one_place@72:34 exp=73:3
+73:7-73:9  operator  '-=' -> (dependent) in=inst_one_place@72:34 exp=73:3 search=operator-=:per-instantiation(member,adl)
+73:7-73:9  operator  '-=' -> m::operator-=@40:4 spec=inst_one_place<n::A, m::B>@72:34 how=adl adl-ns=m@33:11 adl-cls=m::B@38:8 adl-bring=m@33:11<-m::B@38:8 routes=adl-ns(m@33:11->m::operator-=@40:4) search=operator-=:member+unqualified+adl(m::operator-=@40:4,m::operator-=@41:4)
+73:7-73:9  operator  '-=' -> n::operator-=@27:4 spec=inst_one_place<m::B, n::A>@72:34 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+66:45-66:46  operator  ',' -> (dependent) in=inst_one_place@72:34 exp=73:3 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+66:45-66:46  operator  ',' -> (builtin) spec=inst_one_place<m::B, n::A>@72:34 how=builtin adl-ns=m@33:11,n@8:11 adl-cls=m::B@38:8,n::A@13:8 adl-bring=m@33:11<-m::B@38:8;n@8:11<-n::A@13:8 routes=none search=operator,:member+unqualified+adl()
+66:45-66:46  operator  ',' -> (builtin) spec=inst_one_place<n::A, m::B>@72:34 how=builtin adl-ns=n@8:11,m@33:11 adl-cls=n::A@13:8,m::B@38:8 adl-bring=n@8:11<-n::A@13:8;m@33:11<-m::B@38:8 routes=none search=operator,:member+unqualified+adl()
+75:30-75:31  nns  'n' -> n@8:11 in=(anonymous)@75:34 routes=ord(::->n@8:11)
+75:33-75:34  type  'A' -> n::A@13:8 q=75:30 in=(anonymous)@75:34 routes=qual(n@8:11->n::A@13:8)
+75:36-75:37  nns  'm' -> m@33:11 in=(anonymous)@75:40 routes=ord(::->m@33:11)
+75:39-75:40  type  'B' -> m::B@38:8 q=75:36 in=(anonymous)@75:40 routes=qual(m@33:11->m::B@38:8)
+75:15-75:29  spec-target  'inst_one_place' -> inst_one_place@72:34 in=inst_one_place<A, B>@72:34
+76:30-76:31  nns  'm' -> m@33:11 in=(anonymous)@76:34 routes=ord(::->m@33:11)
+76:33-76:34  type  'B' -> m::B@38:8 q=76:30 in=(anonymous)@76:34 routes=qual(m@33:11->m::B@38:8)
+76:36-76:37  nns  'n' -> n@8:11 in=(anonymous)@76:40 routes=ord(::->n@8:11)
+76:39-76:40  type  'A' -> n::A@13:8 q=76:36 in=(anonymous)@76:40 routes=qual(n@8:11->n::A@13:8)
+76:15-76:29  spec-target  'inst_one_place' -> inst_one_place@72:34 in=inst_one_place<B, A>@72:34
+78:39-78:40  type  'T' -> T@78:17 in=a@78:41
+78:44-78:45  type  'U' -> U@78:26 in=d@78:46
+79:3-79:4  expr  'a' -> a@78:41 in=inst@78:34
+79:5-79:7  operator  '+=' -> (dependent) in=inst@78:34 search=operator+=:per-instantiation(member,adl)
+79:5-79:7  operator  '+=' -> n::A::operator+=@16:6 spec=inst<n::A, n::D>@78:34 how=member adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=none search=operator+=:member+unqualified+adl(n::operator+=@24:4,n::operator+=@25:4)
+80:3-80:4  expr  'd' -> d@78:46 in=inst@78:34
+80:5-80:7  operator  '+=' -> (dependent) in=inst@78:34 search=operator+=:per-instantiation(member,adl)
+80:5-80:7  operator  '+=' -> n::A::operator+=@16:6 spec=inst<n::A, n::D>@78:34 naming=n::D@31:8 how=member adl-ns=n@8:11 adl-cls=n::D@31:8,n::A@13:8 adl-bring=n@8:11<-n::D@31:8,n::A@13:8 routes=none search=operator+=:member+unqualified+adl(n::operator+=@24:4,n::operator+=@25:4)
+81:3-81:4  expr  'a' -> a@78:41 in=inst@78:34
+81:5-81:7  operator  '-=' -> (dependent) in=inst@78:34 search=operator-=:per-instantiation(member,adl)
+81:5-81:7  operator  '-=' -> n::operator-=@27:4 spec=inst<n::A, n::D>@78:34 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+82:3-82:4  expr  'd' -> d@78:46 in=inst@78:34
+82:5-82:7  operator  '-=' -> (dependent) in=inst@78:34 search=operator-=:per-instantiation(member,adl)
+82:5-82:7  operator  '-=' -> n::operator-=@27:4 spec=inst<n::A, n::D>@78:34 how=adl adl-ns=n@8:11 adl-cls=n::D@31:8,n::A@13:8 adl-bring=n@8:11<-n::D@31:8,n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+83:4-83:5  expr  'a' -> a@78:41 in=inst@78:34
+83:6-83:8  operator  '-=' -> (dependent) in=inst@78:34 search=operator-=:per-instantiation(member,adl)
+83:6-83:8  operator  '-=' -> n::operator-=@27:4 spec=inst<n::A, n::D>@78:34 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+83:17-83:19  operator  '-=' -> (dependent) in=inst@78:34 search=operator-=:per-instantiation(member,adl)
+83:17-83:19  operator  '-=' -> n::operator-=@27:4 spec=inst<n::A, n::D>@78:34 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+84:3-84:4  expr  'a' -> a@78:41 in=inst@78:34
+84:8-84:9  expr  'f' -> (dependent) in=inst@78:34 def=2
+84:8-84:9  expr  'f' def=f@43:5
+84:8-84:9  expr  'f' def=f@44:5
+84:8-84:9  expr  'f' -> f@43:5 spec=inst<n::A, n::D>@78:34 routes=ord(::->f@43:5)
+84:5-84:7  operator  '-=' -> (dependent) in=inst@78:34 search=operator-=:unqualified+per-instantiation(member,adl) def=0+adl
+84:5-84:7  operator  '-=' -> n::operator-=@27:4 spec=inst<n::A, n::D>@78:34 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+86:20-86:21  nns  'n' -> n@8:11 in=(anonymous)@86:24 routes=ord(::->n@8:11)
+86:23-86:24  type  'A' -> n::A@13:8 q=86:20 in=(anonymous)@86:24 routes=qual(n@8:11->n::A@13:8)
+86:26-86:27  nns  'n' -> n@8:11 in=(anonymous)@86:30 routes=ord(::->n@8:11)
+86:29-86:30  type  'D' -> n::D@31:8 q=86:26 in=(anonymous)@86:30 routes=qual(n@8:11->n::D@31:8)
+86:15-86:19  spec-target  'inst' -> inst@78:34 in=inst<A, D>@78:34
+89:31-89:32  type  'T' -> T@89:17 in=(anonymous)@89:32
+90:3-90:4  nns  'n' -> n@8:11 in=a@90:8 routes=ord(::->n@8:11)
+90:6-90:7  type  'A' -> n::A@13:8 q=90:3 in=a@90:8 routes=qual(n@8:11->n::A@13:8)
+91:3-91:4  expr  'a' -> a@90:8 in=fixed@89:25
+91:5-91:7  operator  '+=' -> n::A::operator+=@16:6 in=fixed@89:25 how=member adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=none search=operator+=:member+unqualified+adl(n::operator+=@24:4,n::operator+=@25:4)
+92:3-92:4  expr  'a' -> a@90:8 in=fixed@89:25
+92:5-92:7  operator  '-=' -> n::operator-=@27:4 in=fixed@89:25 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+94:15-94:20  spec-target  'fixed' -> fixed@89:25 in=fixed<int>@89:25
+95:34-95:35  nns  'n' -> n@8:11 in=a@95:39 routes=ord(::->n@8:11)
+95:37-95:38  type  'A' -> n::A@13:8 q=95:34 in=a@95:39 routes=qual(n@8:11->n::A@13:8)
+95:42-95:43  type  'T' -> T@95:20 in=t@95:47
+96:3-96:4  expr  'a' -> a@95:39 in=packs@95:28
+96:9-96:10  expr  't' -> t@95:47 in=packs@95:28
+96:5-96:7  operator  '-=' -> (dependent) in=packs@95:28 search=operator-=:per-instantiation(member,adl)
+96:5-96:7  operator  '-=' -> n::operator-=@27:4 spec=packs<int, int>@95:28 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+97:5-97:6  expr  'a' -> a@95:39 in=packs@95:28
+97:11-97:12  expr  't' -> t@95:47 in=packs@95:28
+97:14-97:15  expr  't' -> t@95:47 in=packs@95:28
+97:7-97:9  operator  '+=' -> (dependent) in=packs@95:28 search=operator+=:per-instantiation(member,adl)
+97:7-97:9  operator  '+=' -> n::A::operator+=@16:6 spec=packs<int, int>@95:28 how=member adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=none search=operator+=:member+unqualified+adl(n::operator+=@24:4,n::operator+=@25:4)
+97:17-97:18  operator  ',' -> (dependent) in=packs@95:28 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+97:17-97:18  operator  ',' -> (builtin) spec=packs<int, int>@95:28 how=builtin adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=none search=operator,:member+unqualified+adl()
+99:21-99:22  nns  'n' -> n@8:11 in=(anonymous)@99:25 routes=ord(::->n@8:11)
+99:24-99:25  type  'A' -> n::A@13:8 q=99:21 in=(anonymous)@99:25 routes=qual(n@8:11->n::A@13:8)
+99:15-99:20  spec-target  'packs' -> packs@95:28 in=packs<int, int>@95:28
+101:28-101:29  type  'T' -> T@100:17 in=Assigns@101:9
+102:3-102:4  expr  't' -> t@101:30 in=Assigns@101:9
+102:5-102:7  operator  '+=' -> (dependent) in=Assigns@101:9 search=operator+=:per-instantiation(member,adl)
+102:5-102:7  operator  '+=' -> n::A::operator+=@16:6 spec=Assigns@101:9 how=member adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=none search=operator+=:member+unqualified+adl(n::operator+=@24:4,n::operator+=@25:4)
+102:5-102:7  operator  '+=' -> n::A::operator+=@16:6 key=sat:Assigns@101:9<n::A> how=member adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=none cand=adl(n::operator+=@24:4,n::operator+=@25:4)
+103:3-103:4  expr  't' -> t@101:30 in=Assigns@101:9
+103:5-103:7  operator  '-=' -> (dependent) in=Assigns@101:9 search=operator-=:per-instantiation(member,adl)
+103:5-103:7  operator  '-=' -> n::operator-=@27:4 spec=Assigns@101:9 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+103:5-103:7  operator  '-=' -> n::operator-=@27:4 key=sat:Assigns@101:9<n::A> how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) cand=adl(n::operator-=@27:4,n::operator-=@28:4)
+105:23-105:24  nns  'n' -> n@8:11 in=static_assert@105:1 routes=ord(::->n@8:11)
+105:26-105:27  type  'A' -> n::A@13:8 q=105:23 in=static_assert@105:1 routes=qual(n@8:11->n::A@13:8)
+105:15-105:22  concept  'Assigns' -> Assigns@101:9 in=static_assert@105:1 routes=ord(::->Assigns@101:9)
+keys  key=sat:Assigns@101:9<n::A> rows=2 unaccounted=0 cert=1
+keys  key=sat:Assigns@101:9<n::A> place=written:concept@105:15
+keys  key=sat:Assigns@101:9<n::A> made=spec:102:5-102:7 operator '+=' -> n::A::operator+=@16:6 spec=Assigns@101:9 how=member adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=none search=operator+=:member+unqualified+adl(n::operator+=@24:4,n::operator+=@25:4)
+keys  key=sat:Assigns@101:9<n::A> made=spec:103:5-103:7 operator '-=' -> n::operator-=@27:4 spec=Assigns@101:9 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
+keys  key=sat:Assigns@101:9<n::A> made=tokenless:102:8  converting-ctor -> n::I::I@10:3 in=Assigns@101:9 spec=Assigns@101:9 how=member
+keys  key=sat:Assigns@101:9<n::A> made=tokenless:103:8  converting-ctor -> n::I::I@10:3 in=Assigns@101:9 spec=Assigns@101:9 how=member
+keys  key=sat:Assigns@101:9<n::A> root[0]=requires (n::A t) { }
+token-less  47:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  48:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  49:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  50:3  builtin-conversion -> (builtin) in=plain@46:6 how=builtin
+token-less  50:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  51:9  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  51:20  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  53:8  converting-ctor -> n::I::I@11:3 in=plain@46:6 how=member
+token-less  54:7  converting-ctor -> n::I::I@11:3 in=plain@46:6 how=member
+token-less  56:7  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  57:5  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  58:5  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  59:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  60:5  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  60:13  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  61:5  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
+token-less  68:17  converting-ctor -> m::J::J@36:3 in=one_place@67:6 how=member
+token-less  68:17  converting-ctor -> n::I::I@10:3 in=one_place@67:6 how=member
+token-less  70:8  converting-ctor -> m::J::J@35:3 in=one_place@67:6 how=member
+token-less  73:17  converting-ctor -> m::J::J@36:3 in=inst_one_place@72:34 spec=inst_one_place<m::B, n::A>@72:34 how=member
+token-less  73:17  converting-ctor -> n::I::I@10:3 in=inst_one_place@72:34 spec=inst_one_place<m::B, n::A>@72:34 how=member
+token-less  73:17  converting-ctor -> m::J::J@36:3 in=inst_one_place@72:34 spec=inst_one_place<n::A, m::B>@72:34 how=member
+token-less  73:17  converting-ctor -> n::I::I@10:3 in=inst_one_place@72:34 spec=inst_one_place<n::A, m::B>@72:34 how=member
+token-less  79:8  converting-ctor -> n::I::I@10:3 in=inst@78:34 spec=inst<n::A, n::D>@78:34 how=member
+token-less  80:8  converting-ctor -> n::I::I@10:3 in=inst@78:34 spec=inst<n::A, n::D>@78:34 how=member
+token-less  81:8  converting-ctor -> n::I::I@10:3 in=inst@78:34 spec=inst<n::A, n::D>@78:34 how=member
+token-less  82:3  builtin-conversion -> (builtin) in=inst@78:34 spec=inst<n::A, n::D>@78:34 how=builtin
+token-less  82:8  converting-ctor -> n::I::I@10:3 in=inst@78:34 spec=inst<n::A, n::D>@78:34 how=member
+token-less  83:9  converting-ctor -> n::I::I@10:3 in=inst@78:34 spec=inst<n::A, n::D>@78:34 how=member
+token-less  83:20  converting-ctor -> n::I::I@10:3 in=inst@78:34 spec=inst<n::A, n::D>@78:34 how=member
+token-less  84:8  converting-ctor -> n::I::I@11:3 in=inst@78:34 spec=inst<n::A, n::D>@78:34 how=member
+token-less  91:8  converting-ctor -> n::I::I@10:3 in=fixed@89:25 how=member
+token-less  92:8  converting-ctor -> n::I::I@10:3 in=fixed@89:25 how=member
+token-less  96:8  converting-ctor -> n::I::I@10:3 in=packs@95:28 spec=packs<int, int>@95:28 how=member
+token-less  97:10  converting-ctor -> n::I::I@10:3 in=packs@95:28 spec=packs<int, int>@95:28 how=member
+token-less  102:8  converting-ctor -> n::I::I@10:3 in=Assigns@101:9 spec=Assigns@101:9 how=member
+token-less  103:8  converting-ctor -> n::I::I@10:3 in=Assigns@101:9 spec=Assigns@101:9 how=member
