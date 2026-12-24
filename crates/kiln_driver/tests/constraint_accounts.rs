@@ -2354,7 +2354,9 @@ fn an_open_key_reaches_a_carried_clause() {
     build(&dir, &[on, "--precompile", "m.cppm", "-o", "m.pcm"]);
     let expected = ["incomplete(key-account"; 4];
     assert_eq!(constraint_states(&dir, &["-include", "h.h"], "use.cpp").0, expected);
-    assert_eq!(constraint_states(&dir, &from_pch("on.pch"), "use.cpp").0, expected);
+    let (states, notes) = constraint_states(&dir, &from_pch("on.pch"), "use.cpp");
+    assert!(notes.contains("'on.pch': snapshot matches; restoring it"), "{notes}");
+    assert_eq!(states, expected);
     let replayed = ["-fmodule-file=m=m.pcm"];
     assert_eq!(constraint_states(&dir, &replayed, "import.cpp").0, expected);
     let image = ["-fmodule-file=m=image.pcm", "-fkiln-bmi-image"];
@@ -2678,11 +2680,17 @@ fn carried_guides(name: &str, declared: &str, uses: &str, heads: &[&str]) {
             assert!(no_account, "{name}: {file}: {key}");
         }
     };
+    let from_snapshot = |file: &str| {
+        let (text, notes) = noted(&dir, &from_pch(file), "use.cpp");
+        let restored = format!("'{file}': snapshot matches; restoring it");
+        assert!(notes.contains(&restored), "{name}: {notes}");
+        keys(&text, "deduction guide")
+    };
     let on = "-fkiln-written-ref-keys";
     build(&dir, &[on, "-x", "c++-header", "h.h", "-o", "on.pch"]);
-    same(guides(&from_pch("on.pch"), "use.cpp"), "on.pch");
+    same(from_snapshot("on.pch"), "on.pch");
     build(&dir, &["-x", "c++-header", "h.h", "-o", "off.pch"]);
-    open(guides(&from_pch("off.pch"), "use.cpp"), "off.pch");
+    open(from_snapshot("off.pch"), "off.pch");
     let image = "-fkiln-bmi-image";
     for (file, with, imaged) in [
         ("on.pcm", &[on][..], false),
