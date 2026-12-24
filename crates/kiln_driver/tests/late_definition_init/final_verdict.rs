@@ -368,8 +368,8 @@ fn a_file_written_under_other_limits() {
                         "module" => assert_eq!(notes.contains(replayed), !same, "{at}: {notes}"),
                         "image" => {
                             assert_eq!(notes.contains(replayed), !same, "{at}: {notes}");
-                            let used = notes.contains("from its declaration image");
-                            assert_eq!(used, same, "{at}: {notes}");
+                            let restored = notes.contains("from its declaration image");
+                            assert_eq!(restored, same, "{at}: {notes}");
                         }
                         _ => {}
                     }
