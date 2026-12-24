@@ -7944,6 +7944,15 @@ impl Compiler<'_> {
         let inits: Vec<ExprId> =
             ast.lists.get(ast.exprs.init_list_inits(e)).iter().map(|&x| ExprId::new(x)).collect();
         let extra = *ast.exprs.init_list(e);
+        // A `_Complex` object's list of one element holds the whole value
+        // (sema converts the element to the complex type), not the real
+        // part; a list of two holds the parts.
+        if let [x] = inits[..]
+            && self.cx_elem(ty).is_some()
+            && self.is_complex_expr(x)
+        {
+            return self.init_inner(x, p, ty);
+        }
         self.init_aggr(e, &inits, extra.array_filler, extra.union_field, p, ty);
     }
 

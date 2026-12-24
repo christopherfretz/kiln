@@ -139,6 +139,11 @@ impl Sema<'_, '_> {
     /// fold fails here is settled as dynamic
     /// ([`kiln_ast::decl::VarSpec::is_init_final`]): `EmitGlobal` emits the
     /// initializer at once.
+    ///
+    /// A trivial default constructor is left to the end of the unit, as a
+    /// scalar literal is: nothing declared later changes its answer, and an
+    /// evaluation would keep the layout and the evaluator's description of
+    /// every class in the object until then.
     pub(crate) fn settle_static_init(&mut self, v: DeclId) {
         // C has no dynamic initialization (C23 6.7.11p4).
         if self.ast.lang_c {
@@ -167,6 +172,7 @@ impl Sema<'_, '_> {
         let mut unrecorded = None;
         if state == VarEvalState::NotEvaluated {
             if self.is_literal_initializer(e)
+                || self.ast.is_trivial_default_construction(e) && !self.ast.needs_destruction(ty)
                 || self.has_flexible_array_elements(ty, e)
                 || !self.static_init_stack_ok(e)
             {
@@ -205,7 +211,9 @@ impl Sema<'_, '_> {
 
     /// Whether `e` is a scalar literal, signed or converted: nothing
     /// declared later changes its answer, so it is left to the end of the
-    /// unit.
+    /// unit. The other initializer left to it is a trivial default
+    /// constructor of an object that needs no destruction
+    /// ([`Self::settle_static_init`]).
     fn is_literal_initializer(&self, mut e: ExprId) -> bool {
         loop {
             match self.ast.exprs.get(e).kind() {
