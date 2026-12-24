@@ -26937,6 +26937,8 @@ A closed member answers `KeyAccount{key}`, and so does the holder query for
 an entity with a closed name in its parts or of which it is the site owner.
 The rule refuses more than an account would: a name whose lookups are all
 rows of the key is closed too, until the key has an account.
+An operand the check did not reach (a `NotReached` root slot) is closed as
+well, as it is for a key with an open account.
 
 **Substitution evidence.** `Complete` is never the answer to missing
 evidence. Each member entry of the group is classified by its innermost
