@@ -409,10 +409,12 @@ int tpl = m2(w::S(), 1);
 ///   `H`): the newer of the two declarations named, so the own one unless
 ///   the using-declaration names a later one (`G`). In `H` the later
 ///   declaration of `t::k` comes after the using-declaration;
-/// - two using-declarations in one scope (`C`, `D`, the block): the later;
+/// - two using-declarations in one scope (`C`, `D`, the block): the later,
+///   which alone has a route, but for the block, where each has one;
 /// - two scopes, through using-directives (`E`, `F`): the newer declaration;
 /// - one hit through a using-declaration (`o`, `Y`): what it named;
-/// - argument-dependent lookup alone (`l`): as in `C`; clang gives no shadow;
+/// - argument-dependent lookup alone (`l`): as in `C`, and the direct route
+///   after it; clang gives no shadow;
 /// - `m2`: ordinary lookup's shadow stays.
 ///
 /// `R` differs from clang, which names the redeclarations (lines 33, 34)
@@ -426,14 +428,14 @@ const EXPECTED_SEVERAL: &[(&str, &str, &str, &str, &[&str])] = &[
         "c",
         "line 5",
         "using at line 8 of line 5",
-        &["qualified using at line 8 of line 5", "qualified using at line 7 of line 6"],
+        &["qualified using at line 8 of line 5"],
     ),
     (
         "D::c(1)",
         "c",
         "line 6",
         "using at line 10 of line 6",
-        &["qualified using at line 10 of line 6", "qualified using at line 9 of line 5"],
+        &["qualified using at line 10 of line 6"],
     ),
     ("E::c(1)", "c", "line 6", "-", &["qualified line 6", "qualified line 5"]),
     (
@@ -504,7 +506,7 @@ const EXPECTED_SEVERAL: &[(&str, &str, &str, &str, &[&str])] = &[
         "l",
         "line 35",
         "using at line 38 of line 35",
-        &["adl using at line 37 of line 36", "adl using at line 38 of line 35", "adl line 35"],
+        &["adl using at line 38 of line 35", "adl line 35"],
     ),
     (
         "c(2)",
@@ -515,15 +517,20 @@ const EXPECTED_SEVERAL: &[(&str, &str, &str, &str, &[&str])] = &[
     ),
 ];
 
-#[test]
-fn a_function_found_twice_is_named_as_in_clang() {
-    let dir = scratch("redeclared-after-using-several");
-    let path = dir.join("several.cpp");
-    std::fs::write(&path, SEVERAL).unwrap();
+/// Checks `(phrase, name, entity, found, routes)` of each of `rows` in `src`
+/// at both levels, then `more`.
+fn check_rows(
+    dir: &str,
+    src: &str,
+    rows: &[(&str, &str, &str, &str, &[&str])],
+    more: impl Fn(&FrontEnd<'_, '_>) + Sync,
+) {
+    let path = scratch(dir).join("rows.cpp");
+    std::fs::write(&path, src).unwrap();
     for compat in [22, 19] {
         front_end(&path, compat, |fe| {
-            for &(phrase, name, entity, found, want) in EXPECTED_SEVERAL {
-                let id = row(fe, SEVERAL, phrase, name);
+            for &(phrase, name, entity, found, want) in rows {
+                let id = row(fe, src, phrase, name);
                 let r = fe.ast.written_refs.get(id);
                 let e = r.entity.unwrap();
                 let got_found = r.found.map_or_else(|| "-".to_owned(), |d| describe(fe, d));
@@ -533,9 +540,184 @@ fn a_function_found_twice_is_named_as_in_clang() {
                     "{phrase} at level {compat}"
                 );
             }
-            // The found declaration of a function template's specialization.
-            let r = fe.ast.written_refs.get(row(fe, SEVERAL, "m2(w::S(), 1)", "m2"));
-            assert_eq!(describe(fe, r.found.unwrap()), "using at line 45 of line 44");
+            more(fe);
+        });
+    }
+}
+
+#[test]
+fn a_function_found_twice_is_named_as_in_clang() {
+    check_rows("redeclared-after-using-several", SEVERAL, EXPECTED_SEVERAL, |fe| {
+        // The found declaration of a function template's specialization.
+        let r = fe.ast.written_refs.get(row(fe, SEVERAL, "m2(w::S(), 1)", "m2"));
+        assert_eq!(describe(fe, r.found.unwrap()), "using at line 45 of line 44");
+    });
+}
+
+/// Two using-declarations of one function in one scope: a later one takes
+/// the earlier one's place, so a row has one route to the scope, and the
+/// first route is the selected one (WP-5941).
+const REPLACED: &str = r#"
+namespace p { extern "C" int c(int); struct T {}; extern "C" int l(T); }
+namespace r { extern "C" int c(int); using p::T; extern "C" int l(T); }
+namespace N { using r::c;
+using p::c; int n = c(1); }
+namespace M { using p::c;
+using r::c; int m = c(2); }
+namespace O { using p::c;
+using r::c;
+using p::c; int o = c(3); }
+namespace J { struct V : p::T {}; using p::l;
+using r::l; }
+namespace K { struct V : p::T {}; using r::l;
+using p::l; }
+namespace d { extern "C" int e(int, int = 1); }
+namespace e { extern "C" int e(int, int); }
+namespace P { using d::e;
+using e::e; }
+int qualified = N::c(4) + M::c(5) + O::c(6);
+int adl = l(J::V()) + l(K::V());
+int directive() { using namespace N; return c(7); }
+int twice() { using namespace M; using namespace M; return c(8); }
+int block() { using r::c;
+using p::c; return c(9); }
+int reversed() { using p::c;
+using r::c; return c(10); }
+int kept = P::e(11, 12);
+"#;
+
+/// Entity and shadow as in clang 22 and 19, the routes read off the
+/// program:
+/// - unqualified at namespace scope, qualified, argument-dependent (then
+///   the direct route of the argument's namespace) and through a
+///   using-directive: the later using-declaration alone, in `O` the third,
+///   which stands at the first one's place in the table; two directives give
+///   it two routes;
+/// - in a block each using-declaration has its route in the order written, so
+///   the first is not the selected one, which `found` names;
+/// - `P`: only the first using-declaration's function has a default argument,
+///   so the row names it, clang the later one (WP-6149); both have a route.
+const EXPECTED_REPLACED: &[(&str, &str, &str, &str, &[&str])] = &[
+    ("c(1)", "c", "line 2", "using at line 5 of line 2", &["ordinary using at line 5 of line 2"]),
+    ("c(2)", "c", "line 3", "using at line 7 of line 3", &["ordinary using at line 7 of line 3"]),
+    ("c(3)", "c", "line 2", "using at line 10 of line 2", &["ordinary using at line 10 of line 2"]),
+    (
+        "N::c(4)",
+        "c",
+        "line 2",
+        "using at line 5 of line 2",
+        &["qualified using at line 5 of line 2"],
+    ),
+    (
+        "M::c(5)",
+        "c",
+        "line 3",
+        "using at line 7 of line 3",
+        &["qualified using at line 7 of line 3"],
+    ),
+    (
+        "O::c(6)",
+        "c",
+        "line 2",
+        "using at line 10 of line 2",
+        &["qualified using at line 10 of line 2"],
+    ),
+    (
+        "l(J::V())",
+        "l",
+        "line 3",
+        "using at line 12 of line 3",
+        &["adl using at line 12 of line 3", "adl line 2"],
+    ),
+    (
+        "l(K::V())",
+        "l",
+        "line 2",
+        "using at line 14 of line 2",
+        &["adl using at line 14 of line 2", "adl line 2"],
+    ),
+    ("c(7)", "c", "line 2", "using at line 5 of line 2", &["ordinary using at line 5 of line 2"]),
+    (
+        "c(8)",
+        "c",
+        "line 3",
+        "using at line 7 of line 3",
+        &["ordinary using at line 7 of line 3", "ordinary using at line 7 of line 3"],
+    ),
+    (
+        "c(9)",
+        "c",
+        "line 2",
+        "using at line 24 of line 2",
+        &["ordinary using at line 23 of line 3", "ordinary using at line 24 of line 2"],
+    ),
+    (
+        "c(10)",
+        "c",
+        "line 3",
+        "using at line 26 of line 3",
+        &["ordinary using at line 25 of line 2", "ordinary using at line 26 of line 3"],
+    ),
+    (
+        "P::e(11",
+        "e",
+        "line 15",
+        "using at line 17 of line 15",
+        &["qualified using at line 17 of line 15", "qualified using at line 18 of line 16"],
+    ),
+];
+
+#[test]
+fn a_replaced_using_declaration_has_no_route() {
+    check_rows("redeclared-after-using-replaced", REPLACED, EXPECTED_REPLACED, |_| ());
+}
+
+/// Namespace `A` replaces its using-declaration of the newest `c` by one of
+/// the oldest; `B` names the one between. The replaced one must not decide
+/// which of the two scopes a row names (WP-5941): in `G` and `H` as well,
+/// by argument-dependent lookup.
+const REPLACED_ELSEWHERE: &str = r#"
+namespace o { extern "C" int c(int); struct T {}; extern "C" int l(T); }
+namespace m { extern "C" int c(int); using o::T; extern "C" int l(T); }
+namespace n { extern "C" int c(int); using o::T; extern "C" int l(T); }
+namespace A { struct V {}; using n::c;
+using o::c; }
+namespace B { struct W {};
+using m::c; }
+namespace Q { using namespace A; using namespace B; }
+namespace R { using namespace B; using namespace A; }
+int q = Q::c(1) + R::c(2);
+int d() { using namespace A; using namespace B; return c(3); }
+int e() { using namespace B; using namespace A; return c(4); }
+namespace G { struct V {}; using n::l;
+using o::l; }
+namespace H { struct W {};
+using m::l; }
+template <class X, class Y> struct Z : o::T {};
+int g = l(Z<G::V, H::W>()) + l(Z<H::W, G::V>());
+"#;
+
+#[test]
+fn a_replaced_using_declaration_does_not_select_its_scope() {
+    let path = scratch("redeclared-after-using-replaced-elsewhere").join("rows.cpp");
+    std::fs::write(&path, REPLACED_ELSEWHERE).unwrap();
+    for compat in [22, 19] {
+        front_end(&path, compat, |fe| {
+            for (phrase, name, found) in [
+                ("Q::c(1)", "c", "using at line 8 of line 3"),
+                ("R::c(2)", "c", "using at line 8 of line 3"),
+                ("c(3)", "c", "using at line 8 of line 3"),
+                ("c(4)", "c", "using at line 8 of line 3"),
+                ("l(Z<G::V, H::W>())", "l", "using at line 17 of line 3"),
+                ("l(Z<H::W, G::V>())", "l", "using at line 17 of line 3"),
+            ] {
+                let r = fe.ast.written_refs.get(row(fe, REPLACED_ELSEWHERE, phrase, name));
+                assert_eq!(
+                    (describe(fe, r.entity.unwrap()), describe(fe, r.found.unwrap())),
+                    ("line 3".to_owned(), found.to_owned()),
+                    "{phrase} at level {compat}"
+                );
+            }
         });
     }
 }

@@ -265,10 +265,13 @@ impl Sema<'_, '_> {
                     let (o, hit) = out[i];
                     // The row's hit: ordinary lookup's stays, but for a
                     // default argument (`Sema::compare_hits`).
+                    let hits = || r.iter_with_flags().map(|(x, _)| x);
                     let better = if i < ordinary {
                         self.fn_min_args(d) < self.fn_min_args(o)
                     } else {
-                        self.compare_hits(raw, hit).is_gt()
+                        !self.is_replaced_shadow(raw, hits())
+                            && (self.is_replaced_shadow(hit, hits())
+                                || self.compare_hits(raw, hit).is_gt())
                     };
                     if better {
                         out[i].1 = raw;

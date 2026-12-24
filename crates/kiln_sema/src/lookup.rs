@@ -408,6 +408,11 @@ impl Sema<'_, '_> {
                 *d = self.newest_in_host_scope(*d);
             }
         }
+        if also.is_empty() {
+            return;
+        }
+        let hits: Vec<DeclId> = also.iter().chain(&*found).copied().collect();
+        let replaced = |raw| self.is_replaced_shadow(raw, hits.iter().copied());
         // Backwards: each was found before the entry it meets.
         for &raw in also.iter().rev() {
             let d = self.hit_now(raw);
@@ -416,7 +421,9 @@ impl Sema<'_, '_> {
                 if self.scope_has_more_defaults(d, decls[i]) {
                     decls[i] = d;
                 }
-                if self.compare_hits(found[i], raw).is_lt() {
+                if !replaced(raw)
+                    && (replaced(found[i]) || self.compare_hits(found[i], raw).is_lt())
+                {
                     found[i] = raw;
                 }
             }
@@ -499,13 +506,13 @@ impl Sema<'_, '_> {
     }
 
     /// Which of two hits of one function a written-reference row names, each
-    /// a declaration or a using-shadow (WP-5941): `Greater` for `later`, the
+    /// a declaration or a using-shadow that no later one replaces
+    /// ([`Self::is_replaced_shadow`]; WP-5941): `Greater` for `later`, the
     /// one found last. It is what clang selects: the hit that needs fewer
-    /// arguments; of two using-declarations in one scope the later; else the
-    /// hit that names the newer declaration, a using-declaration the one it
-    /// found. Which declaration the call reads is
-    /// [`Self::scope_has_more_defaults`]' answer: that must not depend on the
-    /// order of using-declarations.
+    /// arguments, else the one that names the newer declaration, a
+    /// using-declaration the one it found. Which declaration the call reads
+    /// is [`Self::scope_has_more_defaults`]' answer: that must not depend on
+    /// the order of using-declarations.
     #[inline(never)]
     pub(crate) fn compare_hits(&self, later: DeclId, earlier: DeclId) -> std::cmp::Ordering {
         use std::cmp::Ordering;
@@ -518,13 +525,49 @@ impl Sema<'_, '_> {
             let [a, b] = [later, earlier].map(|raw| self.ast.strip_shadow(raw));
             if a == b {
                 Ordering::Equal
-            } else if a != later && b != earlier && self.same_host_scope(later, earlier)
-                || self.ast.redecls_of(a).find(|&r| r == a || r == b) == Some(a)
-            {
+            } else if self.ast.redecls_of(a).find(|&r| r == a || r == b) == Some(a) {
                 Ordering::Greater
             } else {
                 Ordering::Less
             }
+        })
+    }
+
+    /// Whether the using-shadow `raw` of a function gives way in a row and
+    /// its routes to a later using-declaration for the function in its
+    /// scope, one of `hits` (WP-5941). In clang's lookup table the later
+    /// one replaces it; kiln's keeps both for an `extern "C"` function of
+    /// two namespaces, whose default arguments a call reads from either
+    /// (`introduce_shadow`). One with a default argument the later one
+    /// lacks stays: the row names it.
+    ///
+    /// Later is declaration order, not the order of `hits`: a repeated
+    /// using-declaration takes the place of the first in the table.
+    pub(crate) fn is_replaced_shadow(
+        &self,
+        raw: DeclId,
+        hits: impl IntoIterator<Item = DeclId>,
+    ) -> bool {
+        if self.kind_of(raw) != DeclKind::UsingShadow {
+            return false;
+        }
+        let target = self.ast.strip_shadow(raw);
+        if self.kind_of(target) != DeclKind::Function {
+            return false;
+        }
+        let first = self.ast.first(target);
+        // Declared once, so in one scope: `introduce_shadow` kept one.
+        if first == self.ast.latest(target) {
+            return false;
+        }
+        hits.into_iter().any(|r| {
+            r > raw
+                && self.kind_of(r) == DeclKind::UsingShadow
+                && self.ast.first(self.ast.strip_shadow(r)) == first
+                && self.same_host_scope(r, raw)
+                && self.ast.decls.hidden_shadow(r).is_none()
+                && self.module_visible_redecl(r).is_some()
+                && self.fn_min_args(self.hit_now(r)) <= self.fn_min_args(self.hit_now(raw))
         })
     }
 
@@ -810,8 +853,8 @@ impl Sema<'_, '_> {
     ) {
         let complete = found.found.iter().all(|d| origins.contains(d));
         let mut raws = found.found.clone();
-        for raw in origins {
-            if !raws.contains(&raw) {
+        for &raw in &origins {
+            if !raws.contains(&raw) && !self.is_replaced_shadow(raw, origins.iter().copied()) {
                 raws.push(raw);
             }
         }

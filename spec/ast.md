@@ -25296,23 +25296,22 @@ table holds `found`. The rules:
   out was never searched.
 - **Order.** The order is stable and part of the answer. Which route comes
   first, by kind of lookup (WP-5941):
-  - *Qualified by a namespace, also through directives:* the hits lookup
-    kept, one for each entity, before the hits they stand for. So of the
-    routes to one function the first is that of the row's hit
-    (spec/sema-overload.md §7, "Declarations of one function in several
-    scopes").
+  - *Qualified by a namespace, also through directives:* of the routes to
+    one function that of the row's hit (spec/sema-overload.md §7,
+    "Declarations of one function in several scopes").
   - *Qualified by a class, or a member access:* the first in the order of
-    the class's lookup table, whichever is selected.
-  - *Unqualified, stopping at a block:* the first found in the block,
-    whichever is selected.
+    the class's lookup table.
+  - *Unqualified, stopping at a block:* the first found in the block. This
+    is not always the selected one: of two using-declarations for one
+    function both have a route, and the later is selected.
   - *Unqualified, stopping at a namespace:* the first in the order of the
-    namespace's lookup table, whichever is selected, and any route
-    without directives before a directive route.
+    namespace's lookup table, before any directive route.
   - *Argument-dependent:* after the ordinary routes; the associated
-    namespaces in their order, each in the order of its lookup table,
-    whichever is selected.
+    namespaces in their order, each in the order of its lookup table.
 
-  `route_selected` tells the selected route in every kind. The routes of an
+  `found` and `route_selected` tell the selected route in every kind; the
+  order does not. A using-declaration that a later one in the same
+  namespace replaces has no route (WP-5941). The routes of an
   unqualified name without directives come first, in lookup order;
   then the directive routes, sorted by their paths compared directive by
   directive in declaration order (the order the directives were

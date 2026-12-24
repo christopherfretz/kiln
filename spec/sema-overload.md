@@ -1427,13 +1427,15 @@ arguments always reach to the last parameter, so that entry has every
 default argument another scope could supply.
 
 `Found::found` is chosen apart from it, as the hit clang selects, and is
-what a written-reference row names (`compare_hits`, `written_hit`); the
-first of these that decides:
+what a written-reference row names (`compare_hits`, `written_hit`). A
+using-declaration that a later one for the function in the same scope
+replaces is no candidate and has no route (`is_replaced_shadow`; in a block
+it has its route), unless its scope needs fewer arguments. Of the others
+the first of these decides:
 
 1. the hit whose scope needs the fewest arguments;
 2. ordinary lookup's hit before one argument-dependent lookup adds;
-3. of two using-declarations in one scope the later;
-4. the hit that names the newer declaration, a using-declaration the one
+3. the hit that names the newer declaration, a using-declaration the one
    it found, not a later redeclaration.
 
 A namespace's own declaration and a using-declaration for it in that

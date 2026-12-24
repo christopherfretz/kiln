@@ -4740,6 +4740,9 @@ impl Sema<'_, '_> {
                 }
                 self.module_visible_redecl(raw)
             })
+            .filter(|&raw| {
+                !self.is_replaced_shadow(raw, self.ast.lookup_local(scope, name).iter_ordinary())
+            })
             .collect()
     }
 
@@ -4838,6 +4841,10 @@ impl Sema<'_, '_> {
                 }
                 if !matches(self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw))))
                 {
+                    continue;
+                }
+                let hits = self.ast.lookup_local(scope_raw, name).iter_ordinary();
+                if self.is_replaced_shadow(raw, hits) {
                     continue;
                 }
                 let Some(raw) = self.module_visible_redecl(raw) else { continue };
@@ -4988,6 +4995,9 @@ impl Sema<'_, '_> {
             }
             if !matches(self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(hit.decl))))
             {
+                continue;
+            }
+            if self.is_replaced_shadow(hit.decl, p.udirs.iter().map(|h| h.decl)) {
                 continue;
             }
             let Some(raw) = self.module_visible_redecl(hit.decl) else { continue };
@@ -5224,6 +5234,7 @@ impl Sema<'_, '_> {
                     }
                 } else if self.module_adl_visible(raw, assoc)
                     && self.enclosing_ns_of(raw) == Some(ns_first)
+                    && !self.is_replaced_shadow(raw, r.iter_with_flags().map(|(x, _)| x))
                 {
                     let rt = Route { found: raw, kind: RouteKind::AdlNamespace { ns: ns_first } };
                     if !routes.contains(&rt) {
