@@ -1310,7 +1310,7 @@ impl WrittenRefs {
         let (unrecorded, unrecorded_all) = self.unrecorded_entries(sm);
         let mut open_keys: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>> = FxHashMap::default();
         for (key, k) in self.subst_keys() {
-            if k.unaccounted() != Some(0) {
+            if !self.subst_rows_accounted(key) {
                 open_keys.entry(self.subst_region_decl(ast, key)).or_default().push((k.kind, key));
             }
         }

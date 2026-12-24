@@ -3123,11 +3123,13 @@ impl Sema<'_, '_> {
                     .count();
                 let misses = usize::from(wr.subst_misses(id));
                 let diverged = usize::from(wr.subst_diverged(id));
+                let place = usize::from(wr.subst_place_charged(id));
                 let recomputed = u16::try_from(
                     reach_short
                         .saturating_add(misses)
                         .saturating_add(unlinked)
-                        .saturating_add(diverged),
+                        .saturating_add(diverged)
+                        .saturating_add(place),
                 )
                 .unwrap_or(SUBST_UNACCOUNTED_MAX)
                 .min(SUBST_UNACCOUNTED_MAX);
@@ -3135,14 +3137,15 @@ impl Sema<'_, '_> {
                     emit_err(
                         at,
                         format!(
-                            "deduction key {} unaccounted mismatch: stored {} != recomputed {} (reach_short={}, misses={}, unlinked={}, diverged={})",
+                            "deduction key {} unaccounted mismatch: stored {} != recomputed {} (reach_short={}, misses={}, unlinked={}, diverged={}, place={})",
                             id.index(),
                             stored,
                             recomputed,
                             reach_short,
                             misses,
                             unlinked,
-                            diverged
+                            diverged,
+                            place
                         ),
                     );
                 }
@@ -3326,11 +3329,13 @@ impl Sema<'_, '_> {
                 .count();
             let misses = usize::from(wr.subst_misses(id));
             let diverged = usize::from(wr.subst_diverged(id));
+            let place = usize::from(wr.subst_place_charged(id));
             let recomputed = u16::try_from(
                 unacc_region
                     .saturating_add(misses)
                     .saturating_add(unlinked)
-                    .saturating_add(diverged),
+                    .saturating_add(diverged)
+                    .saturating_add(place),
             )
             .unwrap_or(SUBST_UNACCOUNTED_MAX)
             .min(SUBST_UNACCOUNTED_MAX);
@@ -3338,14 +3343,15 @@ impl Sema<'_, '_> {
                 emit_err(
                     at,
                     format!(
-                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={})",
+                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={}, place={})",
                         id.index(),
                         stored,
                         recomputed,
                         unacc_region,
                         misses,
                         unlinked,
-                        diverged
+                        diverged,
+                        place
                     ),
                 );
             }
@@ -3522,8 +3528,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let name = self.decl_name(attempt.owner);
-            let key_claims_complete =
-                attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+            let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_rows_accounted(k));
             let has_miss = wr
                 .spec_misses()
                 .iter()
@@ -3571,8 +3576,7 @@ impl Sema<'_, '_> {
         }
         let wr = &self.ast.written_refs;
         let sm = self.diags.sm();
-        let key_claims_complete =
-            attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+        let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_rows_accounted(k));
         // Post-order stack of `(node_id, verified_subtree_deficit)` for
         // strictly nested child nodes already verified against `WrittenRefs`.
         let mut verified_children: Vec<(u32, u32)> = Vec::new();
@@ -3667,9 +3671,9 @@ impl Sema<'_, '_> {
             return;
         }
         let mut all_complete = FxHashMap::<DeclId, bool>::default();
-        for (id, key) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
+        for (id, _) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
             let decl = wr.subst_region_decl(&self.ast, id);
-            let complete = key.unaccounted() == Some(0);
+            let complete = wr.subst_rows_accounted(id);
             all_complete.entry(decl).and_modify(|all| *all &= complete).or_insert(complete);
         }
         for miss in wr.spec_misses() {

@@ -531,6 +531,44 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5838: an older producer's accounts do not hold the charge of a bare
+    /// missing place, so its prefix is replayed, even with
+    /// `-fno-validate-pch`.
+    #[test]
+    fn old_unplaced_key_charges_replay() {
+        let d = scratch("old-unplaced-key-charges");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> struct F;\n\
+             template<class R> struct F<R()> { int x; };\n\
+             inline void g(F<void()> *p) { ++p; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let name = "written-reference unplaced key charges";
+        let why = "not used: written-reference unplaced key charges differ";
+        for (bytes, why) in [
+            (pch.clone(), USED),
+            (with_identity_component(&pch, name, None), why),
+            (with_identity_component(&pch, name, Some("0")), why),
+        ] {
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            let args = ["-Xclang", "-fno-validate-pch", written, "-fkiln-dump-written-ref-census"];
+            let o = ok(&d, &consume(&args));
+            assert_eq!(note(&o), why);
+            assert!(o.stdout.contains("census-place-incomplete unplaced 1\n"), "{}", o.stdout);
+            assert!(
+                o.stdout.lines().any(|l| l.starts_with("census kind=partial ")
+                    && l.contains(" unaccounted=1 ")),
+                "{}",
+                o.stdout
+            );
+        }
+    }
+
     /// WP-4626: carry the deferred lookup and replay an old producer's prefix.
     #[test]
     fn dependent_type_member_pattern_in_pch() {

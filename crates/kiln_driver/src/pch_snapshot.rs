@@ -817,6 +817,10 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer charged the account of a key with a bare missing place (WP-5838).
+const UNPLACED_CHARGES: &str = "written-reference unplaced key charges";
+const UNPLACED_CHARGE_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -864,6 +868,7 @@ fn identity_and_list(
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+        add(UNPLACED_CHARGES, UNPLACED_CHARGE_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1273,6 +1278,11 @@ fn cxx_policy_difference(
                 FOLDED_OPERAND_COVERAGE,
                 FOLDED_OPERAND_COVERAGE_POLICY,
                 "written-reference folded operand coverage differs",
+            ),
+            (
+                UNPLACED_CHARGES,
+                UNPLACED_CHARGE_POLICY,
+                "written-reference unplaced key charges differ",
             ),
         ] {
             if component(id, name) != Some(policy) {
@@ -2621,6 +2631,18 @@ mod tests {
         assert_eq!(
             cxx_policy_difference(&current, std),
             Some("written-reference folded operand coverage differs"),
+        );
+    }
+
+    #[test]
+    fn unplaced_charge_policy_refuses_old_accounts() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        current.retain(|(name, _)| name != UNPLACED_CHARGES);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference unplaced key charges differ"),
         );
     }
 

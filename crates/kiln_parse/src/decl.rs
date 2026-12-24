@@ -221,6 +221,9 @@ impl Parser<'_, '_> {
         // Opt-in: every static variable's initialization and destruction
         // kinds, once nothing more is instantiated (spec/ast.md §25).
         self.s.record_static_init_facts();
+        // No key can get a place any more: one without says so in its account
+        // (spec/ast.md §18.14.12, WP-5838), before the late charges read it.
+        self.s.mark_keys_without_a_place();
         // The written-ref keys that wait on a late charge are settled
         // once nothing more is parsed or instantiated (spec/ast.md
         // §18.14.11, WP-5121).

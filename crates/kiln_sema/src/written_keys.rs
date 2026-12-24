@@ -19124,7 +19124,7 @@ impl Sema<'_, '_> {
                                 }
                             }
                     })
-                    || (previous.unaccounted() == Some(0)
+                    || (refs.subst_rows_accounted(key)
                         && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(key), w)));
                 if changed {
                     refs.mark_subst_diverged(key);
@@ -19206,7 +19206,7 @@ impl Sema<'_, '_> {
             let previous = *refs.subst_key(existing);
             if previous.outcome != SubstOutcome::Failed
                 || binding_differs
-                || (previous.unaccounted() == Some(0)
+                || (refs.subst_rows_accounted(existing)
                     && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(existing), w)))
             {
                 refs.mark_subst_diverged(existing);

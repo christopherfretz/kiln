@@ -580,6 +580,15 @@ impl Sema<'_, '_> {
         e
     }
 
+    /// The end of the unit (spec/ast.md §18.14.12, WP-5838): a key with
+    /// neither a place nor a reason is marked and charged. Not at the end of
+    /// a PCH prefix: the unit that includes it can still place its keys.
+    pub fn mark_keys_without_a_place(&mut self) {
+        if !self.tu_prefix {
+            self.ast.written_refs.mark_keys_without_a_place();
+        }
+    }
+
     /// The end of the unit (spec/ast.md §18.14.11, WP-5121): every
     /// waiting key that reaches, through its edges and the vertices they
     /// name, a key other than itself that is not certified (on its own

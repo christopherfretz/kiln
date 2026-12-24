@@ -4282,7 +4282,13 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         });
     let ok_place_incomplete = (t.keys_on || t.place_incomplete.is_empty())
         && t.place_incomplete.windows(2).all(|w| w[0].0 < w[1].0)
-        && t.place_incomplete.iter().all(|&(key, _)| (key as usize) < t.keys.len());
+        && t.place_incomplete.iter().all(|&(key, reason)| {
+            // A bare missing place is in the key's account (WP-5838).
+            t.keys.get(key as usize).is_some_and(|k| {
+                k.unaccounted != 0
+                    || PlaceIncomplete::from_u8(reason).is_none_or(PlaceIncomplete::is_exempt)
+            })
+        });
     let ok_extent_miss = (t.keys_on || t.extent_miss.is_empty())
         && t.extent_miss.windows(2).all(|w| w[0] < w[1])
         && t.extent_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
@@ -5046,6 +5052,7 @@ impl Sema<'_, '_> {
         self.image_found(t, &pushed, &dec, &mut found_ids);
         self.image_search(t, &pushed, &spec_ids, (&dec, &set, &route_ids), &mut found_ids);
         self.image_groups(t, &dec);
+        let keys_before = self.ast.written_refs.subst_key_len();
         let key_ids = self.image_keys(img, tys, cx, t, &pushed, (&dec, &set, &route_ids));
         let tl_ids = self.image_token_less(cx, t, &loc, (&dec, &set, &route_ids));
         for &(raw_tag, place, extra, key) in &t.place_attempts {
@@ -5126,7 +5133,14 @@ impl Sema<'_, '_> {
         for &(key, reason) in &t.place_incomplete {
             if let Some(kid) = key_ids.get(key as usize).copied().flatten() {
                 let r = PlaceIncomplete::from_u8_fail_closed(reason);
-                self.ast.written_refs.note_place_incomplete(kid, r);
+                // The account of a key this image committed holds the charge
+                // of a missing place already (WP-5838); the account of a key
+                // the importer had does not.
+                if kid.index() >= keys_before {
+                    self.ast.written_refs.restore_place_incomplete(kid, r);
+                } else {
+                    self.ast.written_refs.note_place_incomplete(kid, r);
+                }
             }
         }
         for m in &t.made_by {
@@ -8129,6 +8143,15 @@ mod tests {
             PlaceIncomplete::from_u8_fail_closed(table(&mut decoded).place_incomplete[0].1),
             PlaceIncomplete::Unplaced
         );
+
+        // WP-5838: the account holds the charge of a bare missing place, so
+        // a known `Unplaced` on an account of zero is malformed.
+        let mut charged = img.clone();
+        table(&mut charged).place_incomplete = vec![(2, PlaceIncomplete::Unplaced as u8)];
+        table(&mut charged).keys[2].unaccounted = 1;
+        assert_eq!(decode(&encode(&charged)), Ok(charged.clone()));
+        table(&mut charged).keys[2].unaccounted = 0;
+        check_bad("a key without a place has a zero account", charged);
 
         // WP-5026: extent_miss round-trip and validation.
         let mut with_extent = img.clone();
