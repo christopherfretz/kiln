@@ -3098,8 +3098,10 @@ impl Substituter<'_, '_, '_> {
                 self.sema.push_friend(first);
                 Ok(Some(fd))
             }
-            // `friend int N::f(A &);` that named a specialization of a
-            // function template where it was written.
+            // `friend int N::f(A &);` that deduced a specialization of a
+            // function template where it was written. One with a template
+            // argument list (`friend int N::f<A>(A &);`) has a
+            // `Specialization` row and was handled above.
             FriendTarget::Decl(f) if self.sema.is_function_spec(f) => {
                 let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
                 let r = self.sema.instantiate_deduced_spec_friend(record, d, f, loc);
