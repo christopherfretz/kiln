@@ -2142,7 +2142,8 @@ impl Substituter<'_, '_, '_> {
         };
         // A call the definition resolved ([temp.nondep]/1); one with
         // dependent arguments still has its set (WP-5941).
-        if !self.sema.ovl.members.contains_key(&e)
+        if self.sema.redeclared_since(r)
+            && !self.sema.ovl.members.contains_key(&e)
             && let Some(mut set) = self.sema.ovl.members.remove(&r)
         {
             self.sema.as_at_definition(&mut set.decls, &set.found, m);
@@ -3537,14 +3538,9 @@ impl Substituter<'_, '_, '_> {
     fn callee_as_at_definition(&mut self, e: ExprId, callee: ExprId) {
         let sema = &*self.sema;
         let ex = &sema.ast.exprs;
-        let Some(x) = sema.member_overload(callee) else { return };
-        let set = &sema.ovl.members[&x];
-        if set.decls.iter().zip(&set.found).all(|(&d, &raw)| {
-            let target = sema.ast.strip_shadow(raw);
-            target == raw || target == d
-        }) {
+        let Some(x) = sema.member_overload(callee).filter(|&x| sema.redeclared_since(x)) else {
             return;
-        }
+        };
         let pat = sema.ignore_parens(ex.callee(e));
         let n = ex.get(pat);
         if n.kind() != ExprKind::CXXDependentScopeMemberExpr

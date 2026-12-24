@@ -957,8 +957,16 @@ impl Substituter<'_, '_, '_> {
                 .is_none()
                 .then(|| self.sema.ast.written_refs.stmt_pattern_origin(s).unwrap_or(s));
             let selected = [d.begin, d.end].map(|v| {
-                let init = self.sema.ast.decls.var(v?)?.init?;
-                self.sema.callee_decl(self.sema.ignore_implicit(init))
+                let mut call = self.sema.ignore_implicit(self.sema.ast.decls.var(v?)?.init?);
+                // Before C++17 a class iterator is copied from the call.
+                if let Some(x) = self.sema.ast.elidable_copy_source(call) {
+                    call = self.sema.ignore_implicit(x);
+                }
+                matches!(
+                    self.sema.ast.exprs.get(call).kind(),
+                    ExprKind::CallExpr | ExprKind::CXXMemberCallExpr
+                )
+                .then(|| self.sema.callee_decl(call))?
             });
             let head = self.sema.instantiate_for_range(
                 init,

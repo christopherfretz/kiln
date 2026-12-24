@@ -58,6 +58,25 @@ using p::wp5941_o;
 using r::wp5941_o;
 } // namespace prp
 
+// The default argument is added after both using-declarations.
+namespace p {
+extern "C" int wp5941_n(int, int);
+}
+namespace r {
+extern "C" int wp5941_n(int, int);
+}
+namespace pr {
+using p::wp5941_n;
+using r::wp5941_n;
+} // namespace pr
+namespace rp {
+using r::wp5941_n;
+using p::wp5941_n;
+} // namespace rp
+namespace p {
+extern "C" int wp5941_n(int, int = 7);
+}
+
 // At block scope.
 int block_pr() {
   using p::wp5941_o;
@@ -119,6 +138,8 @@ int main() {
   CHECK(pr::wp5941_o(0), 71);
   CHECK(rp::wp5941_o(0), 71);
   CHECK(prp::wp5941_o(0), 71);
+  CHECK(pr::wp5941_n(0), 7);
+  CHECK(rp::wp5941_n(0), 7);
   CHECK(block_pr(), 71);
   CHECK(block_rp(), 71);
   CHECK(dep_pr(0), 71);
@@ -138,6 +159,7 @@ int main() {
   return failed != 0;
 }
 extern "C" int wp5941_o(int, int b, int c) { return b * 10 + c; }
+extern "C" int wp5941_n(int, int b) { return b; }
 extern "C" int wp5941_h(int a, int b, int c) { return a + b + c; }
 extern "C" int wp5941_adl(p::T, int b) { return b; }
 extern "C" int wp5941_differ(int, int b) { return b; }

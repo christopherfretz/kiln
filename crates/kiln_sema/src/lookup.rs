@@ -384,14 +384,24 @@ impl Sema<'_, '_> {
     /// ([`Sema::newest_in_host_scope`]). `found` keeps the shadow, whose
     /// own target stays the declaration the using-declaration named.
     #[inline]
-    fn found_now(&self, filtered: kiln_ast::lookup::FilteredLookup) -> Found {
-        let kiln_ast::lookup::FilteredLookup { mut decls, mut found, also } = filtered;
-        for (d, &raw) in decls.iter_mut().zip(&found) {
+    fn found_now(&self, mut filtered: kiln_ast::lookup::FilteredLookup) -> Found {
+        if filtered.decls != filtered.found || !filtered.also.is_empty() {
+            self.redirect_found(&mut filtered);
+        }
+        let kiln_ast::lookup::FilteredLookup { decls, found, also: _ } = filtered;
+        Found { decls, found, ..Found::default() }
+    }
+
+    /// [`Self::found_now`] for a result with a using-declaration in it.
+    #[inline(never)]
+    fn redirect_found(&self, filtered: &mut kiln_ast::lookup::FilteredLookup) {
+        let kiln_ast::lookup::FilteredLookup { decls, found, also } = filtered;
+        for (d, &raw) in decls.iter_mut().zip(&*found) {
             if *d != raw {
                 *d = self.newest_in_host_scope(*d);
             }
         }
-        for raw in also {
+        for &raw in &*also {
             let target = self.ast.strip_shadow(raw);
             let first = self.ast.first(target);
             if let Some(i) = decls.iter().position(|&d| self.ast.first(d) == first) {
@@ -402,7 +412,6 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        Found { decls, found, ..Found::default() }
     }
 
     /// The newest visible declaration of `target`'s entity in the scope
@@ -468,7 +477,7 @@ impl Sema<'_, '_> {
     /// so the longer list has every parameter the shorter one has.
     #[inline(never)]
     pub(crate) fn scope_has_more_defaults(&self, d: DeclId, than: DeclId) -> bool {
-        if d == than || self.kind_of(d) != DeclKind::Function || self.same_host_scope(d, than) {
+        if d == than || self.same_host_scope(d, than) {
             return false;
         }
         match self.fn_min_args(d).cmp(&self.fn_min_args(than)) {
@@ -487,6 +496,19 @@ impl Sema<'_, '_> {
             Some(self.ast.primary_context(self.ast.redecl_context(c)))
         };
         scope(a) == scope(b)
+    }
+
+    /// Whether the overloaded member access `e` has a function whose
+    /// using-declaration named an older declaration than the one in its
+    /// set.
+    pub(crate) fn redeclared_since(&self, e: kiln_ast::ExprId) -> bool {
+        self.ast.exprs.get(e).ty() == QualType::OVERLOAD
+            && self.ovl.members.get(&e).is_some_and(|set| {
+                set.decls.iter().zip(&set.found).any(|(&d, &raw)| {
+                    let target = self.ast.strip_shadow(raw);
+                    target != raw && target != d
+                })
+            })
     }
 
     /// Puts the functions of `decls` that were found through a
