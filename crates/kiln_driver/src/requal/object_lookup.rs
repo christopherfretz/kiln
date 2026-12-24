@@ -203,8 +203,7 @@ fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (Vec<Loc>
         Behind::Unknown => return (Vec::new(), true),
     };
     let dtor = refs
-        .iter()
-        .skip(terminal.index() + 1)
+        .iter_from(terminal.index() + 1)
         .take_while(|(_, next)| next.enclosing == refs.get(terminal).enclosing)
         .filter_map(|(id, next)| Some((refs.tilde(id)?, next.range.lo)))
         .find(|&(tilde, _)| session.sm.spelling_loc(tilde) == at);

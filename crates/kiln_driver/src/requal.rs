@@ -2332,7 +2332,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         // `p->F::~Q()` (or `p->F<args>::~Q()`) on a type-dependent object: `F`
         // is recorded as `RefRole::Type` immediately preceding `::~Q` where
         // `~Q` is a `CXXPseudoDestructorExpr` on a type-dependent base.
-        for (next_id, next) in refs.iter().skip(id.index() + 1) {
+        for (next_id, next) in refs.iter_from(id.index() + 1) {
             if next.enclosing != row.enclosing {
                 break;
             }
