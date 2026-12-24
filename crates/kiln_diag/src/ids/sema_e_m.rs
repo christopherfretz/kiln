@@ -421,6 +421,7 @@ sema_malloc_deallocator_not_named_function = Error (1) "'malloc' argument '{0}' 
 sema_malloc_deallocator_not_pointer = Error (3) "'malloc' argument '{0}' refers to non-pointer type {1} of '{2}'";
 sema_malloc_deallocator_requires_pointer = Error (1) "'malloc' argument '{0}' must take a pointer type as its first argument";
 sema_many_braces_around_scalar = ExtWarn [ManyBracesAroundScalarInit] (0) "too many braces around scalar initializer";
+sema_mapping_substitution_failed = Error (0) "substitution into the concept arguments failed";
 sema_matrix_types_disabled = Error (0) "matrix types extension is disabled. Pass -fenable-matrix to enable it";
 sema_maybe_uninit_var = WarningOff [ConditionalUninitialized] (2) "variable {0} may be uninitialized when {1:used here|captured by block}";
 sema_member_call_without_object = Error (0) "call to non-static member function without an object argument";

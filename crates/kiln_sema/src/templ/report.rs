@@ -73,6 +73,7 @@ impl RowKind {
             | FrameKind::PriorArgSubstitution
             | FrameKind::BuildingDeductionGuides
             | FrameKind::PartialOrderingTtp
+            | FrameKind::ParameterMappingSubstitution
             | FrameKind::LambdaSubstitution
             | FrameKind::MetaSubstitution => RowKind::Default,
         }

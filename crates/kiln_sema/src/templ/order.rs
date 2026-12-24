@@ -1216,7 +1216,12 @@ impl Sema<'_, '_> {
             return true;
         }
         let (kt, ct) = self.primary_constraints(head);
-        !self.more_constrained(kp, &cp, kt, &ct)
+        if self.more_constrained(kp, &cp, kt, &ct) {
+            return false;
+        }
+        // Against an unconstrained primary only the ill-formed mapping is
+        // reported: `p` is the more constrained one whatever its form is.
+        !(ct.is_empty() && self.normal_form_failed(kp))
     }
 
     /// The associated constraints of primary template `head` and their
@@ -1430,7 +1435,7 @@ impl Sema<'_, '_> {
     /// declaration they belong to (the normal-form key): a partial
     /// specialization redeclared in a class template specialization keeps
     /// the original's ([temp.spec.partial.member]/2, `member_constraints`).
-    fn partial_constraints(&self, p: DeclId) -> (DeclId, Vec<ExprId>) {
+    pub(crate) fn partial_constraints(&self, p: DeclId) -> (DeclId, Vec<ExprId>) {
         let src = self.inst.concepts.member_constraints.get(&p).map_or(p, |&(m, _)| m);
         let mut c = Vec::new();
         if let Some((_, i)) = self.ast.partial_spec_info(src) {

@@ -3938,6 +3938,7 @@ impl Sema<'_, '_> {
                 | FrameKind::ConceptCheck
                 | FrameKind::DefaultArgChecking
                 | FrameKind::PartialOrderingTtp
+                | FrameKind::ParameterMappingSubstitution
                 | FrameKind::MetaSubstitution => {}
             }
         }

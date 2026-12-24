@@ -98,6 +98,13 @@ pub enum FrameKind {
     /// template template parameter, the point the argument. Prints two
     /// notes: the mismatch at the argument and the parameter.
     PartialOrderingTtp,
+    /// Forming the parameter mapping of a concept-id met while a constraint
+    /// is normalized ([temp.constr.normal]/1.4; clang
+    /// `ParameterMappingSubstitution`): the entity is the concept, the point
+    /// its first argument. Not an instantiation; pushed only to print an
+    /// error the substitution gave, which is no substitution failure of
+    /// anything around it.
+    ParameterMappingSubstitution,
     /// Substituting into a lambda-expression's body while instantiating
     /// its enclosing template (clang `LambdaExpressionSubstitution`). Not
     /// an instantiation; the entity is the new call operator, the point
@@ -126,6 +133,7 @@ impl FrameKind {
                 | FrameKind::PriorArgSubstitution
                 | FrameKind::BuildingDeductionGuides
                 | FrameKind::PartialOrderingTtp
+                | FrameKind::ParameterMappingSubstitution
                 | FrameKind::LambdaSubstitution
                 | FrameKind::MetaSubstitution
         )
@@ -203,6 +211,7 @@ impl FrameKind {
             FrameKind::BindingInit => DiagId::note_in_binding_decl_init,
             FrameKind::BuildingDeductionGuides => DiagId::note_building_deduction_guide_here,
             FrameKind::PartialOrderingTtp => DiagId::note_template_arg_template_params_mismatch,
+            FrameKind::ParameterMappingSubstitution => DiagId::note_concept_arg_substitution_here,
             FrameKind::LambdaSubstitution => DiagId::note_lambda_substitution_here,
             FrameKind::MetaSubstitution => DiagId::note_meta_substitution_here,
         }
@@ -237,6 +246,7 @@ impl FrameKind {
             FrameKind::BindingInit => "binding-init",
             FrameKind::BuildingDeductionGuides => "deduction-guides",
             FrameKind::PartialOrderingTtp => "ttp-matching",
+            FrameKind::ParameterMappingSubstitution => "parameter-mapping",
             FrameKind::LambdaSubstitution => "lambda",
             FrameKind::MetaSubstitution => "meta-substitute",
         }
@@ -326,7 +336,7 @@ pub(crate) struct OriginNode {
 impl InstFrame {
     /// A frame that is pushed only to be shown in a diagnostic's
     /// backtrace: no arguments, meter, trace or key scope.
-    fn shown(
+    pub(crate) fn shown(
         kind: FrameKind,
         entity: DeclId,
         template: DeclId,
@@ -684,6 +694,23 @@ impl InstantiationStack {
         Some(f)
     }
 
+    /// Takes the frames from `depth` on off the stack, for work that is no
+    /// part of what they do; [`Self::put_back`] returns them.
+    pub(crate) fn set_aside(&mut self, depth: usize) -> Vec<InstFrame> {
+        let mut out = Vec::new();
+        while self.frames.len() > depth {
+            out.extend(self.pop());
+        }
+        out
+    }
+
+    /// Returns the frames [`Self::set_aside`] took.
+    pub(crate) fn put_back(&mut self, frames: Vec<InstFrame>) {
+        for f in frames.into_iter().rev() {
+            self.push(f);
+        }
+    }
+
     /// The context notes for a diagnostic emitted now, or none when this
     /// depth was already printed (§10.2). `name` renders an entity;
     /// `note` picks the frame's note; `extra` gives the notes that follow
@@ -857,6 +884,7 @@ impl Sema<'_, '_> {
             | FrameKind::Enum
             | FrameKind::Nsdmi
             | FrameKind::DefaultFunctionArg
+            | FrameKind::ParameterMappingSubstitution
             | FrameKind::LambdaSubstitution => Some(false),
             FrameKind::DeducedArgSubstitution
             | FrameKind::ExplicitArgSubstitution
@@ -1448,6 +1476,51 @@ mod tests {
             assert!(!engine.has_fatal());
             s.report_unreported_instantiation_stop();
             assert!(engine.has_fatal());
+        });
+    }
+
+    /// WP-5802: frames taken off for a normal form come back in their order,
+    /// and those below stay.
+    #[test]
+    fn frames_set_aside_come_back_in_order() {
+        let mut stack = InstantiationStack::default();
+        for poi in 1..=4 {
+            stack.push(frame(FrameKind::ConceptCheck, poi));
+        }
+        let points =
+            |s: &InstantiationStack| s.frames.iter().map(|f| f.poi.to_raw()).collect::<Vec<_>>();
+        let taken = stack.set_aside(1);
+        assert_eq!((points(&stack), taken.len()), (vec![1], 3));
+        stack.push(frame(FrameKind::ParameterMappingSubstitution, 9));
+        assert_eq!(stack.set_aside(1).len(), 1);
+        stack.put_back(taken);
+        assert_eq!(points(&stack), [1, 2, 3, 4]);
+        assert!(stack.set_aside(4).is_empty());
+    }
+
+    /// WP-5802: a normalization after instantiation stopped leaves the state
+    /// it began with and keeps no answer; one asked for while it is being
+    /// formed fails without an answer kept.
+    #[test]
+    fn a_stopped_normal_form_keeps_nothing() {
+        use crate::templ::concepts::NormalForm;
+        with_depth(0, |s, engine| {
+            let key = s.ast.tu;
+            let e = s.act_on_bool_literal(true, Loc::INVALID);
+            s.inst.concepts.forming.push(key);
+            assert_eq!(s.normal_form(key, &[e]), NormalForm::Failed);
+            assert_eq!(s.inst.concepts.forming, [key]);
+            s.inst.concepts.forming.clear();
+            assert!(!s.push_inst_frame(FrameKind::ConceptCheck, key, key, Loc::INVALID));
+            assert!(engine.has_fatal());
+            s.ast.templates.dependent_depth = 3;
+            s.inst.suppress_access.set(true);
+            assert_eq!(s.normal_form(key, &[e]), NormalForm::Failed);
+            assert!(!s.normal_form_failed(key));
+            assert!(s.inst.concepts.forming.is_empty());
+            assert_eq!(s.ast.templates.dependent_depth, 3);
+            assert!(s.inst.suppress_access.get());
+            assert!(s.inst.stack.frames.is_empty());
         });
     }
 

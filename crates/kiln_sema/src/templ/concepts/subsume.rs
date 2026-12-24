@@ -1,6 +1,6 @@
 //! Subsumption (spec/sema-templates.md §8.5, [temp.constr.order]).
 
-use super::{NormId, NormNode};
+use super::{NormId, NormNode, NormalForm};
 use crate::Sema;
 use kiln_ast::{DeclId, ExprId};
 use kiln_diag::{Diag, DiagId};
@@ -131,12 +131,19 @@ impl Sema<'_, '_> {
         b: DeclId,
         cb: &[ExprId],
     ) -> bool {
+        // The guide of an alias template always has the deducibility
+        // constraint ([over.match.class.deduct]/3), which is not in `ca`.
+        let guide = |s: &Self, k: DeclId| s.templ.ctad_alias.contains_key(&k);
+        let both = guide(self, a) && guide(self, b);
+        if !both && self.one_side_decides(ca, cb) {
+            return !ca.is_empty() && cb.is_empty();
+        }
         let p = self.normal_form(a, ca);
         let q = self.normal_form(b, cb);
         match (p, q) {
-            (Some(_), None) => true,
-            (None, _) => false,
-            (Some(p), Some(q)) => {
+            (NormalForm::Form(_), NormalForm::Unconstrained) => true,
+            (NormalForm::Unconstrained | NormalForm::Failed, _) | (_, NormalForm::Failed) => false,
+            (NormalForm::Form(p), NormalForm::Form(q)) => {
                 self.eligible_for_subsumption(p)
                     && self.subsumes(p, q)
                     && !(self.eligible_for_subsumption(q) && self.subsumes(q, p))
@@ -156,12 +163,17 @@ impl Sema<'_, '_> {
         b: DeclId,
         cb: &[ExprId],
     ) -> bool {
+        if self.one_side_decides(ca, cb) {
+            return cb.is_empty();
+        }
         let p = self.normal_form(a, ca);
         let q = self.normal_form(b, cb);
         match (p, q) {
-            (_, None) => true,
-            (None, Some(_)) => false,
-            (Some(p), Some(q)) => self.eligible_for_subsumption(p) && self.subsumes(p, q),
+            (_, NormalForm::Unconstrained) => true,
+            (NormalForm::Unconstrained | NormalForm::Failed, _) | (_, NormalForm::Failed) => false,
+            (NormalForm::Form(p), NormalForm::Form(q)) => {
+                self.eligible_for_subsumption(p) && self.subsumes(p, q)
+            }
         }
     }
 
@@ -198,8 +210,14 @@ impl Sema<'_, '_> {
         b: DeclId,
         cb: &[ExprId],
     ) -> bool {
-        let Some(q) = self.normal_form(b, cb) else { return true };
-        let Some(p) = self.normal_form(a, ca) else { return false };
+        if self.one_side_decides(ca, cb) {
+            return cb.is_empty();
+        }
+        if cb.is_empty() {
+            return true;
+        }
+        let NormalForm::Form(p) = self.normal_form(a, ca) else { return false };
+        let NormalForm::Form(q) = self.normal_form(b, cb) else { return false };
         self.subsumes_positional(p, q, 0)
     }
 
@@ -313,7 +331,9 @@ impl Sema<'_, '_> {
         if ac1.is_empty() || ac2.is_empty() {
             return Vec::new();
         }
-        let (Some(n1), Some(n2)) = (self.normal_form(d1, ac1), self.normal_form(d2, ac2)) else {
+        let (NormalForm::Form(n1), NormalForm::Form(n2)) =
+            (self.normal_form(d1, ac1), self.normal_form(d2, ac2))
+        else {
             return Vec::new();
         };
         let (Some(dnf1), Some(cnf1), Some(dnf2), Some(cnf2)) = (

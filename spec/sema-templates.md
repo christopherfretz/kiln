@@ -9018,8 +9018,51 @@ type" rule), `p2-dependent-reflection-identity.cpp` and its `-neg`
 sibling (GCC 16.1 agrees, `skip(clang)`) (WP-821).
 
 Hash-consing therefore makes identical atoms the **same `NormId`**.
-`normal_forms: DeclId → NormId` caches each entity's associated
-constraints, built under the `ConstraintNormalization` frame.
+`normal_forms: DeclId → NormalForm` caches each entity's associated
+constraints: unconstrained, a `NormId`, or ill-formed (`Failed`).
+
+**A mapping that does not substitute** ([temp.constr.normal]/1.4: the
+program is ill-formed, no diagnostic required; WP-5802). A normal form is
+a property of the entity, not of the question that first needs it, so
+`normal_form` forms it in a context of its own: the entity's own scope for
+lookup and access, and its own substitution trap. Three rules hold at every
+compat level:
+- An invalid argument never becomes a deduction failure of an enclosing
+  template. The error is printed outside every trap and capture around it,
+  followed by "while substituting into concept arguments here" for each
+  concept-id it was reached through, innermost first.
+- An ill-formed normal form is cached as ill-formed. Every later use of the
+  entity, in the same unit or through a precompiled header, gives the same
+  answer and prints nothing more. What a comparison with it would otherwise
+  report (a partial specialization that is not more specialized than an
+  unconstrained primary template, a template template argument that is more
+  constrained) is not reported either; against a constrained primary it is,
+  as in both clangs.
+- An element of a fold inside a concept (`concept All = (C<typename Ts::x>
+  && ...)`) whose argument does not substitute makes that atom not
+  satisfied, nothing else, as in both clangs.
+
+`whole_mapping_checked` is the one place where the level decides when an invalid
+argument is needed:
+
+| | clang 22 | clang 19 |
+|---|---|---|
+| which argument | every argument of a concept-id, named by an atom or not | one that an atom names |
+| which comparison | also with an unconstrained entity | only of two constrained entities |
+| a satisfaction check | also, when the check met an argument that does not substitute (`check_normal_form_of`) | no |
+
+An invalid argument for a parameter that no atom names, met while
+satisfaction is checked and depending on the checked entity, leaves the
+constraint satisfied at both levels; clang 19 takes it as not satisfied (a
+recorded deviation).
+
+A satisfaction check forms no normal form as long as every argument it meets
+substitutes, so valid programs pay for a counter only. An invalid argument
+that no check reaches is therefore not an error at any level (`V<T> ||
+C<typename Z::x>` with `V<T>` true), where clang 22 rejects: a recorded
+deviation (docs/status/deviations.md). So is a partial specialization with
+the primary template's own arguments: it is compared with the primary at its
+declaration, so level 22 rejects it even when it is never used.
 
 **Fold expanded constraints** ([temp.constr.fold], P2963R3, WP-771;
 `normalize_fold_expanded`). C++26 only, as clang 19 and 22
@@ -10605,7 +10648,7 @@ pub(crate) struct InstState {
     alias_cache: FxHashMap<(DeclId, ArgListId), QualType>,
     sat_cache: FxHashMap<(DeclId, ArgListId), SatId>,  satisfactions: Vec<Satisfaction>,
     atom_cache: FxHashMap<(NormId, ArgListId), bool>,
-    norm: NormTable, normal_forms: FxHashMap<DeclId, NormId>,
+    norm: NormTable, normal_forms: FxHashMap<DeclId, NormalForm>,
     subsume_cache: FxHashMap<(NormId, NormId), bool>,
     po_cache: FxHashMap<(DeclId, DeclId, PoCtx, u16), Option<DeclId>>,
     pack_refs: FxHashMap<NodeRef, SmallVec<[PackRef; 2]>>,

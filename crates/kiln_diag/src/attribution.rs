@@ -375,6 +375,7 @@ fn is_frame_note(id: DiagId) -> bool {
             | DiagId::note_checking_constraints_here
             | DiagId::note_checking_concept_here
             | DiagId::note_constraint_substitution_here
+            | DiagId::note_concept_arg_substitution_here
             | DiagId::note_template_requirement_instantiation_here
             | DiagId::note_in_binding_decl_init
             | DiagId::note_building_deduction_guide_here

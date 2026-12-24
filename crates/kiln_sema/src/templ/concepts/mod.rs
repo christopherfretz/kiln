@@ -18,6 +18,20 @@ use kiln_source::fx::FxHashMap;
 
 pub use normal::{NormId, NormNode, NormTable};
 
+/// The answer to "what is the normal form of these constraints"
+/// ([temp.constr.normal]). A failure is an answer like the others: it is
+/// kept, so every later question about the same entity gets it too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
+pub enum NormalForm {
+    /// No constraints.
+    Unconstrained,
+    /// The normal form.
+    Form(NormId),
+    /// The substitution into a parameter mapping failed: the program is
+    /// ill-formed and the error was printed.
+    Failed,
+}
+
 /// A recorded satisfaction (index into [`ConceptState::sats`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct SatId(u32);
@@ -106,7 +120,7 @@ pub struct ConceptState {
     pub(crate) checking: Vec<(DeclId, ArgListId)>,
     /// Normal forms (§8.2).
     pub(crate) norm: NormTable,
-    pub(crate) normal_forms: FxHashMap<DeclId, Option<NormId>>,
+    pub(crate) normal_forms: FxHashMap<DeclId, NormalForm>,
     pub(crate) subsume_cache: FxHashMap<(NormId, NormId), bool>,
     /// The parameters of a depth an atom's expression names (§8.2,
     /// [temp.constr.atomic]/1), `None` when unknown.
@@ -176,6 +190,18 @@ pub struct ConceptState {
     /// one. Transient, empty at a snapshot point.
     #[snap(skip)]
     pub(crate) nested_locals: Vec<(DeclId, Vec<(DeclId, crate::templ::subst::DeclOrPack)>)>,
+    /// The entities whose normal form is being formed. Transient, empty at a
+    /// snapshot point.
+    #[snap(skip)]
+    pub(crate) forming: Vec<DeclId>,
+    /// How often a check met a concept-id one of whose arguments failed to
+    /// substitute, a cached answer that met one included: a check during
+    /// which it rose looks at its entity's normal form
+    /// ([`crate::Sema::check_normal_form_of`]).
+    pub(crate) arg_failures: u64,
+    /// The recorded satisfactions and atoms that met one.
+    pub(crate) arg_failed_sats: kiln_source::fx::FxHashSet<SatId>,
+    pub(crate) arg_failed_atoms: kiln_source::fx::FxHashSet<AtomKey>,
     /// Counters.
     pub counters: SatCounters,
 }

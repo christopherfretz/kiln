@@ -61,6 +61,7 @@ note_constexpr_virtual_base_here = Note (0) "virtual base class declared here";
 note_constinit_add_specifier_here = Note (0) "add the 'constinit' specifier to the initializing declaration here";
 note_constinit_missing_here = Note (0) "variable declared constinit here";
 note_constinit_specified_here = Note (0) "required by 'constinit' specifier here";
+note_concept_arg_substitution_here = Note (0) "while substituting into concept arguments here; substitution failures not allowed in concept arguments";
 note_constraint_substitution_here = Note (0) "while substituting template arguments into constraint expression here";
 note_convert_inline_to_static = Note (1) "use 'static' to give inline function {0} internal linkage";
 note_coroutine_function_declare_noexcept = Note (0) "must be declared with 'noexcept'";

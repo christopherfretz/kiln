@@ -111,11 +111,13 @@ use kiln_ast::ids::RawId;
 use kiln_ast::templates::TtpKind;
 use kiln_ast::types::{ArgView, TemplateArg};
 
+use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
 
+use super::NormalForm;
 use crate::Sema;
 use crate::templ::pack::PackOperand;
-use crate::templ::stack::FrameKind;
+use crate::templ::stack::{FrameKind, InstFrame};
 use crate::templ::subst::Substituter;
 
 /// Deepest concept expansion normalized (the rest are atoms). Only
@@ -123,46 +125,279 @@ use crate::templ::subst::Substituter;
 /// disjunction) is no deeper an expansion than its operands.
 const MAX_EXPANSION: u32 = 64;
 
+/// The concept whose constraint is normalized, with the parameter mapping
+/// a concept-id gave it.
+#[derive(Clone, Copy, Debug)]
+struct MapCtx {
+    concept: DeclId,
+    args: ArgListId,
+    /// The parameters whose argument did not substitute, one bit per index
+    /// (their arguments are null); the errors are in [`NormCx::failures`].
+    failed: u64,
+}
+
+/// One argument of a parameter mapping that did not substitute.
+#[derive(Clone, Debug)]
+struct MappingFailure {
+    concept: DeclId,
+    args: ArgListId,
+    slot: u32,
+    /// The error, and where the argument starts.
+    diag: Diag,
+    at: Loc,
+    /// The concept-id of [`NormCx::path`] that gave the argument what makes
+    /// it fail.
+    from: usize,
+}
+
+/// What asks for an argument that did not substitute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MappingUse {
+    /// The mapping itself: every argument of the concept-id is formed.
+    Mapping,
+    /// An atomic constraint that names the parameter.
+    Atom,
+}
+
+/// One normalization ([`Sema::normal_form`]).
+#[derive(Debug, Default)]
+struct NormCx {
+    /// The concept-ids being expanded, outermost first: the concept, where
+    /// its first argument is, and its written arguments.
+    path: Vec<(DeclId, Loc, ArgListId)>,
+    /// The depth of the instantiation stack where it began.
+    base: usize,
+    /// How many folds are being expanded over the elements of a mapping:
+    /// an element's failure makes that atom unsatisfied, nothing else.
+    folds: u32,
+    failures: Vec<MappingFailure>,
+    /// The type-constraints of the entity's template parameters, each with
+    /// its parameter's name: clang places what fails in one there.
+    introduced: Vec<(ExprId, Loc)>,
+    /// The failure that makes the normal form ill-formed was printed.
+    failed: bool,
+}
+
+impl NormCx {
+    /// The first failure among parameters `mask` of the mapping `args` of
+    /// `concept`.
+    fn failure_of(&self, concept: DeclId, args: ArgListId, mask: u64) -> Option<MappingFailure> {
+        self.failures
+            .iter()
+            .find(|f| f.concept == concept && f.args == args && mask & (1 << f.slot) != 0)
+            .cloned()
+    }
+}
+
 impl Sema<'_, '_> {
+    /// The one place where the answer to a parameter mapping that does not
+    /// substitute depends on the level ([temp.constr.normal]/1.4:
+    /// ill-formed, no diagnostic required). `true` (clang 22): an error
+    /// when any argument of the mapping fails, where constraints are checked
+    /// and where they are compared, also when one side has none. `false`
+    /// (clang 19): only where two constrained entities are compared and an
+    /// atom names the argument.
+    fn whole_mapping_checked(&self) -> bool {
+        self.clang_compat >= 22
+    }
+
+    /// Whether comparing constraints `ca` and `cb` is settled by one of them
+    /// being empty, without a normal form.
+    pub(crate) fn one_side_decides(&self, ca: &[ExprId], cb: &[ExprId]) -> bool {
+        (ca.is_empty() || cb.is_empty()) && !self.whole_mapping_checked()
+    }
+
     /// The normal form of the constraints `exprs` of entity `key`
-    /// (a template or partial specialization), cached (§8.2); `None`
-    /// when unconstrained.
-    pub(crate) fn normal_form(&mut self, key: DeclId, exprs: &[ExprId]) -> Option<NormId> {
+    /// (a template or partial specialization), cached (§8.2), a failed one
+    /// too. It is a property of the entity, not of the question that needs
+    /// it first: it is formed in a context of its own, and nothing that
+    /// fails in it is a substitution failure of an enclosing deduction.
+    pub(crate) fn normal_form(&mut self, key: DeclId, exprs: &[ExprId]) -> NormalForm {
         if let Some(&n) = self.inst.concepts.normal_forms.get(&key) {
             return n;
         }
-        let saved = std::mem::take(&mut self.ast.templates.dependent_depth);
-        let mut acc: Option<NormId> = None;
-        for &e in exprs {
-            let n = self.normalize(e, None, 0);
-            acc = Some(match acc {
-                None => n,
-                Some(a) => self.inst.concepts.norm.intern(NormNode::And(a, n)),
-            });
+        if exprs.is_empty() {
+            return NormalForm::Unconstrained;
         }
+        if self.inst.concepts.forming.contains(&key) {
+            return NormalForm::Failed;
+        }
+        self.inst.concepts.forming.push(key);
+        let saved = std::mem::take(&mut self.ast.templates.dependent_depth);
+        let suppress = self.inst.suppress_access.replace(false);
+        let at = self.expr_loc(exprs[0]);
+        let ctx = self.normal_form_context(key);
+        let introduced = self.parameter_constraints(key);
+        let mut cx = NormCx { base: self.inst.stack.frames.len(), introduced, ..NormCx::default() };
+        let r = self.in_inst_context(ctx, |s| {
+            s.in_sfinae(FrameKind::ConstraintSubstitution, key, None, at, |s| {
+                let mut acc: Option<NormId> = None;
+                for &e in exprs {
+                    let n = s.normalize(e, None, 0, &mut cx);
+                    if cx.failed {
+                        return None;
+                    }
+                    acc = Some(match acc {
+                        None => n,
+                        Some(a) => s.inst.concepts.norm.intern(NormNode::And(a, n)),
+                    });
+                }
+                acc
+            })
+        });
+        self.inst.suppress_access.set(suppress);
         self.ast.templates.dependent_depth = saved;
-        self.inst.concepts.normal_forms.insert(key, acc);
-        acc
+        self.inst.concepts.forming.pop();
+        let form = match r {
+            // Instantiation had stopped (a fatal error): nothing to keep.
+            None => return NormalForm::Failed,
+            Some((Some(n), Ok(()))) => NormalForm::Form(n),
+            Some((_, st)) => {
+                if !cx.failed {
+                    self.emit_mapping_error(st.err().flatten(), at, &[], cx.base);
+                }
+                NormalForm::Failed
+            }
+        };
+        self.inst.concepts.normal_forms.insert(key, form);
+        form
+    }
+
+    /// Whether the normal form of `key` was needed and is ill-formed
+    /// (diagnosed): a comparison with it means nothing.
+    pub(crate) fn normal_form_failed(&self, key: DeclId) -> bool {
+        self.inst.concepts.normal_forms.get(&key) == Some(&NormalForm::Failed)
+    }
+
+    /// Where the constraints of `key` are looked up and access checked from:
+    /// the function, or the scope the entity is a member of.
+    fn normal_form_context(&self, key: DeclId) -> DeclId {
+        self.constrained_function(key)
+            .unwrap_or_else(|| self.ast.decls.get(key).ctx().unwrap_or(self.ast.tu))
+    }
+
+    /// The normal form of `entity`, whose constraints were just checked and
+    /// met a concept-id with an argument that does not substitute; whether
+    /// it is ill-formed (diagnosed). The entities whose checks this one is
+    /// part of come first: clang normalizes the outermost with the
+    /// concept-ids in it.
+    pub(crate) fn check_normal_form_of(&mut self, entity: DeclId) -> bool {
+        if !self.whole_mapping_checked() {
+            return false;
+        }
+        let frames = &self.inst.stack.frames;
+        let mut checks: Vec<(usize, DeclId)> = Vec::new();
+        for (i, f) in frames.iter().enumerate().rev() {
+            if f.kind.is_satisfaction_check() {
+                checks.push((i, f.entity));
+            } else if !f.kind.is_constraint_substitution() {
+                break;
+            }
+        }
+        debug_assert!(checks.first().is_some_and(|&(_, e)| e == entity));
+        for (i, e) in checks.into_iter().rev() {
+            let (key, exprs) = self.constraints_and_key(e);
+            // Being formed: this check is part of forming it.
+            if exprs.is_empty() || self.inst.concepts.forming.contains(&key) {
+                continue;
+            }
+            let inner = self.inst.stack.set_aside(i + 1);
+            let form = self.normal_form(key, &exprs);
+            self.inst.stack.put_back(inner);
+            if form == NormalForm::Failed {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The associated constraints of `entity` (a concept, a template, a
+    /// partial specialization or a function) and the key of their normal
+    /// form.
+    fn constraints_and_key(&self, entity: DeclId) -> (DeclId, Vec<ExprId>) {
+        if self.kind_of(entity) == DeclKind::Concept {
+            let ce = self.ast.template_info(entity).and_then(|i| i.constraint);
+            return (entity, ce.into_iter().collect());
+        }
+        if self.ast.partial_spec_info(entity).is_some() {
+            return self.partial_constraints(entity);
+        }
+        if self.ast.template_info(entity).is_some() {
+            return (entity, self.associated_constraints(entity));
+        }
+        (entity, self.ast.templates.trailing_requires.get(entity).copied().into_iter().collect())
+    }
+
+    /// Asks for an argument of a parameter mapping that did not substitute:
+    /// an error where [`Self::whole_mapping_checked`] says so, printed once.
+    fn mapping_failure(&mut self, by: MappingUse, f: MappingFailure, cx: &mut NormCx) {
+        if cx.failed || (by == MappingUse::Mapping && !self.whole_mapping_checked()) {
+            return;
+        }
+        cx.failed = true;
+        // clang 19 has the argument's place only, not the failing name's, and
+        // substitutes from the inside outwards: one concept-id is at fault.
+        let (at, by) = if self.whole_mapping_checked() {
+            (f.diag.loc(), &cx.path[..])
+        } else {
+            (f.at, cx.path.get(f.from..=f.from).unwrap_or(&[]))
+        };
+        self.emit_mapping_error(Some(f.diag), at, by, cx.base);
+    }
+
+    /// Prints the error `d` (at `at`) of a normalization that began at depth
+    /// `base` of the instantiation stack, outside every substitution context
+    /// around it; `by`: the concept-ids it names, outermost first.
+    fn emit_mapping_error(
+        &mut self,
+        d: Option<Diag>,
+        at: Loc,
+        by: &[(DeclId, Loc, ArgListId)],
+        base: usize,
+    ) {
+        let mut d = d.unwrap_or_else(|| self.diag(DiagId::sema_mapping_substitution_failed, at));
+        // Nothing was caught: an error in what the mapping instantiated,
+        // which was printed there.
+        if d.id() == Some(DiagId::sema_mapping_substitution_failed) && self.diags.error_count() > 0
+        {
+            return;
+        }
+        d.set_loc(at);
+        // The normalization's own trap is not part of the context.
+        let base = base.min(self.inst.stack.frames.len());
+        let own = self.inst.stack.set_aside(base);
+        if by.is_empty() {
+            let kind = FrameKind::ParameterMappingSubstitution;
+            let tu = self.ast.tu;
+            self.inst.stack.push(InstFrame::shown(kind, tu, tu, at, Some(false)));
+        }
+        for &(c, loc, _) in by {
+            let kind = FrameKind::ParameterMappingSubstitution;
+            self.inst.stack.push(InstFrame::shown(kind, c, c, loc, Some(false)));
+        }
+        self.emit_stopping_fatal(d);
+        let _ = self.inst.stack.set_aside(base);
+        self.inst.stack.put_back(own);
     }
 
     /// Normalizes `e` ([temp.constr.normal]/1); `ctx` is the concept
     /// (and its parameter mapping) `e` appears in.
-    fn normalize(&mut self, e: ExprId, ctx: Option<(DeclId, ArgListId)>, depth: u32) -> NormId {
-        if depth > MAX_EXPANSION {
-            return self.intern_atom(e, ctx);
+    fn normalize(&mut self, e: ExprId, ctx: Option<MapCtx>, depth: u32, cx: &mut NormCx) -> NormId {
+        if depth > MAX_EXPANSION || cx.failed {
+            return self.intern_atom(e, ctx, cx);
         }
         let n = *self.ast.exprs.get(e);
         match n.kind() {
             ExprKind::ParenExpr => {
                 let o = self.ast.exprs.operand(e);
-                return self.normalize(o, ctx, depth);
+                return self.normalize(o, ctx, depth, cx);
             }
             ExprKind::BinaryOperator
                 if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
             {
                 let [l, r] = self.ast.exprs.operands(e);
-                let a = self.normalize(l, ctx, depth);
-                let b = self.normalize(r, ctx, depth);
+                let a = self.normalize(l, ctx, depth, cx);
+                let b = self.normalize(r, ctx, depth, cx);
                 let node = if self.ast.exprs.binary_op(e) == BinaryOp::LAnd {
                     NormNode::And(a, b)
                 } else {
@@ -171,25 +406,25 @@ impl Sema<'_, '_> {
                 return self.inst.concepts.norm.intern(node);
             }
             ExprKind::ConceptSpecializationExpr => {
-                if let Some(x) = self.normalize_concept_id(e, ctx, depth) {
+                if let Some(x) = self.normalize_concept_id(e, ctx, depth, cx) {
                     return x;
                 }
             }
             ExprKind::CXXFoldExpr => {
-                if let Some(x) = self.normalize_concept_fold(e, ctx, depth) {
+                if let Some(x) = self.normalize_concept_fold(e, ctx, depth, cx) {
                     return x;
                 }
                 // C++26 only (clang's `CPlusPlus26`): before it a fold is
                 // an atomic constraint, so two folds are incomparable.
                 if self.std >= kiln_lex::Std::Cxx26
-                    && let Some(x) = self.normalize_fold_expanded(e, ctx, depth)
+                    && let Some(x) = self.normalize_fold_expanded(e, ctx, depth, cx)
                 {
                     return x;
                 }
             }
             _ => {}
         }
-        self.intern_atom(e, ctx)
+        self.intern_atom(e, ctx, cx)
     }
 
     /// The atomic constraint `e` with the parameter mapping `ctx` gives
@@ -200,12 +435,17 @@ impl Sema<'_, '_> {
     /// (`1` of `C<1, int>` in a template's requires-clause) is
     /// canonicalized ([`Self::written_mapping_arg`]), so equal arguments
     /// written in two declarations map alike ([temp.constr.atomic]/2).
-    fn intern_atom(&mut self, e: ExprId, ctx: Option<(DeclId, ArgListId)>) -> NormId {
+    fn intern_atom(&mut self, e: ExprId, ctx: Option<MapCtx>, cx: &mut NormCx) -> NormId {
         use kiln_ast::types::ArgView;
-        let mut mapping = ctx.map_or(ArgListId::EMPTY, |(_, m)| m);
-        if let Some((cc, m)) = ctx {
+        let mut mapping = ctx.map_or(ArgListId::EMPTY, |c| c.args);
+        if let Some(MapCtx { concept: cc, args: m, failed }) = ctx {
             let level = self.template_param_depth(cc);
             let used = self.used_template_params(e, level);
+            if failed != 0
+                && let Some(d) = cx.failure_of(cc, m, used.unwrap_or(u64::MAX) & failed)
+            {
+                self.mapping_failure(MappingUse::Atom, d, cx);
+            }
             let keep = |i: usize| used.is_none_or(|u| i < 64 && u & (1 << i) != 0);
             let args = self.ast.types.args(m).to_vec();
             let written = |a: &TemplateArg| matches!(a.view(), ArgView::Expr { profile: None, .. });
@@ -296,56 +536,262 @@ impl Sema<'_, '_> {
     fn normalize_concept_id(
         &mut self,
         e: ExprId,
-        ctx: Option<(DeclId, ArgListId)>,
+        ctx: Option<MapCtx>,
         depth: u32,
+        cx: &mut NormCx,
     ) -> Option<NormId> {
         let n = *self.ast.exprs.get(e);
         let c = self.ast.first(DeclId::from_raw(n.a())?);
         let l = ArgListId::from_raw(n.b())?;
         let ttp = self.kind_of(c) == DeclKind::TemplateTemplateParm;
+        // The errors of the parameters that got no argument, by index.
+        let mut fails: Vec<(u32, Diag, Loc, usize)> = Vec::new();
         let (c, args) = match ctx {
             // [temp.constr.normal]/1.4.1: `C<A...>` naming a concept
             // template parameter is a concept-dependent constraint.
             None if ttp => return None,
             None => (c, l),
-            Some((cc, m)) => {
-                let d = self.template_param_depth(cc);
-                let prior: Vec<TemplateArg> = self.ast.types.args(m).to_vec();
-                let levels = self.prior_levels(cc, d, &prior);
-                let name = ttp.then(|| self.template_name_for(c));
-                let mut s = Substituter::new(self, &levels);
-                // Written after the concept's name (spec/sema-templates.md §5.8).
-                let scope = crate::templ::written::WrittenScope::after(n.loc());
-                let args = s.with_written_scope(scope, |s| s.args(l, n.loc())).ok()?;
+            Some(m) => {
                 // /1.4.2: the concept argument the mapping gives a
                 // concept template parameter is substituted; one that is
                 // itself a concept template parameter leaves the
                 // constraint concept-dependent.
-                let c = match name {
-                    Some(t) => {
-                        let t = s.template_name(t, n.loc()).ok()?;
-                        let c2 = self.ast.types.template_decl(t)?;
-                        if self.kind_of(c2) != DeclKind::Concept {
+                let c = if ttp {
+                    let t = self.template_name_for(c);
+                    let t =
+                        self.in_mapping(m, n.loc(), |s| s.template_name(t, n.loc()).ok()).ok()?;
+                    let c2 = self.ast.types.template_decl(t)?;
+                    if self.kind_of(c2) != DeclKind::Concept {
+                        return None;
+                    }
+                    self.ast.first(c2)
+                } else {
+                    c
+                };
+                // Written after the concept's name (spec/sema-templates.md §5.8).
+                let scope = crate::templ::written::WrittenScope::after(n.loc());
+                let whole = if m.failed == 0 {
+                    self.in_mapping(m, n.loc(), |s| {
+                        s.with_written_scope(scope, |s| s.args(l, n.loc())).ok()
+                    })
+                } else {
+                    Err(None)
+                };
+                match whole {
+                    Ok(args) => (c, args),
+                    // An element of a fold: the atom is not satisfied.
+                    Err(_) if cx.folds > 0 => return None,
+                    Err(d) => match self.mapping_by_argument(c, l, m, n.loc(), &mut fails, cx) {
+                        Some(args) => (c, args),
+                        None => {
+                            let at = self.concept_args_loc(e, n.loc(), cx);
+                            let diag = d.unwrap_or_else(|| {
+                                self.diag(DiagId::sema_mapping_substitution_failed, at)
+                            });
+                            let from = cx.path.len().saturating_sub(1);
+                            let f = MappingFailure { concept: c, args: l, slot: 0, diag, at, from };
+                            self.mapping_failure(MappingUse::Atom, f, cx);
                             return None;
                         }
-                        self.ast.first(c2)
-                    }
-                    None => c,
-                };
-                (c, args)
+                    },
+                }
             }
         };
-        let args = self.concept_default_args(c, args, n.loc());
+        let (args, default) = self.concept_default_args_or_failure(c, args, n.loc());
+        if let Some(d) = default
+            && !cx.path.is_empty()
+        {
+            if cx.folds > 0 {
+                return None;
+            }
+            let given = self.ast.types.args(args).len();
+            for slot in given..self.template_params(c).len().min(64) {
+                let slot = u32::try_from(slot).unwrap_or(0);
+                fails.push((slot, d.clone(), d.loc(), cx.path.len() - 1));
+            }
+        }
         let args = self.concept_mapping_args(c, args);
         let canonical = self.ast.types.canonical_args(args);
-        if self.inst.concepts.checking.contains(&(c, canonical)) {
+        let mut failed = 0u64;
+        for (slot, diag, at, from) in fails {
+            failed |= 1 << slot;
+            let f = MappingFailure { concept: c, args: canonical, slot, diag, at, from };
+            cx.failures.push(f.clone());
+            self.mapping_failure(MappingUse::Mapping, f, cx);
+        }
+        if cx.failed || self.inst.concepts.checking.contains(&(c, canonical)) {
             return None;
         }
         let ce = self.ast.template_info(c).and_then(|i| i.constraint)?;
         self.inst.concepts.checking.push((c, canonical));
-        let r = self.normalize(ce, Some((c, canonical)), depth + 1);
+        cx.path.push((c, self.concept_args_loc(e, n.loc(), cx), l));
+        let m = MapCtx { concept: c, args: canonical, failed };
+        let r = self.normalize(ce, Some(m), depth + 1, cx);
+        cx.path.pop();
         self.inst.concepts.checking.pop();
         Some(r)
+    }
+
+    /// The type-constraint of each template parameter of `key`, with the
+    /// parameter's name.
+    fn parameter_constraints(&self, key: DeclId) -> Vec<(ExprId, Loc)> {
+        let params = match self.ast.partial_spec_info(key) {
+            Some((_, info)) => self.ast.templates.param_list(info.params).params,
+            None => match self.ast.template_info(key) {
+                Some(i) => self.ast.templates.param_list(i.params).params,
+                None => return Vec::new(),
+            },
+        };
+        self.ast
+            .lists
+            .iter::<DeclId>(params)
+            .filter_map(|p| {
+                let c = self.ast.template_parm(p).and_then(|i| i.constraint)?;
+                Some((c, self.ast.decls.get(p).loc()))
+            })
+            .collect()
+    }
+
+    /// Where the arguments of concept-id `e` (its name at `name`) are: the
+    /// first one, or the parameter `e` is the type-constraint of.
+    fn concept_args_loc(&self, e: ExprId, name: Loc, cx: &NormCx) -> Loc {
+        match cx.introduced.iter().find(|&&(c, _)| c == e) {
+            Some(&(_, at)) => at,
+            None => self.first_concept_arg_loc(name),
+        }
+    }
+
+    /// Where the first argument of the concept-id whose name is at `name`
+    /// starts; the name for a type-constraint without a list.
+    fn first_concept_arg_loc(&self, name: Loc) -> Loc {
+        let sm = self.diags.sm();
+        let Some((file, off)) = sm.offset_of(name) else { return name };
+        let text = sm.text(file).as_bytes();
+        let skip = |mut i: usize, f: fn(u8) -> bool| {
+            while text.get(i).is_some_and(|&b| f(b)) {
+                i += 1;
+            }
+            i
+        };
+        let i = skip(off as usize, |b| b.is_ascii_alphanumeric() || b == b'_');
+        let i = skip(i, |b| b.is_ascii_whitespace());
+        if text.get(i) != Some(&b'<') {
+            return name;
+        }
+        let i = skip(i + 1, |b| b.is_ascii_whitespace());
+        u32::try_from(i).ok().and_then(|o| sm.loc_in_range_of(name, o)).unwrap_or(name)
+    }
+
+    /// The concept-id of `cx`'s path whose arguments make an argument naming
+    /// parameters `named` of the innermost concept fail: outwards as long as
+    /// what those parameters stand for names parameters of the next one.
+    fn failing_concept_id(&self, named: u64, cx: &NormCx) -> usize {
+        let mut named = named;
+        let mut i = cx.path.len().saturating_sub(1);
+        while i > 0 {
+            let level = self.template_param_depth(cx.path[i - 1].0);
+            let outer = self
+                .ast
+                .types
+                .args(cx.path[i].2)
+                .iter()
+                .enumerate()
+                .filter(|&(k, _)| k >= 64 || named & (1 << k) != 0)
+                .map(|(_, &a)| self.used_template_params_in_arg(a, level).unwrap_or(0))
+                .fold(0, |a, b| a | b);
+            if outer == 0 {
+                break;
+            }
+            named = outer;
+            i -= 1;
+        }
+        i
+    }
+
+    /// Runs `f` with a substituter for the mapping `m`, in a trap of its
+    /// own: the first error when it fails.
+    fn in_mapping<R>(
+        &mut self,
+        m: MapCtx,
+        loc: Loc,
+        f: impl FnOnce(&mut Substituter<'_, '_, '_>) -> Option<R>,
+    ) -> Result<R, Option<Diag>> {
+        let d = self.template_param_depth(m.concept);
+        let prior: Vec<TemplateArg> = self.ast.types.args(m.args).to_vec();
+        let levels = self.prior_levels(m.concept, d, &prior);
+        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, m.concept, None, loc, |s| {
+            f(&mut Substituter::new(s, &levels))
+        });
+        match r {
+            Some((Some(x), Ok(()))) => Ok(x),
+            Some((_, st)) => Err(st.err().flatten()),
+            None => Err(None),
+        }
+    }
+
+    /// The arguments `l` of a concept-id of `c` substituted one parameter
+    /// at a time after they failed as a whole: a parameter whose argument
+    /// fails, or names a failed parameter of `m`, gets a null argument and
+    /// its error goes to `fails`. `None` when the parameters' arguments
+    /// cannot be told apart.
+    fn mapping_by_argument(
+        &mut self,
+        c: DeclId,
+        l: ArgListId,
+        m: MapCtx,
+        loc: Loc,
+        fails: &mut Vec<(u32, Diag, Loc, usize)>,
+        cx: &NormCx,
+    ) -> Option<ArgListId> {
+        let params = self.template_params(c).clone();
+        let written: Vec<TemplateArg> = self.ast.types.args(l).to_vec();
+        let pack =
+            params.last().is_some_and(|&p| self.ast.template_parm(p).is_some_and(|i| i.pack));
+        let fixed = params.len() - usize::from(pack);
+        if params.len() > 64 || written.iter().take(fixed).any(|&a| self.is_pack_expansion_arg(a)) {
+            return None;
+        }
+        let level = self.template_param_depth(m.concept);
+        // The first argument's place; the others' are not recorded.
+        let at = self.first_concept_arg_loc(loc);
+        let mut out = Vec::with_capacity(params.len());
+        let mut wi = 0;
+        for i in 0..params.len() {
+            let group = if i < fixed {
+                written.get(wi..=wi).unwrap_or(&[]).to_vec()
+            } else {
+                written.get(wi..).unwrap_or(&[]).to_vec()
+            };
+            if group.is_empty() {
+                break;
+            }
+            wi += group.len();
+            let named = group
+                .iter()
+                .map(|&a| self.used_template_params_in_arg(a, level).unwrap_or(u64::MAX))
+                .fold(0, |a, b| a | b);
+            let slot = u32::try_from(i).unwrap_or(0);
+            if let Some(f) = cx.failure_of(m.concept, m.args, named & m.failed) {
+                fails.push((slot, f.diag, f.at, f.from));
+                out.push(TemplateArg::NULL);
+                continue;
+            }
+            let list = self.ast.types.arg_list(&group);
+            let scope = crate::templ::written::WrittenScope::after(loc);
+            match self
+                .in_mapping(m, loc, |s| s.with_written_scope(scope, |s| s.args(list, loc)).ok())
+            {
+                Ok(v) if i < fixed => out.extend(self.ast.types.args(v).iter().copied()),
+                Ok(v) => out.push(TemplateArg::pack(v)),
+                Err(d) => {
+                    let d = d
+                        .unwrap_or_else(|| self.diag(DiagId::sema_mapping_substitution_failed, at));
+                    fails.push((slot, d, at, self.failing_concept_id(named, cx)));
+                    out.push(TemplateArg::NULL);
+                }
+            }
+        }
+        Some(self.ast.types.arg_list(&out))
     }
 
     /// [temp.constr.normal]/1.5.3: a fold `(E op ...)` (or `(E op ... op
@@ -360,11 +806,12 @@ impl Sema<'_, '_> {
     fn normalize_concept_fold(
         &mut self,
         e: ExprId,
-        ctx: Option<(DeclId, ArgListId)>,
+        ctx: Option<MapCtx>,
         depth: u32,
+        cx: &mut NormCx,
     ) -> Option<NormId> {
         use kiln_ast::expr::ExprDeps;
-        let (cc, m) = ctx?;
+        let MapCtx { concept: cc, args: m, failed } = ctx?;
         let n = *self.ast.exprs.get(e);
         let op = BinaryOp::from_u8(n.aux())?;
         if !matches!(op, BinaryOp::LAnd | BinaryOp::LOr) {
@@ -409,12 +856,17 @@ impl Sema<'_, '_> {
                 mi[s] = e[i];
             }
             let mi = self.ast.types.arg_list(&mi);
-            let x = self.normalize(pattern, Some((cc, mi)), depth + 1);
+            let x = self.normalize(
+                pattern,
+                Some(MapCtx { concept: cc, args: mi, failed }),
+                depth + 1,
+                cx,
+            );
             acc = Some(acc.map_or(x, |a| self.norm_join(op, a, x)));
         }
         let mut acc = acc?;
         if let Some(init) = init {
-            let y = self.normalize(init, ctx, depth + 1);
+            let y = self.normalize(init, ctx, depth + 1, cx);
             acc = if right { self.norm_join(op, acc, y) } else { self.norm_join(op, y, acc) };
         }
         Some(acc)
@@ -444,8 +896,9 @@ impl Sema<'_, '_> {
     fn normalize_fold_expanded(
         &mut self,
         e: ExprId,
-        ctx: Option<(DeclId, ArgListId)>,
+        ctx: Option<MapCtx>,
         depth: u32,
+        cx: &mut NormCx,
     ) -> Option<NormId> {
         use kiln_ast::expr::ExprDeps;
         let n = *self.ast.exprs.get(e);
@@ -471,10 +924,10 @@ impl Sema<'_, '_> {
                     let info = self.ast.template_parm(p)?;
                     ids.push(u32::from(info.depth) << 16 | u32::from(info.index));
                 }
-                let inner = self.normalize(pattern, None, depth + 1);
+                let inner = self.normalize(pattern, None, depth + 1, cx);
                 self.fold_node(op, inner, ids)
             }
-            Some((cc, m)) => {
+            Some(mc @ MapCtx { concept: cc, .. }) => {
                 let level = self.template_param_depth(cc);
                 let mut slots: Vec<usize> = Vec::with_capacity(packs.len());
                 for p in packs {
@@ -486,11 +939,14 @@ impl Sema<'_, '_> {
                         slots.push(usize::from(info.index));
                     }
                 }
-                self.fold_over_mapping(op, pattern, cc, m, &slots, depth)?
+                cx.folds += 1;
+                let r = self.fold_over_mapping(op, pattern, mc, &slots, depth, cx);
+                cx.folds -= 1;
+                r?
             }
         };
         if let Some(init) = init {
-            let y = self.normalize(init, ctx, depth + 1);
+            let y = self.normalize(init, ctx, depth + 1, cx);
             acc = if right { self.norm_join(op, acc, y) } else { self.norm_join(op, y, acc) };
         }
         Some(acc)
@@ -511,10 +967,10 @@ impl Sema<'_, '_> {
         &mut self,
         op: BinaryOp,
         pattern: ExprId,
-        cc: DeclId,
-        m: ArgListId,
+        MapCtx { concept: cc, args: m, failed }: MapCtx,
         slots: &[usize],
         depth: u32,
+        cx: &mut NormCx,
     ) -> Option<NormId> {
         let margs: Vec<TemplateArg> = self.ast.types.args(m).to_vec();
         let mut elems: Vec<Vec<TemplateArg>> = Vec::with_capacity(slots.len());
@@ -540,11 +996,21 @@ impl Sema<'_, '_> {
                 let node = if self.is_pack_expansion_arg(x) {
                     let (arg, ids) = self.fold_pack_element(x)?;
                     let mi = mapped(self, &[(*one, arg)]);
-                    let inner = self.normalize(pattern, Some((cc, mi)), depth + 1);
+                    let inner = self.normalize(
+                        pattern,
+                        Some(MapCtx { concept: cc, args: mi, failed }),
+                        depth + 1,
+                        cx,
+                    );
                     self.fold_node(op, inner, ids)
                 } else {
                     let mi = mapped(self, &[(*one, x)]);
-                    self.normalize(pattern, Some((cc, mi)), depth + 1)
+                    self.normalize(
+                        pattern,
+                        Some(MapCtx { concept: cc, args: mi, failed }),
+                        depth + 1,
+                        cx,
+                    )
                 };
                 acc = Some(acc.map_or(node, |a| self.norm_join(op, a, node)));
             }
@@ -559,7 +1025,8 @@ impl Sema<'_, '_> {
             xs.push((i, arg));
         }
         let mi = mapped(self, &xs);
-        let inner = self.normalize(pattern, Some((cc, mi)), depth + 1);
+        let inner =
+            self.normalize(pattern, Some(MapCtx { concept: cc, args: mi, failed }), depth + 1, cx);
         Some(self.fold_node(op, inner, ids))
     }
 
@@ -754,10 +1221,21 @@ impl Sema<'_, '_> {
         args: ArgListId,
         loc: Loc,
     ) -> ArgListId {
+        self.concept_default_args_or_failure(c, args, loc).0
+    }
+
+    /// [`Self::concept_default_args`], and the error of the default that
+    /// did not substitute.
+    fn concept_default_args_or_failure(
+        &mut self,
+        c: DeclId,
+        args: ArgListId,
+        loc: Loc,
+    ) -> (ArgListId, Option<Diag>) {
         let params = self.template_params(c);
         let written: Vec<TemplateArg> = self.ast.types.args(args).to_vec();
         if written.len() >= params.len() || written.iter().any(|&a| self.is_pack_expansion_arg(a)) {
-            return args;
+            return (args, None);
         }
         let depth = self.template_param_depth(c);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, loc, |s| {
@@ -772,8 +1250,9 @@ impl Sema<'_, '_> {
             Some(out)
         });
         match r {
-            Some((Some(out), Ok(()))) => self.ast.types.arg_list(&out),
-            _ => args,
+            Some((Some(out), Ok(()))) => (self.ast.types.arg_list(&out), None),
+            Some((_, Err(d))) => (args, d),
+            _ => (args, None),
         }
     }
 

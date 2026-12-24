@@ -448,7 +448,7 @@ impl Sema<'_, '_> {
     /// member or friend applies: a hidden friend's requires-clause may name
     /// a private member (an iterator adaptor's hidden-friend
     /// `operator-`). Lookup is unaffected: a function adds no scope.
-    fn constrained_function(&self, entity: DeclId) -> Option<DeclId> {
+    pub(super) fn constrained_function(&self, entity: DeclId) -> Option<DeclId> {
         match self.ast.template_info(entity) {
             Some(info) => info.pattern.filter(|&p| self.ast.decls.function(p).is_some()),
             None => self.ast.decls.function(entity).is_some().then_some(entity),
@@ -498,7 +498,8 @@ impl Sema<'_, '_> {
         // Satisfaction checks access also while an explicit
         // specialization's candidates are deduced (clang 22, §6.9).
         let suppress = self.inst.suppress_access.replace(false);
-        let (ok, mut records) = self.in_inst_context(ctx, |s| {
+        let arg_failures = self.inst.concepts.arg_failures;
+        let (mut ok, mut records) = self.in_inst_context(ctx, |s| {
             let identity = s.satisfaction_key(entity, levels, shown);
             let key = identity.and_then(|d| {
                 let refs = &s.ast.written_refs;
@@ -545,6 +546,11 @@ impl Sema<'_, '_> {
         self.srcloc.satisfying = srcloc;
         if let Some((d, a)) = unit {
             self.sess_window_end(crate::session::Key::Sat(d, a), window);
+        }
+        if self.inst.concepts.arg_failures != arg_failures && self.check_normal_form_of(entity) {
+            // Ill-formed, diagnosed: a hard error in the check.
+            ok = false;
+            records.clear();
         }
         self.pop_inst_frame();
         if ok {
@@ -796,6 +802,11 @@ impl Sema<'_, '_> {
             self.inst.concepts.counters.atom_hits += 1;
             recs.extend(r.iter().cloned());
             let ok = *ok;
+            if !self.inst.concepts.arg_failed_atoms.is_empty()
+                && self.inst.concepts.arg_failed_atoms.contains(k)
+            {
+                self.inst.concepts.arg_failures += 1;
+            }
             let replayed_atom = if let (Some(roots), Some(atom)) = (roots.as_mut(), keyed_atom) {
                 roots.push(atom.root);
                 self.replay_keyed_atom(&atom);
@@ -819,6 +830,7 @@ impl Sema<'_, '_> {
         }
         self.inst.concepts.counters.atoms += 1;
         let errors = self.errors_so_far();
+        let arg_failures = self.inst.concepts.arg_failures;
         let mut mine = Vec::new();
         let window = key.as_ref().and_then(|_| self.sess_unit_begin_frameless());
         let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
@@ -850,6 +862,9 @@ impl Sema<'_, '_> {
             && self.errors_so_far() == errors
             && (ok || !mine.is_empty())
         {
+            if self.inst.concepts.arg_failures != arg_failures {
+                let _ = self.inst.concepts.arg_failed_atoms.insert(k.clone());
+            }
             self.record_sat_atom_memo(
                 entity,
                 k,
@@ -1115,6 +1130,11 @@ impl Sema<'_, '_> {
                 {
                     self.emit(d.clone());
                     return false;
+                }
+                if self.is_concept_id_atom(e)
+                    && self.kind_of(entity) != kiln_ast::decl::DeclKind::RequiresExprBody
+                {
+                    self.inst.concepts.arg_failures += 1;
                 }
                 if let Some(ok) =
                     self.sat_concept_id_partial(entity, e, levels, Some(loc), recs, root)

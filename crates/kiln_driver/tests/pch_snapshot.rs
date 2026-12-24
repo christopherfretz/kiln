@@ -732,6 +732,54 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5802: a PCH of the format before normal forms kept their failure
+    /// can hold a constant that failure chose (2 here): it is refused, and
+    /// the replay forms the value again.
+    #[test]
+    fn a_format_without_failed_normal_forms_replays() {
+        let d = scratch("failed-normal-forms");
+        std::fs::write(
+            d.join("h.h"),
+            "struct Y { static constexpr bool v = true; };\n\
+             struct Z {};\n\
+             template<class X> concept V = X::v;\n\
+             template<class X> concept Any = true;\n\
+             template<class T> concept Ok = sizeof(T) > 0;\n\
+             template<class... X> concept All = (Any<typename X::x> && ...);\n\
+             template<class T> requires Ok<T> int q(T, int);\n\
+             template<class T> requires (Ok<T> && (All<Z, Z> || V<T>)) int q(T, int);\n\
+             template<class W> constexpr auto p(int) -> decltype(q(W{}, 1), 1) { return 1; }\n\
+             template<class W> constexpr int p(long) { return 2; }\n\
+             constexpr int v = p<Y>(0);\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "static_assert(v == 1 && p<Y>(0) == 1);\nint stored[v];\n")
+            .unwrap();
+        let old =
+            format!("not used: its section has format version 353, expected {}", format_version());
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let base = ["-std=c++26", level];
+            let produce = [base.as_slice(), &["-x", "c++-header", "-v", "h.h", "-o", "h.pch"]];
+            assert_eq!(note(&ok(&d, &produce.concat())), "written");
+            let emit = &["-include-pch", "h.pch", "-S", "-emit-llvm", "-v", "t.cpp", "-o", "-"];
+            let args = [base.as_slice(), emit].concat();
+            let restored = ok(&d, &args);
+            assert_eq!(note(&restored), USED);
+            assert!(
+                restored.stdout.contains(" global [1 x i32] zeroinitializer"),
+                "{}",
+                restored.stdout
+            );
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            let edited =
+                with_section(&pch, |b| [&b[..8], &353u32.to_le_bytes()[..], &b[12..]].concat());
+            std::fs::write(d.join("h.pch"), edited).unwrap();
+            let replayed = ok(&d, &args);
+            assert_eq!(note(&replayed), old);
+            assert_eq!(restored.stdout, replayed.stdout);
+        }
+    }
+
     /// WP-4107: a delayed member exception spec and a lambda declarator's
     /// exception spec share the corresponding body's numbering stream.
     #[test]

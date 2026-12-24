@@ -71,6 +71,11 @@ impl Sema<'_, '_> {
             && !self.cached_answer_needs_satisfaction_key(key, id)
         {
             self.inst.concepts.counters.cache_hits += 1;
+            if !self.inst.concepts.arg_failed_sats.is_empty()
+                && self.inst.concepts.arg_failed_sats.contains(&id)
+            {
+                self.inst.concepts.arg_failures += 1;
+            }
             let hit = SubstDelegation {
                 kind: SubstKind::Satisfaction,
                 template: self.ast.first(key.0),
@@ -95,7 +100,11 @@ impl Sema<'_, '_> {
             return id;
         }
         let account = cacheable.then(|| self.begin_memo_account(key.0)).flatten();
+        let arg_failures = self.inst.concepts.arg_failures;
         let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
+        if self.inst.concepts.arg_failures != arg_failures {
+            let _ = self.inst.concepts.arg_failed_sats.insert(id);
+        }
         let (charged, waits) = self.end_memo_account(account);
         if charged {
             let target = SubstDelegation {

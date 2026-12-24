@@ -342,7 +342,10 @@ impl Sema<'_, '_> {
         } else {
             self.associated_constraints(a)
         };
-        if self.at_least_as_constrained_positional(p, &pc, a, &ac) {
+        if self.at_least_as_constrained_positional(p, &pc, a, &ac)
+            || self.normal_form_failed(p)
+            || self.normal_form_failed(a)
+        {
             return true;
         }
         let (pn, an) = (format!("'{}'", self.decl_name(p)), format!("'{}'", self.decl_name(a)));

@@ -2033,6 +2033,7 @@ impl Sema<'_, '_> {
                 | FrameKind::DeducedArgSubstitution
                 | FrameKind::ExplicitArgSubstitution
                 | FrameKind::PartialOrderingTtp
+                | FrameKind::ParameterMappingSubstitution
                 | FrameKind::MetaSubstitution => return SpecMissFrame::KeylessFrame,
             }
         }

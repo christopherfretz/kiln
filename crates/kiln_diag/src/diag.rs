@@ -360,6 +360,13 @@ impl Diag {
         self.span.lo
     }
 
+    /// Moves the diagnostic (not its notes) to `at`.
+    pub fn set_loc(&mut self, at: Loc) {
+        if self.span.lo != at {
+            self.span = Span::empty(at);
+        }
+    }
+
     /// Inserts `notes` before the diagnostic's own notes (the template
     /// instantiation context precedes them, spec/sema-templates.md §10.2).
     pub fn prepend_notes(&mut self, notes: Vec<Diag>) {
