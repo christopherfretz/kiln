@@ -673,7 +673,9 @@ tests/conformance/written_refs/failed-alias-adl-empty-routes.cpp unrecorded-sele
 tests/conformance/written_refs/failed-alias-adl-ord-routes.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-alias-constrained.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-attempt-access.cpp unrecorded-selection=6
-tests/conformance/written_refs/failed-attempt-arrow-object.cpp unrecorded-selection=24
+tests/conformance/written_refs/failed-attempt-arrow-object.cpp unrecorded-selection=38
+tests/conformance/written_refs/failed-attempt-arrow-recovered.cpp unrecorded-selection=8
+tests/conformance/written_refs/failed-attempt-arrow-splice.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-arrow.cpp unrecorded-selection=53
 tests/conformance/written_refs/failed-attempt-call-arity.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-designator.cpp unrecorded-selection=3
