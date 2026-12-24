@@ -15446,6 +15446,12 @@ classification for the supported patterns.
   `t->acme::B::~B()`: `acme`, the first `B` (resolved entries) and the
   destroyed type `B` (WP-5792;
   `tests/conformance/written_refs/spec-member-qualifier-open-class.cpp`).
+  In `t->acme::X<int>::~X<int>()`, a template-id that is not dependent, the
+  entry of the destroyed type has the first `X` as its qualifier, not `acme`;
+  the components of `W::acme` are then paired from the first `X`'s qualifier
+  on, so each entry has one row naming its own part
+  (`Sema::written_dtor_scope_entry`, WP-6189;
+  `tests/conformance/written_refs/spec-destructor-qualifier-template-id.cpp`).
 - **The first component found again as the same entity.** When the open
   class has the name `N` and it names what the definition found (`l.B1::m()`
   with `B1` the injected-class-name of a base), the first component gets a
