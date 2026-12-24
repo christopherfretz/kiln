@@ -29681,7 +29681,9 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     1.0 / 0.0; };` the array `F f[2];` is *dynamic*, and so is an object
     with such a member, while `F f;` is *early static*. In an initializer
     list the array is folded, as clang folds the list element by element
-    without recording diagnostics: `F f[2]{};` is *early static*. What an
+    without recording diagnostics: `F f[2]{};` is *early static*. A list
+    written with the class name (`H{1.0 / 0.0, G()}`) or whose elements
+    create temporaries is such a list too. What an
     arm of `__builtin_constant_p(c) ? a : b` relies on is forgotten when
     nothing before it relied on such a behaviour;
   - a reference is folded so too (`const int &r = a[x / 0.0 > 0];` is
@@ -29862,7 +29864,8 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   and a `dynamic_cast` to a reference; a call of a `const` or `pure`
   function, `__builtin_offsetof`, and what `_Generic` or
   `__builtin_choose_expr` does not select have none) keeps the evaluation of its declaration,
-  except an aggregate with an initializer list, which clang folds
+  except an aggregate with an initializer list (written with the class
+  name or creating temporaries too), which clang folds
   element by element where it emits the variable. Such a list has side
   effects only when it does not fold at the declaration: `static S s =
   {__builtin_constant_p(f()) + (1.0 / 0.0 > 0)};` waits for its use. An
@@ -29961,7 +29964,9 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   `__builtin_is_constant_evaluated()` chose a call there) has no second
   fold in kiln when it is emitted at its declaration: `const P p =
   P{__builtin_is_constant_evaluated() ? run() : 5, 2};` is *dynamic*,
-  where clang folds it (WP-5683, the second fold for every type). (5) A
+  where clang folds it (WP-5683, the second fold for every type). So is a
+  list that creates temporaries (`const double d = 2.5; T t = {d,
+  Q{4}.q};`, spec/codegen.md). (5) A
   static data member of a class template that is explicitly
   instantiated in a named module's
   unit, in its purview or its global module fragment, before something

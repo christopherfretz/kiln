@@ -432,11 +432,8 @@ impl Sema<'_, '_> {
 
     /// Whether `e` is the initializer list of an array or a class object of
     /// type `ty`, written with the class name or without.
-    fn is_aggregate_list(&self, mut e: ExprId, ty: QualType) -> bool {
-        while self.ast.exprs.get(e).kind() == ExprKind::CXXFunctionalCastExpr {
-            e = self.ast.exprs.operand(e);
-        }
-        self.ast.exprs.get(e).kind() == ExprKind::InitListExpr
+    fn is_aggregate_list(&self, e: ExprId, ty: QualType) -> bool {
+        self.ast.is_emitted_by_element(e)
             && (self.ast.types.as_record(ty).is_some() || self.ast.types.is_array(ty))
     }
 

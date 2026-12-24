@@ -2308,8 +2308,7 @@ impl Oven {
     ) -> Option<ConstValueId> {
         let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes);
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
-        self.fold_notes =
-            bridge.ast().exprs.get(e).kind() != kiln_ast::expr::ExprKind::InitListExpr;
+        self.fold_notes = !bridge.ast().is_emitted_by_element(e);
         // A lax read counts too, which only a checked run records.
         let checking = self.checking_next;
         self.checking_next |= self.fold_notes;
