@@ -23,6 +23,10 @@ pub struct Config {
     pub headers_dir: PathBuf,
     /// `--gcc-toolchain=` for both compilers (`xtask libstdcxx --gcc-toolchain`).
     pub gcc_toolchain: Option<PathBuf>,
+    /// `--sysroot=` for both compilers (`xtask libstdcxx --sysroot`).
+    pub sysroot: Option<PathBuf>,
+    /// `-fPIC` for both compilers.
+    pub pic: bool,
     pub std: String,
     pub timeout: Duration,
     pub mem: Option<MemLimit>,
@@ -46,13 +50,21 @@ impl Config {
             "-fsyntax-only".to_owned(),
             "-ferror-limit=0".to_owned(),
         ];
-        v.extend(self.gcc_toolchain_flag());
+        v.extend(self.library_flags());
+        v.extend(self.pic.then(|| "-fPIC".to_owned()));
         v
     }
 
-    /// `--gcc-toolchain=<dir>`, if one was given.
-    pub fn gcc_toolchain_flag(&self) -> Option<String> {
-        self.gcc_toolchain.as_ref().map(|t| format!("--gcc-toolchain={}", t.display()))
+    /// The flags that choose the library: `--gcc-toolchain=<dir>` and
+    /// `--sysroot=<dir>`, those that were given.
+    pub fn library_flags(&self) -> Vec<String> {
+        let flag = |name: &str, dir: &Option<PathBuf>| {
+            dir.as_ref().map(|d| format!("{name}={}", d.display()))
+        };
+        [flag("--gcc-toolchain", &self.gcc_toolchain), flag("--sysroot", &self.sysroot)]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 }
 
@@ -281,7 +293,7 @@ pub fn libstdcxx_version(cfg: &Config) -> String {
     let compiler = cfg.clang.as_ref().unwrap_or(&cfg.kiln);
     let mut cmd = Command::new(compiler);
     cmd.args([format!("-std={}", cfg.std).as_str(), "-stdlib=libstdc++", "-E", "-dM"])
-        .args(cfg.gcc_toolchain_flag())
+        .args(cfg.library_flags())
         .arg(&src)
         .env("TMPDIR", &dir);
     let kind = if cfg.clang.is_some() { cfg.reference_kind } else { cfg.kiln_kind };
@@ -309,6 +321,37 @@ pub fn reference_label(clang: Option<&Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flags() {
+        let mut cfg = Config {
+            kiln: PathBuf::from("kiln++"),
+            kiln_kind: CompilerKind::Other,
+            clang: None,
+            reference_kind: CompilerKind::Other,
+            resource_dir: PathBuf::new(),
+            headers_dir: PathBuf::new(),
+            gcc_toolchain: None,
+            sysroot: None,
+            pic: false,
+            std: "c++26".to_owned(),
+            timeout: Duration::from_secs(1),
+            mem: None,
+            probe: RssProbe::Unavailable,
+            scratch: PathBuf::new(),
+        };
+        let base = ["-std=c++26", "-stdlib=libstdc++", "-fsyntax-only", "-ferror-limit=0"];
+        assert_eq!(cfg.common_flags(), base);
+        assert!(cfg.library_flags().is_empty());
+        cfg.std = "gnu++23".to_owned();
+        cfg.gcc_toolchain = Some(PathBuf::from("/s/g/usr"));
+        cfg.sysroot = Some(PathBuf::from("/s"));
+        cfg.pic = true;
+        assert_eq!(cfg.library_flags(), ["--gcc-toolchain=/s/g/usr", "--sysroot=/s"]);
+        assert_eq!(cfg.common_flags()[0], "-std=gnu++23");
+        assert_eq!(cfg.common_flags()[1..4], base[1..]);
+        assert_eq!(cfg.common_flags()[4..], ["--gcc-toolchain=/s/g/usr", "--sysroot=/s", "-fPIC"]);
+    }
 
     #[cfg(unix)]
     #[test]

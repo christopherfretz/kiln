@@ -311,7 +311,9 @@ per standard plus hand-written text; `docs/status/libstdcxx.md` is that
 page, with the hand-written cluster triage and its corpus repros
 (`libstdcxx-*.cpp` under `tests/conformance/`). The exit status is non-zero
 only for a tool error (kiln did not build, a compile could not be run, the
-report could not be written), never for header failures. The contract is
+report could not be written), never for header failures. `--std gnu++23`,
+`--sysroot`, `-fPIC` and `--experimental` measure the configuration of a
+build that uses a GCC toolchain under a sysroot. The contract is
 `spec/libstdcxx.md`.
 
 `cargo xtask clang-neg` measures what kiln wrongly accepts, also outside
