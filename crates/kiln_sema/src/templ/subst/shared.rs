@@ -327,11 +327,14 @@ impl Sema<'_, '_> {
             let needed = match kind {
                 ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
-                | ExprKind::CXXTypeidExpr
                 | ExprKind::ExpressionTraitExpr
                 | ExprKind::RequiresExpr
                 | ExprKind::ConceptSpecializationExpr
                 | ExprKind::LambdaExpr => continue,
+                // The operand of an evaluated one is needed ([expr.typeid]/4).
+                ExprKind::CXXTypeidExpr if !self.ast.exprs.typeid_potentially_evaluated(x) => {
+                    continue;
+                }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => Some(self.ast.exprs.decl(x)),
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
