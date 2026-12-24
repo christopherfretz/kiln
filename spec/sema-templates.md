@@ -4141,12 +4141,11 @@ reports a dropped statement, part or declaration lookup.
   generic lambda rebuilt by substitution inherits its pattern's checks
   (`Sema::copy_dependent_access`), so the error carries the
   `in instantiation of function template specialization` note (WP-174).
-  The checks of a selected
-  constructor or destructor (`Sema::special_member_access_on`) are recorded
-  too, as the instantiation may share the expression (`C(1)`, `new C(1)`, a
-  temporary `D()`) and not select again (WP-6009). A member function of a
-  local class replays its pattern's checks after its body, under its own
-  instantiation frame (WP-6009).
+  The checks of a selected constructor or destructor
+  (`Sema::special_member_access_on`) are recorded too, as the instantiation
+  may share the expression (`C(1)`, `new C(1)`, a temporary `D()`) and not
+  select again. A member function of a local class replays its pattern's
+  checks after its body, under its own instantiation frame (WP-6009).
   A replayed check's [class.protected] object class is substituted as
   clang's `BaseObjectType` is: when it is the pattern (or a member class
   of it), it becomes the instantiated class of the replay's context, so
