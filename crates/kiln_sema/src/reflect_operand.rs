@@ -486,7 +486,13 @@ impl Sema<'_, '_> {
                 _ => {
                     // Names no single specialization: no target will.
                     if !self.expr_is_value_dependent(e) {
-                        self.fail_written_member_call(e, DeclName::EMPTY, false);
+                        // The failed row has the routes of the name's
+                        // lookup, as a failed call's does.
+                        let name = match self.ast.exprs.get(e).kind() {
+                            ExprKind::UnresolvedLookupExpr => self.ast.unresolved_name(e),
+                            _ => DeclName::EMPTY,
+                        };
+                        self.fail_written_member_call(e, name, false);
                     }
                     e
                 }

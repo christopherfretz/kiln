@@ -1392,7 +1392,14 @@ impl Substituter<'_, '_, '_> {
                         let n = self.sema.ast.types.canonical_template_name(n);
                         self.sema.make_reflect_expr(Reflectee::Template(n), loc, end)
                     }),
-                    _ => self.reflect_dependent_name(e, loc, end),
+                    _ => {
+                        // So is the failure of a template-id found in the
+                        // pattern, as for the same one without `^^`.
+                        accounted = ex(self).reflect_dependent_name(e).is_some_and(|x| {
+                            ex(self).get(x).kind() == ExprKind::UnresolvedLookupExpr
+                        });
+                        self.reflect_dependent_name(e, loc, end)
+                    }
                 };
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
                     self.account_reflect_failure(before, accounted, loc);

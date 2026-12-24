@@ -14344,7 +14344,9 @@ certified (§18.14.11): one unaccounted miss stays, as for the type-id
 operand `^^typename T::M`. A key that needs only its type (`requires {
 ^^T::a; }`, `decltype(^^T::a)`) is. A deduction or a partial
 specialization that fails on the operand commits its `Failed` key with
-the operand's row (§18.14.12), as over the same name without `^^`; an
+the operand's row (§18.14.12), as over the same name without `^^`; the
+row of a function template-id that names no specialization has the routes
+of its name's lookup, as the row of a failed call. An
 operand that failed and recorded nothing, or that names an overload set,
 which no row lists, charges the key a miss. A requirement that fails on
 the operand is not certified.

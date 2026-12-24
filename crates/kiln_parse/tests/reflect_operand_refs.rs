@@ -635,7 +635,12 @@ fn a_variable_template_id_is_found_as_its_name_is() {
 fn an_attempt_that_fails_on_an_operand_commits_its_key() {
     const CLASSES: &str = "struct N { }; struct Ov { static int zz(int); static int zz(long); }; \
         struct Ty { using zz = int; }; class Pr { static int zz; }; struct Bz { static int zz; }; \
-        struct Zu : Bz { using Bz::zz; }; template<auto> struct I; template<class...> struct Q { };";
+        struct Zu : Bz { using Bz::zz; }; template<auto> struct I; template<class...> struct Q { }; \
+        template<class T> concept Big = sizeof(T) > 99; template<Big T> int bf(); \
+        template<Big T> constexpr int bv = 1; namespace q { using ::bf; using ::bv; } \
+        struct M { template<Big T> static int bf(); template<Big T> static constexpr int bv = 1; \
+            struct In { template<int> static int ti; template<class> static int tt; }; }; \
+        template<Big T> struct Bc { static int z; };";
     // Where `E` fails, and the last line, which makes it fail for `A`.
     let deduction = "template<class T> int s(long);\nauto r = s<A>(0);";
     let positions = [
@@ -662,6 +667,17 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
         ("Ov", "^^T::zz", "", false),
         ("N", "^^typename T::zz", "(typename T::zz *)nullptr", true),
         ("N", "[: ^^T::zz :]", "", true),
+        // A template-id found in the pattern, whose constraint fails.
+        ("N", "^^bf<T>", "&bf<T>", false),
+        ("N", "^^q::bf<T>", "&q::bf<T>", false),
+        ("N", "^^M::bf<T>", "&M::bf<T>", false),
+        ("N", "^^bv<T>", "bv<T>", true),
+        ("N", "^^q::bv<T>", "q::bv<T>", true),
+        ("N", "^^M::bv<T>", "M::bv<T>", true),
+        ("N", "^^Bc<T>", "(Bc<T> *)nullptr", true),
+        // The member template takes other arguments; the arguments fail.
+        ("M", "^^T::In::template ti<int>", "&T::In::template ti<int>", true),
+        ("M", "^^T::In::template tt<typename T::zz>", "&T::In::template tt<typename T::zz>", true),
     ];
     let mut wrong = String::new();
     for (position, pattern, rest) in positions {
@@ -673,18 +689,40 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
                 let (d, errors) = parse_with(&src, true, |ast, sm, file| {
                     ast.written_refs.dump(ast, sm, Some(file))
                 });
-                let certs = d.lines().filter(|l| l.starts_with("keys ") && l.contains(" failed "));
-                let certs: Vec<bool> =
-                    certs.filter_map(|l| l.split_once(" cert=")).map(|(_, c)| c == "1").collect();
-                (certs, errors)
+                // The certificate, and how many rows account for the failure
+                // (the operator `&` of a control has one of its own).
+                let failed = || d.lines().filter(|l| l.contains(" failed"));
+                let rows = failed().filter(|l| !l.starts_with("keys ") && !l.contains(" '&' "));
+                let rows = rows.count();
+                let keys: Vec<(bool, usize)> = failed()
+                    .filter(|l| l.starts_with("keys "))
+                    .filter_map(|l| l.split_once(" cert="))
+                    .map(|(_, c)| (c == "1", rows))
+                    .collect();
+                (keys, errors)
             };
-            let got = failed(operand);
-            let want = (vec![certified], Vec::new());
-            if got != want || (!control.is_empty() && failed(control) != want) {
-                writeln!(wrong, "{position}, {class}, {operand}: {got:?}").unwrap();
+            let (got, errors) = failed(operand);
+            let as_control = control.is_empty() || {
+                let (want, errors) = failed(control);
+                errors.is_empty()
+                    && if certified { want == got } else { want.len() == 1 && !want[0].0 }
+            };
+            if got.len() != 1 || got[0].0 != certified || !errors.is_empty() || !as_control {
+                writeln!(wrong, "{position}, {class}, {operand}: {got:?} {errors:?}").unwrap();
             }
         }
     }
+    // A qualifier that fails with no row of its own charges a miss.
+    let (d, errors) = parse_with(
+        &format!(
+            "{CLASSES}\ntemplate<class T> auto s(int) -> decltype(^^Bc<T>::z);\n{deduction}\n"
+        )
+        .replace("<A>", "<N>"),
+        true,
+        |ast, sm, file| ast.written_refs.dump(ast, sm, Some(file)),
+    );
+    assert_eq!(errors, Vec::<String>::new());
+    assert!(d.lines().any(|l| l.contains(" rows=0 unaccounted=1 failed cert=0")), "{d}");
     assert_eq!(wrong, "");
 }
 
@@ -711,6 +749,36 @@ fn a_failed_operand_names_nothing() {
         let rows: Vec<_> = rows(&d, 2).into_iter().filter(|r| r.starts_with("expr 'w'")).collect();
         assert!(rows.iter().any(|r| r.starts_with(want)), "{want}: {rows:#?}");
         assert!(rows.iter().all(|r| !r.contains("-> Bz::w")), "{rows:#?}");
+    }
+}
+
+/// The row of a function template-id that names no specialization has the
+/// routes of its name's lookup, as the row of a failed call has them: in a
+/// failed attempt, an unsatisfied requirement and an ill-formed
+/// instantiation.
+#[test]
+fn a_failed_function_template_id_has_its_routes() {
+    let pre = "template<class T> concept Big = sizeof(T) > 99; template<Big T> int bf();\n";
+    for (rest, errors) in [
+        (
+            "template<class T> auto s(int) -> decltype(E); template<class T> int s(long);\n\
+          auto r = s<int>(0);\n",
+            0,
+        ),
+        ("template<class T> concept W = requires { E; };\nconstexpr bool b = W<int>;\n", 0),
+        ("template<class T> void g() { (void)(E); }\ntemplate void g<int>();\n", 1),
+    ] {
+        for operand in ["^^bf<T>", "bf<T>()"] {
+            let src = format!("{pre}{rest}").replace('E', operand);
+            let (d, got) =
+                parse_with(&src, true, |ast, sm, file| ast.written_refs.dump(ast, sm, Some(file)));
+            assert_eq!(got.len(), errors, "{src}: {got:?}");
+            let rows = rows(&d, 2);
+            let failed: Vec<_> =
+                rows.iter().filter(|r| r.starts_with("expr 'bf' -> (unresolved)")).collect();
+            assert!(!failed.is_empty(), "{src}: {rows:#?}");
+            assert!(failed.iter().all(|r| r.contains(" routes=ord(::->bf@1:")), "{src}: {rows:#?}");
+        }
     }
 }
 

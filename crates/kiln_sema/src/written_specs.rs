@@ -2751,6 +2751,9 @@ impl Sema<'_, '_> {
     /// failed: its entry stays unresolved, and an unqualified implicit-`this`
     /// member call records an empty `Complete` route set (or `Incomplete` when
     /// a dependent base may affect lookup; spec/ast.md §18.16.1, C1).
+    /// The function template-id `x` of a `^^` operand that names no
+    /// specialization is failed here too: unqualified, a row of its
+    /// substitution has the routes of the pattern's lookup.
     pub(crate) fn fail_written_member_call(
         &mut self,
         x: ExprId,
@@ -2799,7 +2802,7 @@ impl Sema<'_, '_> {
             } else {
                 self.propagate_selection_attempts(attempts);
             }
-            if unqual_implicit && name != DeclName::EMPTY {
+            if name != DeclName::EMPTY {
                 let entry = match (p.spec, p.key) {
                     (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
                     (None, Some((k, i))) => self.key_scopes.row(k, i).map(|r| r.entry),
@@ -2808,18 +2811,22 @@ impl Sema<'_, '_> {
                 if let Some(entry) = entry {
                     let pat = *self.ast.written_refs.get(entry);
                     if pat.qualifier.link() == QualLink::None && pat.flags & REF_MEMBER == 0 {
-                        self.ast.written_refs.note_failed_unqual_member_call(entry);
-                        let rs = self.implicit_member_pattern_routes(entry, name);
+                        let routes = if unqual_implicit {
+                            self.ast.written_refs.note_failed_unqual_member_call(entry);
+                            Some(self.implicit_member_pattern_routes(entry, name))
+                        } else {
+                            self.failed_pattern_call_routes(entry, name, None)
+                        };
                         if let Some(old) = p.spec {
                             let id = self.ast.written_refs.update_spec(old, |r| {
-                                r.routes = Some(rs);
+                                r.routes = routes;
                             });
                             self.rekey_scope_twin(old, id);
                             self.capture_written_memo_row(id);
                         }
                         if let Some((k, i)) = p.key {
                             let _ = self.key_scope_update(k, i, |r| {
-                                r.routes = Some(rs);
+                                r.routes = routes;
                             });
                         }
                     }
