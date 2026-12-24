@@ -187,6 +187,7 @@ impl Sema<'_, '_> {
     /// again about its null dereferences ([`Sema::reissue_null_derefs`]),
     /// and checks the variadic arguments of its calls that the template
     /// definition recorded ([`Sema::check_variadic_args`]).
+    #[allow(clippy::too_many_lines, reason = "one walk, an arm per kind of node")]
     pub(crate) fn mark_shared_expr_referenced(&mut self, e: ExprId) {
         if self.in_template() {
             return;

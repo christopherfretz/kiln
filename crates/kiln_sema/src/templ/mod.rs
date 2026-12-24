@@ -833,6 +833,7 @@ pub type DefaultArgUses = (Option<DeclId>, Vec<(DeclId, Loc)>);
 pub(crate) struct InitBuild {
     /// While one is substituted: the function whose body was current when
     /// that started.
+    #[allow(clippy::option_option, reason = "none substituted vs. outside a function")]
     pub(crate) substituted: Option<Option<DeclId>>,
     /// Inside a GNU statement expression.
     pub(crate) in_stmt_expr: bool,
