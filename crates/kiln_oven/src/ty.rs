@@ -184,7 +184,7 @@ pub(crate) struct Types {
     /// The provisional slots, for [`Types::intern`]'s membership test:
     /// those of `provisional`, and the arrays of known and unknown bound
     /// and the `_Atomic` types over one of them (their size and alignment
-    /// come from it; [`Types::rebuild_derived`]).
+    /// come from it; [`Types::rebuild_derived`]), and `pending`.
     provisional_slots: FxHashSet<OTy>,
     /// How many entries of `DeclArena::completed_records` (the AST's
     /// completion log: its length is the completion epoch) refresh has
@@ -509,6 +509,10 @@ impl Types {
             + self.empty_vbase_order.values().map(cap).sum::<usize>()
             + map(&self.provisional)
             + self.provisional_slots.capacity() * (size_of::<OTy>() + 1)
+            + map(&self.paths.work.derived)
+            + self.paths.work.derived.values().map(cap).sum::<usize>()
+            + cap(&self.paths.work.filling)
+            + cap(&self.paths.work.pending)
             + map(&self.nv_views)
             + map(&self.nv_class)
             + map(&self.idx_start)
@@ -746,7 +750,7 @@ impl Types {
                     _ => t,
                 };
                 if self.provisional_slots.contains(&slot) {
-                    self.upgrade(bridge, slot);
+                    self.upgrade(bridge, slot, slot == t && !self.paths.work.behind_pointer);
                 }
             }
             return t;
@@ -990,13 +994,16 @@ impl Types {
             // a declaration has reference type: a variable, parameter,
             // field or return type; expressions never do).
             TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => {
+                let outer = self.paths.work.behind_pointer;
+                self.paths.work.behind_pointer = !self.paths.work.filling.is_empty();
                 let pointee = self.intern(bridge, p);
+                self.paths.work.behind_pointer = outer;
                 self.simple(c, pbytes, pbytes as u32, TyKind::Ptr(pointee))
             }
             TypeView::Enum(d) => {
                 let (size, align, kind) = self.enum_repr(bridge, c, d);
                 let t = self.simple(c, size, align, kind);
-                if Self::unsettled_enum(bridge, d) {
+                if Self::unsettled_enum(bridge.ast(), d) {
                     self.provisional.insert(bridge.ast().first(d), t);
                     self.provisional_slots.insert(t);
                 }
@@ -1013,9 +1020,10 @@ impl Types {
                 self.mark_provisional(bridge.ast(), t, elem);
                 t
             }
-            // Incomplete: no size and no value, but the element type's
-            // alignment ([expr.alignof]/3), as `kiln_abi` lays it out.
-            TypeView::IncompleteArray(elem) => {
+            // Of unknown or variable bound: no size and no value here, but
+            // the element type's alignment ([expr.alignof]/3), as
+            // `kiln_abi` lays it out.
+            TypeView::IncompleteArray(elem) | TypeView::VariableArray { elem, .. } => {
                 let elem = self.intern(bridge, elem);
                 let t = self.simple(c, 0, self.info(elem).align, TyKind::Opaque);
                 self.mark_provisional(bridge.ast(), t, elem);
@@ -1083,8 +1091,10 @@ impl Types {
     /// the last refresh; called before each evaluation and after each
     /// `Mutating` intrinsic (a class completes between evaluations, inside
     /// one through a lent Oven, or by `define_aggregate`). O(classes
-    /// completed since), not O(provisional slots): the slots are keyed by
-    /// class and the AST's completion log is read from a cursor.
+    /// completed since and the entries derived from them), not
+    /// O(provisional slots): the slots are keyed by class, the derived
+    /// entries by the slot they copy, and the AST's completion log is read
+    /// from a cursor.
     pub fn refresh(&mut self, bridge: &mut dyn SemaBridge) {
         let done = bridge.ast().decls.completed_records().len();
         let mut i = self.completion_epoch;
@@ -1096,7 +1106,7 @@ impl Types {
             let ast = bridge.ast();
             let r = ast.decls.completed_records()[i];
             if let Some(&t) = self.provisional.get(&ast.first(r)) {
-                self.upgrade(bridge, t);
+                self.upgrade(bridge, t, true);
             }
             i += 1;
         }
@@ -1116,15 +1126,16 @@ impl Types {
     }
 
     /// The type whose size and alignment `t`'s entry copies: the element
-    /// type of an array of known or unknown bound, `T` of `_Atomic(T)`.
+    /// type of an array of known, unknown or variable bound, `T` of
+    /// `_Atomic(T)`.
     fn layout_source(&self, ast: &Ast, t: OTy) -> Option<OTy> {
         if let TyKind::Array { elem, .. } = self.kind(t) {
             return Some(elem);
         }
         match ast.types.canonical_view(self.info(t).q) {
-            TypeView::IncompleteArray(e) | TypeView::Atomic(e) => {
-                self.lookup(ast.types.canonical_unspaced(e).without_quals())
-            }
+            TypeView::IncompleteArray(e)
+            | TypeView::VariableArray { elem: e, .. }
+            | TypeView::Atomic(e) => self.lookup(ast.types.canonical_unspaced(e).without_quals()),
             _ => None,
         }
     }
@@ -1139,31 +1150,43 @@ impl Types {
     }
 
     /// Marks new entry `t`, which copies `from`'s layout, provisional if
-    /// `from` is.
+    /// `from` is, or is being filled.
     fn mark_provisional(&mut self, ast: &Ast, t: OTy, from: OTy) {
-        if !self.provisional_slots.is_empty()
-            && self.provisional_slots.contains(&self.layout_base(ast, from))
-        {
+        if self.provisional_slots.is_empty() && self.paths.work.filling.is_empty() {
+            return;
+        }
+        let base = self.layout_base(ast, from);
+        if self.provisional_slots.contains(&base) || self.paths.work.filling.contains(&base) {
+            self.index_derived(ast);
             self.provisional_slots.insert(t);
+            self.paths.work.derived.entry(base).or_default().push(t);
+        }
+    }
+
+    /// Makes the index `derived` of a new or restored table.
+    fn index_derived(&mut self, ast: &Ast) {
+        if std::mem::replace(&mut self.paths.work.indexed, true) {
+            return;
+        }
+        let mut slots: Vec<OTy> = self.provisional_slots.iter().copied().collect();
+        slots.sort_unstable_by_key(|t| t.0);
+        for t in slots {
+            let base = self.layout_base(ast, t);
+            if base != t {
+                self.paths.work.derived.entry(base).or_default().push(t);
+            }
         }
     }
 
     /// Rebuilds in place every provisional entry that copies the layout of
-    /// `base`, whose slot was rebuilt. An entry's slot is younger than that
-    /// of its [`Self::layout_source`], so ascending order suffices.
+    /// `base`, whose slot was filled. An entry's slot is younger than that
+    /// of its [`Self::layout_source`], so oldest first suffices.
     fn rebuild_derived(&mut self, ast: &Ast, base: OTy) {
-        // One slot per class or enumeration: with no more, none is derived.
-        if self.provisional_slots.len() <= self.provisional.len() {
+        self.index_derived(ast);
+        if self.paths.work.derived.is_empty() {
             return;
         }
-        let mut derived: Vec<OTy> = self
-            .provisional_slots
-            .iter()
-            .copied()
-            .filter(|&t| t.0 > base.0 && self.layout_base(ast, t) == base)
-            .collect();
-        derived.sort_unstable_by_key(|t| t.0);
-        for &t in &derived {
+        for t in self.paths.work.derived.remove(&base).unwrap_or_default() {
             let from = self.layout_source(ast, t).expect("a derived entry copies another");
             let q = self.info(t).q;
             self.infos[t.0 as usize] = match self.kind(t) {
@@ -1175,31 +1198,50 @@ impl Types {
             };
             self.provisional_slots.remove(&t);
         }
-        if !derived.is_empty() {
-            self.paths.clear();
-            self.rebuilt = self.rebuilt.wrapping_add(1);
+    }
+
+    /// Fills the classes met behind a pointer or reference in the class
+    /// just filled, and those met in these.
+    fn fill_pending(&mut self, bridge: &mut dyn SemaBridge) {
+        if !self.paths.work.filling.is_empty() || self.paths.work.draining {
+            return;
         }
+        self.paths.work.draining = true;
+        while let Some(t) = self.paths.work.pending.pop() {
+            self.upgrade(bridge, t, true);
+        }
+        self.paths.work.draining = false;
     }
 
     /// Rebuilds provisional slot `t` in place if its class or enumeration
-    /// is complete now; whether it did (it is then no longer provisional).
-    /// Of an entry that copies another's layout, the slot of its
+    /// is complete now (it is then no longer provisional). Of an entry
+    /// that copies another's layout, the slot of its
     /// [`Self::layout_base`] and with it every entry derived from that.
-    fn upgrade(&mut self, bridge: &mut dyn SemaBridge, t: OTy) -> bool {
+    /// Not `by_value` (behind a pointer), a class waits until those being
+    /// filled are done: it may hold one of them by value.
+    fn upgrade(&mut self, bridge: &mut dyn SemaBridge, t: OTy, by_value: bool) {
         let ast = bridge.ast();
         let t = self.layout_base(ast, t);
-        // Else it is being rebuilt just now, and its derived entries follow.
+        // Else it is being filled just now, and its derived entries follow.
         if !self.provisional_slots.contains(&t) {
-            return false;
+            return;
         }
         let c = self.info(t).q;
         let (d, class) = match ast.types.canonical_view(c) {
             TypeView::Record(d) if !Self::incomplete(ast, d) => (d, true),
-            TypeView::Enum(d) if !Self::unsettled_enum(bridge, d) => (d, false),
-            _ => return false,
+            TypeView::Enum(d) if !Self::unsettled_enum(ast, d) => (d, false),
+            _ => return,
         };
         let first = ast.first(d);
-        if self.provisional.get(&first) == Some(&t) {
+        let listed = self.provisional.get(&first) == Some(&t);
+        if class && !by_value && !self.paths.work.filling.is_empty() {
+            // One not `listed` is `pending` already.
+            if listed {
+                self.paths.work.pending.push(t);
+            }
+            return;
+        }
+        if listed {
             self.provisional.remove(&first);
         }
         self.provisional_slots.remove(&t);
@@ -1211,9 +1253,8 @@ impl Types {
             (i.size, i.align, i.kind) = (size, align, kind);
             self.paths.clear();
             self.rebuilt = self.rebuilt.wrapping_add(1);
+            self.rebuild_derived(bridge.ast(), t);
         }
-        self.rebuild_derived(bridge.ast(), t);
-        true
     }
 
     /// The size, alignment and kind of enumeration `c` (declaration `d`):
@@ -1251,16 +1292,11 @@ impl Types {
     /// definition is not complete (`enum E { A, B = (E *)0 == nullptr,
     /// C = 1LL << 40 };`: `}` sets the underlying type), or there is none,
     /// only an opaque declaration, and the definition may carry an
-    /// `aligned` attribute. Clang 19 keeps the alignment first asked for
-    /// (`enum E : char; int a[alignof(E)]; enum __attribute__((aligned(8)))
-    /// E : char { X };`: 1, clang 22 8), so there a fixed underlying type
-    /// settles it.
-    fn unsettled_enum(bridge: &dyn SemaBridge, d: DeclId) -> bool {
-        let ast = bridge.ast();
+    /// `aligned` attribute, whose alignment holds from then on, as in
+    /// `kiln_abi`.
+    fn unsettled_enum(ast: &Ast, d: DeclId) -> bool {
         let data = ast.decls.enumeration(ast.definition(d).unwrap_or(d));
-        data.is_none_or(|e| {
-            e.flags & EnumData::COMPLETE == 0 && !(e.is_fixed() && bridge.clang_compat() < 22)
-        })
+        data.is_none_or(|e| e.flags & EnumData::COMPLETE == 0)
     }
 
     /// Whether class `d` has no definition or is still being defined
@@ -1303,6 +1339,12 @@ impl Types {
         let Some(def) = ast.definition(d) else {
             return self.simple(c, 0, 1, TyKind::Opaque);
         };
+        if self.paths.work.behind_pointer {
+            let t = self.simple(c, 0, 1, TyKind::Opaque);
+            self.provisional_slots.insert(t);
+            self.paths.work.pending.push(t);
+            return t;
+        }
         let union = ast.decls.record(def).is_some_and(|r| r.tag == kiln_ast::decl::TagKind::Union);
         let poly = ast
             .decls
@@ -1382,12 +1424,18 @@ impl Types {
             })
             .collect();
         // Reserve the slot first so self-referential pointers terminate.
+        if self.paths.work.filling.is_empty() && !self.paths.work.draining {
+            self.paths.work.exposed = self.infos.len() as u32;
+        }
         let me = match slot {
             Some(t) => {
                 // The slot's layout changes from `Opaque`: walks cached
-                // through it are stale.
-                self.paths.clear();
-                self.rebuilt = self.rebuilt.wrapping_add(1);
+                // through it, or through an entry derived from it (a
+                // younger one), are stale.
+                if t.0 < self.paths.work.exposed {
+                    self.paths.clear();
+                    self.rebuilt = self.rebuilt.wrapping_add(1);
+                }
                 let i = &mut self.infos[t.0 as usize];
                 (i.size, i.align) = (size, align.max(1));
                 t
@@ -1395,6 +1443,7 @@ impl Types {
             None => self.simple(c, size, align.max(1), TyKind::Opaque),
         };
         self.map.insert(c, me);
+        self.paths.work.filling.push(me);
         if dsize < size && !union {
             let _ = self.data_sizes.insert(me, dsize);
         }
@@ -1583,6 +1632,9 @@ impl Types {
         if let Some(&view) = self.nv_views.get(&me) {
             self.index_fields(view);
         }
+        let _ = self.paths.work.filling.pop();
+        self.rebuild_derived(bridge.ast(), me);
+        self.fill_pending(bridge);
         me
     }
 

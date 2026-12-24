@@ -539,6 +539,143 @@ int array[bound == 24 ? 1 : -1];
         }
     }
 
+    /// WP-5906: the type table's index of entries that wait for their class
+    /// is not stored. Loaded entries, new ones over the same classes made
+    /// before and after they are complete, and classes filled while another
+    /// one is, have the layouts and members they have in the text.
+    #[test]
+    fn waiting_type_entries_after_restore() {
+        let d = scratch("waiting_type_entries");
+        std::fs::write(
+            d.join("h.h"),
+            r"#pragma once
+struct S; struct Never; struct Inner; struct Outer; enum E : char;
+constexpr S (*s2)[2] = nullptr;
+constexpr S (*s23)[2][3] = nullptr;
+constexpr Never (*never)[2] = nullptr;
+constexpr Outer (*outers)[2] = nullptr;
+constexpr E (*es)[4] = nullptr;
+static_assert(!s2 && !s23 && !never && !outers && !es);
+struct Early { Early (*kids)[2]; mutable int hits; int k; };
+constexpr Early early{nullptr, 0, 1};
+static_assert(early.k == 1);
+",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            r"
+constexpr S (*s5)[5] = nullptr;
+constexpr S (*s235)[5][2][3] = nullptr;
+static_assert(!s5 && !s235 && !s2);
+struct alignas(16) S { S (*self)[2]; long a; mutable int m; };
+struct Inner { Outer (*up)[2]; mutable int hits; int k; };
+struct Outer { Inner in[2]; long l; };
+enum E : char { A, B };
+template <unsigned long> struct Num;
+Num<sizeof(S[2])> *n1; Num<sizeof(S[2][3])> *n2; Num<sizeof(S[5])> *n3; Num<sizeof(S[5][2][3])> *n4;
+static_assert(sizeof(S[2]) == 64 && sizeof(S[2][3]) == 192 && alignof(S[2][3]) == 16);
+static_assert(sizeof(S[5]) == 160 && sizeof(S[5][2][3]) == 960 && sizeof(E[4]) == 4);
+constexpr S sv[2][3] = {{{nullptr, 1, 2}, {nullptr, 3, 4}}, {{nullptr, 5, 6}, {nullptr, 7, 8}}};
+static_assert(sv[1][1].a == 7);
+constexpr Outer ov[2] = {{{{nullptr, 0, 3}, {nullptr, 0, 4}}, 5}, {{{nullptr, 0, 6}, {nullptr, 0, 7}}, 8}};
+static_assert(ov[1].in[1].k == 7 && ov[1].l == 8 && sizeof(Outer[2]) == 80);
+constexpr Early ev[2] = {{nullptr, 0, 2}, {nullptr, 0, 3}};
+static_assert(ev[1].k == 3);
+int loads() { return sv[1][1].m + ov[1].in[1].hits + ev[1].hits; }
+int folds() { return sv[1][1].a + ov[1].in[1].k + ev[1].k; }
+",
+        )
+        .unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let base = ["-std=c++20", level, "-O0", "-S", "-emit-llvm", "-o", "-"];
+            let text = ok(&d, &[&base[..], &["-include", "h.h", "t.cpp"]].concat()).stdout;
+            ok(&d, &["-std=c++20", level, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let loaded = ok(&d, &[&base[..], &["-include-pch", "h.pch", "-v", "t.cpp"]].concat());
+            assert_eq!(note(&loaded), USED, "{}", loaded.stderr);
+            assert_eq!(loaded.stdout, text, "{level}");
+            let mutable = "constexpr int no = MEMBER;\n";
+            for member in ["sv[1][1].m", "ov[1].in[1].hits", "ev[1].hits"] {
+                let main = std::fs::read_to_string(d.join("t.cpp")).unwrap();
+                std::fs::write(d.join("e.cpp"), main + &mutable.replace("MEMBER", member)).unwrap();
+                let args = ["-std=c++20", level, "-fsyntax-only", "-include-pch", "h.pch", "e.cpp"];
+                let o = kiln(&d, &args);
+                assert_eq!(o.code, 1, "{level} {member}");
+                assert!(o.stderr.contains("read of mutable member"), "{member}: {}", o.stderr);
+            }
+        }
+    }
+
+    /// [EXT] `aligned` on the definition of an opaque enumeration, WP-5906
+    /// (spec/sema.md §4.2): the definition's alignment holds from there on.
+    /// The warning about an earlier use of the other alignment belongs to one
+    /// parse: a use inside a snapshot or a declaration image is not known,
+    /// and the same text warns. This pins that silent case.
+    #[test]
+    fn opaque_enum_alignment_used_in_prefix() {
+        let d = scratch("opaque_enum_alignment");
+        std::fs::write(
+            d.join("h.h"),
+            "enum U : char;\nstruct HU { char c; U e; };\n\
+             inline constexpr unsigned long used = alignof(U) * 10 + sizeof(HU);\nenum N : char;\n",
+        )
+        .unwrap();
+        let after = "static_assert(used == 12);\n\
+                     enum __attribute__((aligned(8))) U : char { A };\n\
+                     static_assert(alignof(U) == 8 && sizeof(HU) == 2);\n\
+                     struct Later { char c; U e; };\nstatic_assert(sizeof(Later) == 16);\n";
+        std::fs::write(d.join("t.cpp"), after).unwrap();
+        // Declared in the prefix, used after it: known.
+        let known = format!(
+            "{after}static_assert(alignof(N) == 1);\n\
+             enum __attribute__((aligned(4))) N : char {{ B }};\nstatic_assert(alignof(N) == 4);\n"
+        );
+        std::fs::write(d.join("n.cpp"), known).unwrap();
+        std::fs::write(
+            d.join("m.cppm"),
+            "export module m;\nextern \"C++\" {\nexport enum U : char;\n\
+             export struct HU { char c; U e; };\n\
+             export inline constexpr unsigned long used = alignof(U) * 10 + sizeof(HU);\n}\n",
+        )
+        .unwrap();
+        for hu in [2, 16] {
+            let user = after.replace("sizeof(HU) == 2", &format!("sizeof(HU) == {hu}"));
+            std::fs::write(d.join(format!("u{hu}.cpp")), format!("import m;\n{user}")).unwrap();
+        }
+        let warned = |o: &Out, name: &str| {
+            let n = o.stderr.matches("-Wenum-alignment-changed").count();
+            assert_eq!(n, o.stderr.matches(&format!("definition of '{name}' changes")).count());
+            n
+        };
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let base = ["-std=c++20", level, "-fsyntax-only"];
+            let text = ok(&d, &[&base[..], &["-include", "h.h", "t.cpp"]].concat());
+            assert_eq!(warned(&text, "U"), 1, "{level}: {}", text.stderr);
+            ok(&d, &["-std=c++20", level, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let pch = [&base[..], &["-include-pch", "h.pch", "-v"]].concat();
+            let silent = ok(&d, &[&pch[..], &["t.cpp"]].concat());
+            assert_eq!(note(&silent), USED, "{}", silent.stderr);
+            assert_eq!(warned(&silent, "U"), 0, "{level}: {}", silent.stderr);
+            let later = ok(&d, &[&pch[..], &["n.cpp"]].concat());
+            assert_eq!(note(&later), USED, "{}", later.stderr);
+            assert_eq!(warned(&later, "N"), 1, "{level}: {}", later.stderr);
+            // Replayed from its text the unit's use is known; from its
+            // declaration image it is not. Kind 1 lays `HU` out with the
+            // text; the others when the importer asks, after the definition
+            // (as clang).
+            for (kind, user, n) in [
+                ("-fkiln-bmi-kind=1", "u2.cpp", 1),
+                ("-fkiln-bmi-kind=2", "u16.cpp", 1),
+                ("-fkiln-bmi-image", "u16.cpp", 0),
+            ] {
+                ok(&d, &["-std=c++20", level, kind, "--precompile", "m.cppm", "-o", "m.pcm"]);
+                let args = [&base[..], &[kind, "-fmodule-file=m=m.pcm", user]].concat();
+                let import = ok(&d, &args);
+                assert_eq!(warned(&import, "U"), n, "{level} {kind}: {}", import.stderr);
+            }
+        }
+    }
+
     /// [expr.sizeof], [expr.alignof], C17 6.5.3.4, WP-5906. A prefix can carry
     /// the size 0 of an array whose element was completed after its first use
     /// and the alignment 1 of `T[]`, in C++ and in C.

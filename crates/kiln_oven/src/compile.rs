@@ -5124,8 +5124,10 @@ impl Compiler<'_> {
             return None;
         }
         let (size, align) = self.b.opaque_size_align(q);
-        // An array of unknown bound has an alignment and no size.
-        let unbounded = matches!(self.ast().types.canonical_view(q), TypeView::IncompleteArray(_));
+        // An array of unknown or variable bound has an alignment and no
+        // size.
+        let unbounded = matches!(self.ast().types.canonical_view(q), TypeView::IncompleteArray(_))
+            || is_vla(self.ast(), q);
         (size != 0 || unbounded).then_some(align)
     }
 

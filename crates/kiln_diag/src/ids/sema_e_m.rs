@@ -10,6 +10,9 @@ sema_empty_if_body = Warning [EmptyBody] (0) "if statement has empty body";
 sema_empty_range_for_body = Warning [EmptyBody] (0) "range-based for loop has empty body";
 sema_empty_switch_body = Warning [EmptyBody] (0) "switch statement has empty body";
 sema_empty_while_body = Warning [EmptyBody] (0) "while loop has empty body";
+// kiln-only (WP-5906, spec/sema.md §4.2): an `aligned` definition of
+// an opaque enumeration whose alignment this unit has used already.
+sema_enum_alignment_changed = Warning [EnumAlignmentChanged] (3) "definition of {0} changes its alignment from {1} to {2} after that alignment, or the layout of a class with a member of the type, was used";
 sema_enum_bit_int_underlying = Error (1) "{0} is an invalid underlying type";
 sema_enum_constant_in_bool_context = WarningOff [IntInBoolContext] (0) "converting the enum constant to a boolean";
 sema_enum_explicit_instantiation = Error (0) "enumerations cannot be explicitly instantiated";

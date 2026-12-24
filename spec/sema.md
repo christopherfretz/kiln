@@ -1902,6 +1902,25 @@ Redeclaration and linkage rules:
   `alignof(E)` was 1 while the layout used 8; WP-1604). Tests:
   `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
   `tests/c/dcl/over-aligned-enum.c`.
+- **Alignment of an enumeration declared before its definition** (WP-5906).
+  An opaque enumeration (`enum E : char;`) has the alignment of its opaque
+  declaration until its definition. If the definition has an `aligned`
+  attribute, its alignment holds from the `}` on: for `alignof`, `alignas`,
+  the layout of a class and arrays, under each name of the type, at every
+  compatibility level and whatever was asked before. clang keeps the first
+  alignment it was asked for, so its answer depends on the uses, the release
+  and the action; GCC ignores the attribute there (docs/status/deviations.md).
+  A definition that changes an alignment already used is warned about
+  (`sema_enum_alignment_changed`, `-Wenum-alignment-changed`, on by default,
+  kiln's own): used by `alignof` or `alignas` of a type that holds the
+  enumeration by value, or by the layout of such a class. `sizeof` of the
+  enumeration, a variable and a pointer are not such uses. The record of uses
+  (`OpaqueEnumUses`) belongs to one parse and starts when an opaque
+  enumeration is declared: a use inside a precompiled header's snapshot or a
+  module's declaration image, with the definition after it, is not warned
+  about. Tests:
+  `dcl.enum/opaque-enumeration-{aligned-by-definition,aligned-agreed,alignment-used}.cpp`,
+  `kiln_driver` `pch_snapshot::opaque_enum_alignment_used_in_prefix`.
 
 ### 4.3 Functions
 - `act_on_start_function` and `act_on_finish_function` bracket a body.

@@ -688,6 +688,68 @@ fn kind2_declaration_image() {
     assert_eq!(o.code, 1, "replaying a blank source fails: {}", o.stderr);
 }
 
+/// Classes declared and named in arrays by a unit whose declaration image
+/// the importer loads, and defined by the importer: the same layouts and
+/// members as in one text (WP-5906; the evaluator's index of waiting type
+/// entries is not stored).
+#[test]
+fn image_classes_completed_by_importer() {
+    use kiln_pp::bmi;
+    let d = scratch("image-completed-by-importer");
+    let unit = r#"extern "C++" { struct S; struct Outer; }
+constexpr S (*s2)[2] = nullptr;
+constexpr S (*s23)[2][3] = nullptr;
+constexpr Outer (*outers)[2] = nullptr;
+constexpr bool none = !s2 && !s23 && !outers;
+extern "C++" { struct Early { Early (*kids)[2]; mutable int hits; int k; }; }
+constexpr Early early{nullptr, 0, 1};
+"#;
+    let user = r"
+static_assert(none && !s2 && !s23 && early.k == 1);
+constexpr S (*s5)[5] = nullptr;
+static_assert(!s5);
+struct alignas(16) S { S (*self)[2]; long a; mutable int m; };
+struct Inner { Outer (*up)[2]; mutable int hits; int k; };
+struct Outer { Inner in[2]; long l; };
+static_assert(sizeof(S[2]) == 64 && sizeof(S[2][3]) == 192 && sizeof(S[5]) == 160);
+constexpr S sv[2][3] = {{{nullptr, 1, 2}, {nullptr, 3, 4}}, {{nullptr, 5, 6}, {nullptr, 7, 8}}};
+static_assert(sv[1][1].a == 7 && s23 == nullptr);
+constexpr Outer ov[2] = {{{{nullptr, 0, 3}, {nullptr, 0, 4}}, 5}, {{{nullptr, 0, 6}, {nullptr, 0, 7}}, 8}};
+static_assert(ov[1].in[1].k == 7 && sizeof(Outer[2]) == 80 && outers == nullptr);
+constexpr Early ev[2] = {{nullptr, 0, 2}, {nullptr, 0, 3}};
+";
+    let exported = unit
+        .replace("{ struct", "{ export struct")
+        .replace("; struct Outer", "; export struct Outer")
+        .replace("\nconstexpr", "\nexport constexpr");
+    std::fs::write(d.join("w.cppm"), format!("export module w;\n{exported}")).unwrap();
+    for (name, head) in [("u", "import w;\n"), ("text", unit)] {
+        std::fs::write(d.join(format!("{name}.cpp")), format!("{head}{user}")).unwrap();
+        for member in ["sv[1][1].m", "ov[1].in[1].hits", "ev[1].hits"] {
+            let bad = format!("{head}{user}constexpr int no = {member};\n");
+            std::fs::write(d.join(format!("{name}-{}.cpp", &member[..2])), bad).unwrap();
+        }
+    }
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        ok(&d, &[level, "-fkiln-bmi-image", "--precompile", "w.cppm", "-o", "w.pcm"]);
+        // From the image alone: with the unit's source blanked.
+        let mut c = bmi::read(&std::fs::read(d.join("w.pcm")).unwrap()).unwrap();
+        assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+        let text = &mut c.files[0].text;
+        *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+        std::fs::write(d.join("w.pcm"), bmi::write(&c)).unwrap();
+        let base = [level, "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=w=w.pcm"];
+        for name in ["u", "text"] {
+            ok(&d, &[&base[..], &[&format!("{name}.cpp")]].concat());
+            for v in ["sv", "ov", "ev"] {
+                let o = kiln(&d, &[&base[..], &[&format!("{name}-{v}.cpp")]].concat());
+                assert_eq!(o.code, 1, "{level} {name} {v}");
+                assert!(o.stderr.contains("read of mutable member"), "{name} {v}: {}", o.stderr);
+            }
+        }
+    }
+}
+
 /// The evaluator's array types over a class completed later, in the
 /// module or (declared in its global module fragment) by the importer, have
 /// the complete class's size and alignment, whether the importer replays the

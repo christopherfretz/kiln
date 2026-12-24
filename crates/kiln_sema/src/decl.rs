@@ -13177,6 +13177,7 @@ impl Sema<'_, '_> {
                 self.check_template_param_shadow(n, nloc);
             }
             let opaque_enum = is_enum && fixed.is_some();
+            self.opaque_enum_uses.declared |= opaque_enum && use_ != TagUse::Definition;
             // [temp.local]/6, [dcl.type.elab]/2: `struct T *p;` whose
             // name finds a type or template template parameter redeclares
             // it (clang `ActOnTag`: diagnosed, then the lookup result is
@@ -15452,6 +15453,7 @@ impl Sema<'_, '_> {
             self.ast.decls.replace_fixed_enum_int_type(e, t);
         }
         let _ = self.builder().complete_enum_definition(e, computed);
+        self.check_enum_alignment_change(e);
     }
 
     // -- namespaces and linkage --------------------------------------------------

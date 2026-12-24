@@ -17,9 +17,11 @@
 use kiln_ast::attr::{AttrKind, AttrSyntax};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::ids::RawId;
+use kiln_ast::types::TypeView;
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 
@@ -34,7 +36,87 @@ struct AlignSet {
     alignas: Option<AttrId>,
 }
 
+/// What a translation unit has used of enumerations declared with a fixed
+/// underlying type and not defined yet. Not carried by a precompiled
+/// header's snapshot or a declaration image.
+#[derive(Debug, Default)]
+pub(crate) struct OpaqueEnumUses {
+    /// Whether an opaque enumeration was declared: nothing else is recorded
+    /// or asked before.
+    pub(crate) declared: bool,
+    /// The alignment used, by the enumeration's first declaration.
+    aligns: FxHashMap<DeclId, u64>,
+    /// The classes whose members were visited (first declarations).
+    classes: FxHashSet<DeclId>,
+}
+
+impl OpaqueEnumUses {
+    /// Whether the layout of class `first` may be a use not recorded yet.
+    pub(crate) fn is_new(&self, first: DeclId) -> bool {
+        self.declared && !self.classes.contains(&first)
+    }
+}
+
 impl Sema<'_, '_> {
+    /// Records that the alignment of `ty` was used, and with it that of
+    /// every opaque enumeration without a definition that it holds by value.
+    pub(crate) fn note_opaque_enum_use(&mut self, ty: QualType) {
+        if !self.opaque_enum_uses.declared {
+            return;
+        }
+        let mut todo = vec![ty];
+        while let Some(t) = todo.pop() {
+            match self.ast.types.canonical_view(t) {
+                TypeView::ConstantArray(a) => todo.push(a.elem),
+                TypeView::IncompleteArray(elem)
+                | TypeView::VariableArray { elem, .. }
+                | TypeView::Atomic(elem) => todo.push(elem),
+                TypeView::Enum(d) if self.ast.definition(d).is_none() => {
+                    let first = self.ast.first(d);
+                    if !self.opaque_enum_uses.aligns.contains_key(&first) {
+                        let align = kiln_abi::type_size_align(&self.ast, t, &self.abi).align;
+                        self.opaque_enum_uses.aligns.insert(first, align);
+                    }
+                }
+                TypeView::Record(d) => {
+                    let Some(def) = self.ast.definition(d) else { continue };
+                    if !self.opaque_enum_uses.classes.insert(self.ast.first(d)) {
+                        continue;
+                    }
+                    todo.extend(self.ast.decls.bases(def, &self.ast.lists).map(|b| b.ty));
+                    todo.extend(
+                        self.ast
+                            .members(def)
+                            .filter(|&m| self.ast.decls.get(m).kind() == DeclKind::Field)
+                            .filter_map(|m| self.ast.decls.get(m).ty()),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `}` of enumeration `e`: warns when its definition gives it another
+    /// alignment (`aligned`) than the one used since its opaque declaration.
+    /// The definition's holds from here on, at every compatibility level.
+    pub(crate) fn check_enum_alignment_change(&mut self, e: DeclId) {
+        let first = self.ast.first(e);
+        let Some(old) = self.opaque_enum_uses.aligns.remove(&first) else { return };
+        let ty = self.tag_type(e);
+        let new = kiln_abi::type_size_align(&self.ast, ty, &self.abi).align;
+        if new == old {
+            return;
+        }
+        let note = self.diag(DiagId::note_previous_declaration, self.ast.decls.get(first).loc());
+        let msg = self
+            .diag(DiagId::sema_enum_alignment_changed, self.ast.decls.get(e).loc())
+            .arg(self.ty_arg(ty))
+            .arg(old.to_string())
+            .arg(new.to_string())
+            .with_note(note);
+        self.emit(msg);
+    }
+
     /// The alignment one `ALIGNED` attribute requests, in bytes (`alignas(0)`
     /// requests 0, ignored by [dcl.align]/4); `None` if dependent.
     pub(crate) fn requested_align(&mut self, a: AttrId) -> Option<u64> {

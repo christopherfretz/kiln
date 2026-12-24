@@ -442,12 +442,6 @@ pub trait SemaBridge {
     fn cxx_year(&self) -> u32 {
         2026
     }
-    /// The clang release whose rules the translation unit follows
-    /// (`-fclang-compat=`): whether an opaque enumeration's alignment may
-    /// still change with its definition. The default is 22, the driver's.
-    fn clang_compat(&self) -> u32 {
-        22
-    }
     /// Whether function `f` is non-throwing ([except.spec]/2), resolving
     /// its exception specification if needed (which may evaluate nested
     /// constant expressions with `oven`). An exception leaving it ends a

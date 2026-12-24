@@ -8686,6 +8686,9 @@ impl Sema<'_, '_> {
             self.emit(Self::with_range(msg, range));
             return false;
         }
+        if !size_like || self.ast.types.as_record(check).is_some() {
+            self.note_opaque_enum_use(check);
+        }
         if reads_alignment {
             let _ = self.query_type_size_align(check);
         } else {
