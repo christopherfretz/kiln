@@ -3148,6 +3148,82 @@ fn check_token_less_module(dir: &Path) {
     assert!(via_img.stdout.contains("destructor -> tl::T::~T@"), "missing destructor in BMI");
 }
 
+/// WP-5557 (spec/ast.md §18.16.5, spec/modules.md §11.11): a declaration
+/// image carries the operators a template's `= default` found, but not the
+/// routes they were found by. An importer's specialization therefore says
+/// `routes=incomplete` on the row of a comparison whose operator is found
+/// by unqualified lookup: the row is there, with its target, and does not
+/// look complete. The same import by replay has the route.
+#[test]
+fn importer_specialization_of_defaulted_comparison_has_incomplete_routes_from_module_image() {
+    let dir = scratch("defaulted-cmp-image-routes");
+    std::fs::write(
+        dir.join("cmp.cppm"),
+        "export module cmp;\n\
+         struct E { int v; };\n\
+         namespace n {\n\
+         bool operator==(const E &, const E &);\n\
+         export template <class T> struct L {\n\
+         T m;\n\
+         E e;\n\
+         bool operator==(const L &) const = default;\n\
+         };\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "import cmp;\nbool use(const n::L<int> &a, const n::L<int> &b) { return a == b; }\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let common = ["-std=c++20", "--target=aarch64-unknown-linux-gnu", compat];
+        let image = "-fkiln-bmi-image";
+        let precompile =
+            ["-v", "-fkiln-written-refs", image, "--precompile", "cmp.cppm", "-o", "cmp.pcm"];
+        let built = kiln_verified(&dir, &[&common[..], &precompile].concat());
+        assert_eq!(built.code, 0, "{compat}: {}", built.stderr);
+        assert!(built.stderr.contains("with a declaration image of"), "{compat}: {}", built.stderr);
+        for (mode, routes) in [
+            (image, "incomplete"),
+            ("-fno-kiln-bmi-image", "ord(n@cmp.cppm:3:11->n::operator==@cmp.cppm:4:6)"),
+        ] {
+            let import = [
+                "-v",
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                mode,
+                "-fmodule-file=cmp=cmp.pcm",
+                "use.cpp",
+            ];
+            let out = kiln_verified(&dir, &[&common[..], &import].concat());
+            assert_eq!(out.code, 0, "{compat} {mode}: {}", out.stderr);
+            assert_eq!(
+                out.stderr.contains("imported 'cmp' from its declaration image"),
+                mode == image,
+                "{compat} {mode}: {}",
+                out.stderr
+            );
+            // Every row of the comparison: `m` is built in and has no lookup.
+            let rows: Vec<&str> =
+                out.stdout.lines().filter(|l| l.starts_with("token-less  ")).collect();
+            let at = "in=n::L::operator==@cmp.cppm:8:6 spec=n::L<int>@cmp.cppm:5:34";
+            let want = [
+                format!(
+                    "token-less  cmp.cppm:8:6  defaulted-cmp-member[0] -> (builtin) {at} \
+                     how=builtin routes=none"
+                ),
+                format!(
+                    "token-less  cmp.cppm:8:6  defaulted-cmp-member[1] -> \
+                     n::operator==@cmp.cppm:4:6 {at} how=unqualified adl-ns=:: \
+                     adl-cls=E@cmp.cppm:2:8 adl-bring=::<-E@cmp.cppm:2:8 routes={routes}"
+                ),
+            ];
+            assert_eq!(rows, want, "{compat} {mode}:\n{}", out.stdout);
+        }
+    }
+}
+
 /// WP-3706: `OperLookups::by_stmt` for dependent `CXXForRangeStmt` is carried
 /// in BMI declaration images: an importer instantiating an exported template's
 /// range-for finds non-exported, non-ADL definition-context `operator!=`,

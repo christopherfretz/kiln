@@ -162,7 +162,8 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// `formed` table (without its lines `refs.lines` has the earlier digest on
 /// the three units where that table is empty), WP-5479's
 /// `delegation_roles`, `produced_place_links`, and `fn_sig_keys` fields on
-/// `SubstTable` (+89 bytes in `refs.lines` on all four units), and WP-5745's
+/// `SubstTable` (+89 bytes in `refs.lines` on all four units), WP-5764's
+/// empty `def_only` table (+18 bytes, on all four units), and WP-5745's
 /// `entity_dump`, `key_skips`, `skipped_names` and `key_exempt` there, all
 /// empty (+102 bytes on all four).
 /// `KILN_CUT_ROWS_BLESS=1` rewrites the file. The target is pinned: the
