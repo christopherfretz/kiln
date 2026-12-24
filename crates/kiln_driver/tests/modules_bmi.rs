@@ -432,6 +432,92 @@ fn old_member_qualifier_lookup_replays_capsule() {
     }
 }
 
+/// [basic.lookup.qual.general]/2-3, WP-5792. The later names of `a->A::B::m()`
+/// on an array of the current instantiation: the definition leaves what it
+/// does not find to the instantiation, and the stored qualifier says so. The
+/// parser's note about the array is not stored, so a template restored from a
+/// precompiled header's snapshot, replayed from a module file of either kind
+/// or built from the declaration image answers as the textual one. The call
+/// itself waits for WP-5817: only the routes are compared.
+#[test]
+fn array_object_member_qualifier_survives_every_route() {
+    let template = |export: &str| {
+        format!(
+            "namespace N {{}}\n{export}struct S {{}};\n\
+             {export}template <class T> struct C : T {{\n\
+             int f() {{ C a[1]; return a->A::m(); }}\n\
+             int n() {{ C a[1]; return a->N::Q::m(); }}\n\
+             int s() {{ C a[1]; return a->S::Q::m(); }}\n\
+             static constexpr int none() {{ return 1; }}\n\
+             static constexpr bool r() {{ return requires(C (&a)[1]) {{ a->A::m(); }}\n\
+             || requires(C (&a)[1]) {{ a->N::Q::m(); }}\n\
+             || requires(C (&a)[1]) {{ a->S::Q::m(); }}; }}\n}};\n"
+        )
+    };
+    let have = "struct B { int m(); };\n\
+        struct X : B { using A = B; struct N { using Q = B; }; struct S { using Q = B; }; };\n";
+    // The program, and whether it has to be accepted.
+    let uses = [
+        (format!("{have}C<X> x;\nstatic_assert(x.none() == 1);\n"), true),
+        ("struct Y {};\nstatic_assert(!C<Y>::r());\n".to_owned(), true),
+        (format!("{have}int i = C<X>{{}}.f();\n"), false),
+        (format!("{have}int i = C<X>{{}}.n();\n"), false),
+        (format!("{have}int i = C<X>{{}}.s();\n"), false),
+    ];
+    let errors = |o: &Out| -> Vec<String> {
+        let text = o.stderr.lines().filter_map(|l| l.split_once("error: "));
+        text.map(|(_, e)| e.replace("@m", "")).collect()
+    };
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let d = scratch(&format!("array-object-qualifier-{}", &compat[15..]));
+        std::fs::write(d.join("h.h"), template("")).unwrap();
+        let module = format!("export module m;\n{}", template("export "));
+        std::fs::write(d.join("m.cppm"), module).unwrap();
+        ok(&d, &[compat, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let kinds: [(&str, &[&str]); 3] = [
+            ("m1.pcm", &["-fkiln-bmi-kind=1"]),
+            ("m2.pcm", &["-fkiln-bmi-kind=2", "-fno-kiln-bmi-image"]),
+            ("mi.pcm", &["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+        ];
+        for (file, flags) in kinds {
+            let build = [&[compat][..], flags, &["--precompile", "m.cppm", "-o", file]].concat();
+            ok(&d, &build);
+        }
+        for (program, accepted) in &uses {
+            std::fs::write(d.join("t.cpp"), format!("#include \"h.h\"\n{program}")).unwrap();
+            std::fs::write(d.join("p.cpp"), program).unwrap();
+            std::fs::write(d.join("u.cpp"), format!("import m;\n{program}")).unwrap();
+            let read = |args: &[&str]| kiln(&d, &[&[compat, "-v", "-fsyntax-only"], args].concat());
+            let textual = read(&["t.cpp"]);
+            if *accepted {
+                assert_eq!(textual.code, 0, "{compat}\n{program}{}", textual.stderr);
+            }
+            let same = |route: &str, o: &Out, note: &str| {
+                assert!(o.stderr.contains(note), "{route}: {}", o.stderr);
+                assert_eq!(
+                    (o.code, errors(o)),
+                    (textual.code, errors(&textual)),
+                    "{compat} {route}\n{program}"
+                );
+            };
+            let pch = read(&["-include-pch", "h.pch", "p.cpp"]);
+            same("snapshot", &pch, "matches; restoring it");
+            for (route, image, file, note) in [
+                ("kind 1", "-fno-kiln-bmi-image", "-fmodule-file=m=m1.pcm", ""),
+                ("kind 2", "-fno-kiln-bmi-image", "-fmodule-file=m=m2.pcm", ""),
+                (
+                    "image",
+                    "-fkiln-bmi-image",
+                    "-fmodule-file=m=mi.pcm",
+                    "imported 'm' from its declaration image",
+                ),
+            ] {
+                same(route, &read(&[image, file, "u.cpp"]), note);
+            }
+        }
+    }
+}
+
 /// A damaged kind-2 file is a diagnostic, never a crash: truncations and
 /// flips (caught by the checksum), and a damaged carried-constants
 /// section behind a valid checksum (caught by its own reader).
