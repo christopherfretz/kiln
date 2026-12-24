@@ -5318,8 +5318,9 @@ here because the GCC cases reaching them are template tests:
     itself open. A local class's own member `N` closes it: nothing in a
     base can hide it.
 
-  The class that encloses the access (`this->N::f()`, `p->N::f()` with
-  `p` an `S *` in `S`) is the current instantiation, or as a local class
+  The class that encloses the access (`this->N::f()`; `p->N::f()` in `S`
+  with `p` a variable or parameter declared as `S *`, or a data member of
+  `S` itself) is the current instantiation, or as a local class
   cannot change without its member function, and is not open: the
   definition's `N` stands, also when the class has a dependent base with
   another `N`. So it does for the pattern of a class template, partial
@@ -5330,6 +5331,15 @@ here because the GCC cases reaching them are template tests:
   these. Any other arguments (`C<U>` in a member template of `C<T>`, also
   where `U` becomes `T`; `C<T, I + 0>`) name an unknown specialization,
   and `N` is looked up again.
+
+  Known difference (WP-6021): the definition's `N` stands in kiln also for
+  an object of the enclosing class that is reached through a data member of
+  a member class or a local class: `h.p->`, `(h.p)->`, `(*h.p).`,
+  `hp->p->`, `h.a[0]->` and `H{this}.p->` with
+  `struct H { S *p; S *a[2]; };` in `S`, and `l.p->` with a local
+  `struct L { S *p; } l;`. clang 19 and 22 look `N` up again for these
+  seven; g++ 13, 14 and 16.1 keep the definition's
+  (docs/status/deviations.md).
 
   *How the instantiation tells.* Nothing is stored at the definition. The
   substitution compares the type that the pattern's object has with the
@@ -5351,7 +5361,8 @@ here because the GCC cases reaching them are template tests:
   stands for an `x` that is the current instantiation (`C &x`, `C<T> &x`,
   `C<T *> &x` in the partial specialization `C<T *>`), whatever its
   `operator->` returns, and `N` is looked up again for an `x` of type
-  `SP<T>`, or `SP<C>` in `C`. clang 19 and 22 do the same
+  `SP<T>`, or `SP<C>` in `C`. clang 19 and 22 do the same, except for the
+  objects of WP-6021 above
   (`Sema::pattern_object`, `Substituter::names_pattern_of`).
 
   An access on an open class is a

@@ -17211,7 +17211,7 @@ instantiated. The found set is that result.
 | `this->a(t)`, `C::a(t)`, `a(t)` (implicit `this`), `this->mt(t)`, `this->template mt<T>(t)`: members of the current instantiation (`CXXDependentScopeMemberExpr`, or an overloaded member access) | class member lookup in the current instantiation: members of the pattern class and its non-dependent bases | none when the class searched has no dependent base, or declares the name itself (its declaration set is the result, a base's member of the name is hidden, [class.member.lookup]/2; a using-declaration of a non-dependent base's member counts, one of a dependent base's member does not; WP-3450); else `DEPENDENT_BASE`: the instantiation looks the name up again, and a different result is ill-formed ([temp.dep.type]/6; not diagnosed, §18.12.6) |
 | `x.N::B::m`, where the object's class is known but open, so that the instantiation looks `N` up again in it (spec/sema-templates.md, "The first name of a member access's qualifier"; WP-5792) | class member lookup in the class the definition's `N::B` names; no set (`None`) when that finds nothing, or when the definition cannot tell | `DEPENDENT_BASE`: the instantiation can search another class |
 | a name a dependent using-declarator introduces (`using B<T>::bm; ... bm(t)`) | the class's lookup result, the `UnresolvedUsingValue` an element | `UNRESOLVED_USING`: what it names exists per specialization only |
-| `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
+| `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `B1::m()` or `this->B1::m()` in such a class when `B1` is no base at the definition (only the dependent base can make it one; WP-5792), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
 | a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; recorded unconditionally for `co_await`, WP-3805, and for binary `->*` folds, WP-3842, even when written operands are non-overloadable) | `ADL` |
 | a dependent `t[i]`, `t(x)`, `t->m`, `t = u`, `new T`, `delete p` (§18.13.6) | no set: no definition-context lookup ([over.match.oper]/3.1: member candidates only; [expr.new]/12, [expr.delete]/9: the class's scope, then the global scope) | |
 
@@ -26720,7 +26720,8 @@ reason changes. Rows on the current instantiation
 definition's name there. One query moves: where the member can come from the
 dependent base (`struct S : T { int g() { return this->N::B::f(); } }`),
 `projected_respell_target` refuses with `DependentMemberQualifier`, as the
-other queries do.
+other queries do. No specialization needs that refusal: the definition's name
+stands there (WP-6020).
 
 Which `Base` the call uses, the definition's (d) or the one in the member
 (m), where the class behind `T`, or an explicit specialization of the member

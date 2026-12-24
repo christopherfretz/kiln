@@ -77,3 +77,9 @@ template <class T> struct G : B1, T {
 int d = P<Has *>().self() + O<int>::Q<Has>().self() + F<Has>().self() + of_f((F<Has> *)0);
 int e(P<Has *> &o) { return o.written(o); }
 int f(G<OnlyB2> &o) { return o.self() + of_g(&o); }
+// The same with an implicit `this`: `B1` is no base at the definition, and `D<Has>`
+// selects `B1::m`.
+template <class T> struct D : T {
+  int implicit() { return B1::m() + N::B::d; }
+};
+int g(D<Has> &o) { return o.implicit(); }
