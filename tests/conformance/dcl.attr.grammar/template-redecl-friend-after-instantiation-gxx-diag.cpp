@@ -79,3 +79,9 @@ template <> struct Partial<char *>::M { char c; int i; };
 constexpr int special = sizeof(Partial<char *>::M);
 template <class U> struct Partial<U *>::G { friend struct PACKED M; };
 static_assert(sizeof(Partial<int *>::M) == 5);
+// The strictest `aligned` counts, also when it is not the first: no warning.
+template <class T> struct ALIGNED(16) Stricter;
+template <class T> struct ALIGNED(64) Stricter;
+struct F8 { template <class T> friend struct ALIGNED(64) Stricter; };
+template <class T> struct Stricter { char c; T i; };
+static_assert(sizeof(Stricter<int>) == 64);

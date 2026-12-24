@@ -75,6 +75,9 @@ pub struct Ast {
     pub templates: TemplateTables,
     /// Interned constant values (§9).
     pub consts: ConstStore,
+    /// Where the classes are written that a declaration first declares inside
+    /// it (§6.1 "Lexical lists", WP-5596).
+    pub(crate) lexical_lists: crate::lexical_lists::LexicalLists,
     /// Interned reflections (§10, M6).
     pub reflections: ReflectionTable,
     /// Record layouts (spec/types.md §11).
@@ -678,6 +681,7 @@ impl Ast {
             redecls: RedeclTable::new(),
             templates: TemplateTables::default(),
             consts: ConstStore::default(),
+            lexical_lists: crate::lexical_lists::LexicalLists::default(),
             reflections: ReflectionTable::default(),
             layouts: LayoutCache::default(),
             virtuals: ClassCache::default(),
@@ -2528,6 +2532,28 @@ impl Ast {
         self.decls.members(ctx)
     }
 
+    /// Whether `d`, listed in the lexical member list of a class
+    /// ([`Ast::members`]), is declared by a *member-declaration* of that
+    /// class and so is its member. A friend declaration of a function is
+    /// listed too, but names no member of the class ([class.friend]/6,
+    /// [class.mem.general]/3): its function belongs to a namespace or to
+    /// another class. The declaration a friend declaration adds has the
+    /// friend mark or, a template or an elaborated-type-specifier's tag, a
+    /// semantic context other than the list's owner.
+    pub fn is_own_member(&self, d: DeclId) -> bool {
+        let n = self.decls.get(d);
+        n.misc().friend() == crate::decl::FriendKind::None && !n.has(DeclFlags::HAS_LEXICAL_CTX)
+    }
+
+    /// The members of class definition `class` in declaration order:
+    /// [`Ast::members`] without the declarations that are only lexically
+    /// in it ([`Ast::is_own_member`]). Whatever derives a property of the
+    /// class from its member functions (its layout, triviality, vtable,
+    /// key function, special members, debug info) walks this list.
+    pub fn own_members(&self, class: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        self.members(class).filter(|&d| self.is_own_member(d))
+    }
+
     /// Whether `d` belongs to a failed silent substitution of one of the
     /// no-entity kinds (1, 2, 3, 5: `FunctionSignature`, `ExplicitSpecifier`,
     /// `VariablePartialAmbiguity`, `LocalOfFailedSignature`; spec/ast.md
@@ -3289,6 +3315,7 @@ impl Ast {
         r.extend_prefixed("templates", self.templates.heap_bytes());
         r.extend_prefixed("consts", self.consts.heap_bytes());
         r.extend_prefixed("reflections", self.reflections.heap_bytes());
+        r.extend_prefixed("lexical_lists", self.lexical_lists.mem());
         r.extend_prefixed("layouts", self.layouts.heap_bytes());
         r.extend_prefixed("virtuals", self.virtuals.heap_bytes());
         r.extend_prefixed("vtables", self.vtables.heap_bytes());
@@ -3305,6 +3332,9 @@ impl Ast {
             r.push(row);
         }
         if let Some(row) = self.written_refs.formed_mem_row() {
+            r.push(row);
+        }
+        if let Some(row) = self.written_refs.pseudo_dtor_mem_row() {
             r.push(row);
         }
         if let Some(row) = self.written_refs.template_ids_mem_row() {

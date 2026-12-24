@@ -1244,10 +1244,21 @@ impl Sema<'_, '_> {
     /// without a specialization-row owner only needs the keyed count.
     /// A guide transform can record a miss before a specialization forms.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
+        self.note_written_spec_miss_of(at, concrete, false);
+    }
+
+    /// [`Self::note_written_spec_miss`] for the name at `at` of a dependent
+    /// reflection (`size` of `^^T::size`), which resolved: no row can say
+    /// to what.
+    pub(crate) fn note_reflected_name_miss(&mut self, at: Loc) {
+        self.note_written_spec_miss_of(at, true, true);
+    }
+
+    fn note_written_spec_miss_of(&mut self, at: Loc, concrete: bool, reflected: bool) {
         if !self.records_written_refs() || self.key_scopes.replaying_alias_root.is_some() {
             return;
         }
-        let key = concrete.then(|| self.note_key_scope_miss()).flatten();
+        let key = concrete.then(|| self.note_key_scope_miss_of(reflected)).flatten();
         if concrete && (key.is_none() || key == Some(SubstKind::Deduction)) {
             self.note_deduced_default_miss();
         }
@@ -1920,13 +1931,18 @@ impl Sema<'_, '_> {
             })
     }
 
+    /// The miss of a completed partial match, at the partial's template-id. A
+    /// name in a requirement of the match counts like one outside (WP-5613).
     fn partial_occurrence_miss(&self) -> Option<SpecMiss> {
         let (depth, pending) = self.key_scopes.partial_misses.last()?;
         if *depth == 0
             || *depth > self.inst.stack.len()
-            || !self.inst.stack.frames[*depth..]
-                .iter()
-                .all(|f| f.kind == FrameKind::PartialOrderingTtp)
+            || !self.inst.stack.frames[*depth..].iter().all(|f| {
+                matches!(
+                    f.kind,
+                    FrameKind::PartialOrderingTtp | FrameKind::RequirementInstantiation
+                )
+            })
             || self.in_written_resolution_trial()
         {
             return None;
@@ -2286,6 +2302,22 @@ impl Sema<'_, '_> {
         };
         let keys = self.written_row_keys(w, Some(PatternNode::Decl(pattern)));
         self.push_written_spec(w, keys, entity, found, None);
+    }
+
+    /// The dependent friend function `pattern` of a class template
+    /// (`friend int N::f(S &);`) was instantiated as `inst`: where its
+    /// type deduced a function template specialization, its row, as for
+    /// a friend with a template argument list
+    /// ([`Self::note_written_spec_friend`]).
+    pub(crate) fn note_written_spec_deduced_friend(&mut self, pattern: DeclId, inst: DeclId) {
+        if Self::deduced_friend_rows().1
+            && let Some(errors) = self.written_spec_errors()
+            && self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)).is_some()
+            && matches!(self.ast.decls.friend_target(inst), FriendTarget::Decl(f)
+                if self.is_function_spec(f))
+        {
+            self.note_written_spec_friend(pattern, Some(inst), errors);
+        }
     }
 
     /// Overload resolution chose `d` (found as `found`; `None`: it failed)

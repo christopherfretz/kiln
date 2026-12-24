@@ -23,8 +23,14 @@ use crate::mem::MemRow;
 use crate::names::{DeclName, DeclNameView};
 use crate::types::TypeNames;
 
+#[path = "written_refs_attempts.rs"]
+mod attempts;
 #[path = "written_refs_carry.rs"]
 mod carry;
+#[path = "written_refs_def_only.rs"]
+mod def_only;
+#[path = "written_refs_entities.rs"]
+mod entities;
 #[path = "written_refs_formed.rs"]
 mod formed;
 #[path = "written_refs_made_by.rs"]
@@ -35,6 +41,8 @@ mod marks;
 mod ns_layout;
 #[path = "written_refs_outcome.rs"]
 mod outcome;
+#[path = "written_refs_pseudo_dtor.rs"]
+mod pseudo_dtor;
 #[path = "written_refs_search.rs"]
 mod search;
 #[path = "written_refs_selcov.rs"]
@@ -44,6 +52,10 @@ pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,
 };
+#[path = "written_refs_named.rs"]
+mod named;
+#[path = "written_refs_skips.rs"]
+mod skips;
 #[path = "written_refs_spelling.rs"]
 mod spelling;
 #[path = "written_refs_subst.rs"]
@@ -51,6 +63,10 @@ mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
+pub use def_only::{
+    DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, RoutePathMark,
+};
+pub use entities::KeyEntities;
 pub use formed::FormedType;
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
@@ -65,11 +81,13 @@ pub use outcome::{
     OutcomeRouteStep, OutcomeRoutes, OutcomeRow, OutcomeRowRef, SubstKeyIdentity, SubstKeyOutcome,
     SubstKeyOutcomeHandles, SubstKeyOwner, SubstOutcomeContext, SubstOutcomeIndex,
 };
+pub use pseudo_dtor::PseudoDtorLink;
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
 };
+pub use skips::{ExemptReach, ExemptReason, KeySkips, SkipCommit, SkipReason, SkippedName};
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };
@@ -90,7 +108,7 @@ impl WrittenRefId {
         (self.0.get() - 1) as usize
     }
 
-    pub(crate) fn from_index(i: usize) -> Self {
+    pub fn from_index(i: usize) -> Self {
         // Below the qualifier's global bit (`RefQualifier`).
         let n = u32::try_from(i + 1)
             .ok()
@@ -1786,6 +1804,9 @@ pub struct WrittenRefs {
     udir_candidates: HashMap<WrittenRefId, RouteSetId>,
     /// The same for a token-less operator selection (§18.16.7, WP-5417).
     token_less_udir_candidates: HashMap<TokenLessId, RouteSetId>,
+    /// The definition-only routes of member-access qualifier components
+    /// (§18.16.9, WP-5764), apart from every proven route.
+    def_only: def_only::DefOnlyTable,
     /// The using-directive in namespace `.0` that nominates `.1`, once
     /// looked up (§18.7.3).
     udir_cache: HashMap<(DeclId, DeclId), Option<DeclId>>,
@@ -1879,6 +1900,10 @@ pub struct WrittenRefs {
     /// (spec/ast.md §18.4, WP-4721). Empty (0 bytes) when recording is off or
     /// no class destructor call has a companion type row.
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The written qualifier and destroyed type's name of each qualified
+    /// `CXXPseudoDestructorExpr`, strictly sorted by expression (§18.11.1,
+    /// WP-5579): empty, and never allocated, when off.
+    pseudo_dtors: pseudo_dtor::PseudoDtorTable,
     /// The location of every leading `::` handed out as a link
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
@@ -2098,6 +2123,8 @@ struct SubstTable {
     /// The dump prints each key's spelling lines (§18.14.13,
     /// `-fkiln-dump-written-ref-spellings`). Never carried.
     spelling_dump: bool,
+    /// Print each skipping key's files and namespaces.
+    entity_dump: bool,
     /// Bumped whenever a committed key's account grows or a key gains an
     /// attempt edge: a memo of certification verdicts
     /// ([`WrittenRefs::subst_certified`]) taken at another epoch is stale.
@@ -2160,6 +2187,14 @@ struct SubstTable {
     key_reach_short_spans: HashMap<SubstKeyId, (u32, u32)>,
     /// Entry pool for `key_reach_short_spans`.
     key_reach_short: Vec<WrittenRefId>,
+    /// What each key skipped or could not record (§18.14.15, WP-5745), stored
+    /// only when there is something to say.
+    key_skips: FxHashMap<SubstKeyId, skips::KeySkipRec>,
+    /// The skipped places, one contiguous run per key of `key_skips`.
+    skipped_names: Vec<SkippedName>,
+    /// The keys each key reached at a place its certificate leaves out
+    /// (§18.14.11, WP-5745), stored only when there are any.
+    key_exempt: FxHashMap<SubstKeyId, Box<[ExemptReach]>>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
@@ -2222,6 +2257,10 @@ struct SubstTable {
     /// WP-5001): a pass contradicts the key when its regions contain one
     /// of them. Carried with the passes.
     deduction_failed_regions: FxHashSet<SubstDelegation>,
+    /// The closures a repeated failed deduction made and those of the first
+    /// attempt they stand for (§18.14.3, WP-5613; transient, read again
+    /// from the closures' owners after a restore).
+    attempts: attempts::AttemptClosures,
     /// The pattern nodes reached through an alias template-id kept only
     /// as its expansion (§18.14.2, [`SUBST_EXPANDED`]).
     expanded_nodes: HashSet<PatternNode>,
@@ -3987,6 +4026,9 @@ pub struct SubstAccountCommit<'a> {
     pub diverged: bool,
     /// Multi-reach region entries whose qualifying rows fell short of reaches.
     pub reach_short: &'a [WrittenRefId],
+    /// What the substitution skipped; its `charged` count is already part of
+    /// `unaccounted`.
+    pub skips: SkipCommit<'a>,
 }
 
 impl Default for SubstAccountCommit<'_> {
@@ -4003,6 +4045,7 @@ impl Default for SubstAccountCommit<'_> {
             failure: None,
             diverged: false,
             reach_short: &[],
+            skips: SkipCommit::default(),
         }
     }
 }
@@ -4331,6 +4374,12 @@ impl WrittenRefs {
     /// (§18.14.13, `-fkiln-dump-written-ref-spellings`).
     pub fn set_spelling_dump(&mut self, on: bool) {
         self.subst.spelling_dump = on;
+    }
+
+    /// Makes [`Self::dump`] print the files and namespaces of each key with
+    /// skipped places (`-fkiln-dump-key-entities`, spec/ast.md §18.14.15).
+    pub fn set_entity_dump(&mut self, on: bool) {
+        self.subst.entity_dump = on;
     }
 
     /// The sources this table has no entries for although it is on
@@ -5493,6 +5542,12 @@ impl WrittenRefs {
 
     /// Attaches interned lookup-route record `set` to entry `id` (§18.16).
     pub fn set_routes(&mut self, id: WrittenRefId, set: RouteSetId) {
+        // No recorder of proven routes writes a definition-only entry
+        // (§18.16.9, WP-5764); if one did, the proven routes would stand.
+        if !self.def_only.is_empty() {
+            let had = self.def_only.remove(&id);
+            debug_assert!(had.is_none(), "routes on a definition-only entry {id:?}");
+        }
         self.extra.entry(id).or_default().routes = Some(set);
     }
 
@@ -7393,6 +7448,7 @@ impl WrittenRefs {
             let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
             self.dtor_companions.truncate(k);
         }
+        self.truncate_pseudo_dtors(n);
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
@@ -7405,6 +7461,7 @@ impl WrittenRefs {
         self.pattern_udir_paths.retain(|(id, _), _| id.index() < n);
         self.spec_ord_routes.retain(|(id, _), _| id.index() < n);
         self.udir_candidates.retain(|id, _| id.index() < n);
+        self.def_only.retain(|id, _| id.index() < n);
         let k = self.found_rows.partition_point(|&(id, _)| id.index() < n);
         self.found_rows.truncate(k);
         self.spec_pending.retain(|_, (id, _)| id.index() < n);
@@ -7780,7 +7837,16 @@ impl WrittenRefs {
             (self.udir_candidates.capacity() + self.token_less_udir_candidates.capacity()) as u64;
         let single_rkey = (size_of::<((u8, DeclName, Route), RouteSetId)>() as u64) * 2;
         let empty_rkey = (size_of::<((u8, DeclName), RouteSetId)>() as u64) * 2;
+        let def_only = (size_of::<(WrittenRefId, DefOnlyRoutes)>() as u64) * 2;
+        let def_only_lists: u64 = self
+            .def_only
+            .values()
+            .flat_map(|set| set.routes.iter())
+            .map(|r| (size_of::<DefOnlyRoute>() + size_of_val(&*r.steps)) as u64)
+            .sum();
         let live = cands * cand
+            + self.def_only.len() as u64 * def_only
+            + def_only_lists
             + self.extra.len() as u64 * ext
             + self.udir_cache.len() as u64 * cache
             + self.adl_sets.len() as u64 * (set + key)
@@ -7797,6 +7863,8 @@ impl WrittenRefs {
             + qsteps
             + 2 * rlists;
         let reserved = cands_cap * cand
+            + self.def_only.capacity() as u64 * def_only
+            + def_only_lists
             + self.extra.capacity() as u64 * ext
             + self.udir_cache.capacity() as u64 * cache
             + self.adl_sets.capacity() as u64 * set
@@ -8481,6 +8549,9 @@ impl WrittenRefs {
         if let Some(rs) = self.route_set_id(id) {
             self.dump_routes(rs, ast, names, pos, decl, out);
         }
+        if let Some(set) = self.def_only_routes(id) {
+            Self::dump_def_only(set, r.qualifier, ast, names, pos, decl, out);
+        }
     }
 
     /// The `names=` and `routes=` fields of a dump line (§18.16, WP-3885).
@@ -8520,35 +8591,13 @@ impl WrittenRefs {
             }
             match r.kind {
                 RouteKind::Ordinary { scope, udir, path } => {
-                    out.push_str("ord(");
-                    dump_adl_decl(scope, ast, pos, decl, out);
-                    if let Some(p) = &udir {
-                        out.push_str(",udir=");
-                        for (j, &u) in self.udir_path(p).iter().enumerate() {
-                            if j > 0 {
-                                out.push('>');
-                            }
-                            if let Some(n) = ast.using_target(u) {
-                                names.write_decl_name(n, true, out);
-                            }
-                            out.push('@');
-                            out.push_str(&pos(ast.decls.get(u).loc()));
-                        }
-                    }
-                    if self.qual_steps(r).iter().any(|step| !matches!(step, QualStep::Udir(_))) {
-                        self.dump_qual_path(path, ast, names, pos, out);
-                    }
-                    out.push_str("->");
-                    dump_adl_decl(r.found, ast, pos, decl, out);
-                    out.push(')');
+                    let dirs = udir.as_ref().map_or(&[][..], |p| self.udir_path(p));
+                    let steps = self.qual_path_steps(path);
+                    Self::dump_ord_route(scope, dirs, steps, r.found, ast, names, pos, decl, out);
                 }
                 RouteKind::Qualified { ns, path } => {
-                    out.push_str("qual(");
-                    dump_adl_decl(ns, ast, pos, decl, out);
-                    self.dump_qual_path(path, ast, names, pos, out);
-                    out.push_str("->");
-                    dump_adl_decl(r.found, ast, pos, decl, out);
-                    out.push(')');
+                    let steps = self.qual_path_steps(path);
+                    Self::dump_qual_route(ns, steps, r.found, ast, names, pos, decl, out);
                 }
                 RouteKind::Member { class } => {
                     out.push_str("member(");
@@ -8575,15 +8624,70 @@ impl WrittenRefs {
         }
     }
 
+    /// One `ord(...)` route of a dump field.
+    #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
+    fn dump_ord_route(
+        scope: DeclId,
+        dirs: &[DeclId],
+        steps: &[QualStep],
+        found: DeclId,
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        decl: &dyn Fn(DeclId, &mut String),
+        out: &mut String,
+    ) {
+        out.push_str("ord(");
+        dump_adl_decl(scope, ast, pos, decl, out);
+        if !dirs.is_empty() {
+            out.push_str(",udir=");
+            for (j, &u) in dirs.iter().enumerate() {
+                if j > 0 {
+                    out.push('>');
+                }
+                if let Some(n) = ast.using_target(u) {
+                    names.write_decl_name(n, true, out);
+                }
+                out.push('@');
+                out.push_str(&pos(ast.decls.get(u).loc()));
+            }
+        }
+        if steps.iter().any(|step| !matches!(step, QualStep::Udir(_))) {
+            Self::dump_qual_path(steps, ast, names, pos, out);
+        }
+        out.push_str("->");
+        dump_adl_decl(found, ast, pos, decl, out);
+        out.push(')');
+    }
+
+    /// One `qual(...)` route of a dump field.
+    #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
+    fn dump_qual_route(
+        ns: DeclId,
+        steps: &[QualStep],
+        found: DeclId,
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        decl: &dyn Fn(DeclId, &mut String),
+        out: &mut String,
+    ) {
+        out.push_str("qual(");
+        dump_adl_decl(ns, ast, pos, decl, out);
+        Self::dump_qual_path(steps, ast, names, pos, out);
+        out.push_str("->");
+        dump_adl_decl(found, ast, pos, decl, out);
+        out.push(')');
+    }
+
     fn dump_qual_path(
-        &self,
-        path: QualPath,
+        steps: &[QualStep],
         ast: &crate::Ast,
         names: &crate::diag_names::DiagNames<'_>,
         pos: &dyn Fn(Loc) -> String,
         out: &mut String,
     ) {
-        for (i, &step) in self.qual_path_steps(path).iter().enumerate() {
+        for (i, &step) in steps.iter().enumerate() {
             out.push_str(if i == 0 { ",steps=" } else { ">" });
             match step {
                 QualStep::Udir(dir) => {

@@ -37,6 +37,11 @@ static_assert(annotations_of(^^D<int>)[0] != annotations_of(^^D<char>)[0]);
 
 [[=1]] int x, y;
 static_assert(annotations_of(^^x)[0] == annotations_of(^^y)[0]);
+struct Plain { [[=1]] int a, b; };
+static_assert(annotations_of(^^Plain::a)[0] == annotations_of(^^Plain::b)[0]);
+// In an instance of a template each declarator has its own.
+template<class T> struct Templ { [[=1]] int a, b; };
+static_assert(annotations_of(^^Templ<int>::a)[0] != annotations_of(^^Templ<int>::b)[0]);
 
 // Not annotations.
 static_assert(is_annotation(annotations_of(^^f)[0]));

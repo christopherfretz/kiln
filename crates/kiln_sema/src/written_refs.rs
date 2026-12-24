@@ -10,16 +10,16 @@ mod selection_verify;
 mod template_id;
 pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    AdlReach, AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FormedType,
-    FoundDecl, PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
-    REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault,
-    RefLookup, RefMark, RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId,
-    WrittenRef, WrittenRefId,
+    AdlReach, AdlSet, DefOnlyObject, DefOnlyRoutes, FOUND_ADL, FOUND_DEPENDENT_BASE,
+    FOUND_UNRESOLVED_USING, FormedType, FoundDecl, PatternNode, QualLink, QualPath, QualStep,
+    REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
+    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark, RefQualifier, RefRole,
+    RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -502,6 +502,27 @@ impl Sema<'_, '_> {
             }
             Some(crate::lookup::DtorLookupOrigin::Lexical) => (RefQualifier::NONE, shadow, false),
             _ => (q, shadow, false),
+        }
+    }
+
+    /// Links the `CXXPseudoDestructorExpr` `e` to the names it was written
+    /// with: `qualifier`, the last component before the `::~`, and `name`,
+    /// the entry of the type name after the `~` (spec/ast.md §18.11.1,
+    /// WP-5579). Nothing for a destructor call (a `MemberExpr` has its own
+    /// qualifier).
+    pub fn note_written_pseudo_dtor(
+        &mut self,
+        e: Option<ExprId>,
+        qualifier: RefQualifier,
+        name: Option<WrittenRefId>,
+    ) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(e) = e else { return };
+        let x = self.peel_written_expr(e);
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr {
+            self.ast.written_refs.note_pseudo_dtor_link(x, qualifier, name);
         }
     }
 
@@ -1343,19 +1364,17 @@ impl Sema<'_, '_> {
             }
             _ => None,
         };
-        let dep_member_scope = q.link() == QualLink::None
-            && (std::mem::take(&mut self.written_walk_prov.member_scope_dependent)
-                || match self.templ.member_scope.take() {
-                    Some(crate::templ::MemberScope::Dependent) => true,
-                    Some(crate::templ::MemberScope::Class(c)) => {
-                        self.member_class_is_dependent_qualifier_scope(c)
-                    }
-                    None => false,
-                });
+        let dep_member_scope = if q.link() == QualLink::None {
+            let dependent = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
+            let scope = if dependent { None } else { self.templ.member_scope.take() };
+            self.def_only_site(dependent, scope)
+        } else {
+            None
+        };
         let nns_dep_member =
-            std::mem::take(&mut self.written_walk_prov.nns_dep_member_first) || dep_member_scope;
-        let nns_member_class =
-            std::mem::take(&mut self.written_walk_prov.nns_member_class_found) || nns_dep_member;
+            self.written_walk_prov.nns_dep_member_first.take().or(dep_member_scope);
+        let nns_member_class = std::mem::take(&mut self.written_walk_prov.nns_member_class_found)
+            || nns_dep_member.is_some();
         let (entity, found, flags) = match component {
             Nns::Namespace { ns, .. } => (Some(ns), None, 0),
             Nns::NamespaceAlias { alias, .. } => (Some(alias), None, 0),
@@ -1379,7 +1398,9 @@ impl Sema<'_, '_> {
         };
         let prev_member_class =
             std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, nns_member_class);
+        self.written_walk_prov.nns_dep_member_first = nns_dep_member;
         let id = self.push_written_ref(range, entity, found, RefRole::Nns, q, flags);
+        self.written_walk_prov.nns_dep_member_first = None;
         self.written_walk_prov.nns_member_class_found = prev_member_class;
         let Some(id) = id else {
             return q;
@@ -1387,8 +1408,8 @@ impl Sema<'_, '_> {
         if nns_member_class {
             self.written_walk_prov.non_plain_walk_entries.insert(id);
         }
-        if nns_dep_member {
-            self.written_walk_prov.dep_member_nns_entries.insert(id);
+        if let Some(first) = nns_dep_member {
+            self.written_walk_prov.dep_member_nns_entries.insert(id, first.object);
         }
         let link = RefQualifier::entry(id);
         let dependent_type = match component {
@@ -1921,6 +1942,35 @@ impl Sema<'_, '_> {
         let flags = r.flags & !(REF_DEPENDENT | REF_UNRESOLVED);
         self.ast.written_refs.set_target(id, Some(t), None, flags);
         self.fill_written_provenance(id);
+    }
+
+    /// How the declarator-id of a friend that names a function template
+    /// specialization by deduction (`friend int N::f(S &);`) is recorded:
+    /// its role, and whether each specialization of a class template
+    /// that a dependent one belongs to has a row of its own (spec/ast.md
+    /// §18.9.4). This function alone decides both; for the rows of a
+    /// friend with a template argument list (§18.4) it would return
+    /// `(RefRole::Elaborated, true)`.
+    pub fn deduced_friend_rows() -> (RefRole, bool) {
+        (RefRole::SpecTarget, false)
+    }
+
+    /// The dependent friend function `fd` of a class template pattern,
+    /// whose entry is `id`: its pattern node, for the rows of the
+    /// specializations that match a function template specialization
+    /// ([`Self::note_written_spec_deduced_friend`]).
+    pub fn note_written_deduced_friend(&mut self, id: WrittenRefId, fd: DeclId) {
+        let function = match self.ast.decls.friend_target(fd) {
+            FriendTarget::Decl(f) => self.kind_of(f).is_function(),
+            FriendTarget::Type { ty, .. } => self.ast.types.is_function(ty),
+        };
+        if function
+            && Self::deduced_friend_rows().1
+            && self.records_written_refs()
+            && self.inst.stack.is_empty()
+        {
+            self.ast.written_refs.note_pattern_node(PatternNode::Decl(fd), id);
+        }
     }
 
     /// What the qualified friend `fd` written with declarator `d` names
@@ -2537,7 +2587,7 @@ impl Sema<'_, '_> {
 
         let refs = &self.ast.written_refs;
         let key = refs.subst_key(id);
-        if key.unaccounted() == Some(0) {
+        if refs.subst_lookup_account(id) == Some(0) {
             return;
         }
         // An unlinked delegation can make the whole key incomplete. A
@@ -3007,7 +3057,7 @@ impl Sema<'_, '_> {
                 }
             }
 
-            let Some(stored) = k.unaccounted() else {
+            let Some(stored) = wr.subst_lookup_account(id) else {
                 // `0xFFFF` ("no account"): only valid when no region spans exist
                 // for `region_decl` (e.g. imported from a keys-off prefix/BMI).
                 // `Deduction` keys always have a numeric account.
@@ -3123,11 +3173,13 @@ impl Sema<'_, '_> {
                     .count();
                 let misses = usize::from(wr.subst_misses(id));
                 let diverged = usize::from(wr.subst_diverged(id));
+                let place = usize::from(wr.subst_place_charged(id));
                 let recomputed = u16::try_from(
                     reach_short
                         .saturating_add(misses)
                         .saturating_add(unlinked)
-                        .saturating_add(diverged),
+                        .saturating_add(diverged)
+                        .saturating_add(place),
                 )
                 .unwrap_or(SUBST_UNACCOUNTED_MAX)
                 .min(SUBST_UNACCOUNTED_MAX);
@@ -3135,14 +3187,15 @@ impl Sema<'_, '_> {
                     emit_err(
                         at,
                         format!(
-                            "deduction key {} unaccounted mismatch: stored {} != recomputed {} (reach_short={}, misses={}, unlinked={}, diverged={})",
+                            "deduction key {} unaccounted mismatch: stored {} != recomputed {} (reach_short={}, misses={}, unlinked={}, diverged={}, place={})",
                             id.index(),
                             stored,
                             recomputed,
                             reach_short,
                             misses,
                             unlinked,
-                            diverged
+                            diverged,
+                            place
                         ),
                     );
                 }
@@ -3326,11 +3379,13 @@ impl Sema<'_, '_> {
                 .count();
             let misses = usize::from(wr.subst_misses(id));
             let diverged = usize::from(wr.subst_diverged(id));
+            let place = usize::from(wr.subst_place_charged(id));
             let recomputed = u16::try_from(
                 unacc_region
                     .saturating_add(misses)
                     .saturating_add(unlinked)
-                    .saturating_add(diverged),
+                    .saturating_add(diverged)
+                    .saturating_add(place),
             )
             .unwrap_or(SUBST_UNACCOUNTED_MAX)
             .min(SUBST_UNACCOUNTED_MAX);
@@ -3338,14 +3393,15 @@ impl Sema<'_, '_> {
                 emit_err(
                     at,
                     format!(
-                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={})",
+                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={}, place={})",
                         id.index(),
                         stored,
                         recomputed,
                         unacc_region,
                         misses,
                         unlinked,
-                        diverged
+                        diverged,
+                        place
                     ),
                 );
             }
@@ -3357,7 +3413,7 @@ impl Sema<'_, '_> {
 
     /// WP-4979: a failed function template deduction or partial
     /// specialization match whose scope buffered evidence and whose key was
-    /// lost only to a recording gap ([`Sema::key_scope_droppable`]) charges
+    /// lost only to a recording gap ([`Sema::key_scope_lost_attempt`]) charges
     /// the key whose answer depended on it. One that did neither is lost: no
     /// key, no miss on an enclosing key, and the unit's keys still claim to be
     /// complete.
@@ -3383,7 +3439,9 @@ impl Sema<'_, '_> {
     /// 1. Every reached occurrence of a failed attempt has a covering keyed row
     ///    or a `SpecMiss`.
     /// 2. No `SpecMiss` remains at an occurrence covered by failed key(s) when
-    ///    no uncovered attempt or non-attempt miss justifies it.
+    ///    no uncovered attempt or non-attempt miss justifies it. A miss loaded
+    ///    from a snapshot or a declaration image is justified: the unit that
+    ///    wrote it had the attempts, and ran this check if it verified.
     fn verify_failed_attempt_evidence(&self) {
         use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
@@ -3522,8 +3580,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let name = self.decl_name(attempt.owner);
-            let key_claims_complete =
-                attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+            let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_reached_accounted(k));
             let has_miss = wr
                 .spec_misses()
                 .iter()
@@ -3571,8 +3628,7 @@ impl Sema<'_, '_> {
         }
         let wr = &self.ast.written_refs;
         let sm = self.diags.sm();
-        let key_claims_complete =
-            attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+        let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_reached_accounted(k));
         // Post-order stack of `(node_id, verified_subtree_deficit)` for
         // strictly nested child nodes already verified against `WrittenRefs`.
         let mut verified_children: Vec<(u32, u32)> = Vec::new();
@@ -3667,9 +3723,9 @@ impl Sema<'_, '_> {
             return;
         }
         let mut all_complete = FxHashMap::<DeclId, bool>::default();
-        for (id, key) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
+        for (id, _) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
             let decl = wr.subst_region_decl(&self.ast, id);
-            let complete = key.unaccounted() == Some(0);
+            let complete = wr.subst_reached_accounted(id);
             all_complete.entry(decl).and_modify(|all| *all &= complete).or_insert(complete);
         }
         for miss in wr.spec_misses() {
@@ -5462,9 +5518,15 @@ impl Sema<'_, '_> {
         }
         self.set_written_udir(id, udir);
         if self.written_namespace_qualifier(id, &r).is_some()
-            && !self.is_dep_member_rooted_qualifier(r.qualifier)
             && self.ast.written_refs.route_set_id(id).is_none()
+            && self.ast.written_refs.def_only_routes(id).is_none()
         {
+            if let Some(object) = self.dep_member_root_object(r.qualifier) {
+                // As below, not proven even at the definition.
+                let set = DefOnlyRoutes::incomplete(object);
+                self.ast.written_refs.set_def_only_routes(id, set);
+                return;
+            }
             let name = r
                 .found
                 .or(r.entity)
@@ -5550,11 +5612,8 @@ impl Sema<'_, '_> {
             );
         let in_ns = self.in_namespace_scope(target);
         let may_udir = self.any_using_directive() && in_ns;
-        // A using-enum introducer has no declaration identity key.
-        let has_shadow = self
-            .ast
-            .shadow_using(target)
-            .is_some_and(|using| self.kind_of(using) == DeclKind::Using);
+        // The shadow of a using-declaration or of a `using enum` ([enum.udecl]/1).
+        let has_shadow = self.ast.shadow_using(target).is_some();
         let qual_ns = self.written_namespace_qualifier(id, r);
         let plain_ns_nonfn = self.is_plain_ns_nonfn_entry(r, in_ns, key, key_kind);
         if !may_inject && !may_udir && !has_shadow && qual_ns.is_none() && !plain_ns_nonfn {
@@ -5634,8 +5693,9 @@ impl Sema<'_, '_> {
                 || p.udirs
                     .iter()
                     .any(|hit| self.ast.first(self.ast.strip_shadow(hit.decl)) == key));
+        let def_only = self.def_only_type_object();
         if r.qualifier.link() == QualLink::None
-            && !self.written_walk_prov.nns_member_class_found
+            && (!self.written_walk_prov.nns_member_class_found || def_only.is_some())
             && (has_shadow
                 || udir.path != RefUdirPath::Absent
                 || candidate_through_directive
@@ -5648,7 +5708,7 @@ impl Sema<'_, '_> {
             // The selected declaration can be direct when another
             // declaration of the same type was found by a directive, or
             // when a plain namespace-scope walk found an in-scope non-function.
-            self.record_ordinary_nonfunction_routes(id, name, key, &found, &p);
+            self.record_ordinary_nonfunction_routes(id, name, key, &found, &p, def_only);
         }
         Some((injected, udir))
     }
@@ -5682,7 +5742,8 @@ impl Sema<'_, '_> {
     ) -> bool {
         !self.is_c()
             && !self.written_walk_prov.in_elaborated_tag_ref
-            && !self.written_walk_prov.nns_member_class_found
+            && (!self.written_walk_prov.nns_member_class_found
+                || self.def_only_type_object().is_some())
             && r.qualifier.link() == QualLink::None
             && r.flags & (REF_MEMBER | kiln_ast::written_refs::REF_BUILTIN) == 0
             && in_ns
@@ -5774,6 +5835,15 @@ impl Sema<'_, '_> {
         matches!(&s[start..end], b"struct" | b"class" | b"union" | b"enum")
     }
 
+    /// The object when the component being recorded is a type name that
+    /// gets definition-only routes (spec/ast.md §18.16.9, WP-5764).
+    fn def_only_type_object(&self) -> Option<DefOnlyObject> {
+        self.written_walk_prov
+            .nns_dep_member_first
+            .filter(|first| first.names_type)
+            .map(|first| first.object)
+    }
+
     /// Whether an unqualified, non-member, non-builtin written reference row
     /// naming `key_kind` at namespace scope is covered by plain scope-walk
     /// ordinary route recording (spec/ast.md §18.16, WP-5497).
@@ -5819,7 +5889,9 @@ impl Sema<'_, '_> {
         key: DeclId,
         found: &crate::lookup::Found,
         p: &WalkProvenance,
+        def_only: Option<DefOnlyObject>,
     ) {
+        let mark = self.ast.written_refs.route_path_mark();
         let mut equivalents = Vec::new();
         if found.decls.len() > 1
             && let Some(ty) = self.designated_type(key)
@@ -5840,6 +5912,12 @@ impl Sema<'_, '_> {
             && found.found.iter().all(|&raw| {
                 routes.iter().any(|route| route.found == self.unwrap_indirect_field(raw))
             });
+        if let Some(object) = def_only {
+            // The rule of `intern_nonmember_routes`: no complete empty set.
+            let flags = if complete && !routes.is_empty() { ROUTES_COMPLETE } else { 0 };
+            self.ast.written_refs.record_def_only_routes(id, object, mark, &routes, flags);
+            return;
+        }
         let set = self.intern_nonmember_routes(
             RefLookup::Unqualified,
             &[name],
@@ -6141,11 +6219,16 @@ impl Sema<'_, '_> {
 
     /// A namespace-name route names the declaration that lookup found as
     /// written, including an alias rather than its target namespace.
+    /// `def_only`: the first component of a member-access qualifier that a
+    /// specialization can look up in the object's class again, whose routes
+    /// prove nothing (spec/ast.md §18.16.9, WP-5764).
     fn record_unqualified_namespace_routes(
         &mut self,
         id: WrittenRefId,
         captured: WrittenNamespaceWalk,
+        def_only: Option<DefOnlyObject>,
     ) {
+        let mark = self.ast.written_refs.route_path_mark();
         let WrittenNamespaceWalk { name, raws, ambiguous, walk } = captured;
         let mut routes = Vec::new();
         let mut flags = 0;
@@ -6169,39 +6252,52 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        if let Some(object) = def_only {
+            self.ast.written_refs.record_def_only_routes(id, object, mark, &routes, flags);
+            return;
+        }
         let set = self.ast.written_refs.intern_routes(&[name], &routes, flags);
         self.ast.written_refs.set_routes(id, set);
     }
 
-    /// True when `q` is chained from an unrooted first NNS component after
-    /// `.`/`->` on a type-dependent object (WP-5523).
-    fn is_dep_member_rooted_qualifier(&self, mut q: RefQualifier) -> bool {
+    /// The object when `q` is chained from an unrooted first NNS
+    /// component after `.`/`->` that a specialization can look up again
+    /// (WP-5523, WP-5764).
+    fn dep_member_root_object(&self, mut q: RefQualifier) -> Option<DefOnlyObject> {
         if self.written_walk_prov.dep_member_nns_entries.is_empty() {
-            return false;
+            return None;
         }
         loop {
             match q.link() {
                 QualLink::Entry(id) => {
-                    if self.written_walk_prov.dep_member_nns_entries.contains(&id) {
-                        return true;
+                    let object = self.written_walk_prov.dep_member_nns_entries.get(&id);
+                    if object.is_some() {
+                        return object.copied();
                     }
                     let next = self.ast.written_refs.get(id).qualifier;
                     if matches!(next.link(), QualLink::Entry(n) if n.index() >= id.index()) {
-                        return false;
+                        return None;
                     }
                     q = next;
                 }
-                _ => return false,
+                _ => return None,
             }
         }
     }
 
     /// The qualified walk keeps every final raw candidate, even when
-    /// overload resolution chooses one or the name is ambiguous.
+    /// overload resolution chooses one or the name is ambiguous. A
+    /// component behind a member-access qualifier that a specialization can
+    /// look up again gets definition-only routes (spec/ast.md §18.16.9,
+    /// WP-5764).
     fn record_qualified_routes(&mut self, id: WrittenRefId, ns: DeclId, p: &WalkProvenance) {
-        if self.is_dep_member_rooted_qualifier(self.ast.written_refs.get(id).qualifier) {
+        let def_only = self.dep_member_root_object(self.ast.written_refs.get(id).qualifier);
+        if def_only.is_some()
+            && self.ast.written_refs.def_only_routes(id).is_some_and(|set| set.complete)
+        {
             return;
         }
+        let mark = self.ast.written_refs.route_path_mark();
         let Some(qualified) = &p.qualified else { return };
         if p.scope.is_none_or(|s| self.ast.first(s) != ns) {
             return;
@@ -6257,6 +6353,10 @@ impl Sema<'_, '_> {
         } else {
             0
         };
+        if let Some(object) = def_only {
+            self.ast.written_refs.record_def_only_routes(id, object, mark, &routes, flags);
+            return;
+        }
         let set = self.ast.written_refs.intern_routes(&[qualified.name], &routes, flags);
         self.ast.written_refs.set_routes(id, set);
     }
@@ -7041,10 +7141,12 @@ impl Sema<'_, '_> {
         let captured = self.written_walk_prov.declarators.remove(&range.lo);
         if let Some(walk) = self.written_walk_prov.namespace_names.remove(&range.lo)
             && qualifier.link() == QualLink::None
-            && !self.written_walk_prov.nns_member_class_found
             && matches!(role, RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias)
         {
-            self.record_unqualified_namespace_routes(id, walk);
+            let def_only = self.written_walk_prov.nns_dep_member_first.map(|first| first.object);
+            if def_only.is_some() || !self.written_walk_prov.nns_member_class_found {
+                self.record_unqualified_namespace_routes(id, walk, def_only);
+            }
         }
         if let (Some(ns), Some(p)) = (ns, captured) {
             self.record_qualified_routes(id, ns, &p);

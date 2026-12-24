@@ -702,6 +702,7 @@ impl Parser<'_, '_> {
         self.in_mangle_region(false, |p| p.parse_record_body_in(r, final_loc, in_type_id));
     }
 
+    #[allow(clippy::too_many_lines)]
     fn parse_record_body_in(&mut self, r: DeclId, final_loc: Option<Loc>, in_type_id: bool) {
         // `-ftime-trace` (spec/driver.md "Time trace"): clang's
         // `ParseClass`, the late-parsed member bodies included.
@@ -740,6 +741,7 @@ impl Parser<'_, '_> {
         // default argument) waits for the class's end (spec/ast.md §19.3).
         let outer_lead = self.ext_lead.take();
         if self.at(Punct::LBrace) {
+            let lexical = self.s.open_lexical_class(r);
             let open = self.bump().span.lo;
             let members_mark = self.s.written_ref_len();
             self.with_decl_order_exempt(|p| {
@@ -758,6 +760,8 @@ impl Parser<'_, '_> {
                     p.expect_closing(Punct::RBrace, Punct::LBrace, open);
                 }
             });
+            // The attributes after the `}` are not in the body.
+            self.s.close_lexical_class(lexical);
             self.s.note_member_spec_region(r, members_mark);
             self.ext_body(Some(r), open);
             // clang `ParseCXXMemberSpecification`: GNU attributes after
@@ -834,6 +838,7 @@ impl Parser<'_, '_> {
         let heads = self.s.act_on_reenter_template_scopes(r);
         self.trace(|p| format!("start_delayed_class({})", p.decl_name(r)));
         let prev_ctx = self.s.act_on_start_delayed_class(r);
+        let lexical = self.s.open_lexical_class(r);
         // Default arguments, exception specifications and default member
         // initializers are parts of the class's declarations: they replay
         // under its re-opened extent; member bodies do not, except the body
@@ -905,6 +910,7 @@ impl Parser<'_, '_> {
             self.s.act_on_finish_late_member_parts(r);
         }
         self.trace(|p| format!("finish_delayed_class({})", p.decl_name(r)));
+        self.s.close_lexical_class(lexical);
         self.s.act_on_finish_delayed_class(r, prev_ctx);
         self.s.act_on_exit_reentered_template_scopes(heads);
     }
@@ -1208,6 +1214,9 @@ impl Parser<'_, '_> {
         let fn_try = self.eat_kw(Kw::Try);
         self.trace(|p| format!("start_function_def({})", p.decl_name(f)));
         self.s.act_on_start_function_def(f);
+        // A constructor's mem-initializers are part of its body
+        // ([dcl.fct.def.general]/1).
+        let lexical = self.s.open_lexical_stmt();
         let had_colon = self.at(Punct::Colon);
         if had_colon {
             let colon = self.bump().span.lo;
@@ -1281,6 +1290,7 @@ impl Parser<'_, '_> {
             }
             let l = self.loc();
             let body = self.s.act_on_compound(&[], l, l);
+            self.s.close_lexical_stmt(lexical, Some(body));
             self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
             self.s.act_on_finish_function_def(f, body, l);
             return;
@@ -1297,6 +1307,7 @@ impl Parser<'_, '_> {
                 }
                 None => (p.s.act_on_compound(&[], try_loc, try_loc), try_loc),
             });
+            self.s.close_lexical_stmt(lexical, Some(body));
             self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
             self.sync_attr_macros();
             self.s.act_on_finish_function_def(f, body, end);
@@ -1307,6 +1318,7 @@ impl Parser<'_, '_> {
         }
         let body_wmark = self.s.ast.written_refs.len() as u32;
         let (body, rbrace) = self.fn_body_fp(|p| p.parse_compound(false));
+        self.s.close_lexical_stmt(lexical, Some(body));
         self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
         self.sync_attr_macros();
         self.s.act_on_finish_function_def(f, body, rbrace);
@@ -2377,7 +2389,7 @@ impl Parser<'_, '_> {
             }
             if self.ext_on() {
                 if let Some(pure) = pure {
-                    self.ext_set_body(target, pure);
+                    self.ext_set_body(target, pure, pure);
                 }
                 self.ext_locus(decl, decl_locus);
                 if target != decl {
@@ -2587,10 +2599,8 @@ impl Parser<'_, '_> {
             self.skip_malformed_decl();
             return;
         }
-        if self.ext_on()
-            && let (Some(first), Some(last)) = (buf.toks.first(), buf.toks.last())
-        {
-            self.ext_set_body(target, Span::new(first.span.lo, last.span.hi));
+        if let (Some(first), Some(last)) = (buf.toks.first(), buf.toks.last()) {
+            self.ext_set_body(target, first.span, last.span);
         }
         self.ext_member_finish(decl, target, d, (begin, specs_end));
         if let Some(f) = target {
