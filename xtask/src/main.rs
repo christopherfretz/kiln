@@ -30,6 +30,7 @@ mod libstdcxx;
 mod local_paths;
 mod odr_use_lint;
 mod oracle;
+mod oven_guard;
 mod pgo;
 mod position_lint;
 mod release_gate;
@@ -200,7 +201,7 @@ fn stress(args: impl Iterator<Item = String>) -> ExitCode {
 
 const CI_USAGE: &str = "\
 usage: cargo xtask ci [--quick] [--oracle-only] [--step <steps>] [--shard <K/N>]
-                      [--unit-group <group>]
+                      [--unit-group <group>] [--guard-kiln <kiln++>] [--bless <reason>]
 
   --quick        skip the clang++-N corpus self-check (N: KILN_ORACLE, default 22;
                  local iteration; merges and GitHub CI use the full form)
@@ -208,7 +209,8 @@ usage: cargo xtask ci [--quick] [--oracle-only] [--step <steps>] [--shard <K/N>]
                  spec/landed lint, no fmt or clippy, and of `cargo test` only the
                  targets that read KILN_ORACLE; the corpus runs as usual (GitHub CI's
                  `KILN_ORACLE=19 cargo xtask ci --oracle-only ...` jobs)
-  --step <steps> run only these steps (comma list, or repeat the flag; default all):
+  --step <steps> run only these steps (comma list, or repeat the flag; default all
+                 but oven-guard):
                    lints       diag-split --check, the spec/landed lint, changelog --check,
                                local-paths, static-gaps, fmt, clippy
                    unit        cargo test --workspace (--oracle-only: its KILN_ORACLE
@@ -218,12 +220,21 @@ usage: cargo xtask ci [--quick] [--oracle-only] [--step <steps>] [--shard <K/N>]
                    kiln        cargo build -p kiln_driver, then the kiln corpus run,
                                its --bmi-kind runs (kind 2 also with --bmi-image)
                                and the --pch-diff slice
+                   oven-guard  the speed of constant evaluation: instruction counts of
+                               eight bench/oven programs under callgrind against
+                               bench/baselines/oven-guard-<arch>.txt; needs valgrind
+                               and an optimized build, so it runs only when named
                  an unselected step prints `skipped (--step)`
   --shard <K/N>  run only shard K of N of each corpus run (`cargo xtask test
                  --shard K/N`); needs a selected self-check or kiln step
   --unit-group <group>
                  run only one group of the unit step (GitHub CI's fan-out):
                  {groups} (`rest`: the workspace without the other groups' packages)
+  --guard-kiln <kiln++>
+                 oven-guard: measure this binary (release profile) instead of a build
+  --bless <reason>
+                 oven-guard: record the measured figures, with the reason as a line of
+                 the file's history; refused in CI and beside other steps
 
 KILN_REQUIRE_GCC=1: no usable GCC oracle (KILN_GCC, else g++-16) is an error
 (exit 2) before any step runs (spec/harness.md \"GCC oracle\").
@@ -362,10 +373,16 @@ enum CiStep {
     Unit,
     SelfCheck,
     Kiln,
+    /// Not among the default steps ([`CiStep::DEFAULT`]).
+    OvenGuard,
 }
 
 impl CiStep {
-    const ALL: [Self; 4] = [Self::Lints, Self::Unit, Self::SelfCheck, Self::Kiln];
+    const ALL: [Self; 5] = [Self::Lints, Self::Unit, Self::SelfCheck, Self::Kiln, Self::OvenGuard];
+
+    /// What `ci` runs without `--step`, indexed like [`Self::ALL`]: all but
+    /// `oven-guard`, which needs valgrind and a second, optimized build.
+    const DEFAULT: [bool; 5] = [true, true, true, true, false];
 
     fn name(self) -> &'static str {
         match self {
@@ -373,6 +390,7 @@ impl CiStep {
             Self::Unit => "unit",
             Self::SelfCheck => "self-check",
             Self::Kiln => "kiln",
+            Self::OvenGuard => "oven-guard",
         }
     }
 }
@@ -383,10 +401,13 @@ impl CiStep {
 struct CiArgs {
     quick: bool,
     oracle_only: bool,
-    /// `--step`, indexed like [`CiStep::ALL`]; all `true` without the flag.
-    steps: [bool; 4],
+    /// `--step`, indexed like [`CiStep::ALL`]; [`CiStep::DEFAULT`] without
+    /// the flag.
+    steps: [bool; 5],
     shard: Option<test::Shard>,
     unit_group: Option<String>,
+    /// `--guard-kiln` and `--bless`.
+    guard: oven_guard::Options,
 }
 
 impl CiArgs {
@@ -399,9 +420,10 @@ impl CiArgs {
 fn parse_ci_args(args: impl IntoIterator<Item = String>) -> Result<Option<CiArgs>, String> {
     let mut quick = false;
     let mut oracle_only = false;
-    let mut steps: Option<[bool; 4]> = None;
+    let mut steps: Option<[bool; 5]> = None;
     let mut shard = None;
     let mut unit_group = None;
+    let mut guard = oven_guard::Options::default();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         let (flag, inline) = match arg.split_once('=') {
@@ -417,11 +439,13 @@ fn parse_ci_args(args: impl IntoIterator<Item = String>) -> Result<Option<CiArgs
             "-h" | "--help" => return Ok(None),
             "--step" => {
                 let v = value("--step")?;
-                let selected = steps.get_or_insert([false; 4]);
+                let selected = steps.get_or_insert([false; 5]);
                 for name in v.split(',') {
                     let step = CiStep::ALL.into_iter().find(|s| s.name() == name.trim());
                     let step = step.ok_or_else(|| {
-                        format!("unknown --step `{name}` (lints, unit, self-check, kiln)")
+                        format!(
+                            "unknown --step `{name}` (lints, unit, self-check, kiln, oven-guard)"
+                        )
                     })?;
                     selected[step as usize] = true;
                 }
@@ -434,16 +458,27 @@ fn parse_ci_args(args: impl IntoIterator<Item = String>) -> Result<Option<CiArgs
                 }
                 unit_group = Some(v);
             }
+            "--guard-kiln" => guard.kiln = Some(value("--guard-kiln")?.into()),
+            "--bless" => guard.bless = Some(value("--bless")?),
             _ => return Err(format!("unknown argument `{arg}`")),
         }
     }
-    let args = CiArgs { quick, oracle_only, steps: steps.unwrap_or([true; 4]), shard, unit_group };
+    let steps = steps.unwrap_or(CiStep::DEFAULT);
+    let args = CiArgs { quick, oracle_only, steps, shard, unit_group, guard };
     if args.shard.is_some() && !args.runs(CiStep::SelfCheck) && !args.runs(CiStep::Kiln) {
         return Err("`--shard` needs a corpus step (`--step self-check` or `kiln`)".into());
     }
     if args.unit_group.is_some() && (!args.runs(CiStep::Unit) || args.oracle_only) {
         return Err("`--unit-group` needs `--step unit` and not `--oracle-only`".into());
     }
+    if args.guard != oven_guard::Options::default()
+        && args.steps != [false, false, false, false, true]
+    {
+        return Err(
+            "`--guard-kiln` and `--bless` need `--step oven-guard` and no other step".into()
+        );
+    }
+    args.guard.check(oven_guard::in_ci())?;
     Ok(Some(args))
 }
 
@@ -593,6 +628,16 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("xtask ci: unit: done in {:.1}s", start.elapsed().as_secs_f64());
     } else {
         skipped(CiStep::Unit);
+    }
+    if args.runs(CiStep::OvenGuard) {
+        let start = std::time::Instant::now();
+        if let Err(e) = oven_guard::run(&args.guard) {
+            eprintln!("xtask ci: oven-guard: FAILED: {e}");
+            return ExitCode::FAILURE;
+        }
+        eprintln!("xtask ci: oven-guard: done in {:.1}s", start.elapsed().as_secs_f64());
+    } else {
+        eprintln!("xtask ci: oven-guard: not run, name it with --step oven-guard");
     }
     // The kiln++ binary the kiln-mode run tests: built here (a no-op when
     // `cargo test` above already built it), from this checkout, into
@@ -1152,16 +1197,20 @@ mod ci_tests {
     #[test]
     fn step_and_shard_arguments() {
         let all = args(&[]).unwrap().unwrap();
-        assert!(CiStep::ALL.iter().all(|&s| all.runs(s)), "no --step is every step");
+        assert_eq!(all.steps, CiStep::DEFAULT);
+        assert!(
+            CiStep::ALL.iter().all(|&s| all.runs(s) == (s != CiStep::OvenGuard)),
+            "no --step is every step but oven-guard"
+        );
         assert_eq!((all.shard, all.unit_group.as_deref()), (None, None));
         let a = args(&["--step", "lints,unit", "--quick"]).unwrap().unwrap();
-        assert_eq!(a.steps, [true, true, false, false]);
+        assert_eq!(a.steps, [true, true, false, false, false]);
         assert!(a.quick && !a.oracle_only);
         let a = args(&["--step=kiln", "--step", "self-check", "--shard", "2/6"]).unwrap().unwrap();
-        assert_eq!(a.steps, [false, false, true, true]);
+        assert_eq!(a.steps, [false, false, true, true, false]);
         assert_eq!(a.shard, Some(test::Shard { index: 2, count: 6 }));
         let a = args(&["--oracle-only", "--step", "unit,kiln", "--shard=1/6"]).unwrap().unwrap();
-        assert_eq!(a.steps, [false, true, false, true]);
+        assert_eq!(a.steps, [false, true, false, true, false]);
         assert!(a.oracle_only);
         let a = args(&["--step", "unit", "--unit-group", "rest"]).unwrap().unwrap();
         assert_eq!(a.unit_group.as_deref(), Some("rest"));
@@ -1175,6 +1224,11 @@ mod ci_tests {
             &["--unit-group", "xtask", "--step", "kiln"],
             &["--unit-group", "nope"],
             &["--unit-group", "xtask", "--oracle-only"],
+            &["--bless", "a reason"],
+            &["--bless", " ", "--step", "oven-guard"],
+            &["--bless", "--step", "oven-guard"],
+            &["--bless", "a reason", "--step", "oven-guard,lints"],
+            &["--guard-kiln", "x", "--step", "kiln"],
             &["--quick=1"],
             &["--bogus"],
         ] {

@@ -84,6 +84,10 @@ reflection shapes, "Reflection shapes") is generated and, like the libc++
 slice, measured only when named (`bench/reflect` or one of its files): the
 default `bench/` skips it.
 
+Two files of `bench/oven` are likewise measured only when named:
+`ops-mix.cpp` and `reflect-nohdr.cpp` (WP-5867), programs of `cargo xtask ci
+--step oven-guard` (spec/harness.md "CI") that clang does not compile.
+
 ## Generated entries
 
 An entry with a `generate: <generator> <params>` directive is measured on a
