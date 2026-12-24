@@ -1,0 +1,428 @@
+alias:std::__detail::__iter_concept@iterator_concepts.h:543:13<std::_Bit_const_iterator>	counts 1 itself
+alias:std::__detail::__iter_concept@iterator_concepts.h:543:13<std::_Bit_iterator>	counts 1 itself
+alias:std::__detail::__iter_diff_t@iterator_concepts.h:240:13<char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char *, std::incrementable_traits<char *>>
+alias:std::__detail::__iter_diff_t@iterator_concepts.h:240:13<const char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char *, std::incrementable_traits<const char *>>
+alias:std::__detail::__iter_diff_t@iterator_concepts.h:240:13<const wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const wchar_t *, std::incrementable_traits<const wchar_t *>>
+alias:std::__detail::__iter_diff_t@iterator_concepts.h:240:13<wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<wchar_t *, std::incrementable_traits<wchar_t *>>
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>, __gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>, std::incrementable_traits<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>, std::indirectly_readable_traits<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>, __gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::incrementable_traits<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::indirectly_readable_traits<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>, __gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>, std::incrementable_traits<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>, std::indirectly_readable_traits<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char *, char *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char *, std::incrementable_traits<char *>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char *, std::indirectly_readable_traits<char *>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char16_t *, char16_t *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char32_t *, char32_t *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char8_t *, char8_t *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char *, const char *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char *, std::incrementable_traits<const char *>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char *, std::indirectly_readable_traits<const char *>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char16_t *, const char16_t *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char32_t *, const char32_t *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char8_t *, const char8_t *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const double *, const double *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const std::chrono::leap_second *, const std::chrono::leap_second *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const unsigned int *, const unsigned int *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const wchar_t *, const wchar_t *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const wchar_t *, std::incrementable_traits<const wchar_t *>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const wchar_t *, std::indirectly_readable_traits<const wchar_t *>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<double *, double *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<int *, int *>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::_Bit_const_iterator, std::_Bit_const_iterator>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::_Bit_const_iterator, std::incrementable_traits<std::_Bit_const_iterator>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::_Bit_const_iterator, std::indirectly_readable_traits<std::_Bit_const_iterator>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::_Bit_iterator, std::_Bit_iterator>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::_Bit_iterator, std::incrementable_traits<std::_Bit_iterator>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::_Bit_iterator, std::indirectly_readable_traits<std::_Bit_iterator>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::__format::_Sink_iter<char>, std::incrementable_traits<std::__format::_Sink_iter<char>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::__format::_Sink_iter<char>, std::indirectly_readable_traits<std::__format::_Sink_iter<char>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::__format::_Sink_iter<wchar_t>, std::incrementable_traits<std::__format::_Sink_iter<wchar_t>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<std::__format::_Sink_iter<wchar_t>, std::indirectly_readable_traits<std::__format::_Sink_iter<wchar_t>>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<wchar_t *, std::incrementable_traits<wchar_t *>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<wchar_t *, std::indirectly_readable_traits<wchar_t *>>	counts 1 itself
+alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<wchar_t *, wchar_t *>	counts 1 itself
+alias:std::__detail::__iter_value_t@iterator_concepts.h:311:13<char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char *, std::indirectly_readable_traits<char *>>
+alias:std::__detail::__iter_value_t@iterator_concepts.h:311:13<const char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char *, std::indirectly_readable_traits<const char *>>
+alias:std::__detail::__iter_value_t@iterator_concepts.h:311:13<const wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const wchar_t *, std::indirectly_readable_traits<const wchar_t *>>
+alias:std::__detail::__iter_value_t@iterator_concepts.h:311:13<wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<wchar_t *, std::indirectly_readable_traits<wchar_t *>>
+alias:std::__detected_or_t@type_traits:2688:11<std::integral_constant<bool, false>, std::__detail::__has_load_factor, pack<std::__detail::_Prime_rehash_policy>...>	counts 1 itself
+alias:std::iter_difference_t@iterator_concepts.h:245:11<char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char *, std::incrementable_traits<char *>>
+alias:std::iter_difference_t@iterator_concepts.h:245:11<const char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char *, std::incrementable_traits<const char *>>
+alias:std::iter_difference_t@iterator_concepts.h:245:11<const wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const wchar_t *, std::incrementable_traits<const wchar_t *>>
+alias:std::iter_difference_t@iterator_concepts.h:245:11<wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<wchar_t *, std::incrementable_traits<wchar_t *>>
+alias:std::iter_rvalue_reference_t@iterator_concepts.h:180:11<const std::_Bit_const_iterator>	reaches alias:std::ranges::__cust_imove::_IMove::__type@iterator_concepts.h:151:10<const std::_Bit_const_iterator &>
+alias:std::iter_rvalue_reference_t@iterator_concepts.h:180:11<const std::_Bit_iterator>	reaches alias:std::ranges::__cust_imove::_IMove::__type@iterator_concepts.h:151:10<const std::_Bit_iterator &>
+alias:std::iter_rvalue_reference_t@iterator_concepts.h:180:11<std::_Bit_const_iterator>	reaches alias:std::ranges::__cust_imove::_IMove::__type@iterator_concepts.h:151:10<std::_Bit_const_iterator &>
+alias:std::iter_rvalue_reference_t@iterator_concepts.h:180:11<std::_Bit_iterator>	reaches alias:std::ranges::__cust_imove::_IMove::__type@iterator_concepts.h:151:10<std::_Bit_iterator &>
+alias:std::iter_value_t@iterator_concepts.h:316:11<char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char *, std::indirectly_readable_traits<char *>>
+alias:std::iter_value_t@iterator_concepts.h:316:11<const char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char *, std::indirectly_readable_traits<const char *>>
+alias:std::iter_value_t@iterator_concepts.h:316:11<const wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const wchar_t *, std::indirectly_readable_traits<const wchar_t *>>
+alias:std::iter_value_t@iterator_concepts.h:316:11<wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<wchar_t *, std::indirectly_readable_traits<wchar_t *>>
+alias:std::ranges::__cust_imove::_IMove::__type@iterator_concepts.h:151:10<const std::_Bit_const_iterator &>	counts 1 itself
+alias:std::ranges::__cust_imove::_IMove::__type@iterator_concepts.h:151:10<const std::_Bit_iterator &>	counts 1 itself
+alias:std::ranges::__cust_imove::_IMove::__type@iterator_concepts.h:151:10<std::_Bit_const_iterator &>	counts 1 itself
+alias:std::ranges::__cust_imove::_IMove::__type@iterator_concepts.h:151:10<std::_Bit_iterator &>	counts 1 itself
+base-clause:std::reverse_iterator@stl_iterator.h:136:11<std::_Bit_const_iterator>	counts 1 itself
+base-clause:std::reverse_iterator@stl_iterator.h:136:11<std::_Bit_iterator>	counts 1 itself
+deduce:std::make_shared() -> std::shared_ptr<type-parameter-0-0> template<type-parameter-0-0><std::__future_base::_State_baseV2>#deduce/e1	reaches sat:std::_BoundedArray@shared_ptr.h:131:11<std::__future_base::_State_baseV2>
+deduce:std::make_shared() -> std::shared_ptr<type-parameter-0-0> template<type-parameter-0-0><std::mutex>#deduce/e1	reaches sat:std::_BoundedArray@shared_ptr.h:131:11<std::mutex>
+default:std::__detail::_Rehash_base@hashtable_policy.h:1155:12<int, int, std::allocator<int>, std::__detail::_Identity, std::equal_to<int>, std::hash<int>, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<false, true, false>>#10	reaches alias:std::__detected_or_t@type_traits:2688:11<std::integral_constant<bool, false>, std::__detail::__has_load_factor, pack<std::__detail::_Prime_rehash_policy>...>
+default:std::__detail::_Rehash_base@hashtable_policy.h:1155:12<int, int, std::allocator<int>, std::__detail::_Identity, std::equal_to<int>, std::hash<int>, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<false, true, true>>#10	reaches alias:std::__detected_or_t@type_traits:2688:11<std::integral_constant<bool, false>, std::__detail::__has_load_factor, pack<std::__detail::_Prime_rehash_policy>...>
+default:std::__detail::_Rehash_base@hashtable_policy.h:1155:12<int, std::pair<const int, int>, std::allocator<std::pair<const int, int>>, std::__detail::_Select1st, std::equal_to<int>, std::hash<int>, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<false, false, false>>#10	reaches alias:std::__detected_or_t@type_traits:2688:11<std::integral_constant<bool, false>, std::__detail::__has_load_factor, pack<std::__detail::_Prime_rehash_policy>...>
+default:std::__detail::_Rehash_base@hashtable_policy.h:1155:12<int, std::pair<const int, int>, std::allocator<std::pair<const int, int>>, std::__detail::_Select1st, std::equal_to<int>, std::hash<int>, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<false, false, true>>#10	reaches alias:std::__detected_or_t@type_traits:2688:11<std::integral_constant<bool, false>, std::__detail::__has_load_factor, pack<std::__detail::_Prime_rehash_policy>...>
+partial:std::__detail::__destructible_impl@concepts:124:22<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>	reaches sat:std::__detail::__destructible_impl@concepts:124:22<type-parameter-0-0>@concepts:124:22<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>
+partial:std::__detail::__destructible_impl@concepts:124:22<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>	reaches sat:std::__detail::__destructible_impl@concepts:124:22<type-parameter-0-0>@concepts:124:22<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>
+partial:std::__detail::__destructible_impl@concepts:124:22<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>	reaches sat:std::__detail::__destructible_impl@concepts:124:22<type-parameter-0-0>@concepts:124:22<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>
+partial:std::__detail::__destructible_impl@concepts:124:22<std::_Bit_const_iterator>	reaches sat:std::__detail::__destructible_impl@concepts:124:22<type-parameter-0-0>@concepts:124:22<std::_Bit_const_iterator>
+partial:std::__detail::__destructible_impl@concepts:124:22<std::_Bit_iterator>	reaches sat:std::__detail::__destructible_impl@concepts:124:22<type-parameter-0-0>@concepts:124:22<std::_Bit_iterator>
+partial:std::__detail::__destructible_impl@concepts:124:22<std::__format::_Sink_iter<char>>	reaches sat:std::__detail::__destructible_impl@concepts:124:22<type-parameter-0-0>@concepts:124:22<std::__format::_Sink_iter<char>>
+partial:std::__detail::__destructible_impl@concepts:124:22<std::__format::_Sink_iter<wchar_t>>	reaches sat:std::__detail::__destructible_impl@concepts:124:22<type-parameter-0-0>@concepts:124:22<std::__format::_Sink_iter<wchar_t>>
+partial:std::__detail::__destructible_impl@concepts:124:22<std::reverse_iterator<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>>	reaches sat:std::__detail::__destructible_impl@concepts:124:22<type-parameter-0-0>@concepts:124:22<std::reverse_iterator<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>>
+partial:std::__detail::__destructible_impl@concepts:124:22<std::reverse_iterator<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>>	reaches sat:std::__detail::__destructible_impl@concepts:124:22<type-parameter-0-0>@concepts:124:22<std::reverse_iterator<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char *, char *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<char16_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char16_t *, char16_t *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<char32_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char32_t *, char32_t *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<char8_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char8_t *, char8_t *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<const char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char *, const char *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<const char16_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char16_t *, const char16_t *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<const char32_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char32_t *, const char32_t *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<const char8_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char8_t *, const char8_t *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<const double *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const double *, const double *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<const std::chrono::leap_second *>	reaches sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<const std::chrono::leap_second *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<const unsigned int *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const unsigned int *, const unsigned int *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<const wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const wchar_t *, const wchar_t *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<double *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<double *, double *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<int *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<int *, int *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<std::_Bit_const_iterator>	reaches sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<std::_Bit_const_iterator>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<std::_Bit_iterator>	reaches sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<std::_Bit_iterator>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14<wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<wchar_t *, wchar_t *>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:525:14<std::_Bit_const_iterator>	reaches sat:std::__detail::__iter_concept_impl@iterator_concepts.h:525:14@iterator_concepts.h:525:14<std::_Bit_const_iterator>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:525:14<std::_Bit_iterator>	reaches sat:std::__detail::__iter_concept_impl@iterator_concepts.h:525:14@iterator_concepts.h:525:14<std::_Bit_iterator>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:533:14<std::_Bit_const_iterator>	reaches sat:std::__detail::__iter_concept_impl@iterator_concepts.h:533:14@iterator_concepts.h:533:14<std::_Bit_const_iterator>
+partial:std::__detail::__iter_concept_impl@iterator_concepts.h:533:14<std::_Bit_iterator>	reaches sat:std::__detail::__iter_concept_impl@iterator_concepts.h:533:14@iterator_concepts.h:533:14<std::_Bit_iterator>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>, __gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>, std::incrementable_traits<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>, std::indirectly_readable_traits<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>, __gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::incrementable_traits<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::indirectly_readable_traits<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>, __gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>, std::incrementable_traits<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>, std::indirectly_readable_traits<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<char *, char *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<char *, std::incrementable_traits<char *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<char *, std::indirectly_readable_traits<char *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<char16_t *, char16_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char16_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<char32_t *, char32_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char32_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<char8_t *, char8_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char8_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const char *, const char *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const char *, std::incrementable_traits<const char *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const char *, std::indirectly_readable_traits<const char *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const char16_t *, const char16_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char16_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const char32_t *, const char32_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char32_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const char8_t *, const char8_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char8_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const double *, const double *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const double *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const std::chrono::leap_second *, const std::chrono::leap_second *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const std::chrono::leap_second *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const unsigned int *, const unsigned int *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const unsigned int *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const wchar_t *, const wchar_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const wchar_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const wchar_t *, std::incrementable_traits<const wchar_t *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const wchar_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<const wchar_t *, std::indirectly_readable_traits<const wchar_t *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const wchar_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<double *, double *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<double *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<int *, int *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<int *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::_Bit_const_iterator, std::_Bit_const_iterator>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_const_iterator>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::_Bit_const_iterator, std::incrementable_traits<std::_Bit_const_iterator>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_const_iterator>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::_Bit_const_iterator, std::indirectly_readable_traits<std::_Bit_const_iterator>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_const_iterator>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::_Bit_iterator, std::_Bit_iterator>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_iterator>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::_Bit_iterator, std::incrementable_traits<std::_Bit_iterator>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_iterator>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::_Bit_iterator, std::indirectly_readable_traits<std::_Bit_iterator>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_iterator>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::__format::_Sink_iter<char>, std::incrementable_traits<std::__format::_Sink_iter<char>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<char>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::__format::_Sink_iter<char>, std::indirectly_readable_traits<std::__format::_Sink_iter<char>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<char>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::__format::_Sink_iter<wchar_t>, std::incrementable_traits<std::__format::_Sink_iter<wchar_t>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<wchar_t>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<std::__format::_Sink_iter<wchar_t>, std::indirectly_readable_traits<std::__format::_Sink_iter<wchar_t>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<wchar_t>>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<wchar_t *, std::incrementable_traits<wchar_t *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<wchar_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<wchar_t *, std::indirectly_readable_traits<wchar_t *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<wchar_t *>
+partial:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14<wchar_t *, wchar_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<wchar_t *>
+partial:std::__detected_or@type_traits:2656:12<std::integral_constant<bool, false>, std::__detail::__has_load_factor, pack<std::__detail::_Prime_rehash_policy>...>	reaches sat:std::__detected_or@type_traits:2656:12@type_traits:2656:12<std::integral_constant<bool, false>, std::__detail::__has_load_factor, pack<std::__detail::_Prime_rehash_policy>...>
+partial:std::__iterator_traits<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>, void>::__ptr@iterator_concepts.h:408:9<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>	reaches sat:std::__iterator_traits<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>, void>::__ptr@iterator_concepts.h:408:9@iterator_concepts.h:408:9<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>
+partial:std::__iterator_traits<std::_Bit_const_iterator, void>::__ptr@iterator_concepts.h:408:9<std::_Bit_const_iterator>	reaches sat:std::__iterator_traits<std::_Bit_const_iterator, void>::__ptr@iterator_concepts.h:408:9@iterator_concepts.h:408:9<std::_Bit_const_iterator>
+partial:std::__iterator_traits<std::_Bit_iterator, void>::__ptr@iterator_concepts.h:408:9<std::_Bit_iterator>	reaches sat:std::__iterator_traits<std::_Bit_iterator, void>::__ptr@iterator_concepts.h:408:9@iterator_concepts.h:408:9<std::_Bit_iterator>
+partial:std::__iterator_traits@iterator_concepts.h:400:12<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>, void>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>
+partial:std::__iterator_traits@iterator_concepts.h:400:12<std::_Bit_const_iterator, void>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_const_iterator>
+partial:std::__iterator_traits@iterator_concepts.h:400:12<std::_Bit_iterator, void>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_iterator>
+partial:std::__iterator_traits@iterator_concepts.h:422:12<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>, void>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>
+partial:std::__iterator_traits@iterator_concepts.h:422:12<std::_Bit_const_iterator, void>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_const_iterator>
+partial:std::__iterator_traits@iterator_concepts.h:422:12<std::_Bit_iterator, void>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_iterator>
+partial:std::__iterator_traits@iterator_concepts.h:487:12<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>, void>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>
+partial:std::__iterator_traits@iterator_concepts.h:487:12<std::_Bit_const_iterator, void>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_const_iterator>
+partial:std::__iterator_traits@iterator_concepts.h:487:12<std::_Bit_iterator, void>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_iterator>
+partial:std::incrementable_traits@iterator_concepts.h:194:12<std::_Bit_const_iterator>	reaches sat:std::incrementable_traits@iterator_concepts.h:194:12@iterator_concepts.h:194:12<std::_Bit_const_iterator>
+partial:std::incrementable_traits@iterator_concepts.h:194:12<std::_Bit_iterator>	reaches sat:std::incrementable_traits@iterator_concepts.h:194:12@iterator_concepts.h:194:12<std::_Bit_iterator>
+partial:std::indirectly_readable_traits@iterator_concepts.h:273:12<std::_Bit_const_iterator>	reaches sat:std::indirectly_readable_traits@iterator_concepts.h:273:12@iterator_concepts.h:273:12<std::_Bit_const_iterator>
+partial:std::indirectly_readable_traits@iterator_concepts.h:273:12<std::_Bit_iterator>	reaches sat:std::indirectly_readable_traits@iterator_concepts.h:273:12@iterator_concepts.h:273:12<std::_Bit_iterator>
+partial:std::indirectly_readable_traits@iterator_concepts.h:282:12<std::_Bit_const_iterator>	reaches sat:std::__detail::__has_member_value_type@iterator_concepts.h:256:15<std::_Bit_const_iterator>
+partial:std::indirectly_readable_traits@iterator_concepts.h:282:12<std::_Bit_iterator>	reaches sat:std::__detail::__has_member_value_type@iterator_concepts.h:256:15<std::_Bit_iterator>
+partial:std::indirectly_readable_traits@iterator_concepts.h:287:12<std::_Bit_const_iterator>	reaches sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_const_iterator>
+partial:std::indirectly_readable_traits@iterator_concepts.h:287:12<std::_Bit_iterator>	reaches sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_iterator>
+partial:std::indirectly_readable_traits@iterator_concepts.h:305:12<std::_Bit_const_iterator>	reaches sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_const_iterator>
+partial:std::indirectly_readable_traits@iterator_concepts.h:305:12<std::_Bit_iterator>	reaches sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_iterator>
+partial:std::iterator_traits@stl_iterator_base_types.h:198:12<const std::chrono::leap_second *>	reaches sat:std::iterator_traits@stl_iterator_base_types.h:198:12@stl_iterator_base_types.h:198:12<const std::chrono::leap_second>
+partial:std::iterator_traits@stl_iterator_base_types.h:198:12<const std::filesystem::path::_Cmpt *>	reaches sat:std::iterator_traits@stl_iterator_base_types.h:198:12@stl_iterator_base_types.h:198:12<const std::filesystem::path::_Cmpt>
+partial:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:128:11<const std::_Bit_const_iterator &>	reaches sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<const std::_Bit_const_iterator &>
+partial:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:128:11<const std::_Bit_iterator &>	reaches sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<const std::_Bit_iterator &>
+partial:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:128:11<std::_Bit_const_iterator &>	reaches sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<std::_Bit_const_iterator &>
+partial:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:128:11<std::_Bit_iterator &>	reaches sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<std::_Bit_iterator &>
+partial:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11<const std::_Bit_const_iterator &>	reaches sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11@iterator_concepts.h:135:11<const std::_Bit_const_iterator &>
+partial:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11<const std::_Bit_iterator &>	reaches sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11@iterator_concepts.h:135:11<const std::_Bit_iterator &>
+partial:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11<std::_Bit_const_iterator &>	reaches sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11@iterator_concepts.h:135:11<std::_Bit_const_iterator &>
+partial:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11<std::_Bit_iterator &>	reaches sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11@iterator_concepts.h:135:11<std::_Bit_iterator &>
+sat:__gnu_cxx::operator==@stl_iterator.h:1178:5<const std::chrono::leap_second *, const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>	counts 1 itself
+sat:__gnu_cxx::operator==@stl_iterator.h:1197:5<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>	counts 1 itself
+sat:std::_BoundedArray@shared_ptr.h:131:11<std::__future_base::_State_baseV2>	counts 1 itself
+sat:std::_BoundedArray@shared_ptr.h:131:11<std::mutex>	counts 1 itself
+sat:std::_NonArray@shared_ptr.h:109:11<std::__future_base::_State_baseV2>	counts 1 itself
+sat:std::_NonArray@shared_ptr.h:109:11<std::mutex>	counts 1 itself
+sat:std::_Vector_base<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>::_Vector_impl::_Vector_impl@stl_vector.h:137:2<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>	counts 1 itself
+sat:std::_Vector_base<std::chrono::time_zone, std::allocator<std::chrono::time_zone>>::_Vector_impl::_Vector_impl@stl_vector.h:137:2<std::chrono::time_zone, std::allocator<std::chrono::time_zone>>	counts 1 itself
+sat:std::_Vector_base<std::chrono::time_zone_link, std::allocator<std::chrono::time_zone_link>>::_Vector_impl::_Vector_impl@stl_vector.h:137:2<std::chrono::time_zone_link, std::allocator<std::chrono::time_zone_link>>	counts 1 itself
+sat:std::_Vector_base<std::pmr::__pool_resource::_BigBlock, std::pmr::polymorphic_allocator<std::pmr::__pool_resource::_BigBlock>>::_Vector_impl::_Vector_impl@stl_vector.h:137:2<std::pmr::__pool_resource::_BigBlock, std::pmr::polymorphic_allocator<std::pmr::__pool_resource::_BigBlock>>	counts 1 itself
+sat:std::__detail::__3way_builtin_ptr_cmp@compare:529:15<const std::error_category *, const std::error_category *>	counts 1 itself
+sat:std::__detail::__class_or_enum@concepts:117:15<const std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__class_or_enum@concepts:117:15<const std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__class_or_enum@concepts:117:15<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__class_or_enum@concepts:117:15<std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__dereferenceable@iterator_concepts.h:89:15<const std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__dereferenceable@iterator_concepts.h:89:15<const std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__dereferenceable@iterator_concepts.h:89:15<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__dereferenceable@iterator_concepts.h:89:15<std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__has_member_value_type@iterator_concepts.h:256:15<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__has_member_value_type@iterator_concepts.h:256:15<std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char *, char *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<char16_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char16_t *, char16_t *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<char32_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char32_t *, char32_t *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<char8_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<char8_t *, char8_t *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<const char *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char *, const char *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<const char16_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char16_t *, const char16_t *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<const char32_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char32_t *, const char32_t *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<const char8_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const char8_t *, const char8_t *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<const double *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const double *, const double *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<const std::chrono::leap_second *>	counts 1 itself
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<const unsigned int *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const unsigned int *, const unsigned int *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<const wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<const wchar_t *, const wchar_t *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<double *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<double *, double *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<int *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<int *, int *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:518:14@iterator_concepts.h:518:14<wchar_t *>	reaches alias:std::__detail::__iter_traits@iterator_concepts.h:237:13<wchar_t *, wchar_t *>
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:525:14@iterator_concepts.h:525:14<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:525:14@iterator_concepts.h:525:14<std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:533:14@iterator_concepts.h:533:14<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__iter_concept_impl@iterator_concepts.h:533:14@iterator_concepts.h:533:14<std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>, __gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>, std::incrementable_traits<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>, std::indirectly_readable_traits<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>, __gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::incrementable_traits<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::indirectly_readable_traits<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>, __gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>, std::incrementable_traits<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>, std::indirectly_readable_traits<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<char *, char *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<char *, std::incrementable_traits<char *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<char *, std::indirectly_readable_traits<char *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<char16_t *, char16_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char16_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<char32_t *, char32_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char32_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<char8_t *, char8_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char8_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const char *, const char *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const char *, std::incrementable_traits<const char *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const char *, std::indirectly_readable_traits<const char *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const char16_t *, const char16_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char16_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const char32_t *, const char32_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char32_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const char8_t *, const char8_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char8_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const double *, const double *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const double *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const std::chrono::leap_second *, const std::chrono::leap_second *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const std::chrono::leap_second *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const unsigned int *, const unsigned int *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const unsigned int *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const wchar_t *, const wchar_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const wchar_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const wchar_t *, std::incrementable_traits<const wchar_t *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const wchar_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<const wchar_t *, std::indirectly_readable_traits<const wchar_t *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const wchar_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<double *, double *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<double *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<int *, int *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<int *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::_Bit_const_iterator, std::_Bit_const_iterator>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_const_iterator>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::_Bit_const_iterator, std::incrementable_traits<std::_Bit_const_iterator>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_const_iterator>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::_Bit_const_iterator, std::indirectly_readable_traits<std::_Bit_const_iterator>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_const_iterator>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::_Bit_iterator, std::_Bit_iterator>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_iterator>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::_Bit_iterator, std::incrementable_traits<std::_Bit_iterator>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_iterator>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::_Bit_iterator, std::indirectly_readable_traits<std::_Bit_iterator>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_iterator>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::__format::_Sink_iter<char>, std::incrementable_traits<std::__format::_Sink_iter<char>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<char>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::__format::_Sink_iter<char>, std::indirectly_readable_traits<std::__format::_Sink_iter<char>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<char>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::__format::_Sink_iter<wchar_t>, std::incrementable_traits<std::__format::_Sink_iter<wchar_t>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<wchar_t>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<std::__format::_Sink_iter<wchar_t>, std::indirectly_readable_traits<std::__format::_Sink_iter<wchar_t>>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<wchar_t>>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<wchar_t *, std::incrementable_traits<wchar_t *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<wchar_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<wchar_t *, std::indirectly_readable_traits<wchar_t *>>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<wchar_t *>
+sat:std::__detail::__iter_traits_impl@iterator_concepts.h:232:14@iterator_concepts.h:232:14<wchar_t *, wchar_t *>	reaches sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<wchar_t *>
+sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>	counts 1 itself
+sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__iter_without_nested_types@iterator_concepts.h:390:15<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>
+sat:std::__detail::__iter_without_nested_types@iterator_concepts.h:390:15<std::_Bit_const_iterator>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_const_iterator>
+sat:std::__detail::__iter_without_nested_types@iterator_concepts.h:390:15<std::_Bit_iterator>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_iterator>
+sat:std::__detail::__partially_ordered_with@concepts:317:15<const std::error_category *, const std::error_category *>	counts 1 itself
+sat:std::__detail::__partially_ordered_with@concepts:317:15<const std::error_category *const &, const std::error_category *const &>	counts 1 itself
+sat:std::__detail::__partially_ordered_with@concepts:317:15<std::_Bit_const_iterator, std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__partially_ordered_with@concepts:317:15<std::_Bit_iterator, std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<char *, std::span<char, 18446744073709551615UL>>>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<const char *, std::basic_string<char, std::char_traits<char>, std::allocator<char>>>>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<__gnu_cxx::__normal_iterator<wchar_t *, std::span<wchar_t, 18446744073709551615UL>>>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char16_t *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char32_t *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<char8_t *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char16_t *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char32_t *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const char8_t *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const double *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const std::chrono::leap_second *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const unsigned int *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<const wchar_t *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<double *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<int *>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<char>>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<std::__format::_Sink_iter<wchar_t>>	counts 1 itself
+sat:std::__detail::__primary_traits_iter@iterator_concepts.h:223:15<wchar_t *>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<const std::_Bit_const_iterator &, const std::_Bit_const_iterator &>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<const std::_Bit_iterator &, const std::_Bit_iterator &>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<const std::error_category *const &, const std::error_category *const &>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<std::_Bit_const_iterator &, std::_Bit_const_iterator &>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<std::_Bit_const_iterator, std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<std::_Bit_iterator &, std::_Bit_iterator &>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<std::_Bit_iterator, std::_Bit_iterator>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<std::partial_ordering, std::partial_ordering>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_diff_type, __int128>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_diff_type, unsigned __int128>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_size_type, __int128>	counts 1 itself
+sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_size_type, unsigned __int128>	counts 1 itself
+sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<const std::error_category *, const std::error_category *>	counts 1 itself
+sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<const std::error_category *const &, const std::error_category *const &>	counts 1 itself
+sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<std::_Bit_const_iterator, std::_Bit_const_iterator>	counts 1 itself
+sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<std::_Bit_iterator, std::_Bit_iterator>	counts 1 itself
+sat:std::__detected_or@type_traits:2656:12@type_traits:2656:12<std::integral_constant<bool, false>, std::__detail::__has_load_factor, pack<std::__detail::_Prime_rehash_policy>...>	counts 1 itself
+sat:std::__iterator_traits<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>, void>::__ptr@iterator_concepts.h:408:9@iterator_concepts.h:408:9<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>	counts 1 itself
+sat:std::__iterator_traits<std::_Bit_const_iterator, void>::__ptr@iterator_concepts.h:408:9@iterator_concepts.h:408:9<std::_Bit_const_iterator>	counts 1 itself
+sat:std::__iterator_traits<std::_Bit_iterator, void>::__ptr@iterator_concepts.h:408:9@iterator_concepts.h:408:9<std::_Bit_iterator>	counts 1 itself
+sat:std::__iterator_traits@iterator_concepts.h:400:12@iterator_concepts.h:400:12<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>
+sat:std::__iterator_traits@iterator_concepts.h:400:12@iterator_concepts.h:400:12<std::_Bit_const_iterator>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_const_iterator>
+sat:std::__iterator_traits@iterator_concepts.h:400:12@iterator_concepts.h:400:12<std::_Bit_iterator>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_iterator>
+sat:std::__iterator_traits@iterator_concepts.h:422:12@iterator_concepts.h:422:12<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>
+sat:std::__iterator_traits@iterator_concepts.h:422:12@iterator_concepts.h:422:12<std::_Bit_const_iterator>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_const_iterator>
+sat:std::__iterator_traits@iterator_concepts.h:422:12@iterator_concepts.h:422:12<std::_Bit_iterator>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_iterator>
+sat:std::__iterator_traits@iterator_concepts.h:487:12@iterator_concepts.h:487:12<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<__gnu_cxx::__normal_iterator<const std::chrono::leap_second *, std::vector<std::chrono::leap_second, std::allocator<std::chrono::leap_second>>>>
+sat:std::__iterator_traits@iterator_concepts.h:487:12@iterator_concepts.h:487:12<std::_Bit_const_iterator>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_const_iterator>
+sat:std::__iterator_traits@iterator_concepts.h:487:12@iterator_concepts.h:487:12<std::_Bit_iterator>	reaches sat:std::__detail::__iter_with_nested_types@iterator_concepts.h:382:15<std::_Bit_iterator>
+sat:std::assignable_from@concepts:139:13<std::_Bit_const_iterator &, const std::_Bit_const_iterator &>	counts 1 itself
+sat:std::assignable_from@concepts:139:13<std::_Bit_const_iterator &, const std::_Bit_const_iterator>	counts 1 itself
+sat:std::assignable_from@concepts:139:13<std::_Bit_const_iterator &, std::_Bit_const_iterator &>	counts 1 itself
+sat:std::assignable_from@concepts:139:13<std::_Bit_const_iterator &, std::_Bit_const_iterator>	counts 1 itself
+sat:std::assignable_from@concepts:139:13<std::_Bit_iterator &, const std::_Bit_iterator &>	counts 1 itself
+sat:std::assignable_from@concepts:139:13<std::_Bit_iterator &, const std::_Bit_iterator>	counts 1 itself
+sat:std::assignable_from@concepts:139:13<std::_Bit_iterator &, std::_Bit_iterator &>	counts 1 itself
+sat:std::assignable_from@concepts:139:13<std::_Bit_iterator &, std::_Bit_iterator>	counts 1 itself
+sat:std::common_reference_with@concepts:77:13<const std::_Bit_const_iterator &, const std::_Bit_const_iterator &>	counts 1 itself
+sat:std::common_reference_with@concepts:77:13<const std::_Bit_iterator &, const std::_Bit_iterator &>	counts 1 itself
+sat:std::common_reference_with@concepts:77:13<const std::error_category *const &, const std::error_category *const &>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<const std::_Bit_const_iterator &, const std::_Bit_const_iterator &>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<const std::_Bit_const_iterator &, std::_Bit_const_iterator>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<const std::_Bit_const_iterator, std::_Bit_const_iterator>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<const std::_Bit_iterator &, const std::_Bit_iterator &>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<const std::_Bit_iterator &, std::_Bit_iterator>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<const std::_Bit_iterator, std::_Bit_iterator>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<const std::error_category *, const volatile void *>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<const std::error_category *const &, const std::error_category *const &>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<std::_Bit_const_iterator &, std::_Bit_const_iterator>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<std::_Bit_const_iterator, std::_Bit_const_iterator>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<std::_Bit_iterator &, std::_Bit_iterator>	counts 1 itself
+sat:std::convertible_to@concepts:72:13<std::_Bit_iterator, std::_Bit_iterator>	counts 1 itself
+sat:std::equality_comparable@concepts:304:13<std::_Bit_const_iterator>	reaches sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<std::_Bit_const_iterator, std::_Bit_const_iterator>
+sat:std::equality_comparable@concepts:304:13<std::_Bit_iterator>	reaches sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<std::_Bit_iterator, std::_Bit_iterator>
+sat:std::incrementable_traits@iterator_concepts.h:194:12@iterator_concepts.h:194:12<std::_Bit_const_iterator>	counts 1 itself
+sat:std::incrementable_traits@iterator_concepts.h:194:12@iterator_concepts.h:194:12<std::_Bit_iterator>	counts 1 itself
+sat:std::indirectly_readable_traits@iterator_concepts.h:273:12@iterator_concepts.h:273:12<std::_Bit_const_iterator>	counts 1 itself
+sat:std::indirectly_readable_traits@iterator_concepts.h:273:12@iterator_concepts.h:273:12<std::_Bit_iterator>	counts 1 itself
+sat:std::indirectly_readable_traits@iterator_concepts.h:282:12@iterator_concepts.h:282:12<std::_Bit_const_iterator>	reaches sat:std::__detail::__has_member_value_type@iterator_concepts.h:256:15<std::_Bit_const_iterator>
+sat:std::indirectly_readable_traits@iterator_concepts.h:282:12@iterator_concepts.h:282:12<std::_Bit_iterator>	reaches sat:std::__detail::__has_member_value_type@iterator_concepts.h:256:15<std::_Bit_iterator>
+sat:std::indirectly_readable_traits@iterator_concepts.h:287:12@iterator_concepts.h:287:12<std::_Bit_const_iterator>	reaches sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_const_iterator>
+sat:std::indirectly_readable_traits@iterator_concepts.h:287:12@iterator_concepts.h:287:12<std::_Bit_iterator>	reaches sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_iterator>
+sat:std::indirectly_readable_traits@iterator_concepts.h:305:12@iterator_concepts.h:305:12<std::_Bit_const_iterator>	reaches sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_const_iterator>
+sat:std::indirectly_readable_traits@iterator_concepts.h:305:12@iterator_concepts.h:305:12<std::_Bit_iterator>	reaches sat:std::__detail::__has_member_element_type@iterator_concepts.h:260:15<std::_Bit_iterator>
+sat:std::integral@concepts:100:13<std::ranges::__detail::__max_diff_type>	counts 1 itself
+sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>	counts 1 itself
+sat:std::iter_reference_t@iterator_concepts.h:96:11<const std::_Bit_const_iterator>	reaches sat:std::__detail::__dereferenceable@iterator_concepts.h:89:15<const std::_Bit_const_iterator>
+sat:std::iter_reference_t@iterator_concepts.h:96:11<const std::_Bit_iterator>	reaches sat:std::__detail::__dereferenceable@iterator_concepts.h:89:15<const std::_Bit_iterator>
+sat:std::iter_reference_t@iterator_concepts.h:96:11<std::_Bit_const_iterator>	reaches sat:std::__detail::__dereferenceable@iterator_concepts.h:89:15<std::_Bit_const_iterator>
+sat:std::iter_reference_t@iterator_concepts.h:96:11<std::_Bit_iterator>	reaches sat:std::__detail::__dereferenceable@iterator_concepts.h:89:15<std::_Bit_iterator>
+sat:std::iter_rvalue_reference_t@iterator_concepts.h:180:11<const std::_Bit_const_iterator>	counts 1 itself
+sat:std::iter_rvalue_reference_t@iterator_concepts.h:180:11<const std::_Bit_iterator>	counts 1 itself
+sat:std::iter_rvalue_reference_t@iterator_concepts.h:180:11<std::_Bit_const_iterator>	counts 1 itself
+sat:std::iter_rvalue_reference_t@iterator_concepts.h:180:11<std::_Bit_iterator>	counts 1 itself
+sat:std::iterator_traits@stl_iterator_base_types.h:198:12@stl_iterator_base_types.h:198:12<const std::chrono::leap_second>	counts 1 itself
+sat:std::iterator_traits@stl_iterator_base_types.h:198:12@stl_iterator_base_types.h:198:12<const std::filesystem::path::_Cmpt>	counts 1 itself
+sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:128:11@iterator_concepts.h:128:11<const std::_Bit_const_iterator &>	reaches sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<const std::_Bit_const_iterator &>
+sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:128:11@iterator_concepts.h:128:11<const std::_Bit_iterator &>	reaches sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<const std::_Bit_iterator &>
+sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:128:11@iterator_concepts.h:128:11<std::_Bit_const_iterator &>	reaches sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<std::_Bit_const_iterator &>
+sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:128:11@iterator_concepts.h:128:11<std::_Bit_iterator &>	reaches sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<std::_Bit_iterator &>
+sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11@iterator_concepts.h:135:11<const std::_Bit_const_iterator &>	counts 1 itself
+sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11@iterator_concepts.h:135:11<const std::_Bit_iterator &>	counts 1 itself
+sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11@iterator_concepts.h:135:11<std::_Bit_const_iterator &>	counts 1 itself
+sat:std::ranges::__cust_imove::_IMove::__result@iterator_concepts.h:135:11@iterator_concepts.h:135:11<std::_Bit_iterator &>	counts 1 itself
+sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<const std::_Bit_const_iterator &>	counts 1 itself
+sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<const std::_Bit_iterator &>	counts 1 itself
+sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<std::_Bit_const_iterator &>	counts 1 itself
+sat:std::ranges::__cust_imove::__adl_imove@iterator_concepts.h:109:10<std::_Bit_iterator &>	counts 1 itself
+sat:std::ranges::__cust_swap::__adl_swap@concepts:186:10<std::_Bit_const_iterator &, std::_Bit_const_iterator &>	counts 1 itself
+sat:std::ranges::__cust_swap::__adl_swap@concepts:186:10<std::_Bit_iterator &, std::_Bit_iterator &>	counts 1 itself
+sat:std::ranges::__detail::__is_int128@iterator_concepts.h:615:15<std::ranges::__detail::__max_diff_type>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_diff_type, __int128>
+sat:std::ranges::__detail::__is_int128@iterator_concepts.h:615:15<std::ranges::__detail::__max_size_type>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_size_type, __int128>
+sat:std::ranges::__detail::__is_signed_int128@iterator_concepts.h:592:15<std::ranges::__detail::__max_diff_type>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_diff_type, __int128>
+sat:std::ranges::__detail::__is_signed_int128@iterator_concepts.h:592:15<std::ranges::__detail::__max_size_type>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_size_type, __int128>
+sat:std::ranges::__detail::__is_unsigned_int128@iterator_concepts.h:601:15<std::ranges::__detail::__max_diff_type>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_diff_type, unsigned __int128>
+sat:std::ranges::__detail::__is_unsigned_int128@iterator_concepts.h:601:15<std::ranges::__detail::__max_size_type>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_size_type, unsigned __int128>
+sat:std::ranges::__detail::__max_diff_type::__max_diff_type@max_size_type.h:447:2<std::ranges::__detail::__max_diff_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_diff_type>
+sat:std::ranges::__detail::__max_diff_type::__max_diff_type@max_size_type.h:447:2<std::ranges::__detail::__max_size_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>
+sat:std::ranges::__detail::__max_diff_type::operator type-parameter-0-0@max_size_type.h:458:2<std::ranges::__detail::__max_size_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>
+sat:std::ranges::__detail::__max_diff_type::operator+=@max_size_type.h:591:2<std::ranges::__detail::__max_diff_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_diff_type>
+sat:std::ranges::__detail::__max_diff_type::operator-=@max_size_type.h:596:2<std::ranges::__detail::__max_diff_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_diff_type>
+sat:std::ranges::__detail::__max_size_type::__max_size_type@max_size_type.h:66:2<std::ranges::__detail::__max_diff_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_diff_type>
+sat:std::ranges::__detail::__max_size_type::__max_size_type@max_size_type.h:66:2<std::ranges::__detail::__max_size_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>
+sat:std::ranges::__detail::__max_size_type::operator type-parameter-0-0@max_size_type.h:75:2<std::ranges::__detail::__max_diff_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_diff_type>
+sat:std::ranges::__detail::__max_size_type::operator type-parameter-0-0@max_size_type.h:75:2<std::ranges::__detail::__max_size_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>
+sat:std::ranges::__detail::__max_size_type::operator+=@max_size_type.h:261:2<std::ranges::__detail::__max_size_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>
+sat:std::ranges::__detail::__max_size_type::operator-=@max_size_type.h:266:2<std::ranges::__detail::__max_size_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>
+sat:std::ranges::__detail::__max_size_type::operator<<=@max_size_type.h:301:2<std::ranges::__detail::__max_size_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>
+sat:std::ranges::__detail::__max_size_type::operator>>=@max_size_type.h:306:2<std::ranges::__detail::__max_size_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>
+sat:std::ranges::__detail::__max_size_type::operator|=@max_size_type.h:291:2<std::ranges::__detail::__max_size_type>	reaches sat:std::integral@concepts:100:13<std::ranges::__detail::__max_size_type>
+sat:std::same_as@concepts:62:13<const std::_Bit_const_iterator &, const std::_Bit_const_iterator &>	reaches sat:std::__detail::__same_as@concepts:57:15<const std::_Bit_const_iterator &, const std::_Bit_const_iterator &>
+sat:std::same_as@concepts:62:13<const std::_Bit_iterator &, const std::_Bit_iterator &>	reaches sat:std::__detail::__same_as@concepts:57:15<const std::_Bit_iterator &, const std::_Bit_iterator &>
+sat:std::same_as@concepts:62:13<const std::error_category *const &, const std::error_category *const &>	reaches sat:std::__detail::__same_as@concepts:57:15<const std::error_category *const &, const std::error_category *const &>
+sat:std::same_as@concepts:62:13<std::_Bit_const_iterator &, std::_Bit_const_iterator &>	reaches sat:std::__detail::__same_as@concepts:57:15<std::_Bit_const_iterator &, std::_Bit_const_iterator &>
+sat:std::same_as@concepts:62:13<std::_Bit_const_iterator, std::_Bit_const_iterator>	reaches sat:std::__detail::__same_as@concepts:57:15<std::_Bit_const_iterator, std::_Bit_const_iterator>
+sat:std::same_as@concepts:62:13<std::_Bit_iterator &, std::_Bit_iterator &>	reaches sat:std::__detail::__same_as@concepts:57:15<std::_Bit_iterator &, std::_Bit_iterator &>
+sat:std::same_as@concepts:62:13<std::_Bit_iterator, std::_Bit_iterator>	reaches sat:std::__detail::__same_as@concepts:57:15<std::_Bit_iterator, std::_Bit_iterator>
+sat:std::same_as@concepts:62:13<std::partial_ordering, std::partial_ordering>	reaches sat:std::__detail::__same_as@concepts:57:15<std::partial_ordering, std::partial_ordering>
+sat:std::same_as@concepts:62:13<std::ranges::__detail::__max_diff_type, __int128>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_diff_type, __int128>
+sat:std::same_as@concepts:62:13<std::ranges::__detail::__max_diff_type, unsigned __int128>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_diff_type, unsigned __int128>
+sat:std::same_as@concepts:62:13<std::ranges::__detail::__max_size_type, __int128>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_size_type, __int128>
+sat:std::same_as@concepts:62:13<std::ranges::__detail::__max_size_type, unsigned __int128>	reaches sat:std::__detail::__same_as@concepts:57:15<std::ranges::__detail::__max_size_type, unsigned __int128>
+sat:std::totally_ordered@concepts:333:13<std::_Bit_const_iterator>	reaches sat:std::__detail::__partially_ordered_with@concepts:317:15<std::_Bit_const_iterator, std::_Bit_const_iterator>
+sat:std::totally_ordered@concepts:333:13<std::_Bit_iterator>	reaches sat:std::__detail::__partially_ordered_with@concepts:317:15<std::_Bit_iterator, std::_Bit_iterator>
+sat:std::tuple<pack<std::__future_base::_Result_base *, std::__future_base::_Result_base::_Deleter>...>::operator=@tuple:1669:7<std::__future_base::_Result_base *, std::__future_base::_Result_base::_Deleter>	counts 1 itself
+sat:std::tuple<pack<std::__future_base::_State_baseV2::_Make_ready *, std::default_delete<std::__future_base::_State_baseV2::_Make_ready>>...>::operator=@tuple:1669:7<std::__future_base::_State_baseV2::_Make_ready *, std::default_delete<std::__future_base::_State_baseV2::_Make_ready>>	counts 1 itself
+sat:std::tuple<pack<std::chrono::time_zone::_Impl *, std::default_delete<std::chrono::time_zone::_Impl>>...>::operator=@tuple:1669:7<std::chrono::time_zone::_Impl *, std::default_delete<std::chrono::time_zone::_Impl>>	counts 1 itself
+sat:std::tuple<pack<std::filesystem::path::_List::_Impl *, std::filesystem::path::_List::_Impl_deleter>...>::operator=@tuple:1669:7<std::filesystem::path::_List::_Impl *, std::filesystem::path::_List::_Impl_deleter>	counts 1 itself
