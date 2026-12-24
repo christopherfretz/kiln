@@ -485,7 +485,7 @@ impl Sema<'_, '_> {
             Some(bt)
         };
         self.templ.member_dependent_chain = None;
-        let unsettled = self.is_unsettled_object(base, arrow);
+        let unsettled = self.is_unsettled_object(base);
         self.written_walk_prov.member_array_element =
             arrow && self.ast.types.is_array(bt) && self.ast.types.is_dependent(bt);
         self.templ.member_scope = obj.and_then(|o| {

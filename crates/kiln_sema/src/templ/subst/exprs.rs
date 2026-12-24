@@ -3201,7 +3201,7 @@ impl Substituter<'_, '_, '_> {
     /// `BuildCXXNestedNameSpecifier` with the current instantiation as
     /// the lookup context).
     fn pattern_object_dependent(&self, base: ExprId, arrow: bool) -> PatternObject {
-        if self.sema.is_unsettled_object_in(base, arrow, &|ty| self.was_current(ty)) {
+        if self.sema.is_unsettled_object_in(base, &|ty| self.was_current(ty)) {
             return PatternObject::Dependent;
         }
         self.sema.pattern_object(self.sema.ety(base), arrow)

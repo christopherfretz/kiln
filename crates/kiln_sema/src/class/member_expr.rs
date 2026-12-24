@@ -1887,7 +1887,7 @@ impl Sema<'_, '_> {
     /// partial specialization, a member class template) is known.
     fn dtor_qualifier_open(&self, (base, arrow): (ExprId, bool), nns: kiln_ast::NnsId) -> bool {
         let bt = self.ety(base);
-        if self.is_unsettled_object(base, arrow) || self.plain_object_class(bt, arrow).is_some() {
+        if self.is_unsettled_object(base) || self.plain_object_class(bt, arrow).is_some() {
             return self.object_class_qualifier_open(base, arrow, nns);
         }
         let t = &self.ast.types;

@@ -529,7 +529,8 @@ impl Sema<'_, '_> {
         // placeholder with a type-dependent initializer waits for
         // instantiation.
         let mut bare_paren_init = false;
-        if self.is_undeduced_auto(elem) || self.contains_undeduced_auto(elem) {
+        let placeholder = self.is_undeduced_auto(elem) || self.contains_undeduced_auto(elem);
+        if placeholder {
             if let Some(&(_, at)) = arrays.first() {
                 self.error(DiagId::sema_new_array_of_auto, at);
                 return self.recover_err(&kids, loc);
@@ -1098,6 +1099,10 @@ impl Sema<'_, '_> {
             type_loc: tid.loc,
         };
         let expr = self.builder().cxx_new(ty, flags, style, extra, loc, end);
+        if placeholder && self.in_template() {
+            let at = if tid.auto_loc.is_valid() { tid.auto_loc } else { tid.loc };
+            self.inst.concepts.new_auto_locs.insert(expr, at);
+        }
         if let Some(w) = written_elem {
             self.builder().set_cast_written_type(expr, w);
         }

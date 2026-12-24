@@ -5327,33 +5327,78 @@ here because the GCC cases reaching them are template tests:
   the object of `h.p->N::f()` is not known to be of the current
   instantiation, and clang gives the expression `<dependent type>`. `N` is
   therefore looked up again in the instantiation, whatever class the
-  object has. An expression whose value is an `S` or an `S *` is unsettled
-  when it is
-  - a member access `x.m` or `x->m`, `m` a static or non-static data
-    member, whose `x` is unsettled, or is of a class that is not the
-    current instantiation where the access is written: a member class of
-    the template that does not enclose the access, a local or unnamed
-    class or union that does not enclose it, or any class derived from
-    these. Only semantic enclosure counts: a friend defined in `H` is not
-    in `H`. An anonymous union's or struct's member is a member of the
-    class that holds the union;
-  - `&e`, or an assignment, comma, conditional or other binary operator
-    with an operand that is unsettled or of a dependent type
-    (`(*&p)->`, `((void)0, p)->`), also where `p` itself is settled;
-  - `a[i]` with an unsettled `a`, or with an `i` that is unsettled or of a
-    dependent type.
+  object has. The object is read as it is written: a conversion to a base
+  that the access adds is not a cast.
 
-  Parentheses, `*e`, `++e`, `e++`, `--e`, `e--`, `__extension__ e`, a
-  statement expression (by its last expression) and a selected `_Generic`
-  association are as their operand. Everything else that has the class's
-  type names it and is settled: `this`, a variable or parameter, an
-  explicit cast (`static_cast<S *>(h.p)->`), `new S`, `S()`. In the member
-  functions of `H`, of its nested classes and in their lambdas `H` is the
-  current instantiation, and `p->N::f()` and `h.p->N::f()` are settled.
-  A settled object's qualifier must find its first name at the
-  definition; that of an unsettled one need not (`h.p->A::f()` in a class
-  template that has no `A` and no base). The rule is read in clang 19's
-  source (`LookupMemberExpr`, `CreateBuiltinUnaryOp`,
+  An expression is unsettled when it is of a dependent type, and *by
+  default when any operand of it is*: an operand, a condition, an argument,
+  an index, a controlling expression, or an entity's written template
+  arguments (`Sema::is_unsettled_expr`). An expression form that this
+  section does not name is therefore on the unsettled side: `&e`, an
+  assignment, comma, binary or conditional operator, a call, a lambda, a
+  braced list (`(*&p)->`, `((void)0, p)->`, `(h.p ?: p)->`, `a[f(h.z)]->`).
+  Of the forms that name an entity:
+  - a member access `x.m` or `x->m` is unsettled when `x` is, or is of a
+    dependent class that is not the current instantiation where the access
+    is written: a member class of the template that does not enclose the
+    access, a local or unnamed class or union that does not enclose it, or
+    any class derived from these or from `S` itself (`l.self->` with
+    `struct L : S {} l`). Only semantic enclosure counts: a friend defined
+    in `H` is not in `H`. An anonymous union's or struct's member is a
+    member of the class that holds the union. `this->m` is unsettled too
+    when `m` is found in a base and the class has a dependent base, which
+    can hide it; `m` and `this->Bn::m` are not. A member function is
+    unsettled except a static one named without an object;
+  - a variable, parameter or binding is unsettled when its declared type is
+    dependent, and, where the initializer gives the type (`auto`, a
+    deduced class template, `int a[] = { ... }`, a structured binding), when
+    the initializer is.
+
+  The *exceptions* are the forms whose type does not come from the operand.
+  For them only what is written counts:
+  - the type is written: a C-style, functional, `static_cast`,
+    `const_cast`, `reinterpret_cast`, `dynamic_cast` or
+    `__builtin_bit_cast` cast, `S{...}`, `S(...)`, a compound literal,
+    `new S`, `__builtin_convertvector`, `__builtin_va_arg`. A placeholder
+    (`auto(e)`, `new auto(e)`, `SP{e}`) or an array bound that the
+    initializer gives is not written, and the operands count;
+  - the type is the operator's: `sizeof`, `alignof`, `noexcept`,
+    `offsetof`, `typeid`, `throw`, `delete`, a *requires-expression*, a
+    *concept-id*, a type or expression trait, and `!e` for a pointer `e`;
+  - the type is one operand's: the selected association of `_Generic` and
+    the selected operand of `__builtin_choose_expr` (unsettled also when
+    the controlling type, or the condition's value, is), and the last
+    expression of a statement expression;
+  - `e`, `(e)`, `*e`, `+e`, `-e`, `~e`, `++e`, `e++`, `--e`, `e--` and
+    `__extension__ e` are as `e`; `a[i]` is as `a`, and unsettled with an
+    unsettled `i`, in either order of writing.
+
+  Where the *value* of an expression is part of a type (an array bound, a
+  template argument, the condition of `__builtin_choose_expr`), a form of
+  the first two groups counts with its operands (`int[sizeof(h.z)]`).
+  `tests/conformance/basic.lookup.qual.general/` has one row for each form:
+  `p3-member-qualifier-unsettled-operand-run.cpp`,
+  `p3-member-qualifier-settled-operand-run.cpp` and
+  `p3-member-qualifier-unsettled-object-run.cpp`, equal in clang 19 and 22.
+  The class of an object is read from the type as written, not from the
+  canonical type, in which `C` of `template <int I> struct C` is a `C<I>`
+  (`p3-member-qualifier-own-class-parameter-kinds-run.cpp`).
+  Three forms are unsettled here and settled in clang, all kiln's own
+  typing: an unscoped enumerator of a member enumeration, `!p && z` and
+  `!!p * 0` with a pointer `p`, and a written
+  `std::initializer_list<int>{h.z}`, whose written type the tree does not
+  keep.
+
+  In the member functions of `H`, of its nested classes and in their
+  lambdas `H` is the current instantiation, and `p->N::f()` and
+  `h.p->N::f()` are settled. The qualifier of a settled object must find its
+  first name at the definition; that of an unsettled one need not
+  (`h.p->A::f()` in a class template that has no `A` and no base). For a
+  settled object whose class has a dependent base this is stricter than the
+  standard: the name can be a member of that base, clang 19 and 22 and g++
+  16.1 accept the access and find it at the instantiation, and kiln rejects
+  it at the definition (WP-6300, docs/status/deviations.md). The rule is
+  read in clang 19's source (`LookupMemberExpr`, `CreateBuiltinUnaryOp`,
   `CreateOverloadedBinOp`, `computeDeclContext`); for clang 22 it is
   inferred from equal answers. g++ 13, 14 and 16.1 keep the definition's `N` for
   all of these objects (docs/status/deviations.md).

@@ -26805,19 +26805,24 @@ Kiln computes the object's class and the record speaks of that class, with
 the site form and the answer that an object known to be of it has. If the
 class is the current instantiation (`C` itself) and has no dependent base, a
 settled object (`this->`) has proven routes, and an unsettled one has a
-record `DependentObject`.
+record `DependentObject`. An object with any operand that is unsettled is
+unsettled, except in the forms that the list there names
+(`__builtin_choose_expr(1, h.p, 0)->` and `a[f(h.z)]->` have a record,
+`static_cast<C *>(h.p)->` and `a[sizeof(h.z)]->` have routes;
+`tests/conformance/written_refs/spec-member-qualifier-unsettled-operand.cpp`).
 
 The pair `DependentObject` with the answer `No` means exactly this: *the
 object is of the current instantiation, whose class has no dependent base, and
 is reached from an expression of known class only through data members of local
-classes of the enclosing templates (and `*` or a built-in subscript on them),
-so its class is the same in every instantiation.* The record is weaker than
+classes of the enclosing templates (and `*` or a built-in subscript on them,
+whose index is settled), so its class is the same in every instantiation.* The record is weaker than
 necessary: the routes would be proven. An object whose type depends on a
 template parameter never has the pair
 (`tests/conformance/written_refs/spec-member-qualifier-dependent-object-answer.cpp`
 lists the forms). Nor has one that is reached through a data member of a member
 class, which an explicit specialization can declare differently, one that
-another operator gives (`(*&p)->`, `(c ? p : q)->`), or one named by a member
+any other form gives (`(*&p)->`, `(c ? p : q)->`,
+`_Generic(0, int: h.p)->`), or one named by a member
 that is found in a base of a class with a dependent base, where a member of the
 dependent base can hide it ([class.member.lookup]/4): these have `Unknown`. The
 routes of the pair have the same form as in a `TemplatedClass` record with `No`

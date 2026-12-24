@@ -28,6 +28,7 @@ mod object_qualifier;
 mod special;
 pub(crate) use special::{PendingDeleted, PendingTidUse};
 mod temporary;
+mod unsettled_expr;
 mod r#virtual;
 pub(crate) use r#virtual::VtableUse;
 

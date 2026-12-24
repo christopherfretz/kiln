@@ -3,7 +3,7 @@
 //! of a member access's qualifier", WP-5792).
 
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::{ExprFlags, ExprKind, UnaryOp};
+use kiln_ast::expr::{ExprKind, UnaryOp};
 use kiln_ast::ids::NnsId;
 use kiln_ast::types::TypeView;
 use kiln_ast::written_refs::DependentBaseAnswer;
@@ -141,7 +141,7 @@ impl Sema<'_, '_> {
     /// the qualifier as the definition resolved it. An object of a type that
     /// names no class yet (`T`) is not this query's.
     pub(crate) fn object_class_qualifier_open(&self, x: ExprId, arrow: bool, qual: NnsId) -> bool {
-        let unsettled = self.is_unsettled_object(x, arrow);
+        let unsettled = self.is_unsettled_object(x);
         let class = self.plain_object_class(self.ety(x), arrow);
         if !unsettled && class.is_none() {
             return false;
@@ -160,8 +160,8 @@ impl Sema<'_, '_> {
     /// Whether the object of `x.` (`arrow`: `x->`), of a class of a template,
     /// is one whose type clang does not know at the definition, although it
     /// is computed here ([`Self::is_unsettled_expr`]).
-    pub(crate) fn is_unsettled_object(&self, x: ExprId, arrow: bool) -> bool {
-        self.is_unsettled_object_in(x, arrow, &|ty| {
+    pub(crate) fn is_unsettled_object(&self, x: ExprId) -> bool {
+        self.is_unsettled_object_in(x, &|ty| {
             self.current_instantiation_record(ty)
                 .is_some_and(|c| self.is_template_pattern_class(c) || self.encloses(c, self.ctx))
         })
@@ -173,99 +173,9 @@ impl Sema<'_, '_> {
     pub(crate) fn is_unsettled_object_in(
         &self,
         x: ExprId,
-        arrow: bool,
         current: &dyn Fn(QualType) -> bool,
     ) -> bool {
-        if self.is_err_expr(x) {
-            return false;
-        }
-        let t = &self.ast.types;
-        let bt = self.ety(x);
-        let obj = match t.pointee(bt).or_else(|| t.element(bt)) {
-            Some(o) if arrow => o,
-            _ => bt,
-        };
-        t.is_dependent(obj) && self.is_unsettled_expr(x, current)
-    }
-
-    /// Whether expression `e` has clang's `<dependent type>` although its
-    /// type is computed here (clang's `LookupMemberExpr`,
-    /// `CreateOverloadedUnaryOp`, `CreateOverloadedBinOp`):
-    ///
-    /// - a member `x.m` of an `x` that is itself such an expression, or whose
-    ///   class is not the current instantiation (`h.p` with a member class
-    ///   `H` or a local class): a specialization of `H` can declare another
-    ///   `m` ([temp.dep.type]/10.3);
-    /// - the result of `&` or of a binary or conditional operator on an
-    ///   operand of dependent type or itself such an expression;
-    /// - an element at such an index.
-    ///
-    /// Parentheses, `*`, `++`, `--` and a statement expression keep the
-    /// property of their operand. `false` for what names its type: `this`,
-    /// a variable, a cast, a new-expression.
-    fn is_unsettled_expr(&self, mut e: ExprId, current: &dyn Fn(QualType) -> bool) -> bool {
-        let x = &self.ast.exprs;
-        let t = &self.ast.types;
-        let type_dependent =
-            |e: ExprId| t.is_dependent(self.ety(e)) || self.is_unsettled_expr(e, current);
-        loop {
-            e = match x.get(e).kind() {
-                ExprKind::UnaryOperator if x.unary_op(e) == UnaryOp::AddrOf => {
-                    return type_dependent(x.operand(e));
-                }
-                ExprKind::UnaryOperator
-                | ExprKind::ParenExpr
-                | ExprKind::ConstantExpr
-                | ExprKind::ImplicitCastExpr
-                | ExprKind::MaterializeTemporaryExpr
-                | ExprKind::CXXBindTemporaryExpr
-                | ExprKind::ExprWithCleanups => x.operand(e),
-                ExprKind::BinaryOperator => return x.operands(e).into_iter().any(type_dependent),
-                ExprKind::ConditionalOperator => {
-                    return x.cond_arms(e).into_iter().any(type_dependent);
-                }
-                ExprKind::CompoundAssignOperator | ExprKind::BinaryConditionalOperator => {
-                    return t.is_dependent(self.ety(e));
-                }
-                ExprKind::ArraySubscriptExpr => {
-                    let [a, b] = x.operands(e);
-                    let is_index = |i: ExprId| {
-                        let ty = self.ety(i);
-                        !t.is_pointer(ty) && !t.is_array(ty)
-                    };
-                    let (array, index) = if is_index(a) { (b, a) } else { (a, b) };
-                    if type_dependent(index) {
-                        return true;
-                    }
-                    array
-                }
-                ExprKind::StmtExpr => match self.stmt_expr_result(x.stmt_expr_body(e)) {
-                    Some(r) => r,
-                    None => return false,
-                },
-                ExprKind::GenericSelectionExpr => match x.selected_operand(e) {
-                    Some(r) => r,
-                    None => return false,
-                },
-                ExprKind::MemberExpr => {
-                    let b = x.operand(e);
-                    let bt = self.ety(b);
-                    let class = if x.get(e).has(ExprFlags::ARROW) {
-                        t.pointee(bt).unwrap_or(bt)
-                    } else {
-                        bt
-                    };
-                    // `m` of an anonymous union is a member of its class.
-                    let anonymous =
-                        t.as_record(class).is_some_and(|c| self.ast.is_anonymous_record(c));
-                    if !anonymous && t.is_dependent(class) && !current(class) {
-                        return true;
-                    }
-                    b
-                }
-                _ => return false,
-            };
-        }
+        self.ast.types.is_dependent(self.ety(x)) && self.is_unsettled_expr(x, current)
     }
 
     /// Whether the unsettled object `x` ([`Self::is_unsettled_object`]) has
@@ -291,12 +201,11 @@ impl Sema<'_, '_> {
                 ExprKind::UnaryOperator if ex.unary_op(e) == UnaryOp::Deref => ex.operand(e),
                 ExprKind::ArraySubscriptExpr => {
                     let [a, b] = ex.operands(e);
-                    let plain = |i: ExprId| !t.is_dependent(self.ety(i)) && !unsettled(i);
-                    match (plain(a), plain(b)) {
-                        (false, true) => a,
-                        (true, false) => b,
-                        _ => return false,
+                    let (array, index) = if self.is_subscript_index(a) { (b, a) } else { (a, b) };
+                    if t.is_dependent(self.ety(index)) || unsettled(index) {
+                        return false;
                     }
+                    array
                 }
                 ExprKind::MemberExpr => {
                     let mut b = ex.operand(e);
@@ -304,8 +213,7 @@ impl Sema<'_, '_> {
                     while ex.get(b).kind() == ExprKind::ImplicitCastExpr {
                         b = ex.operand(b);
                     }
-                    let bt = self.ety(b);
-                    let class = t.pointee(bt).or_else(|| t.element(bt)).unwrap_or(bt);
+                    let class = self.member_object_type(self.ety(b));
                     let Some(c) = self.current_instantiation_record(class).or(t.as_record(class))
                     else {
                         return false;
@@ -326,6 +234,30 @@ impl Sema<'_, '_> {
                     b
                 }
                 _ => return !unsettled(e),
+            };
+        }
+    }
+
+    /// The type of the object of `x.m` or `x->m` for an `x` of type `bt`, as
+    /// it is written: the canonical type of `C` in `template <int I> struct C`
+    /// is a `C<I>`, which no longer tells the class.
+    pub(super) fn member_object_type(&self, bt: QualType) -> QualType {
+        let t = &self.ast.types;
+        if !t.is_array(bt) {
+            return self.pointee_sugared(bt).unwrap_or(bt);
+        }
+        let mut q = bt;
+        loop {
+            q = match t.view(q.ty()) {
+                TypeView::ConstantArray(a) => return a.elem,
+                TypeView::IncompleteArray(elem)
+                | TypeView::VariableArray { elem, .. }
+                | TypeView::DependentSizedArray { elem, .. } => return elem,
+                TypeView::QualifiedArray { base, .. } => QualType::unqual(base),
+                _ => match t.desugar_once(q) {
+                    next if next == q => return t.element(bt).unwrap_or(bt),
+                    next => next,
+                },
             };
         }
     }
