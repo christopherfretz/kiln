@@ -125,6 +125,42 @@ fn a_checked_read_is_rejected_with_every_option() {
     }
 }
 
+/// A class object whose default member initializer calls a `constexpr`
+/// function defined after it: the object is not constant, as in clang 22 and
+/// 19 and in g++ 14. With the function defined before, clang accepts the read.
+#[test]
+fn a_member_initializer_that_calls_a_later_function() {
+    let dir = scratch::scratch("final_verdict_member");
+    let class = "struct G { int f = e(); };\nstatic const G a{};\n";
+    let read = "static_assert(__builtin_constant_p(a.f));\n";
+    let e = "constexpr int e() { return 7; }\n";
+    std::fs::write(dir.join("late.cpp"), format!("constexpr int e();\n{class}{e}{read}")).unwrap();
+    std::fs::write(dir.join("early.cpp"), format!("{e}{class}{read}")).unwrap();
+    // The array bound is code generation's fold of `a`, 7 in every compiler.
+    let run = "#include <stdio.h>
+constexpr int e(); struct G { int f = e(); };
+const int a = e();
+static const G g{};
+constexpr int e() { return 7; }
+int main() {
+  int arr[a];
+  printf(\"%d %d %d\\n\", (int)sizeof(arr), __builtin_constant_p(a), __builtin_constant_p(g.f));
+}
+";
+    std::fs::write(dir.join("run.cpp"), run).unwrap();
+    for level in LEVELS {
+        let check = |file: &str| kiln(&dir, &["-std=c++20", "-w", level, "-fsyntax-only", file]);
+        let late = check("late.cpp");
+        let err = String::from_utf8_lossy(&late.stderr);
+        assert!(!late.status.success(), "{level}: accepted");
+        assert!(err.contains("static assertion failed"), "{level}: {err}");
+        assert!(check("early.cpp").status.success(), "{level}: the twin is rejected");
+        ok(&dir, &["-std=c++20", "-w", level, "run.cpp", "-o", "a.exe"]);
+        let out = Command::new(dir.join("a.exe")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "28 0 0\n", "{level}");
+    }
+}
+
 /// A block-scope `const` variable, whose initializer a fold evaluates: the
 /// static local `k`, declared after it, is initialized at run time (7) in each
 /// form and with each read before it, as in clang 19 and 22 and in g++ 14.
