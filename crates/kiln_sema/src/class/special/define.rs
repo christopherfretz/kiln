@@ -895,7 +895,9 @@ impl Sema<'_, '_> {
         // One per field at the same constructor (clang does not
         // deduplicate; the field is invalid afterwards).
         self.emit(d.with_note(note).allow_duplicate());
-        if !self.sfinae_traps() {
+        // A held error is diagnosed again where it is needed, and the
+        // initializer can be parsed by then.
+        if !self.sfinae_traps() && !self.trait_hold_covers() {
             self.invalidate(field);
         }
     }

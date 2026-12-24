@@ -84,7 +84,9 @@ impl Sema<'_, '_> {
             self.file_pending(hold.pending);
             return (r, false);
         }
-        // What stays invalid failed silently.
+        // What stays invalid failed silently, which `subst_failed` wants
+        // to know. No program is known to leave anything here: each step
+        // makes what it made invalid valid again.
         let silent = hold.pending.into_iter().filter(|p| self.is_invalid_decl(p.decl));
         self.subst_ledger.borrow_mut().confirmed.extend(silent);
         (r, true)
@@ -122,7 +124,9 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the open trait hold covers an error raised now. One in the
-    /// trait's own SFINAE context answers the trait.
+    /// trait's own SFINAE context answers the trait, as in clang; no
+    /// program is known that raises one there within an exception
+    /// specification's computation and outside its steps.
     pub(crate) fn trait_hold_covers(&self) -> bool {
         !self.sfinae_traps() && self.trait_hold_reaches()
     }
@@ -132,6 +136,9 @@ impl Sema<'_, '_> {
     fn trait_hold_reaches(&self) -> bool {
         let l = self.subst_ledger.borrow();
         let Some(h) = &l.trait_hold else { return false };
+        // A capture opened since keeps its errors: whoever opened it
+        // decides about them. No program is known to raise one there with
+        // no frame of another kind open, which the test below refuses.
         let captured = self
             .diag_capture
             .borrow()
