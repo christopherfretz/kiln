@@ -67,7 +67,9 @@ impl Substituter<'_, '_, '_> {
     ///
     /// A written `(void)` is the empty list ([dcl.fct]/4): it is not
     /// checked, and its parameter stays for the mangled name (`rQv_`, as
-    /// clang's).
+    /// clang's). So is a list whose one type is `void` for every argument
+    /// but names a template parameter (`void_t<T>`, as in GCC), after its
+    /// arguments are substituted.
     fn requires_params(
         &mut self,
         body: DeclId,
@@ -81,22 +83,25 @@ impl Substituter<'_, '_, '_> {
             let pd = self.sema.ast.decls.param(p).copied();
             // The type as declared (`T t[]`): the next substitution checks
             // the array, not the pointer it became.
-            let ty = pd.and_then(|x| x.original_ty).or(n.ty()).unwrap_or(QualType::ERROR);
+            let declared = pd.and_then(|x| x.original_ty);
+            let ty = declared.or(n.ty()).unwrap_or(QualType::ERROR);
             // The function-scope depth stays (`ParamData::scope_depth`).
             let depth = pd.map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
             let pat = pd
                 .is_some_and(|x| x.flags & ParamData::PACK != 0)
-                .then(|| crate::templ::pack::type_pattern(self.sema, ty))
+                // A pack of arrays (`T (...t)[3]`) is declared as its
+                // pattern; the expansion is in the adjusted type.
+                .then(|| crate::templ::pack::type_pattern(self.sema, ty).or(declared))
                 .flatten();
-            let r = if void_list {
-                Some((Some(Expansion::Elements(vec![(ty, ty)])), Ok(())))
-            } else {
-                self.sfinae(body, n.loc(), |s| {
-                    s.with_leading_anchor(n.loc(), |s| {
-                        s.requires_param_types(ty, pat, n.loc()).ok()
-                    })
+            let r = self.sfinae(body, n.loc(), |s| {
+                s.with_leading_anchor(n.loc(), |s| {
+                    if void_list {
+                        let t = s.ty(ty, n.loc()).ok()?;
+                        return Some(Expansion::Elements(vec![(t, t)]));
+                    }
+                    s.requires_param_types(ty, pat, n.loc()).ok()
                 })
-            };
+            });
             match r {
                 Some((Some(Expansion::Elements(v)), Ok(()))) => {
                     let mut decls = Vec::with_capacity(v.len());
@@ -116,16 +121,23 @@ impl Substituter<'_, '_, '_> {
                     self.locals.insert(p, new);
                 }
                 Some((Some(Expansion::Unexpanded((x, _))), Ok(()))) => {
+                    // As `act_on_param_declarator` types a pack of arrays.
+                    let array = declared.filter(|_| pat == declared).map(|_| x);
+                    let x = array.map_or(x, |a| self.sema.adjust_param_type(a));
                     let t = self.sema.ast.types.pack_expansion(x, None);
                     let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
                     let flags = ParamData::PACK | depth;
                     let np = self.sema.builder().param(body, n.name(), n.loc(), t, idx, flags);
+                    if let Some(a) = array {
+                        self.sema.ast.decls.set_param_original_ty(np, a);
+                    }
                     self.locals.insert(p, DeclOrPack::Decl(np));
                     new_params.push(np);
                 }
                 Some((_, st)) => {
                     let first = st.err().flatten();
-                    recs.push(invalid_record(self.sema, first.as_ref(), n.loc(), String::new()));
+                    let name = self.sema.decl_name_str(n.name());
+                    recs.push(invalid_record(self.sema, first.as_ref(), n.loc(), name));
                     return (new_params, false);
                 }
                 None => return (new_params, false),

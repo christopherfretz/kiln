@@ -9439,7 +9439,10 @@ goes through the check that a function's parameters go through (§7.1,
 - `void`, with or without cv-qualifiers, is invalid, and the
   requires-expression is `false`. A written `requires(void)` is the empty
   list and is not checked, as in GCC (clang makes the expression `false`
-  when it is substituted). Its parameter stays in the expression, because
+  when it is substituted). So is a list whose one unnamed parameter is
+  `void` for every argument but names a template parameter
+  (`requires(void_t<T>)`, as in GCC): its arguments are substituted, and
+  the result is not checked. The parameter stays in the expression, because
   the mangled name has it (`rQv_`), as in clang. Any other written `void`
   parameter (`(void v)`, `(int, void)`, `(const void)`) is ill-formed; it
   is not diagnosed yet (WP-6313) and makes the expression `false`, as in
@@ -9448,8 +9451,13 @@ goes through the check that a function's parameters go through (§7.1,
   with `T = int[3]`, `decltype(t)` is `int *` and `++t` is valid.
 - The parameter keeps its type as declared beside the adjusted one, and
   the next substitution starts from it: `requires(T t[])` is `false` for
-  `void`, as in clang, because "array of `void`" is invalid. GCC gives
-  `true`.
+  `void`, an abstract class, a function type and an array of unknown bound,
+  as in clang, because an array of these is invalid. GCC adjusts the type
+  first and gives `true`.
+- A pack of arrays (`T (...t)[3]`) is expanded from its type as declared:
+  one array per element, which is checked and becomes a pointer.
+- The note for an invalid parameter names it, also for an element of a pack
+  (`because 't' would be invalid`).
 
 The mangled name of a requires-expression in a signature (`rQ`, `rq`)
 holds the adjusted type, as in clang. An unnamed pack (`requires(T...)`)

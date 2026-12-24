@@ -11,3 +11,8 @@ template <class T> struct Outer {
   template <class U> static constexpr bool both = requires(T t[], U u[]) { 1; };
 };
 static_assert(Outer<int>::both<int> && !Outer<int>::both<void> && !Outer<void>::both<int>);
+// nor is an array of an abstract class, of functions or of arrays of unknown
+// bound a type; GCC accepts these too
+struct Abstract { virtual void f() = 0; };
+static_assert(!Unbounded<Abstract> && !Unbounded<int()> && !Unbounded<int[]>);
+static_assert(!Bounded<Abstract> && !Bounded<int()>);

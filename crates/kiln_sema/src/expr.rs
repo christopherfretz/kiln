@@ -8907,6 +8907,7 @@ impl Sema<'_, '_> {
             let p = self.ast.exprs.decl(x);
             if self.kind_of(p) == DeclKind::ParmVar
                 && self.ast.types.is_pointer(n.ty())
+                && !self.is_dependent_type(n.ty())
                 && let Some(o) = self.ast.decls.param(p).and_then(|d| d.original_ty)
                 && self.ast.types.is_array(o)
             {
