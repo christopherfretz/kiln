@@ -560,6 +560,26 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// The lookup of the name written at `at`, which has no entry, failed:
+    /// a miss of the active attempt, with substitution keys on and off. The
+    /// key of a failed attempt outside a requirement counts it; inside a
+    /// requirement the key is poisoned ([`Self::poison_req_only_key`]), which
+    /// counts one too. Skipped during pack-probing sweeps, like
+    /// [`Self::poison_req_key`]. No program shows this: a sweep that found a
+    /// pack is rolled back with its misses, and the element substituted next
+    /// reaches the same name. It keeps a discarded sweep from counting
+    /// whatever the rollback covers.
+    pub(crate) fn miss_attempt_key(&mut self, at: Loc) {
+        if self.pack.found.is_some() {
+            return;
+        }
+        if self.sema.in_failed_attempt_scope() {
+            self.sema.note_failed_sfinae_lookup_miss(at);
+        } else if self.sema.records_written_refs() {
+            self.sema.note_attempted_written_miss(at);
+        }
+    }
+
     /// Remembers the unconverted substituted operands of the pattern
     /// operator expression `pattern` just rebuilt, for
     /// [`Sema::note_written_spec_oper`] (one branch when recording is off).

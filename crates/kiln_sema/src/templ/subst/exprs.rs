@@ -1323,7 +1323,7 @@ impl Substituter<'_, '_, '_> {
                         f @ crate::OffsetofComponent::Field { .. } => f,
                     });
                 }
-                Ok(self.sema.act_on_builtin_offsetof(loc, operand, &out, end))
+                Ok(self.sema.rebuild_builtin_offsetof(loc, operand, &out, end))
             }
             ExprKind::ShuffleVectorExpr => {
                 // clang `TransformShuffleVectorExpr`: the operands, rebuilt
@@ -1414,6 +1414,7 @@ impl Substituter<'_, '_, '_> {
             // type; a declaration of the pattern its instantiation; a
             // template template parameter its argument.
             ExprKind::CXXReflectExpr => {
+                let before = self.sema.active_attempt_evidence_mark();
                 let r = match ex(self).reflect_operand(e) {
                     Reflectee::Type(q) => {
                         let q = self.expansion_dealias(q);
@@ -1438,8 +1439,29 @@ impl Substituter<'_, '_, '_> {
                     }),
                     _ => self.reflect_dependent_name(e, loc, end),
                 };
+                // The name of a dependent operand (`size` of `^^T::size`)
+                // has no entry in the written-reference table.
+                let exprs = &self.sema.ast.exprs;
+                let name = |x| exprs.reflect_dependent_name(x).map(|d| exprs.get(d).loc());
+                let unrowed = name(e);
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
-                    self.poison_req_key();
+                    self.poison_req_only_key();
+                    if self.pack.found.is_none() {
+                        self.sema.note_failed_reflection();
+                    }
+                    // Else the operand recorded the lookup that failed
+                    // (`type` of `^^typename T::type`).
+                    if !self.sema.active_attempt_has_new_evidence(before) {
+                        self.miss_attempt_key(unrowed.unwrap_or(loc));
+                    }
+                } else if let Some(at) = unrowed
+                    && r.is_ok_and(|x| {
+                        exprs.get(x).kind() != ExprKind::CXXReflectExpr || name(x).is_none()
+                    })
+                {
+                    // Resolved now: a miss, as no row can say to what
+                    // (spec/ast.md §18.9.4 "Misses").
+                    self.sema.note_reflected_name_miss(at);
                 }
                 r
             }
