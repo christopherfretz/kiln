@@ -214,10 +214,29 @@ impl Sema<'_, '_> {
                     self.note_var_eval_rejected(v, rej);
                 }
             }
-            Some(AutomaticInit::Folds(c)) => self.ast.decls.set_folded(v, c),
+            Some(AutomaticInit::Folds(c)) => {
+                self.count_folded(v);
+                self.ast.decls.set_folded(v, c)
+            },
             Some(AutomaticInit::NotConstant) => self.ast.decls.set_init_final(v),
             // Nothing is recorded: a read evaluates it.
             Some(AutomaticInit::FoldsReference) | None => {}
+        }
+    }
+
+    /// THROWAWAY count (never committed).
+    fn count_folded(&self, v: DeclId) {
+        if std::env::var_os("KILN_COUNT_FOLDED").is_some() {
+            let t = self.ast.decls.get(v).ty().unwrap();
+            let c = self.ast.types.canonical(t);
+            let kind = if self.ast.types.as_record(c).is_some() {
+                "class"
+            } else if self.ast.types.is_array(c) {
+                "array"
+            } else {
+                "scalar"
+            };
+            eprintln!("FOLDED {kind} d{}", v.index());
         }
     }
 
@@ -257,7 +276,10 @@ impl Sema<'_, '_> {
                 .then(|| self.fold_static_fallback(e))
                 .flatten();
         match folded {
-            Some(c) => self.ast.decls.set_folded(v, c),
+            Some(c) => {
+                self.count_folded(v);
+                self.ast.decls.set_folded(v, c)
+            },
             None => self.ast.decls.set_init_final(v),
         }
     }

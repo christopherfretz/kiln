@@ -2269,7 +2269,7 @@ impl Oven {
         self.checking_next = checking;
         let verdict = match value.flatten() {
             Some(c) => Some(AutomaticInit::Constant(c)),
-            None if self.host.refused || self.run.nesting_hits != hits0 => None,
+            None if self.host.refused || (self.run.nesting_hits != hits0 && !std::env::var("KILN_MUT_NEST").is_ok_and(|v| v.contains('c'))) => None,
             None => {
                 let folds = if reference {
                     self.folds_reference(bridge, e, var).then_some(AutomaticInit::FoldsReference)

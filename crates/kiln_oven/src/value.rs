@@ -2130,7 +2130,7 @@ impl Oven {
             self.run.nesting_provisional.remove(&g);
             self.run.impure += 1;
             self.note_thaw_ephemeral(false);
-        } else if self.run.nesting_hits != nesting_hits0 {
+        } else if self.run.nesting_hits != nesting_hits0 && !std::env::var("KILN_MUT_NEST").is_ok_and(|v| v.contains('b')) {
             // A `MAX_NESTING` cutoff happened during resolution: keep the
             // resolved object provisional at `entry_nesting` (preserving its
             // static slot) so sibling uses at the same or deeper nesting reuse
@@ -2523,7 +2523,7 @@ impl Oven {
                     if self.run.nesting < MAX_NESTING {
                         self.refold_var_init(b, g, d, ty, init, top, hu)
                     } else {
-                        self.run.nesting_hits += 1;
+                        { self.run.nesting_hits += 1; if std::env::var_os("KILN_COUNT_NEST").is_some() { eprintln!("NESTHIT {}:{}", file!().rsplit('/').next().unwrap(), line!()); } }
                         self.external_slot(g, ty, d)
                     }
                 }
@@ -2552,7 +2552,7 @@ impl Oven {
             VarEvalState::NotEvaluated => {
                 let Some(init) = info.init else { return self.external(b, ty, d) };
                 if self.run.nesting >= MAX_NESTING {
-                    self.run.nesting_hits += 1;
+                    { self.run.nesting_hits += 1; if std::env::var_os("KILN_COUNT_NEST").is_some() { eprintln!("NESTHIT {}:{}", file!().rsplit('/').next().unwrap(), line!()); } }
                     return self.external_slot(g, ty, d);
                 }
                 if let Some(cv) = b.ast().folded_init(d) {
@@ -2804,7 +2804,7 @@ impl Oven {
         {
             self.run.var_limit = Some(f.kind);
         }
-        let transient = hit_limit || self.run.nesting_hits != nesting_hits0;
+        let transient = hit_limit || (self.run.nesting_hits != nesting_hits0 && !std::env::var("KILN_MUT_NEST").is_ok_and(|v| v.contains('a')));
         // The placeholder's storage now belongs to the variable, unless this
         // resolution was tainted by a resource limit, a `MAX_NESTING` cutoff,
         // or an ephemeral thaw dependency outside a session (keep the slot for
@@ -2915,6 +2915,7 @@ impl Oven {
             return CheckGlobal::Done(false);
         };
         if self.run.nesting >= MAX_NESTING {
+if std::env::var_os("KILN_COUNT_NEST").is_some() { eprintln!("NESTHIT check_global_init"); }
             return CheckGlobal::Deferred;
         }
         let Ok(alloc) = self.mem.alloc_of(Ptr::decode(p)) else {
@@ -3316,7 +3317,7 @@ impl Oven {
                                 self.globals[g as usize].state = GState::Unresolved;
                                 self.resolve_global(b, g, top)
                             } else {
-                                self.run.nesting_hits += 1;
+                                { self.run.nesting_hits += 1; if std::env::var_os("KILN_COUNT_NEST").is_some() { eprintln!("NESTHIT {}:{}", file!().rsplit('/').next().unwrap(), line!()); } }
                                 self.run.impure += 1;
                                 self.note_thaw_ephemeral(false);
                                 p

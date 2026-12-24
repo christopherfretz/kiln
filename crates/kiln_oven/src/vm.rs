@@ -1012,7 +1012,7 @@ impl Oven {
                         && let Some(&prov_depth) = self.run.nesting_provisional.get(&t1)
                     {
                         if self.run.nesting >= prov_depth {
-                            self.run.nesting_hits += 1;
+                            { self.run.nesting_hits += 1; if std::env::var_os("KILN_COUNT_NEST").is_some() { eprintln!("NESTHIT {}:{}", file!().rsplit('/').next().unwrap(), line!()); } }
                             self.run.impure += 1;
                             return Err(Fault::Invalid);
                         }
@@ -1181,7 +1181,7 @@ impl Oven {
         pc: usize,
     ) -> Result<u64, Fault> {
         if self.run.nesting >= crate::value::MAX_NESTING {
-            self.run.nesting_hits += 1;
+            { self.run.nesting_hits += 1; if std::env::var_os("KILN_COUNT_NEST").is_some() { eprintln!("NESTHIT {}:{}", file!().rsplit('/').next().unwrap(), line!()); } }
             self.run.impure += 1;
             return Err(Fault::Invalid);
         }
@@ -2047,7 +2047,7 @@ impl Oven {
                                     let top = fb + self.funcs[cur as usize].nregs as usize + 1;
                                     self.resolve_global(b, g as u32, top as u32)
                                 } else {
-                                    self.run.nesting_hits += 1;
+                                    { self.run.nesting_hits += 1; if std::env::var_os("KILN_COUNT_NEST").is_some() { eprintln!("NESTHIT {}:{}", file!().rsplit('/').next().unwrap(), line!()); } }
                                     self.run.impure += 1;
                                     p
                                 }
