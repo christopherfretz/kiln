@@ -27,6 +27,7 @@ use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 use crate::modules::ModulePhase;
+use crate::static_init_mark::spec_kind;
 
 /// Where clang emits a variable ([`Sema::emission`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -53,6 +54,19 @@ pub(crate) struct OpenNamespaces {
     unemitted: Vec<DeclId>,
     /// Where the instantiated definitions are first needed.
     pub(crate) needs: crate::static_init_mark::Needs,
+}
+
+impl OpenNamespaces {
+    /// Whether nothing is open. The record of needs is not written to a
+    /// snapshot, and does not keep one from being taken: a unit that goes
+    /// on from it takes what is left to instantiate as needed before
+    /// everything it declares ([`Sema::take_prefix_needs`]).
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.vis.is_empty()
+            && self.blocks == 0
+            && self.unemitted.is_empty()
+            && self.needs.is_at_rest()
+    }
 }
 
 impl Sema<'_, '_> {
@@ -368,18 +382,26 @@ impl Sema<'_, '_> {
             return Emission::Declaration;
         }
         if self.is_local_var(v) {
+            let mut place = Emission::BlockEnd;
             let mut c = self.ast.decls.get(v).ctx();
             while let Some(x) = c {
                 let n = self.ast.decls.get(x);
-                if n.kind().is_function()
-                    && em.discardable_fn(x)
-                    && (em.is_implicit_instantiation(x) || !em.retained(x))
-                {
-                    return Emission::UnitEnd;
+                if n.kind().is_function() {
+                    if em.discardable_fn(x) && (em.is_implicit_instantiation(x) || !em.retained(x))
+                    {
+                        return Emission::UnitEnd;
+                    }
+                    // clang emits an explicit instantiation where it
+                    // instantiates it, also inside a namespace.
+                    if spec_kind(&self.ast, self.ast.first(x))
+                        == Some(SpecKind::ExplicitInstantiationDefinition)
+                    {
+                        place = Emission::Declaration;
+                    }
                 }
                 c = n.ctx();
             }
-            return Emission::BlockEnd;
+            return place;
         }
         let required = !em.discardable_var(v)
             || self.ast.inherited_attr(v, AttrKind::USED).is_some()
@@ -436,11 +458,8 @@ impl Sema<'_, '_> {
     /// a variable template specialization or a static data member of a class
     /// template specialization that is not an explicit specialization.
     fn is_instantiated_var(&self, v: DeclId) -> bool {
-        let kind = match self.ast.spec_info(v) {
-            Some((_, i)) => Some(i.kind),
-            None => self.ast.member_spec_info(self.ast.first(v)).map(|(_, i)| i.kind),
-        };
-        kind.is_some_and(|k| k != SpecKind::ExplicitSpecialization)
+        spec_kind(&self.ast, self.ast.first(v))
+            .is_some_and(|k| k != SpecKind::ExplicitSpecialization)
     }
 
     /// Records the fact of definition `d` on the declaration holding its

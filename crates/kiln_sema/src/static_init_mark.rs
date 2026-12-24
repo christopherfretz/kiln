@@ -68,10 +68,17 @@ pub(crate) struct Needs {
     checked: u32,
     /// The same for every check made, whose answer is kept (0 for none).
     satisfied: FxHashMap<(DeclId, ArgListId), u32>,
-    /// The number of declarations a precompiled header left.
+    /// The number of declarations a precompiled header left (0 without one).
     prefix_len: u32,
     /// The first need of everything needed, once settled.
     first: Option<FxHashMap<DeclId, Need>>,
+}
+
+impl Needs {
+    /// Whether no definition is being instantiated.
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.current.is_none()
+    }
 }
 
 impl Sema<'_, '_> {
@@ -85,11 +92,7 @@ impl Sema<'_, '_> {
     /// the source, or a special member the compiler defines.
     fn is_generated(&self, d: DeclId) -> bool {
         let first = self.ast.first(d);
-        let kind = match self.ast.spec_info(first) {
-            Some((_, i)) => Some(i.kind),
-            None => self.ast.member_spec_info(first).map(|(_, i)| i.kind),
-        };
-        kind.is_some_and(|k| k != SpecKind::ExplicitSpecialization)
+        spec_kind(&self.ast, first).is_some_and(|k| k != SpecKind::ExplicitSpecialization)
             || self.ast.decls.get(first).has(DeclFlags::IMPLICIT)
             || self.ast.decls.function(first).is_some_and(|f| f.spec.defaulted() != Defaulted::No)
     }
@@ -184,13 +187,20 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// This unit goes on from the snapshot of a precompiled header, which
+    /// does not hold the header's needs.
+    pub(crate) fn note_restored_prefix(&mut self) {
+        self.vis_namespaces.needs.prefix_len = self.decl_clock();
+    }
+
     /// What a precompiled header left to instantiate at the end of the unit
     /// is needed there, before everything the unit itself declares.
     fn take_prefix_needs(&mut self) {
-        if std::mem::replace(&mut self.vis_namespaces.needs.prefix, true) {
+        if std::mem::replace(&mut self.vis_namespaces.needs.prefix, true)
+            || self.vis_namespaces.needs.prefix_len == 0
+        {
             return;
         }
-        self.vis_namespaces.needs.prefix_len = self.decl_clock();
         let pending = self.inst.pending.iter().map(|p| (p.decl, p.poi));
         let vtables = self.vtable_uses.iter().map(|u| (u.class, u.loc));
         for (d, loc) in pending.chain(vtables) {
@@ -364,11 +374,18 @@ impl Sema<'_, '_> {
         let sm = self.diags.sm();
         let own = (self.ast.decls.get(v).loc(), self.ast.end_loc(e));
         // Not before the variable's own definition is seen.
-        let after = before_in_tu(sm, need.loc, own.1);
+        // What a precompiled header needed first, and where, is not known:
+        // the place of what it left to instantiate can be a later one. The
+        // variable's own definition comes before all of them.
+        let prefix_len = needs.prefix_len;
+        let lost = need.clock == 0 || first.index().min(maker.index()) < prefix_len;
+        // Neither is before the other in different trees of included files
+        // (`-include`): the need decides.
+        let after = lost || before_in_tu(sm, need.loc, own.1) && !before_in_tu(sm, own.1, need.loc);
         let from = if after { own.1 } else { need.loc };
         // Then a class is still open only around the definition.
         let mut open = Vec::new();
-        let mut at = need.open;
+        let mut at = if lost { Some(first) } else { need.open };
         while let Some(c) = at {
             let n = self.ast.decls.get(c);
             let class = matches!(n.kind().payload(), PayloadClass::Record | PayloadClass::Enum);
@@ -384,11 +401,20 @@ impl Sema<'_, '_> {
             text: open.last().map_or(from, |&c| self.ast.decls.get(c).loc()),
             open,
             own,
-            clock: need.clock,
+            clock: if lost { 0 } else { need.clock },
+            prefix_len: if lost { prefix_len } else { 0 },
             adl: &needs.adl,
             last: (Loc::INVALID, false),
         };
         reaches_late(&self.ast, first, e, REACH_BUDGET, &mut late)
+    }
+}
+
+/// How `first`, a first declaration, was instantiated or specialized.
+pub(crate) fn spec_kind(ast: &Ast, first: DeclId) -> Option<SpecKind> {
+    match ast.spec_info(first) {
+        Some((_, i)) => Some(i.kind),
+        None => ast.member_spec_info(first).map(|(_, i)| i.kind),
     }
 }
 
@@ -434,6 +460,9 @@ struct LateAt<'a> {
     /// The declarations from this index on, for one that is imported or
     /// not in the same tree of included files as `from`.
     clock: u32,
+    /// What is instantiated below this index is a precompiled header's: what
+    /// argument-dependent lookup found for it is not known.
+    prefix_len: u32,
     adl: &'a FxHashMap<DeclId, u32>,
     /// The last answer.
     last: (Loc, bool),
@@ -486,13 +515,28 @@ impl Late for LateAt<'_> {
             _ => d,
         };
         let generated = |d| ast.spec_info(d).is_some() || ast.member_spec_info(d).is_some();
+        if first.index() < self.prefix_len && generated(first) {
+            return true;
+        }
         if written.index() < self.clock && !generated(ast.first(written)) {
             return self.open.contains(&ast.first(written));
         }
         let l = ast.decls.get(d).loc();
         // The location does not tell for another tree of included files (a
         // precompiled header's, `-include`'s): there each precedes.
-        let pattern = ast.instantiated_from(d).unwrap_or(d);
+        // One without a pattern of its own (a closure type) is written in
+        // the pattern of what it is declared in, an explicit specialization
+        // where it stands.
+        let mut pattern = None;
+        let mut at = Some(d);
+        while let Some(x) = at
+            && pattern.is_none()
+            && spec_kind(ast, ast.first(x)) != Some(SpecKind::ExplicitSpecialization)
+        {
+            pattern = ast.instantiated_from(x);
+            at = ast.decls.get(x).ctx();
+        }
+        let pattern = pattern.unwrap_or(d);
         !before_in_tu(self.sm, l, self.from)
             // Neither before the other.
             || pattern.index() >= self.clock && before_in_tu(self.sm, self.from, l)

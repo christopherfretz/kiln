@@ -503,7 +503,10 @@ fn mark_with_precompiled_header() {
          template <class T> struct V { virtual int g() { return m; } static int m; };\n\
          template <class T> int V<T>::m = late(T());\n\
          V<int> object;\n\
-         inline int g() { return v<int> + w<int> + reads<int> + function<int>(); }\n",
+         inline int g() { return v<int> + w<int> + reads<int> + function<int>(); }\n\
+         constexpr int between(int);\n\
+         template <class T> int first_in_unit = between(T());\n\
+         constexpr int between(int x) { return x; }\n",
     )
     .unwrap();
     std::fs::write(
@@ -512,16 +515,100 @@ fn mark_with_precompiled_header() {
          constexpr int late(int) { return 5; }\n\
          const int defined_after = 5;\n\
          template <class T> int after = late(T());\n\
-         int h() { return g() + v<int> + w<int> + w<long> + own<int> + after<int> + through<int> + implicit<S>; }\n",
+         int h() { return g() + v<int> + w<int> + w<long> + own<int> + after<int> + through<int> + implicit<S> \
+         + first_in_unit<int>; }\n",
     )
     .unwrap();
     output(&[TRIPLE, "-x", "c++-header", &header, "-o", &pch]);
     let want = [
         vec!["m", "reads", "through", "v"],
-        vec!["after", "defined_after", "implicit", "object", "own", "w"],
+        vec!["after", "defined_after", "first_in_unit", "implicit", "object", "own", "w"],
     ];
     assert_eq!(marks(&["-include", &header, &main]), want);
     assert_eq!(marks(&["-include-pch", &pch, &main]), want);
+}
+
+/// Precompiles `header` with the facts on; the snapshot must be written.
+fn precompile_with_facts(level: &str, header: &str, pch: &str) {
+    let o = kiln(&[TRIPLE, level, FACTS, "-v", "-x", "c++-header", header, "-o", pch]).output();
+    let o = o.unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success() && err.contains("': snapshot written"), "{level}: {err}");
+}
+
+/// The option does not keep a header from its snapshot, whatever the header
+/// needs an instantiation of. The unit that goes on from it marks what the
+/// unit marks with the header as text, and more.
+#[test]
+fn snapshot_with_the_facts() {
+    let dir = scratch::scratch("late_definition_init_facts_snapshot");
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let (header, pch, main) = (file("h.h"), file("h.pch"), file("a.cpp"));
+    std::fs::write(
+        &header,
+        "constexpr int late(int);\n\
+         template <class T> struct V { virtual int f() { return 1; } };\n\
+         inline V<int> v;\n\
+         inline int use() { V<long> q; return q.f(); }\n\
+         template <class T> int needed = late(T());\n\
+         template <class T> int open = sizeof(T);\n\
+         struct S { static constexpr int *use = &open<S>; int x[2]; };\n\
+         constexpr int between();\n\
+         template <class T> int more = between();\n\
+         constexpr int between() { return 1; }\n\
+         inline int g() { return needed<int> + more<int>; }\n",
+    )
+    .unwrap();
+    std::fs::write(&main, "constexpr int late(int) { return 5; }\nint main() { return g(); }\n")
+        .unwrap();
+    for level in LEVELS {
+        precompile_with_facts(level, &header, &pch);
+        // `open` is needed while `S` is incomplete, `more` only after
+        // `between` is defined: neither place is in the snapshot.
+        let [text, _] = marks(&[level, "-include", &header, &main]);
+        assert_eq!(text, ["needed", "open"], "{level}");
+        let [snapshot, _] = marks(&[level, "-include-pch", &pch, &main]);
+        assert_eq!(snapshot, ["more", "needed", "open"], "{level}");
+    }
+}
+
+/// A snapshot does not hold where the header needed a variable first. What
+/// goes on from it marks every variable that the unit marks with the header
+/// as text, wherever it is split; it marks more, never less.
+#[test]
+fn precompiled_prefix_keeps_the_marks() {
+    let dir = scratch::scratch("late_definition_init_mark_splits");
+    let mut splits = 0;
+    let programs = std::fs::read_dir(self::dir()).unwrap().map(|f| f.unwrap().path());
+    let mut programs: Vec<PathBuf> = programs
+        .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("mark_"))
+        .collect();
+    programs.sort();
+    for p in programs {
+        let text = std::fs::read_to_string(&p).unwrap();
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+        let (header, pch, main) = (file("h.h"), file("h.pch"), file("a.cpp"));
+        for n in 1..lines.len() {
+            let head = lines[..n].concat();
+            if head.matches('{').count() != head.matches('}').count() {
+                continue;
+            }
+            std::fs::write(&header, head).unwrap();
+            std::fs::write(&main, lines[n..].concat()).unwrap();
+            let unit = kiln(&[TRIPLE, "-fsyntax-only", "-x", "c++-header", &header]).output();
+            if !unit.unwrap().status.success() {
+                continue;
+            }
+            precompile_with_facts(LEVELS[0], &header, &pch);
+            let [text, _] = marks(&["-include", &header, &main]);
+            let [snapshot, _] = marks(&["-include-pch", &pch, &main]);
+            let missing: Vec<&String> = text.iter().filter(|v| !snapshot.contains(v)).collect();
+            assert!(missing.is_empty(), "{}, {n} lines precompiled: {missing:?}", p.display());
+            splits += 1;
+        }
+    }
+    assert!(splits > 100, "{splits}");
 }
 
 /// `X<int>::m` is decided where it is used first: the unit's constant is

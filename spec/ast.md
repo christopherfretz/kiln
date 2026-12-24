@@ -29794,7 +29794,21 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     argument-dependent lookup names: `template <class T> int v =
     pick<T>();`, where the constraint of one `pick` asks for the size of
     a class completed after the first use of `v<int>`, is 2 in clang and
-    kiln and 1 in g++, unmarked.
+    kiln and 1 in g++, unmarked. Nor a class or function specialization
+    that something else instantiated first, after that point: what
+    argument-dependent lookup found for its choice is kept with the
+    specialization, not for its later uses (WP-6112;
+    `mark_not_seen_reused`: 2 in clang and kiln, 1 in g++, unmarked).
+  - Behind a precompiled header the first point of what the header
+    declared is not known: the snapshot does not hold the needs, and the
+    place of an instantiation it left for the end of the unit can come
+    after an earlier need. Such a variable is judged from the end of its
+    own definition on, as if every class around it were open, and is
+    marked too when it reaches anything that the header instantiated. So
+    a unit marks at least what it marks with the header included as text,
+    and more: a variable whose initializer reaches something the header
+    defines between the variable and its first use, or a specialization
+    the header instantiated.
 - **Where the fold outside a constant context runs.** clang emits a
   variable that must be emitted (one whose linkage is not discardable,
   or that is `used`, or whose destruction is not constant) at its
@@ -29803,8 +29817,9 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   instantiation is always emitted at its declaration. A static local is
   emitted there when every function around it is (not an inline,
   internal or implicitly instantiated one, unless `used` or a
-  constructor function). A variable that must be emitted only because
-  its initializer may have side effects (a call written in it has, also
+  constructor function); one in an explicitly instantiated function at
+  the instantiation, also inside a namespace. A variable that must be
+  emitted only because its initializer may have side effects (a call written in it has, also
   a call of a constructor) keeps the evaluation of its declaration,
   except an aggregate with an initializer list, which clang folds
   element by element where it emits the variable. Such a list has side
@@ -30006,7 +30021,9 @@ dump is unchanged.
 ### 25.5 Snapshots and modules
 
 The option is not part of a snapshot's identity (spec/pch.md
-"Identity"). A prefix records no facts, so a snapshot holds none; it does
+"Identity"). A prefix records no facts, so a snapshot holds none, nor the
+needs the prefix recorded for the mark, which do not keep the snapshot from
+being written (§25.1 says what the unit that goes on takes instead); it does
 hold the verdicts of the prefix's variables (`VarData.eval`, bits 24 to
 26, carried raw), so a snapshot written before WP-5584, which has none,
 is refused by the `static initialization verdicts` component
@@ -30031,7 +30048,8 @@ Tests: `crates/kiln_ast/src/static_init.rs` (encoding round trip),
 same with the option on and off, `Ast::static_init_value`),
 `crates/kiln_driver/tests/late_definition_init.rs` (§25.1: programs whose
 initializer uses something defined later, with clang's IR and exit code,
-the words and the marks, each program split into a precompiled header,
+the words and the marks, each program split into a precompiled header
+with the option off and, for the marks, on,
 module units), `crates/kiln_driver/tests/static_init_rejected.rs` (the
 second fold).
 
