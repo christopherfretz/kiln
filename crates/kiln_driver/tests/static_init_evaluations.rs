@@ -17,8 +17,8 @@ const WORK: &str = "constexpr long work(long n) {\n  long s = 0;\n  \
                     for (long i = 0; i < n; ++i) s += i & 3;\n  return s;\n}\n\
                     extern int rt;\nconstexpr long N = 1000;\n";
 
-/// The evaluation steps of a run in mode `mode`.
-fn steps(dir: &Path, src: &str, mode: &[&str]) -> u64 {
+/// What `-fconstexpr-stats` writes for a run in mode `mode`.
+fn stats(dir: &Path, src: &str, mode: &[&str]) -> String {
     let file = dir.join("main.cpp");
     std::fs::write(&file, format!("{WORK}{src}\n")).unwrap();
     let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
@@ -28,8 +28,14 @@ fn steps(dir: &Path, src: &str, mode: &[&str]) -> u64 {
         .arg(&file)
         .output()
         .unwrap();
-    let err = String::from_utf8_lossy(&o.stderr);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(o.status.success(), "{src}: {err}");
+    err
+}
+
+/// The evaluation steps of a run in mode `mode`.
+fn steps(dir: &Path, src: &str, mode: &[&str]) -> u64 {
+    let err = stats(dir, src, mode);
     let count = |what: &str| -> u64 {
         let line = err.lines().find(|l| l.starts_with(what)).unwrap_or_else(|| panic!("{err}"));
         let n = line.split(' ').find_map(|w| {
@@ -142,4 +148,51 @@ fn once_per_instantiation() {
     }
     let programs: Vec<_> = programs.iter().map(|(s, a, b)| (s.as_str(), *a, *b)).collect();
     check("static_init_evaluations_template", &programs);
+}
+
+/// A trivial default constructor is not evaluated at the declaration unless
+/// the object needs destruction; each form next to it is.
+#[test]
+fn trivial_construction_not_evaluated() {
+    let dir = scratch::scratch("static_init_evaluations_trivial");
+    let trials = |src: &str| -> u64 {
+        let err = stats(&dir, src, &["-fsyntax-only"]);
+        let line = err.lines().find(|l| l.starts_with("constexpr: trials")).unwrap();
+        line.split(' ').find_map(|w| w.strip_prefix("count=")).unwrap().parse().unwrap()
+    };
+    let none = trials("");
+    let class = "struct P { int a, b; }; struct E {}; union U { int i; float f; };\n\
+                 struct B : P, E { P m[2]; U u; }; struct M { mutable int m; };\n";
+    for src in [
+        "P p;",
+        "static P p; P *q() { return &p; }",
+        "thread_local P p;",
+        "inline P p;",
+        "P a[1000];",
+        "P a[3][4];",
+        "extern P a[]; P a[3];",
+        "E e;",
+        "U u;",
+        "B b;",
+        "M m;",
+        "P p = P();",
+        "struct S { static P m; static inline B i; }; P S::m;",
+        "P &f() { static P l; return l; }",
+        "template <class T> T v; P *q = nullptr; int f() { return v<P>.a; }",
+    ] {
+        assert_eq!(trials(&format!("{class}{src}")), none, "{src}");
+    }
+    for src in [
+        "struct D { ~D(); int v; }; D d;",
+        "struct D { ~D(); int v; }; D d[2];",
+        "struct D { ~D(); }; struct H { D d; int v; }; H h;",
+        "struct I { int v = 1; }; I i;",
+        "struct I { mutable int v = 1; }; I i;",
+        "struct I { int v; I() : v(rt) {} }; I i;",
+        "struct I { int &r = rt; }; I i;",
+        "struct V { virtual void f(); int v; }; V v;",
+        "P p{};",
+    ] {
+        assert!(trials(&format!("{class}{src}")) > none, "{src}");
+    }
 }

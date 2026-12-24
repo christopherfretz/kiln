@@ -12679,7 +12679,8 @@ and a `const` non-volatile integral or enumeration variable with static
 storage (`fix_const_int_init`: a namespace-scope one, an out-of-line
 static data member definition, `const int S::y = 2;`), and in C++ any
 other variable of static or thread storage (`settle_static_init`,
-WP-5584, §25.1) whose initializer is not a scalar literal. The check
+WP-5584, §25.1) whose initializer is neither a scalar literal nor a
+trivial default constructor of an object without a destructor to run. The check
 runs where the initializer is: at the declaration, or, for a member of a
 class template specialization or a variable template specialization,
 when the initializer is instantiated (at its first use, at the end of
@@ -29386,9 +29387,14 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   The verdict is `v`'s own: the instantiations of a template that share
   one non-dependent initializer can differ (`kiln_codegen`
   `Folds::get_var`). `fold::prepass` evaluates in C++ only a variable
-  sema left `NotEvaluated`: a scalar literal, signed or converted, is not
-  evaluated at the declaration, as nothing declared later changes its
-  answer.
+  sema left `NotEvaluated`. Two initializers are not evaluated at the
+  declaration, as nothing declared later changes their answer: a scalar
+  literal, signed or converted, and a trivial default constructor of an
+  object that needs no destruction (`P p;`, `P p = P();`, `P a[1000];`).
+  An evaluation of the second would keep the layout and the evaluator's
+  description of every class in the object until the end of the unit. With
+  a destructor the object is evaluated, because its destruction is judged
+  at the declaration too.
 - **A constant whose template gets its definition later.** The verdict
   needs the value of the constants that `e` reads. An instantiation that
   shares the non-dependent `e` with its pattern names them again
@@ -29543,9 +29549,11 @@ Each variable is evaluated at most once for the verdict, at its
 declaration (§25.1), which writes `VarData.eval` (`Value(id)` or
 `NotConstant`; a resource limit writes nothing), as clang's
 `CheckCompleteVariableDeclaration` caches it. One still `NotEvaluated`
-at the end of the unit (a scalar literal, a variable read back from an
+at the end of the unit (a scalar literal, an object of a trivial default
+constructor that needs no destruction, a variable read back from an
 imported unit's image, one whose evaluation hit a limit) is evaluated and
-written then. Code
+written then. After a limit, something defined in between can change the
+answer (a gap, WP-5891; clang keeps the failure). Code
 generation emits a *constant* variable's value from `eval`, and reruns
 only the early-static fold (the same `Oven::fold_static_fallback` the
 decision ran).

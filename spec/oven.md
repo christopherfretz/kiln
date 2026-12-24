@@ -5261,6 +5261,8 @@ a statement expression) is materialized and its parts loaded.
   complex-to-bool is "either part non-zero"); `__real`/`__imag` as
   lvalues and rvalues; `__builtin_complex`; list initialization
   `{re, im}`; GNU imaginary constants (`2.0i`: a `+0` real part).
+  A list of one element holds the whole value, as in clang: `{1}` is
+  1 + 0i, and a complex element keeps both parts (WP-5584).
 - **Arithmetic (`complex.rs`, `Op::Cx`):** floating `*` and `/` follow C11
   Annex G as clang's `HandleComplexComplexMul`/`Div` do, on `APFloat`
   operators that never fail (NaN and infinity are values). Integer
@@ -5294,7 +5296,8 @@ a statement expression) is materialized and its parts loaded.
   and wider elements kiln keeps clang's Annex G formula, where GCC
   rounds correctly with MPC (an open question for M6).
 - Tests: `tests/conformance/ext.complex/constexpr.cpp`,
-  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`.
+  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`,
+  `one-element-list-run.cpp`.
 
 ### Exceptions — Landed (WP-357, WP-368)
 P3068 (C++26, `__cpp_constexpr_exceptions` 202411L): a throw-expression,
