@@ -1,0 +1,572 @@
+commit b2ede44aaca337ffee54d40836769b8c96369707
+Date:   Thu Dec 24 08:46:26 2026 -0500
+
+    WP-5852: Discard a local class's member functions with their statement
+    
+    What a member function of a local class in a discarded statement of
+    `if constexpr` names was odr-used: variables of templates it names were
+    started, and functions defined, although the class cannot be used outside
+    the statement. A default argument used beside the class then found its
+    variable queued behind them, so the two started in another order.
+    
+    A `return` in such a function still takes part in the deduction of its
+    return type.
+    
+    Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/changelog.d/wp-5852.md b/changelog.d/wp-5852.md
+index 2c56a811f3..21a316a311 100644
+--- a/changelog.d/wp-5852.md
++++ b/changelog.d/wp-5852.md
+@@ -10,6 +10,8 @@
+   19 it does, as in clang 19.
+ - A generic lambda in a discarded statement that nothing calls starts no
+   variable that its body names.
++- A member function of a local class in a discarded statement starts no
++  variable and defines no function that its body names.
+ - A member defaulted in a class template is `constexpr` in a specialization
+   only where the implicit one would be, or where it is declared so. Before,
+   kiln took every one as `constexpr`: before C++20, a `constexpr` function with
+diff --git a/crates/kiln_sema/src/stmt.rs b/crates/kiln_sema/src/stmt.rs
+index 1b9a65fc8d..029bd8bcde 100644
+--- a/crates/kiln_sema/src/stmt.rs
++++ b/crates/kiln_sema/src/stmt.rs
+@@ -181,9 +181,10 @@ pub struct FnState {
+     /// ([`Sema::in_discarded_statement`]).
+     pub(crate) discarded: u32,
+     /// The body of a local class's member function in a discarded
+-    /// statement of the enclosing function: from clang 22 a default
+-    /// argument or default member initializer it uses is discarded too
+-    /// ([`Sema::default_use_discarded`]).
++    /// statement of the enclosing function: what it names is not odr-used
++    /// either ([`Sema::in_discarded_statement`]), and from clang 22 a
++    /// default argument or default member initializer it uses is discarded
++    /// too ([`Sema::default_use_discarded`]).
+     pub(crate) in_discarded_class: bool,
+     /// The body of a lambda or of a local class's member function written
+     /// in a discarded statement of an enclosing function
+@@ -1109,16 +1110,17 @@ impl Sema<'_, '_> {
+     /// type needs ([temp.inst]/8). As in clang 21, the
+     /// constant-expressions, `if consteval` blocks and nested
+     /// `if constexpr` branches inside a discarded statement are
+-    /// discarded too; the body of a lambda or of a local class's member
+-    /// function is not (it has its own [`FnState`]).
++    /// discarded too, and so is the body of a local class's member
++    /// function; the body of a lambda is not (it has its own
++    /// [`FnState`]).
+     pub(crate) fn in_discarded_statement(&self) -> bool {
+-        self.func.as_ref().is_some_and(|f| f.discarded > 0)
++        self.func.as_ref().is_some_and(|f| f.discarded > 0 || f.in_discarded_class)
+     }
+ 
+     /// Whether what an expression built now names is named in the
+     /// definition of a template written in a discarded statement (a
+-    /// generic lambda, the statement's own lambdas and local classes when
+-    /// it is in a template): like the statement, the definition
++    /// generic lambda, or any lambda in the statement when that is in a
++    /// template): like the statement, the definition
+     /// instantiates nothing for it. An instantiation of the template,
+     /// whose body is a context of its own, does.
+     pub(crate) fn in_discarded_template(&self) -> bool {
+@@ -1151,13 +1153,15 @@ impl Sema<'_, '_> {
+         &mut self,
+         v: Option<DeclId>,
+         has_init: bool,
+-    ) -> (u32, u32, Option<DeclId>, Option<usize>, Option<usize>) {
++    ) -> (u32, (u32, bool), Option<DeclId>, Option<usize>, Option<usize>) {
+         let keep_discarded = self.clang_compat >= 22;
+-        let (quiet, discarded) = self.func.as_mut().map_or((0, 0), |f| {
++        let (quiet, discarded) = self.func.as_mut().map_or((0, (0, false)), |f| {
+             let keep = if keep_discarded { f.discarded } else { 0 };
+             let odr_keep = if keep_discarded || !has_init { f.discarded } else { 0 };
+             let quiet = std::mem::replace(&mut f.rt_quiet, keep);
+-            (quiet, std::mem::replace(&mut f.discarded, odr_keep))
++            let class = f.in_discarded_class;
++            f.in_discarded_class = class && (keep_discarded || !has_init);
++            (quiet, (std::mem::replace(&mut f.discarded, odr_keep), class))
+         });
+         let depr = std::mem::replace(&mut self.depr_init, v);
+         let depr_level = has_init.then(|| self.begin_delayed_init_deprecation(v));
+@@ -1170,7 +1174,7 @@ impl Sema<'_, '_> {
+         &mut self,
+         (quiet, discarded, depr, depr_level, access_level): (
+             u32,
+-            u32,
++            (u32, bool),
+             Option<DeclId>,
+             Option<usize>,
+             Option<usize>,
+@@ -1178,7 +1182,7 @@ impl Sema<'_, '_> {
+     ) {
+         if let Some(f) = self.func.as_mut() {
+             f.rt_quiet = quiet;
+-            f.discarded = discarded;
++            (f.discarded, f.in_discarded_class) = discarded;
+         } else {
+             let pending = std::mem::take(&mut self.volatile_assigns);
+             self.warn_volatile_assigns(pending);
+@@ -2069,8 +2073,10 @@ impl Sema<'_, '_> {
+             // A return in a discarded statement of a non-templated
+             // function takes no part in return type deduction
+             // ([dcl.spec.auto.general]/9, [stmt.if]/2) and, as in clang,
+-            // its operand is not converted to the deduced type.
+-            if self.in_discarded_statement() && !self.in_template() {
++            // its operand is not converted to the deduced type. One in a
++            // local class's member function there does take part (clang
++            // and GCC deduce `void` for it).
++            if self.func.as_ref().is_some_and(|f| f.discarded > 0) && !self.in_template() {
+                 let value = value.map(|e| self.act_on_full_expr(e));
+                 return self.builder().return_stmt(value, None, loc);
+             }
+diff --git a/crates/kiln_sema/src/templ/class.rs b/crates/kiln_sema/src/templ/class.rs
+index 6986fe7221..05fefa1abb 100644
+--- a/crates/kiln_sema/src/templ/class.rs
++++ b/crates/kiln_sema/src/templ/class.rs
+@@ -2731,7 +2731,7 @@ impl Sema<'_, '_> {
+     /// statement itself is no such use ([`Self::default_use_discarded`]).
+     pub(crate) fn var_use_held_back(&self, v: DeclId) -> bool {
+         let user = self.fn_saved.last().and_then(|s| s.func.as_ref());
+-        if self.func.is_none() && user.is_some_and(|f| f.discarded > 0) {
++        if self.func.is_none() && user.is_some_and(|f| f.discarded > 0 || f.in_discarded_class) {
+             return false;
+         }
+         match self.inst.undefined_var_uses.get(&v) {
+diff --git a/spec/sema-templates.md b/spec/sema-templates.md
+index 4e8979b57f..600c1000a1 100644
+--- a/spec/sema-templates.md
++++ b/spec/sema-templates.md
+@@ -7554,13 +7554,15 @@ after selection and on any odr-use:
+   used, and a variable not usable in constant expressions is not
+   instantiated. A deduced return type is still deduced at the reference.
+   Nested contexts (constant-expressions, `if consteval`, nested
+-  `if constexpr`) stay discarded; a lambda body does not. At compat 19 a
+-  written variable initializer is not discarded (clang 19/20). Tests:
+-  `stmt.if/discarded-statement-*.cpp`.
++  `if constexpr`, a local class's member functions, WP-5852) stay
++  discarded; a lambda body does not. At compat 19 a written variable
++  initializer is not discarded (clang 19/20). Tests:
++  `stmt.if/discarded-statement-*.cpp`,
++  `temp.inst/discarded-local-class-*.cpp`.
+ - **In a template definition written in a discarded statement**
+   (`Sema::in_discarded_template`, WP-5852: a generic lambda; in a template
+-  also the statement's plain lambdas and local classes) a variable is held
+-  back likewise. An instantiation that keeps the expression odr-uses it then
++  also the statement's plain lambdas) a variable is held back likewise. An
++  instantiation that keeps the expression odr-uses it then
+   (`var_use_held_back`, `reference_shared_decl`). Test:
+   `temp.inst/discarded-generic-lambda-start-run.cpp`. In any other template
+   definition a non-dependent name still queues the variable at once, although
+diff --git a/tests/conformance/temp.inst/discarded-local-class-order-cxx20-run.cpp b/tests/conformance/temp.inst/discarded-local-class-order-cxx20-run.cpp
+new file mode 100644
+index 0000000000..31a8df793d
+--- /dev/null
++++ b/tests/conformance/temp.inst/discarded-local-class-order-cxx20-run.cpp
+@@ -0,0 +1,82 @@
++// discarded-local-class-order-run.cpp's forms that are initialized alike in
++// C++20 (WP-5852): aggregates initialized with {} and default arguments.
++//@ expect: run
++//@ std: c++20
++extern "C" int printf(const char *, ...);
++int order[40], n;
++int start(int i) { return order[n++] = i; }
++template <int N> struct Id {};
++template <class T> struct X;
++template <int N> struct X<Id<N>> { static int m; };
++template <int N> int X<Id<N>>::m = start(N);
++template <class T> int g() { return X<T>::m; }
++struct Any {
++  int *p;
++  template <class T> Any(T) : p(&X<T>::m) {}
++};
++template <class T> int gd(T, int = g<T>()) { return 0; }
++template <class T> struct G { Any any = T(); };
++template <class T> struct NG { G<T> g{}; };
++template <class T> int hh(T, int = gd(T())) { return 0; }
++
++inline void discarded1() {
++  if constexpr (false) {
++    G<Id<1>> v{};
++    struct R { int f() { return g<Id<2>>(); } };
++  }
++}
++inline void discarded2() {
++  if constexpr (false) {
++    NG<Id<3>> v{};
++    struct R { int f() { return g<Id<4>>(); } };
++  }
++}
++inline void discarded3() {
++  if constexpr (false) {
++    gd(Id<5>());
++    struct R { int f() { return g<Id<6>>(); } };
++  }
++}
++inline void discarded4() {
++  if constexpr (false) {
++    hh(Id<7>());
++    struct R { int f() { return g<Id<8>>(); } };
++  }
++}
++inline void discarded5() {
++  if constexpr (false) {
++    struct Q { int f() { return gd(Id<9>()); } };
++    struct R { int f() { return g<Id<10>>(); } };
++  }
++}
++void later1() {
++  G<Id<1>> v{};
++  struct R { int f() { return g<Id<2>>(); } };
++}
++void later2() {
++  NG<Id<3>> v{};
++  struct R { int f() { return g<Id<4>>(); } };
++}
++void later3() {
++  gd(Id<5>());
++  struct R { int f() { return g<Id<6>>(); } };
++}
++void later4() {
++  hh(Id<7>());
++  struct R { int f() { return g<Id<8>>(); } };
++}
++void later5() {
++  struct Q { int f() { return gd(Id<9>()); } };
++  struct R { int f() { return g<Id<10>>(); } };
++}
++
++int main() {
++  int at[11] = {}, bad = 0;
++  for (int i = 0; i < n; ++i) at[order[i]] = i + 1;
++  for (int k = 1; k <= 5; ++k)
++    if (!at[2 * k - 1] || at[2 * k - 1] > at[2 * k]) {
++      printf("%d: at %d and %d\n", k, at[2 * k - 1], at[2 * k]);
++      bad = 1;
++    }
++  return bad;
++}
+diff --git a/tests/conformance/temp.inst/discarded-local-class-order-noexcept-run.cpp b/tests/conformance/temp.inst/discarded-local-class-order-noexcept-run.cpp
+new file mode 100644
+index 0000000000..35dff118c1
+--- /dev/null
++++ b/tests/conformance/temp.inst/discarded-local-class-order-noexcept-run.cpp
+@@ -0,0 +1,39 @@
++// discarded-local-class-order-run.cpp for a defaulted constructor declared
++// noexcept (WP-5852).
++//@ expect: run
++//@ std: c++17
++extern "C" int printf(const char *, ...);
++int order[40], n;
++int start(int i) { return order[n++] = i; }
++template <int N> struct Id {};
++template <class T> struct X;
++template <int N> struct X<Id<N>> { static int m; };
++template <int N> int X<Id<N>>::m = start(N);
++template <class T> int g() { return X<T>::m; }
++struct Any {
++  int *p;
++  template <class T> Any(T) : p(&X<T>::m) {}
++};
++template <class T> struct Bn { Any any = T(); int z; Bn() noexcept = default; };
++
++inline void discarded1() {
++  if constexpr (false) {
++    Bn<Id<1>> v;
++    struct R { int f() { return g<Id<2>>(); } };
++  }
++}
++void later1() {
++  Bn<Id<1>> v;
++  struct R { int f() { return g<Id<2>>(); } };
++}
++
++int main() {
++  int at[3] = {}, bad = 0;
++  for (int i = 0; i < n; ++i) at[order[i]] = i + 1;
++  for (int k = 1; k <= 1; ++k)
++    if (!at[2 * k - 1] || at[2 * k - 1] > at[2 * k]) {
++      printf("%d: at %d and %d\n", k, at[2 * k - 1], at[2 * k]);
++      bad = 1;
++    }
++  return bad;
++}
+diff --git a/tests/conformance/temp.inst/discarded-local-class-order-run.cpp b/tests/conformance/temp.inst/discarded-local-class-order-run.cpp
+new file mode 100644
+index 0000000000..e31302d9da
+--- /dev/null
++++ b/tests/conformance/temp.inst/discarded-local-class-order-run.cpp
+@@ -0,0 +1,183 @@
++// [stmt.if]/2, [basic.def.odr]/10 (WP-5852): a member function of a local class
++// in a discarded statement is discarded too, so what it names is not started,
++// nor started before what a default argument or default member initializer
++// used beside it names, if both are used later. 14 forms of that default use,
++// each with a local class. The later uses start the two variables of each form
++// in their own order.
++//@ expect: run
++//@ std: c++17
++extern "C" int printf(const char *, ...);
++int order[40], n;
++int start(int i) { return order[n++] = i; }
++template <int N> struct Id {};
++template <class T> struct X;
++template <int N> struct X<Id<N>> { static int m; };
++template <int N> int X<Id<N>>::m = start(N);
++template <class T> int g() { return X<T>::m; }
++struct Any {
++  int *p;
++  template <class T> Any(T) : p(&X<T>::m) {}
++};
++template <class T> int gd(T, int = g<T>()) { return 0; }
++template <class T> struct A { Any any = T(); int z; };
++template <class T> struct B { Any any = T(); int z; B() = default; };
++template <class T> struct G { Any any = T(); };
++template <class T> struct MA { A<T> a; };
++template <class T> struct MB { B<T> b; };
++template <class T> struct MBd { B<T> b; MBd() = default; };
++template <class T> struct DB : B<T> {};
++template <class T> struct DBd : B<T> { DBd() = default; };
++template <class T> struct NG { G<T> g{}; };
++template <class T> int hh(T, int = gd(T())) { return 0; }
++
++inline void discarded1() {
++  if constexpr (false) {
++    A<Id<1>> v;
++    struct R { int f() { return g<Id<2>>(); } };
++  }
++}
++inline void discarded2() {
++  if constexpr (false) {
++    B<Id<3>> v;
++    struct R { int f() { return g<Id<4>>(); } };
++  }
++}
++inline void discarded3() {
++  if constexpr (false) {
++    MB<Id<5>> v;
++    struct R { int f() { return g<Id<6>>(); } };
++  }
++}
++inline void discarded4() {
++  if constexpr (false) {
++    MBd<Id<7>> v;
++    struct R { int f() { return g<Id<8>>(); } };
++  }
++}
++inline void discarded5() {
++  if constexpr (false) {
++    DB<Id<9>> v;
++    struct R { int f() { return g<Id<10>>(); } };
++  }
++}
++inline void discarded6() {
++  if constexpr (false) {
++    DBd<Id<11>> v;
++    struct R { int f() { return g<Id<12>>(); } };
++  }
++}
++inline void discarded7() {
++  if constexpr (false) {
++    MA<Id<13>> v;
++    struct R { int f() { return g<Id<14>>(); } };
++  }
++}
++inline void discarded8() {
++  if constexpr (false) {
++    G<Id<15>> v{};
++    struct R { int f() { return g<Id<16>>(); } };
++  }
++}
++inline void discarded9() {
++  if constexpr (false) {
++    NG<Id<17>> v{};
++    struct R { int f() { return g<Id<18>>(); } };
++  }
++}
++inline void discarded10() {
++  if constexpr (false) {
++    (void)B<Id<19>>();
++    struct R { int f() { return g<Id<20>>(); } };
++  }
++}
++inline void discarded11() {
++  if constexpr (false) {
++    (void)new B<Id<21>>;
++    struct R { int f() { return g<Id<22>>(); } };
++  }
++}
++inline void discarded12() {
++  if constexpr (false) {
++    gd(Id<23>());
++    struct R { int f() { return g<Id<24>>(); } };
++  }
++}
++inline void discarded13() {
++  if constexpr (false) {
++    hh(Id<25>());
++    struct R { int f() { return g<Id<26>>(); } };
++  }
++}
++inline void discarded14() {
++  if constexpr (false) {
++    struct Q { int f() { return gd(Id<27>()); } };
++    struct R { int f() { return g<Id<28>>(); } };
++  }
++}
++void later1() {
++  A<Id<1>> v;
++  struct R { int f() { return g<Id<2>>(); } };
++}
++void later2() {
++  B<Id<3>> v;
++  struct R { int f() { return g<Id<4>>(); } };
++}
++void later3() {
++  MB<Id<5>> v;
++  struct R { int f() { return g<Id<6>>(); } };
++}
++void later4() {
++  MBd<Id<7>> v;
++  struct R { int f() { return g<Id<8>>(); } };
++}
++void later5() {
++  DB<Id<9>> v;
++  struct R { int f() { return g<Id<10>>(); } };
++}
++void later6() {
++  DBd<Id<11>> v;
++  struct R { int f() { return g<Id<12>>(); } };
++}
++void later7() {
++  MA<Id<13>> v;
++  struct R { int f() { return g<Id<14>>(); } };
++}
++void later8() {
++  G<Id<15>> v{};
++  struct R { int f() { return g<Id<16>>(); } };
++}
++void later9() {
++  NG<Id<17>> v{};
++  struct R { int f() { return g<Id<18>>(); } };
++}
++void later10() {
++  (void)B<Id<19>>();
++  struct R { int f() { return g<Id<20>>(); } };
++}
++void later11() {
++  (void)new B<Id<21>>;
++  struct R { int f() { return g<Id<22>>(); } };
++}
++void later12() {
++  gd(Id<23>());
++  struct R { int f() { return g<Id<24>>(); } };
++}
++void later13() {
++  hh(Id<25>());
++  struct R { int f() { return g<Id<26>>(); } };
++}
++void later14() {
++  struct Q { int f() { return gd(Id<27>()); } };
++  struct R { int f() { return g<Id<28>>(); } };
++}
++
++int main() {
++  int at[29] = {}, bad = 0;
++  for (int i = 0; i < n; ++i) at[order[i]] = i + 1;
++  for (int k = 1; k <= 14; ++k)
++    if (!at[2 * k - 1] || at[2 * k - 1] > at[2 * k]) {
++      printf("%d: at %d and %d\n", k, at[2 * k - 1], at[2 * k]);
++      bad = 1;
++    }
++  return bad;
++}
+diff --git a/tests/conformance/temp.inst/discarded-local-class-start-run.cpp b/tests/conformance/temp.inst/discarded-local-class-start-run.cpp
+new file mode 100644
+index 0000000000..8b5a87b775
+--- /dev/null
++++ b/tests/conformance/temp.inst/discarded-local-class-start-run.cpp
+@@ -0,0 +1,86 @@
++// [stmt.if]/2, [basic.def.odr]/10 (WP-5852): the member functions of a local
++// class in a discarded statement are discarded with it: what they name is not
++// started, called there or not. A lambda in one is a context of its own, as in
++// the statement itself. A local class in a branch that is taken, or is in the
++// specialization, starts what it names. In clang 19 the initializer of a
++// variable is not discarded, there as in the statement itself.
++//@ expect: run
++//@ std: c++17
++//@ strict-diags
++extern "C" int printf(const char *, ...);
++int started;
++int start(int i) {
++  started |= 1 << i;
++  return i;
++}
++int use(int i) { return i; }
++template <int N> struct X { static int m; };
++template <int N> int X<N>::m = start(N);
++template <int N> struct Inline {
++  static inline int m = start(N);
++};
++template <int N> int v = start(N);
++template <int N> int g() { return X<N>::m; }
++struct Base {
++  virtual int f() { return 0; }
++};
++
++inline int discarded() {
++  if constexpr (false) {
++    struct Never {
++      int f() { return X<16>::m + Inline<17>::m + v<18> + g<19>(); }
++    };
++    struct Q : Base {
++      int i;
++      Q() : i(X<20>::m) {}
++      int f() override { return v<21>; }
++      static int s() { return Inline<22>::m; }
++      operator bool() { return g<23>() != 0; }
++      struct R {
++        int h() { return X<24>::m; }
++      };
++      int variable() {
++        int i = v<25>;
++        return i;
++      }
++      int lambda() {
++        return [] { return v<1>; }() + [](auto) { return Inline<2>::m; }(0);
++      }
++    };
++    Q q;
++    use(q.f() + Q::s() + q + Q::R().h() + q.variable() + q.lambda());
++  }
++  return 0;
++}
++inline int taken() {
++  if constexpr (true) {
++    struct Q {
++      int f() { return X<3>::m + Inline<4>::m; }
++    };
++    return Q().f();
++  }
++  return 0;
++}
++template <class T> int depends() {
++  if constexpr (sizeof(T) == 1) {
++    struct Q {
++      int f() { return X<5>::m + Inline<6>::m + g<7>(); }
++    };
++    return Q().f();
++  } else {
++    struct Q {
++      int f() { return v<sizeof(T) + 25>; }
++    };
++    return Q().f();
++  }
++}
++
++int main() {
++  int want = 0xfe;
++#if __clang_major__ < 22
++  want |= 1 << 25;
++#endif
++  int sum = discarded() + taken() + depends<char>();
++  if (started != want) printf("started %x, want %x\n", started, want);
++  return started != want || sum != 25;
++}

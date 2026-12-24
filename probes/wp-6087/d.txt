@@ -1,0 +1,7 @@
+CStyleCastExpr	e34.cpp	306	335
+LambdaExpr	e34.cpp	312	335
+ExprWithCleanups	e34.cpp	326	331
+CXXBindTemporaryExpr	e34.cpp	326	331
+ParenExpr	e34.cpp	326	331
+CXXBindTemporaryExpr	e34.cpp	327	330
+CXXTemporaryObjectExpr	e34.cpp	327	330

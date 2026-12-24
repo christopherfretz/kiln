@@ -1,0 +1,50 @@
+diff --git a/crates/kiln_codegen/src/module.rs b/crates/kiln_codegen/src/module.rs
+index 65e35b514f..658089e836 100644
+--- a/crates/kiln_codegen/src/module.rs
++++ b/crates/kiln_codegen/src/module.rs
+@@ -1721,7 +1721,9 @@ impl<'a> Cg<'a> {
+         if ext && v.init.is_none() || ast.is_member_spec_declaration(d) {
+             return Ok(());
+         }
+-        if matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))) {
++        if matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
++            || self.uninstantiated_var_spec(d)
++        {
+             return Ok(());
+         }
+         // C tentative definitions (C23 6.9.2p2): the definition with an
+@@ -2024,6 +2026,26 @@ impl<'a> Cg<'a> {
+         })
+     }
+ 
++    /// Whether `d` is an implicit variable template specialization whose
++    /// definition was not instantiated, as nothing odr-uses it: one named
++    /// in a discarded statement, by a member function of a local class
++    /// that a friend made usable outside. Uses name the external symbol.
++    /// The instantiated initializer tells: one that its template writes, or
++    /// a class type's constructor call. A specialization with neither is
++    /// zero-initialized storage whatever the unit instantiated.
++    fn uninstantiated_var_spec(&self, d: DeclId) -> bool {
++        let ast = self.ast;
++        let has_init = |x: DeclId| ast.decls.var(x).is_some_and(|v| v.init.is_some());
++        !has_init(d)
++            && ast.spec_info(d).is_some_and(|(_, s)| {
++                s.kind == SpecKind::ImplicitInstantiation
++                    && (ast.redecls_of(s.from).any(has_init)
++                        || std::iter::successors(ast.decls.get(d).ty(), |&t| self.array_elem(t))
++                            .last()
++                            .is_some_and(|t| ast.types.as_record(t).is_some()))
++            })
++    }
++
+     /// The definition of static data member `first` of an implicitly
+     /// instantiated class template specialization, or of an implicit
+     /// specialization of a member variable template, which no walk of the
+@@ -2066,6 +2088,7 @@ impl<'a> Cg<'a> {
+                 && !n.has(DeclFlags::DEPENDENT_CTX)
+                 && (self.discardable_var(r) || !self.owned_by_imported_unit(r))
+                 && defines
++                && !self.uninstantiated_var_spec(r)
+                 && ast
+                     .decls
+                     .var(r)

@@ -1,0 +1,47 @@
+e01 f(C{C{}})
+e02 f(a, C{(C{})})
+e03 f(C{(C{})})
+e04 f(C((C{})))
+e05 m.g(C{C{}})
+e06 f(G{G{}})
+e07 f(B<Id<21>>())
+e08 f(B<Id<21>>{})
+e09 (void)new B<Id<21>>
+e10 (void)new B<Id<21>>()
+e11 (void)new B<Id<21>>{}
+e12 (void)new B<Id<21>>(1)
+e13 (void)new B<Id<21>>{1}
+e14 (void)new Ag<Id<21>>
+e15 (void)new C{C{}}
+e16 (void)new C{(C{})}
+e17 (void)new C(C{})
+e18 (void)new B<Id<21>>[3]
+e19 (void)new B<Id<21>>[3]{}
+e20 (void)new (&c) C{C{}}
+e21 (void)C{C{}}
+e22 (void)C{(C{})}
+e23 (void)(k ? C{} : C{(C{})})
+e24 (void)(k ? C{} : C{C{}})
+e25 (void)(k ? C{(C{})} : C{})
+e26 C v = C{(C{})}; (void)v
+e27 C v{(C{})}; (void)v
+e28 C v[2] = {C{(C{})}, C{C{}}}; (void)v
+e29 throw C{(C{})}
+e30 (void)sizeof(B<Id<21>>)
+e31 (void)sizeof(new B<Id<21>>)
+e32 delete new B<Id<21>>
+e33 (void)static_cast<C>(C{(C{})})
+e34 (void)[] { return C{(C{})}; }
+e35 (void)new (p) C{C{}}
+e36 c = C{(C{})}
+e37 c + C{(C{})}
+e38 !C{(C{})}
+e39 (a, C{(C{})})
+e40 C v = k ? C{} : C{(C{})}; (void)v
+e41 f(k ? C{} : C{(C{})})
+e42 f(a, new B<Id<21>> ? c : c)
+e43 bool q = a == 1 && new B<Id<21>>; (void)q
+e44 void *w = new B<Id<21>>; (void)w
+e45 (void)C{1}
+e46 (void)C{C()}
+e47 C{(C{})}.n
