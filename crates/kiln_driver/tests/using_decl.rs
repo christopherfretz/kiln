@@ -94,8 +94,8 @@ fn clang(test: &str, path: &Path, compat: &str, expect: Oracle) {
         };
     let diagnostics = String::from_utf8_lossy(&output.stderr);
     match expect {
-        Oracle::Error(text) => assert!(
-            !output.status.success() && diagnostics.contains(text),
+        Oracle::Error(wanted) => assert!(
+            !output.status.success() && diagnostics.contains(wanted),
             "{compiler} on {}: {diagnostics}",
             path.display()
         ),
