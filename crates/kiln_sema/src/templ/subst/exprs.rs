@@ -21,6 +21,7 @@ use crate::class::{ObjectClassQualifier, PatternObject};
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
 use crate::templ::args::ArgLookup;
+use crate::written_member_root::ObjectClassAnswer;
 
 /// Outcome of expanding a `CXXDependentScopeMemberExpr`'s definition-time
 /// found set (`TemplateTables::dependent_member_found`, WP-4869 / WP-4920).
@@ -2170,6 +2171,7 @@ impl Substituter<'_, '_, '_> {
                 let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                 let saved_nns = self.take_failed_nns();
                 let mut in_class = None;
+                let mut object = None;
                 let relooked = if self.relook_applies(relook, base, arrow) {
                     match self.member_object_for_qualifier(e, base, arrow, loc) {
                         Ok(v) => (base, arrow) = v,
@@ -2180,12 +2182,19 @@ impl Substituter<'_, '_, '_> {
                         }
                     }
                     match self.relook_member_root(q, base, arrow, at) {
-                        Ok(RelookedRoot::Other(v)) => Some(v),
+                        Ok(RelookedRoot::Other(v, class)) => {
+                            object = class.map(ObjectClassAnswer::Found);
+                            Some(v)
+                        }
                         Ok(RelookedRoot::Same(same)) => {
+                            object = same.class.map(ObjectClassAnswer::Found);
                             in_class = Some(same);
                             None
                         }
-                        Ok(RelookedRoot::NotInClass) => None,
+                        Ok(RelookedRoot::NotInClass(class)) => {
+                            object = class.map(ObjectClassAnswer::Missed);
+                            None
+                        }
                         Err(err) => {
                             self.failed_nns = saved_nns;
                             self.poison_req_key();
@@ -2196,16 +2205,18 @@ impl Substituter<'_, '_, '_> {
                 } else {
                     None
                 };
+                let mut kept = None;
                 if relooked.is_none() {
-                    root = self.sema.member_root_of(e, q, base, arrow);
-                    // The rebuilt access has the rows `root` says. It says
+                    kept = self.sema.member_root_of(e, q, base, arrow);
+                    // The rebuilt access has the rows `kept` says. It says
                     // nothing of a name the template itself declares.
-                    if root.is_none()
+                    if kept.is_none()
                         && let Some(same) = in_class
                     {
                         self.sema.note_written_spec_root_in_class(e, same);
                     }
                 }
+                root = self.sema.member_root_state(e, kept, object);
                 let res = match relooked {
                     Some((ctx, nns)) => Ok(crate::using::Qualifier { ctx, nns, loc: at }),
                     None => self.member_qualifier(e, q, base, arrow, at),
@@ -3349,7 +3360,7 @@ impl Substituter<'_, '_, '_> {
         let mut cur = n;
         while let Some(p) = self.sema.ast.types.nns_prefix(cur) {
             if chain.len() > 64 {
-                return Ok(RelookedRoot::NotInClass);
+                return Ok(RelookedRoot::NotInClass(None));
             }
             chain.push(p);
             cur = p;
@@ -3357,19 +3368,19 @@ impl Substituter<'_, '_, '_> {
         chain.reverse();
         let root = chain[0];
         let Some(name) = self.sema.nns_component_name(root) else {
-            return Ok(RelookedRoot::NotInClass);
+            return Ok(RelookedRoot::NotInClass(None));
         };
         if !chain[1..].iter().all(|&c| self.later_component_kind(c).is_some()) {
-            return Ok(RelookedRoot::NotInClass);
+            return Ok(RelookedRoot::NotInClass(None));
         }
         let bt = self.sema.ety(base);
         let t = &self.sema.ast.types;
         let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) };
-        let Some(obj) = obj else { return Ok(RelookedRoot::NotInClass) };
+        let Some(obj) = obj else { return Ok(RelookedRoot::NotInClass(None)) };
         let class = t.as_record(obj);
         let (entity, found) = match self.sema.lookup_substituted_object_qualifier(obj, name) {
             ObjectClassQualifier::NotFound | ObjectClassQualifier::NotKnown => {
-                return Ok(RelookedRoot::NotInClass);
+                return Ok(RelookedRoot::NotInClass(class));
             }
             ObjectClassQualifier::Found { entity, found } => (Some(entity), found),
             // Diagnosed below.
@@ -3406,7 +3417,7 @@ impl Substituter<'_, '_, '_> {
             q = self.relook_member_component(q, comp, loc)?;
             self.note_relooked(q.1);
         }
-        Ok(RelookedRoot::Other(q))
+        Ok(RelookedRoot::Other(q, class))
     }
 
     /// What a later component of a member qualifier is looked up as when
@@ -3914,12 +3925,17 @@ impl Substituter<'_, '_, '_> {
         };
         let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
         let s = match self.relook_member_root(scope, base, arrow, at)? {
-            RelookedRoot::Other(s) => s,
+            RelookedRoot::Other(s, _) => s,
             RelookedRoot::Same(same) => {
                 self.sema.note_written_spec_root_in_class(e, same);
                 return Ok(RelookedDtor::Object(base, arrow));
             }
-            RelookedRoot::NotInClass => return Ok(RelookedDtor::Object(base, arrow)),
+            RelookedRoot::NotInClass(class) => {
+                if let Some(class) = class {
+                    self.sema.note_written_spec_root_missed(e, scope, (base, arrow), class);
+                }
+                return Ok(RelookedDtor::Object(base, arrow));
+            }
         };
         let q = self.sema.unelaborated(destroyed);
         let qn =
@@ -6429,13 +6445,13 @@ enum LaterComponent {
 /// What the first component of a member access's qualifier names in the
 /// class of the substituted object ([`Substituter::relook_member_root`]).
 enum RelookedRoot {
-    /// Nothing, or it is not looked up there: the definition's specifier
-    /// stands.
-    NotInClass,
+    /// Nothing, in this class and its bases, or it is not looked up there
+    /// (`None`): the definition's specifier stands.
+    NotInClass(Option<DeclId>),
     /// What the definition found: the definition's specifier stands.
     Same(RootInClass),
-    /// Something else: the specifier's scope, formed again.
-    Other((DeclId, NnsId)),
+    /// Something else: the specifier's scope, formed again, and the class.
+    Other((DeclId, NnsId), Option<DeclId>),
 }
 
 /// The first component of a member access's qualifier found in the class of

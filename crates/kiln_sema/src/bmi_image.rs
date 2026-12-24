@@ -306,7 +306,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// a member access's qualifier in the object's class at the instantiation:
 /// stored patterns, bodies and values of an older image can name what the
 /// definition found.
-/// Version 9001 (WP-5661) has the layout of 306 with other rows: proven
+/// Version 9001 (WP-5661) carries `missed_class` (after `routes`) in the
+/// per-specialization and keyed rows of `refs`, and other rows: proven
 /// routes for member qualifiers on objects of a local class, definition-only
 /// routes for a type named first on an object of dependent type, and the
 /// qualifier rows of specializations that keep the definition's names.

@@ -3475,6 +3475,7 @@ impl WrittenRefs {
                 l.push_str(" key=");
                 l.push_str(&headers[id.index()]);
                 Self::dump_naming_class(sr.entity, sr.naming_class, ast, names, pos, &mut l);
+                Self::dump_missed_class(sr.missed_class, ast, names, pos, &mut l);
                 dump_rewrite_flags(sr.flags, &mut l);
                 if sr.how != sr.default_how(r) {
                     l.push_str(" how=");
@@ -4410,6 +4411,7 @@ mod tests {
             adl: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             routes: None,
             flags: 0,
             how: RefLookup::Unqualified,
@@ -4479,6 +4481,7 @@ mod tests {
             entry: name,
             entity: None,
             naming_class: Some(naming),
+            missed_class: None,
             flags: REF_UNRESOLVED,
             how: RefLookup::None,
             ..row(name, naming.index())
@@ -4728,11 +4731,11 @@ mod tests {
     }
 
     /// spec/ast.md §18.14.1, §18.14.2: a key is 24 bytes and a keyed row is
-    /// 32 bytes.
+    /// 36 bytes.
     #[test]
     fn sizes() {
         assert_eq!(size_of::<SubstKey>(), 24);
-        assert_eq!(size_of::<SubstRef>(), 32);
+        assert_eq!(size_of::<SubstRef>(), 36);
         // §18.14.10: a root slot is 12 bytes, a root's span 8.
         assert_eq!(size_of::<RootSlot>(), 12);
     }
@@ -5587,6 +5590,7 @@ mod tests {
                     adl: None,
                     udir: None,
                     naming_class: None,
+                    missed_class: None,
                     routes: None,
                     flags: 0,
                     how: RefLookup::Unqualified,
@@ -5649,6 +5653,7 @@ mod tests {
             adl: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             routes: None,
             flags: 0,
             how: RefLookup::Unqualified,
@@ -5662,6 +5667,7 @@ mod tests {
             adl: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             routes: None,
             flags: 0,
             how: RefLookup::Unqualified,
@@ -5829,6 +5835,7 @@ mod tests {
             adl: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             routes: None,
             flags: 0,
             how: RefLookup::Unqualified,

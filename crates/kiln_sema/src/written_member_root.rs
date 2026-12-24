@@ -44,9 +44,30 @@ pub(crate) enum MemberRoot {
     Kept,
 }
 
-/// [`MemberRoot`] of the access being substituted, by the entry of the
-/// qualifier's first component.
-pub(crate) type MemberRootOf = Option<(WrittenRefId, MemberRoot)>;
+/// What the class of the substituted object, asked before the scopes of the
+/// definition, says of the first name of the access's qualifier.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ObjectClassAnswer {
+    /// The name was looked up in this class and its bases and not found.
+    Missed(DeclId),
+    /// This class or a base of it has the name, and the access uses it.
+    Found(DeclId),
+}
+
+/// What is known of the first component of the qualifier of the member
+/// access being substituted.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MemberRootState {
+    /// The component's entry.
+    root: WrittenRefId,
+    /// Set when the access keeps the definition's qualifier.
+    kept: Option<MemberRoot>,
+    /// `None` when the name was not looked up in the object's class.
+    object: Option<ObjectClassAnswer>,
+}
+
+/// [`MemberRootState`] of the access being substituted.
+pub(crate) type MemberRootOf = Option<MemberRootState>;
 
 impl Sema<'_, '_> {
     /// The first component of `w`'s qualifier, `None` for no qualifier and
@@ -94,7 +115,7 @@ impl Sema<'_, '_> {
         nns: NnsId,
         base: ExprId,
         arrow: bool,
-    ) -> MemberRootOf {
+    ) -> Option<MemberRoot> {
         let refs = &self.ast.written_refs;
         if !refs.has_pattern_nodes() {
             return None;
@@ -132,10 +153,10 @@ impl Sema<'_, '_> {
         );
         self.note_member_bits_read(&found.decls, &found.found);
         if found.ambiguity.is_some() {
-            return Some((root, MemberRoot::Kept));
+            return Some(MemberRoot::Kept);
         }
         let (Some(&d), Some(&via)) = (found.decls.first(), found.found.first()) else {
-            return Some((root, MemberRoot::Definition));
+            return Some(MemberRoot::Definition);
         };
         let answer = if self.qualifier_target(d) == self.qualifier_target(entity) {
             MemberRoot::InClass {
@@ -146,7 +167,7 @@ impl Sema<'_, '_> {
         } else {
             MemberRoot::Kept
         };
-        Some((root, answer))
+        Some(answer)
     }
 
     /// The namespace, class, enumeration or template the declaration `d`
@@ -162,8 +183,65 @@ impl Sema<'_, '_> {
     /// The [`MemberRoot`] for the qualifier chain that ends at `w`'s
     /// qualifier, when the access being substituted is the one it is in.
     pub(crate) fn member_root_for(&self, w: WrittenRefId) -> Option<MemberRoot> {
-        let (root, answer) = self.templ.member_root?;
-        (self.written_qualifier_root(w) == Some(root)).then_some(answer)
+        let state = self.templ.member_root?;
+        (self.written_qualifier_root(w) == Some(state.root)).then_some(state.kept?)
+    }
+
+    /// The state of member access `pattern` for its rows: `kept` from
+    /// [`Self::member_root_of`] and what the object's class answered.
+    pub(crate) fn member_root_state(
+        &self,
+        pattern: ExprId,
+        kept: Option<MemberRoot>,
+        object: Option<ObjectClassAnswer>,
+    ) -> MemberRootOf {
+        if kept.is_none() && object.is_none() {
+            return None;
+        }
+        let refs = &self.ast.written_refs;
+        if !refs.has_pattern_nodes() {
+            return None;
+        }
+        let root = self.written_qualifier_root(refs.pattern_entry(PatternNode::Expr(pattern))?)?;
+        Some(MemberRootState { root, kept, object })
+    }
+
+    /// What the class of the object answered for the name of entry `w`, when
+    /// `w` is the first component of the qualifier being substituted. Every
+    /// row of a first component gets its `missed_class` from here.
+    pub(crate) fn object_class_answer(&self, w: WrittenRefId) -> Option<ObjectClassAnswer> {
+        let state = self.templ.member_root?;
+        (state.root == w).then_some(state.object?)
+    }
+
+    /// The row of the first component of the qualifier `nns` of the pseudo
+    /// destructor access `pattern` (`p->S::F::~Q()`), which the class of the
+    /// object, `class`, was asked for without a result.
+    pub(crate) fn note_written_spec_root_missed(
+        &mut self,
+        pattern: ExprId,
+        nns: NnsId,
+        (base, arrow): (ExprId, bool),
+        class: DeclId,
+    ) {
+        let kept = self.member_root_of(pattern, nns, base, arrow);
+        let object = Some(ObjectClassAnswer::Missed(class));
+        let Some(state) = self.member_root_state(pattern, kept, object) else { return };
+        let node = PatternNode::Expr(pattern);
+        let Some(w) = self.ast.written_refs.pattern_entry(node) else { return };
+        let keys = self.written_row_keys(w, Some(node));
+        if keys.spec.is_none() && keys.key.is_none() {
+            return;
+        }
+        let mut first = nns;
+        while let Some(p) = self.ast.types.nns_prefix(first) {
+            first = p;
+        }
+        let saved = self.templ.member_root.replace(state);
+        if let Some(answer) = kept {
+            self.push_member_root_row(state.root, first, answer, keys);
+        }
+        self.templ.member_root = saved;
     }
 
     /// The row of qualifier component `qid`, which the definition bound and

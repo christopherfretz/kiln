@@ -1184,6 +1184,7 @@ mod tests {
             routes: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             flags: 0,
             how: RefLookup::Unqualified,
         };

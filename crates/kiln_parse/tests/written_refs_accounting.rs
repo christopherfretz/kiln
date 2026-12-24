@@ -1353,6 +1353,7 @@ fn definition_sets(name: &str, src: &str) -> Option<SetReport> {
             routes: r.routes,
             udir: r.udir,
             naming_class: r.naming_class,
+            missed_class: r.missed_class,
             flags: r.flags,
             how: r.how,
             unkeyed: 0,

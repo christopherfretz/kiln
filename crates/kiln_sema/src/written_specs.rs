@@ -23,6 +23,7 @@ use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
 use crate::templ::written::WrittenKey;
 use crate::written_keys::{RowKeys, attempt_rows_cover, deduction_key_covers_occurrence};
+use crate::written_member_root::ObjectClassAnswer;
 use crate::written_refs::Target;
 
 /// What [`Sema::push_written_spec_with`] recorded: the per-specialization
@@ -3140,6 +3141,21 @@ impl Sema<'_, '_> {
         self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, routes)
     }
 
+    /// The class of the object was asked first for the name of `row`, the
+    /// first component of a member access's qualifier: the row says so,
+    /// either as the class that does not have the name or as the class it
+    /// was found through (spec/ast.md §18.9.1).
+    fn apply_object_class_answer(&self, row: &mut SpecRef) {
+        match self.object_class_answer(row.entry) {
+            Some(ObjectClassAnswer::Missed(c)) => row.missed_class = Some(self.ast.first(c)),
+            Some(ObjectClassAnswer::Found(c)) if row.entity.is_some() => {
+                row.how = RefLookup::Member;
+                row.naming_class = Some(self.ast.first(c));
+            }
+            Some(ObjectClassAnswer::Found(_)) | None => {}
+        }
+    }
+
     /// [`Self::push_written_spec`] with a dependent operator's facts
     /// (spec/ast.md §18.13.6): `flags` (`REWRITTEN`, `REVERSED`,
     /// `SPEC_BUILTIN`, which makes the row entity-less and `how`
@@ -3228,6 +3244,7 @@ impl Sema<'_, '_> {
             routes,
             udir: None,
             naming_class: None,
+            missed_class: None,
             flags,
             how: RefLookup::None,
             unkeyed: 0,
@@ -3257,6 +3274,7 @@ impl Sema<'_, '_> {
         {
             row.naming_class = Some(self.ast.first(nc));
         }
+        self.apply_object_class_answer(&mut row);
         // The using-directive ordinary lookup at the definition found the
         // selected declaration through (§18.9.1).
         if let Some(e) = entity

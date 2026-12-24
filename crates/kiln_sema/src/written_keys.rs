@@ -46,6 +46,7 @@ use crate::Sema;
 use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
+use crate::written_member_root::ObjectClassAnswer;
 
 mod late;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
@@ -2517,11 +2518,23 @@ fn routes_extend_by_discarded(
 /// a found function or function template modulo redeclaration identity
 /// ([`same_fn_modulo_redecl`]).
 fn subst_row_equal_but_routes(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
-    let SubstRef { entry, entity, found, adl, udir, naming_class, routes: _, flags, how } = *a;
+    let SubstRef {
+        entry,
+        entity,
+        found,
+        adl,
+        udir,
+        naming_class,
+        missed_class,
+        routes: _,
+        flags,
+        how,
+    } = *a;
     entry == b.entry
         && adl == b.adl
         && udir == b.udir
         && naming_class == b.naming_class
+        && missed_class == b.missed_class
         && flags == b.flags
         && how == b.how
         && same_opt_fn_modulo_redecl(ast, entity, b.entity)
@@ -7224,6 +7237,22 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// That a class and its bases do not have a name depends on the
+    /// partial specialization `class` was made from and on every base clause
+    /// below it: the delegations of [`Self::binding_needs_miss_or_base_delegations`]
+    /// for a row's `missed_class`.
+    fn collect_missed_class_delegations(
+        &self,
+        class: DeclId,
+        cache: &mut PurityCache,
+        out: &mut Vec<SubstDelegation>,
+    ) -> Result<(), ()> {
+        self.collect_accepted_partial_delegation(class, out)?;
+        let mut walk = PurityWalk::default();
+        let mut visited = FxHashSet::default();
+        self.walk_base_clause_delegations(class, 0, cache, &mut walk, &mut visited, out)
+    }
+
     fn collect_binding_partial_delegations(
         &self,
         entity: DeclId,
@@ -8477,7 +8506,7 @@ impl Sema<'_, '_> {
     /// miss).
     fn atom_rows_carry_base_clause_miss(&mut self, rows: &[SubstRef]) -> bool {
         for row in rows {
-            for c in [row.naming_class, row.entity].into_iter().flatten() {
+            for c in [row.naming_class, row.missed_class, row.entity].into_iter().flatten() {
                 let class = if self.ast.decls.record(c).is_some() {
                     Some(c)
                 } else {
@@ -11980,14 +12009,16 @@ impl Sema<'_, '_> {
         let missed = self.ast.written_refs.specs_raw_since(mark as usize).iter().any(|row| {
             row.flags & SPEC_DEAD == 0
                 && self.ast.first(row.spec) == template
-                && row.entity.is_some_and(|d| {
+                && (row.missed_class.is_some_and(|class| {
+                    self.collect_missed_class_delegations(class, &mut cache, &mut delegs).is_err()
+                }) || row.entity.is_some_and(|d| {
                     self.binding_needs_miss_or_base_delegations(
                         d,
                         row.naming_class,
                         &mut cache,
                         &mut delegs,
                     )
-                })
+                }))
         });
         self.key_scopes.purity_cache = cache;
         if missed {
@@ -19621,6 +19652,13 @@ impl Sema<'_, '_> {
         cache.sync(self.ast.templates.partial_count());
         let mut failed = false;
         for row in &s.rows {
+            if let Some(class) = row.missed_class {
+                let before = delegs.len();
+                if self.collect_missed_class_delegations(class, &mut cache, delegs).is_err() {
+                    delegs.truncate(before);
+                    failed = true;
+                }
+            }
             if let Some(d) = row.entity {
                 let before = delegs.len();
                 if self.binding_needs_miss_or_base_delegations(
@@ -22159,6 +22197,10 @@ impl Sema<'_, '_> {
             routes,
             udir: None,
             naming_class: naming_class.filter(|_| attempt).map(|d| self.ast.first(d)),
+            missed_class: match self.object_class_answer(w) {
+                Some(ObjectClassAnswer::Missed(c)) => Some(self.ast.first(c)),
+                _ => None,
+            },
             flags: REF_UNRESOLVED,
             how: kiln_ast::written_refs::RefLookup::None,
         };
@@ -22595,6 +22637,7 @@ impl Sema<'_, '_> {
             routes: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             flags: SUBST_DEPENDENT,
             how: kiln_ast::written_refs::RefLookup::None,
         };
@@ -23830,6 +23873,7 @@ mod tests {
             routes: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             flags: 0,
             how: RefLookup::Unqualified,
         }
@@ -23999,6 +24043,7 @@ mod tests {
                 routes: None,
                 udir: None,
                 naming_class: None,
+                missed_class: None,
                 flags: 0,
                 how: RefLookup::Unqualified,
                 unkeyed: 0,
@@ -24136,6 +24181,7 @@ mod tests {
                 routes: None,
                 udir: None,
                 naming_class: None,
+                missed_class: None,
                 flags: 0,
                 how: RefLookup::Unqualified,
                 unkeyed: 0,
@@ -25881,6 +25927,7 @@ mod tests {
             routes: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             flags: SUBST_DEPENDENT,
             how: RefLookup::Unqualified,
         };
@@ -26552,6 +26599,7 @@ mod tests {
                 routes: None,
                 udir: None,
                 naming_class: None,
+                missed_class: None,
                 flags: 0,
                 how: RefLookup::Unqualified,
                 unkeyed: 0,
@@ -26565,6 +26613,7 @@ mod tests {
                 routes: None,
                 udir: None,
                 naming_class: None,
+                missed_class: None,
                 flags: 0,
                 how: RefLookup::Adl,
                 unkeyed: 0,
@@ -26675,6 +26724,7 @@ mod tests {
                     routes: None,
                     udir: None,
                     naming_class: None,
+                    missed_class: None,
                     flags: REF_UNRESOLVED,
                     how: RefLookup::None,
                 }],
@@ -26734,6 +26784,7 @@ mod tests {
                         routes: None,
                         udir: None,
                         naming_class: None,
+                        missed_class: None,
                         flags: REF_UNRESOLVED,
                         how: RefLookup::None,
                     }],
@@ -26829,6 +26880,7 @@ mod tests {
                         routes: None,
                         udir: None,
                         naming_class: None,
+                        missed_class: None,
                         flags: kiln_ast::written_refs::SUBST_DEPENDENT,
                         how: RefLookup::None,
                     }],
@@ -26885,6 +26937,7 @@ mod tests {
                         routes: None,
                         udir: None,
                         naming_class: None,
+                        missed_class: None,
                         flags: kiln_ast::written_refs::SUBST_DEPENDENT,
                         how: RefLookup::None,
                     }],
@@ -27044,6 +27097,7 @@ mod tests {
             routes: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             flags: SUBST_DEPENDENT,
             how: RefLookup::None,
         };
@@ -28025,6 +28079,7 @@ mod tests {
                 routes: None,
                 udir: None,
                 naming_class: None,
+                missed_class: None,
                 flags: 0,
                 how: RefLookup::Unqualified,
                 unkeyed: 0,
@@ -28213,6 +28268,7 @@ mod tests {
                     routes: None,
                     udir: None,
                     naming_class: None,
+                    missed_class: None,
                     flags: 0,
                     how: RefLookup::Unqualified,
                     unkeyed: 0,
@@ -28498,6 +28554,7 @@ mod tests {
                     routes: None,
                     udir: None,
                     naming_class: None,
+                    missed_class: None,
                     flags: 0,
                     how: RefLookup::Unqualified,
                 },
@@ -28527,6 +28584,7 @@ mod tests {
                     routes: None,
                     udir: None,
                     naming_class: None,
+                    missed_class: None,
                     flags: 0,
                     how: RefLookup::Unqualified,
                 },

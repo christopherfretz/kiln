@@ -15410,7 +15410,7 @@ declaration images. A PCH snapshot without the current dependent-lookup
 policy is replayed. Version 153 of the declaration image requires the
 classification for the supported patterns.
 
-- **The table.** `WrittenRefs::specs()` yields the rows (`SpecRef`, 32
+- **The table.** `WrittenRefs::specs()` yields the rows (`SpecRef`, 40
   bytes, a `size_of` unit test), keyed by (pattern entry,
   specialization):
 
@@ -15423,6 +15423,7 @@ classification for the supported patterns.
   | `adl` | `Option<AdlSetId>` (4) | a dependent unqualified call's associated set in this specialization (§18.7.4), interned with the main table's sets |
   | `udir` | `Option<DeclId>` (4) | the using-directive ordinary lookup found `entity` (or `found`) through, as §18.7.3's: `None` when lookup found it directly, by argument-dependent lookup only (`how` `Adl`), or by qualified or member lookup |
   | `naming_class` | `Option<DeclId>` (4) | the lookup-context (naming) class ([class.access.base]/5, canonical first declaration via `Ast::first`) for a resolved `Member` or `Qualified` lookup in a class, including dependent member/class-scope operators (§18.13.6); `None` for unresolved, built-in, unqualified, ADL, namespace-qualified and enum-qualified rows (WP-3695) |
+  | `missed_class` | `Option<DeclId>` (4) | only for the first name of a member access's qualifier (`A` in `x.A::m()`): the class of the object (canonical first declaration), in which and in whose bases the name was looked up before anything else and **not found** ("The object's class was asked first" below; WP-5661); `None`: no such lookup, or it found the name |
   | `flags` | `u8` | `MEMBER` (the entry's), `UNRESOLVED` without an entity; `REWRITTEN` and `REVERSED` for a dependent operator's resolution there, and `SPEC_BUILTIN` for one that selected a built-in candidate or applied no operator (no entity, `how` `builtin`, dumped `(builtin)`; §18.13.6) |
   | `how` | `RefLookup` | §18.7.2's `how` of the instantiation's lookup: `Member`, `Qualified`, `Unqualified`, `Adl`, `Both`, `Builtin`, or `None` without an entity |
 
@@ -15505,6 +15506,33 @@ classification for the supported patterns.
   either. A type named first on an object of a member or local class has rows
   without routes, because its entry has no definition-only record (§18.16.9).
   Tests: `crates/kiln_driver/tests/member_qualifier_rows.rs`.
+- **The object's class was asked first (WP-5661).** The first name `A` of
+  `x.A::m()` or `p->A::m()` is looked up in the class `S` of the object and
+  its bases, and only if it is not there where the expression is
+  ([basic.lookup.qual.general]/2-3). For `p->` on an object of class type,
+  `S` is the class that the last `operator->` gives. When the object's type
+  depends on the template's arguments, the row of `A` for a specialization
+  (or a key, §18.14.2) says which of the two gave the answer:
+  - `missed_class == Some(S)`: `S` and its bases have no `A` that can stand
+    before `::`. The row's `entity`, `routes` and `udir` are those of the
+    lookup where the expression is. A reader that rechecks lookups looks for
+    `A` in `S` and its bases as well: a declaration of `A` added there changes
+    the answer. `naming_class` keeps its one meaning and can be set on the same
+    row.
+  - `how == Member` and `naming_class == Some(S)`: `S` or a base has `A`, and
+    `entity` is that one. A declaration of `A` added in `S` itself hides it.
+  - Neither: `A` was not looked up in the object's class for this row (a
+    qualifier the definition decides, §18.12.2, or a template-id first).
+
+  An `(unresolved)` row has `missed_class` too: `A` was in neither place. In a
+  certified key (`cert=1`, §18.14.11) every such lookup of the key's
+  substitution has its row. That a class has no `A` also depends on the
+  partial specialization `S` is made from and on the base clauses below `S`:
+  the key delegates to their keys, as it does for a found member.
+  What the lookup where the expression is found is the pattern entry's own
+  `entity`, `found` and definition-only routes (§18.16.9), also when `S` has
+  another `A`.
+  Tests: `crates/kiln_driver/tests/member_qualifier_missed_class.rs`.
 - **A qualifier before an overload set or a member template-id (WP-5661).**
   Every component of the qualifier in `x.acme::B::g(1)` with several `g`, in
   `x.acme::B::t<int>()` and in `x.T::X::template f<int>()` has the rows it
@@ -16666,7 +16694,7 @@ After each entry's line (§18.6), its rows, sorted and without
 duplicates (so the order of instantiation does not show):
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity>|(unresolved) [found=<decl>] spec=<specialization> [naming=<class>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=...] [adl-cls=...] [adl-enum=...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity>|(unresolved) [found=<decl>] spec=<specialization> [naming=<class>] [missed=<class>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=...] [adl-cls=...] [adl-enum=...]
 ```
 
 The dump's first lines after the `unrecorded` lines (§18.10.3) are the
@@ -16689,8 +16717,9 @@ as `spec=`, **only when it differs from the semantic parent of `entity`**
 in the dump therefore means "the entity's own semantic parent class or
 none", whereas the API (`SpecRef::naming_class`, `SubstRef::naming_class`)
 always carries the value for every resolved `Member`/`Qualified` class
-lookup (WP-3695). On these lines every specialization, in `<entity>`,
-`found=`, `spec=` and `naming=` and in their scopes, prints its canonical
+lookup (WP-3695). `missed=` prints the row's `missed_class`, whenever it is
+set, in the same form (WP-5661). On these lines every specialization, in `<entity>`,
+`found=`, `spec=`, `naming=` and `missed=` and in their scopes, prints its canonical
 template arguments, each type scoped as a canonical type prints
 (`measure<lib::Item>`, not `measure<Alias>` or `measure<Item>` as some
 use first wrote it; `DiagNames::canonical_args`): a specialization's
@@ -20143,7 +20172,7 @@ through `Ast::partial_spec_info(key.template)`; the key's root through
 
 #### 18.14.2 The row
 
-`subst_rows(key)` yields the key's rows (`SubstRef`, 28 bytes, a
+`subst_rows(key)` yields the key's rows (`SubstRef`, 36 bytes, a
 `size_of` unit test): a `SpecRef` (§18.9.1) without `spec`, with the
 same fields and meanings.
 
@@ -20155,7 +20184,7 @@ the associated set (`adl`), the definition-time found set being the
 entry's (`found_at_definition(entry)`, §18.12) and the row one selection
 from it (§18.12.4); `udir`; `naming_class` (the lookup-context class of a
 resolved `Member` or `Qualified` class lookup, canonical first
-declaration, §18.9.1); and, for an entry that was substituted and
+declaration, §18.9.1); `missed_class` (§18.9.1); and, for an entry that was substituted and
 is still dependent, `SUBST_DEPENDENT` with no entity.
 
 `flags` holds `SpecRef::flags`' bits and two of its own, in bits
@@ -23748,7 +23777,7 @@ special-member, type-trait, and partial-specialization match attempts:
   are stored inside `SubstTable` (two `FxHashMap`s indexed by `SelectionPlace`
   and `SubstKeyId` using inline-one `SmallIds` payloads, plus a sparse
   `FxHashMap<SubstKeyId, PlaceIncomplete>`), keeping `WrittenRef` (28 bytes),
-  `SpecRef` (36 bytes), `TokenLessSelection` (48 bytes), and `SubstKey` (24
+  `SpecRef` (40 bytes), `TokenLessSelection` (48 bytes), and `SubstKey` (24
   bytes) unchanged and allocating nothing when `-fkiln-written-ref-keys` is off.
   `Ast::subst_attempts_at(place)` / `WrittenRefs::subst_attempts_at(place)`
   returns the keys tried, substituted or reused at `place` (every kind since

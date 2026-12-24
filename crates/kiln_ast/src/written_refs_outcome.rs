@@ -250,6 +250,9 @@ pub struct OutcomeRow {
     /// Lookup-context (naming) class when recorded and distinct from
     /// `entity`'s semantic parent.
     pub naming_class: Option<OutcomeDecl>,
+    /// The class of the object searched first without a result
+    /// ([`SubstRef::missed_class`]).
+    pub missed_class: Option<OutcomeDecl>,
     /// Source position of the definition-time using-directive, when any.
     pub udir: Option<OutcomePos>,
     /// How lookup found the name.
@@ -266,8 +269,8 @@ pub struct OutcomeRow {
 /// §18.14.12, WP-5479).
 ///
 /// `row` is directly valid for [`WrittenRefs::subst_row`], and its underlying
-/// [`SubstRef`] handles (`entry`, `entity`, `found`, `naming_class`, `udir`,
-/// `routes`) are valid for all existing `WrittenRefs` / `Ast` views.
+/// [`SubstRef`] handles (`entry`, `entity`, `found`, `naming_class`,
+/// `missed_class`, `udir`, `routes`) are valid for all existing `WrittenRefs` / `Ast` views.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OutcomeRowRef {
@@ -1184,6 +1187,7 @@ fn project_row(
             Some(outcome_decl(ast, sm, main, canon, nc))
         }
     });
+    let missed_class = sr.missed_class.map(|c| outcome_decl(ast, sm, main, canon, c));
     let udir = sr.udir.map(|u| outcome_pos(sm, main, ast.decls.get(u).loc()));
     let routes = match resolution {
         OutcomeResolution::Unresolved => None,
@@ -1210,6 +1214,7 @@ fn project_row(
         resolution,
         found,
         naming_class,
+        missed_class,
         udir,
         how: sr.how,
         flags: sr.flags,
@@ -1433,6 +1438,7 @@ mod tests {
                 adl: None,
                 udir: None,
                 naming_class: None,
+                missed_class: None,
                 routes: None,
                 flags: REF_UNRESOLVED,
                 how: RefLookup::None,
@@ -1765,6 +1771,7 @@ mod tests {
             entity,
             found: None,
             naming_class: None,
+            missed_class: None,
             udir: None,
             adl: None,
             routes: None,

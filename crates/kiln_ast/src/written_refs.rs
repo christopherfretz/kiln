@@ -2577,7 +2577,7 @@ pub struct SpecMiss {
 }
 
 /// What one dependent name of a template pattern resolved to in one
-/// specialization (spec/ast.md §18.9; 36 bytes).
+/// specialization (spec/ast.md §18.9; 40 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct SpecRef {
     /// The pattern's entry (in the main table, `DEPENDENT`).
@@ -2597,6 +2597,11 @@ pub struct SpecRef {
     /// first declaration) for a resolved `Member` or `Qualified` lookup in
     /// a class, else `None` (§18.9.1).
     pub naming_class: Option<DeclId>,
+    /// The class of a member access's object, in which and in whose bases
+    /// the first name of the access's qualifier was looked up first and not
+    /// found ([basic.lookup.qual.general]/2-3; canonical first declaration;
+    /// §18.9.1, WP-5661).
+    pub missed_class: Option<DeclId>,
     /// The interned lookup names and routes (§18.16).
     pub routes: Option<RouteSetId>,
     /// [`REF_UNRESOLVED`], [`REF_MEMBER`] (the entry's),
@@ -4124,7 +4129,7 @@ impl SubstIdentity {
 }
 
 /// What one dependent entry of a key's pattern bound to under the key
-/// (spec/ast.md §18.14.2): a [`SpecRef`] without `spec` (32 bytes).
+/// (spec/ast.md §18.14.2): a [`SpecRef`] without `spec` (36 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct SubstRef {
     /// The pattern's entry (in the main table, `DEPENDENT`).
@@ -4142,6 +4147,8 @@ pub struct SubstRef {
     /// first declaration) for a resolved `Member` or `Qualified` lookup in
     /// a class, else `None` (§18.9.1, §18.14.2).
     pub naming_class: Option<DeclId>,
+    /// [`SpecRef::missed_class`].
+    pub missed_class: Option<DeclId>,
     /// The interned lookup names and routes (§18.16).
     pub routes: Option<RouteSetId>,
     /// [`SpecRef::flags`]'s bits, with [`SUBST_DEPENDENT`] and
@@ -4161,6 +4168,7 @@ impl SubstRef {
             adl: r.adl,
             udir: r.udir,
             naming_class: r.naming_class,
+            missed_class: r.missed_class,
             routes: r.routes,
             flags: r.flags,
             how: r.how,
@@ -8400,6 +8408,21 @@ impl WrittenRefs {
         }
     }
 
+    /// Prints ` missed=<class>` when `missed_class` is present (spec/ast.md
+    /// §18.9.5).
+    pub(super) fn dump_missed_class(
+        missed_class: Option<DeclId>,
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        if let Some(c) = missed_class {
+            out.push_str(" missed=");
+            Self::write_spec_decl(c, ast, names, pos, out);
+        }
+    }
+
     /// The text of `specs()` row `sid` of entry `r` after its head: the
     /// binding, `found=`, `spec=` and the lookup fields that tell two rows
     /// apart (§18.9.5).
@@ -8427,6 +8450,7 @@ impl WrittenRefs {
         l.push_str(" spec=");
         Self::write_spec_decl(sr.spec, ast, names, pos, l);
         Self::dump_naming_class(sr.entity, sr.naming_class, ast, names, pos, l);
+        Self::dump_missed_class(sr.missed_class, ast, names, pos, l);
         dump_rewrite_flags(sr.flags, l);
         if sr.how != sr.default_how(r) {
             l.push_str(" how=");
@@ -9470,6 +9494,7 @@ mod tests {
             adl: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             routes: None,
             flags: 0,
             how: RefLookup::Member,
@@ -9548,8 +9573,8 @@ mod tests {
     }
 
     #[test]
-    fn spec_row_is_36_bytes() {
-        assert_eq!(size_of::<SpecRef>(), 36);
+    fn spec_row_is_40_bytes() {
+        assert_eq!(size_of::<SpecRef>(), 40);
         assert_eq!(size_of::<Option<SpecRefId>>(), 4);
     }
 

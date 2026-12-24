@@ -6305,10 +6305,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 9001 (WP-5661) has the layout of
-version 306 and other written-reference rows: an older image has no qualifier
-rows for a specialization that keeps the definition's names (spec/ast.md
-§18.9.1). Version 306 (WP-5792) has the layout of
+**Versioning and the fingerprint.** Version 9001 (WP-5661) carries
+`missed_class` in the per-specialization and keyed rows of `refs`, and has rows
+that an older image lacks: those of a member qualifier in a specialization that
+keeps the definition's names (spec/ast.md §18.9.1). Version 306 (WP-5792) has the layout of
 version 242. It requires the written qualifier of a destructor name
 (`x.N::B::~B()`) in `expr_nns`, and the lookup of a member access's qualifier
 in the object's class at the instantiation. An older image has no qualifier for

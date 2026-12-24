@@ -50,10 +50,9 @@ fn nns(dump: &str, line: usize, spec: bool) -> Vec<String> {
         .filter(|l| l.starts_with(&format!("{line}:")) && l.contains("  nns  "))
         .filter(|l| l.contains(" spec=") == spec)
         .map(|l| {
-            let words = l
-                .split_whitespace()
-                .skip(2)
-                .filter(|w| !["q=", "in=", "spec=", "def-only="].iter().any(|p| w.starts_with(p)));
+            let words = l.split_whitespace().skip(2).filter(|w| {
+                !["q=", "in=", "spec=", "def-only=", "missed="].iter().any(|p| w.starts_with(p))
+            });
             words.collect::<Vec<_>>().join(" ")
         })
         .collect()

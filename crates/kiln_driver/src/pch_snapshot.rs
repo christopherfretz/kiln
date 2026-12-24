@@ -529,10 +529,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `->` row of a failed member access. Earlier snapshots hold the old roots.
 /// Version 370 (WP-5749) has two new diagnostic ids (`DiagId`'s schema
 /// hash).
-/// Version 9001 (WP-5661) writes the fields of 370 with other contents: proven
+/// Version 9001 (WP-5661) has other contents: proven
 /// routes for member qualifiers on objects of a local class, definition-only
 /// routes for a type named first on an object of dependent type, and the
-/// qualifier rows of specializations that keep the definition's names. A
+/// qualifier rows of specializations that keep the definition's names, and
+/// the field `missed_class` of `SpecRef` and `SubstRef`. A
 /// snapshot without them would read as "no such specialization". The schema
 /// hash differs by the field `TemplState::member_root`, which is not written
 /// (`#[snap(skip)]`) but has its name and type in the hash.
@@ -813,6 +814,13 @@ const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 const MEMBER_QUALIFIER_LOOKUP: &str = "member qualifier lookup";
 const MEMBER_QUALIFIER_LOOKUP_POLICY: &str = "1";
 
+/// The producer's rows name the class that the first name of a member access's
+/// qualifier was looked up in first: `missed_class` without a result, `how`
+/// `Member` and `naming_class` with one (WP-5661). A row of a producer that did
+/// not reads as "not looked up in a class".
+const OBJECT_CLASS_ANSWERS: &str = "written-reference object class answers";
+const OBJECT_CLASS_ANSWERS_POLICY: &str = "1";
+
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot
 /// without them; one that does not accepts either.
@@ -907,6 +915,7 @@ fn identity_and_list(
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DEFAULTED_CMP_LOOKUP, DEFAULTED_CMP_LOOKUP_POLICY.to_owned());
         add(MEMBER_QUALIFIER_LOOKUP, MEMBER_QUALIFIER_LOOKUP_POLICY.to_owned());
+        add(OBJECT_CLASS_ANSWERS, OBJECT_CLASS_ANSWERS_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
@@ -1305,6 +1314,11 @@ fn cxx_policy_difference(
                 MEMBER_QUALIFIER_LOOKUP,
                 MEMBER_QUALIFIER_LOOKUP_POLICY,
                 "member qualifier lookup differs",
+            ),
+            (
+                OBJECT_CLASS_ANSWERS,
+                OBJECT_CLASS_ANSWERS_POLICY,
+                "written-reference object class answers differ",
             ),
             (
                 DESTRUCTOR_WRITTEN_TYPES,

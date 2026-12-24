@@ -184,6 +184,7 @@ fn rename_row(row: &OutcomeRow, from: &str, to: &str) -> OutcomeRow {
     }
     out.found = out.found.as_ref().map(|d| rename_decl(d, from, to));
     out.naming_class = out.naming_class.as_ref().map(|d| rename_decl(d, from, to));
+    out.missed_class = out.missed_class.as_ref().map(|d| rename_decl(d, from, to));
     if let Some(OutcomeRoutes::Selected(rs)) = &mut out.routes {
         *rs = rs.iter().map(|r| rename_route(r, from, to)).collect();
         rs.sort();

@@ -74,7 +74,7 @@ const ROUTE_NAME_BYTES: usize = 1 + 4;
 const ROUTE_ITEM_BYTES: usize = 1 + 4 * 4;
 const QUAL_STEP_BYTES: usize = 1 + 4;
 const ENTRY_BYTES: usize = 9 * 4 + 4;
-const SPEC_BYTES: usize = 8 * 4 + 3;
+const SPEC_BYTES: usize = 9 * 4 + 3;
 const UDIR_BYTES: usize = 3 * 4;
 const NODE_BYTES: usize = 1 + 2 * 4;
 const LEAD_BYTES: usize = 9 * 4;
@@ -94,7 +94,7 @@ const KEYS_DIAG_SCHEMA: u8 = 2;
 const DELEG_LINKED: u8 = 0x80;
 const DELEG_ATTEMPT: u8 = 0x40;
 const DIAG_SCHEMA_HASH: u64 = <kiln_diag::DiagId as kiln_snap::Snap>::SCHEMA_HASH;
-const KEY_ROW_BYTES: usize = 7 * 4 + 2;
+const KEY_ROW_BYTES: usize = 8 * 4 + 2;
 const REGION_SPAN_BYTES: usize = 4 + 4 + 1 + 2;
 const DELEG_BYTES: usize = 1 + 4 + 4 + 4;
 /// The kind byte of a miss among an instantiation's caller events
@@ -259,10 +259,11 @@ pub(super) struct EntryRec {
 }
 
 /// One per-specialization row: `entry, spec, entity, found, adl, udir,
-/// naming_class, routes`, flags, `how`, unkeyed substitution kinds.
+/// naming_class, routes, missed_class`, flags, `how`, unkeyed substitution
+/// kinds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct SpecRec {
-    words: [u32; 8],
+    words: [u32; 9],
     flags: u8,
     how: u8,
     unkeyed: u8,
@@ -721,11 +722,11 @@ pub(super) enum SlotRec {
     Args(Vec<ArgRec>),
 }
 
-/// One keyed row: `entry, entity, found, adl, udir, naming_class, routes`,
-/// flags, `how`.
+/// One keyed row: `entry, entity, found, adl, udir, naming_class, routes,
+/// missed_class`, flags, `how`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct KeyRowRec {
-    words: [u32; 7],
+    words: [u32; 8],
     flags: u8,
     how: u8,
 }
@@ -1328,6 +1329,7 @@ impl Writer<'_, '_, '_> {
                 let _ = self.ref_key_opt(r.entity);
                 let _ = self.ref_key_opt(r.found);
                 let _ = self.ref_key_opt(r.naming_class);
+                let _ = self.ref_key_opt(r.missed_class);
                 if let Some(a) = r.adl {
                     let _ = self.ref_key_set(a, memos, out);
                 }
@@ -1366,6 +1368,7 @@ impl Writer<'_, '_, '_> {
                     self.ref_opt(r.udir)?,
                     self.ref_opt(r.naming_class)?,
                     routes,
+                    self.ref_opt(r.missed_class)?,
                 ])
             })();
             if let Some(words) = words {
@@ -2112,11 +2115,12 @@ impl Writer<'_, '_, '_> {
                     };
                     let udir = self.ref_opt(r.udir)?;
                     let naming = self.ref_key_opt(r.naming_class)?;
+                    let missed = self.ref_key_opt(r.missed_class)?;
                     let routes = match r.routes {
                         Some(rs) => self.ref_key_route_set(rs, memos, out)?,
                         None => NONE,
                     };
-                    let words = [entry, entity, found, adl, udir, naming, routes];
+                    let words = [entry, entity, found, adl, udir, naming, routes, missed];
                     recs.push(KeyRowRec { words, flags: r.flags, how: r.how as u8 });
                 }
                 let extra = match k.kind {
@@ -3925,7 +3929,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         });
     }
     for _ in 0..r.count(KEY_ROW_BYTES)? {
-        let mut words = [0; 7];
+        let mut words = [0; 8];
         for x in &mut words {
             *x = r.u32()?;
         }
@@ -4185,13 +4189,14 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     });
     let ne = t.entries.len() as u32;
     let ok_specs = t.specs.iter().all(|s| {
-        let [entry, spec, entity, found, adl, udir, naming, routes] = s.words;
+        let [entry, spec, entity, found, adl, udir, naming, routes, missed] = s.words;
         entry < ne
             && word_ok(spec)
             && d_ok(entity)
             && d_ok(found)
             && d_ok(udir)
             && d_ok(naming)
+            && d_ok(missed)
             && (adl == NONE || adl < ns)
             && (routes == NONE || routes < nrs)
             && RefLookup::from_u8(s.how).is_some()
@@ -4762,13 +4767,14 @@ fn keys_ok(
             })
     }) && t.keys.iter().map(|k| u64::from(k.rows)).sum::<u64>() == t.key_rows.len() as u64
         && t.key_rows.iter().all(|r| {
-            let [entry, entity, found, adl, udir, naming, routes] = r.words;
+            let [entry, entity, found, adl, udir, naming, routes, missed] = r.words;
             entry < ne
                 && t.entries[entry as usize].flags & REF_DEPENDENT != 0
                 && d_ok(entity)
                 && d_ok(found)
                 && d_ok(udir)
                 && d_ok(naming)
+                && d_ok(missed)
                 && (adl == NONE || adl < ns)
                 && (routes == NONE || routes < nrs)
                 && RefLookup::from_u8(r.how).is_some()
@@ -5680,7 +5686,7 @@ impl Sema<'_, '_> {
     ) -> Vec<Option<SpecRefId>> {
         let mut ids = Vec::with_capacity(t.specs.len());
         for s in &t.specs {
-            let [entry, spec, entity, found, adl, udir, naming, routes] = s.words;
+            let [entry, spec, entity, found, adl, udir, naming, routes, missed] = s.words;
             let Some(spec) = dec(spec) else {
                 ids.push(None);
                 continue;
@@ -5701,6 +5707,7 @@ impl Sema<'_, '_> {
                 routes,
                 udir: dec(udir),
                 naming_class: dec(naming),
+                missed_class: dec(missed),
                 flags: s.flags,
                 how: RefLookup::from_u8(s.how).unwrap_or_default(),
                 unkeyed: s.unkeyed,
@@ -6156,7 +6163,7 @@ impl Sema<'_, '_> {
                     reach_short.push(*pushed.get(e as usize)?);
                 }
                 for r in recs {
-                    let [entry, entity, found, adl, udir, naming, routes] = r.words;
+                    let [entry, entity, found, adl, udir, naming, routes, missed] = r.words;
                     let adl = if adl == NONE { None } else { Some(set(adl)?) };
                     let routes = if routes == NONE {
                         None
@@ -6171,6 +6178,7 @@ impl Sema<'_, '_> {
                         routes,
                         udir: dec(udir),
                         naming_class: dec(naming),
+                        missed_class: dec(missed),
                         flags: r.flags,
                         how: RefLookup::from_u8(r.how).unwrap_or_default(),
                     });
@@ -6687,7 +6695,7 @@ mod tests {
                 entry([0, 1, 1, NONE, 7, NONE, NONE, NONE, NONE], RefRole::Type, REF_GROUP),
             ],
             specs: vec![SpecRec {
-                words: [1, 7, 1, NONE, NONE, NONE, 7, 0],
+                words: [1, 7, 1, NONE, NONE, NONE, 7, 0, 7],
                 flags: 0,
                 how: 1,
                 unkeyed: 0,
@@ -6711,8 +6719,12 @@ mod tests {
             keys_on: true,
             keys: sample_keys(int),
             key_rows: vec![
-                KeyRowRec { words: [1, 1, NONE, 0, NONE, 7, 0], flags: 0, how: 1 },
-                KeyRowRec { words: [1, NONE, NONE, NONE, NONE, NONE, NONE], flags: 1, how: 0 },
+                KeyRowRec { words: [1, 1, NONE, 0, NONE, 7, 0, 7], flags: 0, how: 1 },
+                KeyRowRec {
+                    words: [1, NONE, NONE, NONE, NONE, NONE, NONE, NONE],
+                    flags: 1,
+                    how: 0,
+                },
             ],
             keys_left_out: [1, 3],
             key_regions: vec![RegionRec {
@@ -7017,6 +7029,7 @@ mod tests {
             routes: None,
             udir: None,
             naming_class: Some(tu),
+            missed_class: None,
             flags: REF_UNRESOLVED,
             how: RefLookup::Qualified,
         };
@@ -7727,6 +7740,7 @@ mod tests {
             ("node past the expressions", |t| t.nodes[0] = NodeRec::Expr { entry: 1, expr: 9999 }),
             ("row directive past the records", |t| t.specs[0].words[5] = 1000),
             ("row naming class past the records", |t| t.specs[0].words[6] = 1000),
+            ("row missed class past the records", |t| t.specs[0].words[8] = 1000),
             ("directive of no entry", |t| t.udirs[0][0] = 4),
             ("operator node past the expressions", |t| {
                 t.nodes[3] = NodeRec::Oper { entry: 1, expr: 9999, slot: 0, head: NONE }
@@ -7781,6 +7795,7 @@ mod tests {
             ("keyed row of an entry that is not dependent", |t| t.key_rows[0].words[0] = 0),
             ("keyed row set past the sets", |t| t.key_rows[0].words[3] = 1),
             ("keyed row naming class past the records", |t| t.key_rows[0].words[5] = 1000),
+            ("keyed row missed class past the records", |t| t.key_rows[0].words[7] = 1000),
             ("keyed row of an unknown lookup", |t| t.key_rows[1].how = 99),
             ("keys from a unit that did not record them", |t| t.keys_on = false),
             // Roots (spec/ast.md §18.14.10, WP-3541).
@@ -8044,7 +8059,7 @@ mod tests {
             how: 1,
         });
         t.specs.push(SpecRec {
-            words: [4, 7, 1, NONE, NONE, NONE, NONE, NONE],
+            words: [4, 7, 1, NONE, NONE, NONE, NONE, NONE, NONE],
             flags: 0,
             how: 1,
             unkeyed: 0,
@@ -8957,6 +8972,7 @@ mod tests {
             routes: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             flags: 0,
             how: RefLookup::Unqualified,
         };
@@ -9060,6 +9076,7 @@ mod tests {
             routes: None,
             udir: None,
             naming_class: None,
+            missed_class: None,
             flags: 0,
             how: RefLookup::Unqualified,
         };
