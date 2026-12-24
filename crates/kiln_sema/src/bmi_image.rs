@@ -7022,7 +7022,10 @@ impl Sema<'_, '_> {
         // The matches the records re-run are the unit's: their keys come
         // from the image (spec/ast.md §18.14.5).
         self.key_scopes.image_builds += 1;
+        // The records do not say where a class is written (spec/ast.md §6.1).
+        let mark = self.ast.image_mark();
         self.build_image_records(img, main, files);
+        self.ast.note_restored_from_image(mark);
         self.key_scopes.image_builds -= 1;
         if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
             let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);

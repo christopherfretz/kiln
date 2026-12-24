@@ -522,6 +522,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
+/// Version 363 (WP-5596) carries the overlay of the lexical lists
+/// (`Ast::lexical_lists`).
 /// Version 369 (WP-5603) reads `failed` for every failed root slot of a
 /// failed partial match, also before an argument slot, and carries the
 /// `->` row of a failed member access. Earlier snapshots hold the old roots.
