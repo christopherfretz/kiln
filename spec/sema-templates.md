@@ -7561,8 +7561,10 @@ after selection and on any odr-use:
   (`Sema::in_discarded_template`, WP-5852: a generic lambda; in a template
   also the statement's plain lambdas and local classes) a variable is held
   back likewise. An instantiation that keeps the expression odr-uses it then
-  (`var_use_held_back`, `reference_shared_decl`). Test:
-  `temp.inst/discarded-generic-lambda-start-run.cpp`. In any other template
+  (`var_use_held_back`, `mark_held_back_vars`): the variables of the
+  expression in the order they are written, before the functions it uses, as
+  they are queued in any other definition. Tests:
+  `temp.inst/discarded-generic-lambda-{start,order}-run.cpp`. In any other template
   definition a non-dependent name still queues the variable at once, although
   nothing may instantiate the template (clang waits; cured by WP-5674).
 - **`constexpr`, `consteval` or deduced-return specializations** are

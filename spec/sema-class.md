@@ -1595,8 +1595,16 @@ WP-400 models clang's `DefaultedDefaultConstructorIsConstexpr` and
   specialization. Only one declared `constexpr` is `constexpr` there although
   the rule says it is not, without an error (CWG1358, WP-5852;
   `dcl.fct.def.default/instantiated-not-constexpr-cxx17.cpp`). So a discarded
-  statement does not define one that is not `constexpr`
-  (`temp.inst/discarded-defaulted-constructor-run.cpp`).
+  statement does not define a constructor or assignment operator that is not
+  `constexpr` (`temp.inst/discarded-defaulted-constructor-run.cpp`,
+  `discarded-defaulted-assignment-run.cpp`); a defaulted comparison is
+  defined there all the same, as in GCC (clang does not define it).
+- A default constructor defaulted in a class template that is not `constexpr`
+  is not defined where the definition of a template names it, but its implicit
+  exception specification is computed there ([except.spec]/13, as in clang).
+  That instantiates the default member initializers, which use what they name,
+  also when nothing instantiates the template (WP-5852;
+  `temp.inst/defaulted-constructor-in-template-run.cpp`).
 - The pending defaulted members of a class are checked destructor first,
   then in declaration order (clang `CheckCompletedCXXClass`).
 - A defaulted comparison declared `constexpr`/`consteval` before C++23
