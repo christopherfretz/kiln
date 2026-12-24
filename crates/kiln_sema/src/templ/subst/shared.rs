@@ -634,7 +634,7 @@ impl Sema<'_, '_> {
     }
 
     /// The uses that the shared expression `x`, whose operands
-    /// [`Self::mark_shared_expr_referenced_in`] has visited, makes itself:
+    /// [`Self::mark_shared_referenced`] has visited, makes itself:
     /// the member it names, the constructor, destructor or allocation
     /// function it calls, and its default arguments and member initializers.
     /// `stack` is the walk's, as scratch space.
@@ -660,14 +660,16 @@ impl Sema<'_, '_> {
         self.reference_shared_special(x, kind, loc);
     }
 
-    /// Where the call, construction or initializer list `x` uses its default
-    /// arguments and member initializers.
+    /// Where the call, construction, `new` or initializer list `x` uses its
+    /// default arguments and member initializers.
     fn default_uses_loc(&self, x: ExprId, kind: ExprKind, loc: Loc) -> Option<Loc> {
         match kind {
             ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
                 Some(self.begin_loc(self.ast.exprs.callee(x)))
             }
-            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => Some(loc),
+            ExprKind::CXXConstructExpr
+            | ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXNewExpr => Some(loc),
             ExprKind::InitListExpr => self.ast.exprs.end_loc(x),
             ExprKind::CXXParenListInitExpr => Some(self.ast.exprs.end_loc(x).unwrap_or(loc)),
             _ => None,

@@ -7,7 +7,7 @@
 use kiln_ast::decl::{DeclKind, PayloadClass};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::{DeclId, ExprId};
-use kiln_source::Loc;
+use kiln_source::{Loc, SourceManager};
 
 use crate::Sema;
 
@@ -32,6 +32,20 @@ pub struct TemplateArgUses {
     /// The instantiation stack's depth in the body.
     depth: usize,
     uses: std::collections::VecDeque<(DeclId, Loc)>,
+}
+
+/// `loc` for a comparison by the place in the text after preprocessing: where
+/// the outermost macro invocation stands, then the place in each expansion.
+/// One macro can write a discarded branch and the use behind it, so the
+/// invocation alone does not tell them apart.
+fn place_in_text(sm: &SourceManager, mut loc: Loc) -> Vec<Loc> {
+    let mut place = vec![loc];
+    while let Some(e) = sm.expansion_info(loc) {
+        loc = e.expansion.lo;
+        place.push(loc);
+    }
+    place.reverse();
+    place
 }
 
 impl Sema<'_, '_> {
@@ -205,7 +219,9 @@ impl Sema<'_, '_> {
     /// template arguments named there are not odr-used ([stmt.if]/2).
     pub(crate) fn drop_template_arg_uses(&mut self, b: Loc, e: Loc) {
         if let Some(left) = &mut self.inst.arg_uses_left {
-            left.uses.retain(|&(_, l)| !(b <= l && l <= e));
+            let sm = self.diags.sm();
+            let branch = place_in_text(sm, b)..=place_in_text(sm, e);
+            left.uses.retain(|&(_, l)| !branch.contains(&place_in_text(sm, l)));
         }
     }
 
