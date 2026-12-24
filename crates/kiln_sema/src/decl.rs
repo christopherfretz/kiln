@@ -912,6 +912,9 @@ impl Sema<'_, '_> {
             }
             return self.is_complete(elem);
         }
+        if let TypeView::Atomic(v) = self.ast.types.canonical_view(q) {
+            return self.is_complete(v);
+        }
         target::is_complete_object(&self.ast, q)
     }
 

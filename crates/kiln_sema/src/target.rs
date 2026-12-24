@@ -43,11 +43,12 @@ pub fn is_complete_object(ast: &Ast, ty: QualType) -> bool {
         }
         TypeView::Record(d) => ast.definition(d).is_some(),
         TypeView::QualifiedArray { base, .. } => is_complete_object(ast, QualType::unqual(base)),
+        // Its size is its value type's.
+        TypeView::Atomic(v) => is_complete_object(ast, v),
         TypeView::Pointer(_)
         | TypeView::MemberPointer { .. }
         | TypeView::BitInt { .. }
         | TypeView::Complex(_)
-        | TypeView::Atomic(_)
         | TypeView::Vector { .. } => true,
         _ => false,
     }
