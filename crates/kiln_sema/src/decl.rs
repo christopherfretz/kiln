@@ -4,7 +4,7 @@
 //! attributes.
 
 use crate::class::SpecialKind;
-use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
+use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax, UnitEffects};
 use kiln_ast::decl::{
     Access, ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, DefinitionBits, EnumData,
     FieldData, FnSpec, FnStorage, FriendKind, LinkageLang, TagKind, TlsKind, VarSpec, VarStorage,
@@ -5349,6 +5349,9 @@ impl Sema<'_, '_> {
         if !ds.is_typedef() && self.ast.types.is_function(ty) {
             let attrs: Vec<AttrId> = ds.attrs.iter().chain(&d.attrs).copied().collect();
             if let Some(at) = self.fmv_hidden_version(&attrs) {
+                // The other versions of its name do not tell that it was
+                // here: g++ then has their address from a resolver.
+                self.ast.attrs.add_unit_effects(UnitEffects::ADDRESSES);
                 if d.ctx == DeclaratorContext::Member {
                     // A hidden member cannot be: clang 22 crashes on its
                     // definition (a friend: `act_on_friend`;
@@ -5694,6 +5697,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(decl, &attrs);
         }
+        self.note_lost_attrs(decl, ds, d);
         if d.qualifier.is_none() && d.op_name.is_none() && d.lit_suffix.is_none() {
             self.record_extern_c(name, decl);
         }
@@ -5794,6 +5798,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(decl, &attrs);
         }
+        self.note_lost_attrs(decl, ds, d);
         Some(decl)
     }
 

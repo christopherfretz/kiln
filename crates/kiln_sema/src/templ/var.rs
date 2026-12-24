@@ -873,6 +873,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(v, &attrs);
         }
+        self.note_lost_attrs(v, ds, d);
         // Its initializer follows (as `act_on_declarator`).
         self.lambda_mangle.var = Some(v);
         Some(v)

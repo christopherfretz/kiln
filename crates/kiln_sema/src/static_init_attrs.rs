@@ -13,6 +13,7 @@ use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
+use crate::declspec::{DeclSpec, Declarator};
 
 /// The harmless attributes kiln keeps (spec/ast.md §25.7 has the reason
 /// for each).
@@ -317,6 +318,32 @@ impl Sema<'_, '_> {
         if written.iter().any(|&a| !kept.contains(&a) && self.is_unlisted_attr(a)) {
             self.ast.attrs.mark_dropped(d);
         }
+    }
+
+    /// Marks declaration `to`, declared by `ds` and `d`, if something
+    /// written on it is off the lists and did not reach it.
+    pub(crate) fn note_lost_attrs(&mut self, to: DeclId, ds: &DeclSpec, d: &Declarator) {
+        self.note_lost_label(to, d);
+        if ds.attrs.is_empty() && d.attrs.is_empty() {
+            return;
+        }
+        let kept: Vec<AttrId> = self.ast.lists.iter(self.ast.attrs.of_decl(to)).collect();
+        self.note_dropped_attrs(to, &ds.attrs, &kept);
+        self.note_dropped_attrs(to, &d.attrs, &kept);
+    }
+
+    /// Marks declaration `to` if the `asm` label of `d` is not recorded.
+    pub(crate) fn note_lost_label(&mut self, to: DeclId, d: &Declarator) {
+        if d.asm_label.is_some() && !self.ast.decls.cold.asm_label.contains(self.ast.first(to)) {
+            self.ast.attrs.mark_dropped(to);
+        }
+    }
+
+    /// Whether an attribute of `ds` or `d` makes one of several versions
+    /// of a function.
+    pub(crate) fn has_version_attr(&self, ds: &DeclSpec, d: &Declarator) -> bool {
+        let version = |&a: &AttrId| crate::fmv::is_fmv_kind(self.ast.attrs.get(a).kind);
+        ds.attrs.iter().chain(&d.attrs).any(version)
     }
 
     /// Whether declaration `d` itself carries, or lost, an attribute off

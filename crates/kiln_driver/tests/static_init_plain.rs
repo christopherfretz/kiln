@@ -348,7 +348,8 @@ fn addresses_chosen_at_load_time() {
                extern \"C\" int later(); int (*g)() = later;\n\
                extern \"C\" int later() __attribute__((ifunc(\"pick\")));\n";
     // On AArch64 a `target_version` twin is hidden, and the default version
-    // is the function (spec/sema.md): no compiler runs code for either.
+    // is the function (spec/sema.md), as in clang. In g++ 14 a resolver
+    // chooses the address of `f` when the program is loaded.
     let versions = "int f() { return 0; }\n\
                     int (*a)() = f;\n\
                     __attribute__((target_version(\"sve\"))) int f() { return 1; }\n\
@@ -357,7 +358,7 @@ fn addresses_chosen_at_load_time() {
                     int (*c)() = g;\n";
     for level in LEVELS {
         let args = ["-std=c++20", "--target=aarch64-linux-gnu", level];
-        for (name, want) in [("a", "yes"), ("b", "yes"), ("c", "other")] {
+        for (name, want) in [("a", "other"), ("b", "other"), ("c", "other")] {
             assert_eq!(word(versions, &args, name), want, "{name}");
         }
         let args = ["-std=c++20", "--target=x86_64-linux-gnu", level];
@@ -529,6 +530,12 @@ fn one_load_time_attribute_in_the_unit() {
             end,
         ),
         ("__attribute__((target_clones(\"avx2\", \"default\"))) int g() { return 0; }", end),
+        (
+            "struct S { __attribute__((target_clones(\"avx2\", \"default\"))) friend int g(); };\n\
+             int g();",
+            end,
+        ),
+        ("int g(); __attribute__((target_version(\"avx2\"))) int g();", end),
         ("__attribute__((cpu_specific(ivybridge))) int g() { return 0; }", end),
         ("__attribute__((cpu_dispatch(ivybridge, generic))) int g();", end),
     ] {

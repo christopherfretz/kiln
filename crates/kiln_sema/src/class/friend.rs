@@ -1755,6 +1755,11 @@ impl Sema<'_, '_> {
             self.check_decl_attrs(f, &mut attrs);
             let _ = self.builder().attach_attrs(f, &attrs);
         }
+        self.note_lost_attrs(f, ds, d);
+        if self.has_version_attr(ds, d) {
+            // Other declarations of its name are not joined to it.
+            self.ast.attrs.add_unit_effects(kiln_ast::attr::UnitEffects::ADDRESSES);
+        }
         // Read by the attribute checks above only; the redeclaration
         // errors held for them follow (WP-1848).
         self.after_def_prev = None;

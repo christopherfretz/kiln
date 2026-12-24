@@ -113,6 +113,22 @@ F a1 = f;                                                 //= a1 other
 P a2 = &v;                                                //= a2 other
 F a3 = later;                                             //= a3 other
 int a4 = k;                                               //= a4 yes
+// Where this compiler does not take the label, nothing on the entity counts.
+template <class T> int spec();
+template <> int spec<int>() asm("spec_name");
+template <class T> int vspec = 1;                         //= vspec yes
+template <> int vspec<int> asm("vspec_name") = 2;         //= vspec yes
+template <class T> int vspec<T *> asm("partial_name") = 3; //= vspec yes
+template <class T> int inst() { return 1; }
+template int inst<int>() asm("inst_name");
+struct S { friend int befriended() asm("friend_name"); };
+int befriended();
+F a5 = spec<int>;                                         //= a5 other
+P a6 = &vspec<int>;                                       //= a6 other
+P a7 = &vspec<int *>;                                     //= a7 other
+P a8 = &vspec<char>;                                      //= a8 yes
+F a9 = inst<int>;                                         //= a9 other
+F a10 = befriended;                                       //= a10 other
 } // namespace labels
 
 // A member template that was specialized itself takes over what the member

@@ -2263,6 +2263,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             self.builder().prepend_attrs(f, &attrs);
         }
+        self.note_lost_attrs(f, ds, d);
         f
     }
 

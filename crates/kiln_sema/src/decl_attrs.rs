@@ -529,9 +529,7 @@ impl Sema<'_, '_> {
         // Not all of `attrs` reach `spec`, and compilers differ in which do.
         self.note_dropped_attrs(spec, attrs, &[]);
         self.note_dropped_attrs(spec, &d.attrs, &[]);
-        if d.asm_label.is_some() {
-            self.ast.attrs.mark_dropped(spec);
-        }
+        self.note_lost_label(spec, d);
         let is_vis = |k: AttrKind| k == AttrKind::VISIBILITY || k == AttrKind::TYPE_VISIBILITY;
         let vis: Vec<AttrId> =
             attrs.iter().copied().filter(|&a| is_vis(self.ast.attrs.get(a).kind)).collect();

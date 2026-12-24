@@ -140,7 +140,7 @@ const FMV_22: &[&str] = &[
 ];
 
 /// Whether `k` is one of the mutually exclusive multiversioning kinds.
-fn is_fmv_kind(k: AttrKind) -> bool {
+pub(crate) fn is_fmv_kind(k: AttrKind) -> bool {
     matches!(
         k,
         AttrKind::TARGET
