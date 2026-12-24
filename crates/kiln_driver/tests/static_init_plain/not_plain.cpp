@@ -189,6 +189,9 @@ const int from_call = one();          //= from_call other
 const int over = 2147483647 + 1;      //= over overflow
 const volatile int vol = 1;           //= vol yes
 const double zero_double = {};        //= zero_double yes
+_Complex int zero_complex;            //= zero_complex other
+typedef int Vector __attribute__((vector_size(16)));
+Vector zero_vector;                   //= zero_vector other
 double from_double = zero_double;     //= from_double other
 static int target;                    //= target yes
 int *const const_pointer = &target;   //= const_pointer yes

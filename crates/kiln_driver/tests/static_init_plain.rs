@@ -13,6 +13,7 @@
 mod scratch;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
 use kiln_ast::Ast;
@@ -347,7 +348,7 @@ fn a_table_that_one_compiler_fills_at_start_up() {
 
 /// Programs whose constants some compiler starts at run time, because it
 /// keeps the failure of an evaluation made before a definition was seen
-/// (WP-5804, tests/late_definition_init), or evaluates less deeply: in all
+/// (WP-5804, `tests/late_definition_init`), or evaluates less deeply: in all
 /// of them only what those constants read is plain.
 #[test]
 fn constants_started_by_some_compiler() {
@@ -410,7 +411,7 @@ fn chains_of_constants() {
     let chain = |first: &str| {
         let mut s = format!("constexpr int k0 = {first};\n");
         for i in 1..2000 {
-            s += &format!("constexpr int k{i} = k{} + 0;\n", i - 1);
+            writeln!(s, "constexpr int k{i} = k{} + 0;", i - 1).unwrap();
         }
         // Declared before the chain, so walked first.
         format!("struct Late {{ static int m; }};\n{s}int Late::m = k1999;\n")
@@ -462,9 +463,9 @@ fn same_through_module_and_image() {
         format!("{}{l}\n", if export { "export " } else { "" })
     };
     let body: String = body.lines().map(line).collect();
-    let use_ = std::fs::read_to_string(path("carried.cpp")).unwrap();
+    let source = std::fs::read_to_string(path("carried.cpp")).unwrap();
     std::fs::write(&interface, format!("export module M;\n{body}")).unwrap();
-    std::fs::write(&user, format!("import M;\n{use_}")).unwrap();
+    std::fs::write(&user, format!("import M;\n{source}")).unwrap();
     for level in LEVELS {
         let base = ["-std=c++20", level, "-w"];
         let with = |more: &[&str]| facts(&[&base[..], more].concat());
