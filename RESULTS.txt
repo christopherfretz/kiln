@@ -1,0 +1,16 @@
+min/01-call.cpp            c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/02-call-deduced.cpp    c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/03-static-member.cpp   c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/04-value-argument.cpp  c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/05-pointer-argument.cpp c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/06-sizeof.cpp          c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/07-alignof.cpp         c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/08-noexcept.cpp        c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/09-decltype.cpp        c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/10-is-same.cpp         c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/11-cast.cpp            c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/12-return-type.cpp     c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/13-member-template.cpp c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/14-partial-specialization.cpp c19=2 1  c22=2 1  g14=2 1  g16=2 1  | main19=2 2  main22=2 2 
+min/15-requires.cpp        c19=1 4  c22=1 4  g14=1 4  g16=1 4  | main19=1 1  main22=1 1 
+min/16-concept.cpp         c19=1 0  c22=1 0  g14=1 0  g16=1 0  | main19=1 1  main22=1 1 
