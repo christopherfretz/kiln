@@ -29802,7 +29802,8 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     initializer is built once, and what it names is needed at every use of
     it. At a need inside a class or enumeration that is
     being defined, it and those around it are incomplete, and no body of
-    a member function is seen. A variable with no recorded need is marked.
+    a member function is seen. A variable with no recorded need, or one
+    whose need has no place in the source, is marked.
   - What is reached: the functions called or named, with their bodies;
     the variables and their initializers; the classes of every
     expression, trait operand and template argument with their bases and
@@ -29844,10 +29845,13 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     after an earlier need. Such a variable is judged from the end of its
     own definition on, as if every class around it were open, and is
     marked too when it reaches anything that the header instantiated. So
-    a unit marks at least what it marks with the header included as text,
-    and more: a variable whose initializer reaches something the header
-    defines between the variable and its first use, or a specialization
-    the header instantiated.
+    a unit marks more than with the header included as text: a variable
+    whose initializer reaches something the header defines between the
+    variable and its first use, or a specialization the header
+    instantiated. It leaves out one kind that the text marks: a variable
+    whose need has no place in the source, marked there whatever it
+    reaches, when its initializer reaches nothing that comes after its
+    own definition (`is_array_v<long>` in libstdc++).
 - **Where the fold outside a constant context runs.** clang emits a
   variable that must be emitted (one whose linkage is not discardable,
   or that is `used`, or whose destruction is not constant) at its

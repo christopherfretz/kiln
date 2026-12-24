@@ -6,6 +6,9 @@
 //! answers "not late" says why nothing declared later can matter there, and
 //! what the walk does not follow counts as late.
 
+// One arm per reason: arms with the same answer say different things.
+#![allow(clippy::match_same_arms)]
+
 use std::io;
 
 use kiln_source::Loc;
