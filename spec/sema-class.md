@@ -2289,12 +2289,29 @@ an error (§3.4).
   Clang binds a call result even when it then initializes a variable by
   guaranteed elision (`S s2 = make();` dumps `ExprWithCleanups >
   CXXBindTemporaryExpr > CallExpr`); kiln does the same and the Oven/codegen
-  treat such a bind as a no-op. A conversion function's call is bound when
-  it is built, so an `ImplicitCastExpr` (`UserDefinedConversion`, or `NoOp`
-  over one) whose operand is already a `CXXBindTemporaryExpr` is returned
-  unchanged: binding it again destroyed the CWG2327 result of `S{tl}`
-  (`TL::operator S()`) twice (WP-811,
+  treat such a bind as a no-op.
+  A prvalue whose result object is a temporary that is bound already is
+  returned unchanged (`result_object_bound`): from C++17 on an expression
+  that only passes its operand's result object on creates none of its own
+  ([basic.lval]/2, [dcl.init.general]/16.6.1), and a second bind destroyed
+  the object twice. The operand is followed through parentheses, casts that
+  are `NoOp`, `ConstructorConversion` or `UserDefinedConversion`,
+  `__extension__`, the right operand of a comma, the arms of `?:` and
+  `a ?: b` (one bound arm is enough: each arm is bound where it is built),
+  the selected operand of `_Generic` and `__builtin_choose_expr`, a compound
+  literal's initializer, a rewritten comparison and the result of
+  `co_await` / `co_yield`: the forms codegen emits into the slot of the
+  whole expression. So `Y{Y{}}`, `T{(mk())}`, `T{c ? T{} : mk()}`, `T{T(y)}`
+  and the parameter of `f({T{}})` destroy one object once (WP-5995,
+  `tests/conformance/class.temporary/result-object-passed-on-*-run.cpp`),
+  as does the CWG2327 result of `S{tl}` (`TL::operator S()`; WP-811,
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
+  A `ConstantExpr` is not followed: the value of an immediate invocation is
+  stored without running its operand, so the bind inside it destroys nothing
+  and one around it is needed. When one arm of `?:` is an immediate
+  invocation and the other arm is bound, a by-value parameter initialized
+  from that arm is not destroyed, as in clang; by-value parameters
+  initialized by an immediate invocation are WP-6013.
 - A by-value class parameter is a temporary the caller destroys at the end of
   the full-expression ([expr.call]/7; clang `shouldBindAsTemporary` is true
   for a parameter entity). This holds however the parameter is initialized:

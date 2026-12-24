@@ -14,7 +14,7 @@ use kiln_ast::decl::{
     ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits, TlsKind, VarStorage,
 };
 use kiln_ast::expr::{
-    BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, StorageDuration, ValueCategory,
+    BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, StorageDuration, UnaryOp, ValueCategory,
 };
 use kiln_ast::odr_uses::OdrUseKind;
 use kiln_ast::types::Quals;
@@ -99,22 +99,6 @@ impl Sema<'_, '_> {
         {
             return e;
         }
-        // The call of a conversion function is bound when it is built, so
-        // its `UserDefinedConversion` cast (or a no-op cast of that) is
-        // already a bound temporary: binding it again destroys the object
-        // twice (`S{tl}` with `TL::operator S()`, CWG2327; WP-811).
-        let mut inner = e;
-        while self.ast.exprs.get(inner).kind() == ExprKind::ImplicitCastExpr
-            && matches!(
-                self.ast.exprs.cast_kind(inner),
-                CastKind::UserDefinedConversion | CastKind::NoOp
-            )
-        {
-            inner = self.ast.exprs.operand(inner);
-            if self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
-                return e;
-            }
-        }
         // An array temporary binds the destructor of its base element
         // class (clang searches through the array types).
         let mut base = n.ty();
@@ -136,6 +120,13 @@ impl Sema<'_, '_> {
             && !bits.contains(DefinitionBits::USER_DECLARED_DTOR)
             && !bits.contains(DefinitionBits::DEFAULTED_DTOR_DELETED)
         {
+            return e;
+        }
+        // Parentheses, a no-op cast, `?:` ... create no object of their
+        // own: binding one over a bound temporary destroys the object
+        // twice (`S{tl}` with `TL::operator S()`, CWG2327, WP-811;
+        // `Y{Y{}}`, WP-5995).
+        if self.result_object_bound(e) {
             return e;
         }
         // [dcl.type.decltype]/2: a call operand of `decltype` makes no
@@ -162,6 +153,65 @@ impl Sema<'_, '_> {
         self.cleanup.needs = true;
         self.cleanup.side_effects = true;
         self.builder().bind_temporary(e, dtor)
+    }
+
+    /// Whether the result object of the class prvalue `e` is a temporary
+    /// that is bound already. A prvalue that only passes its result object
+    /// on ([basic.lval]/2, [dcl.init.general]/16.6.1: from C++17 on a
+    /// prvalue of the class initializes the object itself) is followed to
+    /// the operand that creates the object; these are the forms codegen
+    /// emits into the same slot (`agg_visit`). For a conditional operator
+    /// one bound operand is enough: each operand's temporary is bound where
+    /// it is built.
+    ///
+    /// A `ConstantExpr` is not followed: the value of an immediate
+    /// invocation is stored without running its operand, so the binding
+    /// inside it destroys nothing.
+    fn result_object_bound(&self, e: ExprId) -> bool {
+        let ex = &self.ast.exprs;
+        let mut stack = self.take_walk_stack(e);
+        let mut bound = false;
+        while let Some(x) = stack.pop() {
+            match ex.get(x).kind() {
+                ExprKind::CXXBindTemporaryExpr => {
+                    bound = true;
+                    break;
+                }
+                ExprKind::ParenExpr => stack.push(ex.operand(x)),
+                k if k.is_cast()
+                    && matches!(
+                        ex.cast_kind(x),
+                        CastKind::NoOp
+                            | CastKind::ConstructorConversion
+                            | CastKind::UserDefinedConversion
+                    ) =>
+                {
+                    stack.push(ex.operand(x));
+                }
+                ExprKind::UnaryOperator if ex.unary_op(x) == UnaryOp::Extension => {
+                    stack.push(ex.operand(x));
+                }
+                ExprKind::BinaryOperator if ex.binary_op(x) == BinaryOp::Comma => {
+                    stack.push(ex.operands(x)[1]);
+                }
+                ExprKind::ConditionalOperator => stack.extend(ex.cond_arms(x)),
+                ExprKind::BinaryConditionalOperator => {
+                    let [_, _, a, b] = ex.binary_conditional_operands(x, &self.ast.lists);
+                    stack.extend([a, b]);
+                }
+                ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
+                    stack.extend(ex.selected_operand(x));
+                }
+                ExprKind::CompoundLiteralExpr => stack.push(ex.compound_literal_init(x)),
+                ExprKind::CXXRewrittenBinaryOperator => stack.push(ex.rewritten_semantic(x)),
+                ExprKind::CoawaitExpr | ExprKind::CoyieldExpr => {
+                    stack.extend(ex.coawait_parts(x, &self.ast.lists).map(|p| p.resume));
+                }
+                _ => {}
+            }
+        }
+        self.put_walk_stack(stack);
+        bound
     }
 
     /// The destructor checks of a temporary of class `class` (type `ty`)
