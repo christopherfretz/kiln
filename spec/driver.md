@@ -1440,8 +1440,9 @@ this. The driver's file stores them (what `g++ -v` prints after
    prefix. This holds when the line has no `--with-gxx-include-dir`, or one
    that names this directory. A directory of the configured `--prefix`
    moves with the driver.
-2. *The command's sysroot.* A GCC whose `--with-gxx-include-dir` is inside
-   its `--with-sysroot` looks for them below the sysroot in use, so
+2. *The command's sysroot.* A GCC from 4.7 on whose
+   `--with-gxx-include-dir` is inside its `--with-sysroot` looks for them
+   below the sysroot in use, so
    `--sysroot=S` moves them. With `/` as the configured sysroot every
    directory is inside it (Debian 8's GCC 4.9 is configured like this). As
    in GCC, `-isysroot` decides over `--sysroot` here. The C++ directories
@@ -1450,11 +1451,13 @@ this. The driver's file stores them (what `g++ -v` prints after
      configured sysroot;
    - the target's directory: `S/<path>/<triple>` in GCC, and
      `S/usr/include/<multiarch>/c++/<version>` for
-     `<path>` = `/usr/include/c++/<version>` in Debian's GCC. A GCC counts
-     as Debian's when its package version (the text in parentheses in
-     `--version`) begins with `Debian` or `Ubuntu`, or when its configured
-     sysroot is `/`, which GCC's `configure` accepts only with Debian's
-     change;
+     `<path>` = `/usr/include/c++/<version>` in Debian's GCC. The
+     second place is taken for a GCC of Debian's that was configured with
+     `--enable-multiarch` (4.7.3 in Ubuntu and 4.8 in Debian are the first
+     ones seen). A GCC counts as Debian's when its package version (the text
+     in parentheses in `--version`) begins with `Debian` or `Ubuntu`, or
+     when its configured sysroot is `/`, which works only with Debian's
+     change to GCC's `configure`;
    - `S/<path>/backward`.
 
    None comes from below the prefix. If S has no `<path>`, there are no C++
@@ -1476,17 +1479,17 @@ this. The driver's file stores them (what `g++ -v` prints after
      `/Rest/c++`), or has characters that are special in the regular
      expression GCC's `configure` makes of it;
    - S has the target's directory in the other GCC's place, alone or beside
-     its own. The real driver does not read that one, and a GCC with
-     Debian's changes and another package version is not recognized.
+     its own. The real driver does not read that one, or the GCC is one of
+     Debian's without the signs above.
 
 The options are read as GCC's `configure` reads them: the last of a repeated
 one counts, `--without-<x>` is `--with-<x>=no`, and of a build that was
 configured again only the last line counts. The rule for the sysroot is the
 one of `gcc/configure.ac`.
 
-Compared with the real driver: Debian 8's GCC 4.9 as shipped, and
-Debian's GCC 13 and 14 and GCC 16.1 whose built-in directories and stored
-line were changed to this layout. Not covered:
+Compared with the real driver: Debian's GCC 4.4, 4.6, 4.7, 4.8 and 4.9 as
+shipped, and Debian's GCC 13 and 14 and GCC 16.1 whose built-in directories
+and stored line were changed to this layout. Not covered:
 
 - `/usr/include` of a built-in sysroot. For a GCC configured with a sysroot
   and used without `--sysroot`, kiln reads `/usr/include`.

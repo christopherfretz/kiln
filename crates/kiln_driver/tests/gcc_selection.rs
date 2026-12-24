@@ -587,6 +587,13 @@ fn cxx_headers_in_the_sysroot() {
         ),
         // `configure` started by a path without `/` or `.` in front.
         (format!("gcc-13.3.0/configure {IN_SYSROOT}"), Some(usual)),
+        // Every directory is below `/`, as in Debian 7's GCC 4.7.
+        (
+            "../src/configure -v --prefix=/usr --with-gxx-include-dir=/usr/include/c++/13 \
+             --with-sysroot=/"
+                .to_owned(),
+            Some(usual),
+        ),
         (
             "../configure --with-sysroot= --with-gxx-include-dir=/usr/include/c++/13".to_owned(),
             Some(usual),
@@ -715,22 +722,26 @@ fn a_replayed_fragment_searches_the_same_directories() {
 }
 
 /// The target's C++ directory in the sysroot: GCC has it below the
-/// version's, Debian's GCC beside `c++` (seen with its GCC 4.9). A sysroot
-/// with the other GCC's directory is not used, and `-v` says so.
+/// version's, Debian's GCC with `--enable-multiarch` beside `c++` (seen in
+/// the packages of 4.6 to 4.9). A sysroot with the other directory is not
+/// used, and `-v` says so.
 #[test]
 fn target_headers_in_the_sysroot() {
     const PC: &str = "x86_64-pc-linux-gnu";
-    const ROOT: &str = "--with-sysroot=/ --with-gxx-include-dir=/usr/include/c++/13";
+    const DEBIAN: &str = "--with-gxx-include-dir=/usr/include/c++/13 --with-sysroot=/";
     let (_guard, root) = root("gcc-selection-multiarch");
-    for (i, (triple, name, options, package, debian)) in [
-        (X86, X86, IN_SYSROOT, "(GCC) ", false),
-        (PC, X86, IN_SYSROOT, "(Vendor 13.3.0) ", false),
-        (ARM, ARM, IN_SYSROOT, "(GCC) ", false),
-        (X86, X86, IN_SYSROOT, "(Debian 13.3.0-16) ", true),
-        (ARM, ARM, IN_SYSROOT, "(Ubuntu 13.3.0-6ubuntu2) ", true),
-        // Every directory is below `/`, as in Debian 8's GCC 4.9. Only
-        // Debian's change to GCC's `configure` accepts it.
-        (X86, X86, ROOT, "(Raspbian 13.3.0-16) ", true),
+    let multiarch = |options: &str| format!("{options} --enable-multiarch");
+    for (i, (triple, name, options, package, beside)) in [
+        (X86, X86, IN_SYSROOT.to_owned(), "(GCC) ", false),
+        (PC, X86, multiarch(IN_SYSROOT), "(Vendor 13.3.0) ", false),
+        (ARM, ARM, multiarch(IN_SYSROOT), "(GCC) ", false),
+        (X86, X86, multiarch(IN_SYSROOT), "(Debian 13.3.0-16) ", true),
+        (ARM, ARM, multiarch(IN_SYSROOT), "(Ubuntu/Linaro 13.3.0-6) ", true),
+        (X86, X86, multiarch(DEBIAN) + " --disable-multiarch", "(Debian 13.3.0-16) ", false),
+        // Debian 7's GCC 4.7, Debian 8's 4.9, and another packager's.
+        (X86, X86, DEBIAN.to_owned(), "(Debian 13.3.0-16) ", false),
+        (X86, X86, multiarch(DEBIAN), "(Debian 13.3.0-16) ", true),
+        (X86, X86, multiarch(DEBIAN), "(Raspbian 13.3.0-16) ", true),
     ]
     .into_iter()
     .enumerate()
@@ -747,7 +758,7 @@ fn target_headers_in_the_sysroot() {
         fs::write(base.join("iostream"), "#include <config.h>\n").unwrap();
         let nested = base.join(triple);
         let multiarch = sysroot.join("usr/include").join(name).join("c++/13");
-        let (place, other) = if debian { (multiarch, nested) } else { (nested, multiarch) };
+        let (place, other) = if beside { (multiarch, nested) } else { (nested, multiarch) };
         let target = format!("--target={name}");
         let args = [&*target, &format!("--sysroot={}", sysroot.display())];
         let command = Command::new(at.join("p/bin/g++"), &args, &root);
@@ -767,6 +778,29 @@ fn target_headers_in_the_sysroot() {
         assert_eq!(cxx_dirs(&command), [base.clone(), place.clone(), base.join("backward")]);
         fs::write(place.join("config.h"), "#define GCC_HEADERS 77\n").unwrap();
         assert_eq!(command.run(&["-fsyntax-only", &unit(&root, 77)]).0, 0, "{package}");
+    }
+}
+
+/// GCC looks for its C++ headers in the sysroot from 4.7 on. Seen with the
+/// same configuration in Debian 7's GCC 4.6 and 4.7.
+#[test]
+fn cxx_headers_before_gcc_4_7() {
+    let (_guard, root) = root("gcc-selection-old");
+    let sysroot = format!("--sysroot={}", root.join("s").display());
+    for (version, dir, moves) in [("4.6.4", "4.6", false), ("4.7.0", "4.7", true)] {
+        let p = root.join(dir);
+        let line = format!(
+            "../src/configure -v --prefix=/usr --with-gxx-include-dir=/usr/include/c++/{dir} \
+             --with-sysroot=/"
+        );
+        install(&p.join("bin/g++"), &configured_gcc_driver(version, X86, &line));
+        let gcc = installation(&p, X86, dir, 1);
+        headers(&root.join("s/usr/include/c++").join(dir), X86, 77);
+        let args = ["--target=x86_64-linux-gnu", &*sysroot];
+        let command = Command::new(p.join("bin/g++"), &args, &root);
+        assert_eq!(command.answer(), (Some(gcc), GccOrigin::Program, None), "{version}");
+        let include = if moves { root.join("s/usr/include") } else { p.join("include") };
+        assert_eq!(cxx_dirs(&command), three_dirs(&include.join("c++").join(dir)), "{version}");
     }
 }
 

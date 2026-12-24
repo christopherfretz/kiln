@@ -218,6 +218,8 @@ struct HeaderOptions {
     dir: Option<String>,
     /// `--enable-version-specific-runtime-libs`.
     version_specific: bool,
+    /// `--enable-multiarch`.
+    multiarch: bool,
 }
 
 impl HeaderOptions {
@@ -232,6 +234,7 @@ impl HeaderOptions {
             sysroot: None,
             dir: None,
             version_specific: false,
+            multiarch: false,
         };
         let mut words = crate::rsp::tokenize_gnu(line).into_iter().skip(1);
         while let Some(word) = words.next() {
@@ -256,6 +259,8 @@ impl HeaderOptions {
                     options.version_specific = or_yes(value) == "yes";
                 }
                 "disable-version-specific-runtime-libs" => options.version_specific = false,
+                "enable-multiarch" => options.multiarch = or_yes(value) == "yes",
+                "disable-multiarch" => options.multiarch = false,
                 // `configure` takes any beginning of `--prefix`, and its
                 // value also as the next word.
                 key if option.is_some() && !key.is_empty() && "prefix".starts_with(key) => {
@@ -319,11 +324,15 @@ fn header_dirs(
     if !dir.starts_with('/') || dir.contains('$') {
         return Err(HEADERS_UNKNOWN);
     }
-    let in_sysroot = options.dir_in_sysroot(dir)?;
+    // Before GCC 4.7 the directory was never looked for in the sysroot.
+    let old = gcc_version_key(&gcc.version).is_some_and(|key| key < vec![4, 7]);
+    let in_sysroot = if old { None } else { options.dir_in_sysroot(dir)? };
     if let (Some(path), Some(sysroot)) = (in_sysroot, sysroot) {
-        // Only Debian's change to GCC's `configure` accepts `/`.
+        // A `/` works only with Debian's change to GCC's `configure`. Its
+        // GCC moved the target's directory with `--enable-multiarch`.
         let debian = driver.debian || options.sysroot.as_deref() == Some("/");
-        let dirs = dirs_in_sysroot(sysroot, path, gcc, target, debian);
+        let beside = debian && options.multiarch;
+        let dirs = dirs_in_sysroot(sysroot, path, gcc, target, beside);
         return dirs.map(Some).ok_or(HEADERS_UNKNOWN);
     }
 
@@ -349,15 +358,15 @@ fn header_dirs(
 
 /// The C++ directories at `path` below `sysroot`, none if there is no
 /// such directory. The target's directory is `<path>/<triple>` in GCC, and
-/// `debian`'s has it beside `c++` (`/usr/include/<multiarch>/c++/14`).
+/// Debian's GCC has it `beside` `c++` (`/usr/include/<multiarch>/c++/14`).
 /// `None` if the sysroot has the other one: this GCC does not read it, or
-/// it is a Debian GCC that is not known to be one.
+/// `beside` is wrong.
 fn dirs_in_sysroot(
     sysroot: &str,
     path: &str,
     gcc: &GccInstall,
     target: &Target,
-    debian: bool,
+    beside: bool,
 ) -> Option<Vec<PathBuf>> {
     let sysroot = sysroot.strip_suffix('/').unwrap_or(sysroot);
     let base = PathBuf::from(format!("{sysroot}{path}"));
@@ -368,7 +377,7 @@ fn dirs_in_sysroot(
     let multiarch = path.split_once("/c++/").map(|(include, version)| {
         PathBuf::from(format!("{sysroot}{include}/{}/c++/{version}", target.multiarch))
     });
-    let (target_dir, other) = if debian { (multiarch?, Some(nested)) } else { (nested, multiarch) };
+    let (target_dir, other) = if beside { (multiarch?, Some(nested)) } else { (nested, multiarch) };
     if other.is_some_and(|dir| dir.is_dir()) {
         return None;
     }

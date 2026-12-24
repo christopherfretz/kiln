@@ -111,7 +111,7 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
             configure_lines += 1;
             driver.configured = Some(String::from_utf8_lossy(string).into_owned());
         }
-        driver.debian |= string.starts_with(b"(Debian ") || string.starts_with(b"(Ubuntu ");
+        driver.debian |= string.starts_with(b"(Debian") || string.starts_with(b"(Ubuntu");
         if read_version_next {
             version =
                 Some(version_triplet(string).filter(|&(major, _, _)| expected == Some(major)));
