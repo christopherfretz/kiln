@@ -2229,12 +2229,20 @@ it runs alongside:
   status 1. Its workers wait in `read` themselves, so several reads can be open
   at the end, and each can take a token that the end has just written back.
   Before WP-6078 the process ended at once and those tokens were gone. Now a
-  worker that gets a token after the signal writes it back and stops, no worker
-  starts another compiler, and the process waits for the open reads by the
-  limits of "The end of the process". The small window named there is open here
-  too. A write that blocks ends the process after 5 s (SIGALRM). The compilers
-  that run are not stopped: they go on for the rest of their one file, without a
-  token.
+  worker that gets a token after the signal writes it back and stops, and the
+  process waits for the open reads by the limits of "The end of the process". A
+  write that blocks ends the process after 5 s (SIGALRM).
+  - **What still runs.** A worker stops at its next `acquire` or `release`. A
+    probe holds one token for all its compilers: up to four clang tries for
+    each set of immediate arguments, then one kiln run. So, until the process
+    ends, a probe that holds a token can still start the compilers it has left.
+    The compilers that run are not stopped. They go on without a token and can
+    outlive the script (WP-6129).
+  - **A token can still be lost,** and not only in the small window that "The
+    end of the process" names. The limits count from the moment the script has
+    given its tokens back, and a token that a worker writes back later does not
+    start them again. With several workers in `read`, and a server that answers
+    late, the process can end while such a token is on its way (WP-6129).
 - The run header names the pool: `N jobs (jobserver fifo:<path>)`
   (`xtask libcxx`: `(-j N, jobserver fifo:<path>)`), with `terminal:<path>`
   for a terminal device.

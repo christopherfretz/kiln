@@ -2185,7 +2185,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 12. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 17. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2193,9 +2193,11 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   results produced with the substituted NTTP type check for partial matching
   (WP-4563). Version 9 also requires the check for deduced array bounds
   (WP-4562). Version 10 also requires lexical namespace lookup for
-  block-scope using-directives (WP-4655). Version 11 is WP-5556's.
-  Version 12 also requires the unqualified lookup at the `= default` for a
-  template's defaulted comparison (WP-5557, spec/sema-class.md §4.12).
+  block-scope using-directives (WP-4655). Version 12 also requires the
+  unqualified lookup at the `= default` for a template's defaulted
+  comparison (WP-5557, spec/sema-class.md §4.12). Version 17 also requires a
+  source-location builtin in a macro invocation to have the position of
+  the invocation's last token (WP-5556, spec/ast.md §5.8 "Position").
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -5478,7 +5480,9 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            declared:n (entry:u32 declaration:u32)*
            formed:n (entry:u32 kind:u8 decl:u32)*                since WP-5450 (IMAGE_VERSION 224)
            proto_params:n (ctx owner loc name: u32*4, ty:qref, index:u16 flags:u16)*  since WP-4702 (IMAGE_VERSION 170)
-           (dtor_companions, stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
+           (dtor_companions)
+           pseudo_dtors:n (expr:u32 component:u32 name:u32)*    since WP-5579 (IMAGE_VERSION 259)
+           (stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
            place_attempts:n (place_kind:u8, place_idx:u32, [spec:u32 if kind==4], key_idx:u32)*  since WP-4790 (IMAGE_VERSION 188; any key kind since 190)
            place_incomplete:n (key_idx:u32, reason:u8)*         since WP-4790 (IMAGE_VERSION 188; any key kind and tag 8 since 190)
            inst_caller_events:n (entity:u32 reach:u8 events:n (0xFF:u8 | kind:u8 template:u32 args extra:u32)*)*  since WP-4987 (IMAGE_VERSION 192)
@@ -6303,7 +6307,26 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 242 (WP-5603) reads `failed`
+**Versioning and the fingerprint.** Version 259 (WP-5579) carries the
+written qualifiers of pseudo-destructors (`pseudo_dtors`, after
+`dtor_companions`) in `refs` (spec/ast.md §18.11.1): the expression, the
+last component before the `::~` (an entry, or the specifier word) and the
+destroyed type's name (an entry or `NONE`). With written references on, a
+unit has no image when one it holds is not in the image's bodies, and the
+importer replays its text. So a unit with one in a type or a template
+argument has none, also where the image would only drop a written form (an
+array bound, the written arguments of a specialization), and whatever else
+made it drop that form (a lambda or a concept-id before it). One in a body
+the image leaves out (that of a function that is not inline, with its
+constructor initializers) has the same effect: what such a body holds can
+reach the importer another way, in a deduced return type or in the
+arguments of a specialization first named there. Only one in the preamble
+does not count, because the importer replays the preamble. A copy an
+instantiation made counts as the expression it was made from.
+Version 256 (WP-5556) has the layout
+of version 242: the constants an older image holds can come from the
+start of a macro invocation, where a source-location builtin now gives
+its last token (spec/ast.md §5.8 "Position"). Version 242 (WP-5603) reads `failed`
 for every failed root slot of a failed partial match, also before an
 argument slot, and carries the `->` row of a failed member access
 (spec/ast.md §18.14.10 and §18.14.12); an older image holds the earlier

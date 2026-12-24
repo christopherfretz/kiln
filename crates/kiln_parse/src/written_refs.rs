@@ -80,11 +80,13 @@ impl Parser<'_, '_> {
         let outer_role = self.wname_role.take();
         let outer_attempts = std::mem::take(&mut self.wname_attempts);
         let outer_tid = self.wname_tid.take();
+        let outer_dtor_qual = std::mem::take(&mut self.wname_dtor_qual);
         let r = f(self);
         let member = role == RefRole::Member;
         let role = self.wname_role.take().unwrap_or(role);
         let attempts = std::mem::replace(&mut self.wname_attempts, outer_attempts);
         let tid = self.wname_tid.take();
+        let dtor_qual = std::mem::replace(&mut self.wname_dtor_qual, outer_dtor_qual);
         let mut recorded = None;
         if let Some((at, q, tilde)) = self.wname.take()
             && let Some(id) = self.s.note_written_name(r, at, role, q, member)
@@ -95,6 +97,9 @@ impl Parser<'_, '_> {
                 self.s.ast.written_refs.set_tilde(id, tilde);
                 self.s.note_written_dtor_type(r, id, at, q, tilde);
             }
+        }
+        if dtor_qual != RefQualifier::NONE {
+            self.s.note_written_pseudo_dtor(r, dtor_qual, recorded.map(|(id, _)| id));
         }
         if !attempts.is_empty() {
             if let Some((id, head)) = recorded {

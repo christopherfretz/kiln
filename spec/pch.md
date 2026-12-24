@@ -577,6 +577,10 @@ its header is replayed (`tests/pch_snapshot.rs`
 Version 370 (WP-5749) has two new diagnostic ids, which change the
 schema hash; the layout is that of version 369.
 
+Version 376 (WP-5579) adds the written qualifiers of pseudo-destructors
+(`pseudo_dtors`) to `WrittenRefsSection`, validated on restore
+(spec/ast.md §18.10.1, §18.11.1).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -697,6 +701,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | decltype member validation | `1` since WP-4549 | the producer checked each decltype operand for uses of non-static member functions without an object (spec/sema-class.md §2.5) |
 | defaulted member macro locations | `1` since WP-4548 | the recorded end of a member defaulted in its class through a macro (spec/ast.md §26.2) |
 | designated initializer profiles | `1` since WP-4552 | the written designators and braces in stored dependent expression profiles (spec/types.md §7.2) |
+| source-location positions | `1` since WP-5556 | the position of a source-location builtin in a macro invocation, whose values are stored in the AST (spec/ast.md §5.8 "Position"), including when the producer lacks a commit ID |
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |

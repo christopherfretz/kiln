@@ -880,7 +880,7 @@ impl Cg<'_> {
             self.cx_store(v, dest, vq);
             return Ok(());
         }
-        let v = match self.folds.get(init) {
+        let v = match self.folded(init) {
             Some(c) => V::C(self.const_scalar_value(c, vq)?),
             None => self.emit_scalar(init)?,
         };

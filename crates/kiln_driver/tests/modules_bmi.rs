@@ -330,8 +330,9 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5557 (10 and 11). The importer validates older constant sections
-/// and re-evaluates their source under the current policy.
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12). The importer
+/// validates older constant sections and re-evaluates their source under
+/// the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
@@ -352,7 +353,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11] {
+    for version in [7u32, 8, 9, 10, 11, 12] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -2140,6 +2141,29 @@ fn kind2_older_image_replays_capsule() {
             "{}",
             o.stderr
         );
+    }
+}
+
+/// Images 225, 231 and 242 hold the source-location values of the start of a
+/// macro invocation: they are replayed from the source capsule, which gives
+/// today's (WP-5556). The numbers are written out, so the test fails if
+/// `MODULE_IMAGE_VERSION` goes back to one of them.
+#[test]
+fn kind2_images_225_231_and_242_replay_capsule() {
+    use kiln_pp::bmi;
+    let d = setup_im("image-225-231-242");
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
+    let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
+    for older in [225u32, 231, 242] {
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&older.to_le_bytes());
+        std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
+        let args =
+            ["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"];
+        let o = kiln(&d, &args);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        let want = format!("replayed 'im': its declaration image version is {older}, expected ");
+        assert!(o.stderr.contains(&want), "{}", o.stderr);
     }
 }
 
@@ -4593,6 +4617,34 @@ fn source_header_unit_compares_only_observed_file_spellings() {
                 assert_eq!(output.code, 0, "{imports:?}: {}", output.stderr);
             }
         }
+    }
+}
+
+/// The file of a source-location builtin in a macro invocation is that of
+/// the invocation's end (WP-5556): the header unit's own path here, though
+/// the builtin is written in a file it includes. A second import under
+/// another spelling would change the value, so it is refused.
+#[test]
+fn header_unit_path_observed_at_the_end_of_a_macro_invocation() {
+    let d = scratch("header-unit-observed-invocation-end");
+    let unit = "#define ID(...) __VA_ARGS__\n#include \"open.inc\"\n); }\n";
+    std::fs::write(d.join("hu.h"), unit).unwrap();
+    std::os::unix::fs::symlink("hu.h", d.join("hv.h")).unwrap();
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nimport \"hv.h\";\n").unwrap();
+    for (builtin, observer) in [
+        ("__builtin_FILE()", "__builtin_FILE"),
+        ("__builtin_FILE_NAME()", "__builtin_FILE_NAME"),
+        ("__builtin_source_location()", "__builtin_source_location"),
+    ] {
+        let open = format!("#include <source_location>\ninline auto f() {{ return ID({builtin}\n");
+        std::fs::write(d.join("open.inc"), open).unwrap();
+        let output = kiln(&d, &["-fsyntax-only", "u.cpp"]);
+        assert_eq!(output.code, 1, "{builtin}: {}", output.stderr);
+        assert!(
+            output.stderr.contains(&format!("primary header path observed by {observer}: ")),
+            "{builtin}: {}",
+            output.stderr
+        );
     }
 }
 

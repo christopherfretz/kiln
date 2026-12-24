@@ -241,9 +241,13 @@ class Jobserver:
         """Ends a census that gets SIGTERM, SIGINT or SIGHUP, and gives every
         token back to the shared pool first. A worker that waits in `read` can
         still take one, also one just written here. It writes that one back
-        and stops, and the process waits for this (`settle`). A token that
-        comes in between the last look and the end is lost, and SIGKILL loses
-        all of them. Compilers that run are not stopped."""
+        and stops, and the process waits for this (`settle`). A token can
+        still be lost: one that comes in between the last look and the end,
+        and, with several workers in `read` and a server that answers late, one
+        that a worker wrote back after the wait began (WP-6129). SIGKILL loses
+        all of them. Compilers that run are not stopped and can outlive the
+        script. Until the end, a probe that holds a token can start the
+        compilers it has left."""
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)  # `timeout` sends its signal twice
         signal.alarm(self.LIMIT)
@@ -272,8 +276,10 @@ class Jobserver:
         return limit
 
     def stop_if_ending(self):
-        """With the lock held: a worker of a killed census starts no compiler
-        and gives back nothing more, and waits for the end."""
+        """With the lock held: a worker of a killed census that comes here
+        begins no further probe and gives back nothing more, and waits for the
+        end. Only `acquire` and `release` ask: the compilers of a probe that
+        has its token do not (WP-6129)."""
         while self.ending:
             self.turn.wait()
 
