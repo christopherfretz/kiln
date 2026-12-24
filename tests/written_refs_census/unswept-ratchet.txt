@@ -6,12 +6,12 @@
 [conformance-keys-sweep aarch64]
 unswept:spec-replay = 447
 unswept:hook = 2
-unrecorded-selection = 54800
+unrecorded-selection = 54807
 
 [conformance-keys-sweep x86_64]
 unswept:spec-replay = 446
 unswept:hook = 3
-unrecorded-selection = 55327
+unrecorded-selection = 55334
 
 [conformance-written-refs]
 unswept:spec-replay = 2

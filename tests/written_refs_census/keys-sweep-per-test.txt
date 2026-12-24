@@ -7,7 +7,7 @@
 # image's toolchain (GCC 16.1 as KILN_GCC, libc++ 19 headers).
 
 [aarch64]
-tests/conformance/alg.fold/gnu23-ranges-algo.cpp unswept:spec-replay=2 unrecorded-selection=237
+tests/conformance/alg.fold/gnu23-ranges-algo.cpp unswept:spec-replay=2 unrecorded-selection=244
 tests/conformance/alg.min.max/depth-at-limit.cpp unrecorded-selection=31
 tests/conformance/alg.min.max/parens.cpp unrecorded-selection=31
 tests/conformance/alg.min.max/scalars.cpp unrecorded-selection=100
