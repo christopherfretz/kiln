@@ -145,9 +145,9 @@ impl Sema<'_, '_> {
         }
         let refs = &self.ast.written_refs;
         // The inclusion of a file that a place stands in: the file and
-        // where its text begins.
+        // where its text begins. None for text that a macro writes.
         let home = |at: Loc| {
-            let (file, offset) = self.diags.sm().file_and_offset(at).filter(|_| at.is_file())?;
+            let (file, offset) = self.diags.sm().file_and_offset(at)?;
             Some((file, at.to_raw().checked_sub(offset)?))
         };
         let names: Vec<Loc> =

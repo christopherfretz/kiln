@@ -184,13 +184,22 @@ fn a_later_requirement_has_the_word() {
             "sat:f",
             &[("hit", LATER)],
         ),
-        // Two stops of one key, and one inside the other.
+        // Two stops of one key.
         (
             "two",
             concept("requires (T t) { T::nope; hit(t); } || requires (T t) { t.a; t.b; }"),
             "sat:C@",
             &[("hit", LATER), ("b", LATER)],
         ),
+    ];
+    check(&programs);
+}
+
+/// A nested requirement, a later requirement that begins with `T::`, and a
+/// macro beside a name.
+#[test]
+fn a_place_has_the_word_of_its_own_stop() {
+    let programs: Vec<Program<'_>> = vec![
         // The word is that of the inner stop: behind the outer one, a nested
         // requirement that is not satisfied, `t.b` has none.
         (
@@ -482,8 +491,8 @@ fn a_place_that_is_not_proved_has_no_word() {
         ),
         (
             "fold_of_one",
-            "template <class... T> concept C = (requires (T t) { T::nope; hit(t); } || ...);\n\
-             bool x = C<acme::E>;"
+            "template <class X, class... T> concept C = \
+             (requires (T t) { X::nope; hit(t); } || ...);\nbool x = C<acme::E, acme::E>;"
                 .to_owned(),
             "sat:C@",
             &[("hit", UNKNOWN)],
