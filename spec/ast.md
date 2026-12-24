@@ -26454,13 +26454,33 @@ exception named below: the unrooted
 first component of a qualifier after `.` or `->` for which one of the forms
 below holds and which lookup outside the object's class found at namespace
 scope or in a block, and every component rooted at it that a namespace holds.
+
 In a block these are a namespace alias
-(`namespace Z = legacy; this->Z::B::m()`) and a using-declaration of a class
-template (`using legacy::TB; this->TB<int>::m()`); `scope` is then the
-function, not a namespace. A typedef, an alias declaration or a
-using-declaration of a class in a block gives no record. A first component
-that names a namespace or a namespace alias has a record in each form. One
-that names a type or a template (`this->AL::m()` with
+(`namespace Z = legacy; this->Z::B::m()`) and a using-declaration of a class,
+a typedef, a type alias, a class template or an alias template
+(`using legacy::AL; this->AL::m()`); `scope` is then the function, not a
+namespace. Two forms in a block give no record:
+
+- A typedef or an alias declaration written in the block itself
+  (`using X = legacy::B; this->X::m()`). A reference to a type that a block
+  declares has no routes in any position (§18.16.1).
+- A using-declaration of a name that the object's class finds itself, such as
+  the injected-class-name of its base `legacy::B` in
+  `using legacy::B; this->B::m()`, or a typedef, a type alias or an alias
+  template that the class has as a member, its own or a base's
+  (`using legacy::AL; this->AL::m()` with a member `AL` of the class). The
+  object's class is searched first, so the lookup does not use the block's
+  declaration.
+
+Known limit (WP-5949): for a class template that the object's class finds as
+an injected-class-name
+(`using legacy::TB; this->TB<int>::m()` with the base `legacy::TB<int>`) the
+record has the route through the using-declaration all the same, although the
+lookup took the template from the object's class, as g++ does. For an object
+whose class has a dependent base clang takes the block's declaration.
+
+A first component that names a namespace or a namespace alias has a record in
+each form. One that names a type or a template (`this->AL::m()` with
 `using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
 object's class is not a dependent type, which is so for the pattern of a
 class template and not for an object of dependent type (`t.AL::m()`) or a
@@ -26517,12 +26537,12 @@ definition-only ones.
 **Ambiguous lookup.** A record with `ambiguous` set is complete and lists the
 routes of every candidate, so `complete` alone does not say that they lead to
 one entity. It exists only in an ill-formed program, for a component behind a
-namespace that has an entry although its name is ambiguous: a class template
-or an alias template (`t.both::TT<int>::m()`), and a class name before a
-destructor (`t->both::B::~B()`), where two using-directives of `both` find
-different ones. Any other ambiguous component has an incomplete record or
-none. Several routes to one entity are not ambiguous. The dump does not print
-the flag.
+namespace that has an entry although its name is ambiguous. Examples are a
+class template (`t.both::TT<int>::m()`) and a class name before a destructor
+(`t->both::B::~B()`), where two using-directives of `both`, or two inline
+namespaces in it, hold different ones. Any other ambiguous component has an
+incomplete record or none. Several routes to one entity are not ambiguous. The
+dump does not print the flag.
 
 **Kept apart from proven routes.** The records have their own table, types
 and storage. For such an entry `routes(id)` is empty, `route_set_id(id)` is
