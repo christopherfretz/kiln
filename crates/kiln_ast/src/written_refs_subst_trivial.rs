@@ -16,7 +16,7 @@ mod closed;
 use super::SubstDelegation;
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, TemplLink};
-use crate::expr::{BinaryOp, ExprKind, TraitKind, TypeTrait, TypeidOperand};
+use crate::expr::{ExprKind, TraitKind, TypeTrait, TypeidOperand};
 use crate::ids::{ArgListId, DeclId, ExprId, QualType, TemplateParamListId};
 use crate::types::{ArgView, TemplateArg, TypeFlags, TypeView};
 use closed::Need;
@@ -25,6 +25,13 @@ use std::cell::OnceCell;
 /// How many expressions the walk reads before it gives up (and reports
 /// that the constraint can select).
 const MAX_EXPRS: usize = 4096;
+
+/// Whether no template has a say in the definition of class `d`: it is written
+/// outside templates and *closed* with all its members (WP-5834).
+pub(in crate::written_refs) fn class_closed(ast: &Ast, d: DeclId) -> bool {
+    written_outside_templates(ast, d)
+        && ast.decls.get(d).ty().is_some_and(|t| closed::closed(ast, t, Need::All))
+}
 
 /// Whether the constraints of `d` (a template, a partial specialization or
 /// a function: its parameters' constraints, its head's requires-clause, its
@@ -66,6 +73,9 @@ pub(super) fn constraints_can_select(
     if work.is_empty() {
         return named != Named::Read;
     }
+    if args.have_open_enumeration() {
+        return true;
+    }
     let mut seen = 0;
     while let Some(e) = work.pop() {
         seen += 1;
@@ -89,9 +99,9 @@ pub(super) fn constraints_can_select(
 pub(super) enum Named {
     /// As one that can select: the region has no entry, so none is expected.
     Selects,
-    /// Every form as one that cannot, but a trait that reads a class made
-    /// from a template ([`trait_instantiates`]): completing the class is a
-    /// substitution of its own, and the trait leaves no record of it.
+    /// Every form as one that cannot, but one that names what a template
+    /// made ([`names_unclosed`]). A class that a trait or an operand reads is
+    /// on the key's list of the definitions it read (WP-5834).
     Read,
 }
 
@@ -156,9 +166,6 @@ struct Arguments<'a> {
     /// The least of every other argument: those of the class templates
     /// around the declaration, and all of `key` when `own` is empty.
     rest: OnceCell<Known>,
-    /// Whether the layout, or anything, of one of them is made from a template
-    /// that its name does not tell ([`unclosed`]).
-    unclosed: [OnceCell<bool>; 2],
 }
 
 impl<'a> Arguments<'a> {
@@ -169,7 +176,6 @@ impl<'a> Arguments<'a> {
             depth: 0,
             key,
             rest: OnceCell::new(),
-            unclosed: [const { OnceCell::new() }; 2],
         };
         if let [list] = *lists {
             let args = ast.types.args(key.args);
@@ -201,14 +207,12 @@ impl<'a> Arguments<'a> {
         own.map_or(Known::Open, |(a, known)| *known.get_or_init(|| arg_known(self.ast, *a, 0)))
     }
 
-    /// Whether an argument, or one of a class around the declaration, is made
-    /// of a type that is not closed as far as `need` goes, or is not found.
-    fn unclosed(&self, need: Need) -> bool {
-        *self.unclosed[usize::from(need != Need::Layout)].get_or_init(|| {
-            args_unclosed(self.ast, self.key.args, need, 0)
-                || enclosing_args(self.ast, self.key.template)
-                    .is_none_or(|all| all.into_iter().any(|l| args_unclosed(self.ast, l, need, 0)))
-        })
+    /// Whether an argument, or one of a class around the declaration, has an
+    /// enumeration made from a template, or those are not found.
+    fn have_open_enumeration(&self) -> bool {
+        has_open_enumeration(self.ast, self.key.args, 0)
+            || enclosing_args(self.ast, self.key.template)
+                .is_none_or(|all| all.into_iter().any(|l| has_open_enumeration(self.ast, l, 0)))
     }
 }
 
@@ -221,11 +225,11 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
     match n.kind() {
         // Their statements are not walked.
         ExprKind::LambdaExpr | ExprKind::StmtExpr => true,
-        // Its type requirements and parameters are not walked.
-        ExprKind::RequiresExpr => n.is_instantiation_dependent() && args.unclosed(Need::All),
+        // What it asks of a class reads the definition, and the key keeps an
+        // edge to each definition it read.
+        ExprKind::RequiresExpr => false,
         _ if !n.is_instantiation_dependent() => names_unclosed(ast, e),
-        _ if reads_a_definition(ast, e).is_some_and(|need| args.unclosed(need)) => true,
-        _ if named == Named::Read => trait_instantiates(ast, e, args),
+        _ if named == Named::Read => false,
         ExprKind::IntegerLiteral
         | ExprKind::FloatingLiteral
         | ExprKind::CharacterLiteral
@@ -363,35 +367,6 @@ fn cast_can_select(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
         && operands.iter().all(|&x| least(ex.get(x).ty(), Known::OpenPointer));
     let binds = operands.len() == 1 && operands.into_iter().all(own_type);
     !(built_in || binds)
-}
-
-/// Whether `e` is a trait that looks into a type which can be a class made
-/// from a template: a specialization that the constraint forms (`X<T>`), one
-/// that is the argument of a parameter, a member type, an array of one.
-/// Completing the class is a substitution, and the key has no record of it.
-/// (That `sizeof` does so is counted where it is substituted.)
-fn trait_instantiates(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
-    let ex = &ast.exprs;
-    if ex.get(e).kind() != ExprKind::TypeTraitExpr {
-        return false;
-    }
-    let (read, converts) = match trait_reads(ex.type_trait(e)) {
-        TraitReads::Shape => return false,
-        TraitReads::Definition | TraitReads::Whole => (0, false),
-        TraitReads::Derived => (1, false),
-        // Asked of one type, it reads a class only. With more, it converts
-        // one to another: `Y<int> *` to `B *` looks for a base in `Y<int>`.
-        TraitReads::Functions => (0, ast.lists.len(ex.type_trait_args(e)) > 1),
-    };
-    let read_functions =
-        matches!(trait_reads(ex.type_trait(e)), TraitReads::Functions | TraitReads::Whole);
-    let mut types = ast.lists.iter::<QualType>(ex.type_trait_args(e)).skip(read);
-    types.any(|t| match known(ast, t, args) {
-        Known::Open => true,
-        Known::OpenRef | Known::OpenPointer => converts,
-        Known::Laid => read_functions,
-        Known::Finished | Known::Pointer | Known::Number => false,
-    })
 }
 
 /// Whether asking for the size of `t` can complete a class that depends on
@@ -660,105 +635,13 @@ enum TraitReads {
     Functions,
 }
 
-/// What the answer of `e` itself, its operands aside, can depend on in the
-/// definition of an argument; `None` when it only names the arguments. A form
-/// that is not listed depends on all of it.
-fn reads_a_definition(ast: &Ast, e: ExprId) -> Option<Need> {
-    let ex = &ast.exprs;
-    let names = match ex.get(e).kind() {
-        // A parameter by its name, and not a variable template's
-        // specialization.
-        ExprKind::DeclRefExpr => ex.decl_ref_extra(e).is_none(),
-        ExprKind::ParenExpr
-        | ExprKind::PackExpansionExpr
-        | ExprKind::CXXNoexceptExpr
-        | ExprKind::SizeOfPackExpr => true,
-        ExprKind::BinaryOperator if matches!(ex.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) => {
-            true
-        }
-        // Between values whose types are known it is the built-in one.
-        ExprKind::BinaryOperator
-        | ExprKind::UnaryOperator
-        | ExprKind::ConditionalOperator
-        | ExprKind::CXXFoldExpr
-        | ExprKind::ImplicitCastExpr
-        | ExprKind::CStyleCastExpr
-        | ExprKind::CXXFunctionalCastExpr
-        | ExprKind::CXXStaticCastExpr => {
-            let mut parts = ex.children(e, &ast.lists).into_iter().chain([e]);
-            !parts.any(|x| ex.get(x).is_type_dependent())
-        }
-        ExprKind::UnaryExprOrTypeTraitExpr => {
-            let of_a_type = match ex.trait_type_arg(e) {
-                Some(t) => names_arguments(ast, t, 0),
-                None => ex
-                    .first_child(e, &ast.lists)
-                    .is_some_and(|x| ex.get(x).kind() == ExprKind::DeclRefExpr),
-            };
-            return Some(if of_a_type { Need::Layout } else { Need::All });
-        }
-        // What the trait reads of these types the walk looks at.
-        ExprKind::TypeTraitExpr => {
-            ast.lists.iter::<QualType>(ex.type_trait_args(e)).all(|t| names_arguments(ast, t, 0))
-        }
-        // The concept has a check of its own for its arguments.
-        ExprKind::ConceptSpecializationExpr => ex
-            .concept_spec_args(e)
-            .is_some_and(|l| ast.types.args(l).iter().all(|&a| arg_names_arguments(ast, a, 0))),
-        _ => false,
-    };
-    (!names).then_some(Need::All)
-}
-
-/// Whether `t` only names the template arguments, so that it is the same type
-/// however they are defined. A member type (`typename T::type`), an
-/// alias-template and a transformation (`__underlying_type(T)`) can depend on
-/// the definition.
-fn names_arguments(ast: &Ast, t: QualType, depth: u32) -> bool {
-    if !ast.types.is_dependent(t) {
-        return true;
-    }
-    let inner = match ast.types.view(t.ty()) {
-        // The walk reads the operand of `decltype`.
-        TypeView::TemplateTypeParm(_)
-        | TypeView::CanonTemplateTypeParm { .. }
-        | TypeView::Decltype { .. } => return true,
-        TypeView::TemplateSpecialization { args, alias: false, .. } => {
-            return ast.types.args(args).iter().all(|&a| arg_names_arguments(ast, a, depth + 1));
-        }
-        TypeView::Pointer(x)
-        | TypeView::LValueRef(x)
-        | TypeView::RValueRef(x)
-        | TypeView::Paren(x)
-        | TypeView::IncompleteArray(x)
-        // The bound is an expression of its own, which the walk reads.
-        | TypeView::DependentSizedArray { elem: x, .. }
-        | TypeView::PackExpansion { pattern: x, .. }
-        | TypeView::Elaborated { nns: None, named: x, .. } => x,
-        TypeView::ConstantArray(a) => a.elem,
-        _ => return false,
-    };
-    depth < 64 && names_arguments(ast, inner, depth + 1)
-}
-
-fn arg_names_arguments(ast: &Ast, a: TemplateArg, depth: u32) -> bool {
-    match a.view() {
-        ArgView::Type(t) => names_arguments(ast, t, depth),
-        ArgView::Pack(l) => {
-            depth < 64 && ast.types.args(l).iter().all(|&a| arg_names_arguments(ast, a, depth + 1))
-        }
-        // An expression is read by the walk.
-        ArgView::Expr { .. } | ArgView::Value { .. } => true,
-        _ => false,
-    }
-}
-
-/// Whether a type that one of `args` is made of is written outside templates
-/// and not closed.
-fn args_unclosed(ast: &Ast, args: ArgListId, need: Need, depth: u32) -> bool {
+/// Whether a type that one of `args` is made of has an enumeration that is
+/// made from a template. A class has its own edge; an enumeration has none,
+/// and its values and its underlying type are read without a gate.
+fn has_open_enumeration(ast: &Ast, args: ArgListId, depth: u32) -> bool {
     ast.types.args(args).iter().any(|&a| match a.view() {
-        ArgView::Type(t) | ArgView::Value { ty: t, .. } => unclosed(ast, t, need, depth),
-        ArgView::Pack(l) => depth > 8 || args_unclosed(ast, l, need, depth + 1),
+        ArgView::Type(t) | ArgView::Value { ty: t, .. } => made_of_open_enumeration(ast, t, depth),
+        ArgView::Pack(l) => depth > 8 || has_open_enumeration(ast, l, depth + 1),
         // The key names the template, and an argument whose own substitution
         // failed (`(no value)`) is no type.
         ArgView::Template(_) | ArgView::Null => false,
@@ -766,9 +649,9 @@ fn args_unclosed(ast: &Ast, args: ArgListId, need: Need, depth: u32) -> bool {
     })
 }
 
-/// [`args_unclosed`] for one type. A specialization is named by the key, its
-/// arguments and those of the classes around it are read.
-fn unclosed(ast: &Ast, mut t: QualType, need: Need, depth: u32) -> bool {
+/// [`has_open_enumeration`] for one type. A specialization is named by the
+/// key, its arguments and those of the classes around it are read.
+fn made_of_open_enumeration(ast: &Ast, mut t: QualType, depth: u32) -> bool {
     if depth > 8 {
         return true;
     }
@@ -776,14 +659,11 @@ fn unclosed(ast: &Ast, mut t: QualType, need: Need, depth: u32) -> bool {
         t = match ast.types.view(ast.types.canonical(t).ty()) {
             TypeView::Builtin(_) | TypeView::BitInt { .. } => return false,
             TypeView::Enum(d) => return !closed::enumeration_closed(ast, d),
-            TypeView::Record(d) if written_outside_templates(ast, d) => {
-                return !closed::closed(ast, t, need);
-            }
             TypeView::Record(mut d) => {
                 for _ in 0..64 {
                     if ast
                         .spec_info(d)
-                        .is_some_and(|(_, s)| args_unclosed(ast, s.args, need, depth + 1))
+                        .is_some_and(|(_, s)| has_open_enumeration(ast, s.args, depth + 1))
                     {
                         return true;
                     }
@@ -796,13 +676,13 @@ fn unclosed(ast: &Ast, mut t: QualType, need: Need, depth: u32) -> bool {
             }
             TypeView::Function(p) => {
                 let types = &ast.types;
-                if types.params(&p).iter().any(|&t| unclosed(ast, t, need, depth + 1)) {
+                if types.params(&p).iter().any(|&t| made_of_open_enumeration(ast, t, depth + 1)) {
                     return true;
                 }
                 p.ret()
             }
             TypeView::MemberPointer { pointee, class } => {
-                if unclosed(ast, class.into(), need, depth + 1) {
+                if made_of_open_enumeration(ast, class.into(), depth + 1) {
                     return true;
                 }
                 pointee

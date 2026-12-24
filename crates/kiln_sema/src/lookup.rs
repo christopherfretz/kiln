@@ -1736,6 +1736,13 @@ impl Sema<'_, '_> {
         // finds nothing read it too (a choice that brought the name in
         // would hide the outer declaration).
         self.note_base_choice_reads(&res.through);
+        // Nor does a row name the class when the search finds nothing, or
+        // finds a member of a class written outside templates that is made
+        // from one (WP-5834).
+        for &through in &res.through {
+            self.note_class_read(through);
+        }
+        self.note_class_read(c);
         Found { decls: res.decls, found: res.found, naming: res.naming, ambiguity: res.ambiguity }
     }
 

@@ -12,6 +12,7 @@
 
 #[path = "written_refs_subst_trivial.rs"]
 mod trivial;
+pub(super) use trivial::class_closed;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -3657,6 +3658,7 @@ impl WrittenRefs {
                         let _ = writeln!(body, "keys  {key} unaccounted-other={remainder}");
                     }
                 }
+                self.dump_key_class_reads(id, &key, ast, canon, pos, &mut body);
                 (l, body)
             })
             .collect();

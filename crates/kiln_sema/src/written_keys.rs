@@ -9820,12 +9820,17 @@ impl Sema<'_, '_> {
 
     /// Notes type `q`, the operand of a builtin that reads its layout
     /// (`sizeof`, `alignof`, `__datasizeof`, `__builtin_offsetof`,
-    /// `typeid`, `__builtin_bit_cast`), for an open variable
-    /// initialization read scope (WP-5058): the class's subobject walk
-    /// decides, as for a trait operand.
-    pub(crate) fn note_var_init_type_read(&self, q: QualType) {
+    /// `typeid`, `__builtin_bit_cast`): for an open variable
+    /// initialization read scope (WP-5058) the class's subobject walk
+    /// decides, as for a trait operand; any other holder keeps an edge to
+    /// the class (WP-5834).
+    pub(crate) fn note_layout_read(&self, q: QualType) {
         if !self.key_scopes.var_read_scopes.is_empty() {
             self.note_type_read(q);
+        } else if !self.no_extent_holder_open()
+            && let Some(r) = self.class_read_through(q)
+        {
+            self.late_class_read(r);
         }
     }
 
@@ -9866,16 +9871,28 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Notes that the open trait evaluations read class `d` (WP-5055 §3.4):
-    /// one `Cell` load when none is open.
+    /// Notes a read of the definition of class `d`: for the open trait
+    /// evaluations (WP-5055 §3.4), and for the innermost holder, which keeps
+    /// an edge to it (WP-5834). One `Cell` load and one test when neither is
+    /// open.
     #[inline]
     pub(crate) fn note_class_read(&self, d: DeclId) {
-        if self.key_scopes.class_read_depth.get() != 0 {
+        if self.class_reads_noted() {
             self.push_class_read(d);
         }
     }
 
+    /// Whether anything open takes note of a class read.
+    #[inline]
+    fn class_reads_noted(&self) -> bool {
+        self.key_scopes.class_read_depth.get() != 0 || !self.no_extent_holder_open()
+    }
+
     fn push_class_read(&self, d: DeclId) {
+        self.late_class_read(d);
+        if self.key_scopes.class_read_depth.get() == 0 {
+            return;
+        }
         if matches!(self.kind_of(d), DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization) {
             self.key_scopes.class_reads.borrow_mut().push(d);
         }
@@ -9941,18 +9958,23 @@ impl Sema<'_, '_> {
     /// request or a formed call, each a gate of its own); template
     /// arguments are not entered; dependent types are skipped.
     pub(crate) fn note_type_read(&self, q: QualType) {
-        if self.key_scopes.class_read_depth.get() == 0 {
-            return;
+        if self.class_reads_noted()
+            && let Some(r) = self.class_read_through(q)
+        {
+            self.push_class_read(r);
         }
+    }
+
+    /// The class [`Self::note_type_read`] notes for type `q`.
+    fn class_read_through(&self, mut q: QualType) -> Option<DeclId> {
         let t = &self.ast.types;
-        let mut q = q;
         for _ in 0..256 {
             if q == QualType::ERROR {
-                return;
+                return None;
             }
             let c = t.canonical(q);
             if t.flags(c.ty()).intersects(TypeFlags::DEPENDENT) {
-                return;
+                return None;
             }
             q = match t.view(c.ty()) {
                 TypeView::LValueRef(x)
@@ -9964,20 +9986,13 @@ impl Sema<'_, '_> {
                 TypeView::ConstantArray(a) => a.elem,
                 TypeView::VariableArray { elem, .. } => elem,
                 TypeView::Pointer(_) | TypeView::MemberPointer { .. } | TypeView::Function(_) => {
-                    return;
+                    return None;
                 }
-                TypeView::Record(r) => {
-                    self.push_class_read(r);
-                    return;
-                }
-                _ => {
-                    if let Some(r) = t.as_record(c) {
-                        self.push_class_read(r);
-                    }
-                    return;
-                }
+                TypeView::Record(r) => return Some(r),
+                _ => return t.as_record(c),
             };
         }
+        None
     }
 
     /// Notes the classes function `f` makes a trait evaluation read as a
@@ -9985,7 +10000,7 @@ impl Sema<'_, '_> {
     /// lexical class (a friend). Its return class is read where the result
     /// is completed (G4), bound (G6) or tested for a base (G5).
     pub(crate) fn note_function_read(&self, f: DeclId) {
-        if self.key_scopes.class_read_depth.get() == 0 {
+        if !self.class_reads_noted() {
             return;
         }
         let d = self.ast.decls.get(f);
@@ -11356,6 +11371,44 @@ impl Sema<'_, '_> {
             return true;
         }
         self.class_selection_missed(self.ast.semantic_parent(c), late)
+    }
+
+    /// The facts [`Self::completion_selection_missed`] reads for class `c`,
+    /// as first declarations (WP-5834).
+    fn completion_selection_facts(&self, c: DeclId) -> Vec<DeclId> {
+        let mut out = Vec::new();
+        if self.no_selection_facts() {
+            return out;
+        }
+        let template = |tmpl: DeclId, out: &mut Vec<DeclId>| {
+            let mut t = Some(self.ast.first(tmpl));
+            for _ in 0..16 {
+                let Some(d) = t else { break };
+                out.push(d);
+                t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
+            }
+        };
+        if let Some((_, info)) = self.ast.spec_info(c) {
+            template(info.template, &mut out);
+        }
+        let mut cur = self.ast.semantic_parent(c);
+        for _ in 0..16 {
+            let Some(p) = cur else { break };
+            match self.kind_of(p) {
+                DeclKind::Enum => {}
+                DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization => {
+                    out.push(self.ast.first(p));
+                    if let Some((_, info)) = self.ast.spec_info(p) {
+                        template(info.template, &mut out);
+                    }
+                }
+                _ => break,
+            }
+            cur = self.ast.semantic_parent(p);
+        }
+        out
     }
 
     /// Whether class template `tmpl`, or a member template it was

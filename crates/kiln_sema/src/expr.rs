@@ -8608,7 +8608,7 @@ impl Sema<'_, '_> {
         range: Option<kiln_source::Span>,
     ) -> bool {
         // The layout read is a variable initialization's read (WP-5058).
-        self.note_var_init_type_read(ty);
+        self.note_layout_read(ty);
         self.check_trait_operand_named(kind, Self::trait_name(kind), ty, loc, range, false)
     }
 

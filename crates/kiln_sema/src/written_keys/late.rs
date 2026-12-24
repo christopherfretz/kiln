@@ -33,10 +33,21 @@
 //! graph is part of `TemplState`: PCH snapshots carry it whole, module
 //! images carry the part the pending bits and waiting keys reach, and a
 //! PCH prefix does not settle (the unit that includes it does).
+//!
+//! A holder also keeps an edge to every class whose definition it read
+//! (`Class`, WP-5834): a trait, an exception specification, a conversion, an
+//! initialization, an overload candidate and a completion read a class whose
+//! name no row of the holder has. The settlement turns the edges into two
+//! things. The classes become the holder's list of definitions it read
+//! ([`WrittenRefs::subst_class_reads`]), which leads a consumer to what their
+//! completion looked up. And a holder that read a definition with a miss of
+//! its own ([`Sema::class_definition_waits`]) is charged as a reader of any
+//! other fact is.
 
-use kiln_ast::written_refs::{SubstDelegation, SubstKeyId, WrittenRefs};
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
+use kiln_ast::written_refs::{ClassReader, SubstDelegation, SubstKeyId, SubstKind};
 use kiln_ast::{ArgListId, DeclId};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::{ChargeTarget, ExtentHolder, KeyScopeId};
 use crate::Sema;
@@ -69,6 +80,15 @@ pub(crate) enum LateEdge {
     Key(SubstDelegation),
     /// A vertex of [`LateBits`]: reached when any of its edges is.
     Vertex(u32),
+    /// The definition of a class (first declaration): reached when what the
+    /// definition is made of is not accounted for (WP-5834).
+    Class(DeclId),
+    /// A class that had no definition when it was read: reached when it has
+    /// one at the end of the unit (WP-5834).
+    Undefined(DeclId),
+    /// A read of a class that a module image has no name for: always reached
+    /// (WP-5834).
+    Unnamed,
 }
 
 /// The late-charge graph (spec/ast.md §18.14.11, WP-5121): the pending
@@ -392,7 +412,7 @@ impl Sema<'_, '_> {
     pub(super) fn late_vertex(&mut self, list: &[LateEdge]) -> Option<u32> {
         match self.late_wrap(list)? {
             LateEdge::Vertex(v) => Some(v),
-            e @ LateEdge::Key(_) => {
+            e => {
                 self.ast.written_refs.note_subst_late_work(1);
                 Some(self.templ.late.add_vertex(&[e]))
             }
@@ -580,44 +600,133 @@ impl Sema<'_, '_> {
         e
     }
 
+    /// The innermost holder read the definition of class `d` (spec/ast.md
+    /// §18.14.11, WP-5834): it keeps an edge to it. Which classes need a
+    /// record is decided at the end of the unit
+    /// ([`WrittenRefs::class_needs_record`]).
+    pub(super) fn late_class_read(&self, d: DeclId) {
+        if self.key_scopes.reads_muted.get() != 0
+            || !self.late_recording()
+            || self.kind_of(d) != DeclKind::CXXRecord
+            || self.no_extent_holder_open()
+        {
+            return;
+        }
+        let first = self.ast.first(d);
+        let Some(def) = self.ast.definition_unaudited(first) else {
+            self.late_read_edge(LateEdge::Undefined(first));
+            return;
+        };
+        if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
+            return;
+        }
+        // The holder is the class's own extent: nothing else reads it here.
+        if self.key_scopes.extents.last().is_some_and(|e| e.entity == first)
+            && self.extent_holder() == ExtentHolder::Extent
+        {
+            return;
+        }
+        self.late_read_edge(LateEdge::Class(first));
+    }
+
+    /// What the definition of class `c` (a first declaration) relies on, as
+    /// edges, and whether it has a miss of its own (WP-5834): its extent's
+    /// bit, what selected the definition (rule S and the matches against the
+    /// partial specializations), its base clause, and the definitions of its
+    /// bases and of the classes of its fields.
+    fn class_definition_waits(&mut self, c: DeclId) -> (bool, Vec<LateEdge>) {
+        let mut waits = Vec::new();
+        if self.templ.extent_miss.contains(&c) || self.completion_selection_missed(c, false) {
+            return (true, waits);
+        }
+        let ast = &self.ast;
+        let Some(def) = ast.definition_unaudited(c) else { return (true, waits) };
+        if ast.decls.get(def).has(DeclFlags::INVALID)
+            || !ast.decls.record(def).is_some_and(|x| x.defn.contains(DefinitionBits::COMPLETE))
+        {
+            return (true, waits);
+        }
+        let mut node = |n: LateNode| {
+            waits.extend(self.templ.late.nodes.get(&n).map(|&v| LateEdge::Vertex(v)));
+        };
+        node(LateNode::Extent(c));
+        for d in self.completion_selection_facts(c) {
+            node(LateNode::Selection(d));
+        }
+        let mut subobject = |q| waits.extend(self.subobject_class(q).map(LateEdge::Class));
+        for b in ast.decls.bases(def, &ast.lists) {
+            subobject(ast.types.canonical(b.ty));
+        }
+        for m in ast.members(def) {
+            if ast.decls.get(m).kind() == DeclKind::Field
+                && let Some(t) = ast.decls.get(m).ty()
+            {
+                subobject(ast.types.canonical(t));
+            }
+        }
+        if let Some((template, args)) = self.base_clause_key_identity(c) {
+            waits.push(LateEdge::Key(SubstDelegation {
+                kind: SubstKind::BaseClause,
+                template,
+                args,
+                extra: 0,
+            }));
+        }
+        self.ensure_spec_partial_keys_cached(c);
+        for &k in self.key_scopes.spec_partial_keys.get(&c).into_iter().flatten() {
+            waits.push(LateEdge::Key(self.ast.written_refs.subst_key(k).delegation()));
+        }
+        (false, normalized(&waits))
+    }
+
     /// The end of the unit (spec/ast.md §18.14.11, WP-5121): every
-    /// waiting key that reaches, through its edges and the vertices they
-    /// name, a key other than itself that is not certified (on its own
-    /// account, a late charge such as a `diverged` repeat above all,
-    /// through its delegations, or through its own wait) is charged one
+    /// waiting key that reaches, through its edges, the vertices and the
+    /// class definitions they name, a key other than itself that is not
+    /// certified (on its own account, a late charge such as a `diverged`
+    /// repeat above all, through its delegations, or through its own wait)
+    /// or a class definition with a miss of its own (WP-5834) is charged one
     /// miss, as an eager reader of a set bit is. One pass, linear in the
     /// keys, their delegations and the graph's edges: the keys that are
     /// not certified are found by one propagation over the reliance graph
-    /// with the wait edges added, every vertex then learns up to two of
-    /// them it reaches (older vertices first, as edges only name older
-    /// ones), and a waiting key is charged when one of its edges reaches
-    /// one that is not itself. A key charged leaves the waiting set; the
-    /// rest stays (a module image carries it to the importer, whose own end
-    /// of unit settles again). Not at the end of a PCH prefix: the unit
-    /// that includes it settles.
+    /// with the wait edges added, every vertex and class then learns up to
+    /// two of them it reaches, and a waiting key is charged when one of its
+    /// edges reaches one that is not itself. A cycle alone charges nothing.
+    /// A key charged leaves the waiting set; the rest stays (a module image
+    /// carries it to the importer, whose own end of unit settles again). Not
+    /// at the end of a PCH prefix: the unit that includes it settles.
     pub fn settle_late_charges(&mut self) {
-        if self.tu_prefix
-            || self.templ.late.keys.is_empty()
-            || !self.ast.written_refs.subst_keys_on()
-        {
+        if self.tu_prefix || !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let classes = self.late_classes();
+        self.list_class_reads();
+        if self.templ.late.keys.is_empty() {
             return;
         }
         let refs = &self.ast.written_refs;
         let late = &self.templ.late;
         let n = refs.subst_key_len();
         let nv = late.vertex_len();
-        // The graph's slots: the committed keys, then the vertices.
+        let nc = classes.list.len();
+        // The graph's slots: the committed keys, the vertices, the classes,
+        // and one for a class without a name.
+        let unnamed = n + nv + nc;
         let slot = |e: &LateEdge| match *e {
             LateEdge::Key(d) => refs.subst_delegation_key(d).map(SubstKeyId::index),
             LateEdge::Vertex(v) => Some(n + v as usize),
+            LateEdge::Class(d) => classes.slot.get(&d).map(|&c| n + nv + c as usize),
+            LateEdge::Undefined(d) => classes.defined_late.contains(&d).then_some(unnamed),
+            LateEdge::Unnamed => Some(unnamed),
         };
-        let mut relied_by: Vec<Vec<u32>> = vec![Vec::new(); n + nv];
+        let mut relied_by: Vec<Vec<u32>> = vec![Vec::new(); unnamed + 1];
         let mut steps = 0usize;
         let own = refs.subst_reliance(&self.ast, |r, t| relied_by[t].push(r as u32));
-        for v in 0..nv {
-            for e in late.vertex(v as u32) {
+        let vertices = (0..nv).map(|v| (n + v, late.vertex(v as u32)));
+        let definitions = classes.waits.iter().enumerate().map(|(c, w)| (n + nv + c, &w[..]));
+        for (from, edges) in vertices.chain(definitions) {
+            for e in edges {
                 if let Some(t) = slot(e) {
-                    relied_by[t].push((n + v) as u32);
+                    relied_by[t].push(from as u32);
                     steps += 1;
                 }
             }
@@ -636,9 +745,12 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        // Not certified: reached from a key that fails its own verdict.
-        let mut open = vec![false; n + nv];
+        // Not certified: reached from a key that fails its own verdict, or
+        // from a class definition with a miss.
+        let mut open = vec![false; unnamed + 1];
         let mut work: Vec<usize> = (0..n).filter(|&i| !own[i]).collect();
+        work.extend(classes.missed.iter().map(|&c| n + nv + c as usize));
+        work.push(unnamed);
         for &i in &work {
             open[i] = true;
         }
@@ -652,81 +764,199 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        drop(relied_by);
-        let reach = vertex_reach(late, refs, &open, &mut steps);
-        let reaches_other = |e: &LateEdge, k: usize| match *e {
-            LateEdge::Key(d) => {
-                refs.subst_delegation_key(d).is_some_and(|w| w.index() != k && open[w.index()])
+        let missed = classes.missed.iter().map(|&c| n + nv + c as usize);
+        let reach = late_reach(n, &relied_by, &open, missed.chain([unnamed]), &mut steps);
+        // The open slots that are a class or a vertex that names an open one.
+        let mut by_class = vec![false; unnamed + 1];
+        let mut work: Vec<usize> = (n + nv..=unnamed).filter(|&t| open[t]).collect();
+        while let Some(t) = work.pop() {
+            if std::mem::replace(&mut by_class[t], true) {
+                continue;
             }
-            LateEdge::Vertex(v) => reach[v as usize].iter().any(|&w| w != NONE && w as usize != k),
-        };
-        let charged: Vec<(SubstDelegation, SubstKeyId)> = waiting
-            .into_iter()
-            .filter(|&(d, id)| {
-                let k = id.index();
-                open[k] && late.keys[&d].iter().any(|e| reaches_other(e, k))
-            })
-            .collect();
+            let vertices = n as u32..(n + nv) as u32;
+            work.extend(relied_by[t].iter().filter(|r| vertices.contains(r)).map(|&r| r as usize));
+        }
+        drop(relied_by);
+        // Each charged key, and whether a class definition is a reason.
+        let mut charged: Vec<(SubstDelegation, SubstKeyId, bool)> = Vec::new();
+        for (d, id) in waiting {
+            let k = id.index();
+            if !open[k] {
+                continue;
+            }
+            let mut reaches = late.keys[&d].iter().filter_map(slot).filter(|&t| {
+                if t < n {
+                    t != k && open[t]
+                } else {
+                    reach[t - n].iter().any(|&w| w != NONE && w as usize != k)
+                }
+            });
+            if let Some(first) = reaches.next() {
+                charged.push((d, id, by_class[first] || reaches.any(|t| by_class[t])));
+            }
+        }
         steps += charged.len();
-        for (d, id) in charged {
+        for (d, id, in_class) in charged {
             let _ = self.templ.late.keys.remove(&d);
-            let _ = self.ast.written_refs.charge_subst_late(id);
+            let refs = &mut self.ast.written_refs;
+            if refs.charge_subst_late(id) && in_class {
+                refs.note_missed_in_class(id);
+            }
         }
         self.ast.written_refs.note_subst_late_work(steps);
     }
+
+    /// The class definitions the graph's edges reach, and what each relies
+    /// on (WP-5834).
+    fn late_classes(&mut self) -> LateClasses {
+        let mut out = LateClasses::default();
+        let mut undefined: Vec<DeclId> = Vec::new();
+        let mut found = |e: &LateEdge, out: &mut LateClasses| match *e {
+            LateEdge::Class(d) => out.add(d),
+            LateEdge::Undefined(d) => undefined.push(d),
+            LateEdge::Key(_) | LateEdge::Vertex(_) | LateEdge::Unnamed => {}
+        };
+        let late = &self.templ.late;
+        late.edges.iter().for_each(|e| found(e, &mut out));
+        late.keys.values().flatten().for_each(|e| found(e, &mut out));
+        out.defined_late =
+            undefined.into_iter().filter(|&d| self.ast.definition_unaudited(d).is_some()).collect();
+        // What a definition is made of joins the list while it is walked.
+        out.list.sort_unstable();
+        out.slot = out.list.iter().zip(0..).map(|(&d, i)| (d, i)).collect();
+        let mut i = 0;
+        while let Some(&c) = out.list.get(i) {
+            let closed = !self.ast.written_refs.class_needs_record(&self.ast, c);
+            let (missed, waits) =
+                if closed { (false, Vec::new()) } else { self.class_definition_waits(c) };
+            if missed {
+                out.missed.push(i as u32);
+            }
+            for e in &waits {
+                if let LateEdge::Class(d) = *e {
+                    out.add(d);
+                }
+            }
+            self.ast.written_refs.note_subst_late_work(1 + waits.len());
+            out.waits.push(waits);
+            i += 1;
+        }
+        out
+    }
+
+    /// Gives the table the definitions each key and each entity read
+    /// ([`WrittenRefs::subst_class_reads`], WP-5834): the classes its edges
+    /// name, directly or in what a computation without a key of its own
+    /// handed it. An entity's own fact ends the walk: its reader has the
+    /// entity, whose list has the rest.
+    fn list_class_reads(&mut self) {
+        let late = &self.templ.late;
+        let mut lists: Vec<(ClassReader, Vec<DeclId>)> = Vec::new();
+        let facts: FxHashSet<u32> = late.nodes.values().copied().collect();
+        let mut needs: FxHashMap<DeclId, bool> = FxHashMap::default();
+        let mut read = |edges: &[LateEdge]| {
+            let mut out: Vec<DeclId> = Vec::new();
+            let mut seen: FxHashSet<u32> = FxHashSet::default();
+            let mut work: Vec<LateEdge> = edges.to_vec();
+            while let Some(e) = work.pop() {
+                match e {
+                    LateEdge::Vertex(v) if !facts.contains(&v) && seen.insert(v) => {
+                        work.extend_from_slice(late.vertex(v));
+                    }
+                    LateEdge::Class(d) | LateEdge::Undefined(d)
+                        if *needs.entry(d).or_insert_with(|| {
+                            self.ast.written_refs.class_needs_record(&self.ast, d)
+                        }) =>
+                    {
+                        out.push(d);
+                    }
+                    _ => {}
+                }
+            }
+            out.sort_unstable();
+            out.dedup();
+            out
+        };
+        for (&d, edges) in &late.keys {
+            if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
+                lists.push((ClassReader::Key(k), read(edges)));
+            }
+        }
+        for (&node, &v) in &late.nodes {
+            let reader = match node {
+                LateNode::Extent(d) => ClassReader::Declaration(d),
+                LateNode::ExcSpec(d) => ClassReader::ExceptionSpec(d),
+                LateNode::Body(d) => ClassReader::Body(d),
+                LateNode::Sat(..) | LateNode::Selection(_) => continue,
+            };
+            lists.push((reader, read(late.vertex(v))));
+        }
+        lists.retain(|l| !l.1.is_empty());
+        self.ast.written_refs.set_class_reads(lists);
+    }
 }
 
-/// No key, in a [`vertex_reach`] slot.
+/// The class definitions a settlement reaches (WP-5834).
+#[derive(Default)]
+struct LateClasses {
+    list: Vec<DeclId>,
+    /// Each one's index in `list`.
+    slot: FxHashMap<DeclId, u32>,
+    /// What each definition relies on.
+    waits: Vec<Vec<LateEdge>>,
+    /// The definitions with a miss of their own, by index.
+    missed: Vec<u32>,
+    /// The classes read without a definition that have one now.
+    defined_late: FxHashSet<DeclId>,
+}
+
+impl LateClasses {
+    fn add(&mut self, d: DeclId) {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.slot.entry(d) {
+            let _ = e.insert(self.list.len() as u32);
+            self.list.push(d);
+        }
+    }
+}
+
+/// No source, in a [`late_reach`] slot.
 const NONE: u32 = u32::MAX;
 
-/// For each vertex of `late`, up to two distinct keys that are not
-/// certified (`open`, indexed by key, then by vertex past the keys) it
-/// reaches through vertices alone, computed in increasing vertex order
-/// (an edge names only older vertices). Counts its steps.
-fn vertex_reach(
-    late: &LateBits,
-    refs: &WrittenRefs,
+/// For each slot past the `n` keys (a vertex or a class), up to two distinct
+/// reasons to charge a waiting key that it reaches through slots of its kind
+/// alone: a key that is not certified (`open`), or a slot of `missed`. Each
+/// slot takes at most two, so the work is linear in `relied_by`. Counts its
+/// steps.
+fn late_reach(
+    n: usize,
+    relied_by: &[Vec<u32>],
     open: &[bool],
+    missed: impl Iterator<Item = usize>,
     steps: &mut usize,
 ) -> Vec<[u32; 2]> {
-    let n = refs.subst_key_len();
-    let add = |s: &mut [u32; 2], k: u32| {
-        if s[0] == NONE {
-            s[0] = k;
-        } else if s[0] != k && s[1] == NONE {
-            s[1] = k;
-        }
-    };
-    let nv = late.vertex_len();
-    let mut reach = vec![[NONE; 2]; nv];
-    for v in 0..nv {
-        if !open[n + v] {
-            continue;
-        }
-        let mut s = [NONE; 2];
-        for e in late.vertex(v as u32) {
-            if s[1] != NONE {
-                break;
-            }
+    let mut reach = vec![[NONE; 2]; relied_by.len() - n];
+    let mut work: Vec<(usize, u32)> = Vec::new();
+    for s in missed {
+        reach[s - n][0] = s as u32;
+        work.push((s, s as u32));
+    }
+    work.extend((0..n).filter(|&k| open[k]).map(|k| (k, k as u32)));
+    while let Some((t, source)) = work.pop() {
+        for &r in &relied_by[t] {
             *steps += 1;
-            match *e {
-                LateEdge::Key(d) => {
-                    if let Some(k) = refs.subst_delegation_key(d)
-                        && open[k.index()]
-                    {
-                        add(&mut s, k.index() as u32);
-                    }
-                }
-                LateEdge::Vertex(w) => {
-                    for k in reach[w as usize] {
-                        if k != NONE {
-                            add(&mut s, k);
-                        }
-                    }
-                }
+            let r = r as usize;
+            if r < n {
+                continue;
+            }
+            let have = &mut reach[r - n];
+            if have.contains(&source) {
+                continue;
+            }
+            if let Some(free) = have.iter_mut().find(|w| **w == NONE) {
+                *free = source;
+                work.push((r, source));
             }
         }
-        reach[v] = s;
     }
     reach
 }

@@ -3509,8 +3509,8 @@ impl Sema<'_, '_> {
             return r;
         }
         // Both layouts are a variable initialization's reads (WP-5058).
-        self.note_var_init_type_read(ty);
-        self.note_var_init_type_read(self.ast.exprs.get(e).ty());
+        self.note_layout_read(ty);
+        self.note_layout_read(self.ast.exprs.get(e).ty());
         let dest = self.non_reference(ty);
         if !self.require_complete(dest, loc) {
             let msg = self.diag(DiagId::sema_cast_to_incomplete, loc).arg(self.ty_arg(dest));

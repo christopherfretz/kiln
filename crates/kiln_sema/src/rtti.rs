@@ -91,7 +91,7 @@ impl Sema<'_, '_> {
         };
         // A polymorphic operand's dynamic type is a variable
         // initialization's read (WP-5058).
-        self.note_var_init_type_read(match operand {
+        self.note_layout_read(match operand {
             Ok(e) => self.ast.exprs.get(e).ty(),
             Err(t) => t,
         });

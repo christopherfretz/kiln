@@ -25,6 +25,8 @@ use crate::types::TypeNames;
 
 #[path = "written_refs_carry.rs"]
 mod carry;
+#[path = "written_refs_class_reads.rs"]
+mod class_reads;
 #[path = "written_refs_formed.rs"]
 mod formed;
 #[path = "written_refs_made_by.rs"]
@@ -51,6 +53,7 @@ mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
+pub use class_reads::ClassReader;
 pub use formed::FormedType;
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
@@ -2197,6 +2200,9 @@ struct SubstTable {
     /// The late-charge graph's work: edges recorded and settlement steps
     /// (parse-local, never carried; a linear work counter, WP-5121).
     late_work: u64,
+    /// The class definitions each key and entity read (filled at the end of
+    /// the unit, never carried; WP-5834).
+    class_reads: class_reads::ClassReads,
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -8105,6 +8111,7 @@ impl WrittenRefs {
         }
         let made = self.made_by_lines(ast, sm, &canon, &pos, &canon_decl);
         self.dump_key_blocks(ast, sm, keys, &names, (&pos, &made), &mut out);
+        self.dump_entity_class_reads(ast, &canon, &pos, &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
         self.dump_divergences(sm, main, &pos, &decl, &mut out);
         self.dump_directives(ast, &pos, &decl, &mut out);

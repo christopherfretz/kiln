@@ -164,6 +164,7 @@ impl Sema<'_, '_> {
         }
         // [expr.dynamic.cast]/6: otherwise v is a pointer to or a glvalue of
         // a polymorphic type.
+        self.note_class_read(src_record);
         let polymorphic = self
             .ast
             .definition(src_record)

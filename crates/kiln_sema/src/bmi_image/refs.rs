@@ -500,11 +500,18 @@ pub(super) struct TemplateIdImgRec {
 }
 
 /// One edge of the late-charge graph in an image (spec/ast.md §18.14.11,
-/// WP-5121): a key, or an index into `late_vertices`.
+/// WP-5121): a key, an index into `late_vertices`, or a class.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum LateEdgeRec {
     Key(DelegRec),
     Vertex(u32),
+    /// A class definition (WP-5834); `defined` when the reader had it.
+    Class {
+        decl: u32,
+        defined: bool,
+    },
+    /// A class the image has no name for (WP-5834).
+    Unnamed,
 }
 
 /// One pending extent bit or selection fact in an image (spec/ast.md
@@ -1944,7 +1951,7 @@ impl Writer<'_, '_, '_> {
         for (_, edges) in &keys {
             stack.extend(edges.iter().filter_map(|e| match *e {
                 LateEdge::Vertex(v) => Some(v),
-                LateEdge::Key(_) => None,
+                _ => None,
             }));
         }
         while let Some(v) = stack.pop() {
@@ -1993,8 +2000,20 @@ impl Writer<'_, '_, '_> {
                 LateEdge::Vertex(w) => {
                     Some(renumber[w as usize]).filter(|&w| w != NONE).map(LateEdgeRec::Vertex)
                 }
+                LateEdge::Class(d) => Some(self.late_class_rec(d, true)),
+                LateEdge::Undefined(d) => Some(self.late_class_rec(d, false)),
+                LateEdge::Unnamed => Some(LateEdgeRec::Unnamed),
             })
             .collect()
+    }
+
+    /// The image form of a read of class `d` (WP-5834): one without a name in
+    /// the image stays an edge, so its readers are charged and not certified.
+    fn late_class_rec(&mut self, d: DeclId, defined: bool) -> LateEdgeRec {
+        match self.ref_word(d).filter(|&w| w != LEX_TU) {
+            Some(decl) => LateEdgeRec::Class { decl, defined },
+            None => LateEdgeRec::Unnamed,
+        }
     }
 
     /// The image form of delegation `d` (WP-4245 D1a).
@@ -3054,6 +3073,11 @@ fn encode_late_edges(b: &mut Wr, edges: &[LateEdgeRec]) {
                 b.u8(1);
                 b.u32(*v);
             }
+            LateEdgeRec::Class { decl, defined } => {
+                b.u8(if *defined { 2 } else { 3 });
+                b.u32(*decl);
+            }
+            LateEdgeRec::Unnamed => b.u8(4),
         }
     }
 }
@@ -3074,18 +3098,26 @@ fn decode_late_deleg(r: &mut Rd) -> Res<DelegRec> {
 }
 
 /// The importer's form of carried late-charge edges `recs`: a key mapped
-/// by `key`, a vertex by its number here (`renumber`); sorted, and an edge
-/// that does not map is left out.
+/// by `key`, a vertex by its number here (`renumber`), a class by `class`
+/// (one that does not map stays a read without a name, WP-5834); sorted, and
+/// any other edge that does not map is left out.
 fn image_late_edges(
     recs: &[LateEdgeRec],
     renumber: &[Option<u32>],
     mut key: impl FnMut(&DelegRec) -> Option<SubstDelegation>,
+    class: impl Fn(u32) -> Option<DeclId>,
 ) -> Vec<LateEdge> {
     let mut edges: Vec<LateEdge> = recs
         .iter()
         .filter_map(|e| match e {
             LateEdgeRec::Key(d) => key(d).map(LateEdge::Key),
             LateEdgeRec::Vertex(w) => renumber[*w as usize].map(LateEdge::Vertex),
+            LateEdgeRec::Class { decl, defined } => Some(match (class(*decl), defined) {
+                (Some(d), true) => LateEdge::Class(d),
+                (Some(d), false) => LateEdge::Undefined(d),
+                (None, _) => LateEdge::Unnamed,
+            }),
+            LateEdgeRec::Unnamed => Some(LateEdge::Unnamed),
         })
         .collect();
     edges.sort_unstable();
@@ -3095,10 +3127,13 @@ fn image_late_edges(
 
 fn decode_late_edges(r: &mut Rd) -> Res<Vec<LateEdgeRec>> {
     let mut edges = Vec::new();
-    for _ in 0..r.count(1 + 4)? {
+    for _ in 0..r.count(1)? {
         edges.push(match r.u8()? {
             0 => LateEdgeRec::Key(decode_late_deleg(r)?),
             1 => LateEdgeRec::Vertex(r.u32()?),
+            2 => LateEdgeRec::Class { decl: r.u32()?, defined: true },
+            3 => LateEdgeRec::Class { decl: r.u32()?, defined: false },
+            4 => LateEdgeRec::Unnamed,
             _ => return bad("late-charge edge tag"),
         });
     }
@@ -4735,6 +4770,8 @@ fn keys_ok(
                     && edges.iter().all(|e| match e {
                         LateEdgeRec::Key(d) => deleg_ok(d),
                         LateEdgeRec::Vertex(v) => (*v as usize) < below,
+                        LateEdgeRec::Class { decl, .. } => *decl != LEX_TU && word_ok(*decl),
+                        LateEdgeRec::Unnamed => true,
                     })
             };
             let vertices = t.late_vertices.len();
@@ -5585,9 +5622,20 @@ impl Sema<'_, '_> {
             let template = this.ast.first(dec(d.template)?);
             Some(SubstDelegation { kind, template, args, extra })
         };
+        let firsts: FxHashMap<u32, DeclId> = t
+            .late_vertices
+            .iter()
+            .chain(t.late_keys.iter().map(|k| &k.edges))
+            .flatten()
+            .filter_map(|e| match *e {
+                LateEdgeRec::Class { decl, .. } => Some((decl, self.ast.first(dec(decl)?))),
+                _ => None,
+            })
+            .collect();
+        let class = |w: u32| firsts.get(&w).copied();
         let mut renumber: Vec<Option<u32>> = Vec::with_capacity(t.late_vertices.len());
         for recs in &t.late_vertices {
-            let edges = image_late_edges(recs, &renumber, |d| map(self, d));
+            let edges = image_late_edges(recs, &renumber, |d| map(self, d), class);
             let v = (!edges.is_empty()).then(|| self.templ.late.add_vertex(&edges));
             renumber.push(v);
         }
@@ -5613,7 +5661,7 @@ impl Sema<'_, '_> {
         }
         for k in &t.late_keys {
             let Some(key) = map(self, &k.key) else { continue };
-            let edges = image_late_edges(&k.edges, &renumber, |d| map(self, d));
+            let edges = image_late_edges(&k.edges, &renumber, |d| map(self, d), class);
             if !edges.is_empty() {
                 let entry = self.templ.late.keys.entry(key).or_default();
                 for e in edges {

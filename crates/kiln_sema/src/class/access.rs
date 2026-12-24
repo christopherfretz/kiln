@@ -186,6 +186,7 @@ impl Sema<'_, '_> {
 
     /// The first declarations befriended by class `r`.
     pub(crate) fn friends_of(&self, r: DeclId) -> Vec<DeclId> {
+        self.note_class_read(r);
         let def = self.ast.definition(r).unwrap_or(r);
         // A class still being defined, here or outside the instantiation
         // context in progress (`VTraits<V>` instantiated inside `V`, which

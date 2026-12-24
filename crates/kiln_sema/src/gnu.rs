@@ -327,7 +327,7 @@ impl Sema<'_, '_> {
             return self.builder().dependent_offsetof(st, ty, comps, loc, rparen);
         }
         // The layout read is a variable initialization's read (WP-5058).
-        self.note_var_init_type_read(ty);
+        self.note_layout_read(ty);
         let mut indices = Vec::new();
         let mut steps = Vec::new();
         let mut nodes = Vec::new();
