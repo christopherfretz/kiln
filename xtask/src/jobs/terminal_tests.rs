@@ -10,7 +10,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The helper process and the path it hands out.
 pub(super) struct Server {
@@ -152,6 +152,52 @@ fn tokens_return_on_panic() {
     }));
     assert!(r.is_err());
     assert_eq!(server.settle(1), ("a".into(), 1));
+}
+
+/// Other processes of the same run block in `read` on the terminal, and
+/// tokens keep coming, one at a time. A waiting worker gets its turn among
+/// them: about one token in four. A helper that only looked now and then would
+/// get about none, because a sleeping reader keeps every look out.
+#[test]
+fn a_waiter_is_not_starved_by_blocked_readers() {
+    const READERS: usize = 3;
+    const TOKENS: usize = 60;
+    let Some(mut server) = Server::start(0, &[]) else { return };
+    // Not `Client`s: each takes what it gets and never gives it back.
+    let mut readers: Vec<Child> = (0..READERS)
+        .map(|_| Command::new("cat").arg(&server.path).stdout(Stdio::null()).spawn().unwrap())
+        .collect();
+    let start = Instant::now();
+    let reads = |pid: u32| {
+        let call = std::fs::read_to_string(format!("/proc/{pid}/syscall")).unwrap_or_default();
+        call.split_whitespace().nth(1) == Some("0x3") // the file `cat` opened
+    };
+    while !readers.iter().all(|r| reads(r.id())) {
+        assert!(start.elapsed() < Duration::from_secs(60), "`cat` does not read");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let c = Client::open(&server.path).unwrap();
+    let implicit = c.acquire();
+    let (kind, given) = std::thread::scope(|s| {
+        let worker = s.spawn(|| c.acquire().kind);
+        while !c.pool.as_ref().unwrap().lock().reading {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let mut given = 0;
+        while given < TOKENS && !worker.is_finished() {
+            server.give("t");
+            given += 1;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(implicit); // so that a starved worker ends too
+        (worker.join().unwrap(), given)
+    });
+    for r in &mut readers {
+        let _ = r.kill();
+        let _ = r.wait();
+    }
+    assert_eq!(kind, Kind::Pool(b't'), "none of {given} tokens");
 }
 
 /// The server closes the terminal while a worker waits and another holds a

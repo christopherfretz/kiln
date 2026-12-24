@@ -2074,17 +2074,17 @@ it runs alongside:
   its byte, and the token was gone. `jobs::finish` wraps every command of
   `main`: once the command has returned or panicked, the helper begins no
   further read, and xtask ends only when one in flight has returned its byte.
-  - **On a terminal device** the helper does not block. It looks for a token
-    every 0.5 to 4 ms while a worker waits, so no read stays open and none
-    can take a byte after the last check. xtask waits at most 2 s for a look
-    in progress (a helper that gets no CPU time for longer loses its byte).
-  - **On a fifo** the helper blocks in `read`: with looks alone, clients that
-    block would take every token first. A helper that sleeps in the read has
-    no byte, so xtask does not wait for it (Linux says so in
-    `/proc/self/task/<tid>/syscall`; elsewhere xtask waits up to 200 ms). **A
-    small window stays open:** another client can return a token between that
-    check and the end of the process, and the sleeping read then takes it.
+  - **The helper blocks in `read` on both forms.** With looks now and then,
+    clients that block would take every token first. A terminal device is
+    shared too: cargo and xtask can wait on it in one run.
+  - A helper that sleeps in the read has no byte, so xtask does not wait for
+    it. Linux says so in `/proc/self/task/<tid>/syscall`. For a helper that is
+    awake xtask waits up to 2 s; where the system does not say, up to 200 ms.
+  - **A small window stays open on both forms:** a token can come in between
+    that check and the end of the process, and the sleeping read then takes it.
     Closing it needs a read that can be cancelled, which `std` does not have.
+    A managed job server takes the slot back when the run it served ends. On a
+    fifo of one's own the token is gone until `cargo xtask jobserver refill`.
   - The unit test binary of xtask is a client too, and does not end through
     `jobs::finish`.
 - **Signals (WP-157, WP-163, WP-434, WP-1436).** xtask catches **SIGINT and SIGTERM** on a

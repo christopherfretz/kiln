@@ -16,10 +16,9 @@
 //! descriptors, or a path that cannot be used) [`Client::acquire`] is free
 //! and `-j` alone bounds the parallelism, exactly as before.
 //!
-//! Waiting is done by one lazily started helper thread (blocked in `read` on
-//! a fifo, looking every few milliseconds at a terminal device), never by the
-//! workers themselves: a worker blocked in `read` could not notice that the
-//! implicit token became free in the meantime.
+//! Waiting is done by one lazily started helper thread blocked in `read` on
+//! the path, never by the workers themselves: a worker blocked in `read`
+//! could not notice that the implicit token became free in the meantime.
 //! Tokens are released by `Drop`, so a panicking worker, a child killed by
 //! the memory cap or the timeout, and an early `?` return all give the token
 //! back, and [`finish`] makes sure that the helper keeps none when the process
@@ -346,11 +345,10 @@ pub struct Client {
 struct Pool {
     path: PathBuf,
     channel: Channel,
-    /// Where tokens are given back; its writes block.
+    /// Where tokens are given back.
     file: File,
     /// Where the helper takes them: another descriptor, so that
-    /// [`Pool::asleep_in_read`] can tell a read from a write. Its reads block
-    /// on a fifo and do not on a terminal device ([`Pool::read_token`]).
+    /// [`Pool::asleep_in_read`] can tell its `read` from any other call.
     reader: File,
     state: Mutex<State>,
     /// Workers waiting for a token.
@@ -411,14 +409,11 @@ impl Client {
     /// terminal device in raw mode is refused.
     pub fn open(path: &Path) -> std::io::Result<Self> {
         let channel = Channel::of(path)?;
-        let (file, reader) = match channel {
-            Channel::Fifo => {
-                let file = OpenOptions::new().read(true).write(true).open(path)?;
-                let reader = file.try_clone()?;
-                (file, reader)
-            }
+        let file = match channel {
+            Channel::Fifo => OpenOptions::new().read(true).write(true).open(path)?,
             Channel::Terminal => open_terminal(path)?,
         };
+        let reader = file.try_clone()?;
         let state = State {
             implicit_free: true,
             spare: Vec::new(),
@@ -525,16 +520,14 @@ impl Client {
         for &b in &bytes {
             pool.give_back(b);
         }
-        // From here on the helper begins no `read`. It may be in one, and the bytes just written back can
-        // wake it: the one it takes goes straight back too, but only if the
-        // process lives that long. Wait until it has, unless it sleeps in
-        // the read: then it has no byte.
+        // From here on the helper begins no `read`. It may be in one, and the
+        // bytes just written back can wake it: the one it takes goes straight
+        // back too, but only if the process lives that long. Wait until it
+        // has, unless it sleeps in the read: then it has no byte.
         let start = Instant::now();
         let mut st = pool.lock();
         while st.reading {
-            // (A read of a terminal device never sleeps.)
             let limit = match pool.asleep_in_read(&st) {
-                _ if pool.channel == Channel::Terminal => HELPER_AWAKE,
                 Some(true) => break,
                 Some(false) => HELPER_AWAKE,
                 None => HELPER_SETTLE,
@@ -570,33 +563,23 @@ impl Pool {
 }
 
 impl Pool {
-    /// One token from the job server. A fifo is read with a blocking `read`:
-    /// a client that only looked now and then would lose every token to those
-    /// that wait in one. A terminal device is one build's own, so there it is
-    /// a look: `None` when no token is there now. No read is then ever left
-    /// open for a worker that no longer needs it.
-    fn read_token(&self) -> std::io::Result<Option<u8>> {
-        use std::io::ErrorKind;
+    /// Waits for one token from the job server. The read blocks: with looks
+    /// now and then, every token would go to the clients that wait in a
+    /// `read` (on a terminal device a look even fails while one of them
+    /// sleeps in it).
+    fn read_token(&self) -> std::io::Result<u8> {
         let mut byte = [0u8; 1];
-        match self.channel {
-            Channel::Fifo => (&self.reader).read_exact(&mut byte)?,
-            Channel::Terminal => match (&self.reader).read(&mut byte) {
-                Ok(0) => return Err(std::io::Error::other("the job server closed it")),
-                Ok(_) => {}
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
-                    return Ok(None);
-                }
-                Err(e) => return Err(e),
-            },
-        }
+        (&self.reader).read_exact(&mut byte)?;
         #[cfg(test)]
         tests::hold_a_read_token();
-        Ok(Some(byte[0]))
+        Ok(byte[0])
     }
 
     /// Whether the helper sleeps in its `read`, so has no byte: Linux names
     /// the system call a sleeping thread is in, with its arguments, and says
-    /// `running` for one that has been woken. `None` where that is not known.
+    /// `running` for one that has been woken. On a terminal device it may also
+    /// sleep there behind another reader, and has no byte then either. `None`
+    /// where that is not known.
     #[cfg(target_os = "linux")]
     fn asleep_in_read(&self, st: &State) -> Option<bool> {
         use std::os::fd::AsRawFd as _;
@@ -622,21 +605,15 @@ const HELPER_SETTLE: Duration = Duration::from_millis(200);
 /// The same when the helper is known to be awake (a loaded machine).
 const HELPER_AWAKE: Duration = Duration::from_secs(2);
 
-/// How long the helper waits between two looks at a terminal device that has
-/// no token, at first and at most.
-const LOOK_AGAIN: (Duration, Duration) = (Duration::from_micros(500), Duration::from_millis(4));
-
 /// Reads one pool byte per request; a byte nobody waits for any more goes
 /// straight back to the pool. After [`Client::release_all`] it reads no more.
 fn helper(pool: &Pool) {
     let own_proc = std::fs::read_link("/proc/thread-self").ok().map(|p| Path::new("/proc").join(p));
     pool.lock().helper_proc = own_proc;
-    let mut pause = LOOK_AGAIN.0;
     loop {
         {
             let mut st = pool.lock();
             while st.requested == 0 || st.released {
-                pause = LOOK_AGAIN.0;
                 st = pool.helper.wait(st).unwrap_or_else(PoisonError::into_inner);
             }
             st.reading = true;
@@ -644,23 +621,13 @@ fn helper(pool: &Pool) {
         let r = pool.read_token();
         let mut st = pool.lock();
         st.reading = false;
-        if let Ok(None) = r {
-            // Still wanted, unless `acquire` or `release_all` says otherwise
-            // by the time of the next look; a new request ends the pause.
-            pool.workers.notify_all();
-            drop(pool.helper.wait_timeout(st, pause).unwrap_or_else(PoisonError::into_inner));
-            pause = (pause * 2).min(LOOK_AGAIN.1);
-            continue;
-        }
-        pause = LOOK_AGAIN.0;
         st.requested = st.requested.saturating_sub(1);
         match r {
-            Ok(None) => {}
-            Ok(Some(byte)) if st.waiters > st.spare.len() && !st.released => {
+            Ok(byte) if st.waiters > st.spare.len() && !st.released => {
                 st.spare.push(byte);
                 pool.workers.notify_all();
             }
-            Ok(Some(byte)) => {
+            Ok(byte) => {
                 // Under the lock, so `release_all` sees `reading` clear only
                 // once the byte is back.
                 pool.give_back(byte);
@@ -671,8 +638,16 @@ fn helper(pool: &Pool) {
                 st.broken = true;
                 pool.workers.notify_all();
                 drop(st);
+                // A terminal whose server has closed it reads as ended, or
+                // fails (EIO) if the read was waiting; a fifo open read+write
+                // never ends.
+                let why = if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                    "the job server closed it".to_owned()
+                } else {
+                    e.to_string()
+                };
                 say(format_args!(
-                    "xtask: warning: jobserver read from {} failed ({e}); falling back to -j",
+                    "xtask: warning: jobserver read from {} failed ({why}); falling back to -j",
                     pool.path.display()
                 ));
                 return;
@@ -721,22 +696,19 @@ impl Channel {
     }
 }
 
-/// Opens a managed job server's terminal device: read+write for tokens given
-/// back, and once more, non-blocking, for the helper's looks. Both with
-/// `O_NOCTTY`, so that an xtask that leads a session does not get it as its
-/// controlling terminal (it would be stopped or hung up on through it).
+/// Opens a managed job server's terminal device: read+write, blocking, and
+/// with `O_NOCTTY`, so that an xtask that leads a session does not get it as
+/// its controlling terminal (it would be stopped or hung up on through it).
 /// Refused unless it is a terminal in raw mode ([`not_raw`]).
-fn open_terminal(path: &Path) -> std::io::Result<(File, File)> {
+fn open_terminal(path: &Path) -> std::io::Result<File> {
     use std::io::IsTerminal as _;
-    let Some((non_blocking, no_ctty)) = OPEN_FLAGS else {
+    let Some((_, no_ctty)) = OPEN_FLAGS else {
         return Err(std::io::Error::other("a terminal device is not supported on this platform"));
     };
     let mut opts = OpenOptions::new();
     opts.read(true).write(true);
     custom_flags(&mut opts, no_ctty);
     let file = opts.open(path)?;
-    custom_flags(&mut opts, no_ctty | non_blocking);
-    let reader = opts.open(path)?;
     if !file.is_terminal() {
         return Err(std::io::Error::other("a character device, not a fifo or a terminal device"));
     }
@@ -754,7 +726,7 @@ fn open_terminal(path: &Path) -> std::io::Result<(File, File)> {
         return Err(std::io::Error::other(format!("`stty` cannot read its mode: {}", why.trim())));
     }
     match not_raw(&String::from_utf8_lossy(&out.stdout)) {
-        None => Ok((file, reader)),
+        None => Ok(file),
         Some(setting) => Err(std::io::Error::other(format!(
             "a terminal device that is not in raw mode (no `{setting}`), so not a job server's"
         ))),
