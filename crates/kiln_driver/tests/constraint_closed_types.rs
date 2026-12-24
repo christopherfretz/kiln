@@ -261,6 +261,9 @@ fn what_is_too_deep_to_read_is_counted() {
     let around_a_template = |n| within(n, template) + "int a = sizeof(H<int>::g(1));";
     let around_an_enumeration = |n| within(n, "enum G : int {};") + size;
     let around_a_class = |n| within(n, "struct G { int i; };") + size;
+    let of_a_constant = "\ntemplate<class V> concept K = Any<V> && v == 4;\nbool a = K<int>;";
+    let around_a_variable = |n| within(n, "inline constexpr int v = 4;") + of_a_constant;
+    let around_an_enumerator = |n| within(n, "enum E : int { v = 4 };") + of_a_constant;
     let members = |n| {
         let fields = (0..n).fold(String::new(), |all, i| all + &format!("char c{i}; "));
         format!("struct G {{ {fields} }};\n{size}")
@@ -275,10 +278,12 @@ fn what_is_too_deep_to_read_is_counted() {
         format!("template<class> struct X;\n{to_bool}\nbool a = K<{arg} *>;")
     };
     // The size that is read to its end, and the one that is not.
-    let programs: [(Program, usize, usize); 7] = [
+    let programs: [(Program, usize, usize); 9] = [
         (&around_a_template, 9, 70),
         (&around_an_enumeration, 9, 70),
         (&around_a_class, 9, 70),
+        (&around_a_variable, 9, 70),
+        (&around_an_enumerator, 9, 70),
         (&members, 9, 5000),
         (&pointers, 9, 70),
         (&bounds, 9, 70),
