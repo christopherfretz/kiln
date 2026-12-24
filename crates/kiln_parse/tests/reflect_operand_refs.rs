@@ -574,6 +574,76 @@ fn an_operand_charges_a_key_as_its_name_does() {
     assert_eq!(wrong, "");
 }
 
+/// `^^TT` reads the head of the template that `TT` stands for, wherever
+/// the key writes it: as `^^cd` does, and as the specialization that
+/// `TT<int, 2>` forms.
+#[test]
+fn an_operand_reads_the_argument_of_a_template_template_parameter() {
+    let pre = "constexpr auto lam = [](int v) { return v + 1; };\n\
+        template <unsigned long R> struct P {};\n\
+        struct O { template <class T, int N = lam(1)> struct mc {}; };\n\
+        template <class Z> struct OT { template <class T, int N = lam(1)> struct mc {}; };\n\
+        template <class T, int N = lam(1)> struct cd {}; template <class T, int N = 1> struct ce {};\n\
+        template <class T, decltype(lam(1)) N = 1> struct ct {};\n";
+    let head = "template <template <class, int> class TT";
+    // Where the key writes `E`, its kind and name, and its use with `A`.
+    let positions = [
+        ("> using X = P<sizeof(E)>;", "alias:X", "X<A> x;"),
+        (", class U = P<sizeof(E)>> struct X {};", "default:X", "X<A> x;"),
+        (", unsigned long N = sizeof(E)> struct X {};", "default:X", "X<A> x;"),
+        ("> struct X<TT, P<sizeof(E)>> {};", "partial:X", "X<A, P<8>> x;"),
+        ("> concept X = sizeof(E) > 0;", "sat:X", "constexpr bool x = X<A>;"),
+        (
+            "> concept X = requires { requires sizeof(E) > 0; };",
+            "sat:X",
+            "constexpr bool x = X<A>;",
+        ),
+        ("> requires (sizeof(E) > 0) int X();", "sat:X", "int x = X<A>();"),
+        ("> int X() requires (sizeof(E) > 0);", "sat:X", "int x = X<A>();"),
+        ("> using X = P<sizeof(E)>; };", "alias:M::X", "M::X<A> x;"),
+        ("> concept X = noexcept(E) || true;", "sat:X", "constexpr bool x = X<A>;"),
+    ];
+    let mut wrong = String::new();
+    for (rest, key, usage) in positions {
+        for (arg, certified) in
+            [("cd", false), ("ct", false), ("O::mc", false), ("OT<int>::mc", false), ("ce", true)]
+        {
+            let mut cert = |operand: &str| {
+                let before = match key {
+                    "partial:X" => {
+                        "template <template <class, int> class TT, class U> struct X {};\n"
+                    }
+                    "alias:M::X" => "struct M { ",
+                    _ => "",
+                };
+                let src = format!("{pre}{before}{head}{rest}\n{usage}\n")
+                    .replace("(E)", &format!("({operand})"))
+                    .replace("<A", &format!("<{arg}"));
+                let (d, errors) = parse_with(&src, true, |ast, sm, file| {
+                    ast.written_refs.dump(ast, sm, Some(file))
+                });
+                assert_eq!(errors, Vec::<String>::new(), "{src}");
+                let keys: Vec<_> = d
+                    .lines()
+                    .filter(|l| l.starts_with(&format!("keys  key={key}@")))
+                    .filter_map(|l| l.split_once(" cert="))
+                    .map(|(_, c)| c == "1")
+                    .collect();
+                if keys.len() != 1 {
+                    writeln!(wrong, "{key} {operand}: {keys:?}\n{src}{d}").unwrap();
+                }
+                keys.first().copied()
+            };
+            let control = if rest.contains("noexcept") { "TT<int, 2>()" } else { "TT<int, 2> *" };
+            let got = (cert("^^TT"), cert(control));
+            if got != (Some(certified), Some(certified)) {
+                writeln!(wrong, "{rest} with {arg}: {got:?}, expected {certified}").unwrap();
+            }
+        }
+    }
+    assert_eq!(wrong, "");
+}
+
 /// A variable template-id through a using-declaration: `found=` and the
 /// routes go through the declaration, as for the name without `^^` in the
 /// same scope; in a pattern, and in the entry of each specialization.

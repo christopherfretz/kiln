@@ -1390,6 +1390,11 @@ impl Substituter<'_, '_, '_> {
                     }
                     Reflectee::Template(n) => self.template_name(n, loc).map(|n| {
                         let n = self.sema.ast.types.canonical_template_name(n);
+                        // `^^TT` reads the argument's declaration, as `^^C`
+                        // written in its place does.
+                        if let Some(d) = self.sema.ast.types.template_decl(n) {
+                            self.sema.probe_reflect_operand(Target::Decl(d, None));
+                        }
                         self.sema.make_reflect_expr(Reflectee::Template(n), loc, end)
                     }),
                     _ => {
