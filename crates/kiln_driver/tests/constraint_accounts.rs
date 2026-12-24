@@ -5,6 +5,7 @@
 
 mod scratch;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -17,8 +18,40 @@ const CONCEPT2: &str = "template<class T, class U> concept D = sizeof(T) == size
     struct Z {};\n";
 const ADL: &str = "namespace n { struct A {}; int hit(A); }\n";
 
+/// The dump of `file`, each key's account without the skipped places
+/// (spec/ast.md §18.14.15), which have tests of their own.
 fn dump(dir: &Path, std: &str, level: &str, extra: &[&str], file: &str) -> String {
-    run(dir, std, level, extra, file).0
+    without_skips(&run(dir, std, level, extra, file).0)
+}
+
+/// `text` with the skipped places taken out of each `unaccounted=<n>` that no
+/// `unaccounted-silent=` line stands for. `cert=` stays as printed.
+fn without_skips(text: &str) -> String {
+    let silent: Vec<(&str, &str)> = text
+        .lines()
+        .filter_map(|l| l.split_once(" unaccounted-silent="))
+        .map(|(key, at)| (key, at.split(' ').next().unwrap()))
+        .collect();
+    let mut skipped: BTreeMap<&str, u32> = BTreeMap::new();
+    for (key, at) in text.lines().filter_map(|l| l.split_once(" skipped-at=")) {
+        let (at, reason) = at.split_once(" reason=").unwrap();
+        if reason != "parameter-only" && !silent.contains(&(key, at)) {
+            *skipped.entry(key).or_default() += 1;
+        }
+    }
+    let mut out = String::new();
+    for line in text.lines() {
+        let split = line.split_once(" rows=").and_then(|(key, rest)| {
+            let n = *skipped.get(key)?;
+            let (rows, rest) = rest.split_once(" unaccounted=")?;
+            let end = rest.find(' ')?;
+            let all: u32 = rest[..end].parse().ok()?;
+            Some(format!("{key} rows={rows} unaccounted={}{}", all.checked_sub(n)?, &rest[end..]))
+        });
+        out.push_str(split.as_deref().unwrap_or(line));
+        out.push('\n');
+    }
+    out
 }
 
 /// The standard output and the standard error of a dump.
@@ -147,6 +180,46 @@ fn same_keys(name: &str, of: &str, before: &[&str], form: &str, control: &str, e
     let expected: Vec<String> = expected.iter().map(|k| not_judged(k)).collect();
     let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
     has_keys(name, of, &format!("{before}{form}"), &expected);
+}
+
+/// `unaccounted=` as printed: each skipped place counts once, also an operand
+/// without a name, and what is selected without a token counts beside them.
+/// The other tests read the account through `without_skips`.
+#[test]
+fn a_skipped_place_and_a_miss_count_once_each() {
+    let dir = scratch("constraint-accounts-full-count");
+    let forms = [
+        ("__is_empty(T)", 0, 1),
+        ("__is_empty(T) && sizeof(T) == 1", 1, 1),
+        ("__is_empty(T) && requires(T t) { hit(t); }", 1, 1),
+        ("!__is_empty(T) && __is_empty(T) && requires(T t) { hit(t); t.x; }", 2, 1),
+        ("!__is_empty(T) || sizeof(T) == 1", 1, 1),
+        // Nothing is asked of `int` that no token names.
+        ("sizeof(T) == 1 && requires(T t) { hit(t); }", 1, 0),
+    ];
+    for (clause, places, misses) in forms {
+        let arg = if misses > 0 { "D" } else { "int" };
+        let source = format!(
+            "template<class T> struct Z {{ char c, d; }};\nstruct D : Z<int> {{}};\nint hit(...);\n\
+             template<class T> concept K = {clause};\nbool b = K<{arg}>;\n"
+        );
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        for level in ["22", "19"] {
+            let text = run(&dir, "c++20", level, &[], "a.cpp").0;
+            let of = |field: &str| -> Vec<&str> {
+                let lines = text.lines().filter(|l| l.starts_with("keys  key=sat:K@"));
+                lines
+                    .filter_map(|l| l.split_once(field))
+                    .map(|(_, v)| v.split(' ').next().unwrap())
+                    .collect()
+            };
+            assert_eq!(of(" skipped-at=").len(), places, "`{clause}` at {level}\n{text}");
+            let missed = (misses > 0).then(|| misses.to_string());
+            assert_eq!(of(" unaccounted-misses="), Vec::from_iter(missed.as_deref()), "`{clause}`");
+            let all = (places + misses).to_string();
+            assert_eq!(of(" unaccounted="), [all], "`{clause}` at {level}\n{text}");
+        }
+    }
 }
 
 /// An invented parameter's type-constraint ([dcl.fct]/22) is accounted as the
@@ -1746,8 +1819,12 @@ fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
                 assert_eq!(found, (head, false), "`{clause}` with {arg}");
             }
             if !clause.contains("sizeof") {
-                let head = format!("rows={rows} unaccounted=0{unsatisfied} cert=1");
-                assert_eq!(written, (head, true), "`{clause}` with {arg}");
+                // `typename U::x` fails: the requirement behind it is a
+                // skipped place.
+                let cert = unsatisfied.is_empty();
+                let head =
+                    format!("rows={rows} unaccounted=0{unsatisfied} cert={}", u8::from(cert));
+                assert_eq!(written, (head, cert), "`{clause}` with {arg}");
             }
         }
     }
@@ -1914,8 +1991,10 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
             );
             // `T::q` fails the signature. Level 22 substitutes it for the
             // key of the constraints, which leaves both of their names
-            // silent; level 19 commits a failed deduction key instead.
-            let open = if level == "22" { "incomplete(key-account#0)" } else { "complete" };
+            // silent; level 19 commits a failed deduction key instead, in
+            // which they are skipped places.
+            let open = "incomplete(key-account#0)";
+            let failed = if level == "22" { "complete" } else { open };
             assert_eq!(
                 of(
                     "open",
@@ -1924,7 +2003,7 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
                 ),
                 [
                     format!("5:42  {open} part=Constraint[0] rows=0"),
-                    "5:63  complete part=ParamType[2] rows=1".to_owned(),
+                    format!("5:63  {failed} part=ParamType[2] rows=1"),
                     format!("5:83  {open} part=Constraint[0] rows=0"),
                 ]
             );
