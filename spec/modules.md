@@ -7068,8 +7068,8 @@ configuration. The two-step and build-system routes are also covered:
 **Where the cache applies.** Only at lookup step 4 (spec/driver.md
 "Modules"): `std` or `std.compat` not supplied by `-fmodule-file=`, a
 prebuilt path or a replayed module file. `kiln_pp` asks the hook
-`ModuleOptions::std_cache` (`StdModuleCache`, a closure the driver
-builds in `module_cache::for_job`) with the module's name and libc++
+`ModuleOptions::std_cache` (`StdModuleCache`, a `StdModuleLookup` the
+driver builds in `module_cache::for_job`) with the module's name and libc++
 source. A returned path is imported as a module file; `None` means
 building from source, unchanged (part A). A module file records the
 source path of `std` it imports, never the cache path. So an importer of
@@ -7107,11 +7107,14 @@ then one `<size> <mtime> <path>` line for every file the build read.
 These are the dependency list of an `-MD` with system headers, plus the
 source. A hit needs the stamp valid, its build this one, the module
 file's size and checksum the stamp's, every other file unchanged, and the
-module file's first bytes kiln's magic. So a libc++ header edited in place, or a damaged
-module file, is a miss. This is clang's module-cache validation (size
-and mtime, not content) for the inputs; the module file itself is named
-by its content, because racing compiles each rename their own copy of
-it into place (see "Concurrency").
+module file's first bytes kiln's magic. So a libc++ header edited in place
+is a miss, and so is a module file whose size or recorded checksum (its
+last 8 bytes) is not the stamp's, as a truncated one's. This is clang's
+module-cache validation (size and mtime, not content) for the inputs; the
+module file itself is named by its content, because racing compiles each
+rename their own copy of it into place (see "Concurrency"). A lookup does
+not compute the checksum over the whole file: damage that leaves the size
+and the recorded checksum as they were is found when the importer reads the file ("An entry that cannot be read").
 
 **Miss.** The driver runs `--precompile` of the libc++ source in-process
 on its own thread, with the importer's stack size and stack guard. The
@@ -7139,13 +7142,29 @@ many compiles that miss the same entry at once. The rules:
   of one key by one build writes the same file) or fails the stamp and is
   a miss. What was looked up can still be another file when it is read:
   one that another build of kiln, of this module file format or another,
-  renamed into place, or none, when a pruner took the entry. So an entry
-  that does not pass the check of §11.4 when it is read, for whatever
-  reason (another build, version or format, damaged, truncated, gone), is
-  no error: the importer builds the module from its source (part A),
-  without a message, and the dependency output names that source and not
-  the entry. This is for the cache's entries only. A module file the user
-  names (`-fmodule-file=`, a prebuilt path) stays the fatal error of §11.4.
+  renamed into place, or none, when a pruner took the entry.
+- **An entry that cannot be read** (WP-5749): one that does not pass the
+  check of §11.4 when it is read, for whatever reason (damaged, another
+  build, version or format, gone), is no error and no warning. The compile
+  that finds it repairs it (`StdModuleLookup::refused`): it takes the
+  entry's lock, waiting as a miss does, removes the stamp, and looks the
+  entry up again, which is then a miss and builds it. So this compile reads
+  the new module file, and the next one is a hit. The stamp is removed only
+  while the entry is locked, so never beside a compile that writes it, and
+  only when it still vouches for the very file that could not be read, so
+  what another compile published meanwhile stays and is used. A compile
+  that has read the stamp before it goes finds it gone when it notes its
+  use, and is a miss; one that is reading the module file reads on, because
+  the new one is renamed over it. Where locks do not exclude, a stamp
+  written at that moment can be lost, which costs one more build. When the
+  entry cannot be repaired (the directory cannot be written, the wait ran
+  out, or the file just built cannot be read either), the importer builds
+  the module from its source (part A), and the dependency output names that
+  source and not the entry. `-v` says why the file cannot be read, then
+  `building '<name>' into '<pcm>'` or why the entry cannot be repaired; it
+  says `using '<pcm>' for '<name>'` only for a file that was read. This is
+  for the cache's entries only. A module file the user names
+  (`-fmodule-file=`, a prebuilt path) stays the fatal error of §11.4.
 - **A miss takes the entry lock.** `<name>.lock` in the entry, an
   advisory exclusive lock (`flock`, `File::try_lock`, polled with a
   back-off of 1 to 50 ms). The kernel releases it when its holder exits,
@@ -7259,8 +7278,8 @@ each. The cache is pruned as clang prunes its implicit module cache
 **Read only** (WP-2120). Under the front-end library entry (spec/driver.md
 "Front-end library entry") the cache is read and never written: a hit is
 a valid entry (stamp, then module file) and takes no lock and notes no
-use; a miss builds the module in process, as when the cache cannot be
-written, and stores nothing; there is no pruning and no stale lock is
+use; a miss, or an entry that cannot be read, builds the module in
+process, as when the cache cannot be written, and stores nothing; there is no pruning and no stale lock is
 removed. The key's executable is the program that calls the entry, so
 `kiln++`'s entries are not that program's. `-v` says `using '<pcm>' for
 '<name>'` or `no entry in '<entry>' for '<name>'; building it from its

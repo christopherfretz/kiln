@@ -3,14 +3,15 @@
 //! no identity is told so.
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, Std};
 use kiln_pp::{
-    ModuleOptions, PpOptions, Preprocessor, PrintOptions, StdModuleCache, StdModuleFile, bmi,
-    print_preprocessed,
+    ModuleOptions, PpOptions, Preprocessor, PrintOptions, StdModuleCache, StdModuleFile,
+    StdModuleLookup, bmi, print_preprocessed,
 };
 use kiln_source::SourceManager;
 
@@ -95,8 +96,34 @@ fn only_the_writing_build_reads_a_module_file() {
     assert_eq!(import("", ""), [unset]);
 }
 
+/// A `std` cache whose entry is `entry`, and `again` once that was
+/// refused; `log` is what it was told.
+struct Cache {
+    entry: PathBuf,
+    again: Option<PathBuf>,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl StdModuleLookup for Cache {
+    fn find(&self, name: &str, _: &Path) -> Option<StdModuleFile> {
+        assert_eq!(name, "std");
+        Some(StdModuleFile { path: self.entry.clone(), inputs: Vec::new() })
+    }
+
+    fn used(&self, name: &str) {
+        self.log.borrow_mut().push(format!("used {name}"));
+    }
+
+    fn refused(&self, name: &str, source: &Path, why: &str) -> Option<StdModuleFile> {
+        assert_eq!(source.file_name().unwrap(), "std.cppm");
+        self.log.borrow_mut().push(format!("refused {name}: {why}"));
+        self.again.clone().map(|path| StdModuleFile { path, inputs: Vec::new() })
+    }
+}
+
 /// An entry of the `std` cache that cannot be used, for any reason, is
-/// passed over: the module is built from its source, without a message
+/// passed over: the cache is told the reason and may give another once,
+/// else the module is built from its source; without a diagnostic
 /// (spec/modules.md §11.12). The same file named by the user is a fatal
 /// error that gives the reason.
 #[test]
@@ -107,6 +134,8 @@ fn a_cached_std_that_cannot_be_read_is_built_from_its_source() {
     let source = dir.join("std.cppm");
     std::fs::write(&source, "export module std;\n#warning source\n").unwrap();
     let pcm = dir.join("entry.pcm");
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let again = RefCell::new(None);
     let read = |cached: bool| {
         let mut m = ModuleOptions {
             std_dir: Some(dir.clone()),
@@ -114,10 +143,11 @@ fn a_cached_std_that_cannot_be_read_is_built_from_its_source() {
             ..ModuleOptions::default()
         };
         if cached {
-            let entry = StdModuleFile { path: pcm.clone(), inputs: Vec::new() };
-            m.std_cache = Some(StdModuleCache(Rc::new(move |name, _| {
-                assert_eq!(name, "std");
-                Some(entry.clone())
+            log.borrow_mut().clear();
+            m.std_cache = Some(StdModuleCache(Rc::new(Cache {
+                entry: pcm.clone(),
+                again: again.borrow().clone(),
+                log: Rc::clone(&log),
             })));
         } else {
             m.module_files = vec![("std".to_owned(), pcm.clone())];
@@ -128,7 +158,10 @@ fn a_cached_std_that_cannot_be_read_is_built_from_its_source() {
     let good = bmi::write(&entry());
     std::fs::write(&pcm, &good).unwrap();
     assert_eq!(read(true), ["entry"]);
+    assert_eq!(*log.borrow(), ["used std"]);
     assert_eq!(read(false), ["entry"]);
+    let other = dir.join("again.pcm");
+    std::fs::write(&other, &good).unwrap();
 
     let edited = |edit: &dyn Fn(&mut bmi::Capsule)| {
         let mut c = entry();
@@ -165,6 +198,18 @@ fn a_cached_std_that_cannot_be_read_is_built_from_its_source() {
             None => std::fs::remove_file(&pcm).unwrap(),
         }
         assert_eq!(read(true), ["source"], "{why}");
+        let told = log.borrow().clone();
+        assert!(told.len() == 1 && told[0].starts_with("refused std: "), "{why}: {told:?}");
+        let reason = if pcm.exists() { why } else { "is corrupt: unreadable" };
+        assert!(told[0].contains(reason), "{why}: {told:?}");
+        // The entry built again is used; one as bad ends in the source.
+        *again.borrow_mut() = Some(other.clone());
+        assert_eq!(read(true), ["entry"], "{why}");
+        assert_eq!(*log.borrow(), [told[0].as_str(), "used std"], "{why}");
+        *again.borrow_mut() = Some(pcm.clone());
+        assert_eq!(read(true), ["source"], "{why}");
+        assert_eq!(*log.borrow(), [told[0].as_str(), &told[0]], "{why}");
+        *again.borrow_mut() = None;
         let named = read(false);
         assert!(named[0].contains(why), "{why}: {named:?}");
         assert!(!named.iter().any(|m| m == "source" || m == "entry"), "{why}: {named:?}");
@@ -173,5 +218,6 @@ fn a_cached_std_that_cannot_be_read_is_built_from_its_source() {
     std::fs::write(&pcm, &good).unwrap();
     std::fs::remove_file(&source).unwrap();
     assert_eq!(read(true), ["module 'std' not found"]);
+    assert!(log.borrow().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -3304,7 +3304,10 @@ files in a per-user cache, built there on first use (spec/modules.md
   each case prints one line on standard error
   (`kiln++: module cache: cannot create '<dir>': <reason>; building 'std'
   from its source`), as do a miss (`building 'std' into '<pcm>'`) and a
-  hit (`using '<pcm>' for 'std'`).
+  hit (`using '<pcm>' for 'std'`, said once the module file was read). An
+  entry that is found and cannot be read prints the reason and `building
+  'std' from its source`, never `using`, and is built again
+  (spec/modules.md §11.12).
 - **Concurrency.** A hit takes no lock. Racing compiles on a miss take
   the entry's `<name>.lock` (an advisory lock the kernel releases when
   its holder dies); one builds and publishes, the others wait and use
@@ -4682,15 +4685,30 @@ being changed (the limit below).
     key. What the command line changes (`-D`, `-U`, `-O2`, `-march=`,
     `-ffast-math`) is not data: a module file is accepted across such
     options, as before, and keeps its writer's macros.
-  - *Builtin headers* (`include/`, `include-clang22/`): not compared, a
-    limit. A module file holds the text of every header its writer read,
-    from there as from the standard library, and an importer that includes
-    its own copy of a header gets its own. A precompiled header compares
-    the paths its lookups give, and like clang not the contents of a system
-    header: a builtin header edited in place, with the path unchanged, is
-    not noticed. The cache of `std` compares each header's size and
-    modification time. To change builtin headers, build kiln again or
-    delete the stored files.
+  - *Builtin headers* (`include/`, `include-clang22/`): not compared for a
+    module file, a limit (WP-5998). It needs `KILN_RESOURCE_DIR` or
+    `-resource-dir` pointed at other headers, or headers edited in place;
+    a kiln built from another `resource/` is refused by its digest. A
+    module file holds the text its writer read, so with `CHAR_BIT` 16 in
+    the writer's `limits.h` and 8 in the importer's,
+
+    ```cpp
+    module;
+    #include <limits.h>
+    export module m;
+    export struct Bits { unsigned char b[64 / CHAR_BIT]; };
+    export constexpr int bits = CHAR_BIT;
+    ```
+
+    an importer gets `bits == 16` and `sizeof(Bits) == 4` where its own
+    `limits.h` gives 8 and 8: another value and another layout, without a
+    message. clang 22 does the same with `-resource-dir`. A type that both
+    define differently is a redefinition error. A precompiled header's
+    snapshot does compare the headers: the paths its lookups give, and for
+    each file, a system header too, the size, then the time, then the
+    contents. So it is not used, with a warning, and the header is read
+    again. The cache of `std` compares each header's size and modification
+    time.
   - `share/*_ignorelist.txt` is read for `-fsanitize=` when code is
     generated, which no stored file holds a result of.
     `include-paths/` is reference data that kiln does not read.
@@ -4731,7 +4749,7 @@ being changed (the limit below).
 | the file | where the identity is | another build's file |
 |---|---|---|
 | a module file, with its constants and declaration image | its header; the predefined macros' data in its fingerprint | a fatal error (spec/modules.md §11.4) |
-| an entry of the `std` cache | its stamp, and the module file's own | a miss: built again and written over, without a message (spec/modules.md §11.12) |
+| an entry of the `std` cache | its stamp, and the module file's own | a miss: built again and written over, without a message but for `-v` (spec/modules.md §11.12) |
 | a precompiled header's record | its `kiln` line (`unknown` for none) | the header is processed again, with `-Wpch-snapshot-unused` naming both builds, or the missing identity of the reader (spec/pch.md) |
 | a precompiled header's snapshot | its `kiln build` component | the header is processed again, with `-Wpch-snapshot-unused` (spec/pch.md) |
 

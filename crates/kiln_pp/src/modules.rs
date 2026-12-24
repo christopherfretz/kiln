@@ -101,16 +101,28 @@ pub struct ModuleOptions {
     pub no_unit_record: bool,
 }
 
-/// A lookup in the toolchain's module-file cache (spec/modules.md
-/// §11.12): given `std` or `std.compat` and its libc++ source, the module
-/// file to read instead (built and stored on a miss), or `None` to build
-/// the unit from its source in-process (part A).
+/// The toolchain's module-file cache for `std` and `std.compat`
+/// (spec/modules.md §11.12).
 #[derive(Clone)]
-pub struct StdModuleCache(pub Rc<StdModuleLookup>);
+pub struct StdModuleCache(pub Rc<dyn StdModuleLookup>);
 
-/// The function behind a [`StdModuleCache`]: module name and libc++
-/// source to the module file to read.
-pub type StdModuleLookup = dyn Fn(&str, &Path) -> Option<StdModuleFile>;
+/// What a [`StdModuleCache`] does. `name` is `std` or `std.compat`,
+/// `source` its libc++ source.
+pub trait StdModuleLookup {
+    /// The module file to read instead of `source` (built and stored on a
+    /// miss), or `None` to build the unit from its source in-process
+    /// (part A).
+    fn find(&self, name: &str, source: &Path) -> Option<StdModuleFile>;
+
+    /// The file [`Self::find`] or [`Self::refused`] gave last for `name`
+    /// is the one imported.
+    fn used(&self, name: &str);
+
+    /// That file could not be read, because of `why`, and is not used: the
+    /// file to read in its place (the entry built again), or `None` to
+    /// build the unit from its source.
+    fn refused(&self, name: &str, source: &Path, why: &str) -> Option<StdModuleFile>;
+}
 
 /// A module file the [`StdModuleCache`] gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1143,7 +1155,7 @@ impl Preprocessor<'_, '_> {
             return None;
         }
         let cache = Rc::clone(&cache.0);
-        cache(key, path)
+        cache.find(key, path)
     }
 
     /// Imports named module (or partition) `key`: from a module file
@@ -1176,13 +1188,7 @@ impl Preprocessor<'_, '_> {
             rec.imports.push((key.to_owned(), source.display().to_string()));
         }
         if let Some(entry) = self.cached_std(key, &source) {
-            // An entry that cannot be used is no error, whatever the reason
-            // (another build may have replaced it, or a pruner removed it,
-            // since it was looked up): the module is built from its source
-            // (§11.12).
-            if !self.import_cached_std(key, &entry, span) {
-                self.import_source(key, &source, span);
-            }
+            self.import_cached_std(key, &source, entry, span);
             return;
         }
         let path = source;
@@ -1233,22 +1239,41 @@ impl Preprocessor<'_, '_> {
         }
     }
 
-    /// Imports module `key` from the `std` cache's `entry`; `false`, with
-    /// nothing said and nothing done, when the entry is not a module file
-    /// this compile can read ([`Self::check_capsule`]).
-    fn import_cached_std(&mut self, key: &str, entry: &StdModuleFile, span: Span) -> bool {
-        let path = entry.path.display().to_string();
-        let read = bmi::read_file_with_digest(&self.sm.work_dir().join(&entry.path));
-        let Ok(read) = self.check_capsule(&path, read, Some(key), span) else { return false };
-        self.callbacks.module_file_read(&ModuleFileRead {
-            path: &path,
-            module: key,
-            cache_inputs: Some(&entry.inputs),
-        });
-        if let Some(c) = self.admit_capsule(&path, read, span) {
-            self.begin_capsule_unit(key.to_owned(), path, c, span);
+    /// Imports module `key`, whose source is `source`, from the `std`
+    /// cache's `entry`. An entry that is not a module file this compile can
+    /// read ([`Self::check_capsule`]) is no error, whatever the reason
+    /// (it is damaged, or another build replaced it or a pruner removed it
+    /// since it was looked up): the cache gets one chance to build it
+    /// again, else the module is built from its source (§11.12).
+    fn import_cached_std(&mut self, key: &str, source: &Path, entry: StdModuleFile, span: Span) {
+        let Some(cache) = self.modules.as_ref().and_then(|m| m.opts.std_cache.clone()) else {
+            return self.import_source(key, source, span);
+        };
+        let mut next = Some(entry);
+        for _ in 0..2 {
+            let Some(entry) = next else { break };
+            let path = entry.path.display().to_string();
+            let read = bmi::read_file_with_digest(&self.sm.work_dir().join(&entry.path));
+            match self.check_capsule(&path, read, Some(key), span) {
+                Ok(read) => {
+                    self.callbacks.module_file_read(&ModuleFileRead {
+                        path: &path,
+                        module: key,
+                        cache_inputs: Some(&entry.inputs),
+                    });
+                    if let Some(c) = self.admit_capsule(&path, read, span) {
+                        cache.0.used(key);
+                        self.begin_capsule_unit(key.to_owned(), path, c, span);
+                    }
+                    return;
+                }
+                Err(why) => {
+                    let why: Vec<String> = why.iter().map(Diag::message).collect();
+                    next = cache.0.refused(key, source, &why.join("; "));
+                }
+            }
         }
-        true
+        self.import_source(key, source, span);
     }
 
     /// The buffer [`ModuleOptions::module_buffers`] gives for module (or

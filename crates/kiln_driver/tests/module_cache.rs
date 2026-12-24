@@ -331,53 +331,149 @@ fn depfile_same_on_miss_and_hit() {
     );
 }
 
-/// WP-5749: an entry whose stamp vouches for a module file that this kiln
-/// cannot read (as when another build renames its own into place after the
-/// lookup) is no error: `std` is built from its source, which is then what
-/// the dependency file names. The same file named on the command line is
-/// an error.
+/// The lines of `-v` for `import std;` with an entry that cannot be read
+/// because of `why`, which is built again.
+fn repaired(pcm: &Path, why: &str) -> [String; 2] {
+    let pcm = pcm.display();
+    [
+        format!("module file '{pcm}' {why}; building 'std' from its source"),
+        format!("building 'std' into '{pcm}'"),
+    ]
+}
+
+/// WP-5749: the stamp vouches for a module file's size and recorded
+/// checksum, not for its every byte. An entry whose stamp is good and whose
+/// module file cannot be read (damaged, or of another build that renamed
+/// its own into place) is no error: the compile says why under `-v`, never
+/// that it uses the entry, and builds the entry again, which the next one
+/// uses. Without `-v` nothing is said. The same file named on the command
+/// line is an error.
 #[test]
-fn an_entry_that_cannot_be_read_is_built_from_the_source() {
+fn an_entry_that_cannot_be_read_is_built_again() {
     use kiln_pp::bmi;
     let Some(d) = setup("unreadable") else { return };
     let args = ["-v", "-fmodules-cache-path=cache", "-MD", "-MF", "u.d", "-c", "u.cpp"];
     ok(&d, &args);
     let e = entries(&d.join("cache")).remove(0);
     let (pcm, stamp) = (e.join("std.pcm"), e.join("std.stamp"));
+    let using = [format!("using '{}' for 'std'", pcm.display())];
+    assert_eq!(remarks(&ok(&d, &args)), using);
     let good = std::fs::read(&pcm).unwrap();
     let text = std::fs::read_to_string(&stamp).unwrap();
+    let deps = std::fs::read_to_string(d.join("u.d")).unwrap();
     let mut other = bmi::read(&good).unwrap();
     other.build = "0".repeat(32);
+    let mine = kiln_driver::version::build_id().unwrap();
+    let foreign = format!(
+        "was written by another build of kiln ({}); this is build {mine}: build the module file \
+         again",
+        other.build
+    );
     // The checksum is the last 8 bytes, over all before them.
-    let format = |n: u8| {
+    let edited = |at: usize, byte: u8| {
         let mut b = good.clone();
-        b[8] = n;
+        b[at] = byte;
         b
     };
-    let mut damaged = good.clone();
-    let middle = damaged.len() / 2;
-    damaged[middle] ^= 0x55;
+    let middle = good.len() / 2;
+    let flipped = edited(middle, good[middle] ^ 1);
     for (bytes, why) in [
-        (bmi::write(&other), "another build of kiln"),
-        (format(3), "format version 3, expected 4"),
-        (format(5), "format version 5, expected 4"),
-        (damaged, "is corrupt"),
+        (flipped, "is corrupt: checksum mismatch"),
+        (bmi::write(&other), &foreign),
+        (edited(8, 3), "has format version 3, expected 4"),
+        (edited(8, 5), "has format version 5, expected 4"),
     ] {
-        std::fs::write(&pcm, &bytes).unwrap();
-        let line = text.lines().nth(2).unwrap();
-        let (sum, path) = (bytes.last_chunk::<8>().unwrap(), pcm.display());
-        let vouched = format!("{} {:016x} {path}", bytes.len(), u64::from_le_bytes(*sum));
-        std::fs::write(&stamp, text.replace(line, &vouched)).unwrap();
-        std::fs::remove_file(d.join("u.d")).unwrap();
+        let vouched = {
+            let line = text.lines().nth(2).unwrap();
+            let (sum, path) = (bytes.last_chunk::<8>().unwrap(), pcm.display());
+            text.replace(line, &format!("{} {:016x} {path}", bytes.len(), u64::from_le_bytes(*sum)))
+        };
+        for verbose in [true, false] {
+            std::fs::write(&pcm, &bytes).unwrap();
+            std::fs::write(&stamp, &vouched).unwrap();
+            let named = format!("-fmodule-file=std={}", pcm.display());
+            let o = run(&d, &[&named, "-fsyntax-only", "u.cpp"]);
+            assert_eq!(o.code, 1, "{why}: {}", o.stderr);
+            assert!(o.stderr.contains("fatal error: ") && o.stderr.contains(why), "{}", o.stderr);
+            let out = ok(&d, if verbose { &args } else { &args[1..] });
+            assert!(!out.contains("error: ") && !out.contains("warning: "), "{why}: {out}");
+            if verbose {
+                assert_eq!(remarks(&out), repaired(&pcm, why));
+            } else {
+                assert_eq!(out, "", "{why}");
+            }
+            assert_eq!(std::fs::read_to_string(d.join("u.d")).unwrap(), deps, "{why}");
+            // The compile itself repaired the entry, and the next uses it.
+            assert_eq!(std::fs::read(&pcm).unwrap(), good, "{why}");
+            assert_eq!(std::fs::read_to_string(&stamp).unwrap(), text, "{why}");
+            assert_eq!(names(&e), ["std.pcm", "std.stamp"], "{why}");
+            assert_eq!(remarks(&ok(&d, &args)), using, "{why}");
+        }
+    }
+    // One of another size fails its stamp: a miss, without a reason.
+    std::fs::write(&pcm, &good[..middle]).unwrap();
+    assert_eq!(remarks(&ok(&d, &args)), repaired(&pcm, "")[1..]);
+    assert_eq!(remarks(&ok(&d, &args)), using);
+}
+
+/// WP-5749: an entry that cannot be read and cannot be built again either
+/// (here its lock cannot be taken, as in a directory that cannot be
+/// written) is left alone, and `std` is built from its source: no error,
+/// and `-v` says why.
+#[test]
+fn an_entry_that_cannot_be_repaired_is_no_error() {
+    let Some(d) = setup("unrepairable") else { return };
+    let args = ["-v", "-fmodules-cache-path=cache", "-MD", "-MF", "u.d", "-c", "u.cpp"];
+    ok(&d, &args);
+    let e = entries(&d.join("cache")).remove(0);
+    let pcm = e.join("std.pcm");
+    let mut bytes = std::fs::read(&pcm).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::fs::write(&pcm, &bytes).unwrap();
+    std::fs::create_dir(e.join("std.lock")).unwrap();
+    for _ in 0..2 {
         let out = ok(&d, &args);
-        assert!(remarks(&out)[0].starts_with("using"), "{why}: {out}");
-        assert!(!out.contains("error: ") && !out.contains("warning: "), "{why}: {out}");
+        assert!(!out.contains("error: ") && !out.contains("warning: "), "{out}");
+        let r = remarks(&out);
+        assert_eq!(r.len(), 2, "{r:?}");
+        assert_eq!(r[0], repaired(&pcm, "is corrupt: checksum mismatch")[0]);
+        assert!(r[1].starts_with(&format!("cannot lock '{}': ", e.join("std.lock").display())));
+        assert_eq!(std::fs::read(&pcm).unwrap(), bytes);
         let deps = std::fs::read_to_string(d.join("u.d")).unwrap();
-        assert!(deps.contains("std.cppm") && !deps.contains("std.pcm"), "{why}: {deps}");
-        let named = format!("-fmodule-file=std={path}");
-        let o = run(&d, &[&named, "-fsyntax-only", "u.cpp"]);
-        assert_eq!(o.code, 1, "{why}: {}", o.stderr);
-        assert!(o.stderr.contains("fatal error: ") && o.stderr.contains(why), "{}", o.stderr);
+        assert!(deps.contains("std.cppm") && !deps.contains("std.pcm"), "{deps}");
+    }
+    assert_eq!(ok(&d, &args[1..]), "");
+    std::fs::remove_dir(e.join("std.lock")).unwrap();
+    assert_eq!(remarks(&ok(&d, &args)), repaired(&pcm, "is corrupt: checksum mismatch"));
+}
+
+/// WP-5749: compiles that find the same damaged entry at once all succeed;
+/// one builds it again and the others wait for that and use it.
+#[test]
+fn racing_repairs_build_once() {
+    let Some(d) = setup("repairs") else { return };
+    for round in 0..4 {
+        race(&d, 1);
+        let e = entries(&d.join("cache")).remove(0);
+        for name in ["std.pcm", "std.compat.pcm"] {
+            let mut bytes = std::fs::read(e.join(name)).unwrap();
+            let middle = bytes.len() / 2;
+            bytes[middle] ^= 1;
+            std::fs::write(e.join(name), bytes).unwrap();
+        }
+        let errs = race(&d, 8);
+        let count = |what: &str| -> usize {
+            errs.iter().map(|e| remarks(e).iter().filter(|l| l.starts_with(what)).count()).sum()
+        };
+        let built = count("building 'std.compat' into");
+        if locks_exclude(scratch_base()) {
+            assert_eq!(built, 1, "{round}: {errs:#?}");
+            assert_eq!(count("using '") + count("building 'std"), 16, "{errs:#?}");
+        } else {
+            assert!(built >= 1, "{round}: {errs:#?}");
+        }
+        check_settled(&d, "cache");
     }
 }
 

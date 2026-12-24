@@ -344,18 +344,20 @@ spec/modules.md §11.12).
   compile, as it does on a miss.
 - **Precedence.** `-fmodule-file=std=<file>` or a `std.pcm` in a
   `-fprebuilt-module-path` directory wins over the cache.
-- **Staleness.** An edited libc++ header or a damaged module file is a
-  miss, and the entry is rebuilt.
+- **Staleness.** An edited libc++ header is a miss, and the entry is
+  rebuilt. So is an entry whose module file is damaged or was written by
+  another build of kiln.
 - **Failure is not an error.** An unwritable cache directory or a failed
   build falls back to building the module from its source.
 - **Parallel builds** share the cache. One compile builds a missing
   entry and the others wait for it, for at most 120 seconds, then build
   the module themselves.
-- **`-v`** prints one line per lookup on standard error:
+- **`-v`** says on standard error what became of each lookup:
 
   ```
   kiln++: module cache: using '<entry>/std.pcm' for 'std'
   kiln++: module cache: building 'std' into '<entry>/std.pcm'
+  kiln++: module cache: module file '<entry>/std.pcm' is corrupt: <reason>; building 'std' from its source
   kiln++: module cache: cannot create '<dir>': <reason>; building 'std' from its source
   kiln++: module cache: waiting for another compile building 'std'
   kiln++: module cache: pruning '<root>'
