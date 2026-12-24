@@ -1141,11 +1141,11 @@ mod tests {
         let bytes = encode(&img);
         for version in [245, IMAGE_VERSION - 1] {
             let old = [&version.to_le_bytes(), &bytes[4..]].concat();
-            assert_eq!(refused(&old), "unsupported version");
+            assert_eq!(refused(&old), "declaration image: unsupported version");
         }
         for bad in [vec![n], vec![1, 0], vec![1, 1]] {
             img.attrs.dropped = bad;
-            assert_eq!(refused(&encode(&img)), "bad dropped attribute record");
+            assert_eq!(refused(&encode(&img)), "declaration image: bad dropped attribute record");
         }
         assert_eq!(UnitEffects::from_bits(2), None);
         assert_eq!(UnitEffects::from_bits(4), None);
