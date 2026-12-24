@@ -52,6 +52,11 @@ impl Seen {
     fn looked(self) -> bool {
         self.reaches != 0 && !self.carried && !self.short
     }
+
+    /// Whether any evaluation of the scope came to the entry.
+    fn came(self) -> bool {
+        self.reaches != 0 || self.credits != 0 || self.carried || self.short
+    }
 }
 
 impl Sema<'_, '_> {
@@ -69,15 +74,95 @@ impl Sema<'_, '_> {
 
     /// Notes on the recording key scope that requires-expression `e` failed
     /// at the requirement that begins at `from` (none when that is not
-    /// known). `left`: requirements stand behind it.
-    pub(crate) fn note_skipped_requirements(&mut self, e: ExprId, from: Option<Loc>, left: bool) {
+    /// known). `later`: where the next one begins, if everything from there
+    /// on was left out for that failure alone. `left`: requirements stand
+    /// behind it.
+    pub(crate) fn note_skipped_requirements(
+        &mut self,
+        e: ExprId,
+        from: Option<Loc>,
+        later: Option<Loc>,
+        left: bool,
+    ) {
         if self.key_scopes.scopes.is_empty() {
             return;
         }
         let Some(id) = self.written_key_scope() else { return };
         let events = &mut self.key_scopes.scopes[id.0 as usize].events;
         events.extend(from.map(ScopeEvent::SkipFrom));
+        events.extend(later.map(ScopeEvent::SkipLater));
         events.push(ScopeEvent::Skipped(e, SkipReason::Unknown, left));
+    }
+
+    /// Notes on the recording key scope that requires-expression `e` was
+    /// substituted and no requirement of it failed.
+    pub(crate) fn note_requires_passed(&mut self, e: ExprId) {
+        if self.key_scopes.scopes.is_empty() {
+            return;
+        }
+        let Some(id) = self.written_key_scope() else { return };
+        self.key_scopes.scopes[id.0 as usize].events.push(ScopeEvent::RequiresPassed(e));
+    }
+
+    /// The requires-expressions of satisfaction key `s` that stopped at a
+    /// failed requirement with others behind it, each with the place where
+    /// that requirement begins and the place where the next one does.
+    /// Nothing from the second place on was substituted.
+    ///
+    /// None where that rests on more than one evaluation (the expression was
+    /// substituted twice under the key), for a template inside another one
+    /// (its outer arguments are substituted first), inside a lambda, and in
+    /// a constraint with macro text, whose places cannot be compared.
+    fn requirement_stops(&self, s: &KeyScope) -> FxHashMap<ExprId, Span> {
+        let mut out: FxHashMap<ExprId, Option<Span>> = FxHashMap::default();
+        let (mut from, mut later) = (None, None);
+        for &ev in &s.events {
+            let (e, stop) = match ev {
+                ScopeEvent::SkipFrom(at) => {
+                    from = Some(at);
+                    continue;
+                }
+                ScopeEvent::SkipLater(at) => {
+                    later = Some(at);
+                    continue;
+                }
+                ScopeEvent::RequiresPassed(e) => (e, None),
+                ScopeEvent::Skipped(e, ..) => {
+                    (e, from.take().zip(later.take()).map(|(lo, hi)| Span { lo, hi }))
+                }
+                _ => continue,
+            };
+            out.entry(e).and_modify(|x| *x = None).or_insert(stop);
+        }
+        let mut out: FxHashMap<ExprId, Span> =
+            out.into_iter().filter_map(|(e, x)| Some((e, x?))).collect();
+        if out.is_empty() {
+            return out;
+        }
+        let refs = &self.ast.written_refs;
+        if s.kind != SubstKind::Satisfaction
+            || self.in_enclosing_template(s.template)
+            || self.in_enclosing_template(s.region_decl)
+            || self.in_lambda(s.region_decl)
+            || self.region_names(s, |_, _| true).any(|x| !refs.get(x.0).range.lo.is_file())
+        {
+            out.clear();
+        }
+        out.retain(|&e, stop| {
+            let r = self.whole_range(e);
+            [r.lo, r.hi, stop.lo, stop.hi].iter().all(|p| p.is_file())
+                && r.lo <= stop.lo
+                && stop.lo < stop.hi
+                && stop.hi <= r.hi
+                && self.ast.requires_of(e).is_some_and(|q| !self.in_lambda(q.body))
+        });
+        out
+    }
+
+    /// Whether `d` is the call operator of a lambda or stands inside one.
+    fn in_lambda(&self, d: DeclId) -> bool {
+        std::iter::successors(Some(d), |&c| self.ast.decls.get(c).ctx())
+            .any(|c| self.ast.closure_lambda(c).is_some())
     }
 
     /// Notes that `part` of the signature of the open deduction (parameter
@@ -484,6 +569,9 @@ impl Sema<'_, '_> {
         let mut assigned: FxHashSet<WrittenRefId> = FxHashSet::default();
         let mut done: FxHashSet<ExprId> = FxHashSet::default();
         let mut from: Option<Loc> = None;
+        let stops = self.requirement_stops(s);
+        // The requires-expressions whose places were settled by their own stop.
+        let mut settled: Vec<Span> = Vec::new();
         for &ev in &s.events {
             let (e, reason, whole) = match ev {
                 ScopeEvent::Skipped(e, reason, whole) => (e, reason, whole),
@@ -510,6 +598,7 @@ impl Sema<'_, '_> {
                 let r = refs.get(w).range;
                 range.lo <= r.lo && r.lo <= r.hi && r.hi <= range.hi
             };
+            let stop = stops.get(&e).copied();
             let mut any = false;
             if range.lo.is_file() && range.hi.is_file() {
                 if s.kind == SubstKind::Deduction {
@@ -534,13 +623,64 @@ impl Sema<'_, '_> {
                 for (&w, slot) in names.iter_mut().filter(|(w, _)| within(**w) && !left.contains(w))
                 {
                     any = true;
-                    slot.0 = if assigned.insert(w) { reason } else { SkipReason::Unknown };
+                    let at = refs.get(w).range.lo;
+                    let is_later = stop.is_some_and(|x| x.hi <= at) && !seen_of(w).came();
+                    slot.0 = match (assigned.insert(w), is_later) {
+                        (true, true) => SkipReason::LaterRequirement,
+                        (true, false) => reason,
+                        // Behind the stop of a requires-expression inside
+                        // the requirement that failed here.
+                        (false, false)
+                            if stop.is_some() && slot.0 == SkipReason::LaterRequirement =>
+                        {
+                            continue;
+                        }
+                        (false, _) => SkipReason::Unknown,
+                    };
                 }
+            }
+            if let Some(stop) = stop {
+                let outside = |at: Loc| !settled.iter().any(|x| x.lo <= at && at <= x.hi);
+                let has = |names: &BTreeMap<WrittenRefId, (SkipReason, bool)>, later: bool| {
+                    names.keys().any(|&w| {
+                        let at = refs.get(w).range.lo;
+                        within(w) && outside(at) && stop.lo <= at && (stop.hi <= at) == later
+                    })
+                };
+                // A parameter without a name on record in what is left of
+                // the failed requirement, and then behind it. The first is
+                // no later requirement, so it is said by itself.
+                let done = self.needed_by_lookups(s, &[e], Some(range), failure);
+                for later in [false, true] {
+                    if has(&names, later) {
+                        continue;
+                    }
+                    let open = |w: WrittenRefId| {
+                        let at = refs.get(w).range.lo;
+                        within(w)
+                            && outside(at)
+                            && (stop.hi <= at) == later
+                            && (later || !done.iter().any(|d| d.lo <= at && at < d.hi))
+                    };
+                    let names = self.region_names(s, |_, _| true).map(|x| x.0);
+                    if let Some(at) =
+                        self.parameter_behind(names.filter(|&w| open(w)), None, Some(stop.lo))
+                    {
+                        any = true;
+                        let word =
+                            if later { SkipReason::LaterRequirement } else { SkipReason::Unknown };
+                        operands.push(SkippedName::operand(at, word));
+                    }
+                }
+                settled.push(range);
             }
             if any {
                 continue;
             }
-            if whole {
+            if let Some(stop) = stop.filter(|_| whole) {
+                // Later requirements without a parameter.
+                operands.push(SkippedName::operand(stop.hi, SkipReason::LaterRequirement));
+            } else if whole {
                 operands.push(SkippedName::operand(range.lo, reason));
             } else {
                 // What a lookup that took place needed was substituted

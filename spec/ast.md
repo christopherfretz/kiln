@@ -25500,6 +25500,7 @@ word is a claim about what every supported compiler does.
 | `disjunct-after-satisfied` | the right side of `\|\|` in a constraint, skipped whole | yes |
 | `rest-of-declaration` | a later part of a function template's declaration, by the list below; not counted | yes |
 | `fold-element-after-deciding` | a fold element behind the one that decided | no |
+| `later-requirement` | a requirement of a requires-expression behind the one that failed, by the rule below | no |
 | `parameter-only` | a part that is nothing but a parameter, by the definition above; not counted | no |
 | `unknown` | everything else | no |
 
@@ -25508,7 +25509,7 @@ The words are never merged, and a place that cannot tell is `unknown`.
 wrongly where that is wrong (**Known false certificates**, point 3).
 `discarded-statement`, `concept-argument-of-skipped`,
 `atom-operand-after-deciding`, `discarded-in-dependent-lambda`,
-`rest-of-expression`, `later-requirement`, `rest-of-trial` and
+`rest-of-expression`, `rest-of-trial` and
 `rest-of-deduction` are reserved: places of those kinds print `unknown`
 where they are found (a candidate left out of a trial at level 22 is not:
 **Known false certificates**, point 5). A skipped operand of a constraint is
@@ -25522,6 +25523,33 @@ change of a concept named only there can make another overload, partial
 specialization or member the more constrained one, in every compiler, and no
 row and no other key shows it, because the comparison itself leaves no record.
 It counts wherever it stands, also where nothing is compared.
+
+**`later-requirement`** (WP-6223) says that the check of a requires-expression
+stopped at a requirement and that the place stands in a later requirement
+of the same requires-expression ([expr.prim.req.general]/5: the requirements
+are checked in lexical order, and the check stops when the result is
+determined). It counts like every other skipped place, so `cert=0` stays.
+
+- *Never the rest of the failing requirement*: another operand of its
+  expression, its return type or the `noexcept` behind it. Those places are
+  `unknown`: in `requires { T::nope + hit(t); }` g++ goes on to `hit`, and in
+  `requires { { T::nope } -> Is<decltype(hit(t))>; }` clang does. When such
+  a rest depends on a parameter and has no name of its own, it is a place of
+  its own (`unknown`) beside the later requirements, so a key whose places
+  all read `later-requirement` left nothing else out that kiln knows of.
+- With a requires-expression inside the failing requirement, the word goes to
+  the requirements behind the stop of the inner one and to those behind the
+  outer one.
+- Only in the key of a constraint, and only when the requires-expression was
+  checked once under that key. These places are `unknown`: a requires-expression
+  in a lambda, in a pack expansion, or left dependent by an earlier
+  substitution; one whose earlier requirement is still dependent; one with a
+  failed parameter; the constraints of a friend or of a member of a templated
+  class; every place of a constraint with text that a macro writes. A place
+  that any evaluation of the key came to never gets the word.
+- It is no claim about other compilers. One that accepts the requirement at
+  which kiln stops goes on to the later ones: g++ 13, 14 and 16.1 accept
+  `alignof(typename Id<int(T)>::t)`.
 
 **`rest-of-declaration`** says that g++ 13, 14 and 16.1 and clang 19 and 22
 stop at the failure and leave the place alone, as kiln does. It is given

@@ -51,7 +51,7 @@ pub enum SkipReason {
     DiscardedInLambda = 8,
     /// The rest of the expression that failed. Reserved.
     RestOfExpression = 9,
-    /// A later requirement of the requires-expression. Reserved.
+    /// A requirement of a requires-expression behind the one that failed.
     LaterRequirement = 10,
     /// The rest of a candidate's trial. Reserved.
     RestOfTrial = 11,

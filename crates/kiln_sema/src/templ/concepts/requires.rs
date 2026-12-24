@@ -172,6 +172,12 @@ impl Substituter<'_, '_, '_> {
 
     /// Substitutes into requires-expression `e` and evaluates it.
     pub(crate) fn requires_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
+        self.requires_expr_of(e, loc, false)
+    }
+
+    /// [`Self::requires_expr`]. `deferred`: `e` is the pattern of a
+    /// requires-expression an earlier substitution left dependent.
+    fn requires_expr_of(&mut self, e: ExprId, loc: Loc, deferred: bool) -> SubstResult<ExprId> {
         if let Some(d) = self.sema.inst.concepts.deferred_requires.get(&e).cloned() {
             return self.deferred_requires_expr(&d, loc);
         }
@@ -202,8 +208,9 @@ impl Substituter<'_, '_, '_> {
         let mut new_reqs = Vec::with_capacity(items.len());
         // Whether a requirement stands behind the place that failed.
         let mut left = !ok && !items.is_empty();
-        // Where the failed requirement begins.
+        // Where the failed requirement begins, and the one behind it.
         let mut from = None;
+        let mut later = None;
         if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
@@ -213,11 +220,12 @@ impl Substituter<'_, '_, '_> {
                 } else {
                     ok = false;
                     left = i + 1 < n;
-                    from = Some(match r {
-                        Requirement::Simple(x) | Requirement::Nested(x) => self.sema.begin_loc(x),
-                        Requirement::Compound { expr, .. } => self.sema.begin_loc(expr),
-                        Requirement::Type(_, loc) => loc,
-                    });
+                    from = Some(self.requirement_begin(r, false));
+                    // Not for a check in steps, nor for one element of an
+                    // expansion: another one can go further.
+                    if !deferred && !dependent && self.pack_index.is_none() {
+                        later = items.get(i + 1).map(|&r| self.requirement_begin(r, true));
+                    }
                     break;
                 }
                 // The first requirement left dependent decides nothing
@@ -231,6 +239,7 @@ impl Substituter<'_, '_, '_> {
                     self.sema.restore_pending_uses_discarding(saved_uses);
                     self.sema.srcloc.satisfying = srcloc;
                     self.finish_leading_expr(at, rbrace);
+                    self.sema.note_requires_passed(e);
                     return Ok(self.defer_requires(e, &rq, at, rbrace));
                 }
             }
@@ -254,6 +263,7 @@ impl Substituter<'_, '_, '_> {
         self.sema.srcloc.satisfying = srcloc;
         self.finish_leading_expr(at, rbrace);
         if ok && (dependent || pending) {
+            self.sema.note_requires_passed(e);
             let x = self.sema.builder().requires_expr(
                 rq.body,
                 &new_params,
@@ -267,9 +277,11 @@ impl Substituter<'_, '_, '_> {
             }
             return Ok(x);
         }
-        if !ok {
+        if ok {
+            self.sema.note_requires_passed(e);
+        } else {
             // The requirements behind the failed one are left out.
-            self.sema.note_skipped_requirements(e, from, left);
+            self.sema.note_skipped_requirements(e, from, later, left);
         }
         // An unsatisfied requirement settles the value even when a local
         // parameter's type still names a retained level
@@ -293,6 +305,28 @@ impl Substituter<'_, '_, '_> {
         }
         let _ = loc;
         Ok(x)
+    }
+
+    /// Where the first token of requirement `r` stands (behind `requires`
+    /// or `{`). Without `object`, one that begins with the object of a
+    /// dependent member access begins at the member's name: a lookup there
+    /// needed the object.
+    fn requirement_begin(&self, r: Requirement, object: bool) -> Loc {
+        let mut e = match r {
+            Requirement::Simple(x) | Requirement::Nested(x) => x,
+            Requirement::Compound { expr, .. } => expr,
+            Requirement::Type(_, loc) => return loc,
+        };
+        let ast = &self.sema.ast;
+        let mut lo = self.sema.begin_loc(e);
+        while object && let Some(first) = ast.exprs.first_child(e, &ast.lists) {
+            e = first;
+            let at = ast.exprs.get(e).loc();
+            if at.is_file() && lo.is_file() {
+                lo = lo.min(at);
+            }
+        }
+        lo
     }
 
     /// Whether requires-expression `e`, substituted partially (some level
@@ -359,7 +393,7 @@ impl Substituter<'_, '_, '_> {
                 s.pairs.clone_from(&pairs);
                 s.entity = self.entity;
                 s.set_deferred_pack(d.pack);
-                s.requires_expr(d.pattern, loc)?
+                s.requires_expr_of(d.pattern, loc, true)?
             };
             return self.expr(mid);
         }
@@ -412,7 +446,7 @@ impl Substituter<'_, '_, '_> {
         s.enclosing_fns = enclosing_fns;
         s.enclosing_locals_seeded = enclosing_locals_seeded;
         s.set_deferred_pack(d.pack);
-        s.requires_expr(d.pattern, loc)
+        s.requires_expr_of(d.pattern, loc, true)
     }
 
     /// Checks nested requirement `e` of `body` with all substituted locals
