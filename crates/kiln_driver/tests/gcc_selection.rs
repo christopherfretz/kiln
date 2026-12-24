@@ -647,7 +647,9 @@ fn cxx_headers_in_the_sysroot() {
             assert_eq!(cxx, three_dirs(&dir), "{configured}");
             assert_eq!(command.run(&["-fsyntax-only", &unit(&root, mark)]).0, 0, "{configured}");
             assert_eq!(selection.libgcc_dir, Some(PathBuf::from(&gcc)));
-            assert_eq!(fs::canonicalize(selection.libstdcxx_dir.unwrap()).unwrap(), dir);
+            let headers = selection.libstdcxx_dir.unwrap();
+            assert_eq!(fs::canonicalize(&headers).unwrap(), dir);
+            assert!(!moves || text(&headers) == text(&dir), "{}", headers.display());
             let (code, file, err) = command.run(&["-print-file-name=crtbegin.o"]);
             assert_eq!((code, file), (0, format!("{gcc}/crtbegin.o\n")), "{err}");
         }
@@ -778,6 +780,7 @@ fn cxx_headers_elsewhere() {
         "--pref=/old --with-gxx-include-dir=/old/include/c++/13/".to_owned(),
         "--with-gxx-include-dir=/usr/local/include/c++/13".to_owned(),
         "--with-gxx-include-dir=/other --without-gxx-include-dir".to_owned(),
+        "--with-gxx-include-dir=/other : (reconfigured) ../src/configure".to_owned(),
         "--with-gxx-include-dir=no --with-sysroot".to_owned(),
         "--with-gxx-include-dir= --with-sysroot=/R".to_owned(),
         // `yes` and `no` are no directories.
@@ -785,8 +788,9 @@ fn cxx_headers_elsewhere() {
         format!("--with-sysroot=/ --without-sysroot --with-gxx-include-dir={own}"),
         "--enable-version-specific-runtime-libs --disable-version-specific-runtime-libs".to_owned(),
     ] {
-        let answer = command(&format!("../src/configure {options}")).answer();
-        assert_eq!(answer, used(), "{options}");
+        let command = command(&format!("../src/configure {options}"));
+        assert_eq!(command.answer(), used(), "{options}");
+        assert_eq!(cxx_dirs(&command), three_dirs(Path::new(&own)), "{options}");
     }
 
     let gcc_dir = PathBuf::from(&gcc);

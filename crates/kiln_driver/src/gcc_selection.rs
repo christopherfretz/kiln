@@ -275,10 +275,7 @@ impl HeaderOptions {
     /// that rule gives something that is no directory below the sysroot.
     fn dir_in_sysroot<'a>(&self, dir: &'a str) -> Result<Option<&'a str>, ProgramGccUnused> {
         let Some(root) = &self.sysroot else { return Ok(None) };
-        // Every directory is below `/`.
-        if root == "/" {
-            return Ok(Some(dir));
-        }
+        // Nothing is left of `/`: every directory is below it.
         let root = root.strip_suffix('/').unwrap_or(root);
         // It is matched as a regular expression, not by whole components.
         if root.contains(['[', '*', '\\', '^', '$']) {
