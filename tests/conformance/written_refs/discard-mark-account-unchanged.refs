@@ -50,11 +50,11 @@ discard_mark.h:10:60-10:61  operator  '(' -> use()::(lambda)::operator()@22:25 k
 20:36-20:37  type  'T' -> T@20:17 in=pick@20:43
 20:29-20:35  concept  'Viable' -> Viable@17:28 in=pick@20:43 routes=ord(::->Viable@17:28)
 20:48-20:49  type  'T' -> T@20:17 in=(anonymous)@20:49
-22:14-22:19  expr  'begin' -> begin@18:6 in=use@22:6 how=both adl-ns=:: adl-cls=(anonymous)@22:25 adl-bring=::<-(anonymous)@22:25 routes=ord(::->begin@18:6),adl-ns(::->begin@18:6)
+22:14-22:19  expr  'begin' -> begin@18:6 in=use@22:6 how=both adl-ns=:: adl-cls=(anonymous)@22:25 adl-bring=::<-(anonymous)@22:25 routes=ord(::->begin@18:6),adl-ns(::->begin@18:6) cand=ord(begin@18:6,begin@19:6)+adl(begin@18:6,begin@19:6)
 22:37-22:40  type  'Str' -> dm::Str@discard_mark.h:11:8 in=use()::(lambda)::operator()@22:25 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
-23:10-23:14  expr  'pick' -> pick@21:5 in=p1@23:5 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Meta@discard_mark.h:12:8 adl-bring=dm@discard_mark.h:2:11<-dm::Meta@discard_mark.h:12:8 routes=ord(::->pick@21:5)
+23:10-23:14  expr  'pick' -> pick@21:5 in=p1@23:5 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Meta@discard_mark.h:12:8 adl-bring=dm@discard_mark.h:2:11<-dm::Meta@discard_mark.h:12:8 routes=ord(::->pick@21:5) cand=ord(pick@20:43,pick@21:5)+adl()
 23:15-23:19  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=p1@23:5 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Meta@discard_mark.h:12:8)
-24:10-24:14  expr  'pick' -> pick<Str>@20:43 found=pick@20:43 in=p2@24:5 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->pick@20:43)
+24:10-24:14  expr  'pick' -> pick<Str>@20:43 found=pick@20:43 in=p2@24:5 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->pick@20:43) cand=ord(pick@20:43,pick@21:5)+adl()
 24:15-24:18  type  'Str' -> dm::Str@discard_mark.h:11:8 in=p2@24:5 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
@@ -85,7 +85,8 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> pl
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@22:25
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@22:14
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Str)>
-keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 skipped-at=14:7 reason=parameter-only
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 delegation=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)>
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>

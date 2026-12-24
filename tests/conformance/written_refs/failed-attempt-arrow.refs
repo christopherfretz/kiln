@@ -392,7 +392,7 @@
 106:54-106:56  operator  '->' -> (dependent) in=fn@106:25 search=operator->:per-instantiation(member)
 106:54-106:56  operator  '->' -> (builtin) key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 how=builtin routes=none failed
 108:25-108:27  type  'No' -> No@13:8 in=static_assert@108:1 routes=ord(::->No@13:8)
-108:22-108:24  expr  'fn' -> fn<No>@107:25 found=fn@107:25 in=static_assert@108:1 adl-ns= routes=ord(::->fn@107:25)
+108:22-108:24  expr  'fn' -> fn<No>@107:25 found=fn@107:25 in=static_assert@108:1 adl-ns= routes=ord(::->fn@107:25) cand=ord(fn@106:25,fn@107:25)+adl()
 109:48-109:49  type  'T' -> T@109:17 in=Has@109:28
 109:45-109:47  expr  'dv' -> (dependent) in=Has@109:28 held def=1+adl
 109:45-109:47  expr  'dv' def=dv@10:24
@@ -740,7 +740,10 @@
 195:16-195:23  expr  'ok_body' -> ok_body<S>@193:35 found=ok_body@193:35 in=static_assert@195:1 adl-ns= routes=ord(::->ok_body@193:35)
 195:46-195:47  type  'S' -> S@12:8 in=static_assert@195:1 routes=ord(::->S@12:8)
 195:33-195:45  expr  'ok_body_star' -> ok_body_star<S>@194:35 found=ok_body_star@194:35 in=static_assert@195:1 adl-ns= routes=ord(::->ok_body_star@194:35)
-keys  key=alias:Al@94:26<No> rows=3 unaccounted=0 failed cert=1
+keys  key=alias:Al@94:26<No> rows=3 unaccounted=1 failed cert=0
+keys  key=alias:Al@94:26<No> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=alias:Al@94:26<No> skipped-reason=unknown:1
+keys  key=alias:Al@94:26<No> skipped-at=94:43 reason=unknown
 keys  key=alias:Al@94:26<No> fail=sema_no_member at=94:51
 keys  key=alias:Al@94:26<No> place=subst:partial:ViaAlias@96:27<No, void>
 keys  key=alias:Al@94:26<No> made=spec:94:40-94:42 expr 'dv' -> dv<No *>@10:24 found=dv@10:24 spec=Al@94:26 adl-ns= routes=ord(::->dv@10:24)
@@ -774,11 +777,17 @@ keys  key=base-clause:OkBaseStar@187:27<S> rows=3 unaccounted=1 cert=0
 keys  key=base-clause:OkBaseStar@187:27<S> place=written:template@189:1
 keys  key=base-clause:OkBaseStar@187:27<S> root[0]=B<requires { }>
 keys  key=base-clause:OkBaseStar@187:27<S> unaccounted-misses=1
-keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 rows=3 unaccounted=1 failed cert=0
+keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 skipped-at=106:48 reason=unknown
 keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 fail=sema_no_member at=106:56
 keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 place=written:expr@108:22
 keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 discarded-only=candidate:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0>@106:25 for=written:expr@108:22@108:22
-keys  key=default:Dflt@98:62<No>#1 rows=3 unaccounted=0 failed cert=1
+keys  key=default:Dflt@98:62<No>#1 rows=3 unaccounted=1 failed cert=0
+keys  key=default:Dflt@98:62<No>#1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=default:Dflt@98:62<No>#1 skipped-reason=unknown:1
+keys  key=default:Dflt@98:62<No>#1 skipped-at=98:40 reason=unknown
 keys  key=default:Dflt@98:62<No>#1 fail=sema_no_member at=98:48
 keys  key=default:Dflt@98:62<No>#1 place=subst:partial:ViaDefault@100:27<No, void>
 keys  key=default:Dflt@98:62<No>#1 made=spec:98:37-98:39 expr 'dv' -> dv<No *>@10:24 found=dv@10:24 spec=Dflt@98:62 adl-ns= routes=ord(::->dv@10:24)
@@ -795,30 +804,45 @@ keys  key=default:OkDfltStar@183:69<S>#1 made=spec:183:41-183:42 operator '*' ->
 keys  key=default:OkDfltStar@183:69<S>#1 made=spec:183:42-183:44 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=OkDfltStar@183:69 adl-ns= routes=ord(::->dv@10:24)
 keys  key=default:OkDfltStar@183:69<S>#1 root[0]=false
 keys  key=default:OkDfltStar@183:69<S>#1 unaccounted-misses=1
-keys  key=nttp-type:Nttp@102:56<No>#1 rows=3 unaccounted=0 failed cert=1
+keys  key=nttp-type:Nttp@102:56<No>#1 rows=3 unaccounted=1 failed cert=0
+keys  key=nttp-type:Nttp@102:56<No>#1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=nttp-type:Nttp@102:56<No>#1 skipped-reason=unknown:1
+keys  key=nttp-type:Nttp@102:56<No>#1 skipped-at=102:32 reason=unknown
 keys  key=nttp-type:Nttp@102:56<No>#1 fail=sema_no_member at=102:40
 keys  key=nttp-type:Nttp@102:56<No>#1 place=subst:partial:ViaNttp@104:27<No, void>
 keys  key=nttp-type:Nttp@102:56<No>#1 made=spec:102:29-102:31 expr 'dv' -> dv<No *>@10:24 found=dv@10:24 spec=Nttp@102:56 adl-ns= routes=ord(::->dv@10:24)
 keys  key=nttp-type:Nttp@102:56<No>#1 made=spec:102:38-102:40 operator '->' -> (builtin) spec=Nttp@102:56 how=builtin routes=none
-keys  key=partial:Arrow@28:27<Amb, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Arrow@28:27<Amb, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Arrow@28:27<Amb, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Arrow@28:27<Amb, void> skipped-reason=unknown:1
+keys  key=partial:Arrow@28:27<Amb, void> skipped-at=28:33 reason=unknown
 keys  key=partial:Arrow@28:27<Amb, void> fail=sema_ambiguous_member_types at=28:63
 keys  key=partial:Arrow@28:27<Amb, void> place=written:nns@34:16
 keys  key=partial:Arrow@28:27<Amb, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Arrow@28:27<Amb, void> root[0]=Amb
 keys  key=partial:Arrow@28:27<Amb, void> root[1]=failed
-keys  key=partial:Arrow@28:27<Inc, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Arrow@28:27<Inc, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Arrow@28:27<Inc, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Arrow@28:27<Inc, void> skipped-reason=unknown:1
+keys  key=partial:Arrow@28:27<Inc, void> skipped-at=28:33 reason=unknown
 keys  key=partial:Arrow@28:27<Inc, void> fail=sema_member_reference_incomplete at=28:63
 keys  key=partial:Arrow@28:27<Inc, void> place=written:nns@33:16
 keys  key=partial:Arrow@28:27<Inc, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Arrow@28:27<Inc, void> root[0]=Inc
 keys  key=partial:Arrow@28:27<Inc, void> root[1]=failed
-keys  key=partial:Arrow@28:27<No, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Arrow@28:27<No, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Arrow@28:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Arrow@28:27<No, void> skipped-reason=unknown:1
+keys  key=partial:Arrow@28:27<No, void> skipped-at=28:33 reason=unknown
 keys  key=partial:Arrow@28:27<No, void> fail=sema_no_member at=28:63
 keys  key=partial:Arrow@28:27<No, void> place=written:nns@30:16
 keys  key=partial:Arrow@28:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Arrow@28:27<No, void> root[0]=No
 keys  key=partial:Arrow@28:27<No, void> root[1]=failed
-keys  key=partial:Arrow@28:27<Priv, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Arrow@28:27<Priv, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Arrow@28:27<Priv, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Arrow@28:27<Priv, void> skipped-reason=unknown:1
+keys  key=partial:Arrow@28:27<Priv, void> skipped-at=28:33 reason=unknown
 keys  key=partial:Arrow@28:27<Priv, void> fail=sema_access_member at=28:63
 keys  key=partial:Arrow@28:27<Priv, void> place=written:nns@35:16
 keys  key=partial:Arrow@28:27<Priv, void> place=unplaced reason=unrecorded-selection
@@ -829,19 +853,28 @@ keys  key=partial:Arrow@28:27<S, void> place=written:nns@29:15
 keys  key=partial:Arrow@28:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Arrow@28:27<S, void> root[0]=S
 keys  key=partial:Arrow@28:27<S, void> root[1]=void_t<decltype(dv<S *>()->size)>
-keys  key=partial:Arrow@28:27<int, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Arrow@28:27<int, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Arrow@28:27<int, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Arrow@28:27<int, void> skipped-reason=unknown:1
+keys  key=partial:Arrow@28:27<int, void> skipped-at=28:33 reason=unknown
 keys  key=partial:Arrow@28:27<int, void> fail=sema_member_reference_struct_union at=28:63
 keys  key=partial:Arrow@28:27<int, void> place=written:nns@31:16
 keys  key=partial:Arrow@28:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Arrow@28:27<int, void> root[0]=int
 keys  key=partial:Arrow@28:27<int, void> root[1]=failed
-keys  key=partial:Arrow@28:27<void, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Arrow@28:27<void, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Arrow@28:27<void, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Arrow@28:27<void, void> skipped-reason=unknown:1
+keys  key=partial:Arrow@28:27<void, void> skipped-at=28:33 reason=unknown
 keys  key=partial:Arrow@28:27<void, void> fail=sema_member_reference_struct_union at=28:63
 keys  key=partial:Arrow@28:27<void, void> place=written:nns@32:16
 keys  key=partial:Arrow@28:27<void, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Arrow@28:27<void, void> root[0]=void
 keys  key=partial:Arrow@28:27<void, void> root[1]=failed
-keys  key=partial:Call@60:27<No, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Call@60:27<No, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Call@60:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Call@60:27<No, void> skipped-reason=unknown:1
+keys  key=partial:Call@60:27<No, void> skipped-at=60:32 reason=unknown
 keys  key=partial:Call@60:27<No, void> fail=sema_no_member at=60:62
 keys  key=partial:Call@60:27<No, void> place=written:nns@62:16
 keys  key=partial:Call@60:27<No, void> place=unplaced reason=unrecorded-selection
@@ -852,7 +885,10 @@ keys  key=partial:Call@60:27<S, void> place=written:nns@61:15
 keys  key=partial:Call@60:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Call@60:27<S, void> root[0]=S
 keys  key=partial:Call@60:27<S, void> root[1]=void_t<decltype(dv<S *>()->f())>
-keys  key=partial:Conv@72:27<No, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Conv@72:27<No, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Conv@72:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Conv@72:27<No, void> skipped-reason=unknown:1
+keys  key=partial:Conv@72:27<No, void> skipped-at=72:32 reason=unknown
 keys  key=partial:Conv@72:27<No, void> fail=sema_no_member at=72:62
 keys  key=partial:Conv@72:27<No, void> place=written:nns@74:16
 keys  key=partial:Conv@72:27<No, void> place=unplaced reason=unrecorded-selection
@@ -863,7 +899,10 @@ keys  key=partial:Conv@72:27<S, void> place=written:nns@73:15
 keys  key=partial:Conv@72:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Conv@72:27<S, void> root[0]=S
 keys  key=partial:Conv@72:27<S, void> root[1]=void_t<decltype(dv<S *>()->operator int())>
-keys  key=partial:Dtor@76:27<No, void> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:Dtor@76:27<No, void> rows=2 unaccounted=1 failed cert=0
+keys  key=partial:Dtor@76:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Dtor@76:27<No, void> skipped-reason=unknown:1
+keys  key=partial:Dtor@76:27<No, void> skipped-at=76:32 reason=unknown
 keys  key=partial:Dtor@76:27<No, void> fail=sema_dtor_type_mismatch
 keys  key=partial:Dtor@76:27<No, void> place=written:nns@78:16
 keys  key=partial:Dtor@76:27<No, void> place=unplaced reason=unrecorded-selection
@@ -874,20 +913,30 @@ keys  key=partial:Dtor@76:27<S, void> place=written:nns@77:15
 keys  key=partial:Dtor@76:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Dtor@76:27<S, void> root[0]=S
 keys  key=partial:Dtor@76:27<S, void> root[1]=void_t<decltype(dv<S *>()->~S())>
-keys  key=partial:Dtor@76:27<int, void> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:Dtor@76:27<int, void> rows=2 unaccounted=1 failed cert=0
+keys  key=partial:Dtor@76:27<int, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Dtor@76:27<int, void> skipped-reason=unknown:1
+keys  key=partial:Dtor@76:27<int, void> skipped-at=76:32 reason=unknown
 keys  key=partial:Dtor@76:27<int, void> fail=sema_pseudo_dtor_type_mismatch
 keys  key=partial:Dtor@76:27<int, void> place=written:nns@79:16
 keys  key=partial:Dtor@76:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Dtor@76:27<int, void> root[0]=int
 keys  key=partial:Dtor@76:27<int, void> root[1]=failed
-keys  key=partial:LateArg@135:27<No, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:LateArg@135:27<No, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:LateArg@135:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:LateArg@135:27<No, void> skipped-reason=unknown:1
+keys  key=partial:LateArg@135:27<No, void> skipped-at=135:74 reason=unknown
 keys  key=partial:LateArg@135:27<No, void> fail=sema_typename_nested_not_found at=135:88
 keys  key=partial:LateArg@135:27<No, void> not-reached=after-failure at=135:74
 keys  key=partial:LateArg@135:27<No, void> place=written:nns@136:16
 keys  key=partial:LateArg@135:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:LateArg@135:27<No, void> root[0]=No
 keys  key=partial:LateArg@135:27<No, void> root[1]=failed
-keys  key=partial:LateConv@141:27<No, void> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:LateConv@141:27<No, void> rows=2 unaccounted=2 failed cert=0
+keys  key=partial:LateConv@141:27<No, void> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=partial:LateConv@141:27<No, void> skipped-reason=unknown:2
+keys  key=partial:LateConv@141:27<No, void> skipped-at=141:64 reason=unknown
+keys  key=partial:LateConv@141:27<No, void> skipped-at=141:66 reason=unknown
 keys  key=partial:LateConv@141:27<No, void> fail=sema_typename_nested_not_found at=141:87
 keys  key=partial:LateConv@141:27<No, void> not-reached=after-failure at=141:66
 keys  key=partial:LateConv@141:27<No, void> not-reached=after-failure at=141:64
@@ -895,44 +944,65 @@ keys  key=partial:LateConv@141:27<No, void> place=written:nns@142:16
 keys  key=partial:LateConv@141:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:LateConv@141:27<No, void> root[0]=No
 keys  key=partial:LateConv@141:27<No, void> root[1]=failed
-keys  key=partial:LateQual@138:27<No, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:LateQual@138:27<No, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:LateQual@138:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:LateQual@138:27<No, void> skipped-reason=unknown:1
+keys  key=partial:LateQual@138:27<No, void> skipped-at=138:75 reason=unknown
 keys  key=partial:LateQual@138:27<No, void> fail=sema_no_member at=138:69
 keys  key=partial:LateQual@138:27<No, void> not-reached=after-failure at=138:75
 keys  key=partial:LateQual@138:27<No, void> place=written:nns@139:16
 keys  key=partial:LateQual@138:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:LateQual@138:27<No, void> root[0]=No
 keys  key=partial:LateQual@138:27<No, void> root[1]=failed
-keys  key=partial:Obj@42:27<Chain, void> rows=4 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<Chain, void> rows=4 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<Chain, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<Chain, void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<Chain, void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<Chain, void> fail=sema_no_member at=42:61
 keys  key=partial:Obj@42:27<Chain, void> place=written:nns@54:16
 keys  key=partial:Obj@42:27<Chain, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<Chain, void> root[0]=Chain
 keys  key=partial:Obj@42:27<Chain, void> root[1]=failed
-keys  key=partial:Obj@42:27<ChainEnd, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<ChainEnd, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<ChainEnd, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<ChainEnd, void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<ChainEnd, void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<ChainEnd, void> fail=sema_operator_arrow_not_pointer at=42:61
 keys  key=partial:Obj@42:27<ChainEnd, void> place=written:nns@55:16
 keys  key=partial:Obj@42:27<ChainEnd, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<ChainEnd, void> root[0]=ChainEnd
 keys  key=partial:Obj@42:27<ChainEnd, void> root[1]=failed
-keys  key=partial:Obj@42:27<Del, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<Del, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<Del, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<Del, void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<Del, void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<Del, void> fail=sema_ovl_deleted_oper at=42:61
 keys  key=partial:Obj@42:27<Del, void> place=written:nns@56:16
 keys  key=partial:Obj@42:27<Del, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<Del, void> root[0]=Del
 keys  key=partial:Obj@42:27<Del, void> root[1]=failed
-keys  key=partial:Obj@42:27<No *, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<No *, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<No *, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<No *, void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<No *, void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<No *, void> fail=sema_no_member at=42:61
 keys  key=partial:Obj@42:27<No *, void> place=written:nns@46:16
 keys  key=partial:Obj@42:27<No *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<No *, void> root[0]=No *
 keys  key=partial:Obj@42:27<No *, void> root[1]=failed
-keys  key=partial:Obj@42:27<No, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<No, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<No, void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<No, void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<No, void> fail=sema_member_reference_suggestion at=42:61
 keys  key=partial:Obj@42:27<No, void> place=written:nns@51:16
 keys  key=partial:Obj@42:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<No, void> root[0]=No
 keys  key=partial:Obj@42:27<No, void> root[1]=failed
-keys  key=partial:Obj@42:27<No[2], void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<No[2], void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<No[2], void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<No[2], void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<No[2], void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<No[2], void> fail=sema_no_member at=42:61
 keys  key=partial:Obj@42:27<No[2], void> place=written:nns@47:16
 keys  key=partial:Obj@42:27<No[2], void> place=unplaced reason=unrecorded-selection
@@ -943,7 +1013,10 @@ keys  key=partial:Obj@42:27<S *, void> place=written:nns@43:15
 keys  key=partial:Obj@42:27<S *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<S *, void> root[0]=S *
 keys  key=partial:Obj@42:27<S *, void> root[1]=void_t<decltype(dv<S *&>()->size)>
-keys  key=partial:Obj@42:27<S, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<S, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<S, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<S, void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<S, void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<S, void> fail=sema_member_reference_suggestion at=42:61
 keys  key=partial:Obj@42:27<S, void> place=written:nns@50:16
 keys  key=partial:Obj@42:27<S, void> place=unplaced reason=unrecorded-selection
@@ -954,13 +1027,19 @@ keys  key=partial:Obj@42:27<S[2], void> place=written:nns@44:15
 keys  key=partial:Obj@42:27<S[2], void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<S[2], void> root[0]=S[2]
 keys  key=partial:Obj@42:27<S[2], void> root[1]=void_t<decltype(dv<S &[2]>()->size)>
-keys  key=partial:Obj@42:27<ToInt, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<ToInt, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<ToInt, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<ToInt, void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<ToInt, void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<ToInt, void> fail=sema_member_reference_struct_union at=42:61
 keys  key=partial:Obj@42:27<ToInt, void> place=written:nns@53:16
 keys  key=partial:Obj@42:27<ToInt, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<ToInt, void> root[0]=ToInt
 keys  key=partial:Obj@42:27<ToInt, void> root[1]=failed
-keys  key=partial:Obj@42:27<ToNo, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<ToNo, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<ToNo, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<ToNo, void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<ToNo, void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<ToNo, void> fail=sema_no_member at=42:61
 keys  key=partial:Obj@42:27<ToNo, void> place=written:nns@52:16
 keys  key=partial:Obj@42:27<ToNo, void> place=unplaced reason=unrecorded-selection
@@ -971,31 +1050,47 @@ keys  key=partial:Obj@42:27<ToS, void> place=written:nns@45:15
 keys  key=partial:Obj@42:27<ToS, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<ToS, void> root[0]=ToS
 keys  key=partial:Obj@42:27<ToS, void> root[1]=void_t<decltype(dv<ToS &>()->->size)>
-keys  key=partial:Obj@42:27<int, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<int, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<int, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<int, void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<int, void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<int, void> fail=sema_operator_arrow_not_pointer at=42:61
 keys  key=partial:Obj@42:27<int, void> place=written:nns@49:16
 keys  key=partial:Obj@42:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<int, void> root[0]=int
 keys  key=partial:Obj@42:27<int, void> root[1]=failed
-keys  key=partial:Obj@42:27<int[2], void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Obj@42:27<int[2], void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Obj@42:27<int[2], void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Obj@42:27<int[2], void> skipped-reason=unknown:1
+keys  key=partial:Obj@42:27<int[2], void> skipped-at=42:31 reason=unknown
 keys  key=partial:Obj@42:27<int[2], void> fail=sema_member_reference_struct_union at=42:61
 keys  key=partial:Obj@42:27<int[2], void> place=written:nns@48:16
 keys  key=partial:Obj@42:27<int[2], void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<int[2], void> root[0]=int[2]
 keys  key=partial:Obj@42:27<int[2], void> root[1]=failed
-keys  key=partial:Only@118:27<No *, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Only@118:27<No *, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Only@118:27<No *, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Only@118:27<No *, void> skipped-reason=unknown:1
+keys  key=partial:Only@118:27<No *, void> skipped-at=118:32 reason=unknown
 keys  key=partial:Only@118:27<No *, void> fail=sema_dtor_type_mismatch
 keys  key=partial:Only@118:27<No *, void> place=written:nns@120:16
 keys  key=partial:Only@118:27<No *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Only@118:27<No *, void> root[0]=No *
 keys  key=partial:Only@118:27<No *, void> root[1]=failed
-keys  key=partial:Only@118:27<No, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Only@118:27<No, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Only@118:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Only@118:27<No, void> skipped-reason=unknown:1
+keys  key=partial:Only@118:27<No, void> skipped-at=118:32 reason=unknown
 keys  key=partial:Only@118:27<No, void> fail=sema_member_reference_suggestion at=118:53
 keys  key=partial:Only@118:27<No, void> place=written:nns@119:16
 keys  key=partial:Only@118:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Only@118:27<No, void> root[0]=No
 keys  key=partial:Only@118:27<No, void> root[1]=failed
-keys  key=partial:ParamType@112:56<No, 1> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:ParamType@112:56<No, 1> rows=3 unaccounted=2 failed cert=0
+keys  key=partial:ParamType@112:56<No, 1> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=partial:ParamType@112:56<No, 1> skipped-reason=unknown:2
+keys  key=partial:ParamType@112:56<No, 1> skipped-at=112:32 reason=unknown
+keys  key=partial:ParamType@112:56<No, 1> skipped-at=112:66 reason=unknown
 keys  key=partial:ParamType@112:56<No, 1> fail=sema_no_member at=112:40
 keys  key=partial:ParamType@112:56<No, 1> place=written:nns@114:16
 keys  key=partial:ParamType@112:56<No, 1> place=unplaced reason=unrecorded-selection
@@ -1008,7 +1103,10 @@ keys  key=partial:ParamType@112:56<S, 1> place=unplaced reason=unrecorded-select
 keys  key=partial:ParamType@112:56<S, 1> root[0]=S
 keys  key=partial:ParamType@112:56<S, 1> root[1]=1
 keys  key=partial:ParamType@112:56<S, 1> root[2]=decltype(dv<S *>()->size)
-keys  key=partial:Qual@68:27<No, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Qual@68:27<No, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Qual@68:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Qual@68:27<No, void> skipped-reason=unknown:1
+keys  key=partial:Qual@68:27<No, void> skipped-at=68:32 reason=unknown
 keys  key=partial:Qual@68:27<No, void> fail=sema_no_member at=68:65
 keys  key=partial:Qual@68:27<No, void> place=written:nns@70:16
 keys  key=partial:Qual@68:27<No, void> place=unplaced reason=unrecorded-selection
@@ -1025,7 +1123,10 @@ keys  key=partial:Req@125:27<S, false> place=unplaced reason=unrecorded-selectio
 keys  key=partial:Req@125:27<S, false> root[0]=S
 keys  key=partial:Req@125:27<S, false> root[1]=requires { }
 keys  key=partial:Req@125:27<S, false> unaccounted-misses=1
-keys  key=partial:Req@125:27<S, true> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Req@125:27<S, true> rows=3 unaccounted=2 failed cert=0
+keys  key=partial:Req@125:27<S, true> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:Req@125:27<S, true> skipped-reason=unknown:1
+keys  key=partial:Req@125:27<S, true> skipped-at=125:31 reason=unknown
 keys  key=partial:Req@125:27<S, true> fail=mismatch
 keys  key=partial:Req@125:27<S, true> place=written:nns@127:16
 keys  key=partial:Req@125:27<S, true> place=unplaced reason=unrecorded-selection
@@ -1055,7 +1156,10 @@ keys  key=partial:Star@37:27<int, void> place=written:nns@40:16
 keys  key=partial:Star@37:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Star@37:27<int, void> root[0]=int
 keys  key=partial:Star@37:27<int, void> root[1]=failed
-keys  key=partial:Sum@88:27<No *, void> rows=4 unaccounted=0 failed cert=1
+keys  key=partial:Sum@88:27<No *, void> rows=4 unaccounted=1 failed cert=0
+keys  key=partial:Sum@88:27<No *, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Sum@88:27<No *, void> skipped-reason=unknown:1
+keys  key=partial:Sum@88:27<No *, void> skipped-at=88:31 reason=unknown
 keys  key=partial:Sum@88:27<No *, void> fail=sema_no_member at=88:67
 keys  key=partial:Sum@88:27<No *, void> place=written:nns@90:16
 keys  key=partial:Sum@88:27<No *, void> place=unplaced reason=unrecorded-selection
@@ -1066,13 +1170,19 @@ keys  key=partial:Sum@88:27<S *, void> place=written:nns@89:15
 keys  key=partial:Sum@88:27<S *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Sum@88:27<S *, void> root[0]=S *
 keys  key=partial:Sum@88:27<S *, void> root[1]=void_t<decltype((dv<S *&>() + 1)->size)>
-keys  key=partial:Sum@88:27<int, void> rows=4 unaccounted=0 failed cert=1
+keys  key=partial:Sum@88:27<int, void> rows=4 unaccounted=1 failed cert=0
+keys  key=partial:Sum@88:27<int, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Sum@88:27<int, void> skipped-reason=unknown:1
+keys  key=partial:Sum@88:27<int, void> skipped-at=88:31 reason=unknown
 keys  key=partial:Sum@88:27<int, void> fail=sema_operator_arrow_not_pointer at=88:67
 keys  key=partial:Sum@88:27<int, void> place=written:nns@91:16
 keys  key=partial:Sum@88:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Sum@88:27<int, void> root[0]=int
 keys  key=partial:Sum@88:27<int, void> root[1]=failed
-keys  key=partial:Templ@64:27<No, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Templ@64:27<No, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Templ@64:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Templ@64:27<No, void> skipped-reason=unknown:1
+keys  key=partial:Templ@64:27<No, void> skipped-at=64:33 reason=unknown
 keys  key=partial:Templ@64:27<No, void> fail=sema_no_member at=64:72
 keys  key=partial:Templ@64:27<No, void> place=written:nns@66:16
 keys  key=partial:Templ@64:27<No, void> place=unplaced reason=unrecorded-selection
@@ -1083,7 +1193,12 @@ keys  key=partial:Templ@64:27<S, void> place=written:nns@65:15
 keys  key=partial:Templ@64:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Templ@64:27<S, void> root[0]=S
 keys  key=partial:Templ@64:27<S, void> root[1]=void_t<decltype(dv<S *>()->g<int>())>
-keys  key=partial:Two@84:27<No, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Two@84:27<No, void> rows=3 unaccounted=3 failed cert=0
+keys  key=partial:Two@84:27<No, void> skipped=3 unrecorded=0 text-only=1 through=0
+keys  key=partial:Two@84:27<No, void> skipped-reason=unknown:3
+keys  key=partial:Two@84:27<No, void> skipped-at=84:65 reason=unknown
+keys  key=partial:Two@84:27<No, void> skipped-at=84:67 reason=unknown
+keys  key=partial:Two@84:27<No, void> skipped-at=84:72 reason=unknown
 keys  key=partial:Two@84:27<No, void> fail=sema_no_member at=84:61
 keys  key=partial:Two@84:27<No, void> not-reached=after-failure at=84:67
 keys  key=partial:Two@84:27<No, void> not-reached=after-failure at=84:65
@@ -1097,21 +1212,24 @@ keys  key=partial:Two@84:27<S, void> place=written:nns@85:15
 keys  key=partial:Two@84:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Two@84:27<S, void> root[0]=S
 keys  key=partial:Two@84:27<S, void> root[1]=void_t<decltype(dv<S *>()->next->size + 1)>
-keys  key=partial:ViaAlias@96:27<No, void> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:ViaAlias@96:27<No, void> rows=0 unaccounted=0 failed cert=0
+keys  key=partial:ViaAlias@96:27<No, void> skipped=0 unrecorded=0 text-only=1 through=1
 keys  key=partial:ViaAlias@96:27<No, void> fail=child child=alias:Al@94:26<No>
 keys  key=partial:ViaAlias@96:27<No, void> delegation=alias:Al@94:26<No>
 keys  key=partial:ViaAlias@96:27<No, void> place=written:nns@97:16
 keys  key=partial:ViaAlias@96:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ViaAlias@96:27<No, void> root[0]=No
 keys  key=partial:ViaAlias@96:27<No, void> root[1]=failed
-keys  key=partial:ViaDefault@100:27<No, void> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:ViaDefault@100:27<No, void> rows=0 unaccounted=0 failed cert=0
+keys  key=partial:ViaDefault@100:27<No, void> skipped=0 unrecorded=0 text-only=1 through=1
 keys  key=partial:ViaDefault@100:27<No, void> fail=child child=default:Dflt@98:62<No>#1
 keys  key=partial:ViaDefault@100:27<No, void> delegation=default:Dflt@98:62<No>#1
 keys  key=partial:ViaDefault@100:27<No, void> place=written:nns@101:16
 keys  key=partial:ViaDefault@100:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ViaDefault@100:27<No, void> root[0]=No
 keys  key=partial:ViaDefault@100:27<No, void> root[1]=failed
-keys  key=partial:ViaNttp@104:27<No, void> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:ViaNttp@104:27<No, void> rows=0 unaccounted=0 failed cert=0
+keys  key=partial:ViaNttp@104:27<No, void> skipped=0 unrecorded=0 text-only=1 through=1
 keys  key=partial:ViaNttp@104:27<No, void> fail=child child=nttp-type:Nttp@102:56<No>#1
 keys  key=partial:ViaNttp@104:27<No, void> delegation=nttp-type:Nttp@102:56<No>#1
 keys  key=partial:ViaNttp@104:27<No, void> place=written:nns@105:16
@@ -1119,18 +1237,21 @@ keys  key=partial:ViaNttp@104:27<No, void> place=unplaced reason=unrecorded-sele
 keys  key=partial:ViaNttp@104:27<No, void> root[0]=No
 keys  key=partial:ViaNttp@104:27<No, void> root[1]=failed
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:D<Mid>::h@152:70<D<Mid> *> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> place=written:expr@159:54
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> made=spec:152:42-152:44 expr 'dv' -> dv<D<Mid> *>@10:24 found=dv@10:24 spec=D<Mid>::h@152:70 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> discarded-only=candidate:D<Mid>::h(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->D<type-parameter-0-0>::m; })@152:70 for=written:expr@159:54@159:46
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> root[0]=requires { }
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> unaccounted-silent=152:49 operator '->'
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> place=written:expr@160:54
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> made=spec:152:42-152:44 expr 'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 spec=D<Mid>::h@152:70 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> discarded-only=candidate:D<Mid>::h(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->D<type-parameter-0-0>::m; })@152:70 for=written:expr@160:54@160:46
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> root[0]=requires { }
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> unaccounted-silent=152:49 operator '->'
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> place=written:expr@161:55
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> made=spec:154:42-154:44 expr 'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 spec=D<Mid>::i@154:72 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> discarded-only=candidate:D<Mid>::i(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->D<type-parameter-0-0>::n(); })@154:72 for=written:expr@161:55@161:47
@@ -1175,16 +1296,18 @@ keys  key=sat:Has@109:28<No> place=written:concept@110:16
 keys  key=sat:Has@109:28<No> made=spec:109:45-109:47 expr 'dv' -> dv<No *>@10:24 found=dv@10:24 spec=Has@109:28 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:Has@109:28<No> made=spec:109:54-109:56 operator '->' -> (builtin) spec=Has@109:28 how=builtin routes=none
 keys  key=sat:Has@109:28<No> root[0]=requires { }
-keys  key=sat:Lacks@190:28<S> rows=3 unaccounted=0 cert=1
+keys  key=sat:Lacks@190:28<S> rows=3 unaccounted=1 cert=0
 keys  key=sat:Lacks@190:28<S> place=written:concept@192:15
 keys  key=sat:Lacks@190:28<S> made=spec:190:48-190:50 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=Lacks@190:28 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:Lacks@190:28<S> made=spec:190:57-190:59 operator '->' -> (builtin) spec=Lacks@190:28 how=builtin routes=none
 keys  key=sat:Lacks@190:28<S> root[0]=!requires { }
-keys  key=sat:LacksStar@191:28<S> rows=3 unaccounted=0 cert=1
+keys  key=sat:Lacks@190:28<S> unaccounted-misses=1
+keys  key=sat:LacksStar@191:28<S> rows=3 unaccounted=1 cert=0
 keys  key=sat:LacksStar@191:28<S> place=written:concept@192:27
 keys  key=sat:LacksStar@191:28<S> made=spec:191:53-191:54 operator '*' -> (builtin) spec=LacksStar@191:28 how=builtin routes=none
 keys  key=sat:LacksStar@191:28<S> made=spec:191:54-191:56 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=LacksStar@191:28 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:LacksStar@191:28<S> root[0]=!requires { }
+keys  key=sat:LacksStar@191:28<S> unaccounted-misses=1
 token-less  108:36  builtin-conversion -> (builtin) in=static_assert@108:1 how=builtin
 token-less  171:45  builtin-conversion -> (builtin) in=static_assert@171:1 how=builtin
 token-less  172:43  builtin-conversion -> (builtin) in=static_assert@172:1 how=builtin

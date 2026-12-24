@@ -19,7 +19,9 @@
 //!   --short=12 HEAD`, but only when this crate's workspace is the root of
 //!   the git work tree (a source archive unpacked inside some other
 //!   repository must not take that repository's commit). Without git, or
-//!   outside a work tree, nothing is recorded and the build goes on.
+//!   outside a work tree, nothing is recorded and the build goes on. The
+//!   script runs again after each commit and checkout: see [`git_commit`]
+//!   (`src/git_commit.rs`, which the crate's tests compile too; WP-6076).
 //! - Records the digest of the sources kiln is built from as
 //!   `KILN_BUILD_SOURCE_DIGEST` (`kiln_driver::version::build_id`,
 //!   spec/driver.md "Build identity"; WP-5749): see [`source_digest`]
@@ -27,11 +29,13 @@
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+#[path = "src/git_commit.rs"]
+mod git_commit;
 #[path = "src/source_digest.rs"]
 mod source_digest;
 
+use git_commit::{git_commit, valid_sha};
 use source_digest::source_digest;
 
 fn main() {
@@ -83,62 +87,21 @@ fn link_kilnpp() {
     }
 }
 
-/// A short commit id: 7 to 40 hex digits.
-fn valid_sha(s: &str) -> bool {
-    (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let o = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
-    if !o.status.success() {
-        return None;
-    }
-    let s = String::from_utf8(o.stdout).ok()?;
-    let s = s.trim();
-    (!s.is_empty()).then(|| s.to_owned())
-}
-
 fn git_sha() {
     println!("cargo:rerun-if-env-changed=KILN_GIT_SHA");
-    if let Some(s) = std::env::var("KILN_GIT_SHA").ok().map(|s| s.trim().to_owned()) {
-        if valid_sha(&s) {
-            println!("cargo:rustc-env=KILN_BUILD_GIT_SHA={s}");
-            return;
-        }
-        if !s.is_empty() {
-            println!("cargo:warning=ignoring KILN_GIT_SHA={s:?}: not a hex commit id");
-        }
+    let given = std::env::var("KILN_GIT_SHA").ok();
+    if let Some(s) = given.as_deref().map(str::trim).filter(|s| !s.is_empty() && !valid_sha(s)) {
+        println!("cargo:warning=ignoring KILN_GIT_SHA={s:?}: not a hex commit id");
     }
     let Some(manifest) = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from) else {
         return;
     };
     // crates/kiln_driver -> the workspace root.
     let Some(root) = manifest.parent().and_then(Path::parent) else { return };
-    let Some(top) = git(root, &["rev-parse", "--show-toplevel"]) else { return };
-    let same = match (std::fs::canonicalize(&top), std::fs::canonicalize(root)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    };
-    if !same {
-        return;
+    let sha = git_commit(root, given.as_deref(), &mut |p| {
+        println!("cargo:rerun-if-changed={}", p.display());
+    });
+    if let Some(sha) = sha {
+        println!("cargo:rustc-env=KILN_BUILD_GIT_SHA={sha}");
     }
-    let Some(sha) = git(root, &["rev-parse", "--short=12", "HEAD"]).filter(|s| valid_sha(s)) else {
-        return;
-    };
-    // Rerun when HEAD moves: HEAD itself (a checkout), the branch it names
-    // (a commit) and packed-refs (a ref packed away). Only existing files:
-    // a missing one would rerun the script, and rebuild the crate, on every
-    // build.
-    let mut watch = vec!["HEAD".to_owned(), "packed-refs".to_owned()];
-    if let Some(r) = git(root, &["symbolic-ref", "-q", "HEAD"]) {
-        watch.push(r);
-    }
-    for w in &watch {
-        if let Some(p) = git(root, &["rev-parse", "--path-format=absolute", "--git-path", w])
-            && Path::new(&p).is_file()
-        {
-            println!("cargo:rerun-if-changed={p}");
-        }
-    }
-    println!("cargo:rustc-env=KILN_BUILD_GIT_SHA={sha}");
 }
