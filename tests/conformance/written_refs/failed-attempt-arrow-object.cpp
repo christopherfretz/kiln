@@ -122,3 +122,70 @@ static_assert(!InSat<Bad>);
 template <class T> auto in(int) -> decltype(dv<T *>()->nope->more);
 template <class T> char in(...);
 static_assert(sizeof(in<Bad>(0)) == 1);
+
+// (6) A free or static member function named without a call that takes no
+// arguments and returns a pointer to a class: the access is recovered with
+// the call, but the `->` was applied to the function. `(unresolved)` when the
+// access fails on the recovered call, `(builtin)` for the call that is written.
+struct Fs { static S *sf(); static S *sd(int = 0) noexcept; static auto sa() { return dv<S *>(); } };
+template <class T> T *ft();
+namespace ns { template <class T> T *ft(int = 0); }
+template <class T, class = void> struct Sf { static constexpr bool v = false; };
+template <class T> struct Sf<T, void_t<decltype(T::sf->nope)>> { static constexpr bool v = true; };
+template <class T, class = void> struct SfCall { static constexpr bool v = false; };
+template <class T> struct SfCall<T, void_t<decltype(T::sf()->nope)>> { static constexpr bool v = true; };
+template <class T, class = void> struct SfDef { static constexpr bool v = false; };
+template <class T> struct SfDef<T, void_t<decltype((T::sd)->nope)>> { static constexpr bool v = true; };
+template <class T, class = void> struct SfAuto { static constexpr bool v = false; };
+template <class T> struct SfAuto<T, void_t<decltype(T::sa->nope)>> { static constexpr bool v = true; };
+template <class T, class = void> struct SfTm { static constexpr bool v = false; };
+template <class T> struct SfTm<T, void_t<decltype(T::sf->template size<int>)>> { static constexpr bool v = true; };
+template <class T, class = void> struct SfDt { static constexpr bool v = false; };
+template <class T> struct SfDt<T, void_t<decltype(T::sf->~S())>> { static constexpr bool v = true; };
+static_assert(!Sf<Fs>::v && !SfCall<Fs>::v && !SfDef<Fs>::v && !SfAuto<Fs>::v && !SfTm<Fs>::v && !SfDt<Fs>::v);
+template <class T, class = void> struct Ft { static constexpr bool v = false; };
+template <class T> struct Ft<T, void_t<decltype(ft<T>->nope)>> { static constexpr bool v = true; };
+template <class T, class = void> struct FtNs { static constexpr bool v = false; };
+template <class T> struct FtNs<T, void_t<decltype(ns::ft<T>->nope)>> { static constexpr bool v = true; };
+static_assert(!Ft<S>::v && !FtNs<S>::v);
+template <class T> concept SfSat = requires { T::sf->nope; };
+template <class T> concept FtSat = requires { ft<T>->nope; };
+static_assert(!SfSat<Fs> && !FtSat<S>);
+template <class T> auto sf(int) -> decltype(T::sf->nope);
+template <class T> char sf(...);
+template <class T> auto fft(int) -> decltype(ft<T>->nope);
+template <class T> char fft(...);
+static_assert(sizeof(sf<Fs>(0)) == 1 && sizeof(fft<S>(0)) == 1);
+// A reference to such a function is a function too, a pointer to it a pointer.
+template <class T, class = void> struct Ref { static constexpr bool v = false; };
+template <class T> struct Ref<T, void_t<decltype(dv<T (&)()>()->size)>> { static constexpr bool v = true; };
+template <class T, class = void> struct Fp { static constexpr bool v = false; };
+template <class T> struct Fp<T, void_t<decltype(dv<T (*)()>()->size)>> { static constexpr bool v = true; };
+static_assert(!Ref<S *>::v && !Fp<S *>::v);
+// A failed requirement in a match that succeeds.
+template <class T, bool> struct Rq { static constexpr bool v = false; };
+template <class T> struct Rq<T, requires { T::sf->nope; }> { static constexpr bool v = true; };
+static_assert(Rq<Fs, false>::v);
+
+// (7) A known gap (WP-5897): when the class of the recovered call has the member
+// (`size`), the access is an error all the same, but its `->` reads
+// `(builtin)`, as that of the call `T::sf()` would. Recorded as it reads
+// today, not as it should.
+template <class T, class = void> struct SfHas { static constexpr bool v = false; };
+template <class T> struct SfHas<T, void_t<decltype(T::sf->size)>> { static constexpr bool v = true; };
+template <class T, class = void> struct FtHas { static constexpr bool v = false; };
+template <class T> struct FtHas<T, void_t<decltype(ft<T>->size)>> { static constexpr bool v = true; };
+static_assert(!SfHas<Fs>::v && !FtHas<S>::v);
+template <class T> concept SfHasSat = requires { T::sf->size; };
+template <class T> concept FtHasSat = requires { ft<T>->size; };
+static_assert(!SfHasSat<Fs> && !FtHasSat<S>);
+template <class T> auto sf_has(int) -> decltype(T::sf->size);
+template <class T> char sf_has(...);
+template <class T> auto fft_has(int) -> decltype(ft<T>->size);
+template <class T> char fft_has(...);
+static_assert(sizeof(sf_has<Fs>(0)) == 1 && sizeof(fft_has<S>(0)) == 1);
+template <class T, bool> struct RqHas { static constexpr bool v = false; };
+template <class T> struct RqHas<T, requires { T::sf->size; }> { static constexpr bool v = true; };
+static_assert(RqHas<Fs, false>::v);
+template <class T> bool body_has() { return requires { T::sf->size; }; }
+bool b = body_has<Fs>();

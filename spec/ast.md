@@ -22413,7 +22413,13 @@ ambiguous class, or with `T` = `int`; `dv<T *>()->~X()` with `T` = `int`), and
 `(unresolved)` for any other object (a scalar, a function, a member function
 named without a call as in `dv<T *>()->f->m`, a class with no `operator->`, a
 deleted or circular one, or one that returns a class without `operator->`; the
-calls before the failing one are not named, as at an ordinary use). With the
+calls before the failing one are not named, as at an ordinary use). A function
+named without a call (`T::sf->m`, `fn<T>->m`) is the object even when it takes
+no arguments and returns a pointer to a class: the access is an error, and the
+call `T::sf()` it is recovered with is not what the `->` was applied to. One
+exception is a known gap (WP-5897): when the class of that call has the member, so that
+the access fails for the missing call alone (`T::sf->size`), the row is
+`(builtin)`, that of the recovered call, in a key that reads complete. With the
 row the key is complete when nothing else is charged, and `fail=` names the
 failing entry where the lookup has one. This holds for every kind of key, and
 for a requirement of a `requires`-expression. An instantiation that *succeeds*
@@ -22438,8 +22444,11 @@ instantiation is found in another class than at the definition
 to nothing is refused before the `->` is applied: no row, and where the `->` is
 a dependent entry it stays charged (the first case; in the second the object is
 of the current instantiation and its `->` was settled at the definition). A
-`->` before a splice (`dv<T *>()->[: r :]`) has no operator entry, on success
-or failure. A `co_await` is ill-formed in an unevaluated operand and outside a
+`->` before a splice (`dv<T>()->[: r :]`) has a dependent entry but never a
+row, a known gap (WP-5614). A satisfaction and an attempt that succeeds are
+charged for it. A partial match or a deduction that fails after such a `->`
+was applied is not: its key reads complete and does not name the `->`, not
+even an `operator->` it called. A `co_await` is ill-formed in an unevaluated operand and outside a
 function, so no substitution of this section holds one.
 
 A late `~Q`, `.T::~Q`, or `.~C<args>` on a non-class object

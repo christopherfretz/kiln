@@ -8250,6 +8250,9 @@ impl Sema<'_, '_> {
             return self.recover_err(&[base], loc);
         }
         let base = self.resolve_single_overload_candidate(base);
+        // Before either recovery below, which calls a function named without a
+        // call: the written `->` is applied to the function, not to the call.
+        self.note_applied_arrow(base, arrow);
         if let Some(call) = self.member_base_needs_call(base, arrow) {
             return self.act_on_member_in_kw(
                 call,
@@ -8269,7 +8272,6 @@ impl Sema<'_, '_> {
         if self.ety(base) == QualType::BOUND_MEMBER {
             let call = self.recover_bound_member(base);
             if self.is_err_expr(call) {
-                self.note_applied_arrow(base, arrow);
                 return self.recover_err(&[call], loc);
             }
             return self.act_on_member_in_kw(
@@ -8284,7 +8286,6 @@ impl Sema<'_, '_> {
                 arrow,
             );
         }
-        self.note_applied_arrow(base, arrow);
         if let Some(e) = self.try_dependent_member_q_in(
             base,
             qual,

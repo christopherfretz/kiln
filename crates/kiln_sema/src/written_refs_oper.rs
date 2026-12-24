@@ -1748,12 +1748,19 @@ impl Sema<'_, '_> {
 
     /// Notes, for the member access being rebuilt, that its `->` is applied
     /// to `object`, which did not fail itself ([expr.ref]/2). The first call
-    /// counts: a builder can hand the converted object to another one. A
-    /// still dependent object says nothing about the operator. One object
+    /// counts: a builder can hand the converted object, or the recovered
+    /// call of a function named without one, to another builder. One object
     /// has the error type here: a function named without a call whose
     /// deduced return type failed (`bad<T>->m`, a rejected program). Its row
     /// is `(unresolved)`, as that of the `*` in `(*bad<T>).m`, and the name
     /// `bad` stays charged, so the key is not certified.
+    ///
+    /// Two of the conditions are guards that change no row today. Without
+    /// `arrow` there is no written `->` whose row would read the note. After
+    /// the note a dependent object leaves a dependent node, not an error:
+    /// `try_dependent_member_q_in` and the destructor builders return the
+    /// node, and the one error of the former (a directly ambiguous member of
+    /// the current instantiation) is diagnosed at the definition.
     pub(crate) fn note_applied_arrow(&mut self, object: ExprId, arrow: bool) {
         let t = self.ety(object);
         if arrow
@@ -1777,7 +1784,9 @@ impl Sema<'_, '_> {
     /// `->` (a pointer) nothing; a class object with no `operator->`
     /// (diagnosed) a failure. For a member access that failed, `applied`
     /// says it, not the operands of the error expression; with nothing
-    /// applied there is no row (WP-5603).
+    /// applied there is no row (WP-5603). An access that succeeded on the
+    /// recovered call of a function named without one (`T::sf->size`, an
+    /// error) still reads as the `->` of that call (WP-5897).
     fn written_arrow_sels(
         &mut self,
         w: WrittenRefId,

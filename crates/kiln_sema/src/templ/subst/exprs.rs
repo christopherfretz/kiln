@@ -3499,7 +3499,8 @@ impl Substituter<'_, '_, '_> {
             Some(s) => Some(self.find_instantiated_decl(s, loc)?),
             None => None,
         };
-        self.sema.note_applied_arrow(base, arrow);
+        // No `note_applied_arrow`: `implicit_inherited_base_owner` admits only
+        // an implicit `this`, so no `->` is written here.
         self.sema.pattern_member_access = true;
         let obj = self.sema.member_object(base, loc, op_loc, arrow);
         self.sema.pattern_member_access = false;
