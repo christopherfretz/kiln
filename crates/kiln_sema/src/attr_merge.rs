@@ -25,8 +25,11 @@
 //!   clang ignores (`Sema::later_var_alignments`).
 
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
+use kiln_ast::decl::{DefinitionBits, FriendKind};
 use kiln_ast::ids::{ExprId, ListId, RawId};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::{AttrId, DeclId};
+use kiln_diag::DiagId;
 
 use crate::Sema;
 use crate::after_def::attr_class;
@@ -58,6 +61,30 @@ fn class_layout_attr(k: AttrKind) -> bool {
 /// `trivial_abi` and `warn_unused_result`.
 fn clang_class_attr(k: AttrKind) -> bool {
     matches!(k, AttrKind::TRIVIAL_ABI | AttrKind::NODISCARD)
+}
+
+/// Whether `n` is a GNU `packed` or `aligned`: the layout attributes that
+/// hold for a class when they come after its definition, on a friend
+/// declaration ([`Sema::merge_friend_attrs`]). `ms_struct` and `gcc_struct`
+/// have a check of their own there, and `alignas` is an error.
+pub(crate) fn gnu_layout_attr(n: &AttrNode) -> bool {
+    matches!(n.kind, AttrKind::PACKED | AttrKind::ALIGNED)
+        && !matches!(n.syntax, AttrSyntax::Keyword | AttrSyntax::Cxx11)
+}
+
+/// What the attributes of a friend declaration of a class do
+/// ([`Sema::merge_friend_attrs`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FriendRule {
+    /// Neither a class template nor a class in a template: no rule here
+    /// (WP-6007).
+    NotCovered,
+    /// The layout attributes and the others named there give nothing: a
+    /// friend template declared in a templated class, or one that reaches a
+    /// template of an inline namespace.
+    GivesNone,
+    /// They merge as another declaration's.
+    Merges,
 }
 
 /// The attributes of a variable template's pattern that are copied onto a
@@ -102,76 +129,193 @@ impl Sema<'_, '_> {
     /// The one place for what the attributes `own` of a friend declaration
     /// of class `d` do (spec/sema-templates.md "Attributes of a
     /// specialization", friend declarations), for a class template or a
-    /// class in a template; nothing is done for any other class. What does
-    /// not count is taken out of `own`.
+    /// class in a template ([`Self::friend_rule`]); nothing is done for any
+    /// other class. What does not count is taken out of `own`.
     ///
-    /// The layout attributes merge as any other declaration's, except that
-    /// an `aligned` counts only if no earlier declaration has one. The two
-    /// kinds only clang knows ([`clang_class_attr`]) count as in clang: not
-    /// on a later declaration at namespace scope, and on a friend of a
-    /// member's own class for the next declaration in that class. A friend
-    /// template declared in a templated class gives none of these, nor
-    /// `may_alias` or `unused`.
+    /// The layout attributes merge as any other declaration's, also after
+    /// the definition until the first instantiation (g++), except that an
+    /// `aligned` counts only if no earlier declaration has one. When an
+    /// earlier one has a *dependent* `aligned`, which nothing inherits (as in
+    /// clang), they count as in clang, like the two kinds only clang knows
+    /// ([`clang_class_attr`]): not on a later declaration at namespace
+    /// scope, and on a friend of a member's own class for the next
+    /// declaration in that class.
     ///
     /// The same kinds in a `[[...]]` between the class-key and the name give
-    /// nothing either: clang rejects it there and g++ ignores it (kiln
-    /// accepts it, WP-5835). An `alignas` there, which clang rejects too,
-    /// stays: the checks of the redeclarations' `alignas` report it.
+    /// nothing: clang rejects it there and g++ ignores it (kiln accepts it,
+    /// WP-5835). An `alignas` there, which clang rejects too, stays: the
+    /// checks of the redeclarations' `alignas` report it.
     ///
     /// `d` is the friend declaration itself, or the earlier declaration it
     /// names when kiln makes none for it. That one may have attributes
     /// already, and the caller can attach none then, so the layout
-    /// attributes move from `own` onto it here; not once the class is
-    /// defined, when a specialization may have been laid out.
+    /// attributes move from `own` onto it here, and after the definition
+    /// onto that.
     pub(crate) fn merge_friend_attrs(&mut self, d: DeclId, own: &mut Vec<AttrId>) {
-        // A new friend declaration of a class template is not linked to the
-        // template yet; the template's first one is. A first one is no
-        // redeclaration, and merges with nothing here.
-        let template = self.ast.described_template(self.ast.first(d)).is_some();
-        if own.is_empty()
-            || self.ast.decls.record(d).is_none()
-            || self.ast.spec_info(d).is_some()
-            || self.ast.partial_spec_info(d).is_some()
-            || !(template || self.ast.types.is_dependent(self.tag_type(d)))
-        {
+        if own.is_empty() {
+            return;
+        }
+        let rule = self.friend_rule(d);
+        if rule == FriendRule::NotCovered {
             return;
         }
         let kind = |s: &Self, a: AttrId| s.ast.attrs.get(a).kind;
-        let none = template && self.in_templated_class(Some(self.ctx));
         own.retain(|&a| {
             let AttrNode { kind: k, syntax, .. } = *self.ast.attrs.get(a);
             let merged = class_layout_attr(k)
                 || clang_class_attr(k)
                 || matches!(attr_class(k), AttrKind::MAY_ALIAS | AttrKind::UNUSED);
-            !merged || syntax == AttrSyntax::Keyword || !none && syntax != AttrSyntax::Cxx11
+            !merged
+                || syntax == AttrSyntax::Keyword
+                || rule == FriendRule::Merges && syntax != AttrSyntax::Cxx11
         });
-        if none {
+        if rule == FriendRule::GivesNone {
             return;
         }
+        let dependent = self.has_dependent_aligned(d);
+        if !dependent {
+            self.drop_later_friend_aligned(d, own);
+        }
         let ctx = self.ast.decls.get(d).ctx();
-        let defined = self.ast.definition(d).is_some();
         let member = ctx.is_some_and(|c| self.ast.decls.record(c).is_some());
-        if member || self.ast.is_file_context(d) && self.ast.prev(d).is_some() {
-            let (held, rest): (Vec<AttrId>, Vec<AttrId>) =
-                own.iter().partition(|&&a| clang_class_attr(kind(self, a)));
+        let ns = self.ast.is_file_context(d);
+        let def = self.ast.definition(d);
+        if let Some(def) = def {
+            let counts = self.friend_layout_counts_after_def(d, def);
+            let (late, rest): (Vec<AttrId>, Vec<AttrId>) =
+                own.iter().partition(|&&a| gnu_layout_attr(self.ast.attrs.get(a)));
             *own = rest;
-            let first = self.ast.first(d);
-            if !defined && let Some(b) = self.classes.last_mut().filter(|b| Some(b.record) == ctx) {
-                b.held_friend_attrs.extend(held.into_iter().map(|a| (first, a)));
+            if counts {
+                self.builder().append_attrs(def, &late);
+            } else {
+                for a in late {
+                    let n = *self.ast.attrs.get(a);
+                    if dependent && n.kind == AttrKind::ALIGNED
+                        || !self.def_has_attr_class(def, n.kind)
+                    {
+                        self.warn_attr_after_def(&n, def);
+                    }
+                }
             }
         }
-        if self.ast.attr_redecls(d).any(|r| !self.own_aligned(r).is_empty()) {
-            own.retain(|&a| {
-                let n = self.ast.attrs.get(a);
-                n.kind != AttrKind::ALIGNED || n.syntax == AttrSyntax::Keyword
+        let as_clang = |s: &Self, a: AttrId| {
+            let k = kind(s, a);
+            clang_class_attr(k) && (member || ns && s.ast.prev(d).is_some())
+                || dependent && class_layout_attr(k) && (member || ns)
+        };
+        let (held, rest): (Vec<AttrId>, Vec<AttrId>) =
+            own.iter().partition(|&&a| as_clang(self, a));
+        *own = rest;
+        if def.is_none() {
+            let first = self.ast.first(d);
+            if let Some(b) = self.classes.last_mut().filter(|b| Some(b.record) == ctx) {
+                b.held_friend_attrs.extend(held.into_iter().map(|a| (first, a)));
+            }
+            if self.ast.attrs.of_decl(d) != ListId::EMPTY {
+                let (moved, rest): (Vec<AttrId>, Vec<AttrId>) =
+                    own.iter().partition(|&&a| class_layout_attr(kind(self, a)));
+                self.builder().append_attrs(d, &moved);
+                *own = rest;
+            }
+        }
+    }
+
+    /// Which rule holds for the attributes of a friend declaration in the
+    /// current class of class `d` (see [`Self::merge_friend_attrs`]).
+    fn friend_rule(&self, d: DeclId) -> FriendRule {
+        // A new friend declaration of a class template is not linked to the
+        // template yet; the template's first one is. A first one is no
+        // redeclaration, and merges with nothing here.
+        let first = self.ast.first(d);
+        let template = self.ast.described_template(first).is_some();
+        if self.ast.decls.record(d).is_none()
+            || self.ast.spec_info(d).is_some()
+            || self.ast.partial_spec_info(d).is_some()
+            || !(template || self.ast.types.is_dependent(self.tag_type(d)))
+        {
+            return FriendRule::NotCovered;
+        }
+        // An unqualified friend names a template of the innermost enclosing
+        // namespace. kiln and clang take one found in an inline namespace
+        // of it for that, and clang drops the attributes; for g++ the friend
+        // declares another template.
+        let deeper = template
+            && self.ast.decls.get(d).misc().friend() != FriendKind::None
+            && self.ast.decls.lexical_ctx(d) == Some(self.ctx)
+            && self.ast.decls.get(first).ctx().map(|c| self.ast.first(c))
+                != Some(self.ast.first(self.enclosing_namespace().unwrap_or(self.ast.tu)));
+        if template && self.in_templated_class(Some(self.ctx)) || deeper {
+            FriendRule::GivesNone
+        } else {
+            FriendRule::Merges
+        }
+    }
+
+    /// Whether a declaration of class `d` has a dependent alignment
+    /// attribute, which no other declaration inherits.
+    fn has_dependent_aligned(&mut self, d: DeclId) -> bool {
+        let decls: Vec<DeclId> = self.ast.attr_redecls(d).collect();
+        decls
+            .into_iter()
+            .any(|r| self.own_aligned(r).into_iter().any(|a| self.requested_align(a).is_none()))
+    }
+
+    /// Takes out of the attributes `own` of a friend declaration of class
+    /// `d` each GNU `aligned` when an earlier declaration has an alignment
+    /// attribute. Units that see the declarations in another order lay the
+    /// class out differently, so one that asks for another alignment is
+    /// reported.
+    fn drop_later_friend_aligned(&mut self, d: DeclId, own: &mut Vec<AttrId>) {
+        let decls: Vec<DeclId> = self.ast.attr_redecls(d).collect();
+        let mut kept: Option<(u64, AttrId)> = None;
+        for a in decls.into_iter().flat_map(|r| self.own_aligned(r)).collect::<Vec<_>>() {
+            let v = self.requested_align(a).unwrap_or(0);
+            if kept.is_none_or(|(k, _)| v >= k) {
+                kept = Some((v, a));
+            }
+        }
+        let Some((v, k)) = kept else { return };
+        for a in std::mem::take(own) {
+            let n = *self.ast.attrs.get(a);
+            if !(n.kind == AttrKind::ALIGNED && gnu_layout_attr(&n)) {
+                own.push(a);
+            } else if self.requested_align(a) != Some(v) {
+                let note = self.diag(DiagId::note_previous_attribute, self.ast.attrs.get(k).loc);
+                let msg = self
+                    .diag(DiagId::sema_duplicate_attribute, n.loc)
+                    .arg("aligned")
+                    .with_note(note);
+                self.emit(msg);
+            }
+        }
+    }
+
+    /// Whether the GNU `packed` and `aligned` of a friend declaration of
+    /// class `d` after its definition `def` still count: until the first
+    /// instantiation from `def`, as in g++, so that a unit with the friend
+    /// before the definition and one with it after agree. Not with a
+    /// dependent `aligned` on another declaration.
+    pub(crate) fn friend_layout_counts_after_def(&mut self, d: DeclId, def: DeclId) -> bool {
+        if self.friend_rule(d) != FriendRule::Merges || self.has_dependent_aligned(d) {
+            return false;
+        }
+        if let Some(t) = self.ast.described_template(self.ast.first(def)) {
+            return !self.ast.templates.specs_of(self.ast.first(t)).iter().any(|&s| {
+                self.ast.definition(s).is_some()
+                    && self.ast.spec_info(s).is_some_and(|(_, i)| {
+                        i.kind != SpecKind::ExplicitSpecialization
+                            && self.ast.partial_spec_info(i.from).is_none()
+                    })
             });
         }
-        if !defined && self.ast.attrs.of_decl(d) != ListId::EMPTY {
-            let (moved, rest): (Vec<AttrId>, Vec<AttrId>) =
-                own.iter().partition(|&&a| class_layout_attr(kind(self, a)));
-            self.builder().append_attrs(d, &moved);
-            *own = rest;
-        }
+        // A member class of a template: nothing is instantiated before the
+        // class it is in is complete, and nothing tells afterwards.
+        self.ast
+            .decls
+            .get(def)
+            .ctx()
+            .and_then(|c| self.ast.decls.record(c))
+            .is_some_and(|r| !r.defn.contains(DefinitionBits::COMPLETE))
     }
 
     /// Gives class declaration `d` with the attributes `own` those that
@@ -189,7 +333,7 @@ impl Sema<'_, '_> {
             let n = *self.ast.attrs.get(a);
             let mut have = self.attr_nodes(d);
             have.extend(own.iter().map(|&o| (o, *self.ast.attrs.get(o))));
-            if self.replaces_attr(&have, &n) {
+            if n.kind != AttrKind::ALIGNED && self.replaces_attr(&have, &n) {
                 continue;
             }
             if self.ast.attrs.of_decl(d) == ListId::EMPTY {

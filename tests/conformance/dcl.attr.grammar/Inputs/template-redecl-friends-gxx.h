@@ -66,3 +66,91 @@ struct StricterIn {
   template <class T> struct S { char c; T i; };
 };
 CHECK(StricterIn::S<int>, 64, 64);
+
+// A friend declaration after the definition and before the first
+// instantiation, its name qualified or not. clang drops the attribute with a
+// warning (8, 4; 16 with `i` at 4; 32 with `i` at 4); g++: the numbers here.
+template <class T> struct AfterPacked { char c; T i; };
+template <class T> struct AfterPackedQualified { char c; T i; };
+template <class T> struct AfterAligned { char c; T i; };
+template <class T> struct AfterAlignedQualified { char c; T i; };
+template <class T> struct ALIGNED(16) AfterBoth { char c; T i; };
+template <class T> struct ALIGNED(16) AfterBothQualified { char c; T i; };
+struct F7 {
+  template <class T> friend struct PACKED AfterPacked;
+  template <class T> friend struct PACKED ::AfterPackedQualified;
+  template <class T> friend struct ALIGNED(64) AfterAligned;
+  template <class T> friend struct ALIGNED(64) ::AfterAlignedQualified;
+  template <class T> friend struct PACKED AfterBoth;
+  template <class T> friend struct PACKED ::AfterBothQualified;
+};
+CHECK(AfterPacked<int>, 5, 1);
+CHECK(AfterPackedQualified<int>, 5, 1);
+CHECK(AfterAligned<int>, 64, 64);
+CHECK(AfterAlignedQualified<int>, 64, 64);
+CHECK(AfterBoth<int>, 16, 16);
+CHECK(AfterBothQualified<int>, 16, 16);
+static_assert(__builtin_offsetof(AfterBoth<int>, i) == 1);
+static_assert(__builtin_offsetof(AfterBothQualified<int>, i) == 1);
+struct AfterMember {
+  template <class T> struct S { char c; T i; };
+  template <class T> friend struct PACKED S;
+  template <class T> struct ALIGNED(32) A { char c; T i; };
+  template <class T> friend struct PACKED A;
+};
+CHECK(AfterMember::S<int>, 5, 1);
+CHECK(AfterMember::A<int>, 32, 32);
+static_assert(__builtin_offsetof(AfterMember::A<int>, i) == 1);
+template <class U> struct AfterInTemplate {
+  struct M { char c; U i; };
+  friend struct PACKED M;
+};
+CHECK(AfterInTemplate<int>::M, 5, 1);
+// A specialization that exists but is not instantiated yet, and an explicit and
+// a partial one, are no instantiation of the template.
+template <class T> struct Named { char c; T i; };
+extern Named<int> *named;
+template <> struct Named<char> { char c; int i; };
+template <class T> struct Named<T *> { char c; int i; };
+CHECK(Named<char>, 8, 4);
+CHECK(Named<char *>, 8, 4);
+struct F8 { template <class T> friend struct PACKED Named; };
+CHECK(Named<int>, 5, 1);
+
+// Neither compiler's answer (docs/status/deviations.md): the friend's
+// attribute as in g++, the others merged as in clang.
+// `ms_struct` on the friend, `packed` on the definition. clang: 2, 1; g++: 6, 1.
+template <class T> struct MsPacked;
+struct F9 { template <class T> friend struct __attribute__((ms_struct)) MsPacked; };
+template <class T> struct PACKED MsPacked { char a : 4; T b : 4; char z; };
+CHECK(MsPacked<int>, 12, 4);
+// A dependent `aligned` on a declaration after the friend. clang: 8, 4;
+// g++: 32, 32 with `i` at 1.
+template <class T> struct LateDependent;
+struct F10 { template <class T> friend struct PACKED LateDependent; };
+template <class T> struct ALIGNED(sizeof(T) * 8) LateDependent;
+template <class T> struct LateDependent { char c; T i; };
+CHECK(LateDependent<int>, 5, 1);
+// Two different `aligned`. clang: 32, 32 with `i` at 4; g++: 16, 16 with `i`
+// at 1.
+template <class T> struct ALIGNED(16) TwoAligned;
+struct F11 { template <class T> friend struct PACKED TwoAligned; };
+template <class T> struct ALIGNED(32) TwoAligned { char c; T i; };
+CHECK(TwoAligned<int>, 32, 32);
+static_assert(__builtin_offsetof(TwoAligned<int>, i) == 1);
+// The same around a friend's. clang: 64, 64; g++: 16, 16.
+struct ThreeAligned {
+  template <class T> struct ALIGNED(16) S;
+  template <class T> friend struct ALIGNED(64) S;
+  template <class T> struct ALIGNED(32) S { char c; T i; };
+};
+CHECK(ThreeAligned::S<int>, 32, 32);
+// A dependent one first, on a class of a function template's block. clang: 64,
+// 64; g++: 32, 32.
+template <class T> auto localClass() {
+  struct ALIGNED(sizeof(T) * 8) S;
+  struct F { friend struct ALIGNED(64) S; };
+  struct S { char c; T i; };
+  return S();
+}
+CHECK(decltype(localClass<int>()), 8, 4);

@@ -112,18 +112,85 @@ struct OrdinaryAligned { char c; int i; };
 CHECK(OrdinaryAligned, 64, 64);
 static_assert(__builtin_offsetof(OrdinaryAligned, i) == 4);
 
-// A friend declaration after the definition, which has an attribute or stands
-// at namespace scope, changes nothing. clang: 16 with `i` at 4, and 8, 4;
-// g++ packs both.
-struct After {
-  template <class T> struct ALIGNED(16) S { char c; T i; };
-  template <class T> friend struct PACKED S;
+// A friend declaration after the first instantiation changes nothing; kiln and
+// clang warn. clang and g++: 8, 4 for each. (Before it:
+// template-redecl-friends-gxx.h.)
+template <class T> struct Instantiated { char c; T i; };
+CHECK(Instantiated<int>, 8, 4);
+struct F5 {
+  template <class T> friend struct PACKED Instantiated;
+  template <class T> friend struct ALIGNED(64) ::Instantiated;
 };
-CHECK(After::S<int>, 16, 16);
-static_assert(__builtin_offsetof(After::S<int>, i) == 4);
-template <class T> struct AfterNs { char c; T i; };
-struct F5 { template <class T> friend struct PACKED AfterNs; };
-CHECK(AfterNs<int>, 8, 4);
+CHECK(Instantiated<int>, 8, 4);
+// Nor do they for a specialization formed later. clang: 16, 8; g++: 64, 64.
+CHECK(Instantiated<long long>, 16, 8);
+
+// A template of an inline (or unnamed) namespace that an unqualified friend of
+// the enclosing namespace reaches: the friend gives it nothing (clang; for g++
+// it declares another template). clang and g++: 8, 4 for each.
+namespace lib {
+inline namespace v1 {
+template <class T> struct InlinePacked;
+template <class T> struct InlineAligned;
+template <class T> struct InlineAfter { char c; T i; };
+}
+struct Friends {
+  template <class T> friend struct PACKED InlinePacked;
+  template <class T> friend struct ALIGNED(64) InlineAligned;
+  template <class T> friend struct PACKED InlineAfter;
+};
+inline namespace v1 {
+template <class T> struct InlinePacked { char c; T i; };
+template <class T> struct InlineAligned { char c; T i; };
+}
+}
+CHECK(lib::InlinePacked<int>, 8, 4);
+CHECK(lib::InlineAligned<int>, 8, 4);
+CHECK(lib::InlineAfter<int>, 8, 4);
+
+// A dependent `aligned` on an earlier declaration, which kiln and clang do not
+// inherit: a friend's layout attributes count for a definition in the same
+// class or block only. clang: the numbers here; g++, which inherits it, 32, 32
+// (`T` 4 bytes) but for DependentSame: 8, 4.
+template <class T> struct ALIGNED(sizeof(T) * 8) DependentPacked;
+template <class T> struct ALIGNED(sizeof(T)) DependentSame;
+template <class T> struct ALIGNED(sizeof(T) * 8) DependentAligned;
+struct DependentFriends {
+  template <class T> friend struct PACKED DependentPacked;
+  template <class T> friend struct PACKED DependentSame;
+  template <class T> friend struct ALIGNED(128) DependentAligned;
+};
+template <class T> struct DependentPacked { char c; T i; };
+template <class T> struct DependentSame { char c; T i; };
+template <class T> struct DependentAligned { char c; T i; };
+CHECK(DependentPacked<int>, 8, 4);
+CHECK(DependentSame<int>, 8, 4);
+static_assert(__builtin_offsetof(DependentSame<int>, i) == 4);
+CHECK(DependentAligned<int>, 8, 4);
+struct DependentIn {
+  template <class T> struct ALIGNED(sizeof(T) * 8) A;
+  template <class T> friend struct ALIGNED(128) A;
+  template <class T> struct A { char c; T i; };
+  template <class T> struct ALIGNED(sizeof(T) * 8) P;
+  template <class T> friend struct PACKED P;
+  template <class T> struct P { char c; T i; };
+  template <class T> struct ALIGNED(sizeof(T) * 8) Both;
+  template <class T> friend struct ALIGNED(128) Both;
+  template <class T> struct ALIGNED(32) Both { char c; T i; };
+  template <class T> struct ALIGNED(sizeof(T) * 8) Out;
+  template <class T> friend struct ALIGNED(128) Out;
+};
+template <class T> struct DependentIn::Out { char c; T i; };
+CHECK(DependentIn::A<int>, 128, 128);
+CHECK(DependentIn::P<int>, 5, 1);
+CHECK(DependentIn::Both<int>, 128, 128);
+CHECK(DependentIn::Out<int>, 8, 4);
+template <class U> struct DependentMember {
+  struct ALIGNED(sizeof(U) * 8) S;
+  friend struct ALIGNED(128) S;
+  struct S { char c; U i; };
+};
+CHECK(DependentMember<int>::S, 128, 128);
 
 // A friend template declared in a templated class gives nothing. clang and
 // g++: 8, 4 for each.

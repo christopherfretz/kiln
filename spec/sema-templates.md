@@ -5861,15 +5861,24 @@ after the other, oldest first:
   template).
 
 An attribute of a declaration after the definition is dropped with
-clang's warning (spec/sema.md §4.5), an `alignas` there is an error. The
+clang's warning (spec/sema.md §4.5; not `packed` and `aligned` of a friend
+declaration, below), an `alignas` there is an error. The
 same holds for a member class, a member class template, a class first
 declared as a friend, and an explicit specialization of a member class or
 member class template (`template<> struct [[gnu::packed]] O<int>::M;`),
 whose own declarations are merged among themselves.
 
-*A friend declaration* before the definition of a class template, or of a class
-in a template, has a part in the merge as any other declaration has, wherever
-the definition stands (`Sema::merge_friend_attrs`), with these exceptions:
+*A friend declaration* of a class template, or of a class in a template, has a
+part in the merge as any other declaration has, wherever the definition stands
+(`Sema::merge_friend_attrs`). Its GNU `packed` and `aligned` count after the
+definition too, until the first instantiation from it, whether the friend's name
+is qualified or not
+(`Sema::friend_layout_counts_after_def`; g++), so that units with the friend
+before and after the definition agree. After the first instantiation they are
+dropped with clang's warning (`sema_attribute_precede_definition`), for
+later specializations as well; `ms_struct` and `gcc_struct` are dropped with it
+after the definition. A member class of a class template is taken as
+instantiated once the class it is in is complete. The exceptions:
 
 - Its `aligned` counts only if no earlier declaration of the class has one: a
   friend declaration grants access and does not restate the class's
@@ -5877,7 +5886,23 @@ the definition stands (`Sema::merge_friend_attrs`), with these exceptions:
   `template<class T> struct __attribute__((aligned(64))) S;` before a friend
   with a stricter `aligned(128)` or a dependent `aligned(sizeof(T))`: 64 for
   both. A plain redeclaration in the friend's place gives clang's 128 and
-  the natural alignment.
+  the natural alignment. Two friends with different values give two units
+  that see them in different orders different layouts, so a friend's
+  `aligned` that is dropped and asks for another alignment is reported:
+  "attribute 'aligned' is already applied with different arguments"
+  (`sema_duplicate_attribute`, `-Wignored-attributes`), with a note at the
+  strictest earlier one. clang and g++ say nothing.
+- An earlier declaration with a *dependent* `aligned`, which no declaration
+  inherits (above), does not stop a friend's `aligned`. With one, a friend's
+  layout attributes count as in clang: not at namespace scope, nor for a
+  definition out of the class; for the next declaration in the class when the
+  friend declaration is in the member's own class
+  (`Sema::take_held_friend_attrs`); not after the definition. g++ inherits
+  the dependent `aligned`, and the friend's rule above would give neither
+  compiler's layout.
+- An unqualified friend that reaches a class template of an inline (or
+  unnamed) namespace nested in its own gives none of the attributes named in
+  the next item: clang drops them, and for g++ it declares another template.
 - A friend *template* declared in a templated class (a class template, a partial
   specialization, or a class nested in one) gives no `packed`, `aligned`,
   `ms_struct`, `gcc_struct`, `may_alias`, `unused`, `trivial_abi` or

@@ -111,6 +111,10 @@ not, with the same chain of declarations and without a warning. kiln's answer
 does not depend on it (spec/sema-templates.md "Attributes of a
 specialization"; WP-5800). The struct is `{ char c; int i; }`, the friend
 stands after the declarations named, and the definition has no attribute.
+A class template is one that the friend names in its own namespace or with a
+qualified name: an unqualified friend that reaches a template of an *inline*
+namespace gives it nothing (8 everywhere, for GCC it declares another
+template).
 Tests: `tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-*.cpp`
 (those with `gxx` in the name are skipped under clang).
 
@@ -122,12 +126,42 @@ Tests: `tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-*.cpp`
 | `ms_struct` on the friend, a class template at namespace scope with `{ char a : 4; int b : 4; }` | 8 | 4 | 8 |
 | `aligned(64)` on the friend alone, a class template at namespace scope | 64 | 8 | 64 |
 | `may_alias` on the friend, a class template at namespace scope or a member defined out of its class | kept | dropped | kept |
-| `packed` on a friend after the definition of a class template at namespace scope | 8 | 8 | 5 |
-| `packed` on a friend after the definition of a member class template in its class; 8 when the definition has an attribute | 5 | 8 | 5 |
+| `packed` on a friend after the definition and before the first instantiation of a class template or of a member class template, the friend's name qualified or not | 5 | 8, with a warning | 5 |
+| the same with `aligned(64)` | 64 | 8, with a warning | 64 |
+| `packed` on a friend after the definition of a member class template defined with `aligned(16)`: `sizeof`, offset of `i` | 16, 1 | 16, 4, with a warning | 16, 1 |
+| `packed` on a friend after `S<int>` was instantiated: `S<int>`, a later `S<short>` | 8, 4 | 8, 4 | 8, 3 |
 | `aligned(128)` on the friend alone, a class template at namespace scope | 128 | 8 | 128 |
 | `packed` first, `aligned(64)` on the friend, a class template at namespace scope | 64 | 5 | 64 |
 | `aligned(64)` first, `aligned(128)` on the friend, a member class template defined in its class | 64 | 128 | 64 |
 | `aligned(64)` first, `aligned(128)` on the friend, an ordinary class at namespace scope | 64 | 64 | 128 |
+
+**Two units that see the friend declarations in different orders** (the
+class template at namespace scope, `template<class T> struct S;`
+first, its plain definition last).
+
+| Friend declarations | kiln | clang 22 / 19 | GCC 13 / 14 / 16.1 |
+|---|---|---|---|
+| `aligned(64)`, then `aligned(128)` | 64, with the warning "attribute 'aligned' is already applied with different arguments" at the second and a note at the first | 8 | 64 |
+| `aligned(128)`, then `aligned(64)` | 128, with that warning | 8 | 128 |
+| `packed` before the definition | 5 | 8 | 5 |
+| `packed` after the definition, before the first instantiation | 5 | 8, with a warning | 5 |
+
+Tests: `template-redecl-friend-aligned-{order,reverse}-diag.cpp`,
+`template-redecl-friend-after-instantiation-diag.cpp`.
+
+**Neither compiler's answer.** A friend's attributes merge as in GCC and those
+of the other declarations as in clang, so a chain where both rules decide can
+have a layout of its own. The class template is at namespace scope unless the
+line says otherwise; `sizeof`, and the offset of `i` where it differs.
+
+| Declarations, in order | kiln | clang 22 / 19 | GCC 13 / 14 / 16.1 |
+|---|---|---|---|
+| plain, `ms_struct` friend, `packed` definition of `{ char a : 4; int b : 4; char z; }`; the same with `packed` on an earlier declaration (kiln and clang: `ms_struct` ignores `packed`, so clang has 12 too for a definition in the friend's class) | 12 | 2 | 6 |
+| `aligned(16)`, `ms_struct` friend, `aligned(32)` definition, the same struct: offset of `z` | 32, 8 | 32, 1 | 16, 8 |
+| plain, `packed` or `ms_struct` friend, dependent `aligned(sizeof(T) * 8)`, plain definition; also with `aligned(sizeof(T))`. (With the dependent one *before* the friend kiln is as clang.) `packed`: | 5, 1 | 8, 4 | 32, 1 |
+| `aligned(16)`, `packed` friend, `aligned(32)` definition; also the friend after that definition (GCC takes the first `aligned`, clang the strictest) | 32, 1 | 32, 4 | 16, 1 |
+| `aligned(16)`, `aligned(64)` friend, `aligned(32)` definition in the friend's class or block | 32 | 64 | 16 |
+| dependent `aligned(sizeof(T) * 8)`, `aligned(64)` friend, plain definition of a class in the block of a function template | 8 | 64 | 32 |
 
 The same for `unused` on such a friend of a class template or of a class in a
 template, no layout attribute: it decides `-Wunused-variable` alone. clang 22
