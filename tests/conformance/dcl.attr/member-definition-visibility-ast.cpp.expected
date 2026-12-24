@@ -1,0 +1,27 @@
+TranslationUnitDecl
+|-ClassTemplateDecl K
+| |-TemplateTypeParmDecl class depth 0 index 0 T
+| |-CXXRecordDecl struct K definition
+| | |-CXXMethodDecl f 'void ()' static
+| | `-VarDecl d 'int' static
+| `-ClassTemplateSpecializationDecl struct K definition implicit_instantiation
+|   |-TemplateArgument type 'char'
+|   |-CXXMethodDecl used f 'void ()' static
+|   | `-CompoundStmt
+|   `-VarDecl used d 'int' static
+|-CXXMethodDecl parent f 'void ()'
+| |-CompoundStmt
+| `-VisibilityAttr Hidden
+|-VarDecl parent d 'int' cinit
+| |-IntegerLiteral 'int' 1
+| `-VisibilityAttr Hidden
+|-FunctionDecl u 'int ()'
+| `-CompoundStmt
+|   |-CallExpr 'void'
+|   | `-ImplicitCastExpr 'void (*)()' <FunctionToPointerDecay>
+|   |   `-DeclRefExpr 'void ()' lvalue CXXMethod 'f' 'void ()'
+|   `-ReturnStmt
+|     `-ImplicitCastExpr 'int' <LValueToRValue>
+|       `-DeclRefExpr 'int' lvalue Var 'd' 'int'
+`-VarDecl parent used d 'int' cinit
+  `-IntegerLiteral 'int' 1

@@ -289,11 +289,11 @@ impl Substituter<'_, '_, '_> {
                         // clang `mergeAlignedAttrs` merges none when one is
                         // dependent.
                         AttrKind::ALIGNED => !dependent_alignment,
-                        AttrKind::NONNULL
-                        | AttrKind::FORMAT
-                        | AttrKind::ENABLE_IF
-                        | AttrKind::DIAGNOSE_IF
-                        | AttrKind::AVAILABILITY => {
+                        // Never left out, not even the same one (clang
+                        // `InheritEvenIfAlreadyPresent`): a note names the
+                        // first declaration's.
+                        AttrKind::NONNULL | AttrKind::ENABLE_IF | AttrKind::DIAGNOSE_IF => true,
+                        AttrKind::FORMAT | AttrKind::AVAILABILITY => {
                             !taken.iter().any(|t| (t.kind, t.a, t.b) == (n.kind, n.a, n.b))
                         }
                         _ => !taken.iter().any(|t| self.sema.same_inherited_attr(t, n)),
