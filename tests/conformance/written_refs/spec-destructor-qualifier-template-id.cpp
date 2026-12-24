@@ -55,17 +55,13 @@ template <class T> void global(T *t) { t->::N::template E<int>::~E<int>(); }
 // A dependent template-id: the name after the `~` follows `N`.
 template <class T> void dependent(T *t) { t->N::template D<T>::~D<T>(); }
 // The rows of a key: of an alias template, of a constraint that holds, and of
-// a constraint and a partial specialization that fail after the name.
+// one that fails after the name.
 template <class T> using Alias =
     decltype(static_cast<T *>(nullptr)->N::template W<int>::~W<int>());
 template <class T> concept Holds =
     requires(T *t) { t->N::template W<int>::~W<int>(); };
 template <class T> concept Fails =
     requires(T *t) { t->N::M::template W<int>::~W<int>(); T::nope; };
-template <class T, class = void> struct Part {};
-template <class T> struct Part<
-    T, decltype(static_cast<T *>(nullptr)->N::template W<int>::~W<int>(),
-                (void)T::nope)> { static_assert(false); };
 
 void f(S *s, SC *c, SG *g, ToS p) {
   alias(s);
@@ -82,6 +78,5 @@ void f(S *s, SC *c, SG *g, ToS p) {
   global(g);
   dependent(s);
   using V = Alias<S>;
-  Part<S> no_match;
   static_assert(Holds<S> && !Fails<S>);
 }

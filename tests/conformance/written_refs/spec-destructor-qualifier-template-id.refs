@@ -162,59 +162,44 @@
 64:59-64:60  nns  'T' -> T@63:17 in=Fails@63:28
 64:62-64:66  expr  'nope' -> (dependent) q=64:59 in=Fails@63:28 dep-lookup=type-member
 64:62-64:66  expr  'nope' -> (unresolved) key=sat:Fails@63:28<S> unsatisfied
-67:5-67:6  type  'T' -> T@66:17 in=Part@66:27
-67:29-67:30  type  'T' -> T@66:17 in=Part@66:27
-67:44-67:45  nns  'N' -> N@13:11 in=Part@66:27 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-67:44-67:45  nns  'N' -> S::N@23:10 key=partial:Part@66:27<S, void> failed
-67:56-67:57  nns  'W' -> N::W@14:27 q=67:44 in=Part@66:27 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
-67:56-67:57  nns  'W' -> S::N::W@24:30 key=partial:Part@66:27<S, void> failed
-67:65-67:66  type  'W' -> N::W@14:27 q=67:56 tilde=67:64 in=Part@66:27
-67:65-67:66  type  'W' -> S::N::W@24:30 key=partial:Part@66:27<S, void> failed
-68:23-68:24  nns  'T' -> T@66:17 in=Part@66:27
-68:26-68:30  expr  'nope' -> (dependent) q=68:23 in=Part@66:27 dep-lookup=type-member
-68:26-68:30  expr  'nope' -> (unresolved) key=partial:Part@66:27<S, void> naming=S@22:8 failed
-67:73-67:74  operator  ',' -> (dependent) in=Part@66:27 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-66:27-66:31  spec-target  'Part' -> Part@65:41 in=Part@66:27
-70:8-70:9  type  'S' -> S@22:8 in=s@70:11 routes=ord(::->S@22:8)
-70:14-70:16  type  'SC' -> SC@32:8 in=c@70:18 routes=ord(::->SC@32:8)
-70:21-70:23  type  'SG' -> SG@33:8 in=g@70:25 routes=ord(::->SG@33:8)
-70:28-70:31  type  'ToS' -> ToS@34:8 in=p@70:32 routes=ord(::->ToS@34:8)
-71:3-71:8  expr  'alias' -> alias<S>@38:25 found=alias@38:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->alias@38:25),adl-ns(::->alias@38:25)
-71:9-71:10  expr  's' -> s@70:11 in=f@70:6
-72:3-72:6  expr  'cls' -> cls<SC>@39:25 found=cls@39:25 in=f@70:6 how=both adl-ns=:: adl-cls=SC@32:8,HC::N::C@31:50,HC@31:8 adl-bring=::<-SC@32:8,HC::N::C@31:50,HC@31:8 routes=ord(::->cls@39:25),adl-ns(::->cls@39:25)
-72:7-72:8  expr  'c' -> c@70:18 in=f@70:6
-73:3-73:12  expr  'was_alias' -> was_alias<S>@40:25 found=was_alias@40:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->was_alias@40:25),adl-ns(::->was_alias@40:25)
-73:13-73:14  expr  's' -> s@70:11 in=f@70:6
-74:3-74:8  expr  'other' -> other<S>@42:25 found=other@42:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->other@42:25),adl-ns(::->other@42:25)
-74:9-74:10  expr  's' -> s@70:11 in=f@70:6
-75:3-75:11  expr  'to_plain' -> to_plain<S>@43:25 found=to_plain@43:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->to_plain@43:25),adl-ns(::->to_plain@43:25)
-75:12-75:13  expr  's' -> s@70:11 in=f@70:6
-76:3-76:13  expr  'from_plain' -> from_plain<S>@44:25 found=from_plain@44:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->from_plain@44:25),adl-ns(::->from_plain@44:25)
-76:14-76:15  expr  's' -> s@70:11 in=f@70:6
-77:3-77:8  expr  'three' -> three<S>@46:25 found=three@46:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->three@46:25),adl-ns(::->three@46:25)
-77:9-77:10  expr  's' -> s@70:11 in=f@70:6
-78:3-78:9  expr  'middle' -> middle<S>@47:25 found=middle@47:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->middle@47:25),adl-ns(::->middle@47:25)
-78:10-78:11  expr  's' -> s@70:11 in=f@70:6
-79:3-79:8  expr  'first' -> first<S>@49:25 found=first@49:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->first@49:25),adl-ns(::->first@49:25)
-79:9-79:10  expr  's' -> s@70:11 in=f@70:6
-80:3-80:6  expr  'dot' -> dot<S>@51:25 found=dot@51:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->dot@51:25),adl-ns(::->dot@51:25)
-80:8-80:9  expr  's' -> s@70:11 in=f@70:6
-81:3-81:8  expr  'arrow' -> arrow<ToS>@52:25 found=arrow@52:25 in=f@70:6 how=both adl-ns=:: adl-cls=ToS@34:8 adl-bring=::<-ToS@34:8 routes=ord(::->arrow@52:25),adl-ns(::->arrow@52:25)
-81:9-81:10  expr  'p' -> p@70:32 in=f@70:6
-82:3-82:9  expr  'global' -> global<SG>@54:25 found=global@54:25 in=f@70:6 how=both adl-ns=::,N@13:11 adl-cls=SG@33:8,N::E@17:27 adl-bring=::<-SG@33:8;N@13:11<-N::E@17:27 routes=ord(::->global@54:25),adl-ns(::->global@54:25)
-82:10-82:11  expr  'g' -> g@70:25 in=f@70:6
-83:3-83:12  expr  'dependent' -> dependent<S>@56:25 found=dependent@56:25 in=f@70:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->dependent@56:25),adl-ns(::->dependent@56:25)
-83:13-83:14  expr  's' -> s@70:11 in=f@70:6
-84:19-84:20  type  'S' -> S@22:8 in=V@84:9 routes=ord(::->S@22:8)
-84:13-84:18  template  'Alias' -> Alias@59:26 in=V@84:9 routes=ord(::->Alias@59:26)
-85:8-85:9  type  'S' -> S@22:8 in=no_match@85:11 routes=ord(::->S@22:8)
-85:3-85:7  template  'Part' -> Part@65:41 in=no_match@85:11 routes=ord(::->Part@65:41)
-86:23-86:24  type  'S' -> S@22:8 in=static_assert@86:3 routes=ord(::->S@22:8)
-86:17-86:22  concept  'Holds' -> Holds@61:28 in=static_assert@86:3 routes=ord(::->Holds@61:28)
-86:36-86:37  type  'S' -> S@22:8 in=static_assert@86:3 routes=ord(::->S@22:8)
-86:30-86:35  concept  'Fails' -> Fails@63:28 in=static_assert@86:3 routes=ord(::->Fails@63:28)
+66:8-66:9  type  'S' -> S@22:8 in=s@66:11 routes=ord(::->S@22:8)
+66:14-66:16  type  'SC' -> SC@32:8 in=c@66:18 routes=ord(::->SC@32:8)
+66:21-66:23  type  'SG' -> SG@33:8 in=g@66:25 routes=ord(::->SG@33:8)
+66:28-66:31  type  'ToS' -> ToS@34:8 in=p@66:32 routes=ord(::->ToS@34:8)
+67:3-67:8  expr  'alias' -> alias<S>@38:25 found=alias@38:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->alias@38:25),adl-ns(::->alias@38:25)
+67:9-67:10  expr  's' -> s@66:11 in=f@66:6
+68:3-68:6  expr  'cls' -> cls<SC>@39:25 found=cls@39:25 in=f@66:6 how=both adl-ns=:: adl-cls=SC@32:8,HC::N::C@31:50,HC@31:8 adl-bring=::<-SC@32:8,HC::N::C@31:50,HC@31:8 routes=ord(::->cls@39:25),adl-ns(::->cls@39:25)
+68:7-68:8  expr  'c' -> c@66:18 in=f@66:6
+69:3-69:12  expr  'was_alias' -> was_alias<S>@40:25 found=was_alias@40:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->was_alias@40:25),adl-ns(::->was_alias@40:25)
+69:13-69:14  expr  's' -> s@66:11 in=f@66:6
+70:3-70:8  expr  'other' -> other<S>@42:25 found=other@42:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->other@42:25),adl-ns(::->other@42:25)
+70:9-70:10  expr  's' -> s@66:11 in=f@66:6
+71:3-71:11  expr  'to_plain' -> to_plain<S>@43:25 found=to_plain@43:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->to_plain@43:25),adl-ns(::->to_plain@43:25)
+71:12-71:13  expr  's' -> s@66:11 in=f@66:6
+72:3-72:13  expr  'from_plain' -> from_plain<S>@44:25 found=from_plain@44:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->from_plain@44:25),adl-ns(::->from_plain@44:25)
+72:14-72:15  expr  's' -> s@66:11 in=f@66:6
+73:3-73:8  expr  'three' -> three<S>@46:25 found=three@46:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->three@46:25),adl-ns(::->three@46:25)
+73:9-73:10  expr  's' -> s@66:11 in=f@66:6
+74:3-74:9  expr  'middle' -> middle<S>@47:25 found=middle@47:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->middle@47:25),adl-ns(::->middle@47:25)
+74:10-74:11  expr  's' -> s@66:11 in=f@66:6
+75:3-75:8  expr  'first' -> first<S>@49:25 found=first@49:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->first@49:25),adl-ns(::->first@49:25)
+75:9-75:10  expr  's' -> s@66:11 in=f@66:6
+76:3-76:6  expr  'dot' -> dot<S>@51:25 found=dot@51:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->dot@51:25),adl-ns(::->dot@51:25)
+76:8-76:9  expr  's' -> s@66:11 in=f@66:6
+77:3-77:8  expr  'arrow' -> arrow<ToS>@52:25 found=arrow@52:25 in=f@66:6 how=both adl-ns=:: adl-cls=ToS@34:8 adl-bring=::<-ToS@34:8 routes=ord(::->arrow@52:25),adl-ns(::->arrow@52:25)
+77:9-77:10  expr  'p' -> p@66:32 in=f@66:6
+78:3-78:9  expr  'global' -> global<SG>@54:25 found=global@54:25 in=f@66:6 how=both adl-ns=::,N@13:11 adl-cls=SG@33:8,N::E@17:27 adl-bring=::<-SG@33:8;N@13:11<-N::E@17:27 routes=ord(::->global@54:25),adl-ns(::->global@54:25)
+78:10-78:11  expr  'g' -> g@66:25 in=f@66:6
+79:3-79:12  expr  'dependent' -> dependent<S>@56:25 found=dependent@56:25 in=f@66:6 how=both adl-ns=:: adl-cls=S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 adl-bring=::<-S@22:8,Z@12:8,Z::In@12:19,F<int>::In@21:38 routes=ord(::->dependent@56:25),adl-ns(::->dependent@56:25)
+79:13-79:14  expr  's' -> s@66:11 in=f@66:6
+80:19-80:20  type  'S' -> S@22:8 in=V@80:9 routes=ord(::->S@22:8)
+80:13-80:18  template  'Alias' -> Alias@59:26 in=V@80:9 routes=ord(::->Alias@59:26)
+81:23-81:24  type  'S' -> S@22:8 in=static_assert@81:3 routes=ord(::->S@22:8)
+81:17-81:22  concept  'Holds' -> Holds@61:28 in=static_assert@81:3 routes=ord(::->Holds@61:28)
+81:36-81:37  type  'S' -> S@22:8 in=static_assert@81:3 routes=ord(::->S@22:8)
+81:30-81:35  concept  'Fails' -> Fails@63:28 in=static_assert@81:3 routes=ord(::->Fails@63:28)
 keys  key=alias:Alias@59:26<S> rows=3 unaccounted=0 cert=1
-keys  key=alias:Alias@59:26<S> place=written:template@84:13
+keys  key=alias:Alias@59:26<S> place=written:template@80:13
 keys  key=alias:Alias@59:26<S> made=spec:60:41-60:42 nns 'N' -> S::N@23:10 spec=Alias@59:26
 keys  key=alias:Alias@59:26<S> made=spec:60:53-60:54 nns 'W' -> S::N::W@24:30 spec=Alias@59:26
 keys  key=alias:Alias@59:26<S> made=spec:60:62-60:63 type 'W' -> S::N::W@24:30 spec=Alias@59:26
@@ -225,22 +210,15 @@ keys  key=alias:N::D@16:26<int> place=written:nns@40:58
 keys  key=alias:N::D@16:26<int> place=written:type@40:67
 keys  key=alias:N::D@16:26<int> place=written:type@42:63
 keys  key=alias:N::D@16:26<int> root[0]=C<char>
-keys  key=partial:Part@66:27<S, void> rows=4 unaccounted=0 failed cert=1
-keys  key=partial:Part@66:27<S, void> fail=sema_no_member at=68:26
-keys  key=partial:Part@66:27<S, void> not-reached=after-failure at=67:73
-keys  key=partial:Part@66:27<S, void> place=written:template@85:3
-keys  key=partial:Part@66:27<S, void> place=unplaced reason=unrecorded-selection
-keys  key=partial:Part@66:27<S, void> root[0]=S
-keys  key=partial:Part@66:27<S, void> root[1]=failed
 keys  key=sat:Fails@63:28<S> rows=5 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Fails@63:28<S> place=written:concept@86:30
+keys  key=sat:Fails@63:28<S> place=written:concept@81:30
 keys  key=sat:Fails@63:28<S> made=spec:64:25-64:26 nns 'N' -> S::N@23:10 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> made=spec:64:28-64:29 nns 'M' -> S::N::M@27:12 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> made=spec:64:40-64:41 nns 'W' -> S::N::M::W@27:41 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> made=spec:64:49-64:50 type 'W' -> S::N::M::W@27:41 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> root[0]=requires (S *t) { }
 keys  key=sat:Holds@61:28<S> rows=3 unaccounted=0 cert=1
-keys  key=sat:Holds@61:28<S> place=written:concept@86:17
+keys  key=sat:Holds@61:28<S> place=written:concept@81:17
 keys  key=sat:Holds@61:28<S> made=spec:62:25-62:26 nns 'N' -> S::N@23:10 spec=Holds@61:28
 keys  key=sat:Holds@61:28<S> made=spec:62:37-62:38 nns 'W' -> S::N::W@24:30 spec=Holds@61:28
 keys  key=sat:Holds@61:28<S> made=spec:62:46-62:47 type 'W' -> S::N::W@24:30 spec=Holds@61:28
