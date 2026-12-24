@@ -15669,6 +15669,18 @@ classification for the supported patterns.
   on, so each entry has one row naming its own part
   (`Sema::written_dtor_scope_entry`, WP-6189;
   `tests/conformance/written_refs/spec-destructor-qualifier-template-id.cpp`).
+  If a lookup in `W::acme` fails, a key gets a row `(unresolved)` for the name
+  that failed, be it the last one, a template-id or a name before the last
+  one, and the rows of the names before it, `acme` first; in a constraint too,
+  where the names of a failed lookup's dependent qualifier are not recorded.
+  The entries are resolved at the definition (but not a name before the `~`
+  that is no type there), so no account of the key misses their rows: without
+  them the key would pass as complete and not say that `W::acme` was
+  searched. If `B` was found and only the destroyed object has another type,
+  the row of what was found stays the only one of `~B`, and an attempt that
+  fails there names `~B` as the place
+  (`Sema::note_written_dtor_qualifier_stop`, WP-6274;
+  `tests/conformance/written_refs/spec-destructor-qualifier-failed-lookup.cpp`).
 - **The first component found again as the same entity.** When the open
   class has the name `N` and it names what the definition found (`l.B1::m()`
   with `B1` the injected-class-name of a base), the first component gets a
@@ -28261,6 +28273,13 @@ has no routes for a concrete object. A `::`-rooted qualifier, a name inside
 a template argument list or a `decltype(...)` specifier, and a qualifier on
 an object that is none of the three have proven routes and no
 definition-only ones.
+
+A destructor name found through a using-declaration in the last namespace
+(`t->A::B::~B()` with `namespace A { using ::B; }`) has its definition-only
+route through that using-declaration for both `B`. The class `B` is what the
+name found, not a class it was looked up in, so the row gets no routes from
+the class's members (WP-6274;
+`tests/conformance/written_refs/def-only-destructor-using-declaration.cpp`).
 
 **Ambiguous lookup.** A record with `ambiguous` set is complete and lists the
 routes of every candidate, so `complete` alone does not say that they lead to

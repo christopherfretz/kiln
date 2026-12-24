@@ -632,6 +632,18 @@ impl Sema<'_, '_> {
                     last_naming.or(nns_class),
                 );
             }
+            // `~Q` of a relooked destructor name has its row from the lookup
+            // of the type `Q`, whether found or not; an attempt can still
+            // fail here, if the object has another type.
+            Target::Unresolved if relooked_dtor && self.inst.stack.is_sfinae() => {
+                self.note_written_relooked_failure(w);
+                if let Some(k) = keys.key {
+                    self.key_scope_repeat_row(k, w);
+                    let keys = RowKeys { spec: None, miss: None, template_kind: None, ..keys };
+                    self.note_written_spec_qualifiers(scope_of, keys, nns);
+                }
+                return false;
+            }
             // A substitution failure records nothing in `specs()` (§18.9.3);
             // inside a requirement of a `requires`-expression it records an
             // `(unresolved)` keyed row instead of poisoning the key scope
@@ -659,8 +671,6 @@ impl Sema<'_, '_> {
                 }
                 return false;
             }
-            // `~Q` of a relooked destructor name has its row from the lookup
-            // of the type `Q`, whether found or not.
             Target::Unresolved if relooked_dtor => {}
             Target::Unresolved => self.push_written_spec_unresolved(w, keys, pattern),
         }
@@ -2170,6 +2180,14 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether the object's class supplied a component of `nns`, the qualifier
+    /// of a member access ([`crate::templ::TemplState::relooked_nns`]).
+    fn is_relooked_qualifier(&self, nns: NnsId) -> bool {
+        !self.templ.relooked_nns.is_empty()
+            && std::iter::successors(Some(nns), |&n| self.ast.types.nns_prefix(n))
+                .any(|n| self.templ.relooked_nns.contains(&n))
+    }
+
     /// The substituter resolved the dependent type or template name of
     /// pattern node `node` (`PatternNode::Type` with §5.8's occurrence of
     /// its name, or `PatternNode::Template`) as naming `entity` (found as
@@ -2202,7 +2220,12 @@ impl Sema<'_, '_> {
         if entity.is_none() && self.inst.stack.is_sfinae() {
             if let Some(k) = keys.key {
                 let _ = self.key_scope_unresolved_lookup(w, k, naming, found);
-                if self.records_unresolved_prefix(k) {
+                // A name that the definition looked up elsewhere is looked up
+                // in `S` only because the object's class has the qualifier's
+                // first name: the key says so, a constraint's too (WP-6274).
+                if self.records_unresolved_prefix(k)
+                    || nns.is_some_and(|n| self.is_relooked_qualifier(n))
+                {
                     self.note_written_spec_qualifiers(
                         w,
                         RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
@@ -3578,14 +3601,96 @@ impl Sema<'_, '_> {
 
     /// Records the row of the template-id `F<A>` of `p->S::F<A>::~Q()` (type
     /// `was` at `at` in the pattern) in this instantiation, as component `n`
-    /// names it in the `S` of the object's class (WP-5792).
+    /// names it in the `S` of the object's class (WP-5792). Nothing in a quiet
+    /// window ([`Self::replay_alias_key_root`]): no deduction gives its row to a
+    /// specialization there (WP-6274).
     pub(crate) fn note_written_spec_dtor_template_id(&mut self, was: QualType, at: Loc, n: NnsId) {
+        if !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
         let node = PatternNode::Type(was.without_quals(), at);
         let Some(w) = self.ast.written_refs.pattern_entry(node) else { return };
         let Some((entity, found)) = self.written_nns_entity(n) else { return };
         let keys = self.written_row_keys(w, Some(node));
         let naming = self.ast.types.nns_prefix(n).and_then(|p| self.written_nns_class(p));
         self.push_written_spec(w, keys, entity, found, naming);
+    }
+
+    /// A lookup of the pseudo-destructor `pattern`, `p->S::F::~Q()`, failed
+    /// in the class of the object ([`Self::note_written_dtor_qualifier_stop`]
+    /// for a component of `S`): the template-id `F<A>` or `~Q<A>` (type `was`
+    /// at `at` in the pattern) in `S`, which names `done` there. `found`: the
+    /// template, if only its specialization cannot be used (WP-6274).
+    pub(crate) fn note_written_dtor_template_id_stop(
+        &mut self,
+        pattern: ExprId,
+        (was, at): (QualType, Loc),
+        done: NnsId,
+        found: Option<DeclId>,
+    ) {
+        let node = PatternNode::Type(was.without_quals(), at);
+        let Some(w) = self.ast.written_refs.pattern_entry(node) else { return };
+        let last = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) == Some(w);
+        let scope_of = if last { self.written_dtor_scope_entry(w, pattern) } else { w };
+        self.note_written_relook_stop(w, scope_of, node, Some(done), found);
+    }
+
+    /// The lookup of a component of `S` in the pseudo-destructor `pattern`,
+    /// `p->S::F::~Q()`, failed in the class of the object, after the
+    /// components `done` (`None`: the first one failed); `found`: what it
+    /// found and cannot use. The definition resolved these names, so their
+    /// entries are not dependent and no account of a key misses their rows
+    /// (WP-6274).
+    pub(crate) fn note_written_dtor_qualifier_stop(
+        &mut self,
+        pattern: ExprId,
+        done: Option<NnsId>,
+        found: Option<DeclId>,
+    ) {
+        let node = PatternNode::Expr(pattern);
+        let Some(w) = self.ast.written_refs.pattern_entry(node) else { return };
+        let mut entries = Vec::new();
+        let mut link =
+            self.ast.written_refs.get(self.written_dtor_scope_entry(w, pattern)).qualifier;
+        while let QualLink::Entry(q) = link.link() {
+            entries.push(q);
+            link = self.ast.written_refs.get(q).qualifier;
+        }
+        let mut formed = 0;
+        let mut cur = done;
+        while let Some(c) = cur {
+            formed += 1;
+            cur = self.ast.types.nns_prefix(c);
+        }
+        if let Some(&stop) = entries.iter().rev().nth(formed) {
+            self.note_written_relook_stop(stop, stop, node, done, found);
+        }
+    }
+
+    /// The key rows of a failed lookup of entry `w` in what the object's
+    /// class has for its qualifier: `w` unresolved, and the components
+    /// `done` before `scope_of`. Outside a key a failed substitution has no
+    /// rows (§18.9.3).
+    fn note_written_relook_stop(
+        &mut self,
+        w: WrittenRefId,
+        scope_of: WrittenRefId,
+        node: PatternNode,
+        done: Option<NnsId>,
+        found: Option<DeclId>,
+    ) {
+        if !self.inst.stack.is_sfinae() {
+            return;
+        }
+        let keys = self.written_row_keys(w, Some(node));
+        let Some(k) = keys.key else {
+            self.note_skip_failed_lookup(w);
+            return;
+        };
+        let naming = done.and_then(|n| self.written_nns_class(n));
+        let _ = self.key_scope_unresolved_lookup(w, k, naming, found);
+        let keys = RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
+        self.note_written_spec_qualifiers(scope_of, keys, done);
     }
 
     /// Records the row of the first qualifier component of the member access

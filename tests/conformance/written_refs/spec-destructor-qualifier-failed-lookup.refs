@@ -1,0 +1,260 @@
+11:20-11:21  type  'T' -> T@11:17 in=dv@11:22
+18:15-18:16  base  'Z' -> Z@12:8 in=None@18:8 routes=ord(::->Z@12:8)
+19:16-19:17  base  'Z' -> Z@12:8 in=Other@19:8 routes=ord(::->Z@12:8)
+28:42-28:43  type  'T' -> T@28:17 in=in_constraint@28:66
+28:39-28:41  expr  'dv' -> (dependent) in=in_constraint@28:66 held def=1+adl
+28:39-28:41  expr  'dv' def=dv@11:22
+28:39-28:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 spec=in_constraint@28:66 adl-ns= routes=ord(::->dv@11:22)
+28:39-28:41  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 spec=in_constraint@28:66 adl-ns= routes=ord(::->dv@11:22)
+28:39-28:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:in_constraint@28:66<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+28:39-28:41  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=sat:in_constraint@28:66<Other> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+28:49-28:50  nns  'N' -> N@13:11 in=in_constraint@28:66 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+28:49-28:50  nns  'N' -> Other::N@20:10 spec=in_constraint@28:66
+28:49-28:50  nns  'N' -> None::N@18:26 key=sat:in_constraint@28:66<None> unsatisfied
+28:49-28:50  nns  'N' -> Other::N@20:10 key=sat:in_constraint@28:66<Other> unsatisfied
+28:52-28:53  type  'B' -> N::B@14:8 q=28:49 in=in_constraint@28:66 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
+28:52-28:53  type  'B' -> Other::N::B@21:12 spec=in_constraint@28:66
+28:52-28:53  type  'B' -> Other::N::B@21:12 key=sat:in_constraint@28:66<Other> unsatisfied
+28:56-28:57  type  'B' -> N::B@14:8 q=28:49 tilde=28:55 in=in_constraint@28:66 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
+28:56-28:57  type  'B' -> Other::N::B@21:12 spec=in_constraint@28:66
+28:56-28:57  type  'B' -> (unresolved) key=sat:in_constraint@28:66<None> unsatisfied
+28:56-28:57  type  'B' -> Other::N::B@21:12 key=sat:in_constraint@28:66<Other> unsatisfied
+30:47-30:48  type  'T' -> T@30:17 in=Dtor@30:28
+30:44-30:46  expr  'dv' -> (dependent) in=Dtor@30:28 held def=1+adl
+30:44-30:46  expr  'dv' def=dv@11:22
+30:44-30:46  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 spec=Dtor@30:28 adl-ns= routes=ord(::->dv@11:22)
+30:44-30:46  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 spec=Dtor@30:28 adl-ns= routes=ord(::->dv@11:22)
+30:44-30:46  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:Dtor@30:28<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+30:44-30:46  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=sat:Dtor@30:28<Other> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+30:54-30:55  nns  'N' -> N@13:11 in=Dtor@30:28 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+30:54-30:55  nns  'N' -> Other::N@20:10 spec=Dtor@30:28
+30:54-30:55  nns  'N' -> None::N@18:26 key=sat:Dtor@30:28<None> unsatisfied
+30:54-30:55  nns  'N' -> Other::N@20:10 key=sat:Dtor@30:28<Other> unsatisfied
+30:57-30:58  type  'B' -> N::B@14:8 q=30:54 in=Dtor@30:28 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
+30:57-30:58  type  'B' -> Other::N::B@21:12 spec=Dtor@30:28
+30:57-30:58  type  'B' -> Other::N::B@21:12 key=sat:Dtor@30:28<Other> unsatisfied
+30:61-30:62  type  'B' -> N::B@14:8 q=30:54 tilde=30:60 in=Dtor@30:28 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
+30:61-30:62  type  'B' -> Other::N::B@21:12 spec=Dtor@30:28
+30:61-30:62  type  'B' -> (unresolved) key=sat:Dtor@30:28<None> unsatisfied
+30:61-30:62  type  'B' -> Other::N::B@21:12 key=sat:Dtor@30:28<Other> unsatisfied
+31:55-31:56  type  'T' -> T@31:17 in=in_return@31:25
+31:52-31:54  expr  'dv' -> (dependent) in=in_return@31:25 held def=1+adl
+31:52-31:54  expr  'dv' def=dv@11:22
+31:52-31:54  expr  'dv' -> dv<None *>@11:22 found=dv@11:22 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+31:52-31:54  expr  'dv' -> dv<Other *>@11:22 found=dv@11:22 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+31:63-31:64  nns  'N' -> N@13:11 in=in_return@31:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+31:63-31:64  nns  'N' -> None::N@18:26 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 failed
+31:63-31:64  nns  'N' -> Other::N@20:10 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+31:66-31:67  type  'B' -> N::B@14:8 q=31:63 in=in_return@31:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
+31:66-31:67  type  'B' -> Other::N::B@21:12 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+31:70-31:71  type  'B' -> N::B@14:8 q=31:63 tilde=31:69 in=in_return@31:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
+31:70-31:71  type  'B' -> (unresolved) key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 naming=None::N@18:26 failed
+31:70-31:71  type  'B' -> Other::N::B@21:12 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+31:61-31:63  operator  '->' -> (dependent) in=in_return@31:25 search=operator->:per-instantiation(member)
+31:61-31:63  operator  '->' -> (builtin) key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 how=builtin routes=none failed
+31:73-31:74  operator  ',' -> (dependent) in=in_return@31:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+33:40-33:41  type  'T' -> T@33:17 in=in_default@33:65
+33:37-33:39  expr  'dv' -> (dependent) in=in_default@33:65 held def=1+adl
+33:37-33:39  expr  'dv' def=dv@11:22
+33:37-33:39  expr  'dv' -> dv<None *>@11:22 found=dv@11:22 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 adl-ns= routes=ord(::->dv@11:22) failed
+33:37-33:39  expr  'dv' -> dv<Other *>@11:22 found=dv@11:22 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 adl-ns= routes=ord(::->dv@11:22) failed
+33:48-33:49  nns  'N' -> N@13:11 in=in_default@33:65 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+33:48-33:49  nns  'N' -> None::N@18:26 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 failed
+33:48-33:49  nns  'N' -> Other::N@20:10 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 failed
+33:51-33:52  type  'B' -> N::B@14:8 q=33:48 in=in_default@33:65 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
+33:51-33:52  type  'B' -> Other::N::B@21:12 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 failed
+33:55-33:56  type  'B' -> N::B@14:8 q=33:48 tilde=33:54 in=in_default@33:65 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
+33:55-33:56  type  'B' -> (unresolved) key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 naming=None::N@18:26 failed
+33:55-33:56  type  'B' -> Other::N::B@21:12 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 failed
+33:46-33:48  operator  '->' -> (dependent) in=in_default@33:65 search=operator->:per-instantiation(member)
+33:46-33:48  operator  '->' -> (builtin) key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 how=builtin routes=none failed
+37:42-37:43  type  'T' -> T@37:17 in=id_constraint@37:85
+37:39-37:41  expr  'dv' -> (dependent) in=id_constraint@37:85 held def=1+adl
+37:39-37:41  expr  'dv' def=dv@11:22
+37:39-37:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 spec=id_constraint@37:85 adl-ns= routes=ord(::->dv@11:22)
+37:39-37:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:id_constraint@37:85<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+37:49-37:50  nns  'N' -> N@13:11 in=id_constraint@37:85 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+37:49-37:50  nns  'N' -> None::N@18:26 key=sat:id_constraint@37:85<None> unsatisfied
+37:61-37:62  nns  'W' -> N::W@15:25 q=37:49 in=id_constraint@37:85 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@15:25)
+37:70-37:71  type  'W' -> N::W@15:25 q=37:61 tilde=37:69 in=id_constraint@37:85
+37:70-37:71  type  'W' -> (unresolved) key=sat:id_constraint@37:85<None> unsatisfied
+39:55-39:56  type  'T' -> T@39:17 in=id_return@39:25
+39:52-39:54  expr  'dv' -> (dependent) in=id_return@39:25 held def=1+adl
+39:52-39:54  expr  'dv' def=dv@11:22
+39:52-39:54  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+39:52-39:54  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+39:62-39:63  nns  'N' -> N@13:11 in=id_return@39:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+39:62-39:63  nns  'N' -> None::N@18:26 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 failed
+39:62-39:63  nns  'N' -> Other::N@20:10 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+39:74-39:75  nns  'W' -> N::W@15:25 q=39:62 in=id_return@39:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@15:25)
+39:74-39:75  nns  'W' -> Other::N::W@22:29 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+39:83-39:84  type  'W' -> N::W@15:25 q=39:74 tilde=39:82 in=id_return@39:25
+39:83-39:84  type  'W' -> (unresolved) key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 naming=None::N@18:26 failed
+39:83-39:84  type  'W' -> Other::N::W@22:29 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+39:91-39:92  operator  ',' -> (dependent) in=id_return@39:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+41:40-41:41  type  'T' -> T@41:17 in=id_default@41:83
+41:37-41:39  expr  'dv' -> (dependent) in=id_default@41:83 held def=1+adl
+41:37-41:39  expr  'dv' def=dv@11:22
+41:37-41:39  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 adl-ns= routes=ord(::->dv@11:22) failed
+41:47-41:48  nns  'N' -> N@13:11 in=id_default@41:83 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+41:47-41:48  nns  'N' -> None::N@18:26 key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 failed
+41:59-41:60  nns  'W' -> N::W@15:25 q=41:47 in=id_default@41:83 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@15:25)
+41:68-41:69  type  'W' -> N::W@15:25 q=41:59 tilde=41:67 in=id_default@41:83
+41:68-41:69  type  'W' -> (unresolved) key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 naming=None::N@18:26 failed
+45:42-45:43  type  'T' -> T@45:17 in=middle_constraint@45:69
+45:39-45:41  expr  'dv' -> (dependent) in=middle_constraint@45:69 held def=1+adl
+45:39-45:41  expr  'dv' def=dv@11:22
+45:39-45:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 spec=middle_constraint@45:69 adl-ns= routes=ord(::->dv@11:22)
+45:39-45:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:middle_constraint@45:69<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+45:49-45:50  nns  'N' -> N@13:11 in=middle_constraint@45:69 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+45:49-45:50  nns  'N' -> None::N@18:26 key=sat:middle_constraint@45:69<None> unsatisfied
+45:52-45:53  nns  'M' -> N::M@16:11 q=45:49 in=middle_constraint@45:69 def-only=dependent-object,base=unknown:qual(N@13:11->N::M@16:11)
+45:52-45:53  nns  'M' -> (unresolved) key=sat:middle_constraint@45:69<None> unsatisfied
+45:55-45:56  type  'B' -> N::M::B@16:22 q=45:52 in=middle_constraint@45:69 def-only=dependent-object,base=unknown:qual(N::M@16:11->N::M::B@16:22)
+45:59-45:60  type  'B' -> N::M::B@16:22 q=45:52 tilde=45:58 in=middle_constraint@45:69 def-only=dependent-object,base=unknown:qual(N::M@16:11->N::M::B@16:22)
+47:59-47:60  type  'T' -> T@47:17 in=middle_return@47:25
+47:56-47:58  expr  'dv' -> (dependent) in=middle_return@47:25 held def=1+adl
+47:56-47:58  expr  'dv' def=dv@11:22
+47:56-47:58  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+47:56-47:58  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+47:66-47:67  nns  'N' -> N@13:11 in=middle_return@47:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+47:66-47:67  nns  'N' -> None::N@18:26 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 failed
+47:66-47:67  nns  'N' -> Other::N@20:10 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+47:69-47:70  nns  'M' -> N::M@16:11 q=47:66 in=middle_return@47:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::M@16:11)
+47:69-47:70  nns  'M' -> (unresolved) key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 naming=None::N@18:26 failed
+47:69-47:70  nns  'M' -> Other::N::M@23:12 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+47:72-47:73  type  'B' -> N::M::B@16:22 q=47:69 in=middle_return@47:25 def-only=dependent-object,base=unknown:qual(N::M@16:11->N::M::B@16:22)
+47:72-47:73  type  'B' -> Other::N::M::B@23:23 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+47:76-47:77  type  'B' -> N::M::B@16:22 q=47:69 tilde=47:75 in=middle_return@47:25 def-only=dependent-object,base=unknown:qual(N::M@16:11->N::M::B@16:22)
+47:76-47:77  type  'B' -> Other::N::M::B@23:23 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+47:79-47:80  operator  ',' -> (dependent) in=middle_return@47:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+49:40-49:41  type  'T' -> T@49:17 in=middle_default@49:67
+49:37-49:39  expr  'dv' -> (dependent) in=middle_default@49:67 held def=1+adl
+49:37-49:39  expr  'dv' def=dv@11:22
+49:37-49:39  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 adl-ns= routes=ord(::->dv@11:22) failed
+49:47-49:48  nns  'N' -> N@13:11 in=middle_default@49:67 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+49:47-49:48  nns  'N' -> None::N@18:26 key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 failed
+49:50-49:51  nns  'M' -> N::M@16:11 q=49:47 in=middle_default@49:67 def-only=dependent-object,base=unknown:qual(N@13:11->N::M@16:11)
+49:50-49:51  nns  'M' -> (unresolved) key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 naming=None::N@18:26 failed
+49:53-49:54  type  'B' -> N::M::B@16:22 q=49:50 in=middle_default@49:67 def-only=dependent-object,base=unknown:qual(N::M@16:11->N::M::B@16:22)
+49:57-49:58  type  'B' -> N::M::B@16:22 q=49:50 tilde=49:56 in=middle_default@49:67 def-only=dependent-object,base=unknown:qual(N::M@16:11->N::M::B@16:22)
+52:36-52:40  type  'None' -> None@18:8 in=static_assert@52:1 routes=ord(::->None@18:8)
+52:22-52:35  expr  'in_constraint' -> in_constraint<None>@29:25 found=in_constraint@29:25 in=static_assert@52:1 adl-ns= routes=ord(::->in_constraint@29:25)
+52:60-52:64  type  'None' -> None@18:8 in=static_assert@52:1 routes=ord(::->None@18:8)
+52:55-52:59  concept  'Dtor' -> Dtor@30:28 in=static_assert@52:1 routes=ord(::->Dtor@30:28)
+53:32-53:36  type  'None' -> None@18:8 in=static_assert@53:1 routes=ord(::->None@18:8)
+53:22-53:31  expr  'in_return' -> in_return<None>@32:25 found=in_return@32:25 in=static_assert@53:1 adl-ns= routes=ord(::->in_return@32:25)
+53:68-53:72  type  'None' -> None@18:8 in=static_assert@53:1 routes=ord(::->None@18:8)
+53:57-53:67  expr  'in_default' -> in_default<None>@34:25 found=in_default@34:25 in=static_assert@53:1 adl-ns= routes=ord(::->in_default@34:25)
+54:36-54:40  type  'None' -> None@18:8 in=static_assert@54:1 routes=ord(::->None@18:8)
+54:22-54:35  expr  'id_constraint' -> id_constraint<None>@38:25 found=id_constraint@38:25 in=static_assert@54:1 adl-ns= routes=ord(::->id_constraint@38:25)
+54:71-54:75  type  'None' -> None@18:8 in=static_assert@54:1 routes=ord(::->None@18:8)
+54:61-54:70  expr  'id_return' -> id_return<None>@40:25 found=id_return@40:25 in=static_assert@54:1 adl-ns= routes=ord(::->id_return@40:25)
+55:33-55:37  type  'None' -> None@18:8 in=static_assert@55:1 routes=ord(::->None@18:8)
+55:22-55:32  expr  'id_default' -> id_default<None>@42:25 found=id_default@42:25 in=static_assert@55:1 adl-ns= routes=ord(::->id_default@42:25)
+56:40-56:44  type  'None' -> None@18:8 in=static_assert@56:1 routes=ord(::->None@18:8)
+56:22-56:39  expr  'middle_constraint' -> middle_constraint<None>@46:25 found=middle_constraint@46:25 in=static_assert@56:1 adl-ns= routes=ord(::->middle_constraint@46:25)
+56:79-56:83  type  'None' -> None@18:8 in=static_assert@56:1 routes=ord(::->None@18:8)
+56:65-56:78  expr  'middle_return' -> middle_return<None>@48:25 found=middle_return@48:25 in=static_assert@56:1 adl-ns= routes=ord(::->middle_return@48:25)
+57:37-57:41  type  'None' -> None@18:8 in=static_assert@57:1 routes=ord(::->None@18:8)
+57:22-57:36  expr  'middle_default' -> middle_default<None>@50:25 found=middle_default@50:25 in=static_assert@57:1 adl-ns= routes=ord(::->middle_default@50:25)
+60:36-60:41  type  'Other' -> Other@19:8 in=static_assert@60:1 routes=ord(::->Other@19:8)
+60:22-60:35  expr  'in_constraint' -> in_constraint<Other>@29:25 found=in_constraint@29:25 in=static_assert@60:1 adl-ns= routes=ord(::->in_constraint@29:25)
+60:61-60:66  type  'Other' -> Other@19:8 in=static_assert@60:1 routes=ord(::->Other@19:8)
+60:56-60:60  concept  'Dtor' -> Dtor@30:28 in=static_assert@60:1 routes=ord(::->Dtor@30:28)
+61:32-61:37  type  'Other' -> Other@19:8 in=static_assert@61:1 routes=ord(::->Other@19:8)
+61:22-61:31  expr  'in_return' -> in_return<Other>@32:25 found=in_return@32:25 in=static_assert@61:1 adl-ns= routes=ord(::->in_return@32:25)
+61:69-61:74  type  'Other' -> Other@19:8 in=static_assert@61:1 routes=ord(::->Other@19:8)
+61:58-61:68  expr  'in_default' -> in_default<Other>@34:25 found=in_default@34:25 in=static_assert@61:1 adl-ns= routes=ord(::->in_default@34:25)
+62:32-62:37  type  'Other' -> Other@19:8 in=static_assert@62:1 routes=ord(::->Other@19:8)
+62:22-62:31  expr  'id_return' -> id_return<Other>@40:25 found=id_return@40:25 in=static_assert@62:1 adl-ns= routes=ord(::->id_return@40:25)
+62:72-62:77  type  'Other' -> Other@19:8 in=static_assert@62:1 routes=ord(::->Other@19:8)
+62:58-62:71  expr  'middle_return' -> middle_return<Other>@48:25 found=middle_return@48:25 in=static_assert@62:1 adl-ns= routes=ord(::->middle_return@48:25)
+keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 fail=sema_no_member at=41:68
+keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 place=written:expr@55:22
+keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 discarded-only=candidate:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1>@41:83 for=written:expr@55:22@55:22
+keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 fail=sema_no_member at=39:83
+keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 place=written:expr@54:61
+keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 discarded-only=candidate:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0>@39:25 for=written:expr@54:61@54:61
+keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 rows=4 unaccounted=0 failed cert=1
+keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 fail=sema_qualified_member_of_unrelated at=39:83
+keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 place=written:expr@62:22
+keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 discarded-only=candidate:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0>@39:25 for=written:expr@62:22@62:22
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 fail=sema_typename_nested_not_found at=33:55
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 place=written:expr@53:57
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 discarded-only=candidate:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1>@33:65 for=written:expr@53:57@53:57
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 rows=5 unaccounted=0 failed cert=1
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 fail=sema_qualified_member_of_unrelated at=33:55
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 place=written:expr@61:58
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 discarded-only=candidate:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1>@33:65 for=written:expr@61:58@61:58
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 fail=sema_typename_nested_not_found at=31:70
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 place=written:expr@53:22
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 discarded-only=candidate:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0>@31:25 for=written:expr@53:22@53:22
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 rows=5 unaccounted=0 failed cert=1
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 fail=sema_qualified_member_of_unrelated at=31:70
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 place=written:expr@61:22
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 discarded-only=candidate:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0>@31:25 for=written:expr@61:22@61:22
+keys  key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 fail=sema_no_member at=49:50
+keys  key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 place=written:expr@57:22
+keys  key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 discarded-only=candidate:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1>@49:67 for=written:expr@57:22@57:22
+keys  key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 fail=sema_no_member at=47:69
+keys  key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 place=written:expr@56:65
+keys  key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 discarded-only=candidate:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@47:25 for=written:expr@56:65@56:65
+keys  key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 rows=5 unaccounted=0 failed cert=1
+keys  key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 fail=sema_qualified_member_of_unrelated at=47:76
+keys  key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 place=written:expr@62:58
+keys  key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 discarded-only=candidate:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@47:25 for=written:expr@62:58@62:58
+keys  key=sat:Dtor@30:28<None> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Dtor@30:28<None> place=written:concept@52:55
+keys  key=sat:Dtor@30:28<None> made=spec:30:44-30:46 expr 'dv' -> dv<None &>@11:22 found=dv@11:22 spec=Dtor@30:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Dtor@30:28<None> root[0]=failed
+keys  key=sat:Dtor@30:28<Other> rows=4 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Dtor@30:28<Other> place=written:concept@60:56
+keys  key=sat:Dtor@30:28<Other> made=spec:30:44-30:46 expr 'dv' -> dv<Other &>@11:22 found=dv@11:22 spec=Dtor@30:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Dtor@30:28<Other> made=spec:30:54-30:55 nns 'N' -> Other::N@20:10 spec=Dtor@30:28
+keys  key=sat:Dtor@30:28<Other> made=spec:30:57-30:58 type 'B' -> Other::N::B@21:12 spec=Dtor@30:28
+keys  key=sat:Dtor@30:28<Other> made=spec:30:61-30:62 type 'B' -> Other::N::B@21:12 spec=Dtor@30:28
+keys  key=sat:Dtor@30:28<Other> root[0]=failed
+keys  key=sat:id_constraint@37:85<None> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:id_constraint@37:85<None> place=written:expr@54:22
+keys  key=sat:id_constraint@37:85<None> made=spec:37:39-37:41 expr 'dv' -> dv<None &>@11:22 found=dv@11:22 spec=id_constraint@37:85 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:id_constraint@37:85<None> discarded-only=candidate:id_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~W<int>())))@37:85 for=written:expr@54:22@54:22
+keys  key=sat:id_constraint@37:85<None> root[0]=failed
+keys  key=sat:in_constraint@28:66<None> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:in_constraint@28:66<None> place=written:expr@52:22
+keys  key=sat:in_constraint@28:66<None> made=spec:28:39-28:41 expr 'dv' -> dv<None &>@11:22 found=dv@11:22 spec=in_constraint@28:66 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:in_constraint@28:66<None> discarded-only=candidate:in_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~B())))@28:66 for=written:expr@52:22@52:22
+keys  key=sat:in_constraint@28:66<None> root[0]=failed
+keys  key=sat:in_constraint@28:66<Other> rows=4 unaccounted=0 unsatisfied cert=1
+keys  key=sat:in_constraint@28:66<Other> place=written:expr@60:22
+keys  key=sat:in_constraint@28:66<Other> made=spec:28:39-28:41 expr 'dv' -> dv<Other &>@11:22 found=dv@11:22 spec=in_constraint@28:66 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:in_constraint@28:66<Other> made=spec:28:49-28:50 nns 'N' -> Other::N@20:10 spec=in_constraint@28:66
+keys  key=sat:in_constraint@28:66<Other> made=spec:28:52-28:53 type 'B' -> Other::N::B@21:12 spec=in_constraint@28:66
+keys  key=sat:in_constraint@28:66<Other> made=spec:28:56-28:57 type 'B' -> Other::N::B@21:12 spec=in_constraint@28:66
+keys  key=sat:in_constraint@28:66<Other> discarded-only=candidate:in_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~B())))@28:66 for=written:expr@60:22@60:22
+keys  key=sat:in_constraint@28:66<Other> root[0]=failed
+keys  key=sat:middle_constraint@45:69<None> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:middle_constraint@45:69<None> place=written:expr@56:22
+keys  key=sat:middle_constraint@45:69<None> made=spec:45:39-45:41 expr 'dv' -> dv<None &>@11:22 found=dv@11:22 spec=middle_constraint@45:69 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:middle_constraint@45:69<None> discarded-only=candidate:middle_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~B())))@45:69 for=written:expr@56:22@56:22
+keys  key=sat:middle_constraint@45:69<None> root[0]=failed
+token-less  52:49  builtin-conversion -> (builtin) in=static_assert@52:1 how=builtin
+token-less  53:45  builtin-conversion -> (builtin) in=static_assert@53:1 how=builtin
+token-less  53:81  builtin-conversion -> (builtin) in=static_assert@53:1 how=builtin
+token-less  54:49  builtin-conversion -> (builtin) in=static_assert@54:1 how=builtin
+token-less  54:84  builtin-conversion -> (builtin) in=static_assert@54:1 how=builtin
+token-less  55:46  builtin-conversion -> (builtin) in=static_assert@55:1 how=builtin
+token-less  56:53  builtin-conversion -> (builtin) in=static_assert@56:1 how=builtin
+token-less  56:92  builtin-conversion -> (builtin) in=static_assert@56:1 how=builtin
+token-less  57:50  builtin-conversion -> (builtin) in=static_assert@57:1 how=builtin
+token-less  60:50  builtin-conversion -> (builtin) in=static_assert@60:1 how=builtin
+token-less  61:46  builtin-conversion -> (builtin) in=static_assert@61:1 how=builtin
+token-less  61:83  builtin-conversion -> (builtin) in=static_assert@61:1 how=builtin
+token-less  62:46  builtin-conversion -> (builtin) in=static_assert@62:1 how=builtin
+token-less  62:86  builtin-conversion -> (builtin) in=static_assert@62:1 how=builtin

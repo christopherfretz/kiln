@@ -1,0 +1,119 @@
+8:20-8:21  type  'T' -> T@8:17 in=dv@8:22
+15:32-15:33  type  'S' -> S@13:8 in=S::N::W@15:28 how=injected
+16:43-16:44  type  'S' -> S@13:8 in=S::N::M::W@16:39 how=injected
+21:40-21:41  type  'T' -> T@21:17 in=f@21:83
+21:37-21:39  expr  'dv' -> (dependent) in=f@21:83 held def=1+adl
+21:37-21:39  expr  'dv' def=dv@8:22
+21:37-21:39  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=f<S, void>@21:83 adl-ns= routes=ord(::->dv@8:22)
+21:47-21:48  nns  'N' -> N@9:11 in=f@21:83 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+21:47-21:48  nns  'N' -> S::N@14:10 spec=f<S, void>@21:83
+21:59-21:60  nns  'W' -> N::W@10:25 q=21:47 in=f@21:83 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
+21:59-21:60  nns  'W' -> S::N::W@15:28 spec=f<S, void>@21:83
+21:68-21:69  type  'W' -> N::W@10:25 q=21:59 tilde=21:67 in=f@21:83
+21:68-21:69  type  'W' -> S::N::W@15:28 spec=f<S, void>@21:83
+22:43-22:44  type  'T' -> T@22:17 in=F@22:26
+22:41-22:42  expr  'f' -> (dependent) in=F@22:26 held def=1+adl
+22:41-22:42  expr  'f' def=f@21:83
+22:41-22:42  expr  'f' -> f<S, void>@21:83 found=f@21:83 spec=F@22:26 adl-ns= routes=ord(::->f@21:83)
+22:41-22:42  expr  'f' -> f<S, void>@21:83 found=f@21:83 key=alias:F@22:26<S> adl-ns= routes=ord(::->f@21:83)
+23:3-23:4  type  'S' -> S@13:8 in=f1@23:6 routes=ord(::->S@13:8)
+23:1-23:2  template  'F' -> F@22:26 in=f1@23:6 routes=ord(::->F@22:26)
+24:40-24:41  type  'T' -> T@24:17 in=g@24:87
+24:37-24:39  expr  'dv' -> (dependent) in=g@24:87 held def=1+adl
+24:37-24:39  expr  'dv' def=dv@8:22
+24:37-24:39  expr  'dv' -> dv<S *>@8:22 found=dv@8:22 spec=g<S, void>@24:87 adl-ns= routes=ord(::->dv@8:22)
+24:48-24:49  nns  'N' -> N@9:11 in=g@24:87 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+24:48-24:49  nns  'N' -> S::N@14:10 spec=g<S, void>@24:87
+24:51-24:52  nns  'M' -> N::M@11:11 q=24:48 in=g@24:87 def-only=dependent-object,base=unknown:qual(N@9:11->N::M@11:11)
+24:51-24:52  nns  'M' -> S::N::M@16:12 spec=g<S, void>@24:87
+24:63-24:64  nns  'W' -> N::M::W@11:39 q=24:51 in=g@24:87 def-only=dependent-object,base=unknown:qual(N::M@11:11->N::M::W@11:39)
+24:63-24:64  nns  'W' -> S::N::M::W@16:39 spec=g<S, void>@24:87
+24:72-24:73  type  'W' -> N::M::W@11:39 q=24:63 tilde=24:71 in=g@24:87
+24:72-24:73  type  'W' -> S::N::M::W@16:39 spec=g<S, void>@24:87
+24:46-24:48  operator  '->' -> (dependent) in=g@24:87 search=operator->:per-instantiation(member)
+24:46-24:48  operator  '->' -> (builtin) spec=g<S, void>@24:87 how=builtin routes=none
+25:43-25:44  type  'T' -> T@25:17 in=G@25:26
+25:41-25:42  expr  'g' -> (dependent) in=G@25:26 held def=1+adl
+25:41-25:42  expr  'g' def=g@24:87
+25:41-25:42  expr  'g' -> g<S, void>@24:87 found=g@24:87 spec=G@25:26 adl-ns= routes=ord(::->g@24:87)
+25:41-25:42  expr  'g' -> g<S, void>@24:87 found=g@24:87 key=alias:G@25:26<S> adl-ns= routes=ord(::->g@24:87)
+26:3-26:4  type  'S' -> S@13:8 in=g1@26:6 routes=ord(::->S@13:8)
+26:1-26:2  template  'G' -> G@25:26 in=g1@26:6 routes=ord(::->G@25:26)
+27:36-27:37  type  'T' -> T@27:17 in=h@27:82
+27:33-27:35  expr  'dv' -> (dependent) in=h@27:82 held def=1+adl
+27:33-27:35  expr  'dv' def=dv@8:22
+27:33-27:35  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=h<S, 4>@27:82 adl-ns= routes=ord(::->dv@8:22)
+27:43-27:44  nns  'N' -> N@9:11 in=h@27:82 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+27:43-27:44  nns  'N' -> S::N@14:10 spec=h<S, 4>@27:82
+27:55-27:56  nns  'W' -> N::W@10:25 q=27:43 in=h@27:82 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
+27:55-27:56  nns  'W' -> S::N::W@15:28 spec=h<S, 4>@27:82
+27:64-27:65  type  'W' -> N::W@10:25 q=27:55 tilde=27:63 in=h@27:82
+27:64-27:65  type  'W' -> S::N::W@15:28 spec=h<S, 4>@27:82
+27:72-27:73  operator  ',' -> (dependent) in=h@27:82 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+27:72-27:73  operator  ',' -> (builtin) spec=h<S, 4>@27:82 how=builtin routes=none
+28:43-28:44  type  'T' -> T@28:17 in=H@28:26
+28:41-28:42  expr  'h' -> (dependent) in=H@28:26 held def=1+adl
+28:41-28:42  expr  'h' def=h@27:82
+28:41-28:42  expr  'h' -> h<S, 4>@27:82 found=h@27:82 spec=H@28:26 adl-ns= routes=ord(::->h@27:82)
+28:41-28:42  expr  'h' -> h<S, 4>@27:82 found=h@27:82 key=alias:H@28:26<S> adl-ns= routes=ord(::->h@27:82)
+29:3-29:4  type  'S' -> S@13:8 in=h1@29:6 routes=ord(::->S@13:8)
+29:1-29:2  template  'H' -> H@28:26 in=h1@29:6 routes=ord(::->H@28:26)
+32:42-32:43  type  'T' -> T@32:17 in=c@32:85
+32:39-32:41  expr  'dv' -> (dependent) in=c@32:85 held def=1+adl
+32:39-32:41  expr  'dv' def=dv@8:22
+32:39-32:41  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=c@32:85 adl-ns= routes=ord(::->dv@8:22)
+32:39-32:41  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 key=sat:c@32:85<S> adl-ns= routes=ord(::->dv@8:22)
+32:49-32:50  nns  'N' -> N@9:11 in=c@32:85 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+32:49-32:50  nns  'N' -> S::N@14:10 spec=c@32:85
+32:49-32:50  nns  'N' -> S::N@14:10 key=sat:c@32:85<S>
+32:61-32:62  nns  'W' -> N::W@10:25 q=32:49 in=c@32:85 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
+32:61-32:62  nns  'W' -> S::N::W@15:28 spec=c@32:85
+32:61-32:62  nns  'W' -> S::N::W@15:28 key=sat:c@32:85<S>
+32:70-32:71  type  'W' -> N::W@10:25 q=32:61 tilde=32:69 in=c@32:85
+32:70-32:71  type  'W' -> S::N::W@15:28 spec=c@32:85
+32:70-32:71  type  'W' -> S::N::W@15:28 key=sat:c@32:85<S>
+33:43-33:44  type  'T' -> T@33:17 in=C@33:26
+33:41-33:42  expr  'c' -> (dependent) in=C@33:26 held def=1+adl
+33:41-33:42  expr  'c' def=c@32:85
+33:41-33:42  expr  'c' -> c<S>@32:85 found=c@32:85 spec=C@33:26 adl-ns= routes=ord(::->c@32:85)
+33:41-33:42  expr  'c' -> c<S>@32:85 found=c@32:85 key=alias:C@33:26<S> adl-ns= routes=ord(::->c@32:85)
+34:3-34:4  type  'S' -> S@13:8 in=c1@34:6 routes=ord(::->S@13:8)
+34:1-34:2  template  'C' -> C@33:26 in=c1@34:6 routes=ord(::->C@33:26)
+35:40-35:41  type  'T' -> T@35:17 in=d@35:83
+35:37-35:39  expr  'dv' -> (dependent) in=d@35:83 held def=1+adl
+35:37-35:39  expr  'dv' def=dv@8:22
+35:37-35:39  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=d<S, void>@35:83 adl-ns= routes=ord(::->dv@8:22)
+35:47-35:48  nns  'N' -> N@9:11 in=d@35:83 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+35:47-35:48  nns  'N' -> S::N@14:10 spec=d<S, void>@35:83
+35:59-35:60  nns  'W' -> N::W@10:25 q=35:47 in=d@35:83 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
+35:59-35:60  nns  'W' -> S::N::W@15:28 spec=d<S, void>@35:83
+35:68-35:69  type  'W' -> N::W@10:25 q=35:59 tilde=35:67 in=d@35:83
+35:68-35:69  type  'W' -> S::N::W@15:28 spec=d<S, void>@35:83
+36:19-36:20  type  'S' -> S@13:8 in=d1@36:5 routes=ord(::->S@13:8)
+36:17-36:18  expr  'd' -> d<S, decltype(dv<S &>().~S())>@35:83 found=d@35:83 in=d1@36:5 adl-ns= routes=ord(::->d@35:83)
+keys  key=alias:C@33:26<S> rows=1 unaccounted=0 cert=1
+keys  key=alias:C@33:26<S> delegation=sat:c@32:85<S>
+keys  key=alias:C@33:26<S> place=written:template@34:1
+keys  key=alias:C@33:26<S> made=spec:33:41-33:42 expr 'c' -> c<S>@32:85 found=c@32:85 spec=C@33:26 adl-ns= routes=ord(::->c@32:85)
+keys  key=alias:C@33:26<S> root[0]=int[4]
+keys  key=alias:F@22:26<S> rows=1 unaccounted=0 cert=1
+keys  key=alias:F@22:26<S> place=written:template@23:1
+keys  key=alias:F@22:26<S> made=spec:22:41-22:42 expr 'f' -> f<S, void>@21:83 found=f@21:83 spec=F@22:26 adl-ns= routes=ord(::->f@21:83)
+keys  key=alias:F@22:26<S> root[0]=int[4]
+keys  key=alias:G@25:26<S> rows=1 unaccounted=0 cert=1
+keys  key=alias:G@25:26<S> place=written:template@26:1
+keys  key=alias:G@25:26<S> made=spec:25:41-25:42 expr 'g' -> g<S, void>@24:87 found=g@24:87 spec=G@25:26 adl-ns= routes=ord(::->g@24:87)
+keys  key=alias:G@25:26<S> root[0]=int[4]
+keys  key=alias:H@28:26<S> rows=1 unaccounted=0 cert=1
+keys  key=alias:H@28:26<S> place=written:template@29:1
+keys  key=alias:H@28:26<S> made=spec:28:41-28:42 expr 'h' -> h<S, 4>@27:82 found=h@27:82 spec=H@28:26 adl-ns= routes=ord(::->h@27:82)
+keys  key=alias:H@28:26<S> root[0]=int[4]
+keys  key=sat:c@32:85<S> rows=4 unaccounted=0 cert=1
+keys  key=sat:c@32:85<S> place=spec:expr@33:41 in=C@33:26
+keys  key=sat:c@32:85<S> made=spec:32:39-32:41 expr 'dv' -> dv<S &>@8:22 found=dv@8:22 spec=c@32:85 adl-ns= routes=ord(::->dv@8:22)
+keys  key=sat:c@32:85<S> made=spec:32:49-32:50 nns 'N' -> S::N@14:10 spec=c@32:85
+keys  key=sat:c@32:85<S> made=spec:32:61-32:62 nns 'W' -> S::N::W@15:28 spec=c@32:85
+keys  key=sat:c@32:85<S> made=spec:32:70-32:71 type 'W' -> S::N::W@15:28 spec=c@32:85
+keys  key=sat:c@32:85<S> root[0]=noexcept(dv<S &>().~S())
+token-less  27:26  builtin-conversion -> (builtin) in=h@27:82 spec=h<S, 4>@27:82 how=builtin
+token-less  36:10  builtin-conversion -> (builtin) in=d1@36:5 how=builtin

@@ -6102,7 +6102,11 @@ impl Sema<'_, '_> {
     /// The selected raw declaration is a witness to one member path. Keep
     /// the full lookup's evidence while its naming class is still available.
     fn note_forwarded_member_routes(&mut self, id: WrittenRefId, x: ExprId) {
-        if self.ast.written_refs.route_set_id(id).is_some() {
+        // `~B` of `t->N::B::~B()` with `using ::B;` in `N`: what the
+        // definition found is recorded and proves nothing (§18.16.9).
+        if self.ast.written_refs.route_set_id(id).is_some()
+            || self.ast.written_refs.def_only_routes(id).is_some()
+        {
             return;
         }
         let row = *self.ast.written_refs.get(id);

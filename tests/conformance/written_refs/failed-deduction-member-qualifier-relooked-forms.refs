@@ -68,7 +68,6 @@
 36:61-36:62  type  'B' -> N::B@34:21 q=36:58 in=dtor@36:25 def-only=dependent-object,base=unknown:qual(N@34:11->N::B@34:21)
 36:61-36:62  type  'B' -> SN::N::B@35:37 key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 failed
 36:65-36:66  type  'B' -> N::B@34:21 q=36:58 tilde=36:64 in=dtor@36:25 def-only=dependent-object,base=unknown:qual(N@34:11->N::B@34:21)
-36:65-36:66  type  'B' -> (unresolved) found=Z::~Z@10:8 key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 naming=Z@10:8 failed
 36:65-36:66  type  'B' -> SN::N::B@35:37 key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 failed
 36:56-36:58  operator  '->' -> (dependent) in=dtor@36:25 search=operator->:per-instantiation(member)
 36:56-36:58  operator  '->' -> (builtin) key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 how=builtin routes=none failed
@@ -99,7 +98,7 @@ keys  key=deduce:Out::m(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) te
 keys  key=deduce:Out::m(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 fail=sema_qualified_member_of_unrelated at=26:67
 keys  key=deduce:Out::m(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 place=written:expr@30:27
 keys  key=deduce:Out::m(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 discarded-only=candidate:Out::m(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0>@26:34 for=written:expr@30:27@30:22
-keys  key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 rows=6 unaccounted=0 failed cert=1
+keys  key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 rows=5 unaccounted=0 failed cert=1
 keys  key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 fail=sema_qualified_member_of_unrelated at=36:65
 keys  key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 place=written:expr@38:22
 keys  key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 discarded-only=candidate:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0>@36:25 for=written:expr@38:22@38:22
