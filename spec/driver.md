@@ -178,6 +178,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fcrash-diagnostics[=compiler\|all\|off]`, `-fno-crash-diagnostics` | whether an internal compiler error writes the crash reproducer (default on; `=off` and the negative turn it off, the last wins); see "Internal compiler errors" (WP-911) |
 | `-fcrash-diagnostics-dir=<dir>` | where the crash reproducer is written (default `$TMPDIR`, else `/tmp`) (WP-911) |
 | `-fkiln-crash-for-testing=<phase>` | hidden (kiln's tests): panic on purpose in `<phase>`; see "Internal compiler errors" (WP-911) |
+| `-fkiln-omit-completion-places-for-testing` | hidden (kiln's tests): the choice of a partial specialization made by a completion that no type names (`++p`, `p[1]`; spec/ast.md §18.14.12) gets no place of its own; see "Omitted completion places" (WP-5819) |
 | `-fkiln-host-call-test-handler` | hidden (kiln's tests only, not a supported interface): register the test host-call handler, which makes `__builtin_kiln_host_call` visible (spec/host-calls.md §7). An error with a precompiled header or module interface output (WP-1990) |
 | `-fkiln-bmi-kind=<1\|2>` | hidden (kiln's tests and measurements): the kind of module file `--precompile` / `-fmodule-output` writes. `1`: the source capsule only; `2` (the default): the capsule plus the carried constant results when at least one is carried, else kind 1. `-v` names the kind written and why (spec/modules.md §11.11). Any other value is `invalid value`; the last one wins (WP-985) |
 | `-fkiln-discard-trials-log=<path>`, `-fkiln-discard-trials-skip=<path>` | hidden (kiln's tests and measurements): the two passes of the discarded-only marks' over-mark check (spec/ast.md §18.14.14); `-log` writes the identity of every overload trial, `D|` discarded or `V|` viable, and `-skip` reads such a log and skips every trial that was discarded and never viable. Outside the PCH identity and an implicit module's cache key; the last one (with `-fkiln-discard-marks=`) wins (WP-5127) |
@@ -1953,11 +1954,13 @@ The `<built-in>` buffer is `kiln_pp::build_predefines(base, cfg, -D/-U)`.
 (`19` or `22`), `kiln++ -E -dM` matches `clang++-N -E -dM` except for
 these intended classes:
 
-- GCC 14's P1467 extended-float limit macros (`__BFLT16_*`,
-  `__FLT32/64/128/32X/64X_*`, `__FLT16_IS_IEC_60559__`; WP-361/380), plus
-  from C++23 under default libstdc++ the P1467 alias macros
+- the 102 extended floating-point macros of GCC, which clang does not
+  define: in every mode the 97 limit macros (`__BFLT16_*`,
+  `__FLT32/64/128/32X/64X_*`, `__FLT16_IS_IEC_60559__`; WP-361/380), and
+  from C++23 under default libstdc++ the 5 P1467 alias macros
   (`__STDCPP_FLOAT16_T__`, `__STDCPP_FLOAT32_T__`, `__STDCPP_FLOAT64_T__`,
-  `__STDCPP_FLOAT128_T__`, `__STDCPP_BFLOAT16_T__`);
+  `__STDCPP_FLOAT128_T__`, `__STDCPP_BFLOAT16_T__`). Their values are those
+  of g++ 13.3 (below);
 - `__cpp_*` feature-test macros match `clang++-22`'s set at every compat
   level (`docs/STANDARD_SUPPORT.md`), omitting P2786's removed
   `__cpp_trivial_relocatability`, and in `-std=c++26` defining kiln's
@@ -1973,8 +1976,26 @@ these intended classes:
   `22.1.8 (1~deb13u4)` for `-fclang-compat=22`).
 
 Pinned by `predefines_match_clang_except_intended_classes` in
-`crates/kiln_driver/tests/driver.rs` across `-std=c++17`, `-std=c++20`,
-`-std=c++23`, and `-std=c++26` against `clang++-19` and `clang++-22`.
+`crates/kiln_driver/tests/driver.rs` against `clang++-19` and `clang++-22`,
+in 32 configurations (`predefine_configs`): C++17, C++20, C++23 and C++26,
+each as `-std=c++NN` and as `-std=gnu++NN`, with and without `-fPIC`, on
+`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (WP-5911). The
+intended classes do not depend on the dialect. The same test requires
+`linux` and `unix` in the GNU dialect alone, `__STRICT_ANSI__` in the strict
+one alone, and `__PIE__` only without `-fPIC`.
+
+**Values of the extended floating-point macros (WP-5911).** libstdc++'s
+`<limits>`, `<cmath>`, `<charconv>` and `<format>` choose their `_FloatN`
+parts by these macros, so they have the values that g++ 13.3 gives them (g++
+14.2 gives the same). Pinned by `extended_float_predefines_have_gcc_13_values`
+in `crates/kiln_driver/tests/driver.rs`: all 102, from the output of
+`g++-13 -std=gnu++23 -dM -E` on x86-64
+(`tests/fixtures/extended_float_predefines_gcc13_x86_64.txt`), at
+`-fclang-compat=19` and `22`, for `c++` and `gnu++` 17, 20 and 23, on both
+targets; and that the alias macros are absent below C++23. On AArch64
+`_Float64x` has another format, so the test leaves out the 16 `__FLT64X_*`
+macros there; `conformance/basic.extended.fp/float-nx-aarch64.cpp` covers
+that type.
 
 The layout follows clang:
 
@@ -4766,6 +4787,26 @@ and `codegen`.
 - An unknown phase is `invalid value`. The flag is not listed in
   `--help`.
 
+### Omitted completion places
+
+The hidden `-fkiln-omit-completion-places-for-testing` (WP-5819) gives the
+tests of keys with a bare missing place (spec/ast.md §18.14.12) a program
+that has one. While it is on, a check that completes a class at a token
+without a type (`++p`, `p[1]`, pointer arms of `?:`) does not collect the
+choices made there, so a choice no enclosing construct holds is `unplaced`.
+
+- It can only take a place away: a key can lose its certificate and its
+  `unaccounted` count can rise; no key gains a certificate and no count
+  falls. A program without such a completion has the same dump.
+- It has no value and no effect without `-fkiln-written-ref-keys`. It is
+  not listed in `--help`.
+- It never reaches a compile without it. A PCH snapshot made with it has the
+  identity component "written-reference completion places" (spec/pch.md), and
+  a module file has the fingerprint field `completion-places`
+  (spec/modules.md §11.4), so a compile that differs in the option replays
+  the header, also with `-fno-validate-pch`, and refuses the module file. The
+  module cache keeps such a build apart.
+
 ## `-v`, `--version`, `--help`
 
 - `--version` prints to standard output:
@@ -4779,12 +4820,13 @@ and `codegen`.
   Build: <12 digits> (<commit>)
   ```
 
-  The `Build:` line is always the last (WP-5749): the first 12 digits of
-  the build identity ("Build identity") and `GIT_SHA` when it is known, or
-  `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
-  (WP-1016) names the installation "LLVM discovery"
-  selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
-  22)`. It never says `clang version` (the identity rule, "Identity").
+  The `Build:` line is always the last (WP-5749): the first 12 digits of the
+  build identity ("Build identity") and `GIT_SHA`, or `(unknown)` when the
+  build found no commit (WP-6076); without an identity `Build: none`. `-v`
+  has the identity in full. The `LLVM backend:` line (WP-1016) names the
+  installation "LLVM discovery" selected; with none, `LLVM backend: none
+  (kiln supports LLVM 19 and 22)`. It never says `clang version` (the
+  identity rule, "Identity").
 
 - `-v` prints the same to standard error, plus the selected clang
   compatibility level and its source (`Clang compat: <major> (flag|program
@@ -4811,7 +4853,8 @@ and `codegen`.
   evaluation, kiln development, information). `[kiln]` opens the
   description of an option clang does not have. It is a summary: this
   section's "Options" is the complete list, and hidden options
-  (`--driver-mode=`, `-fkiln-crash-for-testing=`) are not in it.
+  (`--driver-mode=`, `-fkiln-crash-for-testing=`,
+  `-fkiln-omit-completion-places-for-testing`) are not in it.
 - Every option `--help` names is accepted: a unit test expands each
   listed form (`[...]` with and without, `<...>` with a sample value),
   parses it with an input, and requires no argument error and no
@@ -4832,14 +4875,73 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
 - `MAJOR`, `MINOR`, `PATCH` are `__KILN_MAJOR__`, `__KILN_MINOR__`,
   `__KILN_PATCH__` ("Predefines") and `MAJOR` names the installed
   resource directory `lib/kiln/<major>` ("Installation layout");
-- `GIT_SHA` is the 12-digit commit the binary was built from, recorded
-  by `crates/kiln_driver/build.rs`: `$KILN_GIT_SHA` at build time when it
-  is 7-40 hex digits, else `git rev-parse --short=12 HEAD` when the
-  workspace is the root of a git work tree (a source archive unpacked
-  inside another repository does not take that repository's commit),
-  else none; a build without git or `.git` records nothing and succeeds.
-  `long_version()` is `<v> (<sha>)`. The identity text is "Identity"
+- `GIT_SHA` is the 12-digit commit the binary was built from, recorded by
+  `crates/kiln_driver/build.rs`: `$KILN_GIT_SHA` at build time when it is
+  7-40 hex digits, else `git rev-parse --short=12 HEAD` when the workspace
+  is the root of a git work tree (a source archive unpacked inside another
+  repository does not take that repository's commit), else none, which
+  `--version` and a crash report call `unknown`; a build without git or
+  `.git` succeeds. `$KILN_GIT_SHA` wins in each case. The commit is right
+  after each commit, checkout, reset, merge, rebase or other update of
+  `HEAD`, except the limits in "When the commit is read" below (WP-6076).
+  A build without such an update runs no script and compiles nothing,
+  except the runs named there. `long_version()` is
+  `<v> (<sha>)` or `<v> (unknown)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
+
+### When the commit is read
+
+`git_commit` (`crates/kiln_driver/src/git_commit.rs`, WP-6076) finds the
+commit for the build script, and the files whose change makes cargo run
+the script again. Only paths that exist are named: cargo runs a script
+on every build while a named path is missing. `git rev-parse --git-path`
+gives the paths. A submodule has all of them for itself. A linked work
+tree has only its own `HEAD` (with `reftable`, one `tables.list`); the
+branch's file, `packed-refs` and the reflog are the repository's, shared
+by its work trees.
+
+| Case | Watched |
+|---|---|
+| always, except with `reftable` | `HEAD`: a checkout, a commit on a detached `HEAD` |
+| the branch has a file (`refs/heads/<branch>`) | the file; `git pack-refs` and `git gc` remove it, which runs the script once more |
+| the branch is only in `packed-refs` | `packed-refs`, and the branch's reflog (`logs/refs/heads/<branch>`), to which git appends each update from any work tree |
+| only in `packed-refs`, without a reflog, or no commit yet | `packed-refs` if there is one, and the nearest directory above the branch's file |
+| the `reftable` format | only `reftable/tables.list` of the work tree and of the repository; its `HEAD` file never changes |
+
+The reflog is the branch's and not `HEAD`'s, which does not record an
+update of the branch from another work tree. A directory is also shared: a
+new or changed branch in it runs the script although `HEAD` is the same,
+until the branch's next commit gives it a file. With `reftable` that is so
+for each update of any branch in any work tree. `git reflog expire`
+rewrites the reflog and costs one run. A commit made while kiln is being
+built is in the next build.
+
+`git` is asked about the repository the sources are in: `GIT_DIR`,
+`GIT_WORK_TREE` and `GIT_COMMON_DIR` do not count, which a hook of another
+repository has set. So a checkout of kiln whose git directory only these
+variables name has no commit of its own: such a build sets `KILN_GIT_SHA`.
+Not seen until something else runs the script: a source tree that
+becomes a git repository (or in which git starts to work) after the
+build, a linked work tree or a submodule whose `.git` file is taken away
+after the build, and a symbolic ref between `HEAD` and the branch that
+is pointed at another branch.
+
+Two more limits; WP-6177 is to remove them, and until then such a build
+sets `KILN_GIT_SHA`:
+
+- Names that are not UTF-8. While `HEAD` names a branch whose name is
+  not, only `HEAD` is watched (without `reftable`): no commit on the
+  branch is seen, also not after `git pack-refs`, and the old commit
+  stays. The script before WP-6076 watched `packed-refs` too and named
+  the right commit again after `git pack-refs`. A work tree has no
+  commit (`unknown`) when its own path is not UTF-8, as before, or, for
+  a linked one, when the path of its main repository is not; there the
+  script before WP-6076 found the commit.
+- `HEAD` kept as a symbolic link (git's `core.preferSymlinkRefs`): a
+  checkout of another branch is not seen, because the file the link
+  points to is what is looked at. A later commit on that branch is seen
+  only if the branch of the last build had a file then, and was not only
+  in `packed-refs`. It was so before WP-6076.
 
 ### Build identity
 

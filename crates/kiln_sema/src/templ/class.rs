@@ -152,21 +152,12 @@ impl Sema<'_, '_> {
             c = self.ast.decls.get(x).ctx();
         }
         for x in chain.into_iter().rev() {
-            let s = match self.kind_of(x) {
-                DeclKind::CXXRecord => {
-                    // A class whose scope the context enters is read
-                    // (trait read sets, spec/ast.md §18.14.11).
-                    self.note_class_read(x);
-                    Scope::new(ScopeKind::Record, Some(self.ast.definition(x).unwrap_or(x)))
-                }
-                DeclKind::Namespace => Scope::new(ScopeKind::Namespace, Some(x)),
-                DeclKind::LinkageSpec | DeclKind::Export => {
-                    Scope::new(ScopeKind::LinkageSpec, Some(x))
-                }
-                // A local class's context (WP-070b): its function's
-                // scope is gone; lookup sees only the enclosing namespaces.
-                _ => continue,
-            };
+            let Some(s) = self.reentered_scope(x) else { continue };
+            if s.kind == ScopeKind::Record {
+                // A class whose scope the context enters is read
+                // (trait read sets, spec/ast.md §18.14.11).
+                self.note_class_read(x);
+            }
             self.scopes.push(s);
         }
         let saved_ctx = self.ctx;
@@ -920,7 +911,7 @@ impl Sema<'_, '_> {
                             self.key_scope_set_spelling_root(k, u);
                         }
                     } else {
-                        self.key_scope_poison_missing_root(k);
+                        self.key_scope_note_missing_root(k);
                     }
                 } else if (r.is_err() || sfinae_trapped) && self.inst.stack.is_sfinae() {
                     self.replay_member_alias_type_rows(k, &pairs, true);
@@ -4563,7 +4554,12 @@ impl Substituter<'_, '_, '_> {
                 self.function_decl(m, DeclaratorContext::Member, None)?
             }
             DeclKind::UnresolvedUsingTypename => return self.member_using_typename(m, loc),
-            DeclKind::Typedef | DeclKind::TypeAlias => self.typedef_decl(m)?,
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                let mark = self.sema.begin_member_alias();
+                let alias = self.typedef_decl(m);
+                self.sema.end_member_alias(mark);
+                alias?
+            }
             DeclKind::StaticAssert => {
                 self.static_assert_decl(m)?;
                 return Ok(None);
@@ -4635,10 +4631,15 @@ impl Substituter<'_, '_, '_> {
                 self.member_explicit_class_spec(m)?
             }
             DeclKind::CXXRecord => self.member_class_decl(m)?,
-            DeclKind::ClassTemplate
-            | DeclKind::FunctionTemplate
-            | DeclKind::VarTemplate
-            | DeclKind::TypeAliasTemplate => self.member_template(m)?,
+            DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate => {
+                self.member_template(m)?
+            }
+            DeclKind::TypeAliasTemplate => {
+                let mark = self.sema.begin_member_alias();
+                let alias = self.member_template(m);
+                self.sema.end_member_alias(mark);
+                alias?
+            }
             // No other kind is in a class's member list
             // ([class.mem.general]/1): namespace-scope declarations
             // (`TranslationUnit`, `Namespace`, `NamespaceAlias`,

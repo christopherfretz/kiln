@@ -157,6 +157,19 @@ enum QualifiedFriendMatch {
     Diagnosed,
 }
 
+/// What a qualified friend function is matched against in a namespace when
+/// it may name a function template specialization
+/// ([`Sema::qualified_ns_friend_templates`]).
+pub(crate) enum NsFriendTemplates {
+    /// It redeclares this non-template function ([temp.friend]/1.2).
+    Function(DeclId),
+    /// It would redeclare the second declaration, which the first, a
+    /// using-declaration's shadow, names ([namespace.udecl]/10).
+    Using(DeclId, DeclId),
+    /// The function templates to deduce from, none at all included.
+    Templates(Vec<DeclId>),
+}
+
 /// The bound on [`ClassifyMemo`]'s entries: the table is cleared when
 /// full, so it never holds more than this many results.
 const CLASSIFY_MEMO_MAX: usize = 4096;
@@ -4805,7 +4818,12 @@ impl Sema<'_, '_> {
     /// The innermost namespace (or the translation unit) enclosing the
     /// current context.
     pub(crate) fn enclosing_namespace(&self) -> Option<DeclId> {
-        let mut ns = self.ctx;
+        self.namespace_around(self.ctx)
+    }
+
+    /// The innermost namespace that is or encloses context `ns`, past a
+    /// linkage specification or an `export` block.
+    pub(crate) fn namespace_around(&self, mut ns: DeclId) -> Option<DeclId> {
         for _ in 0..10_000 {
             if matches!(
                 self.ast.decls.get(ns).kind(),
@@ -8624,7 +8642,8 @@ impl Sema<'_, '_> {
     /// ("redefinition of default argument"; the redeclaration is then
     /// invalid, the second result), one given earlier is inherited.
     /// Declarations in different scopes (a block-scope redeclaration of
-    /// a namespace-scope function) have distinct sets. Then, with
+    /// a namespace-scope function, or of one declared in another block of
+    /// the same function) have distinct sets. Then, with
     /// `trailing`, every parameter after one with a default argument
     /// needs one (clang checks no redeclaration of an invalid function:
     /// `void f(int, int = (int)"s"); void f(int = 1, int);` reports only
@@ -8659,23 +8678,18 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut redefined = false;
-        let cur = self.ctx;
         let old = prev.and_then(|p| {
+            if block {
+                return self.redecl_in_block(p);
+            }
             self.ast.redecls_of(p).find(|&r| {
-                if block {
-                    self.ast.decls.lexical_ctx(r) == Some(cur)
-                } else {
-                    !self.lexically_local(r)
-                        && target.is_none_or(|t| {
-                            let home =
-                                |c: DeclId| self.ast.primary_context(self.ast.redecl_context(c));
-                            let t = home(t);
-                            !matches!(
-                                self.kind_of(t),
-                                DeclKind::Namespace | DeclKind::TranslationUnit
-                            ) || self.ast.decls.get(r).ctx().is_some_and(|c| home(c) == t)
-                        })
-                }
+                !self.lexically_local(r)
+                    && target.is_none_or(|t| {
+                        let home = |c: DeclId| self.ast.primary_context(self.ast.redecl_context(c));
+                        let t = home(t);
+                        !matches!(self.kind_of(t), DeclKind::Namespace | DeclKind::TranslationUnit)
+                            || self.ast.decls.get(r).ctx().is_some_and(|c| home(c) == t)
+                    })
             })
         });
         if let Some(o) = old {
@@ -8822,6 +8836,19 @@ impl Sema<'_, '_> {
         let msg =
             self.diag(DiagId::sema_default_arg_makes_ctor_special, at).arg(kind).with_note(note);
         self.emit(msg);
+    }
+
+    /// The latest declaration of the entity of `p` in the innermost open
+    /// block. The block is the scope, not the declaration context: every
+    /// block of a function has the function as its context. An
+    /// instantiated body opens the same scopes as a parsed one.
+    fn redecl_in_block(&self, p: DeclId) -> Option<DeclId> {
+        let block = self.scopes.iter().rev().find(|s| s.is_local())?;
+        let entity = self.ast.first(p);
+        let named = block.locals.iter().rev().map(|&(_, d, _)| d);
+        // Operators and literal operators.
+        let other = block.local_names.iter().rev().map(|&(_, d)| d);
+        named.chain(other).find(|&d| self.ast.first(d) == entity)
     }
 
     /// True if `d` was declared inside a function body.
@@ -11897,6 +11924,63 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// What a qualified friend `name` of the non-template function type
+    /// `new.ty` is matched against in namespace `q` ([temp.friend]/1): a
+    /// non-template function it redeclares, else the function templates a
+    /// specialization is deduced from ([`Self::match_qualified_ns_friend`]
+    /// has the lookup rules; hidden friends are found by both).
+    pub(crate) fn qualified_ns_friend_templates(
+        &mut self,
+        q: DeclId,
+        name: DeclName,
+        new: NewFn,
+    ) -> NsFriendTemplates {
+        if name.as_operator().is_some_and(|o| is_global_alloc_op(Some(o)))
+            && self.kind_of(self.ast.redecl_context(q)) == DeclKind::TranslationUnit
+        {
+            self.declare_global_new_delete();
+        }
+        let mut found = self.lookup_in_dn(q, name, LookupKind::Ordinary).found;
+        for x in self.ast.lookup_local(q, name).iter().collect::<Vec<_>>() {
+            if !found.contains(&x)
+                && self.kind_of(x) != DeclKind::UsingShadow
+                && !self.is_dependent_friend_fn(x)
+            {
+                found.push(x);
+            }
+        }
+        let mut templates = Vec::new();
+        for x in found {
+            if self.kind_of(x) == DeclKind::UsingShadow {
+                if let Some(t) = self.friend_shadow_matches(x, Some(new)) {
+                    return NsFriendTemplates::Using(x, t);
+                }
+            } else if self.is_undeclared_pattern_friend_fn(x)
+                || self.clang_compat < 22
+                    && (self.missing_typename_fns.contains(&x)
+                        || self
+                            .pattern_of(x)
+                            .is_some_and(|p| self.missing_typename_fns.contains(&p)))
+            {
+            } else if self.kind_of(x) == DeclKind::FunctionTemplate {
+                templates.push(x);
+            } else if let Some(f) = self.corresponding_valid_fn(x, new) {
+                return NsFriendTemplates::Function(f);
+            }
+        }
+        NsFriendTemplates::Templates(self.function_templates_in(&templates))
+    }
+
+    /// The function a friend declarator `d` of type `ty` declares, for
+    /// [`Self::qualified_ns_friend_templates`].
+    pub(crate) fn friend_new_fn(&mut self, ty: QualType, d: &Declarator) -> NewFn {
+        NewFn {
+            requires: d.trailing_requires,
+            enable_if: self.new_fn_enable_if(&d.attrs),
+            ..NewFn::plain(ty)
+        }
+    }
+
     /// The direct table includes hidden friends, even when the
     /// signature-indexed redeclaration search would skip them.
     fn note_qualified_friend_lookup_miss(&mut self, q: DeclId, dname: DeclName, loc: Loc) {
@@ -11968,7 +12052,7 @@ impl Sema<'_, '_> {
 
     /// Emits "cannot befriend target of using declaration" at `loc` with notes
     /// on target `t` and using-shadow `s`.
-    fn emit_friend_using_target(&self, s: DeclId, t: DeclId, loc: Loc) {
+    pub(crate) fn emit_friend_using_target(&self, s: DeclId, t: DeclId, loc: Loc) {
         let msg = self
             .diag(DiagId::sema_using_decl_friend, loc)
             .with_note(self.diag(DiagId::note_using_decl_target, self.ast.decls.get(t).loc()))
@@ -20744,6 +20828,11 @@ impl Sema<'_, '_> {
             }
         }
         attrs.extend(transparent);
+        match use_ {
+            TagUse::Friend => self.merge_friend_attrs(d, &mut attrs),
+            TagUse::Declaration | TagUse::Definition => self.take_held_friend_attrs(d, &mut attrs),
+            TagUse::Reference => {}
+        }
         if matches!(use_, TagUse::Declaration | TagUse::Definition) {
             self.finish_visibility_attrs(d, &mut attrs, true, !explicit_inst);
         }

@@ -433,8 +433,9 @@ Outside `__cpp_*`, kiln also predefines `__KILN__`, `__KILN_MAJOR__` and
 macros (`__STDCPP_FLOAT16_T__` ... `__STDCPP_BFLOAT16_T__` from C++23, plus the
 `__FLT32_*__`, `__FLT64_*__`, `__FLT128_*__`, `__FLT32X_*__`, `__FLT64X_*__`,
 `__BFLT16_*__` limits and `__FLT16_IS_IEC_60559__` in every mode) that
-libstdc++ keys `std::float32_t` and friends on (spec/pp.md); clang 22 defines
-none of them. Tests: `conformance/cpp.predefined/static-assert-macro-cxx11.cpp` and
+libstdc++ keys `std::float32_t` and friends on (spec/pp.md), with g++ 13.3's
+values (spec/driver.md "Predefines"); clang 22 defines none of them. Tests:
+`conformance/cpp.predefined/static-assert-macro-cxx11.cpp` and
 `static-assert-constexpr-macros-cxx{14,17,20}.cpp`.
 
 kiln no longer advertises a macro without the feature: `__cpp_auto_cast` (P0849),

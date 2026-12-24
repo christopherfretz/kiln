@@ -2246,8 +2246,11 @@ fn kind2_declaration_image_fallback() {
 
 /// The source capsule remains usable when its declaration image is older:
 /// also the version 225 of a kiln that had the same layout and another
-/// lookup for a template's defaulted comparison (WP-5557), and 231, the last
-/// version without definition-only routes (WP-5764).
+/// lookup for a template's defaulted comparison (WP-5557), 231, the last
+/// version without definition-only routes (WP-5764), 238, the last one whose
+/// key accounts lack the charge of a bare missing place (WP-5838), 262, the
+/// last one without the candidates of a call (WP-5763), and 263, whose keys
+/// lack the place of a completion no type names (WP-5819).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2255,7 +2258,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, version - 1] {
+    for older in [225, 231, 238, 242, 262, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
@@ -2509,6 +2512,71 @@ fn the_text_of_another_builds_module_file_is_not_enough() {
         let o = import(&other, main);
         assert_eq!(o.code, 1, "{main}: {}", o.stderr);
         assert!(o.stderr.contains("written by another build of kiln"), "{main}: {}", o.stderr);
+    }
+}
+
+/// WP-5997: a module as a kiln wrote it whose lookup in `S::f` stopped at the
+/// linkage specification: `cv` and the image's `S::f` hold the call of
+/// `g(int)`, the capsule's text says `g(1.5)`, which means `M::g`. The file
+/// is built from `g(1  )`, so that no offset moves, and gets the constants
+/// version of that kiln, 12.
+fn setup_stopped_at_block(name: &str, compat: &str) -> scratch::ScratchDir {
+    use kiln_pp::bmi;
+    let d = scratch(name);
+    let unit = "export module m;\n\
+                export extern \"C++\" { struct S { static constexpr int f(); }; }\n\
+                export constexpr int g(int) { return 1; }\n\
+                namespace M { constexpr int g(double) { return 2; } }\n\
+                using namespace M;\n\
+                extern \"C++\" { constexpr int S::f() { return g(1  ); } }\n\
+                export constexpr int cv = S::f();\n";
+    std::fs::write(d.join("m.cppm"), unit).unwrap();
+    ok(&d, &[compat, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    source.text = source.text.replace("g(1  )", "g(1.5)");
+    let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+    constants.bytes[4..8].copy_from_slice(&12_u32.to_le_bytes());
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    d
+}
+
+/// WP-5997: the importer that replays such a module, here one that names this
+/// build, does not take the stored constant, 1: the constants version is above
+/// 12, so `cv` is computed from the text again, like the body, and both are 2.
+/// A module file that names another build is refused before that (WP-5749).
+#[test]
+fn lookup_past_a_block_recomputes_the_stored_constant_of_an_older_file() {
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let d = setup_stopped_at_block("stopped-at-block-replay", compat);
+        std::fs::write(
+            d.join("u.cpp"),
+            "import m;\nstatic_assert(cv == 2);\nstatic_assert(S::f() == 2);\n",
+        )
+        .unwrap();
+        ok(&d, &[compat, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+    }
+}
+
+/// WP-5997: the declaration image of such a module (version 238 is the last
+/// one) is refused and the module replayed.
+#[test]
+fn lookup_past_a_block_refuses_an_older_image() {
+    use kiln_pp::bmi;
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let d = setup_stopped_at_block("stopped-at-block-image", compat);
+        let mut c = bmi::read_file(&d.join("m.pcm")).unwrap();
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&238_u32.to_le_bytes());
+        std::fs::write(d.join("m.pcm"), bmi::write(&c)).unwrap();
+        std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(S::f() == 2);\n").unwrap();
+        let args =
+            [compat, "-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"];
+        let o = kiln(&d, &args);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        let why = format!("replayed 'm': its declaration image version is 238, expected {version}");
+        assert!(o.stderr.contains(&why), "{}", o.stderr);
     }
 }
 
