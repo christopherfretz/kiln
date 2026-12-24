@@ -2581,7 +2581,9 @@ report and errors; `run_front_end` calls it with
   which order those that need code start, or says why the unit has no such
   answer (spec/ast.md §25.7: the answer, its limits, the refusals). It
   needs no option set before the parse; with `static_init_facts` on it
-  evaluates nothing again.
+  evaluates nothing again. Without the option the call's `late` is a
+  superset of the option's; equal on every other field (spec/ast.md
+  §25.7).
 
 **Digest the tree before the call.** It uses the unit up, so a read after
 it, or a view kept across it, does not compile. It can add to the unit:
