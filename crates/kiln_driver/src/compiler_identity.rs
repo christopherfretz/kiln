@@ -2,6 +2,8 @@
 
 mod elf;
 
+pub(crate) use elf::GccDriver;
+
 use std::cell::OnceCell;
 use std::fs;
 use std::io;
@@ -274,7 +276,7 @@ impl CommandProgram {
     }
 
     /// What the file says about itself when it is a GCC driver.
-    pub(crate) fn gcc_driver(&self) -> Option<&elf::GccDriver> {
+    pub(crate) fn gcc_driver(&self) -> Option<&GccDriver> {
         match self.file(self.real().ok()?) {
             Ok(elf::Driver::Gcc(driver)) => Some(driver),
             _ => None,

@@ -41,10 +41,20 @@ pub fn gcc_driver(version: &str, triple: &str) -> Vec<u8> {
 /// [`gcc_driver`] with the line it was `configured` with, the one `-v`
 /// prints. An empty one is a driver that does not store it.
 pub fn configured_gcc_driver(version: &str, triple: &str, configured: &str) -> Vec<u8> {
+    packaged_gcc_driver(version, triple, configured, "(GCC) ")
+}
+
+/// [`configured_gcc_driver`] with its `package` version.
+pub fn packaged_gcc_driver(
+    version: &str,
+    triple: &str,
+    configured: &str,
+    package: &str,
+) -> Vec<u8> {
     let rodata = format!(
         "gcc driver version %s %sexecuting gcc version %s\n\0%s %s%s\n\0\0\0{version}\0\
          Configured with: %s\n\0Thread model: %s\n\0gcc version %s %s\n\0\
-         13\x002.1.0\0{triple}\0{configured}\0"
+         13\x002.1.0\0{triple}\0{configured}\0{package}\0"
     );
     elf(rodata.as_bytes())
 }

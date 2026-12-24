@@ -37,6 +37,9 @@ pub(crate) struct GccDriver {
     /// `Configured with: `. `None` when no string looks like one, or
     /// several do.
     pub(crate) configured: Option<String>,
+    /// The package version that `--version` prints is Debian's or
+    /// Ubuntu's.
+    pub(crate) debian: bool,
 }
 
 impl GccDriver {
@@ -108,6 +111,7 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
             configure_lines += 1;
             driver.configured = Some(String::from_utf8_lossy(string).into_owned());
         }
+        driver.debian |= string.starts_with(b"(Debian ") || string.starts_with(b"(Ubuntu ");
         if read_version_next {
             version =
                 Some(version_triplet(string).filter(|&(major, _, _)| expected == Some(major)));

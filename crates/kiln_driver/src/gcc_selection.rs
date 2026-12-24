@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::args::{Args, is_compiler_launcher, program_basename};
-use crate::compiler_identity::{CommandProgram, UnknownReason};
+use crate::compiler_identity::{CommandProgram, GccDriver, UnknownReason};
 use crate::toolchain::{
     GccInstall, StdLib, Target, Toolchain, gcc_libstdcxx_dirs, gcc_version_key, scan_gcc,
 };
@@ -55,8 +55,8 @@ pub enum ProgramGccUnused {
     /// own or in the command's sysroot, by the line that the driver was
     /// configured with.
     HeadersElsewhere {
-        /// The other directory that they are in. `None` when the line is
-        /// missing or does not tell.
+        /// The other directory that they are in. `None` when the line and
+        /// the sysroot do not tell.
         dir: Option<PathBuf>,
     },
     /// There is no GCC installation below the driver's prefix.
@@ -89,7 +89,7 @@ impl fmt::Display for ProgramGccUnused {
                 write!(f, "it is configured to have its C++ headers in '{}'", dir.display())
             }
             Self::HeadersElsewhere { dir: None } => {
-                f.write_str("its configure line does not tell where its C++ headers are")
+                f.write_str("kiln cannot tell where its C++ headers are")
             }
             Self::NoInstallation { prefix } => {
                 write!(f, "no GCC installation below '{}'", prefix.display())
@@ -202,7 +202,7 @@ pub(crate) struct ProgramGcc {
     pub(crate) sysroot_headers: Option<Vec<PathBuf>>,
 }
 
-/// The configure line does not tell where the C++ headers are.
+/// It is not proven where the C++ headers are.
 const HEADERS_UNKNOWN: ProgramGccUnused = ProgramGccUnused::HeadersElsewhere { dir: None };
 
 /// The options of the line a GCC was configured with that say where its
@@ -291,21 +291,22 @@ impl HeaderOptions {
     }
 }
 
-/// Where `gcc`, below `prefix`, has its C++ headers, from the line it was
-/// `configured` with. There are three answers, and whatever is not proven
-/// is the last one:
+/// Where `gcc`, below `prefix`, has its C++ headers, from the line that its
+/// `driver` was configured with. There are three answers, and whatever is
+/// not proven is the last one:
 ///
 /// - `Ok(None)`: the installation's own directory;
 /// - `Ok(Some(dirs))`: the GCC has them in its sysroot, and these are the
 ///   ones below the command's `sysroot`, as the driver lists them;
-/// - `Err`: another directory, or the line does not tell.
+/// - `Err`: another directory, or it is not proven.
 fn header_dirs(
-    configured: Option<&str>,
+    driver: &GccDriver,
     gcc: &GccInstall,
     prefix: &Path,
     sysroot: Option<&str>,
     target: &Target,
 ) -> Result<Option<Vec<PathBuf>>, ProgramGccUnused> {
+    let configured = driver.configured.as_deref();
     let options = configured.and_then(HeaderOptions::parse).ok_or(HEADERS_UNKNOWN)?;
     let Some(dir) = &options.dir else {
         if options.version_specific {
@@ -320,7 +321,10 @@ fn header_dirs(
     }
     let in_sysroot = options.dir_in_sysroot(dir)?;
     if let (Some(path), Some(sysroot)) = (in_sysroot, sysroot) {
-        return dirs_in_sysroot(sysroot, path, gcc, target).map(Some).ok_or(HEADERS_UNKNOWN);
+        // Only Debian's change to GCC's `configure` accepts `/`.
+        let debian = driver.debian || options.sysroot.as_deref() == Some("/");
+        let dirs = dirs_in_sysroot(sysroot, path, gcc, target, debian);
+        return dirs.map(Some).ok_or(HEADERS_UNKNOWN);
     }
 
     // A GCC that was moved finds a directory of its prefix below the new
@@ -345,13 +349,15 @@ fn header_dirs(
 
 /// The C++ directories at `path` below `sysroot`, none if there is no
 /// such directory. The target's directory is `<path>/<triple>` in GCC, and
-/// Debian's GCC has it beside `c++` (`/usr/include/<multiarch>/c++/14`).
-/// `None` if both exist: the driver's file does not say which GCC it is.
+/// `debian`'s has it beside `c++` (`/usr/include/<multiarch>/c++/14`).
+/// `None` if the sysroot has the other one: this GCC does not read it, or
+/// it is a Debian GCC that is not known to be one.
 fn dirs_in_sysroot(
     sysroot: &str,
     path: &str,
     gcc: &GccInstall,
     target: &Target,
+    debian: bool,
 ) -> Option<Vec<PathBuf>> {
     let sysroot = sysroot.strip_suffix('/').unwrap_or(sysroot);
     let base = PathBuf::from(format!("{sysroot}{path}"));
@@ -362,11 +368,10 @@ fn dirs_in_sysroot(
     let multiarch = path.split_once("/c++/").map(|(include, version)| {
         PathBuf::from(format!("{sysroot}{include}/{}/c++/{version}", target.multiarch))
     });
-    let target_dir = match multiarch.filter(|dir| dir.is_dir()) {
-        Some(_) if nested.is_dir() => return None,
-        Some(dir) => dir,
-        None => nested,
-    };
+    let (target_dir, other) = if debian { (multiarch?, Some(nested)) } else { (nested, multiarch) };
+    if other.is_some_and(|dir| dir.is_dir()) {
+        return None;
+    }
     let backward = base.join("backward");
     Some(vec![base, target_dir, backward])
 }
@@ -430,8 +435,7 @@ pub(crate) fn program_gcc(
         });
     match (gcc, stored.first().copied().or(suffix)) {
         (Some(gcc), _) => {
-            let configured = driver.configured.as_deref();
-            let sysroot_headers = header_dirs(configured, &gcc, prefix, sysroot, target)?;
+            let sysroot_headers = header_dirs(driver, &gcc, prefix, sysroot, target)?;
             Ok(Some(ProgramGcc { gcc, seen, sysroot_headers }))
         }
         (None, Some(version)) if !seen.is_empty() => Err(ProgramGccUnused::VersionMissing {

@@ -1450,14 +1450,15 @@ this. The driver's file stores them (what `g++ -v` prints after
      configured sysroot;
    - the target's directory: `S/<path>/<triple>` in GCC, and
      `S/usr/include/<multiarch>/c++/<version>` for
-     `<path>` = `/usr/include/c++/<version>` in Debian's GCC. kiln takes the
-     one that exists;
+     `<path>` = `/usr/include/c++/<version>` in Debian's GCC. A GCC counts
+     as Debian's when its package version (the text in parentheses in
+     `--version`) begins with `Debian` or `Ubuntu`, or when its configured
+     sysroot is `/`, which GCC's `configure` accepts only with Debian's
+     change;
    - `S/<path>/backward`.
 
    None comes from below the prefix. If S has no `<path>`, there are no C++
    headers. libgcc and `crtbegin.o` stay with the installation.
-   If S has only the other GCC's form of the target's directory, kiln takes
-   it, where the real driver finds no target headers and fails.
 3. *Anything else falls back* (`HeadersElsewhere`), and `-v` prints why. The
    headers are in another directory:
    - a `--with-gxx-include-dir` that is neither of the above;
@@ -1474,17 +1475,18 @@ this. The driver's file stores them (what `g++ -v` prints after
    - the configured sysroot is only a part of a directory name (`/R` and
      `/Rest/c++`), or has characters that are special in the regular
      expression GCC's `configure` makes of it;
-   - both forms of the target's directory exist in S. The file does not say
-     which GCC it is.
+   - S has the target's directory in the other GCC's place, alone or beside
+     its own. The real driver does not read that one, and a GCC with
+     Debian's changes and another package version is not recognized.
 
 The options are read as GCC's `configure` reads them: the last of a repeated
 one counts, `--without-<x>` is `--with-<x>=no`, and of a build that was
 configured again only the last line counts. The rule for the sysroot is the
 one of `gcc/configure.ac`.
 
-Compared with the real driver: Debian 8's GCC 4.9 as shipped, and GCC 13, 14
-and 16.1 whose built-in directories and stored line were changed to this
-layout. Not covered:
+Compared with the real driver: Debian 8's GCC 4.9 as shipped, and
+Debian's GCC 13 and 14 and GCC 16.1 whose built-in directories and stored
+line were changed to this layout. Not covered:
 
 - `/usr/include` of a built-in sysroot. For a GCC configured with a sysroot
   and used without `--sysroot`, kiln reads `/usr/include`.
@@ -1508,7 +1510,7 @@ for kiln under its own name, and the reason is kept
 | `Launcher` | the file is a compiler launcher (`g++ -> ccache`) |
 | `NotGcc` | the file is not a GCC driver by its contents |
 | `TripleMismatch` | the driver's target, or a triple in one of its names, is not one that kiln searches for the command's target (a cross GCC without `--target=`); it names that triple |
-| `HeadersElsewhere` | the driver's C++ headers are in another directory, which it names, or its configure line does not tell where they are ("Where its C++ headers are") |
+| `HeadersElsewhere` | the driver's C++ headers are in another directory, which it names, or kiln cannot tell where they are ("Where its C++ headers are") |
 | `NoInstallation` | there is no installation below the prefix |
 | `VersionMissing` | the driver's version is not installed below the prefix |
 

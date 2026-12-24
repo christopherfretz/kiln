@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use gcc_driver_file::{
     configured_gcc_driver, gcc_driver, headers, install, installation, other_program,
+    packaged_gcc_driver,
 };
 use kiln_diag::SharedBuffer;
 use kiln_driver::args::{Args, DriverMode};
@@ -586,13 +587,6 @@ fn cxx_headers_in_the_sysroot() {
         ),
         // `configure` started by a path without `/` or `.` in front.
         (format!("gcc-13.3.0/configure {IN_SYSROOT}"), Some(usual)),
-        // Every directory is below `/`, as in Debian 8's GCC 4.9.
-        (
-            "../src/configure -v --prefix=/usr --with-gxx-include-dir=/usr/include/c++/13 \
-             --with-sysroot=/"
-                .to_owned(),
-            Some(usual),
-        ),
         (
             "../configure --with-sysroot= --with-gxx-include-dir=/usr/include/c++/13".to_owned(),
             Some(usual),
@@ -721,38 +715,58 @@ fn a_replayed_fragment_searches_the_same_directories() {
 }
 
 /// The target's C++ directory in the sysroot: GCC has it below the
-/// version's, Debian's GCC beside `c++` (seen with its GCC 4.9).
+/// version's, Debian's GCC beside `c++` (seen with its GCC 4.9). A sysroot
+/// with the other GCC's directory is not used, and `-v` says so.
 #[test]
 fn target_headers_in_the_sysroot() {
     const PC: &str = "x86_64-pc-linux-gnu";
+    const ROOT: &str = "--with-sysroot=/ --with-gxx-include-dir=/usr/include/c++/13";
     let (_guard, root) = root("gcc-selection-multiarch");
-    for (triple, name) in [(X86, X86), (PC, X86), (ARM, ARM)] {
-        let at = root.join(triple);
-        let line = format!("../src/configure -v {IN_SYSROOT}");
-        install(&at.join("p/bin/g++"), &configured_gcc_driver("13.3.0", triple, &line));
+    for (i, (triple, name, options, package, debian)) in [
+        (X86, X86, IN_SYSROOT, "(GCC) ", false),
+        (PC, X86, IN_SYSROOT, "(Vendor 13.3.0) ", false),
+        (ARM, ARM, IN_SYSROOT, "(GCC) ", false),
+        (X86, X86, IN_SYSROOT, "(Debian 13.3.0-16) ", true),
+        (ARM, ARM, IN_SYSROOT, "(Ubuntu 13.3.0-6ubuntu2) ", true),
+        // Every directory is below `/`, as in Debian 8's GCC 4.9. Only
+        // Debian's change to GCC's `configure` accepts it.
+        (X86, X86, ROOT, "(Raspbian 13.3.0-16) ", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = root.join(i.to_string());
+        let line = format!("../src/configure -v {options}");
+        let driver = packaged_gcc_driver("13.3.0", triple, &line, package);
+        install(&at.join("p/bin/g++"), &driver);
         let gcc = installation(&at.join("p"), triple, "13", 13);
         let sysroot = at.join("s");
         let searched = installation(&sysroot.join("usr"), triple, "12", 12);
         let base = sysroot.join("usr/include/c++/13");
-        headers(&base, triple, 77);
+        fs::create_dir_all(base.join("backward")).unwrap();
+        fs::write(base.join("iostream"), "#include <config.h>\n").unwrap();
         let nested = base.join(triple);
         let multiarch = sysroot.join("usr/include").join(name).join("c++/13");
+        let (place, other) = if debian { (multiarch, nested) } else { (nested, multiarch) };
         let target = format!("--target={name}");
         let args = [&*target, &format!("--sysroot={}", sysroot.display())];
         let command = Command::new(at.join("p/bin/g++"), &args, &root);
-        let three = |target: &Path| vec![base.clone(), target.to_owned(), base.join("backward")];
         let own = (Some(gcc), GccOrigin::Program, None);
-
-        assert_eq!((command.answer(), cxx_dirs(&command)), (own.clone(), three(&nested)));
-        // Both: the driver's file does not say which one it reads.
-        fs::create_dir_all(&multiarch).unwrap();
         let unknown = Some(ProgramGccUnused::HeadersElsewhere { dir: None });
-        assert_eq!(command.answer(), (Some(searched), GccOrigin::Flag, unknown));
-        fs::remove_dir(&nested).unwrap();
-        assert_eq!((command.answer(), cxx_dirs(&command)), (own, three(&multiarch)));
-        fs::write(multiarch.join("config.h"), "#define GCC_HEADERS 77\n").unwrap();
-        fs::write(base.join("iostream"), "#include <config.h>\n").unwrap();
-        assert_eq!(command.run(&["-fsyntax-only", &unit(&root, 77)]).0, 0, "{triple}");
+        let falls_back = (Some(searched), GccOrigin::Flag, unknown);
+
+        // Neither: the driver lists the two others.
+        assert_eq!(command.answer(), own);
+        assert_eq!(cxx_dirs(&command), [base.clone(), base.join("backward")]);
+        fs::create_dir_all(&other).unwrap();
+        assert_eq!(command.answer(), falls_back, "{package}");
+        fs::create_dir_all(&place).unwrap();
+        assert_eq!(command.answer(), falls_back, "{package}");
+        fs::remove_dir(&other).unwrap();
+        assert_eq!(command.answer(), own, "{package}");
+        assert_eq!(cxx_dirs(&command), [base.clone(), place.clone(), base.join("backward")]);
+        fs::write(place.join("config.h"), "#define GCC_HEADERS 77\n").unwrap();
+        assert_eq!(command.run(&["-fsyntax-only", &unit(&root, 77)]).0, 0, "{package}");
     }
 }
 
@@ -776,7 +790,7 @@ fn cxx_headers_elsewhere() {
         let command = command(line);
         let note = match &dir {
             Some(dir) => format!("configured to have its C++ headers in '{}'\n", dir.display()),
-            None => "its configure line does not tell where its C++ headers are\n".to_owned(),
+            None => "kiln cannot tell where its C++ headers are\n".to_owned(),
         };
         assert!(command.ask().1.contains(&note), "{line}");
         let reason = Some(ProgramGccUnused::HeadersElsewhere { dir });
