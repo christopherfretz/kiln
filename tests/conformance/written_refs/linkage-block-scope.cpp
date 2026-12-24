@@ -1,4 +1,4 @@
-// A linkage specification is no scope ([dcl.link]/2): a route's supplying
+// A linkage specification is no scope ([dcl.link]/5): a route's supplying
 // scope is the namespace or translation unit around it (spec/ast.md §18.16),
 // also in an out-of-line definition of a member declared inside the block
 // (WP-5997: the block itself was recorded, and lookup stopped at it). Both

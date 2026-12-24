@@ -1,4 +1,4 @@
-// [dcl.link]/2, [namespace.def]/3, [basic.lookup.unqual]: a namespace first
+// [dcl.link]/5, [namespace.def]/3, [basic.lookup.unqual]: a namespace first
 // opened inside a linkage specification and opened again outside it. A
 // definition outside the namespace of a member of either part looks past the
 // block (WP-5997: the block was searched first, also for a class or function

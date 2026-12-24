@@ -1,4 +1,4 @@
-// [dcl.link]/2, [basic.lookup.unqual], [temp.local]/8: lookups past a linkage
+// [dcl.link]/5, [basic.lookup.unqual], [temp.local]/8: lookups past a linkage
 // specification that give the same result whether or not it were a scope:
 // friends, members and initializers defined in the class, a name the
 // enclosing namespace holds itself, a name of the using-directive's namespace

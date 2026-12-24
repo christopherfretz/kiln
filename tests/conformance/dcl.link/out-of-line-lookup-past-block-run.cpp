@@ -1,4 +1,4 @@
-// [dcl.link]/2, [basic.lookup.unqual], [namespace.udir]/3: a linkage
+// [dcl.link]/5, [basic.lookup.unqual], [namespace.udir]/3: a linkage
 // specification has no scope, so lookup in an out-of-line definition of a
 // member declared inside `extern "C++" { }` or `extern "C" { }` does not stop
 // at the block. Here it finds the block's `g(int)` together with the

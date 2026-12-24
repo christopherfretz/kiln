@@ -1,4 +1,4 @@
-// [dcl.link]/2, [namespace.udir]/6: in an out-of-line member of a class
+// [dcl.link]/5, [namespace.udir]/6: in an out-of-line member of a class
 // declared inside a linkage specification, a type or variable of the block and
 // one of the same name from a using-directive's namespace are ambiguous
 // (WP-5997: the block's was taken silently).

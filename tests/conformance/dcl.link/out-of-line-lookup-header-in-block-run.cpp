@@ -1,4 +1,4 @@
-// [dcl.link]/2, [basic.lookup.unqual]: a header with C++ declarations included
+// [dcl.link]/5, [basic.lookup.unqual]: a header with C++ declarations included
 // inside `extern "C" { }`. Definitions of its classes' and namespaces' members
 // in the source file find the overload that a using-directive brings in, not
 // only the header's (WP-5997).

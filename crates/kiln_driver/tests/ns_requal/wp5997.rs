@@ -1,5 +1,5 @@
 //! WP-5997: a linkage specification or `export` block is no scope
-//! ([dcl.link]/2, [module.interface]/2), so the answers for a name in an
+//! ([dcl.link]/5, [module.interface]/1), so the answers for a name in an
 //! out-of-line member of a class declared inside one are those for the same
 //! program without the block: the row's target and owner, the certified
 //! spellings, and the witnesses of a using-directive after the block.

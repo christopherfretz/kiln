@@ -1066,8 +1066,8 @@ impl Sema<'_, '_> {
     /// The scope that re-entering context `x` pushes, for an out-of-line
     /// definition or an instantiation: a class or namespace scope, or a
     /// transparent one for a linkage specification or `export` block, whose
-    /// names belong to the enclosing namespace ([dcl.link]/1,
-    /// [module.interface]/7), so lookup must not stop at it. `None` for a
+    /// names belong to the enclosing namespace ([dcl.link]/5,
+    /// [module.interface]/1), so lookup must not stop at it. `None` for a
     /// context lookup does not re-enter: a local class's function, whose
     /// scope is gone (WP-070b).
     pub(crate) fn reentered_scope(&self, x: DeclId) -> Option<crate::scope::Scope> {

@@ -1,4 +1,4 @@
-// [dcl.link]/2, [basic.lookup.unqual]: out-of-line-lookup-reopened-namespace-run.cpp
+// [dcl.link]/5, [basic.lookup.unqual]: out-of-line-lookup-reopened-namespace-run.cpp
 // with the block that first opens `N` in the global module fragment (WP-5997).
 //@ expect: run
 //@ std: c++20

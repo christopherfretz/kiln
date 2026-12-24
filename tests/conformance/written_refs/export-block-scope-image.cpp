@@ -1,4 +1,4 @@
-// An `export` block is no scope ([module.interface]/2): the routes of a unit
+// An `export` block is no scope ([module.interface]/1): the routes of a unit
 // read from its declaration image name the translation unit or namespace
 // around it (spec/ast.md §18.16, WP-5997). export-block-scope-replay.cpp has
 // the same golden.

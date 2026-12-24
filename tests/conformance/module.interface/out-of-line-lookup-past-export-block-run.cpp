@@ -1,4 +1,4 @@
-// [module.interface]/2, [basic.lookup.unqual]: an `export { }` block has no
+// [module.interface]/1, [basic.lookup.unqual]: an `export { }` block has no
 // scope, so lookup in an out-of-line definition of a member declared inside it
 // finds the names of using-directives after the block beside the block's own
 // (WP-5997): in the interface unit, in an implementation unit, and in the

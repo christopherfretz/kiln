@@ -1,4 +1,4 @@
-// [dcl.link]/2, [basic.lookup.unqual]: only the class is declared in the block.
+// [dcl.link]/5, [basic.lookup.unqual]: only the class is declared in the block.
 // The overloads are declared around it: beside the block, in another block, in
 // one of the other language, in a nested block; the better one comes from a
 // using-directive before or inside the block or from an unnamed namespace
