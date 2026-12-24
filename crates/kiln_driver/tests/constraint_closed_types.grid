@@ -1,0 +1,2233 @@
+The questions of constraint_closed_types.rs. Each part has the types of its
+programs, then one line for each question:
+
+  the answers without and with -DFLIP (2: the constraint holds, 1: not),
+  whether the alias that asks is certified (C) or not (-), or is certified
+  although the answer flips (F), which only the parts "gap ..." have,
+  the same before WP-5645,
+  the clause, in which @ is the type of the argument,
+  the argument.
+
+The five letters are an abbreviated function template, a generic lambda, a
+constructor, a written template-head and a concept. The first three are never
+certified, because their clause is not judged (WP-6101); where the last two are
+for an ordinary type, that is a stated loss, and none against main. The parts
+"gap ..." are what a written template-head and a concept do not count yet, as
+on main; the number is that of the work which is to close it.
+
+= enum G : Tr<int>::type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type {};
+--
+21 | ----- | ---FF | sizeof(@) == 4 | G
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | G
+21 | ----- | ---FF | alignof(@) == 4 | G
+21 | ----- | ---FF | Any<@> && alignof(@) == 4 | G
+21 | ----- | ---FF | __is_same(__underlying_type(@), int) | G
+21 | ----- | ---FF | Any<@> && __is_same(__underlying_type(@), int) | G
+
+= enum class
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum class G : Tr<int>::type {};
+--
+21 | ----- | ---FF | sizeof(@) == 4 | G
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | G
+
+= enum member of a specialization
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+template<class T> struct X { enum E : typename Tr<T>::type {}; };
+--
+21 | ----- | ----- | sizeof(@) == 4 | X<int>::E
+21 | ----- | ----- | Any<@> && sizeof(@) == 4 | X<int>::E
+21 | ----- | ---FF | __is_same(__underlying_type(@), int) | X<int>::E
+21 | ----- | ---FF | Any<@> && __is_same(__underlying_type(@), int) | X<int>::E
+
+= opaque enum
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type;
+--
+21 | ----- | ---FF | sizeof(@) == 4 | G
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | G
+
+= enum through a typedef
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+typedef Tr<int>::type TT; enum G : TT {};
+--
+21 | ----- | ---FF | sizeof(@) == 4 | G
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | G
+
+= enum of v<int>, not fixed
+template<class T> constexpr long long v = 1;
+#ifdef FLIP
+template<> constexpr long long v<int> = 1LL << 40;
+#endif
+enum G { g = v<int> };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | G
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | G
+
+= enum of a constant
+template<class T> constexpr long long v = 1;
+#ifdef FLIP
+template<> constexpr long long v<int> = 1LL << 40;
+#endif
+constexpr long long n = v<int>; enum G { g = n };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | G
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | G
+
+= enum of an enumerator
+template<class T> constexpr long long v = 1;
+#ifdef FLIP
+template<> constexpr long long v<int> = 1LL << 40;
+#endif
+enum H { h = v<int> }; enum G { g = h };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | G
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | G
+
+= enum alignment
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+enum __attribute__((aligned(8 * v<int>))) G {};
+--
+21 | ----- | ---FF | alignof(@) == 8 | G
+21 | ----- | ---FF | Any<@> && alignof(@) == 8 | G
+
+= enum promotion
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type {};
+--
+22 | ----- | ---CC | sizeof(+@()) == 4 | G
+22 | ----- | ---CC | Any<@> && sizeof(+@()) == 4 | G
+
+= enum promotion unsigned
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = unsigned; };
+#endif
+enum G : typename Tr<int>::type {};
+--
+21 | ----- | ---FF | __is_same(decltype(+@()), int) | G
+21 | ----- | ---FF | Any<@> && __is_same(decltype(+@()), int) | G
+21 | ----- | ---FF | @(1) > -1 | G
+21 | ----- | ---FF | Any<@> && @(1) > -1 | G
+21 | ----- | ---FF | (@(1) - 2) < 0 | G
+21 | ----- | ---FF | Any<@> && (@(1) - 2) < 0 | G
+21 | ----- | ---FF | requires (@ u) { requires __is_same(decltype(u + 1), int); } | G
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires __is_same(decltype(u + 1), int); } | G
+
+= enum narrowing
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = long; };
+#endif
+enum G : typename Tr<int>::type {};
+--
+21 | ----- | ---FF | requires (@ t) { int{t}; } | G
+21 | ----- | ---FF | Any<@> && requires (@ t) { int{t}; } | G
+12 | ----- | ---FF | requires { @{1LL << 40}; } | G
+12 | ----- | ---FF | Any<@> && requires { @{1LL << 40}; } | G
+22 | ----- | ---CC | __is_constructible(int, @) | G
+22 | ----- | ---CC | Any<@> && __is_constructible(int, @) | G
+
+= enum cast
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type {};
+--
+21 | ----- | ---FF | int(@(300)) == 300 | G
+21 | ----- | ---FF | Any<@> && int(@(300)) == 300 | G
+21 | ----- | ---FF | static_cast<int>(static_cast<@>(300)) == 300 | G
+21 | ----- | ---FF | Any<@> && static_cast<int>(static_cast<@>(300)) == 300 | G
+
+= enum chosen constructor
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = long; };
+#endif
+enum G : typename Tr<int>::type {}; struct Q { Q(int); Q(unsigned); };
+--
+21 | ----- | ---FF | __is_constructible(Q, @) | G
+21 | ----- | ---FF | Any<@> && __is_constructible(Q, @) | G
+21 | ----- | ---FF | __is_convertible(@, Q) | G
+21 | ----- | ---FF | Any<@> && __is_convertible(@, Q) | G
+
+= enum in an array
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type {};
+--
+21 | ----- | ---FF | sizeof(@[2]) == 8 | G
+21 | ----- | ---FF | Any<@> && sizeof(@[2]) == 8 | G
+21 | ----- | ---FF | sizeof(@) == 4 | G &
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | G &
+
+= enum in a class
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type {}; struct D { G g; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= base Y<int>
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {};
+--
+21 | ----- | ---FF | __is_base_of(M, @) | D
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | D
+21 | ----- | ---FF | __is_convertible(@ *, M *) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(@ *, M *) | D
+
+= base Y<int>, empty and polymorphic
+struct M {}; struct P { virtual ~P(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : P { int i; };
+#endif
+struct D : Y<int> {};
+--
+21 | ----- | ---FF | __is_empty(@) | D
+21 | ----- | ---FF | Any<@> && __is_empty(@) | D
+21 | ----- | ---FF | !__is_polymorphic(@) | D
+21 | ----- | ---FF | Any<@> && !__is_polymorphic(@) | D
+21 | ----- | ----- | sizeof(@) == 1 | D
+21 | ----- | ----- | Any<@> && sizeof(@) == 1 | D
+21 | ----- | ----- | alignof(@) == 1 | D
+21 | ----- | ----- | Any<@> && alignof(@) == 1 | D
+21 | ----- | ---FF | __is_standard_layout(@) | D
+21 | ----- | ---FF | Any<@> && __is_standard_layout(@) | D
+21 | ----- | ---FF | __is_aggregate(@) | D
+21 | ----- | ---FF | Any<@> && __is_aggregate(@) | D
+21 | ----- | ---FF | __is_trivially_copyable(@) | D
+21 | ----- | ---FF | Any<@> && __is_trivially_copyable(@) | D
+21 | ----- | ---FF | !__has_virtual_destructor(@) | D
+21 | ----- | ---FF | Any<@> && !__has_virtual_destructor(@) | D
+21 | ----- | ----- | sizeof(@[2]) == 2 | D
+21 | ----- | ----- | Any<@> && sizeof(@[2]) == 2 | D
+21 | ----- | ----- | sizeof(@) == 1 | D &
+21 | ----- | ----- | Any<@> && sizeof(@) == 1 | D &
+
+= base two levels up
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D0 : Y<int> {}; struct D : D0 {};
+--
+21 | ----- | ---FF | __is_base_of(M, @) | D
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | D
+
+= base through a member
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y { using t = M; };
+#ifdef FLIP
+template<> struct Y<int> { using t = O; };
+#endif
+struct D : Y<int>::t {};
+--
+21 | ----- | ---FF | __is_base_of(M, @) | D
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | D
+
+= base through an alias
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y { using t = M; };
+#ifdef FLIP
+template<> struct Y<int> { using t = O; };
+#endif
+using B = Y<int>::t; struct D : B {};
+--
+21 | ----- | ---FF | __is_base_of(M, @) | D
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | D
+
+= base through an alias template
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y { using t = M; };
+#ifdef FLIP
+template<> struct Y<int> { using t = O; };
+#endif
+template<class T> using AT = typename Y<T>::t; struct D : AT<int> {};
+--
+21 | ----- | ---FF | __is_base_of(M, @) | D
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | D
+
+= base through decltype
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+template<class T> struct W { static M w(); };
+#ifdef FLIP
+template<> struct W<int> { static O w(); };
+#endif
+struct D : decltype(W<int>::w()) {};
+--
+21 | ----- | ---FF | __is_base_of(M, @) | D
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | D
+
+= base found in a base
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y { using t = M; };
+#ifdef FLIP
+template<> struct Y<int> { using t = O; };
+#endif
+struct C0 : Y<int> { struct N : t {}; };
+--
+21 | ----- | ---FF | __is_base_of(M, @) | C0::N
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | C0::N
+
+= member bound v<int>
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { char c[v<int>]; };
+--
+21 | ----- | ---FF | sizeof(@) == 1 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 1 | D
+
+= member bound constant
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+constexpr int n = v<int>; struct D { char c[n]; };
+--
+21 | ----- | ---FF | sizeof(@) == 1 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 1 | D
+
+= member type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { typename Tr<int>::type m; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= member type typedef
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+using TT = typename Tr<int>::type; struct D { TT m; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= member type decltype
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+template<class T> typename Tr<T>::type fn(); struct D { decltype(fn<int>()) m; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= member type of a variable
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+typename Tr<int>::type gv; struct D { decltype(gv) m; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= member array of type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { Tr<int>::type m[2]; };
+--
+21 | ----- | ---FF | sizeof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 8 | D
+
+= member member pointer
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = void (); };
+#endif
+struct D { Tr<int>::type D::*m; };
+--
+21 | ----- | ---FF | sizeof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 8 | D
+
+= member of a specialization
+template<class T> struct X { int i; };
+#ifdef FLIP
+template<> struct X<int> { char i; };
+#endif
+struct D { X<int> m; };
+--
+21 | ----- | ----- | sizeof(@) == 4 | D
+21 | ----- | ----- | Any<@> && sizeof(@) == 4 | D
+
+= member of a class with a member
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D0 { typename Tr<int>::type m; }; struct D { D0 d; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= anonymous union
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { union { Tr<int>::type a; char b; }; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= anonymous struct
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { struct { Tr<int>::type a; }; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= union
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+union D { Tr<int>::type a; char b; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= bit-field width
+template<class T> constexpr int v = 3;
+#ifdef FLIP
+template<> constexpr int v<int> = 20;
+#endif
+struct D { unsigned char a; int b : v<int>; };
+--
+22 | ----- | ---CC | sizeof(@) == 4 | D
+22 | ----- | ---CC | Any<@> && sizeof(@) == 4 | D
+
+= alignas(v) on the class
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct alignas(8 * v<int>) D { char c; };
+--
+21 | ----- | ---FF | alignof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && alignof(@) == 8 | D
+21 | ----- | ---FF | sizeof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 8 | D
+
+= alignas(type) on the class
+template<class T> struct X { long i; };
+#ifdef FLIP
+template<> struct X<int> { char i; };
+#endif
+struct alignas(X<int>) D { char c; };
+--
+21 | ----- | ---FF | alignof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && alignof(@) == 8 | D
+
+= alignas on a member
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { alignas(8 * v<int>) char c; };
+--
+21 | ----- | ---FF | sizeof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 8 | D
+
+= typedef alignment
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+typedef int AI __attribute__((aligned(8 * v<int>))); struct D { AI c; };
+--
+21 | ----- | ---FF | alignof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && alignof(@) == 8 | D
+
+= vector size
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+typedef char VC __attribute__((vector_size(8 * v<int>))); struct D { VC c; };
+--
+21 | ----- | ---FF | sizeof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 8 | D
+
+= _BitInt
+template<class T> constexpr int v = 32;
+#ifdef FLIP
+template<> constexpr int v<int> = 64;
+#endif
+struct D { _BitInt(v<int>) c; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= no_unique_address
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+template<class T> struct X {};
+#ifdef FLIP
+template<> struct X<int> { int i; };
+#endif
+struct D { [[no_unique_address]] X<int> e; char c; };
+--
+21 | ----- | ----- | sizeof(@) == 1 | D
+21 | ----- | ----- | Any<@> && sizeof(@) == 1 | D
+
+= closure
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+typename Tr<int>::type gv(); inline auto lam = [x = gv()] { return x; }; using D = decltype(lam);
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= closure capture
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+inline auto mk() { typename Tr<int>::type q = 0; return [q] { return q; }; } using D = decltype(mk());
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= local class
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+inline auto mk() { using Q = typename Tr<int>::type; struct L { Q q; }; return L(); } using D = decltype(mk());
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= incomplete class
+struct D;
+#ifdef FLIP
+struct D { int i; };
+#endif
+--
+12 | ----- | ----- | __is_complete_type(@) | D
+12 | ----- | ----- | Any<@> && __is_complete_type(@) | D
+
+= is_abstract by an override
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct B { virtual void f(int) = 0; }; struct D : B { void f(typename Tr<int>::type); };
+--
+21 | ----- | ---FF | !__is_abstract(@) | D
+21 | ----- | ---FF | Any<@> && !__is_abstract(@) | D
+
+= constructor parameter
+struct M0 {}; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+struct D { D(typename Tr<int>::type); };
+--
+21 | ----- | ---FF | __is_constructible(@, int) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int) | D
+21 | ----- | ---FF | __is_convertible(int, @) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(int, @) | D
+
+= conversion function
+struct M0 {}; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+struct D { operator typename Tr<int>::type () const; };
+--
+21 | ----- | ---FF | __is_convertible(@, int) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(@, int) | D
+21 | ----- | ---FF | __is_constructible(int, @) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(int, @) | D
+21 | ----- | ---FF | requires (@ t) { int(t); } | D
+21 | ----- | ---FF | Any<@> && requires (@ t) { int(t); } | D
+
+= noexcept constructor
+template<class T> constexpr bool v = true;
+#ifdef FLIP
+template<> constexpr bool v<int> = false;
+#endif
+struct D { D() noexcept(v<int>); };
+--
+21 | ----- | ---FF | __is_nothrow_constructible(@) | D
+21 | ----- | ---FF | Any<@> && __is_nothrow_constructible(@) | D
+21 | ----- | ---FF | noexcept(@()) | D
+21 | ----- | ---FF | Any<@> && noexcept(@()) | D
+
+= explicit constructor
+template<class T> constexpr bool v = false;
+#ifdef FLIP
+template<> constexpr bool v<int> = true;
+#endif
+struct D { explicit(v<int>) D(int); };
+--
+21 | ----- | ---FF | __is_convertible(int, @) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(int, @) | D
+
+= constrained constructor
+template<class T> constexpr bool v = true;
+#ifdef FLIP
+template<> constexpr bool v<int> = false;
+#endif
+struct D { template<class T> requires (v<int>) D(T); };
+--
+21 | ----- | ---FF | __is_constructible(@, int) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int) | D
+
+= deleted by a member
+struct M0 { M0(int); }; template<class T> struct X {};
+#ifdef FLIP
+template<> struct X<int> : M0 { using M0::M0; };
+#endif
+struct D { X<int> x; };
+--
+21 | ----- | ---FF | __is_constructible(@) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@) | D
+21 | ----- | ---FF | requires { @(); } | D
+21 | ----- | ---FF | Any<@> && requires { @(); } | D
+
+= default member initializer
+template<class T> struct Cv { operator int() noexcept; };
+#ifdef FLIP
+template<> struct Cv<int> { operator int(); };
+#endif
+struct D { int i = Cv<int>(); };
+--
+21 | ----- | ---FF | __is_nothrow_constructible(@) | D
+21 | ----- | ---FF | Any<@> && __is_nothrow_constructible(@) | D
+21 | ----- | ---FF | noexcept(@()) | D
+21 | ----- | ---FF | Any<@> && noexcept(@()) | D
+
+= u.f()
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { typename Tr<int>::type f(); };
+--
+21 | ----- | ---FF | requires (@ u) { requires sizeof(u.f()) == 4; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires sizeof(u.f()) == 4; } | D
+22 | ----- | ---CC | requires (@ u) { u.f(); } | D
+22 | ----- | ---CC | Any<@> && requires (@ u) { u.f(); } | D
+
+= u.m
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { typename Tr<int>::type m; };
+--
+21 | ----- | ---FF | requires (@ u) { requires sizeof(u.m) == 4; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires sizeof(u.m) == 4; } | D
+
+= static member
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { static typename Tr<int>::type s; };
+--
+21 | ----- | ---FF | sizeof(@::s) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@::s) == 4 | D
+
+= layout compatible pointer
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { typename Tr<int>::type *p; }; struct D2 { int *p; };
+--
+21 | ----- | ---FF | __is_layout_compatible(@, D2) | D
+21 | ----- | ---FF | Any<@> && __is_layout_compatible(@, D2) | D
+
+= typeid
+struct M {}; struct P { virtual ~P(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : P { int i; };
+#endif
+namespace std { class type_info; } struct D : Y<int> {};
+--
+22 | ----- | ---CC | requires { typeid(@); } | D
+22 | ----- | ---CC | Any<@> && requires { typeid(@); } | D
+
+= conversion to a base
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {}; void g(M &); void g2(M *);
+--
+21 | ----- | ---FF | requires (@ &u) { g(u); } | D
+21 | ----- | ---FF | Any<@> && requires (@ &u) { g(u); } | D
+21 | ----- | ---FF | requires (@ *p) { g2(p); } | D
+21 | ----- | ---FF | Any<@> && requires (@ *p) { g2(p); } | D
+21 | ----- | ---FF | requires (@ &u) { static_cast<M &>(u); } | D
+21 | ----- | ---FF | Any<@> && requires (@ &u) { static_cast<M &>(u); } | D
+21 | ----- | ---FF | requires (@ *p, M *q) { p == q; } | D
+21 | ----- | ---FF | Any<@> && requires (@ *p, M *q) { p == q; } | D
+21 | ----- | ---FF | requires (@ &u) { u.M::~M(); } | D
+21 | ----- | ---FF | Any<@> && requires (@ &u) { u.M::~M(); } | D
+
+= name of a base
+struct M { int mm; }; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {};
+--
+21 | ----- | ---FF | requires (@ u) { u.mm; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { u.mm; } | D
+21 | ----- | ---FF | requires (@ u) { requires sizeof(u.mm) == 4; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires sizeof(u.mm) == 4; } | D
+
+= operator of a member type
+template<class> struct Tr { using type = long; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { typename Tr<int>::type m; };
+--
+12 | ----- | ---FF | requires (@ u) { int{u.m}; } | D
+12 | ----- | ---FF | Any<@> && requires (@ u) { int{u.m}; } | D
+21 | ----- | ---FF | requires (@ u) { requires __is_same(decltype(u.m), long); } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires __is_same(decltype(u.m), long); } | D
+21 | ----- | ---FF | requires (@ u) { requires __is_same(decltype(u.m + 1), long); } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires __is_same(decltype(u.m + 1), long); } | D
+
+= aggregate initialization
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> { };
+--
+21 | ----- | ---FF | requires { @{M{}}; } | D
+21 | ----- | ---FF | Any<@> && requires { @{M{}}; } | D
+
+= aggregate member count
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { int m[v<int>]; };
+--
+21 | ----- | ---FF | !requires { @{1, 2}; } | D
+21 | ----- | ---FF | Any<@> && !requires { @{1, 2}; } | D
+
+= operator found in a base
+struct M { friend void operator+(M, int); }; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {};
+--
+21 | ----- | ---FF | requires (@ u) { u + 1; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { u + 1; } | D
+
+= a name between
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {}; template<class A, class B> constexpr bool bv = __is_base_of(A, B); template<class A, class B> struct bt { static constexpr bool value = __is_base_of(A, B); }; template<class A, class B> concept bc = __is_base_of(A, B); template<class T> constexpr bool bf() { return __is_base_of(M, T); }
+--
+21 | ----- | ---FF | bv<M, @> | D
+21 | ----- | ---FF | Any<@> && bv<M, @> | D
+21 | ----- | ---FF | bt<M, @>::value | D
+21 | ----- | ---FF | Any<@> && bt<M, @>::value | D
+21 | ----- | ---FF | bc<M, @> | D
+21 | ----- | ---FF | Any<@> && bc<M, @> | D
+21 | ----- | ----- | bf<@>() | D
+21 | ----- | ----- | Any<@> && bf<@>() | D
+21 | ----- | ---FF | requires { requires bc<M, @>; } | D
+21 | ----- | ---FF | Any<@> && requires { requires bc<M, @>; } | D
+21 | ----- | ---FF | (bc<M, @> || bc<int, @>) | D
+21 | ----- | ---FF | Any<@> && (bc<M, @> || bc<int, @>) | D
+11 | ----- | ---CC | requires (@ *p) { { p } -> bc<M *>; } | D
+11 | ----- | ---CC | Any<@> && requires (@ *p) { { p } -> bc<M *>; } | D
+
+= X<D>, base
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {}; template<class T> struct X : T {}; void g(M &);
+--
+21 | ----- | ---FF | requires (@ &u) { g(u); } | X<D>
+21 | ----- | ---FF | Any<@> && requires (@ &u) { g(u); } | X<D>
+21 | ----- | ---FF | __is_base_of(M, @) | X<D>
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | X<D>
+22 | ----- | ----- | sizeof(@) == 1 | X<D>
+22 | ----- | ----- | Any<@> && sizeof(@) == 1 | X<D>
+
+= X<G>, member
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type {}; template<class T> struct X { T t; };
+--
+21 | ----- | ----- | sizeof(@) == 4 | X<G>
+21 | ----- | ----- | Any<@> && sizeof(@) == 4 | X<G>
+21 | ----- | ---FF | requires (@ u) { requires sizeof(u.t) == 4; } | X<G>
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires sizeof(u.t) == 4; } | X<G>
+22 | ----- | ---CC | requires (@ u) { int{u.t}; } | X<G>
+22 | ----- | ---CC | Any<@> && requires (@ u) { int{u.t}; } | X<G>
+
+= type transformation
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+enum G : typename Tr<int>::type {}; struct D : Y<int> {};
+--
+21 | ----- | ---FF | sizeof(__remove_pointer(@)) == 4 | G *
+21 | ----- | ---FF | Any<@> && sizeof(__remove_pointer(@)) == 4 | G *
+21 | ----- | ---FF | __is_base_of(M, __remove_pointer(@)) | D *
+21 | ----- | ---FF | Any<@> && __is_base_of(M, __remove_pointer(@)) | D *
+21 | ----- | ---FF | __is_same(__underlying_type(__remove_pointer(@)), int) | G *
+21 | ----- | ---FF | Any<@> && __is_same(__underlying_type(__remove_pointer(@)), int) | G *
+
+= type transformation, abstract
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct B { virtual void f(int) = 0; }; struct D : B { void f(typename Tr<int>::type); };
+--
+21 | ----- | ---FF | !__is_abstract(__remove_pointer(@)) | D *
+21 | ----- | ---FF | Any<@> && !__is_abstract(__remove_pointer(@)) | D *
+
+= result of a function
+template<class T> T val1();
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {}; void g(M &);
+--
+21 | ----- | ---FF | requires (@ f) { g(f()); } | D &(*)()
+21 | ----- | ---FF | Any<@> && requires (@ f) { g(f()); } | D &(*)()
+21 | ----- | ---FF | __is_invocable(void (*)(M &), decltype(val1<@>()())) | D &(*)()
+21 | ----- | ---FF | Any<@> && __is_invocable(void (*)(M &), decltype(val1<@>()())) | D &(*)()
+
+= parameter of a function
+struct M0 {}; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+struct D { D(typename Tr<int>::type); };
+--
+21 | ----- | ---FF | __is_invocable(@, int) | void (*)(D)
+21 | ----- | ---FF | Any<@> && __is_invocable(@, int) | void (*)(D)
+21 | ----- | ---FF | requires (@ f) { f(1); } | void (*)(D)
+21 | ----- | ---FF | Any<@> && requires (@ f) { f(1); } | void (*)(D)
+
+= pointer to a member
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {}; void g(M &);
+--
+21 | ----- | ---FF | requires (@ p, I1 &i) { g(i.*p); } | D I1::*
+21 | ----- | ---FF | Any<@> && requires (@ p, I1 &i) { g(i.*p); } | D I1::*
+21 | ----- | ---FF | __is_convertible(int M::*, @) | int D::*
+21 | ----- | ---FF | Any<@> && __is_convertible(int M::*, @) | int D::*
+22 | ----- | ---CC | requires (@ p, D &d) { d.*p; } | int D::*
+22 | ----- | ---CC | Any<@> && requires (@ p, D &d) { d.*p; } | int D::*
+
+= member class of X<D>
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {}; template<class T> struct X { struct N : T {}; }; void g(M &);
+--
+21 | ----- | ---FF | requires (@ &u) { g(u); } | X<D>::N
+21 | ----- | ---FF | Any<@> && requires (@ &u) { g(u); } | X<D>::N
+21 | ----- | ---FF | __is_base_of(M, @) | X<D>::N
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | X<D>::N
+
+= member enumeration of X<G>
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type {}; template<class T> struct X { enum E { e = sizeof(T) == 4 ? 1LL << 40 : 1 }; };
+--
+21 | ----- | ----- | sizeof(@) == 8 | X<G>::E
+21 | ----- | ----- | Any<@> && sizeof(@) == 8 | X<G>::E
+
+= local class of f<D>
+struct M {}; struct O {}; struct I1 { int i; };
+struct P { virtual void p(); };
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O { };
+#endif
+struct D : Y<int> {}; template<class T> auto mk() { struct L : T {}; return L(); } using LD = decltype(mk<D>()); void g(M &);
+--
+21 | ----- | ---FF | requires (@ &u) { g(u); } | LD
+21 | ----- | ---FF | Any<@> && requires (@ &u) { g(u); } | LD
+
+= is_abstract, the base is made from a template
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct B { virtual void f(typename Tr<int>::type) = 0; }; struct D : B { void f(int); };
+--
+21 | ----- | ---FF | !__is_abstract(@) | D
+21 | ----- | ---FF | Any<@> && !__is_abstract(@) | D
+
+= enable_if on a constructor
+template<class T> constexpr bool v = true;
+#ifdef FLIP
+template<> constexpr bool v<int> = false;
+#endif
+struct D { D(int) __attribute__((enable_if(v<int>, ""))); };
+--
+21 | ----- | ---FF | __is_constructible(@, int) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int) | D
+
+= closure parameter
+struct M0 { M0(int); operator int(); }; struct M1 { operator M0(); }; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+inline auto lam = [](typename Tr<int>::type) -> int { return 1; }; using D = decltype(lam);
+--
+21 | ----- | ---FF | !requires (@ u) { u(M1()); } | D
+21 | ----- | ---FF | Any<@> && !requires (@ u) { u(M1()); } | D
+
+= type member
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { using t = typename Tr<int>::type; };
+--
+21 | ----- | ---FF | sizeof(typename @::t) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(typename @::t) == 4 | D
+21 | ----- | ---FF | requires (@ u) { requires sizeof(typename @::t) == 4; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires sizeof(typename @::t) == 4; } | D
+
+= class member
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { struct N { typename Tr<int>::type m; }; };
+--
+21 | ----- | ---FF | sizeof(typename @::N) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(typename @::N) == 4 | D
+
+= enumerator member
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { enum { e = sizeof(typename Tr<int>::type) }; };
+--
+21 | ----- | ---FF | @::e == 4 | D
+21 | ----- | ---FF | Any<@> && @::e == 4 | D
+
+= static constant
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { static constexpr int s = sizeof(typename Tr<int>::type); };
+--
+21 | ----- | ---FF | @::s == 4 | D
+21 | ----- | ---FF | Any<@> && @::s == 4 | D
+
+= friend operator
+struct M0 {}; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+struct D { friend bool operator==(const D &, typename Tr<int>::type); };
+--
+21 | ----- | ---FF | requires (@ u) { u == 1; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { u == 1; } | D
+
+= friend function
+struct M0 {}; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+void g(int); struct D { friend void g(D, typename Tr<int>::type); };
+--
+21 | ----- | ---FF | requires (@ u) { g(u, 1); } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { g(u, 1); } | D
+
+= default argument of a later declaration
+template<class T> struct Cv { operator int() noexcept; };
+#ifdef FLIP
+template<> struct Cv<int> { operator int(); };
+#endif
+struct D { D(int, int) noexcept; }; inline D::D(int, int = Cv<int>()) noexcept {}
+--
+21 | ----- | ---FF | __is_nothrow_constructible(@, int) | D
+21 | ----- | ---FF | Any<@> && __is_nothrow_constructible(@, int) | D
+
+= CONTROL enum
+enum G : int {};
+--
+22 | ---CC | ---CC | sizeof(@) == 4 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) == 4 | G
+22 | ---CC | ---CC | __is_same(__underlying_type(@), int) | G
+22 | ---CC | ---CC | Any<@> && __is_same(__underlying_type(@), int) | G
+
+= CONTROL enum not fixed
+enum G { a, b = 3, c = b + sizeof(int) };
+--
+22 | ---CC | ---CC | sizeof(@) == 4 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) == 4 | G
+
+= CONTROL class
+typedef unsigned long st; enum { N = 4 }; constexpr int k = 2; struct B {}; struct D : B { int a[N]; char c[k * 2]; st s : 3; int *p; union { int u; char w; }; };
+--
+22 | ---CC | ---CC | sizeof(@) > 4 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 4 | D
+22 | ---CC | ---CC | !__is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | D
+22 | ---CC | ---CC | __is_base_of(B, @) | D
+22 | ---CC | ---CC | Any<@> && __is_base_of(B, @) | D
+
+= CONTROL specialization
+template<class T> struct X { T t; };
+--
+22 | ----- | ----- | sizeof(@) == 4 | X<int>
+22 | ----- | ----- | Any<@> && sizeof(@) == 4 | X<int>
+22 | ----- | ---CC | !__is_empty(@) | X<int>
+22 | ----- | ---CC | Any<@> && !__is_empty(@) | X<int>
+
+= CONTROL plain class
+struct A0 { short s; }; struct B {}; struct B2 { A0 a; }; void g(B &);
+namespace std { class type_info; }
+struct D : B, B2 { int m; };
+--
+22 | ---CC | ---CC | sizeof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | D
+22 | ---CC | ---CC | alignof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | D
+22 | ---CC | ---CC | __is_same(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | D
+22 | ---CC | ---CC | !__is_same(@, int) | D
+22 | ---CC | ---CC | Any<@> && !__is_same(@, int) | D
+22 | ---CC | ---CC | !__is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | D
+22 | ---CC | ---CC | !__is_polymorphic(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_polymorphic(@) | D
+22 | ---CC | ---CC | __is_standard_layout(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_standard_layout(@) || true | D
+22 | ---CC | ---CC | __is_aggregate(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_aggregate(@) || true | D
+22 | ---CC | ---CC | !__is_abstract(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_abstract(@) | D
+22 | ---CC | ---CC | !__is_final(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_final(@) | D
+22 | ---CC | ---CC | __is_base_of(B, @) | D
+22 | ---CC | ---CC | Any<@> && __is_base_of(B, @) | D
+22 | ---CC | ---CC | !__is_base_of(@, int) | D
+22 | ---CC | ---CC | Any<@> && !__is_base_of(@, int) | D
+22 | ----- | ---CC | __is_convertible(@ *, B *) | D
+22 | ---CC | ---CC | Any<@> && __is_convertible(@ *, B *) | D
+22 | ----- | ---CC | __is_convertible(@ &, B &) | D
+22 | ---CC | ---CC | Any<@> && __is_convertible(@ &, B &) | D
+22 | ----- | ---CC | __is_trivially_copyable(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) || true | D
+22 | ----- | ---CC | !__has_virtual_destructor(@) | D
+22 | ---CC | ---CC | Any<@> && !__has_virtual_destructor(@) | D
+22 | ---CC | ---CC | __is_layout_compatible(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_layout_compatible(@, @) | D
+22 | ----- | ---CC | __is_constructible(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) || true | D
+22 | ----- | ---CC | __is_nothrow_constructible(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) || true | D
+22 | ----- | ---CC | __is_convertible(int, @) || true | D
+22 | ---CC | ---CC | Any<@> && __is_convertible(int, @) || true | D
+22 | ----- | ---CC | noexcept(@()) || true | D
+22 | ---CC | ---CC | Any<@> && noexcept(@()) || true | D
+22 | ---CC | ---CC | requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | requires (@ &u) { u.m; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { u.m; } | D
+22 | ---CC | ---CC | requires (@ &u) { requires sizeof(u.m) == 4; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { requires sizeof(u.m) == 4; } | D
+22 | ----- | ---CC | requires (@ *p) { *p; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | D
+22 | ----- | ---CC | requires (@ *p, B *q) { p == q; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ *p, B *q) { p == q; } | D
+22 | ---CC | ---CC | (requires (@ &u) { u + 1; } || true) | D
+22 | ---CC | ---CC | Any<@> && (requires (@ &u) { u + 1; } || true) | D
+22 | ---CC | ---CC | requires { typeid(@); } | D
+22 | ---CC | ---CC | Any<@> && requires { typeid(@); } | D
+
+= CONTROL class with functions
+struct A0 { short s; }; struct B {}; struct B2 { A0 a; }; void g(B &);
+namespace std { class type_info; }
+struct D : B, B2 { D(); D(int, A0, int = 3) noexcept; ~D(); explicit operator bool() const; D &operator=(const D &); int f(B2 *) const; static int sm; int m; };
+--
+22 | ---CC | ---CC | sizeof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | D
+22 | ---CC | ---CC | alignof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | D
+22 | ---CC | ---CC | __is_same(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | D
+22 | ---CC | ---CC | !__is_same(@, int) | D
+22 | ---CC | ---CC | Any<@> && !__is_same(@, int) | D
+22 | ---CC | ---CC | !__is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | D
+22 | ---CC | ---CC | !__is_polymorphic(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_polymorphic(@) | D
+22 | ---CC | ---CC | __is_standard_layout(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_standard_layout(@) || true | D
+22 | ---CC | ---CC | __is_aggregate(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_aggregate(@) || true | D
+22 | ---CC | ---CC | !__is_abstract(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_abstract(@) | D
+22 | ---CC | ---CC | !__is_final(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_final(@) | D
+22 | ---CC | ---CC | __is_base_of(B, @) | D
+22 | ---CC | ---CC | Any<@> && __is_base_of(B, @) | D
+22 | ---CC | ---CC | !__is_base_of(@, int) | D
+22 | ---CC | ---CC | Any<@> && !__is_base_of(@, int) | D
+22 | ----- | ---CC | __is_convertible(@ *, B *) | D
+22 | ---CC | ---CC | Any<@> && __is_convertible(@ *, B *) | D
+22 | ----- | ---CC | __is_convertible(@ &, B &) | D
+22 | ---CC | ---CC | Any<@> && __is_convertible(@ &, B &) | D
+22 | ----- | ---CC | __is_trivially_copyable(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) || true | D
+22 | ----- | ---CC | !__has_virtual_destructor(@) | D
+22 | ---CC | ---CC | Any<@> && !__has_virtual_destructor(@) | D
+22 | ---CC | ---CC | __is_layout_compatible(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_layout_compatible(@, @) | D
+22 | ----- | ---CC | __is_constructible(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) || true | D
+22 | ----- | ---CC | __is_nothrow_constructible(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) || true | D
+22 | ----- | ---CC | __is_convertible(int, @) || true | D
+22 | ---CC | ---CC | Any<@> && __is_convertible(int, @) || true | D
+22 | ----- | ---CC | noexcept(@()) || true | D
+22 | ---CC | ---CC | Any<@> && noexcept(@()) || true | D
+22 | ---CC | ---CC | requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | requires (@ &u) { u.m; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { u.m; } | D
+22 | ---CC | ---CC | requires (@ &u) { requires sizeof(u.m) == 4; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { requires sizeof(u.m) == 4; } | D
+22 | ----- | ---CC | requires (@ *p) { *p; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | D
+22 | ----- | ---CC | requires (@ *p, B *q) { p == q; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ *p, B *q) { p == q; } | D
+22 | ---CC | ---CC | (requires (@ &u) { u + 1; } || true) | D
+22 | ---CC | ---CC | Any<@> && (requires (@ &u) { u + 1; } || true) | D
+22 | ---CC | ---CC | requires { typeid(@); } | D
+22 | ---CC | ---CC | Any<@> && requires { typeid(@); } | D
+
+= CONTROL closure
+struct A0 { short s; }; struct B {}; struct B2 { A0 a; }; 
+namespace std { class type_info; }
+auto lam = [](int i) -> int { return i; }; using D = decltype(lam); void g(D &);
+--
+22 | ---CC | ---CC | sizeof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | D
+22 | ---CC | ---CC | alignof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | D
+22 | ---CC | ---CC | __is_same(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | D
+22 | ---CC | ---CC | __is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && __is_empty(@) | D
+22 | ---CC | ---CC | !__is_polymorphic(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_polymorphic(@) | D
+22 | ---CC | ---CC | !__is_abstract(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_abstract(@) | D
+22 | ---CC | ---CC | !__is_base_of(B, @) | D
+22 | ---CC | ---CC | Any<@> && !__is_base_of(B, @) | D
+22 | ----- | ---CC | __is_trivially_copyable(@) | D
+22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) | D
+22 | ----- | ---CC | __is_constructible(@) | D
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) | D
+22 | ---CC | ---CC | requires (@ &u) { u(1); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { u(1); } | D
+22 | ---CC | ---CC | requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
+22 | ----- | ---CC | requires (@ &u) { static_cast<int (*)(int)>(u); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { static_cast<int (*)(int)>(u); } | D
+
+= CONTROL enumeration, fixed
+enum G : short { a, b = 5 };
+--
+22 | ---CC | ---CC | sizeof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | G
+22 | ---CC | ---CC | alignof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | G
+22 | ---CC | ---CC | __is_same(@, @) | G
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | G
+22 | ---CC | ---CC | __is_enum(@) | G
+22 | ---CC | ---CC | Any<@> && __is_enum(@) | G
+22 | ---CC | ---CC | !__is_empty(@) | G
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | G
+22 | ----- | ---CC | __is_trivially_copyable(@) | G
+22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) | G
+22 | ----- | ---CC | __is_constructible(@) | G
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) | G
+22 | ----- | ---CC | __is_nothrow_constructible(@) | G
+22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) | G
+22 | ---CC | ---CC | noexcept(@()) | G
+22 | ---CC | ---CC | Any<@> && noexcept(@()) | G
+22 | ---CC | ---CC | requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | requires (@ u) { static_cast<int>(u); } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { static_cast<int>(u); } | G
+22 | ----- | ---CC | requires (@ *p) { *p; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | G
+22 | ----- | ---CC | sizeof(__underlying_type(@)) > 0 | G
+22 | ---CC | ---CC | Any<@> && sizeof(__underlying_type(@)) > 0 | G
+22 | ----- | ---CC | __is_convertible(@, int) | G
+22 | ---CC | ---CC | Any<@> && __is_convertible(@, int) | G
+22 | ---CC | ---CC | requires (@ u) { u + 1; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u + 1; } | G
+
+= CONTROL enumeration, not fixed
+enum { z = 3 }; enum G { a, b = 5, c = z + sizeof(int) };
+--
+22 | ---CC | ---CC | sizeof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | G
+22 | ---CC | ---CC | alignof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | G
+22 | ---CC | ---CC | __is_same(@, @) | G
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | G
+22 | ---CC | ---CC | __is_enum(@) | G
+22 | ---CC | ---CC | Any<@> && __is_enum(@) | G
+22 | ---CC | ---CC | !__is_empty(@) | G
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | G
+22 | ----- | ---CC | __is_trivially_copyable(@) | G
+22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) | G
+22 | ----- | ---CC | __is_constructible(@) | G
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) | G
+22 | ----- | ---CC | __is_nothrow_constructible(@) | G
+22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) | G
+22 | ---CC | ---CC | noexcept(@()) | G
+22 | ---CC | ---CC | Any<@> && noexcept(@()) | G
+22 | ---CC | ---CC | requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | requires (@ u) { static_cast<int>(u); } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { static_cast<int>(u); } | G
+22 | ----- | ---CC | requires (@ *p) { *p; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | G
+22 | ----- | ---CC | sizeof(__underlying_type(@)) > 0 | G
+22 | ---CC | ---CC | Any<@> && sizeof(__underlying_type(@)) > 0 | G
+22 | ----- | ---CC | __is_convertible(@, int) | G
+22 | ---CC | ---CC | Any<@> && __is_convertible(@, int) | G
+22 | ---CC | ---CC | requires (@ u) { u + 1; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u + 1; } | G
+
+= CONTROL enum class
+enum class G { a, b = 5 };
+--
+22 | ---CC | ---CC | sizeof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | G
+22 | ---CC | ---CC | alignof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | G
+22 | ---CC | ---CC | __is_same(@, @) | G
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | G
+22 | ---CC | ---CC | __is_enum(@) | G
+22 | ---CC | ---CC | Any<@> && __is_enum(@) | G
+22 | ---CC | ---CC | !__is_empty(@) | G
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | G
+22 | ----- | ---CC | __is_trivially_copyable(@) | G
+22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) | G
+22 | ----- | ---CC | __is_constructible(@) | G
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) | G
+22 | ----- | ---CC | __is_nothrow_constructible(@) | G
+22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) | G
+22 | ---CC | ---CC | noexcept(@()) | G
+22 | ---CC | ---CC | Any<@> && noexcept(@()) | G
+22 | ---CC | ---CC | requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | requires (@ u) { static_cast<int>(u); } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { static_cast<int>(u); } | G
+22 | ----- | ---CC | requires (@ *p) { *p; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | G
+22 | ----- | ---CC | sizeof(__underlying_type(@)) > 0 | G
+22 | ---CC | ---CC | Any<@> && sizeof(__underlying_type(@)) > 0 | G
+
+= counted, closure with a deduced return type
+auto lam = [](int i) { return i; }; using D = decltype(lam);
+--
+22 | ----- | ---CC | requires (@ &u) { u(1); } | D
+22 | ----- | ---CC | Any<@> && requires (@ &u) { u(1); } | D
+
+= CONTROL every kind of member
+namespace ns { struct S { int s; }; enum { q = 2 }; }
+typedef int AR[2];
+typedef AR *PA;
+enum G : int { g1 };
+struct Q { int q; };
+struct B { B(int); int h; };
+constexpr int k0 = 2;
+constexpr auto k1 = 3;
+void ff(int);
+struct alignas(8) D : B {
+  D();
+  D(int &, int *, int = 2) noexcept(true);
+  struct N { int n; };
+  enum L { l = 3 };
+  enum { z = -1, y = 1 };
+  typedef int t;
+  friend struct Q;
+  friend void ff(D, int);
+  static constexpr int k = 2;
+  static int sv;
+  int i = 3;
+  ns::S s;
+  AR ar;
+  PA pa;
+  G *pg;
+  unsigned bf : 3;
+  alignas(int) char al;
+  char c1[- -3], c2[k0 + k1], c3[1 + true], c4[sizeof(int) * 2], c5[g1 + 1], c6[ns::q], c7[k0 == 2];
+private:
+  int p;
+};
+--
+11 | ----- | ---CC | __is_constructible(@, int) | D
+11 | ---CC | ---CC | Any<@> && __is_constructible(@, int) | D
+22 | ---CC | ---CC | sizeof(@) > 8 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 8 | D
+22 | ---CC | ---CC | !__is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | D
+22 | ---CC | ---CC | requires (@ u) { u.s; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u.s; } | D
+
+= counted, a parameter that decays in a closed class
+typedef int AR[2]; struct D { D(); D(int, AR); };
+--
+22 | ----- | ---CC | requires (@ u) { @(u); } | D
+22 | ----- | ---CC | Any<@> && requires (@ u) { @(u); } | D
+
+= CONTROL noexcept
+struct D { D() noexcept(true); D(int) noexcept(sizeof(int) == 4); };
+--
+22 | ----- | ---CC | __is_nothrow_constructible(@) | D
+22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) | D
+
+= CONTROL friend operator
+struct D { friend bool operator==(const D &, int); };
+--
+22 | ---CC | ---CC | requires (@ u) { u == 1; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u == 1; } | D
+22 | ----- | ---CC | __is_constructible(@) | D
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) | D
+
+= CONTROL layout of what is behind a pointer
+struct M {}; struct O {};
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O {};
+#endif
+struct D : Y<int> {}; struct E { D *p; D &r; void f(D); };
+--
+22 | ---CC | ---CC | sizeof(@) > 0 | E
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | E
+22 | ---CC | ---CC | alignof(@) > 0 | E
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | E
+
+= CONTROL pointer to a class that is not closed
+struct M {}; struct O {};
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O {};
+#endif
+struct D : Y<int> {}; struct E { E(); E(D *); D *p; };
+--
+22 | ----- | ---CC | __is_constructible(@) | E
+22 | ---CC | ---CC | Any<@> && __is_constructible(@) | E
+22 | ---CC | ---CC | requires (@ u) { u.p; } | E
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u.p; } | E
+
+= CONTROL open class, only named
+struct M {}; struct O {};
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O {};
+#endif
+struct D : Y<int> {}; template<class T> struct X {}; template<class... T> concept Pn = sizeof...(T) == 1; template<class... T> concept Pi = Pn<T *...>; template<bool... B> concept Bn = sizeof...(B) == 1; template<class... T> concept Pe = Bn<__is_class(T)...>; template<class T, int N> concept Cn = N == 1 && __is_class(T);
+--
+22 | ---CC | ---CC | __is_class(@) | D
+22 | ---CC | ---CC | __is_same(@, @) && __is_class(@) | D
+22 | ---CC | ---CC | __is_same(@, @) || __is_class(@) | D
+22 | ---CC | ---CC | noexcept(Any<@>) | D
+22 | ---CC | ---CC | noexcept(__is_class(@)) | D
+22 | ---CC | ---CC | !(!__is_class(@)) | D
+22 | ---CC | ---CC | int(__is_class(@)) == 1 | D
+22 | ---CC | ---CC | (__is_class(@) ? true : false) | D
+22 | ---CC | ---CC | Pn<@> | D
+22 | ---CC | ---CC | Pi<@> | D
+22 | ---CC | ---CC | Pe<@> | D
+22 | ---CC | ---CC | Cn<@, 1> | D
+22 | ---CC | ---CC | __is_same(@ *, @ *) | D
+22 | ---CC | ---CC | __is_pointer(@ *) | D
+22 | ---CC | ---CC | __is_reference(@ &) | D
+22 | ---CC | ---CC | __is_array(@[2]) | D
+22 | ---CC | ---CC | __is_array(@[]) | D
+22 | ---CC | ---CC | __is_same(X<@>, X<@>) | D
+22 | ---CC | ---CC | __is_class(X<@>) | D
+22 | ---CC | ---CC | Any<@> && __is_class(@) | D
+
+= array without a bound
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { D(typename Tr<int>::type (&)[]); };
+--
+21 | ----- | ---FF | __is_constructible(@, int (&)[]) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int (&)[]) | D
+
+= qualified array
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+typedef Tr<int>::type AR[2]; struct D { const AR m; };
+--
+21 | ----- | ---FF | sizeof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 8 | D
+
+= pointer to function
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { D(Tr<int>::type (*)(int)); };
+--
+21 | ----- | ---FF | __is_constructible(@, int (*)(int)) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int (*)(int)) | D
+
+= attributed pointer
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { D(Tr<int>::type *_Nonnull); };
+--
+21 | ----- | ---FF | __is_constructible(@, int *) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int *) | D
+
+= deduced result
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { auto f() { return Tr<int>::type(); } };
+--
+21 | ----- | ---FF | requires (@ u) { requires sizeof(u.f()) == 4; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires sizeof(u.f()) == 4; } | D
+
+= deduced conversion
+struct M0 {}; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+struct D { operator auto() const { return Tr<int>::type(); } };
+--
+21 | ----- | ---FF | __is_convertible(@, int) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(@, int) | D
+
+= capture of an expression
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = long; };
+#endif
+Tr<int>::type gv(); inline auto lam = [x = gv() + 1] { return x; }; using D = decltype(lam);
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= bound, cast operand
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { char c[(int)v<int>]; };
+--
+21 | ----- | ---FF | sizeof(@) == 1 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 1 | D
+
+= bound, cast type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { char c[(Tr<int>::type)257]; };
+--
+21 | ----- | ---FF | sizeof(@) > 1 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) > 1 | D
+
+= bound, size of a reference
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { char c[sizeof(Tr<int>::type &)]; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= bound, noexcept
+template<class T> struct Nf { static void nf() noexcept; };
+#ifdef FLIP
+template<> struct Nf<int> { static void nf(); };
+#endif
+struct D { char c[1 + noexcept(Nf<int>::nf())]; };
+--
+21 | ----- | ----- | sizeof(@) == 2 | D
+21 | ----- | ----- | Any<@> && sizeof(@) == 2 | D
+
+= bound, trait
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { char c[1 + __is_same(Tr<int>::type, int)]; };
+--
+21 | ----- | ---FF | sizeof(@) == 2 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 2 | D
+
+= bound, concept
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+template<class T> concept Cq = sizeof(typename Tr<T>::type) == 4; struct D { char c[1 + Cq<int>]; };
+--
+21 | ----- | ---FF | sizeof(@) == 2 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 2 | D
+
+= bound, variable of an open type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+constexpr Tr<int>::type n = 257; struct D { char c[n]; };
+--
+21 | ----- | ---FF | sizeof(@) > 1 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) > 1 | D
+
+= member template
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+template<class> struct Tq { using type = int; };
+#ifdef FLIP
+template<> struct Tq<int> { using type = char; };
+#endif
+struct D { template<class T> static constexpr int w = v<T>; template<class T> using q = typename Tq<T>::type; template<class T> struct N { typename Tq<T>::type m; }; };
+--
+21 | ----- | ----- | @::template w<int> == 1 | D
+21 | ----- | ----- | Any<@> && @::template w<int> == 1 | D
+21 | ----- | ---FF | sizeof(typename @::template q<int>) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(typename @::template q<int>) == 4 | D
+21 | ----- | ----- | sizeof(typename @::template N<int>) == 4 | D
+21 | ----- | ----- | Any<@> && sizeof(typename @::template N<int>) == 4 | D
+
+= using enum
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+enum G : int { g = v<int> }; struct D { using enum G; };
+--
+21 | ----- | ---FF | @::g == 1 | D
+21 | ----- | ---FF | Any<@> && @::g == 1 | D
+
+= base hidden in the class around
+struct M {}; struct O {}; typedef M GT; typedef int GI;
+template<class T> struct Y {};
+#ifdef FLIP
+template<> struct Y<int> { using GT = O; using GI = char; };
+#endif
+struct C0 : Y<int> { struct N : GT {}; };
+--
+21 | ----- | ---FF | __is_base_of(M, @) | C0::N
+21 | ----- | ---FF | Any<@> && __is_base_of(M, @) | C0::N
+
+= member type hidden in the class around
+struct M {}; struct O {}; typedef M GT; typedef int GI;
+template<class T> struct Y {};
+#ifdef FLIP
+template<> struct Y<int> { using GT = O; using GI = char; };
+#endif
+struct C0 : Y<int> { struct N { GI m; }; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | C0::N
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | C0::N
+
+= enumeration type hidden in the class around
+struct M {}; struct O {}; typedef M GT; typedef int GI;
+template<class T> struct Y {};
+#ifdef FLIP
+template<> struct Y<int> { using GT = O; using GI = char; };
+#endif
+struct C0 : Y<int> { enum E : GI {}; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | C0::E
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | C0::E
+
+= member type by a chosen qualifier
+struct M { using t = int; static int sv; static constexpr int n = 4; enum { e = 4 }; }; struct O { using t = char; static char sv; static constexpr int n = 8; enum { e = 8 }; };
+template<class> struct Pk { using type = M; };
+#ifdef FLIP
+template<> struct Pk<int> { using type = O; };
+#endif
+struct D { Pk<int>::type::t m; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= member type by an alias of a chosen class
+struct M { using t = int; static int sv; static constexpr int n = 4; enum { e = 4 }; }; struct O { using t = char; static char sv; static constexpr int n = 8; enum { e = 8 }; };
+template<class> struct Pk { using type = M; };
+#ifdef FLIP
+template<> struct Pk<int> { using type = O; };
+#endif
+using Q = Pk<int>::type; struct D { Q::t m; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= member type found in a chosen base
+struct M { using t = int; static int sv; static constexpr int n = 4; enum { e = 4 }; }; struct O { using t = char; static char sv; static constexpr int n = 8; enum { e = 8 }; };
+template<class> struct Pk { using type = M; };
+#ifdef FLIP
+template<> struct Pk<int> { using type = O; };
+#endif
+struct C0 : Pk<int>::type {}; struct D { C0::t m; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= type of a variable by a chosen qualifier
+struct M { using t = int; static int sv; static constexpr int n = 4; enum { e = 4 }; }; struct O { using t = char; static char sv; static constexpr int n = 8; enum { e = 8 }; };
+template<class> struct Pk { using type = M; };
+#ifdef FLIP
+template<> struct Pk<int> { using type = O; };
+#endif
+struct D { decltype(Pk<int>::type::sv) m; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= bound by a chosen qualifier
+struct M { using t = int; static int sv; static constexpr int n = 4; enum { e = 4 }; }; struct O { using t = char; static char sv; static constexpr int n = 8; enum { e = 8 }; };
+template<class> struct Pk { using type = M; };
+#ifdef FLIP
+template<> struct Pk<int> { using type = O; };
+#endif
+struct D { char c[Pk<int>::type::n]; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= enumerator by a chosen qualifier
+struct M { using t = int; static int sv; static constexpr int n = 4; enum { e = 4 }; }; struct O { using t = char; static char sv; static constexpr int n = 8; enum { e = 8 }; };
+template<class> struct Pk { using type = M; };
+#ifdef FLIP
+template<> struct Pk<int> { using type = O; };
+#endif
+struct D { char c[Pk<int>::type::e]; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= value of a fixed member enumeration
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { enum E : int { e = v<int> }; };
+--
+21 | ----- | ---FF | @::e == 1 | D
+21 | ----- | ---FF | Any<@> && @::e == 1 | D
+
+= alignment of a member type
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { typedef int AI __attribute__((aligned(8 * v<int>))); };
+--
+21 | ----- | ---FF | alignof(typename @::AI) == 8 | D
+21 | ----- | ---FF | Any<@> && alignof(typename @::AI) == 8 | D
+
+= alignment of a static member
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { alignas(8 * v<int>) static char s; };
+--
+21 | ----- | ---FF | __alignof__(@::s) == 8 | D
+21 | ----- | ---FF | Any<@> && __alignof__(@::s) == 8 | D
+
+= alignment of an earlier declaration
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct __attribute__((aligned(8 * v<int>))) D; struct D { char c; };
+--
+21 | ----- | ---FF | alignof(@) == 8 | D
+21 | ----- | ---FF | Any<@> && alignof(@) == 8 | D
+
+= array of a class with an open function
+template<class T> constexpr bool v = true;
+#ifdef FLIP
+template<> constexpr bool v<int> = false;
+#endif
+struct D { D() noexcept(v<int>); };
+--
+21 | ----- | ---FF | __is_nothrow_constructible(@[2]) | D
+21 | ----- | ---FF | Any<@> && __is_nothrow_constructible(@[2]) | D
+
+= reference to a class with an open function
+struct M0 {}; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+struct D { operator typename Tr<int>::type () const; };
+--
+21 | ----- | ---FF | __is_convertible(@ &, int) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(@ &, int) | D
+21 | ----- | ---FF | __is_constructible(int, @ &) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(int, @ &) | D
+
+= reference parameter
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { D(Tr<int>::type &); };
+--
+21 | ----- | ---FF | __is_constructible(@, int &) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int &) | D
+
+= parameter of a class that is not closed
+template<class T> struct Y { int i; };
+#ifdef FLIP
+template<> struct Y<int> {};
+#endif
+struct O1 : Y<int> {};
+struct D { D(O1); }; struct D3 { D3(const O1 &); };
+--
+21 | ----- | ---FF | requires { @({1}); } | D
+21 | ----- | ---FF | Any<@> && requires { @({1}); } | D
+21 | ----- | ---FF | requires { @({1}); } | D3
+21 | ----- | ---FF | Any<@> && requires { @({1}); } | D3
+
+= result of a class that is not closed
+struct M {}; struct O {};
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O {};
+#endif
+struct O1 : Y<int> {}; struct D { operator O1() const; };
+--
+21 | ----- | ---FF | __is_convertible(@, M) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(@, M) | D
+
+= friend template
+struct M0 {}; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+struct D { template<class T> friend bool operator==(const T &, typename Tr<int>::type); };
+--
+21 | ----- | ---FF | requires (@ u) { u == 1; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { u == 1; } | D
+
+= pointer to member of a chosen class
+struct M { using t = int; static int sv; static constexpr int n = 4; enum { e = 4 }; }; struct O { using t = char; static char sv; static constexpr int n = 8; enum { e = 8 }; };
+template<class> struct Pk { using type = M; };
+#ifdef FLIP
+template<> struct Pk<int> { using type = O; };
+#endif
+struct M1 { }; struct D { D(int Pk<int>::type::*); };
+--
+21 | ----- | ---FF | __is_constructible(@, int M::*) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int M::*) | D
+
+= function pointer with an open parameter
+struct M0 {}; template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = M0; };
+#endif
+using F = void (*)(Tr<int>::type); struct D { operator F() const; };
+--
+21 | ----- | ---FF | __is_convertible(@, void (*)(int)) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(@, void (*)(int)) | D
+
+= member function through a member pointer
+struct M {}; struct O {};
+template<class T> struct Y : M {};
+#ifdef FLIP
+template<> struct Y<int> : O {};
+#endif
+struct D : Y<int> {}; struct P { }; void g(M &);
+--
+21 | ----- | ---FF | requires (P &p, @ m) { g((p.*m)()); } | D &(P::*)()
+21 | ----- | ---FF | Any<@> && requires (P &p, @ m) { g((p.*m)()); } | D &(P::*)()
+
+= conversion, deduced from a chosen statement
+template<class T> constexpr int nn = 4;
+#ifdef FLIP
+template<> constexpr int nn<int> = 1;
+#endif
+struct M9 {}; struct D { operator auto() const { if constexpr (nn<int> == 4) return 1; else return M9(); } };
+--
+21 | ----- | ---FF | __is_convertible(@, int) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(@, int) | D
+21 | ----- | ---FF | __is_constructible(int, @) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(int, @) | D
+
+= closure, deduced from a chosen statement
+template<class T> constexpr int nn = 4;
+#ifdef FLIP
+template<> constexpr int nn<int> = 1;
+#endif
+struct M9 {}; inline auto lam = [] { if constexpr (nn<int> == 4) return 1; else return M9(); }; using D = decltype(lam);
+--
+21 | ----- | ---FF | __is_convertible(@, int (*)()) | D
+21 | ----- | ---FF | Any<@> && __is_convertible(@, int (*)()) | D
+21 | ----- | ---FF | requires (@ u) { int(u()); } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { int(u()); } | D
+
+= operator, deduced from a specialization
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { auto operator+() const { return Tr<int>::type(); } };
+--
+21 | ----- | ---FF | requires (@ u) { requires sizeof(+u) == 4; } | D
+21 | ----- | ---FF | Any<@> && requires (@ u) { requires sizeof(+u) == 4; } | D
+
+= defaulted comparison, deduced
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { typename Tr<int>::type m; bool operator==(const D &) const = default; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= bound, conditional
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { char c[v<int> == 1 ? 4 : 1]; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= bound, parentheses
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { char c[(v<int>)]; };
+--
+21 | ----- | ---FF | sizeof(@) == 1 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 1 | D
+
+= enumerator of a member enumeration, by using enum
+template<class T> struct Q { enum E : int { e = 4 }; };
+#ifdef FLIP
+template<> struct Q<int> { enum E : int { e = 1 }; };
+#endif
+using enum Q<int>::E; struct D { char c[e]; };
+--
+21 | ----- | ---FF | sizeof(@) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@) == 4 | D
+
+= type of a friend
+struct Acc { template<class T> static decltype(T::p) get(int); }; struct Oth {};
+template<class> struct Tr { using type = Acc; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = Oth; };
+#endif
+struct D { friend typename Tr<int>::type; private: static int p; };
+--
+21 | ----- | ---FF | requires { Acc::get<@>(0); } | D
+21 | ----- | ---FF | Any<@> && requires { Acc::get<@>(0); } | D
+
+= constrained member template
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { template<class T> requires (v<T> == 1) struct N {}; template<class T> requires (v<T> == 1) using q = int; template<class T> requires (v<T> == 1) static constexpr int w = 1; };
+--
+21 | ----- | ---FF | requires { typename @::template N<int>; } | D
+21 | ----- | ---FF | Any<@> && requires { typename @::template N<int>; } | D
+21 | ----- | ---FF | requires { typename @::template q<int>; } | D
+21 | ----- | ---FF | Any<@> && requires { typename @::template q<int>; } | D
+21 | ----- | ---FF | requires { @::template w<int>; } | D
+21 | ----- | ---FF | Any<@> && requires { @::template w<int>; } | D
+
+= concept of a transformed argument
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+template<class T> concept Is4 = sizeof(T) == 4; enum G : typename Tr<int>::type {};
+--
+21 | ----- | ---FF | Is4<__underlying_type(@)> | G
+21 | ----- | ---FF | Any<@> && Is4<__underlying_type(@)> | G
+
+= concept of a pack
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+template<class... T> concept Cp = (sizeof(T) + ...) == 4; enum G : typename Tr<int>::type {};
+--
+21 | ----- | ---FF | Cp<@> | G
+21 | ----- | ---FF | Any<@> && Cp<@> | G
+
+= concept of a value
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+template<auto N> concept Cv = sizeof(N) == 4; enum G : typename Tr<int>::type {};
+--
+21 | ----- | ---FF | Cv<@{}> | G
+21 | ----- | ---FF | Any<@> && Cv<@{}> | G
+
+= static member, array without a written bound
+struct M { int i, j; }; template<class> struct Tq { using type = M; };
+#ifdef FLIP
+template<> struct Tq<int> { using type = int; };
+#endif
+struct D { static inline M a[] = { typename Tq<int>::type(), 1 }; };
+--
+21 | ----- | ---FF | sizeof(@::a) == 16 | D
+21 | ----- | ---FF | Any<@> && sizeof(@::a) == 16 | D
+
+= static member with a deduced type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { static inline auto s = typename Tr<int>::type(); };
+--
+21 | ----- | ---FF | sizeof(@::s) == 4 | D
+21 | ----- | ---FF | Any<@> && sizeof(@::s) == 4 | D
+
+= member class template
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { template<class T> requires (v<T> == 1) struct N {}; };
+--
+21 | ----- | ---FF | requires { typename @::template N<int>; } | D
+21 | ----- | ---FF | Any<@> && requires { typename @::template N<int>; } | D
+
+= member alias template
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { template<class T> requires (v<T> == 1) using q = int; };
+--
+21 | ----- | ---FF | requires { typename @::template q<int>; } | D
+21 | ----- | ---FF | Any<@> && requires { typename @::template q<int>; } | D
+
+= member variable template
+template<class T> constexpr int v = 1;
+#ifdef FLIP
+template<> constexpr int v<int> = 2;
+#endif
+struct D { template<class T> requires (v<T> == 1) static constexpr int w = 1; };
+--
+21 | ----- | ---FF | requires { @::template w<int>; } | D
+21 | ----- | ---FF | Any<@> && requires { @::template w<int>; } | D
+
+= counted, member templates that nothing asks
+struct D { int i; template<class T> struct N : T {}; }; struct D2 { int i; template<class T> using N = T; }; struct D3 { int i; template<class T> static constexpr int q = 1; };
+--
+22 | ----- | ---CC | requires (@ u) { u.i; } | D
+22 | ----- | ---CC | Any<@> && requires (@ u) { u.i; } | D
+22 | ----- | ---CC | requires (@ u) { u.i; } | D2
+22 | ----- | ---CC | Any<@> && requires (@ u) { u.i; } | D2
+22 | ----- | ---CC | requires (@ u) { u.i; } | D3
+22 | ----- | ---CC | Any<@> && requires (@ u) { u.i; } | D3
+
+= specialization of a member type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+template<class T> struct X { T t; }; struct D { using t = typename Tr<int>::type; };
+--
+21 | ----- | ---FF | __is_same(X<typename @::t>, X<int>) | D
+21 | ----- | ---FF | Any<@> && __is_same(X<typename @::t>, X<int>) | D
+
+= alias of a member type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+template<class T> using AT = typename T::t; struct D { using t = typename Tr<int>::type; };
+--
+21 | ----- | ---FF | __is_same(AT<@>, int) | D
+21 | ----- | ---FF | Any<@> && __is_same(AT<@>, int) | D
+
+= CONTROL pointer to a chosen type, layout
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+struct D { typename Tr<int>::type *p; typename Tr<int>::type &r; };
+--
+22 | ---CC | ---CC | sizeof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | D
+
+= CONTROL member of a specialization
+template<class T> struct X { using x = int; T t; };
+--
+22 | ---CC | ---CC | requires { typename @::x; } | X<int>
+22 | ---CC | ---CC | Any<@> && requires { typename @::x; } | X<int>
+
+= CONTROL concept with a template argument
+template<class> struct X; template<template<class> class, class T> concept Ct = sizeof(T) == 4; struct D { int m; };
+--
+22 | ---CC | ---CC | Ct<X, @> | D
+22 | ---CC | ---CC | Any<@> && Ct<X, @> | D
+
+= parameter that decays
+template<class> struct Tr { using arr = int[4]; using fn = int(); };
+struct M9 {};
+#ifdef FLIP
+template<> struct Tr<int> { using arr = M9[4]; using fn = M9(); };
+#endif
+struct D { D(typename Tr<int>::arr); }; struct D3 { D3(typename Tr<int>::fn); };
+--
+21 | ----- | ---FF | __is_constructible(@, int *) | D
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int *) | D
+21 | ----- | ---FF | __is_constructible(@, int (*)()) | D3
+21 | ----- | ---FF | Any<@> && __is_constructible(@, int (*)()) | D3
+
+= named in the clause: enum G : Tr<int>::type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type {};
+enum H : int { h };
+--
+21 | ----- | ---FF | sizeof(G) == 4 | int
+21 | ----- | ---FF | Any<@> && sizeof(G) == 4 | int
+21 | ----- | ---FF | sizeof(@) > 0 && alignof(G) == 4 | int
+22 | ---CC | ---CC | sizeof(H) == 4 && sizeof(@) > 0 | int
+
+= named in the clause: values made with n<int>
+template<class T> constexpr int n = 4;
+#ifdef FLIP
+template<> constexpr int n<int> = 1;
+#endif
+enum H { h = n<int>, one = 1 };
+constexpr int nn = n<int>, two = 2;
+struct S { static constexpr int k = n<int>; };
+--
+21 | ----- | ---FF | h == 4 && sizeof(@) > 0 | int
+21 | ----- | ---FF | nn == 4 && sizeof(@) > 0 | int
+21 | ----- | ---FF | S::k == 4 && sizeof(@) > 0 | int
+
+= named in the clause: class made with Y<int>
+template<class> struct Y {};
+#ifdef FLIP
+template<> struct Y<int> { int a[2]; };
+#endif
+struct L : Y<int> {}; struct Q { int i; };
+--
+21 | ----- | ----- | Any<@> && sizeof(L) == 1 | int
+22 | ---CC | ---CC | Any<@> && sizeof(Q) == 4 | int
+
+= gap WP-6056: a function, a member or a concept that is made with a template
+template<class> struct Tr { using type = int; };
+template<class T> constexpr int n = 4;
+template<class> struct Y { using t = int; static constexpr int k = 4; static constexpr int fk() { return 4; } };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+template<> constexpr int n<int> = 1;
+template<> struct Y<int> { using t = char; static constexpr int k = 1; static constexpr int fk() { return 1; } };
+#endif
+using TI = typename Tr<int>::type;
+TI ov(int);
+enum G : TI {};
+struct S { using t = TI; };
+template<class T> concept Kq = sizeof(typename Tr<T>::type) == 4;
+--
+21 | ---FF | ---FF | sizeof(ov(@())) == 4 | int
+21 | ---FF | ---FF | Y<int>::k == 4 && Any<@> | int
+21 | ---FF | ---FF | sizeof(S::t) == 4 && Any<@> | int
+21 | ---FF | ---FF | sizeof(TI) == 4 && Any<@> | int
+21 | ---FF | ---FF | Kq<int> && Any<@> | int
+
+= gap WP-6079: a variable template
+template<class> struct Tr { using type = int; };
+template<class T> constexpr int n = 4;
+template<class> struct Y { using t = int; static constexpr int k = 4; static constexpr int fk() { return 4; } };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+template<> constexpr int n<int> = 1;
+template<> struct Y<int> { using t = char; static constexpr int k = 1; static constexpr int fk() { return 1; } };
+#endif
+using TI = typename Tr<int>::type;
+template<class T, class U> constexpr bool same_v = __is_same(T, U);
+template<class T, class U> concept Same = same_v<T, U>;
+struct P {};
+#ifdef FLIP
+template<> constexpr bool same_v<P, int> = true;
+#endif
+template<class T, class U = TI> constexpr int zv = sizeof(U);
+--
+12 | ---FF | ---FF | Same<@, int> | P
+12 | ---FF | ---FF | Any<@> && Same<@, int> | P
+21 | ---FF | ---FF | n<int> == 4 && Any<@> | int
+
+= gap WP-5834: a variable template that completes the class
+struct Em {}; struct Bb { int b; };
+#ifdef FLIP
+template<class T> struct Tr { using type = Em; };
+#else
+template<class T> struct Tr { using type = Bb; };
+#endif
+template<class T> struct D : Tr<T>::type { D() = default; D(const D &) = default; };
+template<class T> constexpr bool empty_v = __is_empty(T);
+--
+21 | ---FF | ---FF | !empty_v<@> | D<int>
+21 | ---FF | ---FF | Any<@> && requires (@ *p) { static_cast<Bb *>(p); } | D<int>
+
+= gap WP-5834: noexcept
+#ifdef FLIP
+template<class T> struct Y { Y() noexcept(false); Y(const Y &); };
+#else
+template<class T> struct Y { Y() noexcept; Y(const Y &) noexcept; };
+#endif
+--
+21 | ---FF | ---FF | Any<@> && noexcept(@()) | Y<int>
+
+= gap WP-6096: the body of a constructor
+template<class T> constexpr int n = 4;
+#ifdef FLIP
+template<> constexpr int n<int> = 1;
+#endif
+struct E { int i = 0; constexpr E() { i = n<int>; } };
+--
+21 | ---FF | ---FF | @().i == 4 | E
+21 | ---FF | ---FF | Any<@> && @().i == 4 | E

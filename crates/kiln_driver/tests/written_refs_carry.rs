@@ -350,7 +350,9 @@ fn libcxx_enum_fact_keys_distinguish_representation_from_convertibility() {
                 ("StdUnsigned", "E9", 0, 0),
                 ("StdUnsigned", "CE9", 0, 1),
                 ("Q1", "E9", 0, 1),
-                ("Q2", "E9", 0, 1),
+                // A constraint about an enumeration whose underlying type
+                // comes from a template counts (WP-5645).
+                ("Q2", "E9", 0, 0),
                 ("Q3", "E9", 0, 1),
                 ("R5s", "E9", 1, 0),
                 ("R5s", "CE9", 0, 1),
@@ -478,12 +480,23 @@ fn libstdcxx_enum_completeness_and_comparison_keys_stay_certified() {
                     "alias:Hash",
                     "base-clause:std::optional",
                 ] {
-                    cases.push((key, which, " unaccounted=0 cert=1"));
+                    // A constraint about `E9` counts: a template gives its
+                    // underlying type (WP-5645).
+                    let counted = which == "E9" && matches!(key, "alias:L8" | "alias:L9");
+                    let cert =
+                        if counted { " unaccounted=0 cert=0" } else { " unaccounted=0 cert=1" };
+                    cases.push((key, which, cert));
                 }
             }
             cases.extend([
-                ("sat:std::__detail::__weakly_eq_cmp_with", "E9, E9", " unaccounted=0 cert=1"),
-                ("sat:std::__detail::__partially_ordered_with", "E9, E9", " unaccounted=0 cert=1"),
+                ("sat:std::__detail::__weakly_eq_cmp_with", "CE9, CE9", " unaccounted=0 cert=1"),
+                (
+                    "sat:std::__detail::__partially_ordered_with",
+                    "CE9, CE9",
+                    " unaccounted=0 cert=1",
+                ),
+                ("sat:std::__detail::__weakly_eq_cmp_with", "E9, E9", " unaccounted=1 cert=0"),
+                ("sat:std::__detail::__partially_ordered_with", "E9, E9", " unaccounted=1 cert=0"),
             ]);
             assert_enum_fact_keys(&out, &cases, compat, size);
         }
@@ -18770,6 +18783,8 @@ static_assert(AC<int>::value == want && AW<int>::value == want);
             for alias in ["AP", "AD", "AC", "AW", "AF"] {
                 let head = format!("keys  key=alias:{alias}<int> rows=");
                 let line = one.iter().find(|l| l.starts_with(&head));
+                // The clause of the abbreviated template is not judged.
+                let cert = if alias == "AF" { "0" } else { *cert };
                 let found = line.is_some_and(|l| l.ends_with(&format!(" cert={cert}")));
                 assert!(found, "{world} {compat} {alias}: {one:#?}");
             }

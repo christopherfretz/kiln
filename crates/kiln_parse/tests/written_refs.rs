@@ -19171,7 +19171,8 @@ long use() {
                     _ => {}
                 }
             }
-            assert_eq!(mixed_sat, [Some(1), Some(0), Some(0)], "compat={compat}\n{dump}");
+            // One lookup more than the misses: the clause is not judged.
+            assert_eq!(mixed_sat, [Some(2), Some(1), Some(1)], "compat={compat}\n{dump}");
             assert_eq!(explicit_sat, 1, "compat={compat}\n{dump}");
         });
     }
@@ -20364,7 +20365,10 @@ A::Y<int> r = g<A>(0);
         let (tu, _, dump_on) = parse_wp4659("member_fn.cpp", MEMBER_FN, compat, true, true);
         assert_eq!(dump_off, dump_on, "member_fn compat {compat}");
         for (_, k) in tu.ast.written_refs.subst_keys() {
-            assert_eq!(k.unaccounted(), Some(0), "member_fn compat {compat}:\n{dump_on}");
+            // `HasF<A>` reads what `O<A>` declares, which an explicit
+            // specialization of `O` would replace (WP-5645).
+            let counted = u16::from(k.kind == SubstKind::Satisfaction);
+            assert_eq!(k.unaccounted(), Some(counted), "member_fn compat {compat}:\n{dump_on}");
         }
     }
 }
@@ -20536,7 +20540,10 @@ int r = t1<A>(0) + t2<A>(0);
             );
         }
         for (_, k) in refs2.subst_keys() {
-            assert_eq!(k.unaccounted(), Some(0), "sfinae_and_cache compat {compat}:\n{on2}");
+            // `C<A>` and `C<B>` name a member of a specialization of `O`
+            // (WP-5645).
+            let counted = u16::from(k.kind == SubstKind::Satisfaction);
+            assert_eq!(k.unaccounted(), Some(counted), "sfinae_and_cache compat {compat}:\n{on2}");
         }
     }
 }
@@ -39955,9 +39962,12 @@ const WP5142_RULE_S_TWINS: [&str; 10] = [
 /// spec/ast.md §18.14.11 "Known limits"): an out-of-line member definition
 /// whose owner, a non-template class, a missed read chose charges only the
 /// class that receives the member in this world, so the reader of the other
-/// class stays certified where `SN<long>::type` is `Other` while the value
-/// flips. Pinned as `(label, cert where Other, cert where Meta)`.
-const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 1] = [("alias:GI3s<char>", true, false)];
+/// class through a partial specialization (`GI3p`) stays certified where
+/// `SN<long>::type` is `Other` while the value flips. The reader through a
+/// concept (`GI3s`) is counted in both worlds since WP-5645. Pinned as
+/// `(label, cert where Other, cert where Meta)`.
+const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 2] =
+    [("alias:GI3p<char>", true, false), ("alias:GI3s<char>", false, false)];
 
 /// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
 /// keys stay certified in both worlds; every other `X`/`O` row charges
@@ -40072,6 +40082,11 @@ static_assert(gf5::value == {o} && gd1::value == {o});
 static_assert(gt1::value == {m} && gt3::value == {m} && gt5::value == {m});
 static_assert(gn1::value == {m} && gn7::value == {m} && gn12::value == {m});
 static_assert(gi1s::value == {m} && gi3s::value == {m});
+template <class...> using GVoid = void;
+template <class T, class = void> struct GHas { static constexpr bool value = false; };
+template <class T> struct GHas<T, GVoid<IC<int, T::s>>> { static constexpr bool value = true; };
+template <class U> using GI3p = IC<bool, GHas<typename Pick<sizeof(U) == 1, GMB, int>::type>::value>;
+static_assert(GI3p<char>::value == {m});
 static_assert(st1b::value == {m} && st4::value == {m});
 static_assert(st10::value == {m} && sf7::value == {m} && so3::value == {m});
 static_assert(sn2::value == {m} && sn3::value == {m} && sn4::value == {m});
@@ -40318,7 +40333,9 @@ static_assert(cg16::value == 1);
 /// clean `noexcept` and body, `CN1`-`CN4`, charge too, conservative); a
 /// concept-id's satisfaction charges cold, warmed by a `static_assert`,
 /// and warmed by a variable template for a namespace-scope variable
-/// (`SA1`-`SA4`), with twins over `D6C` that stay complete. WP-5058 r6: the
+/// (`SA1`-`SA4`); their twins over `D6C` charge too, since a concept counts a
+/// class with a base made from a template (WP-5645), and `CSP` over a class
+/// with a written base stays complete. WP-5058 r6: the
 /// same for a constexpr function instantiated from a pattern whose body
 /// needs no dependent lookup (a function template specialization, a static
 /// member function and a constructor of a class template specialization,
@@ -40332,10 +40349,9 @@ fn wp5058_var_init_chains_charge() {
     let charged = [
         "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V14", "CV5", "CV6", "CV7", "C1",
         "B14", "N1", "N2", "N3", "N4", "CN1", "CN2", "CN3", "CN4", "SA1", "SA2", "SA3", "SA4",
-        "F1", "F2", "F3", "F4", "CF1", "CF2", "CF3", "CF4", "D16",
+        "CSA1", "CSA2", "CSA3", "CSA4", "F1", "F2", "F3", "F4", "CF1", "CF2", "CF3", "CF4", "D16",
     ];
-    let complete =
-        ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "CSA1", "CSA2", "CSA3", "CSA4"];
+    let complete = ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "CSP"];
     for compat in [19, 22] {
         for (size, v) in [("int", 2), ("long", 1)] {
             let mut twin =
@@ -40354,6 +40370,11 @@ static_assert(n1v::value == {v} && n2v::value == {v} && n3v::value == {v} && n4v
 static_assert(cn1v::value == 1 && cn2v::value == 1 && cn3v::value == 1 && cn4v::value == 1);
 static_assert(sa1::value == {v} && sa2::value == {v} && sa3::value == {v} && sa4::value == {v});
 static_assert(csa1::value == 1 && csa2::value == 1 && csa3::value == 1 && csa4::value == 1);
+struct D6P : Meta {{}};
+template <class U> concept Cp = __is_base_of(Meta, U);
+template <class T> constexpr T csp = Cp<D6P> ? 1 : 2;
+template <class T> using CSP = IC<T, csp<T>>;
+static_assert(CSP<int>::value == 1);
 static_assert(f1v::value == {v} && f2v::value == {v} && f3v::value == {v} && f4v::value == {v});
 static_assert(cf1v::value == 1 && cf2v::value == 1 && cf3v::value == 1 && cf4v::value == 1);
 "
@@ -41587,7 +41608,8 @@ static_assert(enum_c5::value && enum_c9::value);
 }
 
 /// WP-5111: distinguish direct representation reads, delegation and
-/// convertibility checks that only name an enum.
+/// convertibility checks that only name an enum. The concept over an enum
+/// whose underlying type a template chose counts in its own key.
 fn assert_enum_fact_key_closures(
     accounts: &std::collections::BTreeMap<String, (Option<u16>, bool, bool)>,
     size: &str,
@@ -41610,6 +41632,7 @@ fn assert_enum_fact_key_closures(
         ("alias:R5<E9>", 1),
         ("alias:R9<E9>", 1),
         ("partial:EnumBitCastable<E9, void>", 1),
+        ("alias:Q2<E9>", 0),
     ] {
         assert_eq!(
             accounts.get(label),
@@ -41627,7 +41650,6 @@ fn assert_enum_fact_key_closures(
         "alias:A8From<CE10>",
         "alias:P1<CE9>",
         "alias:P1u<CE9>",
-        "alias:Q2<E9>",
         "alias:Q4<E9>",
         "alias:QFixed<E9>",
         "alias:QRanked<CE9>",
@@ -41953,7 +41975,7 @@ struct Meta {{ int h(int) const; long h(long) const; }};
 struct Other {{}};
 int g(int);
 long g(long);
-constexpr Meta m{{}};
+extern Meta m;
 template <class U, bool B> concept CB = B && sizeof(U) > 0;
 template <bool B, class X> constexpr bool h(X) {{ return B; }}
 template <bool B> struct EI {{}};
@@ -42016,7 +42038,8 @@ fn wp5125_certified(dump: &str, key: &str) -> Option<bool> {
 /// concept charges through its satisfaction key `sat:f<int>`. The clean
 /// lambda's concept-id readers stay complete, and the readers of the
 /// constraints whose operands are all dependent stay certified (but the
-/// nested requirement's, which its requires-expression charges by itself).
+/// nested requirement's, which its requires-expression charges by itself,
+/// and the abbreviated function template's, whose clause is not judged).
 #[test]
 fn wp5125_concept_definition_bits_order_independent() {
     wp5125_check(&WP5125_CONSTRAINTS);
@@ -42093,17 +42116,22 @@ fn wp5125_check(constraints: &[(&str, Wp5125)]) {
                                         Some(true),
                                         "{ctx}"
                                     );
-                                    if u != 1 {
+                                    if u != 1 && u != 5 {
                                         assert_eq!(cert, Some(true), "{ctx}");
                                     }
                                 }
                                 Wp5125::Clean => {
                                     assert_eq!(second, Some(0), "XB2 {ctx}");
-                                    if u != 1 {
+                                    if u != 1 && u != 5 {
                                         assert_eq!(reader, Some(0), "{ctx}");
                                     }
                                 }
                                 Wp5125::Conservative => {}
+                            }
+                            if u == 5 {
+                                // The clause of an abbreviated template is
+                                // not judged.
+                                assert_eq!(cert, Some(false), "{ctx}");
                             }
                         }
                     }
@@ -47394,6 +47422,8 @@ fn wp5095_class_template_members_pattern_bits() {
     let charged = [
         "alias:StaticVarKey<int>",
         "alias:StaticConceptKey<int>",
+        // `D6C` has a base made from a template (WP-5645).
+        "alias:StaticConceptMadeKey<int>",
         "alias:MemberEnumKey<int>",
         "alias:DefaultMemInitKey<int>",
         "alias:DefaultMemInitBaseKey<int>",
@@ -47438,11 +47468,15 @@ using u_sv = StaticVarKey<int>;
 using u_svc = StaticVarCleanKey<int>;
 
 template <class T> struct StaticConceptHost {{ static constexpr int k = Cm<D6> ? 1 : 2; }};
-template <class T> struct StaticConceptCleanHost {{ static constexpr int k = CleanConcept<D6C> ? 1 : 2; }};
+template <class T> struct StaticConceptMadeHost {{ static constexpr int k = CleanConcept<D6C> ? 1 : 2; }};
+struct D6P : Meta {{}};
+template <class T> struct StaticConceptCleanHost {{ static constexpr int k = CleanConcept<D6P> ? 1 : 2; }};
 template <class T> using StaticConceptKey = IC<int, StaticConceptHost<T>::k>;
 template <class T> using StaticConceptCleanKey = IC<int, StaticConceptCleanHost<T>::k>;
 using u_sc = StaticConceptKey<int>;
 using u_scc = StaticConceptCleanKey<int>;
+template <class T> using StaticConceptMadeKey = IC<int, StaticConceptMadeHost<T>::k>;
+using u_scm = StaticConceptMadeKey<int>;
 
 template <class T> struct MemberEnumHost {{ enum {{ k = vb }}; }};
 template <class T> struct MemberEnumCleanHost {{ enum {{ k = vbc }}; }};
@@ -48497,12 +48531,6 @@ static_assert(sb20::value == EXPECT);
         "alias:ADefReqClean<PlainD>",
         "sat:DefReqClean<PlainD>",
     ];
-    let charged_aliases = [
-        "alias:ATrivReqSize<PQ3>",
-        "alias:ATrivLc<PL, PL1>",
-        "alias:ATrivLc<MissedE, FixedCharE>",
-        "alias:ATrivPib<Meta, D6>",
-    ];
     // The concept names nothing, and what it selects is a class's constructor
     // or a specialization, which another definition flips: `Triv...` counts
     // it in a key of its own, that the alias delegates to, for a clean class
@@ -48515,12 +48543,16 @@ static_assert(sb20::value == EXPECT);
         "Lc<EBox<CleanE1>, EBox<CleanE2>>",
         "Noex<W<long>>",
         "Noex<PQ1>",
+        "ReqSize<PQ3>",
         "Noex<PF>",
         "Noex<WrapW<long>>",
         "Noex<ChosenBase<long>>",
         "CmpdNoex<W<long>>",
         "CmpdNoex<PQ1>",
         "Lc<EBox<MissedE>, EBox<FixedCharE>>",
+        "Lc<PL, PL1>",
+        "Lc<MissedE, FixedCharE>",
+        "Pib<Meta, D6>",
     ];
     let charged_sats = [
         "sat:KeyedNoex<W<long>>",
@@ -48548,13 +48580,6 @@ static_assert(sb20::value == EXPECT);
                     assert_eq!(
                         accounts.get(label),
                         Some(&Some(0)),
-                        "{label} sz={sz} warm={warm} compat={compat}:\n{dump}"
-                    );
-                }
-                for label in charged_aliases {
-                    assert_eq!(
-                        accounts.get(label),
-                        Some(&Some(1)),
                         "{label} sz={sz} warm={warm} compat={compat}:\n{dump}"
                     );
                 }

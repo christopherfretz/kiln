@@ -7,8 +7,8 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 232  unswept:spec-replay 5
 written-rows-under-declared-performer=26
-extent-charges: a=5 b=259 c=172 d=33 e=10 f=1 g=1048 h=60 i=167 j=0
-extent-drops: none=740 blocked=1097 repeat=218  by-decl: ns=68 class=7 class-tmpl=9 fn=1072 fn-tmpl=543 var=139 var-tmpl=0 alias=217 enum=0 field=0 param=0 concept=0 other=0
+extent-charges: a=5 b=259 c=172 d=33 e=10 f=1 g=1125 h=60 i=172 j=0
+extent-drops: none=755 blocked=1097 repeat=218  by-decl: ns=77 class=9 class-tmpl=13 fn=1072 fn-tmpl=543 var=139 var-tmpl=0 alias=217 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=1442 reason=287 cycle=0 dead=0
 operand-rows: made=689 unkeyed=0 unattributed=0
 discarded-only: keys=401 roots=1128 more=8 unplaced=30
@@ -37,14 +37,14 @@ kind=nttp-type keys=0 complete=0 certified=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=partial keys=480 complete=478 certified=412 no-account=0 rows=212 unkeyed=0 failed=82 rejected=0 diverged=0
+kind=partial keys=480 complete=478 certified=411 no-account=0 rows=212 unkeyed=0 failed=82 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 2  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 22
   foreign: 0  expanded: 0
-kind=sat keys=796 complete=673 certified=361 no-account=0 rows=517 unkeyed=0
+kind=sat keys=796 complete=616 certified=309 no-account=0 rows=517 unkeyed=0
   unaccounted by role:   expr 46  member 6  operator 55  type 4
-  unaccounted by reason: silent 111  miss 78  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 111  miss 138  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 82
   foreign: 0  expanded: 0
 kind=var-init keys=138 complete=138 certified=138 no-account=0 rows=23 unkeyed=0
@@ -59,8 +59,11 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=18 no-account=0 tus=1 template=std::__find_max_align
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::__iter_move::__just_deref
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::__iter_move::__move_deref
+  kind=sat unaccounted=11 no-account=0 tus=1 template=std::convertible_to
+  kind=sat unaccounted=10 no-account=0 tus=1 template=std::ranges::__iter_move::__unqualified_iter_move
   kind=default unaccounted=9 no-account=0 tus=1 template=std::chrono::__duration_cast
-  kind=sat unaccounted=8 no-account=0 tus=1 template=std::ranges::__iter_move::__unqualified_iter_move
+  kind=sat unaccounted=8 no-account=0 tus=1 template=std::constructible_from
+  kind=sat unaccounted=7 no-account=0 tus=1 template=std::__same_as_impl
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::ranges::__swap::__unqualified_swappable_with
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::swappable
   kind=alias unaccounted=6 no-account=0 tus=1 template=std::__nothrow_invokable
@@ -72,28 +75,33 @@ unaccounted leaves by template family:
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::invocable
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::iter_rvalue_reference_t
   kind=base-clause unaccounted=5 no-account=0 tus=1 template=std::__libcpp_is_final
+  kind=sat unaccounted=5 no-account=0 tus=1 template=std::__weakly_equality_comparable_with
+  kind=sat unaccounted=5 no-account=0 tus=1 template=std::ranges::__range_adaptor_closure
   kind=alias unaccounted=4 no-account=0 tus=1 template=std::ratio_divide
   kind=deduce unaccounted=4 no-account=0 tus=1 template=std::_CmpUnspecifiedParam::_CmpUnspecifiedParam
   kind=default unaccounted=4 no-account=0 tus=1 template=std::__has_iterator_category_convertible_to
+  kind=sat unaccounted=4 no-account=0 tus=1 template=std::predicate
   kind=sat unaccounted=4 no-account=0 tus=1 template=std::span::span
   kind=alias unaccounted=3 no-account=0 tus=1 template=std::ranges::iterator_t
   kind=alias unaccounted=3 no-account=0 tus=1 template=std::ratio_multiply
-  kind=sat unaccounted=3 no-account=0 tus=1 template=std::__weakly_equality_comparable_with
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::contiguous_iterator
+  kind=sat unaccounted=3 no-account=0 tus=1 template=std::indirectly_readable_traits
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__begin::__member_begin
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__begin::__unqualified_begin
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__end::__member_end
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__end::__unqualified_end
+  kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__upper_bound::__fn::operator()
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::range
+  kind=sat unaccounted=3 no-account=0 tus=1 template=std::three_way_comparable
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::__has_random_access_iterator_category
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::common_type_t
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::iter_value_t
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::is_convertible
   kind=deduce unaccounted=2 no-account=0 tus=1 template=std::chrono::duration::duration<_Rep, _Period>
   kind=partial unaccounted=2 no-account=0 tus=1 template=std::span
+  kind=sat unaccounted=2 no-account=0 tus=1 template=std::__partially_ordered_with
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::__span_compatible_sentinel_for
-  kind=sat unaccounted=2 no-account=0 tus=1 template=std::convertible_to
-  kind=sat unaccounted=2 no-account=0 tus=1 template=std::indirectly_readable_traits
+  kind=sat unaccounted=2 no-account=0 tus=1 template=std::destructible
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::sized_sentinel_for
   kind=alias unaccounted=1 no-account=0 tus=1 template=std::__has_bidirectional_iterator_category
   kind=alias unaccounted=1 no-account=0 tus=1 template=std::__has_input_iterator_category
@@ -109,9 +117,18 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::is_nothrow_move_constructible
   kind=default unaccounted=1 no-account=0 tus=1 template=std::__synth_three_way_result
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::__1::operator==
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::__class_or_enum
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::__common_reference_sub_bullet1
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::__compares_as
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::__dereferenceable
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::__has_member_element_type
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::__has_member_reference
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::__has_member_value_type
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::__iterator_traits_detail::__cpp17_iterator
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::__specifies_members
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::common_reference_with
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::indirect_result_t
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::indirect_strict_weak_order
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::indirectly_readable
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::indirectly_regular_unary_invocable
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::three_way_comparable_with

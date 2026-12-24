@@ -20597,10 +20597,25 @@ Over-reporting is acceptable; under-reporting is a defect.
   spans are recorded only when each constraint of the template has its own:
   one without a span omits them all, so `Satisfaction` fails closed
   (`unaccounted=?`).
-  With its region recorded, such a constraint is provably trivial by the same
-  rule as in a written template-head: no key when substitution into the
-  clause performs no lookup and can make no selection that has no token
-  (§18.15). A name or operator that does not depend on the template is looked
+  The clause of these forms has an account and is **not judged** (WP-5645): the
+  keys of an abbreviated function template, a constructor included, and of a
+  generic lambda, with either head, count one unaccounted lookup for the
+  clause as a whole beside what the walk of its region finds, so they never
+  read `unaccounted=0`, and neither they nor a key that asks for them is
+  certified. `rows=0 unaccounted=1 cert=0` therefore says that nobody has
+  looked, not that something was looked for and is missing. The reason is that
+  such a clause can name a variable, a function, an alias or another concept
+  that is itself made from a template, and its key does not lead there. That
+  holds for every clause, for `int f(C auto)` with
+  `template<class T> concept C = sizeof(T) > 0` as well, whose control in a
+  written template-head is certified: a stated loss, until a list of what such
+  a clause can safely name exists (WP-6101). The key is there even when the
+  clause looks up nothing (`int f(auto) requires true`).
+  The rest of this item is about written template-heads, partial
+  specializations, members of class templates and concepts. Such a constraint
+  is provably trivial, and gives no key, when substitution into the clause
+  performs no lookup and can make no selection that has no token (§18.15). A
+  name or operator that does not depend on the template is looked
   up where the clause is written and has its ordinary row there, `in=` the
   declaration, so a clause whose names are all of that kind gives no key by
   itself. A concept or template the clause names could look up in
@@ -20621,8 +20636,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   `noexcept`, operators, conditionals, folds and casts between operands of
   known type, traits that only read the form of a type (`__is_same`,
   `__is_class`, `__is_signed`), and `sizeof`, `alignof` and `typeid` of a type
-  that is complete without selecting anything. That is a built-in type, an
-  enumeration, a class written outside templates, a pointer to any type, a
+  that is complete without selecting anything. That is a built-in type, a
+  *closed* enumeration or class (the next item), a pointer to any type, a
   reference to or array of these, and a parameter whose argument is, or for a
   constant template parameter has, one of these types. The bound of an array
   is an expression, which is looked at by itself (`char[U{}]` counts,
@@ -20643,18 +20658,6 @@ Over-reporting is acceptable; under-reporting is a defect.
   lambda, a statement expression and any kind of expression added later count
   as selecting. So `requires (sizeof(x) == 4)` gives no key for `int` and
   gives one for a specialization of a class template.
-  A clause that also has a name or operator to look up in substitution
-  counts the same one lookup in an abbreviated function template and in a
-  generic lambda, with either head: `requires requires { typename
-  decltype(x)::type; bool(x); }` is not certified. There a selection made at a
-  name or operator that substitution looks up counts nothing, because its
-  region entry shows it, found or failed. The conversion of an operand has no
-  such entry, and counts, in a call of a function that is known where the
-  clause is written (`::g(x)`, not an overload set), in a call with arguments
-  of a member that the template arguments name (`x.f(1)`, `T::f(x)`: it can
-  be one function), in a subscript of a known array or pointer, and in an
-  assignment to a known operand that is neither a class nor an enumeration
-  (`n = x`).
   The check of an implicit deduction guide is never trivial: it always has a
   key, whatever its clauses name (WP-5685; "Forms with and without a region"
   below).
@@ -20672,22 +20675,107 @@ Over-reporting is acceptable; under-reporting is a defect.
   that specializes `iterator_traits<I>` flips the answer. It is counted, with
   the keys that reach it (`__iter_traits`, `__iter_concept`), until such a key
   reaches the records of the class that it completes (WP-5834).
-  Four limits remain. Of the constructs that complete a class made from a
-  template, only the built-in type traits, `sizeof` and `alignof` written in
-  the constraint itself count beside a name. The others read `cert=1` although another definition of a template
-  that the class uses changes the answer: `noexcept` of a constructor, a
-  destructor, a copy or an assignment, `static_cast` to a base, and an argument
-  or a pointer converted to a base, and a trait behind a name
-  (`std::is_empty_v<T>`, `std::is_empty<T>::value`) (WP-5834). In a written template-head any
-  other clause that selects without a token is accounted for its names and
-  operators alone, and such a selection that failed is not shown (WP-5788). The substitution of an alias template or of a
-  default template argument, and the operand of `^^`, are not checked for
-  selections without a token (WP-5786). In every form, a class written
-  outside templates counts nothing as the argument itself, although a base or
-  a member of it can be made from a template: `__is_base_of(M, T)` with
-  `struct D : Y<int> {}` gives no key, and a specialization `Y<int>` flips
-  the answer (WP-5834). Named by a member (`typename T::type`), the same
-  class counts.
+  Limits that remain, in a written template-head and in a concept (an
+  abbreviated template and a generic lambda are never certified):
+  - Of the constructs that complete a class made from a template, only the
+    built-in type traits, `sizeof` and `alignof` written in the constraint
+    itself count beside a name. The others read `cert=1` although another
+    definition of a template that the class uses changes the answer:
+    `noexcept` of a constructor, a destructor, a copy or an assignment,
+    `static_cast` to a base, an argument or a pointer converted to a base, and
+    a trait behind a name (`std::is_empty_v<T>`, `std::is_empty<T>::value`)
+    (WP-5834). So does the body of a `constexpr` constructor that the
+    constraint runs (WP-6096).
+  - Any other clause with a name that also selects without a token is
+    accounted for its names and operators alone, and such a selection that
+    failed is not shown (WP-5788). The substitution of an alias template or of
+    a default template argument, and the operand of `^^`, are not checked for
+    selections without a token (WP-5786).
+  - What the constraint itself names, and not through an argument, is not
+    substituted. It counts when it is one of these and not closed (the next
+    item): the type that `sizeof` or `alignof` asks about, a type that a trait
+    reads more than the form of, a variable, a static data member, or an
+    enumerator, written outside templates. So with
+    `enum G : typename Tr<int>::type {}` the check of `sizeof(G) == 4` counts.
+    A typedef, a function, a member type, a member of a specialization
+    (`Y<int>::k`) and what another concept names do not, and the check is
+    certified although a specialization changes the answer (WP-6056).
+  - A variable template that the constraint asks is not read (WP-6079, below).
+- **Closed types (WP-5645).** A class or an enumeration written outside
+  templates can be made from a template all the same: `enum G : typename
+  Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or
+  `Y<int>` flips `sizeof(G) == 4` or `__is_base_of(M, D)`, and the key names
+  only `G` or `D`. So a check of a written template-head or of a concept counts
+  one unaccounted lookup when a type that its arguments (or those
+  of a class around the declaration) are made of is written outside templates
+  and is not *closed*, and its constraint does more with the arguments than
+  name them. These forms only name them: a parameter; `&&`, `||`, `noexcept`,
+  `sizeof...` and a pack expansion; an operator, a conditional, a fold and a
+  cast between values whose types do not depend on a template; `decltype`; a
+  trait that only reads the form of a type and the arguments of a concept, when
+  the types written there are made of parameters, pointers, references, arrays
+  and specializations of class templates. A `sizeof` or `alignof` of such a
+  type asks for the *layout* of the arguments, points 1 to 7 below without the
+  functions and static members of a class. Any other form asks for everything.
+  The walk reads a type as it is written, because the canonical type of
+  `typename Tr<int>::type` is only `int`. This is the list of what is closed.
+  Any other type, and a class that is not complete, is not:
+  1. a built-in type;
+  2. an array of a closed type with a closed bound;
+  3. a pointer or a reference, for the layout; otherwise what it refers to is
+     closed as well, a class behind a pointer by its name alone;
+  4. a name that a `typedef` or an alias declaration gives to a closed type.
+     The bases of each class around the declaration that uses it, and of each
+     class that the name is qualified with, are closed, and so is an alignment
+     written on it;
+  5. by its name alone, a class written outside templates; a function type
+     whose parameter types, result and `noexcept` operand are closed. A
+     parameter written as an array or a function is not closed;
+  6. an enumeration whose alignment and whose underlying type are closed or,
+     without a fixed one, the initializers of its enumerators. An imported
+     enumerator for which no initializer is kept is not closed, because the
+     interface of a module does not tell whether one was written;
+  7. a class whose alignment, bases, non-static data members, their
+     alignments and their bit widths are closed, and which is no lambda with
+     captures. For more than the layout its other members and its friends are
+     closed too: the parameters, results, default arguments, `noexcept` and
+     `explicit` operands of functions, default member initializers, static
+     data members with the values of constant ones, member types and
+     enumerators. A function whose return type is deduced is not closed, a
+     lambda without a written one included, because a template can choose the
+     `return` statement or its operand; nor is a template or a declaration of
+     another kind (`using`, `static_assert`, an anonymous union) among the
+     members or friends, or the attribute `enable_if`.
+
+  A closed expression is an integer or boolean literal; a built-in unary or
+  binary operator between closed ones; `sizeof` and `alignof` of a closed type
+  that is no reference; an enumerator of a closed enumeration; and a variable
+  outside templates with a closed type and a closed initializer. Any other
+  expression is not closed, one in parentheses included.
+
+  Where there is a reflection, no class and no enumeration is closed: a
+  splice leaves only what it names, and `define_aggregate` only the members it
+  adds, not how they were chosen. The rule is for the whole unit: one that
+  has a reflection anywhere, or imports or loads something with one, loses
+  its class-based certificates, true ones too. That is every unit that
+  includes `<meta>`. It is also a C++26 unit with almost any header of
+  libstdc++ 16.1: kiln defines `__cpp_impl_reflection` at plain
+  `-std=c++26`, and `<type_traits>` then writes `decltype(^^int)`. A rule
+  that only a splice or `define_aggregate` triggers is WP-6098. Two parts of
+  the list above are redundant only while the rule for the unit stands, and
+  have to be tested again without it: the name of a typedef (point 4) and an
+  alignment written on a declaration can both come from a splice.
+  A reason to count that lies in a class made from a template is counted
+  although the specialization could be named: a certificate of such a check
+  comes back when the key reaches the records of the class (WP-5834). The
+  list also counts checks whose answer no template can change.
+  `std::same_as<D, int>` counts, because `is_same_v<D, int>` behind it cannot
+  be told from `is_base_of_v<D, int>` where the check is. For a closed type the
+  variable is not read either: a specialization of `is_same_v` changes the
+  answer, and the check is certified with both (WP-6079). To ask whether the
+  arguments are closed does not help there: with a closed `P`, the program can
+  specialize `same_v<P, int>` after the constraint, and only a record of the
+  variable's own selection would show it.
 - **Forms with and without a region.**
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).
@@ -21988,9 +22076,10 @@ Over-reporting is acceptable; under-reporting is a defect.
 
   **Known limits of rule S (WP-5143).** An out-of-line member declaration whose qualifier is chosen by
   a missed read among classes that are not specializations of one class template (non-template classes
-  named through an alias, as F20's `GI3s`, or specializations of different templates) charges only the
-  class that receives the member in this world: a reader of the other class stays certified while the
-  value flips.
+  named through an alias, as F20's `GMB` and `GOB`, or specializations of different templates) charges
+  only the class that receives the member in this world: a reader of the other class through a partial
+  specialization's arguments stays certified while the value flips. A reader through a constraint
+  (`GI3s`) is counted in both worlds (WP-5645).
 
   A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
