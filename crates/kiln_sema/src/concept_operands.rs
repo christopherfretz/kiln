@@ -679,8 +679,9 @@ impl Sema<'_, '_> {
     }
 
     /// The expressions written in template name `n`: a qualified or
-    /// dependent name's qualifier, a splice's operand. A canonical splice
-    /// profile is `false`.
+    /// dependent name's qualifier, a splice's operand. `false` for a
+    /// canonical splice profile and for a resolved member template of a class
+    /// template specialization, whose qualifier is not kept.
     fn template_name_operands(
         &self,
         n: TemplateNameId,
@@ -692,8 +693,14 @@ impl Sema<'_, '_> {
         }
         let d = depth + 1;
         match self.ast.types.template_name_view(n) {
-            TemplateName::Template(_)
-            | TemplateName::TemplateTemplateParm { .. }
+            TemplateName::Template(t) => {
+                // A resolved member keeps no qualifier. That of a class
+                // specialization can hold expressions.
+                let parent = |&d: &DeclId| self.ast.semantic_parent(d);
+                !std::iter::successors(parent(&t), parent)
+                    .any(|outer| self.ast.spec_info(outer).is_some())
+            }
+            TemplateName::TemplateTemplateParm { .. }
             | TemplateName::CanonTemplateTemplateParm { .. }
             | TemplateName::SubstTemplateTemplateParm { .. }
             | TemplateName::SubstTemplateTemplateParmPack { .. }

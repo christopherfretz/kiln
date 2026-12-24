@@ -18188,6 +18188,212 @@ static_assert(HF<long>::value == 0 && HFC<long>::value == 0);
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
+/// WP-5599 (spec/ast.md §18.14.11, H7): a name that needs only the
+/// declaration of a variable template specialization reads which partial
+/// specialization declares it. Every satisfaction key that asks records the
+/// edge to the accepted partial's key: the first, a later one, and one that
+/// finds the specialization already chosen, by a name outside any concept, by
+/// a precompiled header or by a module interface.
+#[test]
+fn wp5599_accepted_partial_edge_carries_through_pch_and_bmi() {
+    let dir = scratch("wp5599-accepted-partial-edge");
+    let shared = "\
+template <class T> struct isp { static constexpr bool value = sizeof(T) == 2; };
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> constexpr int bv = 5;
+template <class T> requires isp_v<T> constexpr char bv<T *> = 1;
+template <class T> int nv = 5;
+template <class T> requires isp_v<T> char nv<T *> = 1;
+constexpr int first = sizeof(bv<short *>) + sizeof(nv<short *>);
+template <class T> constexpr int pv = 5;
+template <class T> requires isp_v<T> constexpr char pv<T *> = 1;
+inline int second = sizeof(pv<short *>);
+template <class T> concept H1 = sizeof(bv<T *>) > 2;
+";
+    let consumer = "\
+template <class T> concept A1 = sizeof(bv<T *>) > 2;
+template <class T> concept A2 = sizeof(bv<T *>) > 3;
+template <class T> concept N1 = sizeof(nv<T *>) > 2;
+template <class T> concept N2 = sizeof(nv<T *>) > 3;
+template <class T> concept P1 = sizeof(pv<T *>) > 2;
+static_assert(!A1<short> && !A2<short> && !N1<short> && !N2<short> && !H1<short> && !P1<short>);
+static_assert(!A2<unsigned short> && !A1<unsigned short>);
+static_assert(A1<int> && A2<int> && N1<int> && N2<int>);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    // `sat:A1@h.h:8:28<short>` without its position.
+    let label = |l: &str| {
+        let (name, rest) = l.split_once('@').unwrap_or((l, ""));
+        format!("{name}{}", rest.find('<').map_or("", |i| &rest[i..]))
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let run = |args: &[&str]| {
+            let o = kiln_verified(&dir, &[&base[..], args].concat());
+            assert_eq!(o.code, 0, "{compat} {args:?}:\n{}", o.stderr);
+            o
+        };
+        // An image leaves out the key of the constraint, which has no place,
+        // so the partial's key and its readers are charged.
+        let check = |route: &str, dump: &str, account: &str| {
+            let has = |start: &str, end: &str| {
+                dump.lines().filter_map(|l| l.strip_prefix("keys  key=")).any(|l| {
+                    let (key, rest) = l.split_once("> ").unwrap_or((l, ""));
+                    let rest = rest.strip_prefix("delegation=").map_or(rest.to_owned(), label);
+                    label(&format!("{key}>")) == start && rest == end
+                })
+            };
+            for (concept, var) in
+                [("H1", "bv"), ("A1", "bv"), ("A2", "bv"), ("N1", "nv"), ("N2", "nv"), ("P1", "pv")]
+            {
+                let ctx = format!("{compat} {route} {concept}:\n{dump}");
+                let key = format!("sat:{concept}<short>");
+                // `H1` is of the unrecorded part itself (`unaccounted=?`).
+                if route != "unrecorded" || concept != "H1" {
+                    assert!(has(&key, &format!("rows=0 {account}")), "{ctx}");
+                }
+                let edge = has(&key, &format!("partial:{var}<short *>"));
+                assert_eq!(edge, route != "unrecorded", "{ctx}");
+            }
+        };
+        let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+        let (certified, charged) =
+            ("unaccounted=0 unsatisfied cert=1", "unaccounted=1 unsatisfied cert=0");
+        check("text", &run(&[&dump[..], &["one.cpp"]].concat()).stdout, certified);
+        let _ = run(&["-fkiln-pch-snapshot=write", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let load = ["-fkiln-pch-snapshot=load", "-include-pch", "h.pch", "use.cpp"];
+        let pch = run(&[&dump[..], &load].concat());
+        assert!(pch.stderr.contains("snapshot-timing: restore"), "{compat}:\n{}", pch.stderr);
+        check("pch", &pch.stdout, certified);
+        // A choice made in a part compiled without keys has no key to lead
+        // to: its readers are charged.
+        let made = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-pch-snapshot=write",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(made.code, 0, "{compat}:\n{}", made.stderr);
+        check("unrecorded", &run(&[&dump[..], &load].concat()).stdout, charged);
+        let image = "-fkiln-bmi-image";
+        let _ = run(&[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        for (mode, has_image) in [(image, true), ("-fno-kiln-bmi-image", false)] {
+            let used =
+                run(&[&dump[..], &["-v", mode, "-fmodule-file=m=m.pcm", "import.cpp"]].concat());
+            assert_eq!(
+                used.stderr.contains("imported 'm' from its declaration image"),
+                has_image,
+                "{compat} {mode}:\n{}",
+                used.stderr
+            );
+            check(mode, &used.stdout, if has_image { charged } else { certified });
+        }
+    }
+}
+
+/// spec/ast.md §18.14.11 (WP-5599): a constraint that names `bv<short>`,
+/// whose default template argument decides the answer, is certified only
+/// with the way to that argument. When the variable, or the concept too,
+/// comes from a part compiled without keys, it is charged.
+#[test]
+fn wp5599_named_default_argument_from_a_part_without_keys() {
+    let dir = scratch("wp5599-named-default-argument");
+    let variable = |bv: &str| {
+        format!(
+            "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == 2; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <bool> struct pick {{ using type = int; }};
+template <> struct pick<true> {{ using type = char; }};
+{bv}
+inline int first = sizeof(bv<short>);
+"
+        )
+    };
+    let partial = variable(
+        "\
+template <class T, bool B = isp_v<T>> constexpr int bv = 5;
+template <class T> constexpr char bv<T, true> = 1;",
+    );
+    // No partial specialization is chosen: only the default says it.
+    let primary =
+        variable("template <class T, class U = typename pick<isp_v<T>>::type> constexpr U bv = 1;");
+    let explicit = variable(
+        "\
+template <class T, bool B = isp_v<T>> constexpr int bv = 5;
+template <> constexpr char bv<short, true> = 1;",
+    );
+    let concept = "template <class T> concept C = sizeof(bv<short>) > 2;\n";
+    let ask = "static_assert(!C<short>);\n";
+    let keys = "-fkiln-written-ref-keys";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (header, consumer) in [
+            (partial.clone(), format!("{concept}{ask}")),
+            (format!("{partial}{concept}"), ask.to_owned()),
+            (primary.clone(), format!("{concept}{ask}")),
+            (explicit.clone(), format!("{concept}{ask}")),
+        ] {
+            std::fs::write(dir.join("h.h"), &header).unwrap();
+            std::fs::write(dir.join("use.cpp"), &consumer).unwrap();
+            std::fs::write(
+                dir.join("m.cppm"),
+                format!("export module m;\nexport {{\n{header}}}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+            for with_keys in [true, false] {
+                let base = ["-std=c++20", compat];
+                let part: Vec<&str> =
+                    base.iter().copied().chain(with_keys.then_some(keys)).collect();
+                let run = |args: &[&str]| {
+                    let o = kiln_verified(&dir, args);
+                    assert_eq!(o.code, 0, "{args:?}:\n{}", o.stderr);
+                    o
+                };
+                let image = "-fkiln-bmi-image";
+                let _ = run(&[&part[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+                let _ =
+                    run(&[&part[..], &[image, "--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+                for route in [
+                    &["-include-pch", "h.pch", "use.cpp"][..],
+                    &[image, "-v", "-fmodule-file=m=m.pcm", "import.cpp"],
+                ] {
+                    let dump = [keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+                    let o = run(&[&base[..], &dump, route].concat());
+                    if route.contains(&image) {
+                        assert!(
+                            o.stderr.contains("imported 'm' from its declaration image"),
+                            "{}",
+                            o.stderr
+                        );
+                    }
+                    let ctx = format!("{compat} {route:?} keys={with_keys}\n{header}{}", o.stdout);
+                    let of = |what: &str| {
+                        o.stdout
+                            .lines()
+                            .any(|l| l.starts_with("keys  key=sat:C@") && l.contains(what))
+                    };
+                    assert_eq!(of("cert=1"), with_keys, "{ctx}");
+                    assert_eq!(of("cert=0"), !with_keys, "{ctx}");
+                    assert!(!with_keys || of(" delegation=default:bv@"), "{ctx}");
+                }
+            }
+        }
+    }
+}
+
 /// spec/ast.md §18.9.4, spec/modules.md §11.11: a complete class
 /// specialization a BMI declaration image carries is built by the importer
 /// while it reads the records, so its per-specialization rows come from the

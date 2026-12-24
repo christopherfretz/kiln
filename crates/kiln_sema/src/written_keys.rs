@@ -36,7 +36,7 @@ use kiln_ast::written_refs::{
     SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
     SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
     SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId, WrittenRefs,
-    instantiated_variable,
+    instantiated_variable, variable_chosen_by_default,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -7395,6 +7395,32 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Accounts on the innermost holder for the choice of a partial
+    /// specialization that naming variable template specialization `var`
+    /// makes: the declared type comes from the chosen one, so an operand
+    /// that needs only the declaration ([temp.inst]/4, /8) reads the choice
+    /// too. Made where the specialization is chosen or found again,
+    /// whatever names it; the instantiation of the initializer, which reads
+    /// the choice as well, need not follow (WP-5599).
+    pub(crate) fn note_var_selection_read(&mut self, var: DeclId) {
+        if !self.reach_part_active() {
+            return;
+        }
+        self.with_body_extents_hidden(|this| {
+            let holder = this.extent_holder();
+            if matches!(holder, ExtentHolder::Blocked | ExtentHolder::Repeat | ExtentHolder::None)
+                || this.is_no_value_suppressed(holder)
+            {
+                return;
+            }
+            if this.var_partial_selection_charges(var, holder)
+                && !this.is_shadow_repeat_holder(holder)
+            {
+                this.note_extent_miss(None, ExtentChargeEvent::VarInit);
+            }
+        });
+    }
+
     fn partial_selection_missed(&self, spec: DeclId) -> bool {
         self.collect_accepted_partial_delegation(spec, &mut Vec::new()).is_err()
     }
@@ -13744,7 +13770,7 @@ impl Sema<'_, '_> {
     /// `written` when `root` is only written, not evaluated, here (an
     /// operand of a constraint, [`Self::hold_constraint_expr`]): a variable
     /// whose initializer waits for the satisfaction
-    /// ([`Self::initializer_waits`]) is then not read yet.
+    /// ([`Self::initializer_waits`]) is then not read yet, only chosen.
     #[allow(clippy::too_many_lines, reason = "closed constant-evaluation root walk over ExprKind")]
     fn note_key_constexpr_eval_walk(&mut self, root: ExprId, written: bool) {
         if !self.records_written_refs()
@@ -13863,10 +13889,11 @@ impl Sema<'_, '_> {
                         } else {
                             closure.push(decl);
                         }
-                    } else if !(written && self.initializer_waits(decl))
-                        && self.variable_read_charges(e, holder, key_args, &mut delegated)
-                    {
-                        charge = Some(ExtentChargeEvent::VarInit);
+                    } else {
+                        let waits = written && self.initializer_waits(decl);
+                        if self.variable_read_charges(e, holder, key_args, waits, &mut delegated) {
+                            charge = Some(ExtentChargeEvent::VarInit);
+                        }
                     }
                 }
                 // (c) Call arm (including UserDefinedLiteral).
@@ -13976,13 +14003,15 @@ impl Sema<'_, '_> {
 
     /// Accounts on `holder` for the value of the variable or enumerator that
     /// `e` names: by a delegation to the key of its initializer (`teed` as
-    /// in [`Self::record_read_delegation`]), or by proving it. Whether the
-    /// read has to charge instead.
+    /// in [`Self::record_read_delegation`]), or by proving it. When its
+    /// initializer `waits` ([`Self::initializer_waits`]) only what chose
+    /// the declaration is read. Whether the read has to charge instead.
     fn variable_read_charges(
         &mut self,
         e: ExprId,
         holder: ExtentHolder,
         key_args: Option<ArgListId>,
+        waits: bool,
         teed: &mut bool,
     ) -> bool {
         let decl = self.ast.exprs.decl(e);
@@ -13992,6 +14021,9 @@ impl Sema<'_, '_> {
             || self.class_selection_missed(self.ast.semantic_parent(decl), true)
         {
             return true;
+        }
+        if waits {
+            return false;
         }
         match self.var_template_init_account(e, key_args) {
             VarInitAccount::Complete => false,
@@ -14026,9 +14058,10 @@ impl Sema<'_, '_> {
     /// cannot see it. The walk goes by what is written, not by the form that
     /// holds it: it visits every part of the atom through
     /// [`Self::constraint_operands`], evaluated or not. Each instantiated
-    /// variable a part names is a read, unless its initializer still waits
-    /// ([`Self::initializer_waits`]): then nothing has read it yet, and the
-    /// key accounts for it when it does. A part that cannot be enumerated
+    /// variable a part names is a read. While its initializer still waits
+    /// ([`Self::initializer_waits`]) that is a read of the declaration and
+    /// of the partial specialization it was chosen from only, and the key
+    /// accounts for the value when it reads it. A part that cannot be enumerated
     /// charges the key, as it charges the declaration
     /// ([`Self::hold_constraint_expr`]).
     pub(crate) fn account_atom_variables(&mut self, atom: ExprId) {
@@ -14069,10 +14102,17 @@ impl Sema<'_, '_> {
                 }
                 let decl = self.ast.exprs.decl(e);
                 let mut delegated = false;
-                if instantiated_variable(&self.ast, decl)
-                    && !self.initializer_waits(decl)
-                    && self.variable_read_charges(e, holder, key_args, &mut delegated)
-                {
+                let mut charges = false;
+                if instantiated_variable(&self.ast, decl) {
+                    // The partial specializations its choice rejected.
+                    self.note_reused_partial_selection(decl);
+                    let waits = self.initializer_waits(decl);
+                    charges = self.default_args_read_charges(e, holder)
+                        | self.variable_read_charges(e, holder, key_args, waits, &mut delegated);
+                } else if variable_chosen_by_default(&self.ast, decl) {
+                    charges = self.default_args_read_charges(e, holder);
+                }
+                if charges {
                     self.note_extent_miss_with(
                         Some(e),
                         ExtentChargeEvent::VarInit,
@@ -14092,6 +14132,43 @@ impl Sema<'_, '_> {
                 return;
             }
         }
+    }
+
+    /// Accounts on `holder` for the default template arguments of the
+    /// variable template specialization that `e` names as written, without
+    /// a substitution that would pass them (WP-5599): a delegation to the
+    /// key of each that depends on the arguments before it. Whether the read
+    /// has to charge instead: such a default has neither a key nor a trivial
+    /// pattern (its specialization comes from a part compiled without keys),
+    /// or one that depends on nothing, and so has no key, names something.
+    fn default_args_read_charges(&mut self, e: ExprId, holder: ExtentHolder) -> bool {
+        let Some((_, info)) = self.ast.spec_info(self.ast.exprs.decl(e)) else { return false };
+        let extra = self.ast.exprs.decl_ref_extra(e);
+        let written =
+            extra.and_then(|x| x.template_args).map_or(0, |x| self.ast.types.args(x).len());
+        let (tmpl, args) = (info.template, self.ast.types.canonical_args(info.args));
+        let mut charges = false;
+        for (i, p) in self.template_params(tmpl).into_iter().enumerate().skip(written) {
+            let Some(def) = self.template_default(p) else { continue };
+            let types = &self.ast.types;
+            let Some(prior) = types.args(args).get(..i).and_then(|x| types.find_arg_list(x)) else {
+                return true;
+            };
+            let d = SubstDelegation {
+                kind: SubstKind::DefaultArg,
+                template: self.ast.first(tmpl),
+                args: prior,
+                extra: self.written_default_param(tmpl, p).raw(),
+            };
+            if self.default_arg_substitution(tmpl, p, def) == (false, false) {
+                charges |= !self.ast.written_refs.default_arg_names_nothing(&self.ast, d);
+            } else if self.ast.written_refs.subst_delegation_key(d).is_some() {
+                self.record_delegation_on_holder(holder, d);
+            } else {
+                charges |= !self.delegation_trivial(d);
+            }
+        }
+        charges
     }
 
     /// Whether the parsed body of function `f`, or of the pattern it was

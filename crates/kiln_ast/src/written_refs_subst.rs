@@ -56,6 +56,24 @@ pub fn instantiated_variable(ast: &crate::Ast, e: DeclId) -> bool {
             ))
 }
 
+/// Whether `e` is an explicit specialization of a variable template that has
+/// a default template argument. Its initializer is written, but a name that
+/// leaves the argument out (`requires v<long>`) reaches it by that default's
+/// value, so the key of the constraint has to lead there (WP-5599).
+pub fn variable_chosen_by_default(ast: &crate::Ast, e: DeclId) -> bool {
+    ast.decls.get(e).kind() == DeclKind::Var
+        && ast.spec_info(e).is_some_and(|(_, i)| {
+            i.kind == crate::templates::SpecKind::ExplicitSpecialization
+                && ast.template_info(i.template).is_some_and(|t| {
+                    let params = ast.templates.param_list(t.params).params;
+                    ast.lists.iter::<DeclId>(params).any(|p| {
+                        ast.templates.defaults.contains(p)
+                            || ast.templates.inherited_defaults.contains(p)
+                    })
+                })
+        })
+}
+
 fn add_unaccounted(key: &mut SubstKey, extra: u16) {
     if let Some(count) = key.unaccounted() {
         key.unaccounted = count.saturating_add(extra).min(SUBST_UNACCOUNTED_MAX);
@@ -862,6 +880,38 @@ impl WrittenRefs {
         }
     }
 
+    /// The parameter whose region holds the default template argument that
+    /// `DefaultArg` delegation `d` names: its own, or the one of an earlier
+    /// redeclaration it inherits the default from. `None` without a region.
+    fn default_arg_region(&self, ast: &crate::Ast, d: SubstDelegation) -> Option<DeclId> {
+        let p = d.parameter()?;
+        let written = Self::subst_written_decl(ast, p);
+        if self.has_subst_region_for(written, SubstKind::DefaultArg) {
+            return Some(written);
+        }
+        let template = Self::subst_written_decl(ast, d.template);
+        let pat = ast.template_info(template).and_then(|i| i.pattern)?;
+        let pos = ast.template_parm(p).map(|i| i.index as usize)?;
+        ast.redecls_of(pat).into_iter().find_map(|r| {
+            let ti = ast.template_info(ast.described_template(r)?)?;
+            let pl = ast.templates.param_list(ti.params);
+            let op = ast.lists.iter::<DeclId>(pl.params).nth(pos)?;
+            self.has_subst_region_for(op, SubstKind::DefaultArg).then_some(op)
+        })
+    }
+
+    /// Whether the default template argument that `DefaultArg` delegation `d`
+    /// names was written without a name (`= true`, `= void *`). Fail-closed:
+    /// `false` when it has no recorded region (WP-5599).
+    pub fn default_arg_names_nothing(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        self.default_arg_region(ast, d).is_some_and(|p| {
+            self.subst_region_spans(p)
+                .iter()
+                .filter(|s| s.part.belongs_to(SubstKind::DefaultArg))
+                .all(|s| s.lo == s.hi)
+        })
+    }
+
     /// True when delegation `d`'s target has a recorded region whose spans
     /// cannot bind any dependent name or trigger any nested delegation
     /// (`void_t`, `type_identity_t`, `__void_t`, `concept = true`, trivial
@@ -869,7 +919,7 @@ impl WrittenRefs {
     ///
     /// A constraint that names an instantiated variable is never trivial, for
     /// its `Satisfaction` key and for the `Alias` key of the alias template it
-    /// belongs to ([`instantiated_variable`]).
+    /// belongs to ([`instantiated_variable`], [`variable_chosen_by_default`]).
     ///
     /// Fail-closed: if the target has no recorded region (e.g. imported from a
     /// keys-off prefix) or a relevant span contains an entry that needs an
@@ -878,36 +928,8 @@ impl WrittenRefs {
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         let target = match d.kind {
             SubstKind::DefaultArg => {
-                let Some(p) = d.parameter() else { return false };
-                let written = Self::subst_written_decl(ast, p);
-                if self.has_subst_region_for(written, SubstKind::DefaultArg) {
-                    written
-                } else {
-                    // Inherited default from an earlier redeclaration's parameter.
-                    let template = Self::subst_written_decl(ast, d.template);
-                    let Some(pat) = ast.template_info(template).and_then(|i| i.pattern) else {
-                        return false;
-                    };
-                    let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
-                        return false;
-                    };
-                    let mut found = None;
-                    for r in ast.redecls_of(pat) {
-                        if let Some(t) = ast.described_template(r)
-                            && let Some(ti) = ast.template_info(t)
-                        {
-                            let pl = ast.templates.param_list(ti.params);
-                            if let Some(op) = ast.lists.iter::<DeclId>(pl.params).nth(pos)
-                                && self.has_subst_region_for(op, SubstKind::DefaultArg)
-                            {
-                                found = Some(op);
-                                break;
-                            }
-                        }
-                    }
-                    let Some(f) = found else { return false };
-                    f
-                }
+                let Some(f) = self.default_arg_region(ast, d) else { return false };
+                f
             }
             SubstKind::NttpType => {
                 let Some(p) = d.parameter() else { return false };
@@ -953,7 +975,9 @@ impl WrittenRefs {
                     return false;
                 }
                 if s.part == RegionPart::Constraint
-                    && r.entity.is_some_and(|e| instantiated_variable(ast, e))
+                    && r.entity.is_some_and(|e| {
+                        instantiated_variable(ast, e) || variable_chosen_by_default(ast, e)
+                    })
                 {
                     return false;
                 }

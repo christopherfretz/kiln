@@ -49715,6 +49715,205 @@ static_assert(K<int>);
     }
 }
 
+/// WP-5599: a name that needs only the declaration of a variable template
+/// specialization ([temp.inst]/4, /8) reads which partial specialization
+/// declares it, although the initializer is not instantiated: the
+/// satisfaction key delegates to the accepted partial's key, and by it to the
+/// constraint that decided, wherever the name stands, whether or not the
+/// variable is usable in constant expressions, also when another name chose
+/// the specialization before. The two worlds differ in that constraint only.
+/// Where the constraint is charged, so is the reader.
+#[test]
+fn wp5599_named_variable_reads_its_partial_specialization() {
+    let first =
+        "template <class T> concept First = sizeof(bv<T *>) > 9;\nconstexpr bool f = First<short>;";
+    for operand in [
+        "sizeof(bv<T *>) > 2",
+        "__alignof__(bv<T *>) > 2",
+        "sizeof(decltype(bv<T *>)) > 2",
+        "sizeof(*&bv<T *>) > 2",
+        "noexcept(bv<T *>) && sizeof(bv<T *>) > 2",
+        "requires { requires sizeof(bv<T *>) > 2; }",
+        "requires { { bv<T *> } -> Big; }",
+        // Without a template parameter: named where the concept is written.
+        "sizeof(bv<short *>) > 2",
+    ] {
+        for (kind, before) in
+            [("constexpr", ""), ("constexpr", first), ("inline", ""), ("inline", first)]
+        {
+            for (size, charged) in [(1, false), (2, false), (1, true), (2, true)] {
+                let test = if charged {
+                    format!("[](auto x) {{ return sizeof(x); }}(T()) == {size}")
+                } else {
+                    format!("sizeof(T) == {size}")
+                };
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = {test}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> concept Big = sizeof(T) > 2;
+template <class T> {kind} int bv = 5;
+template <class T> requires isp_v<T> {kind} char bv<T *> = T::none;
+{before}
+template <class T> concept C = {operand};
+static_assert(C<short> == {});
+",
+                    size == 1
+                );
+                for compat in [19, 22] {
+                    let w = ConstraintKeys::parse(&unit, compat);
+                    let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
+                    assert_eq!(w.certified("sat:C<short>"), Some(!charged), "{ctx}");
+                    if !charged {
+                        for k in ["partial:bv<short *>", "sat:bv<short>", "var-init:isp_v<short>"] {
+                            assert!(w.reaches("sat:C<short>", k), "{k} {ctx}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// spec/ast.md §18.14.11 (WP-5599): a constraint that names a variable
+/// template specialization without a template parameter leads to each default
+/// template argument that chose it, as the dependent form does.
+#[test]
+fn wp5599_named_variable_reads_its_default_argument() {
+    let bv = "\
+template <class T, bool B = isp_v<T>> constexpr int bv = 5;
+template <class T> constexpr char bv<T, true> = 1;";
+    let member = "\
+template <class T, bool B = isp_v<T>> static constexpr int bv = 5;
+template <class T> static constexpr char bv<T, true> = 1;";
+    let (h, hq) = (
+        format!("struct H {{ {member} }};"),
+        format!("template <class Q> struct H {{ {member} }};"),
+    );
+    // The second default reads the first.
+    let two = "\
+template <class T, bool A = isp_v<T>, bool B = A> constexpr int bv = 5;
+template <class T, bool A> constexpr char bv<T, A, true> = 1;";
+    let ty = "\
+template <class T, class U = typename pick<isp_v<T>>::type> constexpr int bv = 5;
+template <class T> constexpr char bv<T, char> = 1;";
+    let tt = "\
+template <class T, template <class> class U = pick<isp_v<T>>::template tt>
+constexpr int bv = 5;
+template <class T> constexpr char bv<T, pick<true>::tt> = 1;";
+    let partly = "\
+template <class T, class U = int, bool B = isp_v<T>> constexpr int bv = 5;
+template <class T, class U> constexpr char bv<T, U, true> = 1;";
+    let explicit = "\
+template <class T, bool B = isp_v<T>> constexpr int bv = 5;
+template <> constexpr char bv<short, true> = 1;";
+    let sizeof = "template <class T> concept C = sizeof(@) > 2;";
+    for (var, name, ask) in [
+        (bv, "bv<short>", sizeof),
+        (bv, "bv<T>", sizeof),
+        (two, "bv<short>", sizeof),
+        (ty, "bv<short>", sizeof),
+        (tt, "bv<short>", sizeof),
+        (partly, "bv<short, void>", sizeof),
+        (explicit, "bv<short>", sizeof),
+        (h.as_str(), "H::bv<short>", sizeof),
+        (hq.as_str(), "H<int>::template bv<short>", sizeof),
+        (bv, "bv<short>", "template <class T> concept C = @ == 5;"),
+        (bv, "bv<short>", "template <class T> concept C = sizeof(decltype(@)) > 2;"),
+        (bv, "bv<short>", "template <class T> concept C = noexcept(@) && sizeof(@) > 2;"),
+        (bv, "bv<short>", "template <class T> concept C = requires { requires @ == 5; };"),
+        (bv, "bv<short>", "template <class T> concept C = big(@);"),
+        (
+            bv,
+            "bv<short>",
+            "\
+template <class T> requires (sizeof(@) > 2) constexpr bool f(T) { return true; }
+template <class T> constexpr bool f(...) { return false; }
+template <class T> concept C = false;
+constexpr bool asked = f<short>(0);",
+        ),
+    ] {
+        for (size, charged) in [(1, false), (2, false), (1, true), (2, true)] {
+            let test = if charged {
+                format!("[](auto x) {{ return sizeof(x); }}(T()) == {size}")
+            } else {
+                format!("sizeof(T) == {size}")
+            };
+            let unit = format!(
+                "\
+template <class T> struct isp {{ static constexpr bool value = {test}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <bool> struct pick {{ using type = int; template <class> struct tt {{}}; }};
+template <> struct pick<true> {{ using type = char; template <class> struct tt {{}}; }};
+constexpr bool big(int x) {{ return x > 2; }}
+{var}
+{}
+constexpr bool r = C<short>;
+",
+                ask.replace('@', name),
+            );
+            let key = if ask.contains("asked") { "sat:f<short>" } else { "sat:C<short>" };
+            for compat in [19, 22] {
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
+                assert_eq!(w.certified(key), Some(!charged), "{ctx}");
+                if !charged {
+                    assert!(w.reaches(key, "var-init:isp_v<short>"), "{ctx}");
+                }
+            }
+        }
+    }
+}
+
+/// WP-5599: a default template argument that depends on no parameter is
+/// decided where it is written and has no key, and a member template of a
+/// class specialization (`pick<isp_v<short>>::tt`) keeps no qualifier as an
+/// argument. Nothing tells the constraint what decided them, so its key is
+/// charged; a default that names nothing leaves it certified.
+#[test]
+fn wp5599_fixed_default_argument_charges_a_constraint() {
+    for (head, ask, one, certified) in [
+        ("template <class T, bool B = isp_v<short>>", "bv<short>", "true", false),
+        ("template <class T, bool B = isp<short>::value>", "bv<short>", "true", false),
+        ("template <class T, bool B = (sizeof(isp<short>) == 1)>", "bv<short>", "false", false),
+        ("template <class T, class U = pick<isp_v<short>>::type>", "bv<short>", "char", false),
+        (
+            "template <class T, template <class> class U = pick<isp_v<short>>::tt>",
+            "bv<short>",
+            "pick<true>::tt",
+            false,
+        ),
+        (
+            "template <class T, template <class> class U>",
+            "bv<short, pick<isp_v<short>>::tt>",
+            "pick<true>::tt",
+            false,
+        ),
+        ("template <class T, bool B = false>", "bv<short>", "true", true),
+        ("template <class T, class U = int *>", "bv<short>", "char", true),
+    ] {
+        for size in [1, 2] {
+            let unit = format!(
+                "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <bool> struct pick {{ using type = int; template <class> struct tt {{}}; }};
+template <> struct pick<true> {{ using type = char; template <class> struct tt {{}}; }};
+{head} constexpr int bv = 5;
+template <class T> constexpr char bv<T, {one}> = 1;
+template <class T> concept C = sizeof({ask}) > 2;
+static_assert(C<short> == (sizeof({ask}) == 4));
+"
+            );
+            for compat in [19, 22] {
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
+                assert_eq!(w.certified("sat:C<short>"), Some(certified), "{ctx}");
+            }
+        }
+    }
+}
+
 /// WP-5599: every form of a constraint that names a variable specialization
 /// or a static data member without a template parameter, in three versions of
 /// the variable's value: false, true, and made true by an explicit

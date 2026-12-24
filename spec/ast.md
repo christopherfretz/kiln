@@ -22022,12 +22022,34 @@ Over-reporting is acceptable; under-reporting is a defect.
     it walks the atom as written (`Sema::account_atom_variables`, over the closed visitor
     `Sema::constraint_operands`: every requirement, type, template argument and lambda body, evaluated
     or not) and accounts for every instantiated variable named in it as for a read of its own, by the
-    delegation or by a charge; a variable whose initializer still waits has been read by nobody and is
-    left out, and a part that cannot be enumerated charges. The delegation is conservative: it is also
+    delegation or by a charge; the value of a variable whose initializer still waits has been read by
+    nobody, so only the partial specialization that declares it is accounted for, and a part that
+    cannot be enumerated charges. The delegation is conservative: it is also
     recorded for a variable whose value the constraint does not use (`requires { v<long>; }`) when
     something else has instantiated it.
     A variable that the declaration does read (in its argument list, in a
     declaration beside it) is instantiated by that read, and is accounted for as before.
+    *Naming a variable template specialization reads which partial specialization declares it*
+    (WP-5599), since the declared type comes from there. An operand that needs only the declaration
+    (`sizeof(v<T *>)`, [temp.inst]/4 and /8) does not instantiate the initializer, whose
+    instantiation makes this read as well. So the read is made where the specialization is chosen or
+    found again (`Sema::note_var_selection_read`): the innermost holder takes a `Produced` delegation
+    to the `PartialMatch` key of the accepted partial specialization, if that key has rows or
+    delegations, or a charge when an attempt has no key with account zero. This holds for every key
+    that names the specialization, not only for the first, and for one a PCH or a module brings in
+    already chosen. A choice made in a part compiled without `-fkiln-written-ref-keys` has no such
+    key, so its readers are charged.
+    *A name that leaves default template arguments out reads them* (WP-5599). A constraint that names
+    `v<long>` without a template parameter converts the arguments where it is written, not under its
+    key, so the walk gives the key a delegation to the `DefaultArg` key of each argument left out
+    (`Sema::default_args_read_charges`), and charges it when a default that depends on the arguments
+    has neither a key nor a trivial pattern. A default that depends on no parameter was decided where
+    it is written and has no key: the asking key is charged if that default names anything. A resolved
+    member template of a class template specialization (`pick<v<long>>::tt` as an argument) keeps no
+    qualifier, so it is a part that cannot be enumerated. An explicit specialization reached that way
+    counts (`kiln_ast::written_refs::variable_chosen_by_default`): its initializer is written, but the
+    default chose it. Not covered: the default arguments of a class or alias template that such a
+    constraint names (`requires (sizeof(A<long>) > 2)`).
   - *Default function arguments, default member initializers, enumerators, and exception
     specifications*: parsing each written part opens a nested extent beside its `PartRead` read scope
     (`Sema::begin_part_extent_reads` / `Sema::end_part_extent_reads`), draining queued base-choice
