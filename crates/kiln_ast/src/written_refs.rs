@@ -3832,6 +3832,13 @@ pub struct RegionSpan {
     pub index: u16,
 }
 
+impl RegionSpan {
+    /// Whether `entry` is in the span.
+    pub fn contains(&self, entry: WrittenRefId) -> bool {
+        (self.lo as usize..self.hi as usize).contains(&entry.index())
+    }
+}
+
 /// Whether a delegation edge on a substitution key was produced directly by
 /// the key's own pattern substitution or recorded only because an attempt /
 /// candidate bookkeeping path ran under it (spec/ast.md §18.14.12, WP-5479).
