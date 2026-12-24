@@ -2146,7 +2146,8 @@ fn kind2_older_image_replays_capsule() {
 /// WP-5997: a module as a kiln wrote it whose lookup in `S::f` stopped at the
 /// linkage specification: `cv` and the image's `S::f` hold the call of
 /// `g(int)`, the capsule's text says `g(1.5)`, which means `M::g`. The file
-/// is built from `g(1  )`, so that no offset moves.
+/// is built from `g(1  )`, so that no offset moves, and gets the constants
+/// version of that kiln, 12.
 fn setup_stopped_at_block(name: &str, compat: &str) -> scratch::ScratchDir {
     use kiln_pp::bmi;
     let d = scratch(name);
@@ -2162,14 +2163,16 @@ fn setup_stopped_at_block(name: &str, compat: &str) -> scratch::ScratchDir {
     let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
     let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
     source.text = source.text.replace("g(1  )", "g(1.5)");
+    let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+    constants.bytes[4..8].copy_from_slice(&12_u32.to_le_bytes());
     std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
     d
 }
 
 /// WP-5997, a limit until a module file names the build that wrote it
-/// (WP-5749), or the constants section has another version than 12: the
-/// importer that replays such a module takes the stored constant, 1, and
-/// parses the body again, 2. Both are pinned.
+/// (WP-5749): the importer that replays such a module takes the stored
+/// constant, 1, and parses the body again, 2. Both are pinned. With another
+/// constants version than 12, `cv` is 2 as well.
 #[test]
 fn lookup_past_a_block_keeps_the_stored_constant_of_an_older_file() {
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {

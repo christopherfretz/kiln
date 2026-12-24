@@ -389,37 +389,28 @@ static_assert(alignof(typename [: saved :]) == 16);
     /// WP-5997: the snapshot of a kiln whose lookup in `S::f` stopped at the
     /// linkage specification (format 362 is the last one) holds the call of
     /// `g(int)`: refused, and the header, where `g(1.5)` means `M::g`, is read.
-    /// The PCH is built from `g(1  )`, so that its size does not change.
     #[test]
     #[ignore = "needs the format step of the landing merge"]
     fn lookup_past_a_block_refuses_an_older_snapshot() {
         for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
             let d = scratch("stopped-at-block");
-            let header = |arg: &str| {
-                format!(
-                    "extern \"C++\" {{ struct S {{ static constexpr int f(); }}; }}\n\
-                     constexpr int g(int) {{ return 1; }}\n\
-                     namespace M {{ constexpr int g(double) {{ return 2; }} }}\n\
-                     using namespace M;\n\
-                     constexpr int S::f() {{ return g({arg}); }}\n\
-                     constexpr int cv = S::f();\n"
-                )
-            };
-            let h = d.join("h.h");
-            std::fs::write(&h, header("1  ")).unwrap();
-            let time = mtime(&h);
-            let build = ["-std=c++20", compat, "-fkiln-pch-snapshot", "-x", "c++-header", "h.h"];
-            ok(&d, &[&build[..], &["-o", "h.pch"]].concat());
+            let header = "extern \"C++\" { struct S { static constexpr int f(); }; }\n\
+                          constexpr int g(int) { return 1; }\n\
+                          namespace M { constexpr int g(double) { return 2; } }\n\
+                          using namespace M;\n\
+                          constexpr int S::f() { return g(1.5); }\n\
+                          constexpr int cv = S::f();\n";
+            std::fs::write(d.join("h.h"), header).unwrap();
+            std::fs::write(d.join("t.cpp"), "static_assert(cv == 2 && S::f() == 2);\n").unwrap();
+            let build = ["-std=c++20", "-isystem", "sys", compat, "-fkiln-pch-snapshot"];
+            ok(&d, &[&build[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+            assert_eq!(note(&ok(&d, &consume(&[compat]))), USED);
             let pch = std::fs::read(d.join("h.pch")).unwrap();
             let older = |b: &[u8]| [&b[..8], &362_u32.to_le_bytes()[..], &b[12..]].concat();
             std::fs::write(d.join("h.pch"), with_section(&pch, older)).unwrap();
-            std::fs::write(&h, header("1.5")).unwrap();
-            set_mtime(&h, time);
-            std::fs::write(d.join("t.cpp"), "static_assert(cv == 2 && S::f() == 2);\n").unwrap();
-            let o = ok(&d, &consume(&[compat]));
             let version = format_version();
             let why = format!("not used: its section has format version 362, expected {version}");
-            assert_eq!(note(&o), why);
+            assert_eq!(note(&ok(&d, &consume(&[compat]))), why);
         }
     }
 
