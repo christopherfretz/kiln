@@ -872,10 +872,6 @@ pub struct InstState {
     /// `hasFatalErrorOccurred`; WP-826). Set by
     /// [`Sema::instantiation_stopped`].
     pub(crate) fatal: bool,
-    /// `Some` while a guide's clause is only looked at
-    /// ([`Sema::drop_ill_formed_ctor_clause`]): nothing is instantiated for
-    /// it; `true` once something would have been.
-    pub(crate) clause_probe: Option<bool>,
     /// The class template specializations whose partial specialization
     /// is being selected (§4.4): a nested request for one of them finds
     /// it incomplete (clang `isAlreadyInstantiating`).

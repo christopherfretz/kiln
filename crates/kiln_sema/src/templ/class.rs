@@ -3030,6 +3030,9 @@ impl Sema<'_, '_> {
             self.instantiate_var_spec_init(v, poi);
             return;
         }
+        if self.clause_probe_stops() {
+            return;
+        }
         let Some(pattern) = self.ast.instantiated_from(v) else { return };
         let Some(pdef) = self.ast.redecls_of(pattern).find(|&x| {
             self.kind_of(x) == DeclKind::Var
@@ -3284,6 +3287,9 @@ impl Sema<'_, '_> {
             }
             return;
         };
+        if self.clause_probe_stops() {
+            return;
+        }
         let pattern = self.ast.instantiated_from(f).unwrap_or(f);
         let Some(init) = init.or_else(|| self.ast.decls.field(pattern).and_then(|x| x.init)) else {
             if self.ast.decls.get(pattern).has(DeclFlags::INVALID) {

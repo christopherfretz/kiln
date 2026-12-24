@@ -978,10 +978,18 @@ impl Sema<'_, '_> {
         invalid
     }
 
-    /// While a clause is only looked at ([`InstState::clause_probe`]):
+    /// While a clause is only looked at (`SfinaeState::clause_probe`):
     /// notes that an instantiation was asked for. True then.
-    pub(crate) fn clause_probe_stops(&mut self) -> bool {
-        self.inst.clause_probe.as_mut().map(|stopped| *stopped = true).is_some()
+    pub(crate) fn clause_probe_stops(&self) -> bool {
+        let mut frames = self.inst.sfinae.borrow_mut();
+        let probe = frames.iter_mut().find_map(|f| f.clause_probe.as_mut());
+        probe.map(|stopped| *stopped = true).is_some()
+    }
+
+    /// Whether an answer found now may depend on an instantiation that
+    /// [`Sema::clause_probe_stops`] refused: it is not for a cache.
+    pub(crate) fn clause_probe_stopped(&self) -> bool {
+        self.inst.sfinae.borrow().iter().any(|f| f.clause_probe == Some(true))
     }
 
     /// The implicit guide of `ctor`, a constructor or constructor template

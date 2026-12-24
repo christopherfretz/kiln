@@ -75,6 +75,9 @@ impl Substituter<'_, '_, '_> {
     /// The lambda-expression `e` of the pattern.
     #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
     pub(crate) fn lambda_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
+        if self.sema.clause_probe_stops() {
+            return Err(SubstFail);
+        }
         let id = self.sema.ast.exprs.lambda_id(e);
         let data = self.sema.ast.exprs.lambdas.get(id).clone();
         let (Some(call_op), Some(body)) = (data.call_op, data.body) else {

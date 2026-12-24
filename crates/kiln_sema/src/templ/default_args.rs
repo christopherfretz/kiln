@@ -38,6 +38,9 @@ impl Sema<'_, '_> {
     /// nothing more, as clang drops the call). A use before class replay
     /// diagnoses the call and keeps the default pending.
     pub(crate) fn instantiate_lazy_default(&mut self, f: DeclId, p: DeclId, poi: Loc) -> bool {
+        if self.inst.lazy_defaults.contains_key(&p) && self.clause_probe_stops() {
+            return false;
+        }
         let Some((pat, a)) = self.inst.lazy_defaults.remove(&p) else { return true };
         if self.ast.decls.param(p).is_some_and(|x| x.default_arg.is_some()) {
             return true;

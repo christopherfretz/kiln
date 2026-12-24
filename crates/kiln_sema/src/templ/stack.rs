@@ -1364,6 +1364,10 @@ pub struct SfinaeState {
     /// but a hard error (clang's `SFINAE_Report`); the context's end
     /// drops an unspent mark.
     pub host_failure: bool,
+    /// `Some` while a guide's clause is only looked at
+    /// ([`Sema::drop_ill_formed_ctor_clause`]): nothing is instantiated for
+    /// it; `true` once something would have been.
+    pub(crate) clause_probe: Option<bool>,
     /// The declarations made invalid in this context, confirmed as silent
     /// failures at its end when nothing printed (`subst_failed.rs`).
     pub(crate) pending: Vec<crate::subst_failed::Pending>,

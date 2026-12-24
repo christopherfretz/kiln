@@ -109,7 +109,7 @@ impl Sema<'_, '_> {
                 self.charge_var_init_reads_for_memo();
             }
         }
-        if cacheable && should_cache {
+        if cacheable && should_cache && !self.clause_probe_stopped() {
             if charged {
                 let _ = self.templ.sat_memo_miss.insert(key);
             } else {

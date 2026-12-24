@@ -849,6 +849,7 @@ impl Sema<'_, '_> {
         if let Some(k) = key
             && self.errors_so_far() == errors
             && (ok || !mine.is_empty())
+            && !self.clause_probe_stopped()
         {
             self.record_sat_atom_memo(
                 entity,
@@ -1099,10 +1100,17 @@ impl Sema<'_, '_> {
                 _ => {}
             }
             let loc = self.begin_loc(e);
-            let outer = self.inst.clause_probe.replace(false);
-            let r = self.constraint_subst(entity, levels, loc, |s| s.constant_operand(e).ok());
-            let stopped = std::mem::replace(&mut self.inst.clause_probe, outer);
-            if stopped == Some(false) && !matches!(r, None | Some((Some(_), Ok(())))) {
+            let mut stopped = false;
+            let r = self.constraint_subst(entity, levels, loc, |s| {
+                // The atom's own SFINAE context, which ends with it.
+                if let Some(f) = s.sema.inst.sfinae.borrow_mut().last_mut() {
+                    f.clause_probe = Some(false);
+                }
+                let r = s.constant_operand(e).ok();
+                stopped = s.sema.clause_probe_stopped();
+                r
+            });
+            if !stopped && !matches!(r, None | Some((Some(_), Ok(())))) {
                 return true;
             }
         }
