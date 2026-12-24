@@ -224,6 +224,7 @@ tests/conformance/expr.reflect/template-keyword-dependent-reflection-name.cpp un
 tests/conformance/expr.reflect/template-keyword-reflection-name.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/expr.reflect/typeid-info-kiln-run.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/expr.reflect/typeid-info-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.sizeof/run-make-shared-array-of-class-completed-later.cpp unrecorded-selection=71
 tests/conformance/expr.spaceship/discarded-builtin-three-way-constexpr.cpp unrecorded-selection=29
 tests/conformance/expr.throw/no-exceptions-include-exception.cpp unrecorded-selection=80
 tests/conformance/expr.throw/no-exceptions-throw-with-nested-run.cpp unrecorded-selection=30
@@ -232,6 +233,7 @@ tests/conformance/expr.typeid/polymorphic-operand-odr-use-run.cpp unrecorded-sel
 tests/conformance/expr.unary.op/member-pointer-to-specialization-member.cpp unrecorded-selection=2
 tests/conformance/expr.yield/parenthesized-run.cpp unrecorded-selection=33
 tests/conformance/ext.c11.atomic/is-lock-free-integer-pointer-run.cpp unrecorded-selection=34
+tests/conformance/ext.c11.atomic/run-value-type-instantiated-by-specifier.cpp unrecorded-selection=1
 tests/conformance/ext.clang.address_space/address-space-subst-conflict-sfinae.cpp unrecorded-selection=2
 tests/conformance/ext.clang.address_space/address-space-types.cpp unrecorded-selection=12
 tests/conformance/ext.complex/libstdcxx-complex-bf16.cpp unrecorded-selection=397

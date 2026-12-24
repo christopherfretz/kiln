@@ -1,7 +1,7 @@
 // C17 6.5.3.4/3: `_Alignof` of an array type is the element type's
 // alignment. Clang takes an array of unknown bound too (an extension: GCC
 // rejects the incomplete type).
-//@ std: gnu17
+//@ std: c17
 //@ expect: run
 //@ stdout: 4 8 8 32 | 4 16 2
 int printf(const char *, ...);

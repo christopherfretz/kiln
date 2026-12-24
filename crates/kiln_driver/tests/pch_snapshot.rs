@@ -539,6 +539,34 @@ int array[bound == 24 ? 1 : -1];
         }
     }
 
+    /// [expr.sizeof], [expr.alignof], C17 6.5.3.4, WP-5906. A prefix can carry
+    /// the size 0 of an array whose element was completed after its first use
+    /// and the alignment 1 of `T[]`, in C++ and in C.
+    #[test]
+    fn old_array_and_atomic_layouts_replay() {
+        for std in ["-std=c++20", "-std=c17"] {
+            let cxx = std == "-std=c++20";
+            let (header, main) = if cxx { ("c++-header", "c++") } else { ("c-header", "c") };
+            let d = scratch(if cxx { "old-array-layouts" } else { "old-array-layouts-c" });
+            std::fs::write(d.join("h.h"), "enum { bound = _Alignof(long[]) };\n").unwrap();
+            std::fs::write(d.join("t.src"), "int x[bound == _Alignof(long) ? 1 : -1];\n").unwrap();
+            ok(&d, &[std, "-x", header, "h.h", "-o", "h.pch"]);
+            let path = d.join("h.pch");
+            let pch = std::fs::read(&path).unwrap();
+            let old = with_identity_component(&pch, "array and atomic type layouts", None);
+            for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+                let mut args = vec![std, "-v", "-include-pch", "h.pch", "-fsyntax-only"];
+                args.extend_from_slice(flags);
+                args.extend_from_slice(&["-x", main, "t.src"]);
+                std::fs::write(&path, &pch).unwrap();
+                assert_eq!(note(&ok(&d, &args)), USED, "{std}");
+                std::fs::write(&path, &old).unwrap();
+                let why = "not used: array and atomic type layouts differ";
+                assert_eq!(note(&ok(&d, &args)), why, "{std}");
+            }
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.

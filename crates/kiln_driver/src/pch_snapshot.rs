@@ -793,6 +793,13 @@ const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 const DEFAULTED_CMP_LOOKUP: &str = "defaulted comparison lookup";
 const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 
+/// The producer's evaluator read the layout of an array, an atomic type or an
+/// enumeration from the completed class or enumeration, and `alignof(T[])`
+/// from the element (WP-5906). Stored constants and class layouts hold the
+/// answers, in C as well.
+const DERIVED_LAYOUTS: &str = "array and atomic type layouts";
+const DERIVED_LAYOUTS_POLICY: &str = "1";
+
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot
 /// without them; one that does not accepts either.
@@ -843,6 +850,7 @@ fn identity_and_list(
     add(DEFAULTED_MEMBER_LOCATIONS, DEFAULTED_MEMBER_LOCATIONS_POLICY.to_owned());
     add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
+    add(DERIVED_LAYOUTS, DERIVED_LAYOUTS_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
     add(
@@ -1498,6 +1506,9 @@ fn snapshot_head(
     }
     if component(&id, ATTRIBUTE_PARAMETER_INDICES) != Some(ATTRIBUTE_PARAMETER_INDEX_POLICY) {
         return Err((Refusal::configuration("attribute parameter indices differ"), false));
+    }
+    if component(&id, DERIVED_LAYOUTS) != Some(DERIVED_LAYOUTS_POLICY) {
+        return Err((Refusal::configuration("array and atomic type layouts differ"), false));
     }
     if component(&id, DEPENDENT_LOOKUP) != Some(DEPENDENT_LOOKUP_POLICY) {
         return Err((Refusal::configuration("written-reference dependent lookup differs"), false));

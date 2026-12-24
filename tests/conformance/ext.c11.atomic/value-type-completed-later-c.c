@@ -2,7 +2,7 @@
 // expression that names a pointer to the atomic type before `T` is complete
 // does not fix its size: afterwards it is that of the complete type.
 //@ std: c17
-//@ expect: compile
+//@ expect: compile-ok
 //@ skip(clang): clang rejects `_Atomic` over an incomplete type; GCC accepts it
 struct S;
 struct Holder { _Atomic(struct S) *p; int n; };
