@@ -50,3 +50,8 @@ static_assert(Outer<char>::In<S>::v == 1);
 // the form of the name says that the row can be there.
 constexpr auto lambda = []<class T>(T *) requires (sizeof(dv<T *>()->A::size) == 1) { return 0; };
 static_assert(lambda(static_cast<S *>(nullptr)) == 0);
+// A template declared twice makes the check read a copy of the whole table, by
+// the reader of a PCH: the keys above are in it.
+template <class T> auto twice(int) -> decltype(dv<T *>()->A::size);
+template <class T> auto twice(int) -> decltype(dv<T *>()->A::size) { return 0; }
+static_assert(sizeof(twice<S>(0)) == 1);
