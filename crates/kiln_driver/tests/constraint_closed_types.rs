@@ -242,6 +242,9 @@ fn what_is_not_read_is_counted() {
     }
 }
 
+/// Writes the program of one size.
+type Program<'a> = &'a dyn Fn(usize) -> String;
+
 /// The walks stop after a number of steps, and what is left counts.
 #[test]
 fn what_is_too_deep_to_read_is_counted() {
@@ -259,7 +262,7 @@ fn what_is_too_deep_to_read_is_counted() {
     let around_an_enumeration = |n| within(n, "enum G : int {};") + size;
     let around_a_class = |n| within(n, "struct G { int i; };") + size;
     let members = |n| {
-        let fields: String = (0..n).map(|i| format!("char c{i}; ")).collect();
+        let fields = (0..n).fold(String::new(), |all, i| all + &format!("char c{i}; "));
         format!("struct G {{ {fields} }};\n{size}")
     };
     let pointers = |n| format!("{to_bool}\nbool a = K<int {}>;", "*".repeat(n));
@@ -272,7 +275,7 @@ fn what_is_too_deep_to_read_is_counted() {
         format!("template<class> struct X;\n{to_bool}\nbool a = K<{arg} *>;")
     };
     // The size that is read to its end, and the one that is not.
-    let programs: [(&dyn Fn(usize) -> String, usize, usize); 7] = [
+    let programs: [(Program, usize, usize); 7] = [
         (&around_a_template, 9, 70),
         (&around_an_enumeration, 9, 70),
         (&around_a_class, 9, 70),
