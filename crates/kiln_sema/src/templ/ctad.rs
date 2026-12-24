@@ -912,6 +912,78 @@ impl Sema<'_, '_> {
         true
     }
 
+    /// Level 19: clang 19 forms an implicit guide without the
+    /// constructor's trailing requires-clause. kiln keeps the clause, but
+    /// for the implicit guide `g` of a member template of a class template
+    /// specialization takes it away when the enclosing specialization's
+    /// arguments make it invalid: the guide is then viable, and the
+    /// constructor is not. clang 22 drops the guide. A clause that is valid
+    /// and `false` stays, as does one in a constructor template's head,
+    /// which clang 19 has too. True when a clause was taken away.
+    ///
+    /// Nothing is instantiated to find that out: an atomic constraint that
+    /// needs a definition not instantiated yet counts as valid, since the
+    /// definition may be an error of its own.
+    pub(crate) fn drop_ill_formed_ctor_clause(&mut self, g: DeclId) -> bool {
+        if self.clang_compat >= 22
+            || !matches!(
+                self.templ.ctad_origin.get(&g),
+                Some(GuideOrigin::Ctor | GuideOrigin::CtorTemplate)
+            )
+        {
+            return false;
+        }
+        let Some((pat, mut levels)) = self.inst.concepts.member_constraints.get(&g).cloned() else {
+            return false;
+        };
+        let Some(pf) = self.pattern_of(pat).filter(|_| pat != g) else { return false };
+        // The constructor itself: the guide's clause also has the one in a
+        // constructor template's head, as the left operand
+        // ([`Sema::ctor_template_guide`]).
+        let Some(ctor) = self.ast.instantiated_from(pf) else { return false };
+        if !self.ast.templates.trailing_requires.contains(ctor) {
+            return false;
+        }
+        let Some(mut clause) = self.ast.templates.trailing_requires.get(pf).copied() else {
+            return false;
+        };
+        let head = self
+            .ast
+            .described_template(ctor)
+            .and_then(|t| self.ast.template_info(t))
+            .and_then(|i| self.ast.templates.param_list(i.params).requires);
+        let mut kept = None;
+        if head.is_some() {
+            if self.ast.exprs.get(clause).kind() != kiln_ast::expr::ExprKind::BinaryOperator {
+                return false;
+            }
+            let [l, r] = self.ast.exprs.operands(clause);
+            (kept, clause) = (Some(l), r);
+        }
+        levels.push(ArgListId::EMPTY, g, LevelMode::Retain);
+        let saved = self.ast.templates.dependent_depth;
+        self.ast.templates.dependent_depth = u32::from(self.template_param_depth(pat)) + 1;
+        let invalid = self.has_invalid_atom(g, clause, &levels);
+        self.ast.templates.dependent_depth = saved;
+        if invalid {
+            let gf = self.pattern_of(g);
+            for f in gf.into_iter().chain([pf]) {
+                let clauses = &mut self.ast.templates.trailing_requires;
+                let _ = clauses.remove(f);
+                if let Some(l) = kept {
+                    let _ = clauses.insert(f, l);
+                }
+            }
+        }
+        invalid
+    }
+
+    /// While a clause is only looked at ([`InstState::clause_probe`]):
+    /// notes that an instantiation was asked for. True then.
+    pub(crate) fn clause_probe_stops(&mut self) -> bool {
+        self.inst.clause_probe.as_mut().map(|stopped| *stopped = true).is_some()
+    }
+
     /// The implicit guide of `ctor`, a constructor or constructor template
     /// of member template `orig` of a class template, in that class
     /// template: over the parameters of `orig`, nothing substituted.
@@ -2068,7 +2140,6 @@ impl Sema<'_, '_> {
             // included, is a clause of the new one: the enclosing levels,
             // then the new arguments.
             let req = if let Some((pat, outer)) = member {
-                let cs = s.sema.associated_constraints(pat);
                 let mut lv = outer;
                 lv.push(sl, g, LevelMode::Substitute);
                 let locals = s.locals.clone();
@@ -2077,15 +2148,20 @@ impl Sema<'_, '_> {
                 // A written guide with such an atom still gives no guide
                 // (WP-5730).
                 s2.constraint_of = s2.sema.templ.ctad_origin.contains_key(&g).then_some(g);
-                let mut conj: Option<ExprId> = None;
-                for c in cs {
-                    let e = s2.constraint_expr(c)?;
-                    conj = Some(match conj {
-                        Some(l) => s2.sema.act_on_constraint_binary(BinaryOp::LAnd, l, e, loc),
-                        None => e,
-                    });
+                loop {
+                    let mut conj: Option<ExprId> = None;
+                    for c in s2.sema.associated_constraints(pat) {
+                        let e = s2.constraint_expr(c)?;
+                        conj = Some(match conj {
+                            Some(l) => s2.sema.act_on_constraint_binary(BinaryOp::LAnd, l, e, loc),
+                            None => e,
+                        });
+                    }
+                    // Taken away once at most.
+                    if !s2.sema.drop_ill_formed_ctor_clause(g) {
+                        break conj;
+                    }
                 }
-                conj
             } else {
                 let trailing = s.sema.ast.templates.trailing_requires.get(f).copied();
                 ctad_guide_requires(&mut s, [gl.requires, trailing], loc)?

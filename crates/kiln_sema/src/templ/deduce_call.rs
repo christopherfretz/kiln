@@ -2689,9 +2689,15 @@ impl Sema<'_, '_> {
         let levels = self.prior_levels(ft, depth, &d.args);
         let sp =
             Self::sat_spelling_of(sugared, 0, false, kiln_ast::written_refs::SpellingRest::Deduced);
-        let sat = self.with_sat_spelling(sp, |s| {
-            s.check_constraints(ft, &constraints, &levels, sugared, loc)
-        });
+        let check = |s: &mut Self, constraints: &[ExprId]| {
+            s.with_sat_spelling(sp, |s| s.check_constraints(ft, constraints, &levels, sugared, loc))
+        };
+        let mut sat = check(self, &constraints);
+        // After the check: it instantiated what the atoms it reached need.
+        if self.drop_ill_formed_ctor_clause(ft) && !self.sat_ok(sat) {
+            let constraints = self.associated_constraints(ft);
+            sat = check(self, &constraints);
+        }
         if self.sat_ok(sat) {
             return Ok(());
         }

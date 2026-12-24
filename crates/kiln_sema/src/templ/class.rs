@@ -2060,6 +2060,10 @@ impl Sema<'_, '_> {
         if self.defining.contains(&spec) || self.inst.selecting.contains(&spec) || self.inst.fatal {
             return false;
         }
+        if self.clause_probe_stops() {
+            self.inst.undefined_diagnosed.set(None);
+            return false;
+        }
         if self.ast.spec_info(spec).is_none() {
             return self.instantiate_member_class(spec, poi);
         }
@@ -2454,6 +2458,9 @@ impl Sema<'_, '_> {
             if self.ast.definition(f).is_some() {
                 self.replay_inst_caller_events(f, kiln_ast::written_refs::InstReach::Body);
             }
+            return;
+        }
+        if self.clause_probe_stops() {
             return;
         }
         // [temp.expl.spec]/7: an explicit specialization is never
@@ -3184,6 +3191,9 @@ impl Sema<'_, '_> {
             == Some(SpecKind::ExplicitInstantiationDeclaration)
             && !self.might_be_constant_var(v)
         {
+            return;
+        }
+        if self.clause_probe_stops() {
             return;
         }
         self.inst.deferred_inits.remove(&v);

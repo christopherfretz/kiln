@@ -461,6 +461,9 @@ impl Sema<'_, '_> {
         {
             return;
         }
+        if self.clause_probe_stops() {
+            return;
+        }
         self.inst.member_defs.remove(&v);
         let Some((_, info)) = self.ast.spec_info(v) else { return };
         let (tmpl, pattern) = (info.template, info.from);

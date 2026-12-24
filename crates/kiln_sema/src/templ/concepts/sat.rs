@@ -1072,6 +1072,43 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Whether an atomic constraint of `e`, a constraint of `entity`, does
+    /// not substitute with `levels`, in which the parameters still to be
+    /// deduced are retained. Instantiates nothing
+    /// ([`Sema::drop_ill_formed_ctor_clause`]).
+    pub(crate) fn has_invalid_atom(
+        &mut self,
+        entity: DeclId,
+        e: ExprId,
+        levels: &MultiLevelArgs,
+    ) -> bool {
+        let mut work = vec![e];
+        while let Some(e) = work.pop() {
+            match self.ast.exprs.get(e).kind() {
+                ExprKind::ParenExpr => {
+                    work.push(self.ast.exprs.operand(e));
+                    continue;
+                }
+                ExprKind::BinaryOperator
+                    if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
+                {
+                    let [l, r] = self.ast.exprs.operands(e);
+                    work.extend([r, l]);
+                    continue;
+                }
+                _ => {}
+            }
+            let loc = self.begin_loc(e);
+            let outer = self.inst.clause_probe.replace(false);
+            let r = self.constraint_subst(entity, levels, loc, |s| s.constant_operand(e).ok());
+            let stopped = std::mem::replace(&mut self.inst.clause_probe, outer);
+            if stopped == Some(false) && !matches!(r, None | Some((Some(_), Ok(())))) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Errors emitted or captured by the enclosing SFINAE trap so far.
     fn errors_so_far(&self) -> u64 {
         let trapped = self.inst.sfinae.borrow().last().map_or(0, |s| s.errors);

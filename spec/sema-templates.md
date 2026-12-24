@@ -7726,8 +7726,20 @@ guides that share `C<typename O::x>` no longer share an atomic constraint
 `guide_order_with_unsatisfied_atoms`). clang 19 and 22
 report an error for the class template's clause and keep a constructor's
 lazy. clang 19 leaves a constructor's trailing
-requires-clause out of the implicit guide, of any class template; kiln
-keeps it at every level. Tests:
+requires-clause out of the implicit guide, of any class template, so the
+guide can win and the constructor then is not viable. kiln keeps the clause
+at every level, with one exception at level 19: when the enclosing
+arguments make an atom of the clause invalid (`requires(O::v)` in `M<Y>`,
+`Y` without `v`), the clause is taken from the implicit guide of `M<Y>::G`
+and from an alias guide formed from it
+(`Sema::drop_ill_formed_ctor_clause`). The clause in a constructor
+template's head stays, as in clang 19. The clause is looked at after the
+guide's constraints were checked, and without instantiating anything: an
+atom the check did not reach that needs a definition not instantiated yet
+(`sizeof(T) == 1 && sizeof(typename Tr<O>::type) == 4`) counts as valid,
+since that definition may be an error of its own. Tests:
+`.../p1-guide-constructor-invalid-clause{,-clang19}.cpp`,
+`.../p1-guide-constructor-invalid-head-clause.cpp`,
 `over.match.class.deduct/p1-member-template-guide-*.cpp`,
 `.../member-template-guide-constraint-{pch,module}-run.cpp`,
 `.../p3-alias-guide-unsatisfied-atom{,-run}.cpp`,
