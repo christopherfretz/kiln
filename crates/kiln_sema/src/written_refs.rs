@@ -505,6 +505,27 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Links the `CXXPseudoDestructorExpr` `e` to the names it was written
+    /// with: `qualifier`, the last component before the `::~`, and `name`,
+    /// the entry of the type name after the `~` (spec/ast.md §18.11.1,
+    /// WP-5579). Nothing for a destructor call (a `MemberExpr` has its own
+    /// qualifier).
+    pub fn note_written_pseudo_dtor(
+        &mut self,
+        e: Option<ExprId>,
+        qualifier: RefQualifier,
+        name: Option<WrittenRefId>,
+    ) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(e) = e else { return };
+        let x = self.peel_written_expr(e);
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr {
+            self.ast.written_refs.note_pseudo_dtor_link(x, qualifier, name);
+        }
+    }
+
     /// Records the written destructor type-name row (`RefRole::Type`, with
     /// `tilde`, a typed companion link to `member_id`, and the same lookup
     /// mark as `member_id`) alongside the tilde `Member` (or `Expr` for
@@ -2537,7 +2558,7 @@ impl Sema<'_, '_> {
 
         let refs = &self.ast.written_refs;
         let key = refs.subst_key(id);
-        if key.unaccounted() == Some(0) {
+        if refs.subst_lookup_account(id) == Some(0) {
             return;
         }
         // An unlinked delegation can make the whole key incomplete. A
@@ -3007,7 +3028,7 @@ impl Sema<'_, '_> {
                 }
             }
 
-            let Some(stored) = k.unaccounted() else {
+            let Some(stored) = wr.subst_lookup_account(id) else {
                 // `0xFFFF` ("no account"): only valid when no region spans exist
                 // for `region_decl` (e.g. imported from a keys-off prefix/BMI).
                 // `Deduction` keys always have a numeric account.
@@ -3528,7 +3549,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let name = self.decl_name(attempt.owner);
-            let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_rows_accounted(k));
+            let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_reached_accounted(k));
             let has_miss = wr
                 .spec_misses()
                 .iter()
@@ -3576,7 +3597,7 @@ impl Sema<'_, '_> {
         }
         let wr = &self.ast.written_refs;
         let sm = self.diags.sm();
-        let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_rows_accounted(k));
+        let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_reached_accounted(k));
         // Post-order stack of `(node_id, verified_subtree_deficit)` for
         // strictly nested child nodes already verified against `WrittenRefs`.
         let mut verified_children: Vec<(u32, u32)> = Vec::new();
@@ -3673,7 +3694,7 @@ impl Sema<'_, '_> {
         let mut all_complete = FxHashMap::<DeclId, bool>::default();
         for (id, _) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
             let decl = wr.subst_region_decl(&self.ast, id);
-            let complete = wr.subst_rows_accounted(id);
+            let complete = wr.subst_reached_accounted(id);
             all_complete.entry(decl).and_modify(|all| *all &= complete).or_insert(complete);
         }
         for miss in wr.spec_misses() {

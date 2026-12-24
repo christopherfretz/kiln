@@ -314,7 +314,7 @@ impl Sema<'_, '_> {
         {
             return false;
         }
-        for m in self.ast.members(d) {
+        for m in self.ast.own_members(d) {
             let kind = self.ast.decls.get(m).kind();
             // clang skips a deleted member and one that is not eligible
             // ([special]/6) or not the selected destructor

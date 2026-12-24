@@ -63,7 +63,8 @@ impl Sema<'_, '_> {
 
     /// Whether `d` is a definition of a variable of static or thread
     /// storage duration outside any dependent context, with a
-    /// non-dependent type, that has no fact yet.
+    /// non-dependent type, that has no fact yet. A retired variable
+    /// (spec/ast.md §5.1) is none, whatever its context.
     fn static_init_eligible(&self, d: DeclId) -> bool {
         let Some(v) = self.ast.decls.var(d) else { return false };
         if !(self.has_static_storage(d) || v.spec.tls() != TlsKind::None)
@@ -71,6 +72,7 @@ impl Sema<'_, '_> {
             || self.ast.static_init_fact(d).is_some()
             || self.ast.described_template(d).is_some()
             || self.ast.decls.get(d).ty().is_none_or(|t| self.is_dependent_type(t))
+            || self.ast.decls.var_is_retired(d)
         {
             return false;
         }
