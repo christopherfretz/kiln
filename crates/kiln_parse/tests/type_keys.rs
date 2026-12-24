@@ -675,3 +675,37 @@ namespace lib {
     assert!(!dk.contains("inner::inner::"), "doubled nested namespace in decl_key: {dk}");
     assert!(!dk.contains("(enclosing function)"), "leaked synthetic scope in decl_key: {dk}");
 }
+
+/// WP-5676: a copy of a requires-expression that waits for its levels is
+/// spelled as its pattern; the key adds the levels, so two types that
+/// differ in them alone have two keys. An argument the pattern does not
+/// name is not part of the type.
+#[test]
+fn keys_of_requires_expression_copies_hold_the_known_levels() {
+    let got = keys(
+        "\
+namespace n { struct Y { char c[1]; }; struct Z { char c[2]; }; }
+template <bool B> struct V {};
+template <class O, class P> struct M {
+  template <class T> using A = V<requires { requires sizeof(T) == 2; requires sizeof(O) == 1; }>;
+  template <class Q> struct N {
+    template <class T> using A = V<requires { requires sizeof(T) == 2; requires sizeof(Q) == 1; }>;
+  };
+};
+template <class T> void f() {
+  typename M<n::Y, n::Y>::template A<T> *v0;
+  typename M<n::Z, n::Y>::template A<T> *v1;
+  typename M<n::Y, n::Z>::template A<T> *v2;
+  typename M<n::Y, n::Y>::template N<n::Y>::template A<T> *v3;
+  typename M<n::Y, n::Y>::template N<n::Z>::template A<T> *v4;
+}
+",
+    );
+    let k: Vec<&str> = got.iter().map(|(k, _)| k.as_str()).collect();
+    assert!(k[0].contains("} [levels <n::Y>, <type-parameter-0-0>]>"), "{k:?}");
+    assert!(k[1].contains("} [levels <n::Z>, <type-parameter-0-0>]>"), "{k:?}");
+    assert_eq!(k[2], k[0]);
+    assert!(k[3].contains("} [levels <>, <n::Y>, <type-parameter-0-0>]>"), "{k:?}");
+    assert!(k[4].contains("} [levels <>, <n::Z>, <type-parameter-0-0>]>"), "{k:?}");
+    assert!(got.iter().all(|(_, diagnostic)| !diagnostic.contains("levels")), "{got:?}");
+}

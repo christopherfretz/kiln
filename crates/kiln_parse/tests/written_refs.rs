@@ -4427,6 +4427,28 @@ fn two_guides_of_one_alias_template_share_a_key_header() {
     }
 }
 
+/// WP-5676: the types of two requires-expressions copied from one pattern
+/// differ in the arguments known so far, and so do the headers of the
+/// substitution keys that name them.
+#[test]
+fn copies_of_one_requires_expression_have_their_own_key_headers() {
+    let source = "struct Y { char c[1]; }; struct Z { char c[2]; };
+template <bool B> struct V {};
+template <class O> struct M {
+  template <class T> using A = V<requires { requires sizeof(T) == 2; requires sizeof(O) == 1; }>;
+};
+template <class T> int h(typename M<Y>::template A<T> *) { return 1; }
+template <class T> int h(typename M<Z>::template A<T> *) { return 2; }
+int x = h<Z>((V<true> *)0) + h<Z>((V<false> *)0);
+";
+    for clang_compat in [19, 22] {
+        with_keys_in_compat(source, clang_compat, |ast, sm| {
+            let dup = ast.written_refs.duplicate_subst_headers(ast, sm, None);
+            assert!(dup.is_empty(), "{dup:?}");
+        });
+    }
+}
+
 /// The declaration whose location is `at` (`line:col`) and that is no
 /// class's injected name.
 fn decl_at(ast: &kiln_ast::Ast, sm: &SourceManager, at: (u32, u32)) -> kiln_ast::DeclId {

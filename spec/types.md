@@ -1401,7 +1401,14 @@ Three printers name types, and only one is a key:
   - a pointer or reference argument names its object or function by
     its declaration key (below): `P<&f()::x>` for a static local `x`,
     `P<&f()::x#2>` for a second one of the name in a sibling block,
-    `P<&ov(long)>` for one of two overloads `ov` (WP-3481).
+    `P<&ov(long)>` for one of two overloads `ov` (WP-3481);
+  - a copy of a requires-expression that waits for its levels
+    (spec/sema-templates.md §8.5) prints them after its requirements,
+    `[levels <n::Y>, -]`: the arguments of each level, `-` for a level
+    that stays, `(no value)` for an argument the pattern does not name
+    that stands before one it names; then the instantiated local
+    variables (`; f()::k`) and the element of the expansion it stands for
+    (`; element 0 of 2`). Diagnostics print the pattern alone (WP-5676).
 
   An unnamed class's or closure's key is its location `F:L:C` (the
   presumed location of its declaration): two unnamed classes declared

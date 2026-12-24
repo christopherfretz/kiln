@@ -191,6 +191,8 @@ tests/conformance/expr.prim.lambda/p2036-init-capture-scope.cpp unrecorded-selec
 tests/conformance/expr.prim.lambda/run-generic-captured-reference-decltype.cpp unrecorded-selection=2
 tests/conformance/expr.prim.lambda/run-generic-init-capture.cpp unrecorded-selection=29
 tests/conformance/expr.prim.lambda/run-init-capture-unique-ptr.cpp unrecorded-selection=414
+tests/conformance/expr.prim.req.general/p5-requirement-copy-members-19-run.cpp unrecorded-selection=4
+tests/conformance/expr.prim.req.general/p5-requirement-copy-members-run.cpp unrecorded-selection=4
 tests/conformance/expr.prim.splice/contract-constify-object.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/expr.prim.splice/contract-constify-run.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/expr.prim.splice/member-splice-in-template-entities.cpp unswept:spec-replay=1 unrecorded-selection=193
