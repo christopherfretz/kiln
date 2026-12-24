@@ -1399,7 +1399,10 @@ the template's). Function templates take none of this: no redeclaration
 can add a default function argument, and default template arguments and
 attributes are read from all declarations. An inherited constructor
 ([class.inhctor.init]) keeps the parameters of the declaration the
-using-declaration found, as in clang and GCC. clang reads the
+using-declaration found, as in clang and GCC. A diagnostic about an
+entity found this way is worded from, and points at, the declaration in
+`Found::decls`, as for a direct lookup (the note for a deleted function
+should name the deleted declaration instead: open, WP-6024). clang reads the
 declaration the using-declaration named (docs/status/deviations.md;
 tests/conformance/namespace.udecl/redeclared-after-using-*.cpp).
 
