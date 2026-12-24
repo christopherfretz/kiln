@@ -38,6 +38,12 @@ fn uses_nothing(k: ExprKind, built: bool) -> bool {
     }
 }
 
+/// Throwaway, bits of KILN_MUT: 1, 2 the mutants, 4 reports that the condition of 2 held, 8 the fix.
+fn mutant() -> u8 {
+    static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *M.get_or_init(|| std::env::var("KILN_MUT").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
 impl Sema<'_, '_> {
     /// Marks the declaration a shared `DeclRefExpr` or `MemberExpr` `x`
     /// names: counted, referenced if a function, and odr-used if a
@@ -213,6 +219,13 @@ impl Sema<'_, '_> {
     /// and checks the variadic arguments of its calls that the template
     /// definition recorded ([`Sema::check_variadic_args`]).
     pub(crate) fn mark_shared_expr_referenced(&mut self, e: ExprId) {
+        if mutant() & 1 != 0 {
+            self.mark_kept_expr_referenced(e, false);
+            if self.in_unevaluated() && self.in_constant_expression() {
+                self.note_shared_constraint(e);
+            }
+            return;
+        }
         if self.in_unevaluated() && self.in_constant_expression() {
             self.note_shared_constraint(e);
         }
@@ -226,6 +239,12 @@ impl Sema<'_, '_> {
     /// already, and it has its own lambdas, which an instantiation never
     /// shares: what initializes their captures is used too.
     pub(crate) fn mark_kept_expr_referenced(&mut self, e: ExprId, built: bool) {
+        if mutant() & 4 != 0 && built && self.in_unevaluated() && self.in_constant_expression() {
+            eprintln!("MUTANT2-REACHED");
+        }
+        if mutant() & 2 != 0 && built && self.in_unevaluated() && self.in_constant_expression() {
+            self.note_shared_constraint(e);
+        }
         if self.in_template() {
             return;
         }
@@ -374,11 +393,15 @@ impl Sema<'_, '_> {
             let needed = match kind {
                 ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
-                | ExprKind::CXXTypeidExpr
                 | ExprKind::ExpressionTraitExpr
                 | ExprKind::RequiresExpr
                 | ExprKind::ConceptSpecializationExpr
                 | ExprKind::LambdaExpr => continue,
+                ExprKind::CXXTypeidExpr
+                    if mutant() & 8 == 0 || !self.ast.exprs.typeid_potentially_evaluated(x) =>
+                {
+                    continue;
+                }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => Some(self.ast.exprs.decl(x)),
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
