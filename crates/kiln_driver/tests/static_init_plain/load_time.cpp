@@ -121,12 +121,19 @@ template <> template <class U> int C<int>::f() { return 3; }
 template <class T> struct M { template <class U> static int v; }; //= v yes
 template <class T> template <class U> int M<T>::v = 1;
 template <> template <class U> int M<int>::v = 3;
+template <class T> struct N { struct In { template <class U> WEAK static int v; }; }; //= v yes
+template <class T> template <class U> int N<T>::In::v = 1;
+template <> template <class U> int N<int>::In::v = 3;
+template <> struct M<char> { template <class U> static int v; }; //= v yes
+template <class U> int M<char>::v = 4;
 P a1 = &C<long>::v<int>;                                  //= a1 other
 P a2 = &C<long>::v<int *>;                                //= a2 other
 P a3 = &C<int>::v<int>;                                   //= a3 other
 F a4 = C<int>::f<int>;                                    //= a4 other
 P a5 = &M<long>::v<int>;                                  //= a5 yes
 P a6 = &M<int>::v<int>;                                   //= a6 other
+P a7 = &N<int>::In::v<int>;                               //= a7 other
+P a8 = &M<char>::v<int>;                                  //= a8 yes
 } // namespace specialized_members
 
 // Function templates.
