@@ -2158,7 +2158,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 10. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 25. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2166,7 +2166,9 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   results produced with the substituted NTTP type check for partial matching
   (WP-4563). Version 9 also requires the check for deduced array bounds
   (WP-4562). Version 10 also requires lexical namespace lookup for
-  block-scope using-directives (WP-4655).
+  block-scope using-directives (WP-4655). Version 25 also requires that a
+  specialization does not have the friend mark of its template's first
+  declaration, on which access from its body depends (WP-5908).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -5587,6 +5589,15 @@ declarations ([class.friend]) of classes that are not templates:
   sema's does ([namespace.memdef]/3, [basic.lookup.argdep]/4); a friend
   redeclaring an earlier function is `Declared` and its `prev` is that
   function;
+- an implicit specialization of a function template has the bits of
+  `Undeclared` in its reference record's owner byte when the unit made it
+  while only friends declared the template (spec/ast.md §4.1, WP-5908). The
+  reader cannot tell from the records: a later declaration of the template can
+  have an earlier record. It sets the mark of a specialization it makes and
+  leaves that of one the importer had. The validator refuses the bits on every
+  other reference record. An explicit specialization or instantiation has no
+  mark; before WP-5908 the first one of a template a friend declares first had
+  it, and the validator's refusal cost the unit its whole declaration image;
 - the `Friend` record (payload code 25) is a member of the class with
   no name: either `target`, an earlier befriended function record
   lexically in the class, or a type reference and `owned`, the
@@ -6240,7 +6251,9 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 224 (WP-5450) carries the
+**Versioning and the fingerprint.** Version 313 (WP-5908) carries the friend
+mark of an implicit function template specialization in bits 2 and 3 of the
+owner byte of its reference record ("Friends" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27

@@ -7,6 +7,7 @@
 //! object's class ([class.protected]).
 
 use kiln_ast::decl::{Access, DeclKind, FriendKind};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::{DeclId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -159,22 +160,28 @@ impl Sema<'_, '_> {
     }
 
     /// The friend declaration function `f` takes its lexical context
-    /// from: `f` itself, or for a specialization of a friend function
-    /// template, that template (or its pattern). A friend defined in a
-    /// class is in the scope of that class ([class.friend]/7), so its
+    /// from: `f` itself, or for an implicit specialization of a friend
+    /// function template, that template (or its pattern). A friend defined
+    /// in a class is in the scope of that class ([class.friend]/7), so its
     /// effective context continues there, into the enclosing classes
     /// (clang's `EffectiveContext` walks `getLexicalDeclContext`).
+    ///
+    /// Only the friend's own body is in that scope: an explicit
+    /// specialization, and an instantiation of a definition written outside
+    /// the class, are at namespace scope and have the access of the
+    /// befriending class alone (WP-5908).
     pub(crate) fn friend_decl_of(&self, f: DeclId) -> Option<DeclId> {
         let is_friend = |d: DeclId| self.ast.decls.get(d).misc().friend() != FriendKind::None;
-        // A specialization is marked friend too, but declared at
-        // namespace scope: the template's own declaration is the one in
-        // the class.
+        // A specialization is at namespace scope: the template's own
+        // declaration is the one in the class.
         if let Some((_, s)) = self.ast.spec_info(f) {
             let t = s.template;
-            let from = std::iter::once(t).chain(self.pattern_of(t)).find(|&d| is_friend(d));
-            if from.is_some() {
-                return from;
+            if s.kind == SpecKind::ExplicitSpecialization
+                || self.ast.friend_defines_template(t) == Some(false)
+            {
+                return None;
             }
+            return std::iter::once(t).chain(self.pattern_of(t)).find(|&d| is_friend(d));
         }
         is_friend(f).then_some(f)
     }

@@ -2235,6 +2235,14 @@ fn an_explicit_specialization_is_out_of_line_if_its_name_is_qualified() {
     check_out_of_line(decls, rest, true, &["CXXRecord X", "Function f", "Var v"]);
     let rest = "namespace n { template<> struct X<int> { }; }";
     check_out_of_line(decls, rest, true, &[]);
+    // The first declaration of the template is a friend's (WP-5908).
+    let friends = "namespace n { struct A { template<class T> friend struct X; \
+                   template<class T> friend void f(T); }; \
+                   template<class T> struct X; template<class T> void f(T); }\n";
+    let rest = "template<> struct n::X<int> { }; template<> void n::f(int) { }";
+    check_out_of_line(friends, rest, true, &["CXXRecord X", "Function f"]);
+    let rest = "namespace n { template<> struct X<int> { }; template<> void f(int) { } }";
+    check_out_of_line(friends, rest, true, &[]);
     // An explicit instantiation is no declaration of its own; an image has none.
     let src = "namespace n { template<class T> struct X { }; }";
     check_out_of_line(src, "template struct n::X<int>;", false, &[]);

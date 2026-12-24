@@ -401,6 +401,28 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5908: an old snapshot can have a specialization with the friend
+    /// mark of its template's first declaration.
+    #[test]
+    fn old_friend_mark_of_specializations_replays() {
+        let d = built("old-spec-friend-mark", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old_versions = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "friend mark of specializations", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: friend mark of specializations differs");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// WP-4553: an instantiated friend in the old snapshot can carry a
     /// different classification even when the layout and build ID agree.
     #[test]

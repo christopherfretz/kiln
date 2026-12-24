@@ -8,7 +8,7 @@
 //! same specialization replay does.
 
 use kiln_ast::consts::Scalar;
-use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, TemplLinkKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, FriendKind, TemplLinkKind};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName, TypeView};
 use kiln_ast::{DeclId, QualType, TypeId};
@@ -385,10 +385,14 @@ impl Writer<'_, '_, '_> {
         let loc = self.loc(si.point_of_instantiation)?;
         let o = ast.modules.owner(d);
         let lexical = self.spec_rec_lexical(d, explicit_inst, class)?;
+        // Whether only friends declared its template when the unit made it
+        // (WP-5908): a declaration the image has before this record can be
+        // later in the unit.
+        let friend = super::friend::owner_bits(ast.decls.get(d).misc().friend());
         let i = self.img.decls.len() as u32;
         self.img.decls.push(DeclRec {
             flags: ast.decls.get(d).flags().bits() & DECL_FLAGS,
-            owner: u8::from(o.purview) | (u8::from(o.exported) << 1),
+            owner: u8::from(o.purview) | (u8::from(o.exported) << 1) | friend,
             access: 0,
             name: NONE,
             ctx: NONE,
@@ -867,12 +871,21 @@ impl Sema<'_, '_> {
         } else {
             let sugared = self.ast.types.arg_list(&list);
             let canonical = self.ast.types.canonical_args(sugared);
-            self.get_function_spec(
-                tmpl,
-                &ConvertedArgs { sugared, canonical, by_address: false },
-                loc,
-            )
-            .ok()?
+            let next = self.ast.decls.next_id();
+            let spec = self
+                .get_function_spec(
+                    tmpl,
+                    &ConvertedArgs { sugared, canonical, by_address: false },
+                    loc,
+                )
+                .ok()?;
+            // One the importer had already keeps its own mark.
+            if spec >= next {
+                let on = super::friend::kind_of_bits(super::friend::kind_bits(r))
+                    == FriendKind::Undeclared;
+                self.builder().set_friend_only_spec(spec, on);
+            }
+            spec
         };
         if *complete {
             self.image_complete_spec(spec, loc, false);

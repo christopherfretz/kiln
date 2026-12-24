@@ -182,6 +182,8 @@ impl Sema<'_, '_> {
             QualType::ERROR,
             fspec,
         );
+        let friend_only = self.ast.only_friends_declare(tmpl, self.clang_compat < 22);
+        self.builder().set_friend_only_spec(spec, friend_only);
         // Its parameters' attributes (and signature declaration, for pre-C++17
         // redeclarations whose parameter/return exception specifications differ
         // or redeclarations with different alias sugar): the template's latest
@@ -1738,6 +1740,9 @@ impl Sema<'_, '_> {
             if lexical != s_ctx && !self.ast.decls.get(s).has(DeclFlags::HAS_LEXICAL_CTX) {
                 let _ = self.ast.decls.set_lexical_ctx(s, lexical);
             }
+            // The one place where a function's explicit instantiation loses
+            // the friend mark (clang keeps it; spec/ast-dump.md §5).
+            self.builder().set_friend_only_spec(s, false);
             self.note_spec_written_ns(s, qualifier, lexical);
             if declaration {
                 self.record_function_inst_redecl(s, lexical, qualifier, name_loc, ty);

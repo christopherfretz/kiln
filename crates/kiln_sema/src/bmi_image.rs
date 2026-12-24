@@ -292,7 +292,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-pub const IMAGE_VERSION: u32 = 225;
+/// Version 313 (WP-5908) carries the friend mark of an implicit function
+/// template specialization in bits 2 and 3 of its owner byte. An older image
+/// has no mark there, and a kiln that wrote one could not write the explicit
+/// specializations of a template a friend declares first.
+pub const IMAGE_VERSION: u32 = 313;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -3408,8 +3412,20 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
                         || kind_of(d.lexical).is_some_and(|r| {
                             matches!(r.payload, Payload::Namespace | Payload::Export)
                         })));
+            // An implicit specialization of a function template can have the
+            // `Undeclared` friend mark (WP-5908).
+            let friend_ok = match friend::kind_bits(d) {
+                0 => true,
+                2 => {
+                    matches!(&d.payload, Payload::Spec { template, .. }
+                    if kind_of(*template).is_some_and(|t| {
+                        matches!(t.payload, Payload::Template { kind: 0, .. })
+                    })) && !img.fexpl.contains(i as u32)
+                }
+                _ => false,
+            };
             if d.flags & !DECL_FLAGS != 0
-                || d.owner > 3
+                || !friend_ok
                 || d.access != 0
                 || d.name != NONE
                 || d.ctx != NONE

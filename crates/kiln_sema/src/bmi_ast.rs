@@ -748,8 +748,11 @@ const VERSIONED: u32 = u32::MAX;
 /// substituted type check for deduced array bounds (WP-4562).
 /// Version 10 also requires lexical namespace lookup for block-scope
 /// using-directives (WP-4655).
-const VERSION: u32 = 10;
-const EVAL_POLICY_VERSION: u32 = 10;
+/// Version 25 also requires that a specialization does not have the friend
+/// mark of its template's first declaration: access from its body, and so the
+/// value of an expression that depends on it, can differ (WP-5908).
+const VERSION: u32 = 25;
+const EVAL_POLICY_VERSION: u32 = 25;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

@@ -12,7 +12,8 @@ use crate::attr::{AttrArena, AttrNode};
 use crate::class::{ClassCache, ClassVirtuals, CmpCategories, VTableLayout};
 use crate::consts::ConstStore;
 use crate::decl::{
-    DeclArena, DeclFlags, DeclKind, DeclMisc, EnumData, NewDecl, Payload, Redecl, ScopeData,
+    DeclArena, DeclFlags, DeclKind, DeclMisc, EnumData, FriendKind, NewDecl, Payload, Redecl,
+    ScopeData,
 };
 use crate::expr::ExprArena;
 use crate::expr::ExprKind;
@@ -2085,6 +2086,37 @@ impl Ast {
                 .and_then(|r| r.prev)
                 .and_then(|p| self.described_template(p)),
         }
+    }
+
+    /// Whether a friend declaration declares function template declaration
+    /// `t`: the mark is on the template or on its pattern.
+    fn friend_declares_template(&self, t: DeclId) -> bool {
+        let is_friend = |d: DeclId| self.decls.get(d).misc().friend() != FriendKind::None;
+        is_friend(t) || self.template_info(t).and_then(|i| i.pattern).is_some_and(is_friend)
+    }
+
+    /// Whether every declaration of function template `template` so far is a
+    /// friend declaration: a specialization made now is one clang prints
+    /// `friend_undeclared` (WP-5908).
+    ///
+    /// With `friend_body` (clang 19) also when a friend declaration is the
+    /// template's definition: clang 19 instantiates from the definition,
+    /// clang 22 from the declaration it finds.
+    #[must_use]
+    pub fn only_friends_declare(&self, template: DeclId, friend_body: bool) -> bool {
+        self.redecls_of(template).all(|t| self.friend_declares_template(t))
+            || (friend_body && self.friend_defines_template(template) == Some(true))
+    }
+
+    /// Whether a friend declaration is the definition of function template
+    /// `template`; `None` when the template has no definition so far.
+    #[must_use]
+    pub fn friend_defines_template(&self, template: DeclId) -> Option<bool> {
+        let pattern = self.template_info(template).and_then(|i| i.pattern)?;
+        let def = self.definition(pattern)?;
+        let by_template =
+            self.described_template(def).is_some_and(|t| self.friend_declares_template(t));
+        Some(by_template || self.decls.get(def).misc().friend() != FriendKind::None)
     }
 
     /// Makes `d`, a friend declaration of a templated class's pattern that

@@ -633,6 +633,15 @@ Normative. The order and placement are clang 19's.
   (WP-311). A friend redeclaration of a template prints
   `friend` / `friend_undeclared` only when the friend declaration
   introduced it directly.
+- A specialization prints like one of a template no friend declares,
+  wherever the template was first declared (WP-5908). An implicit function
+  template specialization prints `friend_undeclared` if only friends
+  declared its template when it was made (spec/ast.md §4.1), as in clang.
+  Difference: if an explicit instantiation names the specialization later,
+  clang keeps the word and kiln drops it, as the instantiation is not a
+  friend declaration. It shows in the order friend, use, declaration outside
+  the class, explicit instantiation; at level 19 also without the use, or
+  with the declaration first, if a friend declaration has the body.
 - `ClassTemplateSpecializationDecl <tag> <name> [definition]
   <kind>`. The kinds are `implicit_instantiation`,
   `explicit_specialization`, `explicit_instantiation_definition` and

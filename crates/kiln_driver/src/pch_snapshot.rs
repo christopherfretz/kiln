@@ -730,6 +730,11 @@ const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "4";
 const DEPENDENT_ALIAS_MARKS: &str = "dependent alias coverage marks";
 const DEPENDENT_ALIAS_MARKS_POLICY: &str = "2";
 
+/// A specialization has no friend mark from its template's first declaration
+/// (WP-5908).
+const SPEC_FRIEND_MARK: &str = "friend mark of specializations";
+const SPEC_FRIEND_MARK_POLICY: &str = "1";
+
 /// Whether partial matching checks the substituted types of deduced NTTPs.
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
 const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
@@ -855,6 +860,7 @@ fn identity_and_list(
         add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
+        add(SPEC_FRIEND_MARK, SPEC_FRIEND_MARK_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
@@ -1244,6 +1250,7 @@ fn cxx_policy_difference(
                 BLOCK_DIRECTIVE_LOOKUP_POLICY,
                 "block using-directive lookup differs",
             ),
+            (SPEC_FRIEND_MARK, SPEC_FRIEND_MARK_POLICY, "friend mark of specializations differs"),
             (
                 DESTRUCTOR_WRITTEN_TYPES,
                 DESTRUCTOR_WRITTEN_TYPES_POLICY,

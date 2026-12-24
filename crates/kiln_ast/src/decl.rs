@@ -3220,6 +3220,13 @@ impl DeclArena {
         n.misc = n.misc.with_access(a);
     }
 
+    /// Sets the friend mark of `d`, a template specialization
+    /// (`AstBuilder::set_friend_only_spec`, `AstBuilder::declare_spec_in`).
+    pub(crate) fn set_friend(&mut self, d: DeclId, k: FriendKind) {
+        let n = &mut self.nodes[d.index() as usize];
+        n.misc = n.misc.with_friend(k);
+    }
+
     /// Clears or sets the name-independent bit of `d` ([`DeclMisc`]):
     /// sema clears it on the members of an anonymous union once the
     /// union is known to be anonymous ([basic.scope.scope]/5).

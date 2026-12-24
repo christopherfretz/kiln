@@ -2362,7 +2362,9 @@ impl AstBuilder<'_> {
         let ctx = n.ctx().unwrap_or(self.ast.tu);
         let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
         let mut h = DeclHead::new(ctx, n.name(), n.loc());
-        h.misc = n.misc();
+        // The template's friend mark is a fact about that one declaration, not
+        // about the specialization (WP-5908).
+        h.misc = n.misc().with_friend(FriendKind::None);
         let i = self.ast.templates.specs.len() as u32;
         let d = self.ast.decls.next_id();
         let ty = QualType::unqual(self.ast.types.record_type_dependent(d, dep));
@@ -2663,7 +2665,11 @@ impl AstBuilder<'_> {
         let n = *self.ast.decls.get(tmpl);
         let ctx = n.ctx().unwrap_or(self.ast.tu);
         let mut h = DeclHead::new(ctx, n.name(), n.loc());
-        h.misc = n.misc();
+        // The template's friend mark is a fact about that one declaration, not
+        // about the specialization (WP-5908).
+        h.misc = n.misc().with_friend(FriendKind::None);
+        // Sema marks one that only friends declare
+        // ([`AstBuilder::set_friend_only_spec`]).
         // The specialization of an implicit pattern (a generic lambda's
         // `__invoke` and conversion function) is implicit too (clang's
         // `TemplateDeclInstantiator` copies `isImplicit`): debug
@@ -2763,7 +2769,9 @@ impl AstBuilder<'_> {
         let templ = self.ast.decls.function(spec).map_or(TemplLink::NONE, |f| f.templ);
         let ctx = n.ctx().unwrap_or(self.ast.tu);
         let mut h = DeclHead::new(ctx, n.name(), loc);
-        h.misc = n.misc();
+        // A written explicit specialization is no friend declaration
+        // ([temp.expl.spec]; WP-5908).
+        h.misc = n.misc().with_friend(FriendKind::None);
         if lexical != ctx {
             h.lexical = Some(lexical);
         }
@@ -2847,7 +2855,9 @@ impl AstBuilder<'_> {
         let n = *self.ast.decls.get(tmpl);
         let ctx = n.ctx().unwrap_or(self.ast.tu);
         let mut h = DeclHead::new(ctx, n.name(), n.loc());
-        h.misc = n.misc();
+        // The template's friend mark is a fact about that one declaration, not
+        // about the specialization (WP-5908).
+        h.misc = n.misc().with_friend(FriendKind::None);
         let i = self.ast.templates.specs.len() as u32;
         let d = self.ast.decls.next_id();
         let redecl = crate::decl::Redecl { prev: None, group: self.ast.redecls.new_group(d) };
@@ -3091,6 +3101,18 @@ impl AstBuilder<'_> {
         }
     }
 
+    /// Sets whether function template specialization `spec`, which no
+    /// declaration writes, is one only friend declarations declare (clang's
+    /// `friend_undeclared`; [`crate::Ast::only_friends_declare`]). A written
+    /// specialization never is: [`AstBuilder::declare_spec_in`] clears the
+    /// mark, and an explicit instantiation listed without it clears it here
+    /// (spec/ast.md §4.1, WP-5908).
+    pub fn set_friend_only_spec(&mut self, spec: DeclId, on: bool) {
+        debug_assert!(self.ast.spec_info(spec).is_some());
+        let k = if on { FriendKind::Undeclared } else { FriendKind::None };
+        self.ast.decls.set_friend(spec, k);
+    }
+
     /// Marks specialization `spec` as declared in lexical context
     /// `lexical` (an explicit specialization or instantiation, which
     /// clang lists among the decls of the context it appears in;
@@ -3098,9 +3120,10 @@ impl AstBuilder<'_> {
     /// first becomes explicit (from `Undeclared` or
     /// `ImplicitInstantiation`); implicit specializations are in no member
     /// list. The specialization is then located at `loc` (its name in the
-    /// explicit declaration).
+    /// explicit declaration) and is no friend's declaration any more.
     pub fn declare_spec_in(&mut self, spec: DeclId, lexical: DeclId, loc: Loc) {
         self.ast.decls.set_loc(spec, loc);
+        self.ast.decls.set_friend(spec, FriendKind::None);
         let ctx = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         if lexical != ctx && !self.ast.decls.get(spec).has(DeclFlags::HAS_LEXICAL_CTX) {
             let _ = self.ast.decls.set_lexical_ctx(spec, lexical);
