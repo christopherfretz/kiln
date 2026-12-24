@@ -115,7 +115,8 @@ options:
 environment:
   KILN_ORACLE         the oracle clang/LLVM release, 22 (default) or 19: the default
                       --oracle is clang++-N, and kiln++ runs with
-                      KILN_LLVM_DIR=/usr/lib/llvm-N (spec/harness.md \"Oracle toolchain\")
+                      KILN_LLVM_DIR=/usr/lib/llvm-N (spec/harness.md \"Oracle toolchain\");
+                      --written-ref-keys-sweep also compiles at -fclang-compat=N
   KILN_GCC            the GCC oracle (default g++-16; spec/harness.md \"GCC oracle\")
   KILN_REQUIRE_GCC    1: no usable GCC oracle is an error (exit 2), not dropped
                       comparisons (GitHub CI sets it; --no-gcc/--no-oracle then too)
@@ -583,6 +584,14 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
         {
             return Err("--written-ref-keys-sweep does not combine with another variant".into());
         }
+        if opts.update && toolchain.version != KEYS_SWEEP_CEILINGS_LEVEL {
+            return Err(format!(
+                "--written-ref-keys-sweep --update records the ceilings of level \
+                 {KEYS_SWEEP_CEILINGS_LEVEL} only (this run is at level {}, {})",
+                toolchain.version,
+                crate::oracle::ENV
+            ));
+        }
     }
     if opts.pch_diff.is_some() {
         if compiler_kind != CompilerKind::Kiln {
@@ -722,8 +731,15 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
         let rep = cfg.keys_sweep_census.lock().expect("keys sweep census lock poisoned").clone();
         let per_test =
             cfg.keys_sweep_per_test.lock().expect("keys sweep per-test lock poisoned").clone();
-        keys_sweep_ratchet_errs =
-            keys_sweep_ratchet(&cfg.root, opts, &results, &rep, &per_test, &mut text);
+        keys_sweep_ratchet_errs = keys_sweep_ratchet(
+            &cfg.root,
+            opts,
+            cfg.llvm_major,
+            &results,
+            &rep,
+            &per_test,
+            &mut text,
+        );
     }
     print!("{text}");
     if !keys_sweep_ratchet_errs.is_empty() {
@@ -837,6 +853,10 @@ fn resolve_gcc(
     }
 }
 
+/// The clang compatibility level whose counts the keys sweep's ceilings
+/// are (spec/harness.md "Keys-sweep ratchet", WP-6250).
+const KEYS_SWEEP_CEILINGS_LEVEL: u32 = 22;
+
 /// The written-ref keys sweep's ratchet (spec/harness.md "Keys-sweep
 /// ratchet"): prints the census line into `text` and returns the
 /// failures. A run that swept nothing is not checked, unless it is the
@@ -851,11 +871,14 @@ fn resolve_gcc(
 /// not checked against it (a notice says so). `--update` rewrites the
 /// host architecture's per-test ceilings for the swept tests (a full run
 /// also prunes the tests that are gone and, without failures, rewrites
-/// that architecture's suite ceilings).
+/// that architecture's suite ceilings). Every ceiling is a count at
+/// [`KEYS_SWEEP_CEILINGS_LEVEL`]: a run at another `level` applies none
+/// (a line says so), only the checks that need no ceiling (WP-6250).
 #[allow(clippy::too_many_lines, reason = "one linear sequence of ratchet checks and updates")]
 fn keys_sweep_ratchet(
     root: &Path,
     opts: &Options,
+    level: u32,
     results: &[TestResult],
     rep: &crate::written_refs::CensusReport,
     per_test: &crate::written_refs::PerTestCounts,
@@ -891,7 +914,7 @@ fn keys_sweep_ratchet(
     let summary = if parts.is_empty() { "none".to_owned() } else { parts.join("  ") };
     let _ = writeln!(
         text,
-        "written-ref-keys-sweep census (files={}): place-incomplete: {summary}  written-rows-under-declared-performer={}",
+        "written-ref-keys-sweep census (files={}, level={level}): place-incomplete: {summary}  written-rows-under-declared-performer={}",
         rep.files, rep.written_rows_under_declared_performer
     );
     if !rep.subst_place_incomplete.is_empty() {
@@ -936,6 +959,21 @@ fn keys_sweep_ratchet(
         // template-keyed row with neither a maker nor a mark (WP-5087);
         // under conformance the suite checks below report these.
         errs.extend(crate::written_refs::unattributed_nested_errs("written-ref-keys-sweep", rep));
+        return errs;
+    }
+    if level != KEYS_SWEEP_CEILINGS_LEVEL {
+        let _ = writeln!(
+            text,
+            "written-ref-keys-sweep ratchet: the ceilings are level {KEYS_SWEEP_CEILINGS_LEVEL} \
+             counts; not applied at level {level}"
+        );
+        // The per-test ceilings name what a full run must sweep; without
+        // them it must still have swept something.
+        if rep.files == 0 {
+            errs.push(format!("written-ref-keys-sweep: no test was swept at level {level}"));
+        }
+        let suite = keys_sweep_suite(std::env::consts::ARCH);
+        errs.extend(UnsweptRatchet::check_gates_only(&suite, rep));
         return errs;
     }
     // Only conformance tests have per-test ceilings.

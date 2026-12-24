@@ -20,7 +20,7 @@ cargo xtask test [options] [paths...]
 | `--no-gcc` | Drop the GCC comparisons only. |
 | `--meta-header` | The header-differential mode: the reflection tests compile against GCC 16.1's real `<meta>` instead of kiln's `tests/support/kiln_meta.h` (see "Header-differential mode"). Needs kiln as the compiler under test and a GCC oracle whose install prefix can be found (a usage error, exit 2, otherwise). |
 | `--debug-sweep` | The debug-info sweep: compile each positive test with and without `-g` instead of checking its expectations (see "Debug-info sweep"). Not with `--meta-header` (usage error). |
-| `--written-ref-keys-sweep` | Written-reference keys sweep (kiln only, WP-4804, WP-4812, WP-4827, WP-4834, WP-4910): compile every non-preprocessor conformance test (well-formed, `compile-fail`, `verify`, `as-header-unit`, prebuilt modules, header units, PCHs, and non-foreign `unit:` translation units; `clang-unit:` files are skipped) with `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` (plus `-ferror-limit=0` on `compile-fail` and error-expecting `verify` tests) and `KILN_VERIFY_WRITTEN_REFS=1`; any crash, hang, ICE, panic, duplicate substitution-key header, or `kiln internal check failed` fails (and any compile error fails on well-formed tests). On every swept test, also rebuild all prebuilt producers (header units, modules in dependency order, and any `pch:`) and compile the consumer and every non-foreign `unit:` TU with keys off in a separate scratch subdirectory (`keys-off/` vs `keys-on/`) so keys-off never reuses keys-on BMIs or PCHs, and fail if exit status or the parsed diagnostic sequence (warnings, errors, notes, count, locations, and text, including multiplicity and order) differs on any producer, consumer, or `unit:` TU. Module, header-unit, and `import std` tests receive at least a 300s compile timeout. Place-incomplete counts are checked by the "Keys-sweep ratchet". No oracle runs; not with another variant (usage error). |
+| `--written-ref-keys-sweep` | Written-reference keys sweep (kiln only, WP-4804, WP-4812, WP-4827, WP-4834, WP-4910): compile every non-preprocessor conformance test (well-formed, `compile-fail`, `verify`, `as-header-unit`, prebuilt modules, header units, PCHs, and non-foreign `unit:` translation units; `clang-unit:` files are skipped) with `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` (plus `-ferror-limit=0` on `compile-fail` and error-expecting `verify` tests) and `KILN_VERIFY_WRITTEN_REFS=1`; any crash, hang, ICE, panic, duplicate substitution-key header, or `kiln internal check failed` fails (and any compile error fails on well-formed tests). On every swept test, also rebuild all prebuilt producers (header units, modules in dependency order, and any `pch:`) and compile the consumer and every non-foreign `unit:` TU with keys off in a separate scratch subdirectory (`keys-off/` vs `keys-on/`) so keys-off never reuses keys-on BMIs or PCHs, and fail if exit status or the parsed diagnostic sequence (warnings, errors, notes, count, locations, and text, including multiplicity and order) differs on any producer, consumer, or `unit:` TU. Module, header-unit, and `import std` tests receive at least a 300s compile timeout. Place-incomplete counts are checked by the "Keys-sweep ratchet". No oracle runs: every command gets `-fclang-compat=N` of `KILN_ORACLE` ("Oracle", WP-6250). Not with another variant (usage error). |
 | `--bmi-kind 1\|2` | The module-file kind variant: only the tests with `module:` or `header-unit:` lines, every one two-step, with kiln writing kind-`N` module files (see "Module-file kinds"). Needs kiln as the compiler (otherwise a usage error). WP-985. |
 | `--bmi-image` | With `--bmi-kind 2` (implied when no kind is given; with `--bmi-kind 1` a usage error): kiln's module-file builds and its importing compiles also get `-fkiln-bmi-image`, so units that qualify are imported through the declaration image (see "Module-file kinds"). WP-1048. |
 | `--pch-diff replay\|snapshot` | The PCH differential: each test that opens with `#include`s is compiled again with a PCH of them, and the two results are compared instead of the test's expectations (see "PCH differential"). Needs kiln as the compiler (otherwise a usage error); no oracle runs; not with another variant (usage error). WP-1036; `snapshot` WP-1383/WP-1395; `load` and `check` retired with the declaration image (WP-1397). |
@@ -30,7 +30,7 @@ cargo xtask test [options] [paths...]
 | `--external <dir>` | Instead of the corpus, the never-crash run of a directory outside the repository (see "External corpora"). |
 | `--filter <substr>` | Keep only tests whose name (repo-relative path) contains `<substr>`. |
 | `--shard K/N` | Run only shard `K` of `N` (`1 <= K <= N`, else a usage error): of the sorted test list (after `--filter`), test `i` (0-based) runs iff `i % N == K - 1`. Round-robin, so a slow directory is spread over every shard, and shards `1..N` of one `N` are exactly the unsharded run, each test in one shard. A shard of a list shorter than `N` may be empty, which is not an error (an empty selection before sharding still is). The run's first line says `(shard K/N of M)`. Not with `--external` (usage error). `ci --shard` passes it to both corpus runs (WP-692, "CI"). |
-| `--update` | Rewrite existing pp and ast `.expected` goldens with the actual output; with `--written-ref-keys-sweep`, record the host architecture's per-test ceilings (and, after an unsharded, unfiltered run without failures, its suite ceilings) instead of checking them ("Keys-sweep ratchet"). |
+| `--update` | Rewrite existing pp and ast `.expected` goldens with the actual output; with `--written-ref-keys-sweep`, record the host architecture's per-test ceilings (and, after an unsharded, unfiltered run without failures, its suite ceilings) instead of checking them, at level 22 only ("Keys-sweep ratchet"). |
 | `--pp-compare tokens\|text` | Override every pp test's `pp-compare:` directive (see "pp comparison"). |
 | `--report-parity <file>` | After the run, write a parity table into `<file>` (see "Parity report"). A relative path is relative to the repo root. |
 | `-j, --jobs <N>` | Parallel tests. Default `min(available CPUs, 8)`, capped at the test count. Under an inherited jobserver an upper bound (see "Jobserver"). |
@@ -360,7 +360,14 @@ the requirement (`requires: clang>=22` under oracle 19 runs kiln at 22,
 `clang<22` under oracle 22 runs it at 19; `runner::compat_for`), so kiln's predefined macros and `__has_*` answers
 are the oracle's (spec/pp.md "clang compatibility level"; WP-263). A test's
 own `args: -fclang-compat=N` comes later and wins. Without an oracle
-(`--no-oracle`, or a kiln oracle) kiln runs at its default level.
+(`--no-oracle`, or a kiln oracle) kiln runs at its default level, 22, except
+under `--written-ref-keys-sweep` (WP-6250): the sweep runs no oracle, and
+every command of it (the consumer, and each module, header-unit, PCH and
+`unit:` compile, with keys on and off) gets `-fclang-compat=N` for the
+release N of `KILN_ORACLE`. A test whose `requires: clang>=X` / `clang<X`
+excludes N is a SKIP there, so no swept test needs another level. The other
+modes without an oracle (`--debug-sweep`, `--pch-diff`, `--meta-header`)
+pass no level and run at 22 whatever `KILN_ORACLE` says.
 
 **Oracle crash retry.** A clang oracle can crash nondeterministically (an
 address-dependent clang 19 bug, docs/VALIDATION.md "known oracle defects";
@@ -642,8 +649,9 @@ sweep, below, is part of it.)
 `--written-ref-keys-sweep` also counts the non-proving place-incomplete
 keys of every swept well-formed test (`-fkiln-dump-written-ref-census`;
 the `unswept:*` reasons and `unrecorded-selection`, spec/ast.md §18.14.12)
-and prints the run's totals as `written-ref-keys-sweep census (files=N):
-...`. Those counts may only fall. `cargo xtask ci` runs this sweep over all
+and prints the run's totals as `written-ref-keys-sweep census (files=N,
+level=L): ...`, L being the clang compatibility level of the run ("Oracle").
+Those counts may only fall. `cargo xtask ci` runs this sweep over all
 of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
 `--shard`, in six shards on GitHub. The run fails (WP-4790, WP-4965):
 
@@ -699,6 +707,18 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
   at all; a sharded or filtered run that swept nothing is not. So an
   unsharded local `cargo xtask ci` on a host without GCC 16 (`KILN_GCC`)
   fails here, on the listed tests that need `%{gcc_toolchain}`.
+
+**The ceilings are counts at level 22** (WP-6250). A run at another level
+(`KILN_ORACLE=19`) applies none of them, neither the suite's nor a test's,
+and does not ask that every listed test was swept. It prints
+`written-ref-keys-sweep ratchet: the ceilings are level 22 counts; not
+applied at level 19`, prints the census as usual, and still fails on what
+must be 0 at any level: `unplaced` keys, an `unswept:*` reason the harness
+does not know, cyclic or dead nested places, unattributed operand rows,
+and naming-audit misses. An unsharded, unfiltered run of the whole
+directory that swept no test fails too. `--update` with the sweep at
+another level than 22 is an error (exit 2) before any test runs: it would
+write that level's counts over the ceilings.
 
 `--update` with the sweep records instead of failing: it rewrites the
 host architecture's section of the per-test file for the tests the run
@@ -3454,6 +3474,11 @@ or infrastructure error. Parse errors name their line.
   rejected; a missing section keeps the `unplaced` and unknown-reason
   gates) and `unswept_ratchet_enforces_ceilings_unlisted_and_zero_removal`
   for the suite ceilings.
+- The level of the keys sweep (WP-6250), in tests.rs:
+  `written_ref_keys_sweep_passes_its_level_to_every_command` (the command
+  lines of a fake kiln at levels 19 and 22),
+  `keys_sweep_ceilings_apply_at_level_22_only` and
+  `keys_sweep_update_is_refused_at_another_level`.
 - `module:` / `min-oracle:` (WP-405): `module_and_min_oracle_directives`
   (directives.rs) and the `xtask/fixtures/basic` fixtures
   `pass-module.cpp` (two chained units precompiled by clang),
