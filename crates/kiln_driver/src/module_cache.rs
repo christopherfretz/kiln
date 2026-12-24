@@ -1026,16 +1026,16 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Two FNV-1a 64 hashes with different offsets, for a 128-bit key.
-struct Fnv128(u64, u64);
+pub(crate) struct Fnv128(u64, u64);
 
 impl Fnv128 {
     const PRIME: u64 = 0x0000_0100_0000_01b3;
 
-    fn new() -> Fnv128 {
+    pub(crate) fn new() -> Fnv128 {
         Fnv128(0xcbf2_9ce4_8422_2325, 0x6c62_272e_07bb_0142)
     }
 
-    fn write(&mut self, bytes: &[u8]) {
+    pub(crate) fn write(&mut self, bytes: &[u8]) {
         for &b in bytes {
             self.0 = (self.0 ^ u64::from(b)).wrapping_mul(Self::PRIME);
             self.1 = (self.1 ^ u64::from(b)).wrapping_mul(Self::PRIME).rotate_left(5);
@@ -1045,7 +1045,7 @@ impl Fnv128 {
         self.1 = (self.1 ^ 0xff).wrapping_mul(Self::PRIME).rotate_left(5);
     }
 
-    fn hex(&self) -> String {
+    pub(crate) fn hex(&self) -> String {
         format!("{:016x}{:016x}", self.0, self.1)
     }
 }

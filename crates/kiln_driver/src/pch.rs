@@ -210,22 +210,25 @@ fn unesc(s: &str) -> Option<String> {
 }
 
 /// Why the consumer does not use what another build stored (spec/driver.md
-/// "Build identity"): the record's line is `theirs`, the reader's `ours`
-/// and its identity `build`; `None` when that build wrote the PCH. A build
-/// without an identity uses none: the lines of two such builds are equal,
-/// but the builds need not be ([`bmi::same_build`]). The `-fclang-compat`
-/// level at the end of a line is an option, not a build
-/// ([`check_config`]).
-fn foreign_build(theirs: &str, ours: &str, build: Option<&str>) -> Option<String> {
-    if build.is_none() {
-        return Some(
-            "this kiln has no build identity, because it was built without all of its sources \
-             ('--version' says 'Build: none')"
-                .to_owned(),
-        );
+/// "Build identity"): the record's line is `theirs`, the reader's version
+/// `version` and its identity `build`; `None` when that build wrote the
+/// PCH ([`bmi::same_build`]). A build without an identity uses none, its
+/// own included. The `-fclang-compat` level at the end of a line is an
+/// option, not a build ([`check_config`]).
+fn foreign_build(theirs: &str, version: &str, build: Option<&str>) -> Option<String> {
+    let theirs = split_kiln_line(theirs).0;
+    let (writer_version, writer) = theirs.split_once(' ').unwrap_or((theirs, ""));
+    if bmi::same_build(writer, build.unwrap_or_default()) && writer_version == version {
+        return None;
     }
-    let (theirs, ours) = (split_kiln_line(theirs).0, split_kiln_line(ours).0);
-    (theirs != ours).then(|| format!("another build of kiln wrote it: {theirs}; this is {ours}"))
+    Some(match build {
+        Some(build) => {
+            format!("another build of kiln wrote it: {theirs}; this is {version} {build}")
+        }
+        None => "this kiln has no build identity, because it was built without all of its sources \
+                 ('--version' says 'Build: none')"
+            .to_owned(),
+    })
 }
 
 /// A [`kiln_line`] as its build (version and identity) and its
@@ -785,7 +788,7 @@ fn not_looked_at(
 ) -> Option<crate::pch_snapshot::Refusal> {
     use crate::pch_snapshot::Refusal;
     if !args.pch.no_validate
-        && let Some(why) = foreign_build(&rec.kiln, &kiln_line(args), crate::version::build_id())
+        && let Some(why) = foreign_build(&rec.kiln, bmi::KILN_VERSION, crate::version::build_id())
     {
         return Some(Refusal::configuration(why));
     }
@@ -912,7 +915,7 @@ fn pick_in_dir(
         if !check_config(args, tc, std, &p, &rec, &quiet) {
             continue;
         }
-        if foreign_build(&rec.kiln, &kiln_line(args), crate::version::build_id()).is_none() {
+        if foreign_build(&rec.kiln, bmi::KILN_VERSION, crate::version::build_id()).is_none() {
             return Some(p);
         }
         foreign = foreign.or(Some(p));
@@ -1473,17 +1476,17 @@ mod tests {
     #[test]
     fn a_kiln_uses_the_pch_of_its_own_build_only() {
         let mine = "1.2.3 abc -fclang-compat=22";
-        assert_eq!(foreign_build(mine, mine, Some("abc")), None);
+        assert_eq!(foreign_build(mine, "1.2.3", Some("abc")), None);
         // The level is an option of the same build.
-        assert_eq!(foreign_build("1.2.3 abc -fclang-compat=19", mine, Some("abc")), None);
-        for theirs in ["1.2.3 abd", "1.2.4 abc", "1.2.3 unknown", "1.2.3 -"] {
+        assert_eq!(foreign_build("1.2.3 abc -fclang-compat=19", "1.2.3", Some("abc")), None);
+        for theirs in ["1.2.3 abd", "1.2.4 abc", "1.2.3 unknown", "1.2.3 -", "1.2.3", ""] {
             let want = format!("another build of kiln wrote it: {theirs}; this is 1.2.3 abc");
             let line = format!("{theirs} -fclang-compat=22");
-            assert_eq!(foreign_build(&line, mine, Some("abc")), Some(want));
+            assert_eq!(foreign_build(&line, "1.2.3", Some("abc")), Some(want));
         }
         let none = "1.2.3 unknown -fclang-compat=22";
         for theirs in [none, mine] {
-            let why = foreign_build(theirs, none, None).unwrap();
+            let why = foreign_build(theirs, "1.2.3", None).unwrap();
             assert!(why.starts_with("this kiln has no build identity"), "{why}");
         }
     }

@@ -1010,6 +1010,66 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5749: the predefined macros' data can be another when a PCH is read
+    /// than when it was written: other files in the directory of before, or
+    /// another directory (`KILN_RESOURCE_DIR`). The snapshot holds the old
+    /// macros and is not used, with `-fno-validate-pch` too; the header is
+    /// read again with the reader's, as `-include` reads it.
+    #[test]
+    fn other_predefined_macros_beside_kiln() {
+        let d = scratch("other-predefines");
+        let name = "x86_64-unknown-linux-gnu.c++26.txt";
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource/predefines");
+        let text = std::fs::read_to_string(source.join(name)).unwrap();
+        let older =
+            text.replace("__cpp_deleted_function 202403L", "__cpp_deleted_function 200000L");
+        assert_ne!(older, text);
+        for (dir, text) in [("old", &older), ("new", &text)] {
+            std::fs::create_dir_all(d.join(dir).join("predefines")).unwrap();
+            std::fs::write(d.join(dir).join("predefines").join(name), text).unwrap();
+        }
+        let header = "extern int a[__cpp_deleted_function >= 202403L ? 1 : 2];\n";
+        std::fs::write(d.join("h.h"), header).unwrap();
+        std::fs::write(d.join("t.cpp"), "int a[__cpp_deleted_function >= 202403L ? 1 : 2];\n")
+            .unwrap();
+        let run = |dir: &str, args: &[&str]| {
+            let o = Command::new(kilnpp())
+                .args(["-std=c++26", "--target=x86_64-unknown-linux-gnu"])
+                .args(args)
+                .env("KILN_RESOURCE_DIR", d.join(dir))
+                .current_dir(&*d)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert!(o.status.success(), "{dir} {args:?}: {stderr}");
+            (stderr, String::from_utf8_lossy(&o.stdout).into_owned())
+        };
+        run("old", &["-fkiln-pch-snapshot", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let compile = |dir: &str, pre: &[&str]| {
+            run(dir, &[pre, &["-S", "-emit-llvm", "t.cpp", "-o", "-"]].concat())
+        };
+        let (own, out) = compile("old", &["-v", "-include-pch", "h.pch"]);
+        assert!(own.contains(&format!("': snapshot {USED}")), "{own}");
+        assert!(out.contains("[2 x i32]"), "{out}");
+        for same_directory in [false, true] {
+            if same_directory {
+                std::fs::write(d.join("old/predefines").join(name), &text).unwrap();
+            }
+            let dir = if same_directory { "old" } else { "new" };
+            let (_, include) = compile(dir, &["-include", "h.h"]);
+            assert!(include.contains("[1 x i32]"), "{include}");
+            for extra in [&[][..], &["-Xclang", "-fno-validate-pch"]] {
+                let pre = [&["-v", "-include-pch", "h.pch"], extra].concat();
+                let (err, out) = compile(dir, &pre);
+                assert_eq!(out, include, "{dir} {extra:?}");
+                assert!(err.contains("': snapshot not used: "), "{dir} {extra:?}: {err}");
+                if same_directory {
+                    assert!(err.contains("predefined macros differ"), "{extra:?}: {err}");
+                }
+            }
+        }
+    }
+
     /// WP-5749: a PCH of another build cannot be replaced by text that is
     /// gone: an error, for the header (the record's file check) and for a
     /// system header it includes, which that check skips.

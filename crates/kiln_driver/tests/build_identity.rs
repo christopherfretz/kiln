@@ -1,6 +1,6 @@
 //! The build identity (spec/driver.md "Build identity"; WP-5749): what the
-//! digest of the sources covers, that no file compiled into kiln is
-//! outside it, and that a cargo feature which changes what a program means
+//! digest of the sources covers, that no file compiled into kiln or read
+//! by it from `resource/` is outside it, and that a cargo feature which changes what a program means
 //! is named beside it.
 #![forbid(unsafe_code)]
 
@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 #[path = "../src/source_digest.rs"]
 mod source_digest;
 
-use source_digest::{EMBEDDED, source_digest};
+use source_digest::{source_digest, source_files};
 
 /// Named in `kiln_driver::version::build_id`: a stored file of a build with
 /// the feature is not read by one without it.
@@ -88,7 +88,8 @@ fn included(text: &str) -> Vec<String> {
 }
 
 /// A file outside the crates' `src` that is compiled into kiln is in the
-/// digest: else a change of it alone would keep the identity.
+/// digest: else a change of it alone would keep the identity. `resource/`
+/// is, as a whole ([`every_resource_file_is_in_the_digest`]).
 #[test]
 fn every_included_file_is_in_the_digest() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
@@ -127,7 +128,7 @@ fn every_included_file_is_in_the_digest() {
                 let in_src = parts.next() == Some("crates")
                     && parts.next().is_some_and(|c| c.starts_with("kiln_"))
                     && parts.next() == Some("src");
-                if !in_src {
+                if !in_src && !shown.starts_with("resource/") {
                     found.push(shown);
                 }
             }
@@ -135,13 +136,50 @@ fn every_included_file_is_in_the_digest() {
     }
     found.sort();
     found.dedup();
-    let mut listed: Vec<&str> = EMBEDDED.iter().chain(&TEST_ONLY).copied().collect();
-    listed.sort_unstable();
     assert_eq!(
-        found, listed,
-        "a file compiled into kiln goes into EMBEDDED (src/source_digest.rs), one that only \
-         tests include into TEST_ONLY"
+        found, TEST_ONLY,
+        "a file compiled into kiln goes into the digest (`source_files` in \
+         src/source_digest.rs), one that only tests include into TEST_ONLY"
     );
+}
+
+/// Every file of `resource/` is in the digest: kiln reads it when it runs,
+/// and the predefined macros and the builtin headers decide what a program
+/// means. A new file, in a new directory too, is in it without a list.
+#[test]
+fn every_resource_file_is_in_the_digest() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let mut watched = Vec::new();
+    let files = source_files(&root.join("crates"), &mut |p| watched.push(p.to_path_buf())).unwrap();
+    let mut dirs = vec![PathBuf::from("resource")];
+    let mut n = 0;
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(root.join(&dir)).unwrap() {
+            let e = e.unwrap();
+            let shown = dir.join(e.file_name());
+            if e.path().is_dir() {
+                dirs.push(shown);
+            } else if !e.file_name().to_str().unwrap().starts_with('.') {
+                let f = format!("../{}", shown.display());
+                assert!(files.contains(&f), "{f}");
+                n += 1;
+            }
+        }
+    }
+    assert!(n > 100, "{n}");
+    for f in [
+        "resource/predefines/x86_64-unknown-linux-gnu.c++26.txt",
+        "resource/include/stdint.h",
+        "resource/include-clang22/arm_sve.h",
+        "resource/share/asan_ignorelist.txt",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+    ] {
+        assert!(files.contains(&format!("../{f}")), "{f}");
+    }
+    // Cargo looks at a directory's files itself.
+    assert!(watched.contains(&root.join("crates/../resource")), "{watched:?}");
 }
 
 /// What the digest covers, on a made-up workspace.
@@ -156,6 +194,7 @@ fn covers_the_sources() {
     };
     let digest = |target: &str| source_digest(&root.join("crates"), target, &mut |_| ());
     write("Cargo.lock", "1");
+    write("resource/predefines/t.c++26.txt", "#define __cpp_x 1\n");
     write("crates/kiln_a/Cargo.toml", "[package]\n");
     write("crates/kiln_a/src/lib.rs", "a\n");
     write("crates/kiln_a/src/sub/m.rs", "m\n");
@@ -166,7 +205,17 @@ fn covers_the_sources() {
     // Neither a test nor a hidden file is compiled into kiln.
     write("crates/kiln_a/tests/t.rs", "t\n");
     write("crates/kiln_a/src/.lib.rs.swp", "x");
+    write("resource/include/._x.h", "x");
     assert_eq!(digest("64 little"), Some(first.clone()));
+    // Where the data is, and whether through a link, is not in it.
+    #[cfg(unix)]
+    {
+        std::fs::rename(root.join("resource"), root.join("data")).unwrap();
+        std::os::unix::fs::symlink("data", root.join("resource")).unwrap();
+        assert_eq!(digest("64 little"), Some(first.clone()));
+        std::fs::remove_file(root.join("resource")).unwrap();
+        std::fs::rename(root.join("data"), root.join("resource")).unwrap();
+    }
     let mut seen = vec![first.clone()];
     let mut changed = |what: &str, d: Option<String>| {
         let d = d.expect(what);
@@ -182,12 +231,25 @@ fn covers_the_sources() {
         ("crates/kiln_a/build.rs", "fn main() {}\n"),
         ("crates/kiln_b/Cargo.toml", "[dependencies]\nkiln_a.workspace = true\n\n"),
         ("Cargo.lock", "2"),
+        ("Cargo.toml", "[workspace]\n"),
+        ("Cargo.toml", "[workspace]\n\n"),
+        ("rust-toolchain.toml", "[toolchain]\n"),
+        ("rust-toolchain.toml", "[toolchain]\n\n"),
+        ("resource/predefines/t.c++26.txt", "#define __cpp_x 2\n"),
+        ("resource/predefines/t.c++26.txt", "#define __cpp_x 2\r\n"),
         ("resource/include/stdint.h", "\n"),
+        ("resource/include/stdint.h", "\n\n"),
+        ("resource/new/dir/f", ""),
     ] {
         write(f, text);
         changed(f, digest("64 little"));
     }
-    // A kiln crate that is not there: no digest, not a partial one.
+    // Kiln's data or a kiln crate that is not there: no digest, not a
+    // partial one.
+    std::fs::rename(root.join("resource/predefines"), root.join("p")).unwrap();
+    assert_eq!(digest("64 little"), None);
+    std::fs::rename(root.join("p"), root.join("resource/predefines")).unwrap();
+    assert!(digest("64 little").is_some());
     std::fs::rename(root.join("crates/kiln_a"), root.join("kiln_a")).unwrap();
     assert_eq!(digest("64 little"), None);
     write("crates/kiln_b/Cargo.toml", "[dependencies.kiln_a]\nversion = \"1\"\n");

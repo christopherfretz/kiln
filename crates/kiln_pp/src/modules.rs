@@ -85,7 +85,9 @@ pub struct ModuleOptions {
     /// that uses this crate or `kiln_parse` without the driver sets it
     /// itself, to a text that changes whenever the kiln it links does.
     /// Left empty (the default), every module file is refused with an
-    /// error that names this field.
+    /// error that names this field. Data the program reads when it runs is
+    /// not in it: [`bmi::FINGERPRINT_PREDEFINES`] names the one that
+    /// decides what a module file says.
     pub build: String,
     /// The consumer's declaration image format, when supplied by sema.
     pub image_version: Option<u32>,
@@ -1173,15 +1175,24 @@ impl Preprocessor<'_, '_> {
         {
             rec.imports.push((key.to_owned(), source.display().to_string()));
         }
-        let cached = self.cached_std(key, &source);
-        let path = cached.as_ref().map_or_else(|| source.clone(), |c| c.path.clone());
+        if let Some(entry) = self.cached_std(key, &source) {
+            // An entry that cannot be used is no error, whatever the reason
+            // (another build may have replaced it, or a pruner removed it,
+            // since it was looked up): the module is built from its source
+            // (§11.12).
+            if !self.import_cached_std(key, &entry, span) {
+                self.import_source(key, &source, span);
+            }
+            return;
+        }
+        let path = source;
         let shown = path.display().to_string();
         match bmi::sniff(&self.sm.work_dir().join(&path)) {
             bmi::Sniffed::Kiln => {
                 // Named in a dependency file as clang names it: a
                 // prebuilt-path find joined onto the working directory
                 // as spelled, `./` kept (clang `getPrebuiltModuleFileName`
-                // then `makeAbsolute`), the cache's already absolute.
+                // then `makeAbsolute`).
                 let dep_path = match found {
                     Found::Prebuilt if path.is_relative() => self
                         .sm
@@ -1193,17 +1204,9 @@ impl Preprocessor<'_, '_> {
                 self.callbacks.module_file_read(&ModuleFileRead {
                     path: &dep_path.display().to_string(),
                     module: key,
-                    cache_inputs: cached.as_ref().map(|c| c.inputs.as_slice()),
+                    cache_inputs: None,
                 });
                 let read = bmi::read_file_with_digest(&self.sm.work_dir().join(&path));
-                // Another build of kiln may have replaced the cache's entry
-                // since it was looked up: that is no error (§11.12).
-                let replaced =
-                    cached.is_some() && read.as_ref().is_ok_and(|(c, ..)| !self.wrote_here(c));
-                if replaced && let Ok(file) = self.sm.load_file(&source) {
-                    self.begin_unit(key.to_owned(), false, file, span, None);
-                    return;
-                }
                 let Some(c) = self.load_capsule(&shown, read, Some(key), span) else { return };
                 self.begin_capsule_unit(key.to_owned(), shown, c, span);
             }
@@ -1217,14 +1220,35 @@ impl Preprocessor<'_, '_> {
             bmi::Sniffed::Source if is_pcm(&path) => {
                 self.emit(Diag::new(DiagId::pp_not_module_file, span).arg(shown));
             }
-            bmi::Sniffed::Source | bmi::Sniffed::Missing => {
-                if let Ok(file) = self.sm.load_file(Path::new(&path)) {
-                    self.begin_unit(key.to_string(), false, file, span, None);
-                } else {
-                    self.emit(Diag::new(DiagId::pp_file_not_found, span).arg(shown));
-                }
-            }
+            bmi::Sniffed::Source | bmi::Sniffed::Missing => self.import_source(key, &path, span),
         }
+    }
+
+    /// Imports module `key` from its source `path`.
+    fn import_source(&mut self, key: &str, path: &Path, span: Span) {
+        if let Ok(file) = self.sm.load_file(path) {
+            self.begin_unit(key.to_owned(), false, file, span, None);
+        } else {
+            self.emit(Diag::new(DiagId::pp_file_not_found, span).arg(path.display()));
+        }
+    }
+
+    /// Imports module `key` from the `std` cache's `entry`; `false`, with
+    /// nothing said and nothing done, when the entry is not a module file
+    /// this compile can read ([`Self::check_capsule`]).
+    fn import_cached_std(&mut self, key: &str, entry: &StdModuleFile, span: Span) -> bool {
+        let path = entry.path.display().to_string();
+        let read = bmi::read_file_with_digest(&self.sm.work_dir().join(&entry.path));
+        let Ok(read) = self.check_capsule(&path, read, Some(key), span) else { return false };
+        self.callbacks.module_file_read(&ModuleFileRead {
+            path: &path,
+            module: key,
+            cache_inputs: Some(&entry.inputs),
+        });
+        if let Some(c) = self.admit_capsule(&path, read, span) {
+            self.begin_capsule_unit(key.to_owned(), path, c, span);
+        }
+        true
     }
 
     /// The buffer [`ModuleOptions::module_buffers`] gives for module (or
@@ -1250,12 +1274,6 @@ impl Preprocessor<'_, '_> {
         self.begin_unit(key.to_owned(), false, file, span, None);
     }
 
-    /// Whether this build of kiln wrote the module file `c`.
-    fn wrote_here(&self, c: &Capsule) -> bool {
-        let build = self.modules.as_ref().map_or("", |m| m.opts.build.as_str());
-        c.version == bmi::KILN_VERSION && bmi::same_build(&c.build, build)
-    }
-
     /// Checks the module file `path` as read (`read`), expected to hold
     /// module `expected` when that is known (spec/modules.md §11.4); every
     /// failure is diagnosed at `span`.
@@ -1266,75 +1284,87 @@ impl Preprocessor<'_, '_> {
         expected: Option<&str>,
         span: Span,
     ) -> Option<Capsule> {
-        let (c, bmi_size, bmi_digest) = match read {
-            Ok(v) => v,
-            Err(BmiError::NotKiln { clang: true }) => {
-                self.emit(Diag::new(DiagId::pp_module_file_clang, span).arg(path));
-                return None;
+        match self.check_capsule(path, read, expected, span) {
+            Ok(read) => self.admit_capsule(path, read, span),
+            Err(why) => {
+                for d in why {
+                    self.emit(d);
+                }
+                None
             }
-            Err(BmiError::NotKiln { clang: false }) => {
-                self.emit(Diag::new(DiagId::pp_not_module_file, span).arg(path));
-                return None;
-            }
-            Err(BmiError::Format(v)) => {
-                let d = Diag::new(DiagId::pp_module_file_format, span)
-                    .arg(path)
-                    .arg(v.to_string())
-                    .arg(bmi::FORMAT_VERSION.to_string());
-                self.emit(d);
-                return None;
-            }
-            Err(BmiError::Corrupt(why)) => {
-                self.emit(Diag::new(DiagId::pp_module_file_corrupt, span).arg(path).arg(why));
-                return None;
-            }
-        };
-        if c.version != bmi::KILN_VERSION {
-            let d = Diag::new(DiagId::pp_module_file_version, span)
-                .arg(path)
-                .arg(&c.version)
-                .arg(bmi::KILN_VERSION);
-            self.emit(d);
-            return None;
         }
-        // The one check of a module file's writer: every way to a module
-        // file (`-fmodule-file=`, a prebuilt path, the path another module
-        // file recorded, a header unit's, the `std` cache's, a `.pcm`
-        // input) comes through here, and its sections, the declaration
-        // image among them, are read only after it.
+    }
+
+    /// The one check of a module file: every way to one (`-fmodule-file=`,
+    /// a prebuilt path, the path another module file recorded, a header
+    /// unit's, the `std` cache's, a `.pcm` input) comes through here, and
+    /// its sections, the declaration image among them, are read only after
+    /// it. An error is what to report at `span`.
+    fn check_capsule(
+        &self,
+        path: &str,
+        read: Result<(Capsule, u64, u128), BmiError>,
+        expected: Option<&str>,
+        span: Span,
+    ) -> Result<(Capsule, u64, u128), Vec<Diag>> {
+        let new = |id| Diag::new(id, span).arg(path);
+        let read = read.map_err(|e| {
+            vec![match e {
+                BmiError::NotKiln { clang: true } => new(DiagId::pp_module_file_clang),
+                BmiError::NotKiln { clang: false } => new(DiagId::pp_not_module_file),
+                BmiError::Format(v) => new(DiagId::pp_module_file_format)
+                    .arg(v.to_string())
+                    .arg(bmi::FORMAT_VERSION.to_string()),
+                BmiError::Corrupt(why) => new(DiagId::pp_module_file_corrupt).arg(why),
+            }]
+        })?;
+        let c = &read.0;
+        if c.version != bmi::KILN_VERSION {
+            let d = new(DiagId::pp_module_file_version).arg(&c.version).arg(bmi::KILN_VERSION);
+            return Err(vec![d]);
+        }
         let build = self.modules.as_ref().map_or("", |m| m.opts.build.as_str());
         if !bmi::same_build(&c.build, build) {
             // The writer is not at fault when the reader has no identity:
             // building the file again would not help.
-            let d = if build.is_empty() {
-                Diag::new(DiagId::pp_module_file_no_build, span).arg(path)
+            return Err(vec![if build.is_empty() {
+                new(DiagId::pp_module_file_no_build)
             } else {
                 let writer = if c.build.is_empty() { "unknown" } else { c.build.as_str() };
-                Diag::new(DiagId::pp_module_file_build, span).arg(path).arg(writer).arg(build)
-            };
-            self.emit(d);
-            return None;
+                new(DiagId::pp_module_file_build).arg(writer).arg(build)
+            }]);
         }
         if let Some(e) = expected
             && c.module != e
         {
-            let d = Diag::new(DiagId::pp_module_file_wrong_module, span)
-                .arg(path)
-                .arg(&c.module)
-                .arg(e);
-            self.emit(d);
-            return None;
+            return Err(vec![new(DiagId::pp_module_file_wrong_module).arg(&c.module).arg(e)]);
         }
-        let current = self.modules.as_ref().map(|m| m.opts.fingerprint.clone()).unwrap_or_default();
-        let diffs = bmi::mismatches(&c.fingerprint, &current);
+        let current = self.modules.as_ref().map_or(&[][..], |m| &m.opts.fingerprint);
+        let mut diffs: Vec<Diag> = bmi::mismatches(&c.fingerprint, current)
+            .into_iter()
+            .map(|(was, now)| new(DiagId::pp_module_file_config).arg(was).arg(now))
+            .collect();
         if !diffs.is_empty() {
-            for (was, now) in diffs {
-                let d = Diag::new(DiagId::pp_module_file_config, span).arg(path).arg(was).arg(now);
-                self.emit(d);
-            }
-            self.emit(Diag::new(DiagId::pp_module_file_config_mismatch, span).arg(path));
-            return None;
+            diffs.push(new(DiagId::pp_module_file_config_mismatch));
+            return Err(diffs);
         }
+        // The same build with other data beside it: another resource
+        // directory (WP-5749).
+        if let Some((was, now)) = bmi::other_predefines(&c.fingerprint, current) {
+            let of = |data: &str| format!("{build}, predefined macros {data}");
+            return Err(vec![new(DiagId::pp_module_file_build).arg(of(&was)).arg(of(&now))]);
+        }
+        Ok(read)
+    }
+
+    /// Takes the checked module file `path` into the compile, unless the
+    /// run's overlay touches it (an error at `span`).
+    fn admit_capsule(
+        &mut self,
+        path: &str,
+        (c, bmi_size, bmi_digest): (Capsule, u64, u128),
+        span: Span,
+    ) -> Option<Capsule> {
         // The module file holds its inputs' text as it was built, which an
         // overlay of the run replaces or removes; it records its inputs but
         // not its lookups, which a file the overlay creates may change

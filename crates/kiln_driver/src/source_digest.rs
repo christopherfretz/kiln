@@ -6,29 +6,48 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher as _;
 use std::path::Path;
 
-/// Files outside the crates' `src` that are compiled into kiln
-/// (`include_str!`), relative to the workspace root;
-/// `tests/build_identity.rs` finds one that is missing here.
-pub(crate) const EMBEDDED: [&str; 1] = ["resource/include/stdint.h"];
-
-/// The digest of the sources kiln is built from, 32 hex digits: the
-/// manifest, build script and `src` tree of every `kiln_*` crate in
-/// `crates`, the workspace's manifest, lock file, toolchain file and
-/// [`EMBEDDED`] files, and `target` (the pointer width and byte order of
-/// the machine kiln is built for). A path counts relative to the workspace,
-/// so a copy of the same sources elsewhere has the same digest, and nothing
-/// of the building host, the time or the build directory is in it. `None`
-/// when a kiln crate that one of them depends on is not there, or a file
-/// cannot be read.
+/// The digest of what kiln is built from and runs with, 32 hex digits: the
+/// [`source_files`] beside `crates`, and `target` (the pointer width and
+/// byte order of the machine kiln is built for). A path counts relative to
+/// the workspace, so a copy of the same sources elsewhere has the same
+/// digest, and nothing of the building host, the time or the build
+/// directory is in it. `None` when there is no list, or a file cannot be
+/// read.
 ///
-/// `watch` gets each file and `src` directory that was read. Cargo runs the
-/// script again when one of them changes, which rebuilds this crate anyway:
-/// it depends on all the others.
+/// `watch` gets each file and tree that was read. Cargo runs the script
+/// again when one of them changes, which rebuilds this crate anyway for a
+/// source: it depends on all the others.
 pub(crate) fn source_digest(
     crates: &Path,
     target: &str,
     watch: &mut dyn FnMut(&Path),
 ) -> Option<String> {
+    let files = source_files(crates, watch)?;
+    let mut lanes = [DefaultHasher::new(), DefaultHasher::new()];
+    lanes[1].write_u8(1);
+    // Lengths as bytes of one order, whatever the host's.
+    let mut add = |bytes: &[u8]| {
+        for h in &mut lanes {
+            h.write(&(bytes.len() as u64).to_le_bytes());
+            h.write(bytes);
+        }
+    };
+    add(target.as_bytes());
+    for f in &files {
+        add(f.as_bytes());
+        add(&std::fs::read(crates.join(f)).ok()?);
+    }
+    let [a, b] = lanes.map(|h| h.finish());
+    Some(format!("{a:016x}{b:016x}"))
+}
+
+/// The files the digest covers, sorted, as paths from `crates`: the
+/// manifest, build script and `src` tree of every `kiln_*` crate there;
+/// the workspace's manifest, lock file and toolchain file; and the whole of
+/// `resource/`, the data kiln reads when it runs (the predefined macros,
+/// the builtin headers) and the one header compiled in. `None` when a kiln
+/// crate that one of them depends on, or `resource/`, is not there.
+pub(crate) fn source_files(crates: &Path, watch: &mut dyn FnMut(&Path)) -> Option<Vec<String>> {
     let mut names: Vec<String> = std::fs::read_dir(crates)
         .ok()?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
@@ -56,30 +75,22 @@ pub(crate) fn source_digest(
         list(crates, &format!("{name}/src"), &mut files)?;
     }
     if crates.file_name().is_some_and(|n| n == "crates") {
-        let root = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"].iter().chain(&EMBEDDED);
-        files.extend(root.map(|f| format!("../{f}")).filter(|f| crates.join(f).is_file()));
+        let root = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
+        files.extend(
+            root.map(|f| format!("../{f}")).into_iter().filter(|f| crates.join(f).is_file()),
+        );
     }
+    for f in files.iter().filter(|f| !f.contains("/src/")) {
+        watch(&crates.join(f));
+    }
+    // Another directory of that name is not kiln's.
+    if !crates.join("../resource/predefines").is_dir() {
+        return None;
+    }
+    watch(&crates.join("../resource"));
+    list(crates, "../resource", &mut files)?;
     files.sort();
-    let mut lanes = [DefaultHasher::new(), DefaultHasher::new()];
-    lanes[1].write_u8(1);
-    // Lengths as bytes of one order, whatever the host's.
-    let mut add = |bytes: &[u8]| {
-        for h in &mut lanes {
-            h.write(&(bytes.len() as u64).to_le_bytes());
-            h.write(bytes);
-        }
-    };
-    add(target.as_bytes());
-    for f in &files {
-        let path = crates.join(f);
-        if !f.contains("/src/") {
-            watch(&path);
-        }
-        add(f.as_bytes());
-        add(&std::fs::read(&path).ok()?);
-    }
-    let [a, b] = lanes.map(|h| h.finish());
-    Some(format!("{a:016x}{b:016x}"))
+    Some(files)
 }
 
 /// Adds the files below `crates/dir`, spelled from `crates`; hidden ones

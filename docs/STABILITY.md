@@ -63,9 +63,11 @@ of any of these. It may add new ones.
   may change in any release, patch releases included. Build systems must
   not ship BMIs or cache them across kiln versions; rebuild them from the
   interface sources. A BMI another build wrote, of the same version too, is
-  a fatal error that says to build it again; kiln's own cache of `std` is
-  rebuilt without a message. A precompiled header is tied to its build
-  too, but another build only warns and processes the header again.
+  a fatal error that says to build it again, and so is one written with
+  other predefined macros beside kiln (`KILN_RESOURCE_DIR`); kiln's own
+  cache of `std` is rebuilt without a message. A precompiled header is
+  tied to its build too, but another build only warns and processes the
+  header again.
 - **The declaration image (`-fkiln-bmi-image`) is experimental and
   opt-in.** It is off by default. With it, `--precompile` and
   `-fmodule-output` also write a serialized image of the module's

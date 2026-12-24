@@ -1260,10 +1260,36 @@ fn body(r: &mut R<'_>) -> Res<Capsule> {
     })
 }
 
-/// The fingerprint fields that differ between a module file's `recorded`
+/// The fingerprint field that is no option: the digest of the predefined
+/// macros' data file (`resource/predefines/<triple>.<std>.txt`) as the
+/// writer read it. A module file's text is read with its writer's macros,
+/// so a reader whose data gives others is another kiln, whatever its build
+/// (spec/driver.md "Build identity"; WP-5749). What the command line does
+/// to the macros (`-D`, `-O`, `-march=`) is not in it.
+pub const FINGERPRINT_PREDEFINES: &str = "predefines";
+
+/// The digests of the predefined macros' data ([`FINGERPRINT_PREDEFINES`])
+/// of a module file's `recorded` fingerprint and the `current`
+/// compilation's, `"(none)"` for a missing one, when they differ. Compared
+/// after [`mismatches`]: another standard or target reads another file.
+#[must_use]
+pub fn other_predefines(
+    recorded: &[(String, String)],
+    current: &[(String, String)],
+) -> Option<(String, String)> {
+    let get = |v: &[(String, String)]| {
+        let field = v.iter().find(|(n, _)| n == FINGERPRINT_PREDEFINES);
+        field.map_or_else(|| "(none)".to_owned(), |(_, s)| s.clone())
+    };
+    let (was, now) = (get(recorded), get(current));
+    (was != now).then_some((was, now))
+}
+
+/// The options that differ between a module file's `recorded`
 /// fingerprint and the `current` compilation's, in recorded order, then
 /// fields only the current one has: (recorded spelling, current
-/// spelling), `"(none)"` for a missing field.
+/// spelling), `"(none)"` for a missing field. [`FINGERPRINT_PREDEFINES`]
+/// is left to [`other_predefines`].
 #[must_use]
 pub fn mismatches(
     recorded: &[(String, String)],
@@ -1273,13 +1299,14 @@ pub fn mismatches(
         v.iter().find(|(n, _)| n == k).map_or_else(|| "(none)".to_owned(), |(_, s)| s.clone())
     };
     let mut out = Vec::new();
-    for (k, v) in recorded {
+    let option = |f: &&(String, String)| f.0 != FINGERPRINT_PREDEFINES;
+    for (k, v) in recorded.iter().filter(option) {
         let cur = get(current, k);
         if &cur != v {
             out.push((v.clone(), cur));
         }
     }
-    for (k, v) in current {
+    for (k, v) in current.iter().filter(option) {
         if !recorded.iter().any(|(n, _)| n == k) {
             out.push(("(none)".to_owned(), v.clone()));
         }
@@ -1539,6 +1566,20 @@ mod tests {
             ]
         );
         assert!(mismatches(&rec, &rec).is_empty());
+        // The data field is no option and is told apart.
+        let data = |d: &str| {
+            let field = (FINGERPRINT_PREDEFINES.to_owned(), d.to_owned());
+            [rec.as_slice(), &[field]].concat()
+        };
+        let (a, b, none) = (data("a"), data("b"), "(none)");
+        let pair = |was: &str, now: &str| Some((was.to_owned(), now.to_owned()));
+        assert!(mismatches(&a, &b).is_empty() && mismatches(&a, &rec).is_empty());
+        assert!(mismatches(&rec, &a).is_empty());
+        assert_eq!(other_predefines(&a, &b), pair("a", "b"));
+        assert_eq!(other_predefines(&a, &rec), pair("a", none));
+        assert_eq!(other_predefines(&rec, &a), pair(none, "a"));
+        assert_eq!(other_predefines(&a, &a), None);
+        assert_eq!(other_predefines(&rec, &rec), None);
     }
 
     /// The section-block checksum (WP-1392): pinned, length-sensitive,

@@ -331,6 +331,56 @@ fn depfile_same_on_miss_and_hit() {
     );
 }
 
+/// WP-5749: an entry whose stamp vouches for a module file that this kiln
+/// cannot read (as when another build renames its own into place after the
+/// lookup) is no error: `std` is built from its source, which is then what
+/// the dependency file names. The same file named on the command line is
+/// an error.
+#[test]
+fn an_entry_that_cannot_be_read_is_built_from_the_source() {
+    use kiln_pp::bmi;
+    let Some(d) = setup("unreadable") else { return };
+    let args = ["-v", "-fmodules-cache-path=cache", "-MD", "-MF", "u.d", "-c", "u.cpp"];
+    ok(&d, &args);
+    let e = entries(&d.join("cache")).remove(0);
+    let (pcm, stamp) = (e.join("std.pcm"), e.join("std.stamp"));
+    let good = std::fs::read(&pcm).unwrap();
+    let text = std::fs::read_to_string(&stamp).unwrap();
+    let mut other = bmi::read(&good).unwrap();
+    other.build = "0".repeat(32);
+    // The checksum is the last 8 bytes, over all before them.
+    let format = |n: u8| {
+        let mut b = good.clone();
+        b[8] = n;
+        b
+    };
+    let mut damaged = good.clone();
+    let middle = damaged.len() / 2;
+    damaged[middle] ^= 0x55;
+    for (bytes, why) in [
+        (bmi::write(&other), "another build of kiln"),
+        (format(3), "format version 3, expected 4"),
+        (format(5), "format version 5, expected 4"),
+        (damaged, "is corrupt"),
+    ] {
+        std::fs::write(&pcm, &bytes).unwrap();
+        let line = text.lines().nth(2).unwrap();
+        let (sum, path) = (bytes.last_chunk::<8>().unwrap(), pcm.display());
+        let vouched = format!("{} {:016x} {path}", bytes.len(), u64::from_le_bytes(*sum));
+        std::fs::write(&stamp, text.replace(line, &vouched)).unwrap();
+        std::fs::remove_file(d.join("u.d")).unwrap();
+        let out = ok(&d, &args);
+        assert!(remarks(&out)[0].starts_with("using"), "{why}: {out}");
+        assert!(!out.contains("error: ") && !out.contains("warning: "), "{why}: {out}");
+        let deps = std::fs::read_to_string(d.join("u.d")).unwrap();
+        assert!(deps.contains("std.cppm") && !deps.contains("std.pcm"), "{why}: {deps}");
+        let named = format!("-fmodule-file=std={path}");
+        let o = run(&d, &[&named, "-fsyntax-only", "u.cpp"]);
+        assert_eq!(o.code, 1, "{why}: {}", o.stderr);
+        assert!(o.stderr.contains("fatal error: ") && o.stderr.contains(why), "{}", o.stderr);
+    }
+}
+
 #[test]
 fn changed_inputs_rebuild() {
     let Some(d) = setup("stale") else { return };

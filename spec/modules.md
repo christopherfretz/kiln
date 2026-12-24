@@ -1435,6 +1435,7 @@ for a driver input):
 | built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 4` |
 | read by a program without a build identity | `fatal error: module file 'x.pcm' cannot be read: this program has no kiln build identity: kiln was built without all of its sources ('--version' says 'Build: none'), or the program does not set kiln_pp::ModuleOptions::build` |
 | written by another build of this version, or by one without an identity (`unknown`) | `fatal error: module file 'x.pcm' was written by another build of kiln (B1); this is build B2: build the module file again` |
+| written by this build with other predefined macros' data beside it (`KILN_RESOURCE_DIR`, `-resource-dir`; spec/driver.md "Build identity") | the same error, B1 and B2 followed by `, predefined macros <digest>` |
 | bad checksum, truncated, malformed | `fatal error: module file 'x.pcm' is corrupt: <reason>` |
 | clang's PCM (`CPCH` magic) | `fatal error: module file 'x.pcm' was built by clang; kiln reads only its own module files` |
 | a `.pcm` input that is not a kiln module file | `fatal error: 'x.pcm' is not a kiln module file` |
@@ -1447,8 +1448,14 @@ otherwise, or asks for a header the writer did not ask for, would
 otherwise get the writer's answer, or "not found", without a message. The
 check compares build identities (spec/driver.md "Build identity") after
 the format and kiln versions and before anything else of the file; a build
-without an identity reads no module file. It is one check in
-`load_capsule` (`kiln_pp`), which every way to a module file goes through:
+without an identity reads no module file. The digest of the predefined
+macros' data (`resource/predefines/<triple>.<std>.txt`, as the writer read
+it) is the field `predefines` of the recorded fingerprint. It is compared
+last, after the options: another `-std=` or `--target=` reads another file
+of that data and keeps its own message, and options that change macros
+without changing the data (`-D`, `-U`, `-O2`, `-march=`) are not in it, so a
+module file is accepted across them as before. It is one check in
+`check_capsule` (`kiln_pp`), which every way to a module file goes through:
 
 | the file is found by | another build's file |
 |---|---|
@@ -7098,9 +7105,9 @@ kiln that wrote the entry, then `<size> <checksum> <path>` for the
 module file, where `<checksum>` is its trailing §11.3 checksum in hex,
 then one `<size> <mtime> <path>` line for every file the build read.
 These are the dependency list of an `-MD` with system headers, plus the
-source. A hit needs the stamp valid, its build this one, the module file's size and checksum
-the stamp's, every other file unchanged, and the module file's first
-bytes kiln's magic. So a libc++ header edited in place, or a damaged
+source. A hit needs the stamp valid, its build this one, the module
+file's size and checksum the stamp's, every other file unchanged, and the
+module file's first bytes kiln's magic. So a libc++ header edited in place, or a damaged
 module file, is a miss. This is clang's module-cache validation (size
 and mtime, not content) for the inputs; the module file itself is named
 by its content, because racing compiles each rename their own copy of
@@ -7130,9 +7137,15 @@ many compiles that miss the same entry at once. The rules:
   content. A module file renamed into place after the stamp was read
   either has the same bytes (the writer is deterministic: every compile
   of one key by one build writes the same file) or fails the stamp and is
-  a miss. One that another build of kiln renames into place after the
-  lookup is found by its own build identity when it is read; the importer
-  then builds the module from its source (part A), without an error.
+  a miss. What was looked up can still be another file when it is read:
+  one that another build of kiln, of this module file format or another,
+  renamed into place, or none, when a pruner took the entry. So an entry
+  that does not pass the check of §11.4 when it is read, for whatever
+  reason (another build, version or format, damaged, truncated, gone), is
+  no error: the importer builds the module from its source (part A),
+  without a message, and the dependency output names that source and not
+  the entry. This is for the cache's entries only. A module file the user
+  names (`-fmodule-file=`, a prebuilt path) stays the fatal error of §11.4.
 - **A miss takes the entry lock.** `<name>.lock` in the entry, an
   advisory exclusive lock (`flock`, `File::try_lock`, polled with a
   back-off of 1 to 50 ms). The kernel releases it when its holder exits,

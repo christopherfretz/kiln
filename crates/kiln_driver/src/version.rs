@@ -35,17 +35,20 @@ pub const GIT_SHA: Option<&str> = option_env!("KILN_BUILD_GIT_SHA");
 /// The identity of this build of kiln, or `None` when the build could not
 /// tell (spec/driver.md "Build identity"; WP-5749). Every file kiln stores
 /// and reads back (a precompiled header, a module file with its
-/// declaration image, a module cache entry) carries it, and a build reads
-/// only its own: which overload is chosen or what a constant evaluates to
+/// declaration image, a module cache entry) carries it, and a kiln reads
+/// only those of its own identity: which overload is chosen or what a constant evaluates to
 /// can change with any change of kiln, without a change of any file's
 /// layout. This function is the one source of it; [`kiln_pp::bmi::same_build`]
 /// is the one comparison.
 ///
-/// It is the digest of kiln's own sources
-/// (`crates/kiln_driver/build.rs`), so it needs no git, tells uncommitted
-/// changes apart, and is the same for `kiln++` and for another program
-/// that links the same kiln. A cargo feature that changes what a program
-/// means is named after it (`tests/build_identity.rs` lists the features).
+/// It is the digest of kiln's own sources and of `resource/`, the data
+/// kiln reads when it runs (`crates/kiln_driver/build.rs`), so it needs no
+/// git, tells uncommitted changes apart, and is the same for `kiln++` and
+/// for another program that links the same kiln. It is of the files as they
+/// are when the build script runs: a source changed while kiln is built can
+/// be in the binary and not in the digest until the next build. A cargo
+/// feature that changes what a program means is named after it
+/// (`tests/build_identity.rs` lists the features).
 pub fn build_id() -> Option<&'static str> {
     if env!("KILN_BUILD_SOURCE_DIGEST").is_empty() {
         None
