@@ -123,26 +123,32 @@ keys  key=alias:ToMeta@20:26<D6> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<D6> place=written:template@30:21
 keys  key=alias:ToMeta@20:26<D6> root[0]=Flag<__is_convertible(D6 *, Meta *)>
 keys  key=alias:ToMeta@20:26<D6> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<D6> miss-at=20:40 reason=miss-in-trait
 keys  key=alias:ToMeta@20:26<D6Flip> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<D6Flip> place=written:template@31:20
 keys  key=alias:ToMeta@20:26<D6Flip> root[0]=Flag<__is_convertible(D6Flip *, Meta *)>
 keys  key=alias:ToMeta@20:26<D6Flip> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<D6Flip> miss-at=20:40 reason=miss-in-trait
 keys  key=alias:ToMeta@20:26<Indirect<char, 0>> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<Indirect<char, 0>> place=written:template@22:19
 keys  key=alias:ToMeta@20:26<Indirect<char, 0>> root[0]=Flag<__is_convertible(Indirect<char, 0> *, Meta *)>
 keys  key=alias:ToMeta@20:26<Indirect<char, 0>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> miss-at=20:40 reason=miss-in-trait
 keys  key=alias:ToMeta@20:26<Indirect<char, 1>> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<Indirect<char, 1>> place=written:template@25:19
 keys  key=alias:ToMeta@20:26<Indirect<char, 1>> root[0]=Flag<__is_convertible(Indirect<char, 1> *, Meta *)>
 keys  key=alias:ToMeta@20:26<Indirect<char, 1>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<char, 1>> miss-at=20:40 reason=miss-in-trait
 keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> place=written:template@23:18
 keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> root[0]=Flag<__is_convertible(Indirect<long long, 0> *, Meta *)>
 keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> miss-at=20:40 reason=miss-in-trait
 keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> place=written:template@26:18
 keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> root[0]=Flag<__is_convertible(Indirect<long long, 1> *, Meta *)>
 keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> miss-at=20:40 reason=miss-in-trait
 keys  key=base-clause:CleanH@33:34<char, 0> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:CleanH@33:34<char, 0> place=spec-entry:base@34:45 in=CleanMid<char, 0>@34:34
 keys  key=base-clause:CleanH@33:34<char, 0> place=subst:alias:ToMeta@20:26<CleanIndirect<char, 0>>
@@ -164,31 +170,37 @@ keys  key=base-clause:H@17:34<char, 0> place=spec-entry:base@18:40 in=Mid<char, 
 keys  key=base-clause:H@17:34<char, 0> place=tokenless:type-query@20:40 in=ToMeta@20:26
 keys  key=base-clause:H@17:34<char, 0> root[0]=Pick<noexcept(W<char>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<char, 0> unaccounted-misses=1
+keys  key=base-clause:H@17:34<char, 0> miss-at=17:43 reason=miss-in-value
 keys  key=base-clause:H@17:34<char, 1> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<char, 1> place=spec-entry:base@18:40 in=Mid<char, 1>@18:34
 keys  key=base-clause:H@17:34<char, 1> place=subst:alias:ToMeta@20:26<Indirect<char, 1>>
 keys  key=base-clause:H@17:34<char, 1> root[0]=Pick<noexcept(W<char>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<char, 1> unaccounted-misses=1
+keys  key=base-clause:H@17:34<char, 1> miss-at=17:43 reason=miss-in-value
 keys  key=base-clause:H@17:34<char, 2> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<char, 2> place=subst:alias:ToMeta@20:26<D6>
 keys  key=base-clause:H@17:34<char, 2> place=written:base@28:13
 keys  key=base-clause:H@17:34<char, 2> root[0]=Pick<noexcept(W<char>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<char, 2> unaccounted-misses=1
+keys  key=base-clause:H@17:34<char, 2> miss-at=17:43 reason=miss-in-value
 keys  key=base-clause:H@17:34<long long, 0> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<long long, 0> place=spec-entry:base@18:40 in=Mid<long long, 0>@18:34
 keys  key=base-clause:H@17:34<long long, 0> place=subst:alias:ToMeta@20:26<Indirect<long long, 0>>
 keys  key=base-clause:H@17:34<long long, 0> root[0]=Pick<noexcept(W<long long>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<long long, 0> unaccounted-misses=1
+keys  key=base-clause:H@17:34<long long, 0> miss-at=17:43 reason=miss-in-value
 keys  key=base-clause:H@17:34<long long, 1> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<long long, 1> place=spec-entry:base@18:40 in=Mid<long long, 1>@18:34
 keys  key=base-clause:H@17:34<long long, 1> place=subst:alias:ToMeta@20:26<Indirect<long long, 1>>
 keys  key=base-clause:H@17:34<long long, 1> root[0]=Pick<noexcept(W<long long>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<long long, 1> unaccounted-misses=1
+keys  key=base-clause:H@17:34<long long, 1> miss-at=17:43 reason=miss-in-value
 keys  key=base-clause:H@17:34<long long, 2> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<long long, 2> place=subst:alias:ToMeta@20:26<D6Flip>
 keys  key=base-clause:H@17:34<long long, 2> place=written:base@29:17
 keys  key=base-clause:H@17:34<long long, 2> root[0]=Pick<noexcept(W<long long>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<long long, 2> unaccounted-misses=1
+keys  key=base-clause:H@17:34<long long, 2> miss-at=17:43 reason=miss-in-value
 keys  key=partial:Pick@14:36<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:alias:ToMeta@20:26<CleanIndirect<char, 0>>
 keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:base-clause:CleanH@33:34<char, 0>

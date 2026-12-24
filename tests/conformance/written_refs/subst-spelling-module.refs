@@ -154,12 +154,14 @@ keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> place=written:concept@19:29
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> root[0]=true
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> spelling arg[0]=written:Z
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> unaccounted-misses=1
+keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> miss-at=spelling_mod.cppm:25:14 reason=miss-in-value
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> rows=1 unaccounted=1 cert=0
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> place=written:concept@19:15
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> root[0]=true
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> spelling arg[0]=written:Z
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> unaccounted-misses=1
+keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> miss-at=spelling_mod.cppm:23:37 reason=miss-in-constraint
 token-less  spelling_mod.cppm:21:55  builtin-conversion -> (builtin) in=CN@spelling_mod.cppm:22:9 spec=CN@spelling_mod.cppm:22:9 how=builtin
 token-less  spelling_mod.cppm:22:27  builtin-conversion -> (builtin) in=CN@spelling_mod.cppm:22:9 how=builtin
 token-less  spelling_mod.cppm:22:45  builtin-conversion -> (builtin) in=CN@spelling_mod.cppm:22:9 how=builtin

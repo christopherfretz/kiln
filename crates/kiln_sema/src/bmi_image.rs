@@ -317,7 +317,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// more key flags.
 /// Version 265 (WP-6249) carries the failed requirements that a key's
 /// skipped places stand behind (§18.14.15).
-pub const IMAGE_VERSION: u32 = 265;
+/// Version 269 (WP-6254) carries where the counted misses of a key stand,
+/// behind its skipped places (§18.14.15): five more reason values.
+pub const IMAGE_VERSION: u32 = 269;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

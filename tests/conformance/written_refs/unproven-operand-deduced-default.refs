@@ -73,12 +73,14 @@ keys  key=default:F@24:61<int>#1 made=spec:24:38-24:39 expr 'f' -> f<int, true>@
 keys  key=default:F@24:61<int>#1 made=spec:24:47-24:52 expr 'value' -> IC<bool, true>::value@10:56 spec=F@24:61 routes=member(IC<bool, true>@10:32->IC<bool, true>::value@10:56)
 keys  key=default:F@24:61<int>#1 root[0]=true
 keys  key=default:F@24:61<int>#1 unaccounted-misses=1
+keys  key=default:F@24:61<int>#1 miss-at=24:61 reason=miss-in-key
 keys  key=default:F@24:61<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:F@24:61<long>#1 place=written:nns@26:33
 keys  key=default:F@24:61<long>#1 made=spec:24:38-24:39 expr 'f' -> f<long, false>@22:59 found=f@22:59 spec=F@24:61 adl-ns= routes=ord(::->f@22:59)
 keys  key=default:F@24:61<long>#1 made=spec:24:47-24:52 expr 'value' -> IC<bool, false>::value@10:56 spec=F@24:61 routes=member(IC<bool, false>@10:32->IC<bool, false>::value@10:56)
 keys  key=default:F@24:61<long>#1 root[0]=false
 keys  key=default:F@24:61<long>#1 unaccounted-misses=1
+keys  key=default:F@24:61<long>#1 miss-at=24:61 reason=miss-in-key
 keys  key=default:G@25:61<No>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:G@25:61<No>#1 delegation=var-init:base_of_v@18:44<Base, No>
 keys  key=default:G@25:61<No>#1 place=written:nns@27:33

@@ -8,8 +8,8 @@
 
 use std::collections::BTreeMap;
 
-use kiln_ast::decl::{DeclKind, ParamData};
-use kiln_ast::expr::ExprKind;
+use kiln_ast::decl::{DeclKind, EnumData, ParamData};
+use kiln_ast::expr::{ExprDeps, ExprKind};
 use kiln_ast::ids::RawId;
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{ArgView, TemplateArg, TypeFlags, TypeView};
@@ -17,14 +17,14 @@ use kiln_ast::written_refs::{
     DeductionExtra, DeductionStep, ExemptReach, ExemptReason, FailReason, QualLink, REF_BUILTIN,
     REF_DEPENDENT, REF_UNRESOLVED, RefRole, RegionPart, RegionSpan, SPEC_BUILTIN, SUBST_NO_ACCOUNT,
     SkipReason, SkipStop, SkippedName, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
-    SubstOutcome, WrittenRefId, WrittenRefs,
+    SubstOutcome, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, Span};
 
-use super::{KeyAccount, KeyScope, KeyScopeMark, ScopeEvent, is_qualifying_subst_row};
+use super::{KeyAccount, KeyScope, KeyScopeId, KeyScopeMark, ScopeEvent, is_qualifying_subst_row};
 use crate::Sema;
 
 /// The skipped places of a committing key (what [`super::SkipCommit`]
@@ -35,6 +35,16 @@ pub(super) struct KeySkipAccount {
     pub(super) stops: Vec<SkipStop>,
     pub(super) unrecorded: u32,
     pub(super) charged: u16,
+}
+
+/// The misses of a key scope before a trait, a requirement or an atomic
+/// constraint is evaluated ([`Sema::miss_watch`]).
+#[derive(Clone, Copy)]
+pub(crate) struct MissWatch {
+    scope: KeyScopeId,
+    serial: u32,
+    misses: u16,
+    events: usize,
 }
 
 /// What the events of a scope say about one entry.
@@ -328,6 +338,72 @@ impl Sema<'_, '_> {
             .any(|c| self.ast.closure_lambda(c).is_some())
     }
 
+    /// Watches the recording key scope for a miss it takes until
+    /// [`Self::end_miss_watch`].
+    #[inline]
+    pub(crate) fn miss_watch(&self) -> Option<MissWatch> {
+        if self.key_scopes.scopes.is_empty() {
+            return None;
+        }
+        self.miss_watch_of(self.written_key_scope()?)
+    }
+
+    /// [`Self::miss_watch`] for scope `scope`.
+    pub(super) fn miss_watch_of(&self, scope: KeyScopeId) -> Option<MissWatch> {
+        let s = self.key_scopes.scopes.get(scope.0 as usize)?;
+        Some(MissWatch { scope, serial: s.serial, misses: s.misses, events: s.events.len() })
+    }
+
+    /// Notes `at` as the place of a miss the watched scope took since, unless
+    /// a place inside it has it already.
+    #[inline]
+    pub(crate) fn end_miss_watch(
+        &mut self,
+        watch: Option<MissWatch>,
+        reason: SkipReason,
+        at: impl FnOnce(&Self) -> Loc,
+    ) {
+        let Some(w) = watch else { return };
+        let Some(s) = self.key_scopes.scopes.get(w.scope.0 as usize) else { return };
+        if s.serial != w.serial
+            || s.misses <= w.misses
+            || s.events
+                .get(w.events..)
+                .is_none_or(|evs| evs.iter().any(|e| matches!(e, ScopeEvent::MissAt(..))))
+        {
+            return;
+        }
+        let at = at(self);
+        self.key_scopes.scopes[w.scope.0 as usize].events.push(ScopeEvent::MissAt(at, reason));
+    }
+
+    /// The places of the counted misses of `s` that every carrier of the key
+    /// can print: written in the file of its template, in the order of the
+    /// text.
+    fn miss_places(&self, s: &KeyScope) -> Vec<SkippedName> {
+        if s.misses == 0 {
+            return Vec::new();
+        }
+        let sm = self.diags.sm();
+        let file = |l: Loc| if l.is_file() { sm.offset_of(l).map(|(f, _)| f) } else { None };
+        let home = file(self.ast.decls.get(s.template).loc());
+        let mut places: Vec<SkippedName> = s
+            .events
+            .iter()
+            .filter_map(|e| match *e {
+                ScopeEvent::MissAt(at, reason) if home.is_some() && file(at) == home => {
+                    Some(SkippedName::operand(at, reason))
+                }
+                _ => None,
+            })
+            .collect();
+        // One word for a read, the more specific one; two reads can begin at
+        // one token.
+        places.sort_unstable_by_key(|p| (p.at, p.reason.is_miss_part(), *p));
+        places.dedup_by(|b, a| a.at == b.at && (a.reason == b.reason || b.reason.is_miss_part()));
+        places
+    }
+
     /// Notes that `part` of the signature of the open deduction (parameter
     /// `index`) failed.
     #[cold]
@@ -355,7 +431,7 @@ impl Sema<'_, '_> {
             return;
         }
         let (template, region) = (s.template, s.region_decl);
-        let reason = if self.arm_is_skipped_whole(e, template, region) {
+        let reason = if self.arm_is_skipped_whole(e, template, region, conjunct) {
             if conjunct { SkipReason::Conjunct } else { SkipReason::Disjunct }
         } else {
             SkipReason::Unknown
@@ -375,16 +451,24 @@ impl Sema<'_, '_> {
     }
 
     /// Whether no compiler substitutes any part of a short-circuited arm `e`
-    /// of the constraints of `region`. Not so for a fold in it, or a
-    /// concept-id with an argument other than a plain template parameter, at
-    /// any depth of the named concepts (the argument is substituted with
-    /// the parameter mapping); nor for a part that depends on no parameter
-    /// (completed at the definition), nor under the arguments of an
+    /// of the constraints of `region`. Not so for a fold in it, nor for a
+    /// part that depends on no parameter (completed at the definition), at
+    /// any depth of the named concepts, nor under the arguments of an
     /// enclosing template (substituted before satisfaction is checked).
-    fn arm_is_skipped_whole(&self, e: ExprId, template: DeclId, region: DeclId) -> bool {
+    ///
+    /// Behind a true `||` (no `conjunct`) not for a concept-id with an
+    /// argument other than a plain template parameter either. Behind a false
+    /// `&&` no compiler forms the parameter mapping of the arm (WP-6254).
+    fn arm_is_skipped_whole(
+        &self,
+        e: ExprId,
+        template: DeclId,
+        region: DeclId,
+        conjunct: bool,
+    ) -> bool {
         if self.in_enclosing_template(template)
             || !self.ast.exprs.get(self.ignore_parens(e)).is_instantiation_dependent()
-            || !self.only_dependent_names(region, self.whole_range(e))
+            || !self.only_dependent_names(region, self.whole_range(e), conjunct)
         {
             return false;
         }
@@ -412,19 +496,40 @@ impl Sema<'_, '_> {
                 ExprKind::CXXFoldExpr => return false,
                 ExprKind::ConceptSpecializationExpr => {
                     let args = self.ast.exprs.concept_spec_args(x);
-                    if !args.is_some_and(|l| {
-                        self.ast.types.args(l).iter().all(|a| self.is_plain_parameter(a))
-                    }) {
+                    if !conjunct
+                        && !args.is_some_and(|l| {
+                            self.ast.types.args(l).iter().all(|a| self.is_plain_parameter(a))
+                        })
+                    {
                         return false;
                     }
                     let concept = DeclId::from_raw(node.a());
                     let body =
                         concept.and_then(|d| self.ast.template_info(d)).and_then(|i| i.constraint);
                     let (Some(d), Some(c)) = (concept, body) else { return false };
-                    if !self.only_dependent_names(d, self.whole_range(c)) {
+                    let literal = conjunct
+                        && matches!(
+                            self.ast.exprs.get(self.ignore_parens(c)).kind(),
+                            ExprKind::CXXBoolLiteralExpr
+                        );
+                    if !literal && !self.only_dependent_names(d, self.whole_range(c), conjunct) {
                         return false;
                     }
                     stack.push(c);
+                }
+                ExprKind::RequiresExpr => {
+                    // `{ x } -> C` checks `C` for the type of `x`.
+                    let plain_type = |r: &Requirement| match *r {
+                        Requirement::Compound { expr, constraint: Some(_), .. } => {
+                            !self.ast.exprs.get(expr).deps().contains(ExprDeps::TYPE)
+                        }
+                        _ => false,
+                    };
+                    let rq = self.ast.requires_of(x);
+                    if rq.is_none_or(|r| self.ast.templates.requirements(r).iter().any(plain_type))
+                    {
+                        return false;
+                    }
                 }
                 _ => self.ast.exprs.children_into(x, &self.ast.lists, &mut stack),
             }
@@ -456,6 +561,16 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Whether `e` is an enumeration with a definition, and no member of a
+    /// class template or its specializations at any depth.
+    fn is_enum_outside_templates(&self, e: DeclId) -> bool {
+        let complete = |e| {
+            let e = self.ast.decls.enumeration(e);
+            e.is_some_and(|e| e.flags & EnumData::COMPLETE != 0)
+        };
+        !self.in_enclosing_template(e) && self.ast.redecls_of(e).any(complete)
+    }
+
     /// Whether every name written in `range`, a
     /// part of the constraints of `region`, depends on a template parameter
     /// or cannot complete a class by itself. A template name counts as
@@ -463,7 +578,15 @@ impl Sema<'_, '_> {
     /// argument list; an alias template never does (it can drop the
     /// parameter). Any other resolved name, a macro, or a range without
     /// names says no: a compiler completes such a part at the definition.
-    fn only_dependent_names(&self, region: DeclId, range: Span) -> bool {
+    ///
+    /// Behind a false `&&` (`conjunct`) five more names are fine: a concept
+    /// without an argument list (the constraint of a requirement's type), an
+    /// alias template of a dependent type with a parameter in each of its
+    /// arguments, a variable of a type that is no specialization, a function
+    /// parameter (of a requires-expression) of a builtin type or a pointer
+    /// to one, and a complete enumeration that no template surrounds, with
+    /// its enumerators.
+    fn only_dependent_names(&self, region: DeclId, range: Span, conjunct: bool) -> bool {
         use DeclKind as K;
         let sm = self.diags.sm();
         let refs = &self.ast.written_refs;
@@ -506,16 +629,56 @@ impl Sema<'_, '_> {
             }
             _ => false,
         };
-        let args_name_param = |at: Loc| {
-            self.template_args_end(at).is_some_and(|end| {
-                names.iter().any(|r| is_param(r.entity) && at < r.range.lo && r.range.lo < end)
-            })
+        let names_param = |lo: Loc, hi: Loc| {
+            names.iter().any(|r| is_param(r.entity) && lo < r.range.lo && r.range.lo < hi)
+        };
+        let args_name_param =
+            |at: Loc| self.template_args_end(at).is_some_and(|end| names_param(at, end));
+        let builtin = |t: QualType| matches!(self.ast.types.view(t.ty()), TypeView::Builtin(_));
+        let wide = |r: &WrittenRef| {
+            let at = r.range.hi;
+            match (kind(r.entity), r.entity) {
+                (Some(K::Concept), _) => sm
+                    .offset_of(at)
+                    .and_then(|(f, o)| sm.text(f)[o as usize..].trim_start().chars().next())
+                    .is_some_and(|c| c != '<'),
+                (Some(K::TypeAliasTemplate), Some(d)) => {
+                    self.ast
+                        .template_info(d)
+                        .and_then(|i| self.ast.decls.get(i.pattern?).ty())
+                        .is_some_and(dependent)
+                        && self
+                            .template_args_split(at)
+                            .is_some_and(|ends| ends.windows(2).all(|w| names_param(w[0], w[1])))
+                }
+                (Some(K::Var), Some(d)) => self.ast.decls.get(d).ty().is_some_and(|t| {
+                    let of = self.ast.types.canonical(t);
+                    match self.ast.types.view(of.ty()) {
+                        TypeView::Record(c) => self.ast.spec_info(c).is_none(),
+                        _ => builtin(of),
+                    }
+                }),
+                (Some(K::ParmVar), Some(d)) => self.ast.decls.get(d).ty().is_some_and(|t| {
+                    let of = self.ast.types.canonical(t);
+                    match self.ast.types.view(of.ty()) {
+                        TypeView::Pointer(p) => builtin(p),
+                        _ => builtin(of),
+                    }
+                }),
+                (Some(K::Enum), Some(d)) => self.is_enum_outside_templates(d),
+                (Some(K::EnumConstant), Some(d)) => {
+                    let of = self.ast.decls.get(d).ctx();
+                    of.is_some_and(|e| self.is_enum_outside_templates(e))
+                }
+                _ => false,
+            }
         };
         !names.is_empty()
             && names.iter().all(|r| {
                 r.flags & (REF_DEPENDENT | REF_BUILTIN) != 0
                     || r.would_be_dependent()
                     || is_param(r.entity)
+                    || conjunct && wide(r)
                     || match kind(r.entity) {
                         Some(K::Namespace | K::NamespaceAlias) => true,
                         Some(K::ClassTemplate | K::VarTemplate | K::Concept) => {
@@ -579,7 +742,7 @@ impl Sema<'_, '_> {
     /// Notes on `parent` the places a substitution left out whose key is not
     /// written and to which `parent` gets no edge: nothing else would show
     /// them.
-    pub(super) fn pass_skips_to(&mut self, parent: super::KeyScopeId, s: &KeyScope) {
+    pub(super) fn pass_skips_to(&mut self, parent: KeyScopeId, s: &KeyScope) {
         let places: Vec<Loc> = s
             .events
             .iter()
@@ -886,6 +1049,7 @@ impl Sema<'_, '_> {
         out.names = names.into_iter().map(|(w, (r, _))| SkippedName::entry(w, r)).collect();
         out.names.append(&mut operands);
         self.attribute_to_stops(s, &mut out);
+        out.names.append(&mut self.miss_places(s));
 
         // The lookups without a row: the names above and the counted misses
         // of a place that had its result. Any other miss stays in the
@@ -1513,6 +1677,27 @@ impl Sema<'_, '_> {
             i += 1;
         }
         None
+    }
+
+    /// Where the arguments of the template argument list that starts at `at`
+    /// begin and end, by its text; as [`Self::template_args_end`].
+    fn template_args_split(&self, at: Loc) -> Option<Vec<Loc>> {
+        let end = self.template_args_end(at)?;
+        let sm = self.diags.sm();
+        let (file, off) = sm.offset_of(at)?;
+        let (_, stop) = sm.offset_of(end)?;
+        let mut cuts = vec![at];
+        let mut depth = 0u32;
+        for (i, &c) in sm.text(file).as_bytes()[off as usize..stop as usize].iter().enumerate() {
+            match c {
+                b'(' | b'[' | b'{' | b'<' => depth += 1,
+                b')' | b']' | b'}' | b'>' => depth = depth.checked_sub(1)?,
+                b',' if depth == 1 => cuts.push(at.with_offset(u32::try_from(i).ok()?)),
+                _ => {}
+            }
+        }
+        cuts.push(end);
+        Some(cuts)
     }
 
     /// Whether part `part` (of the parameter `index`) of function template

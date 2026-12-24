@@ -278,6 +278,7 @@ keys  key=alias:ar_t@19:25<void> place=subst:base-clause:KPlusP@64:30<pack<void>
 keys  key=alias:ar_t@19:25<void> made=spec:19:48-19:52 type 'type' -> AR<void>::type@17:51 spec=ar_t@19:25
 keys  key=alias:ar_t@19:25<void> root[0]=typename AR<void>::type
 keys  key=alias:ar_t@19:25<void> unaccounted-misses=1
+keys  key=alias:ar_t@19:25<void> miss-at=19:25 reason=miss-in-key
 keys  key=alias:bad_p_t@96:25<adl_ns::S> rows=1 unaccounted=1 cert=0
 keys  key=alias:bad_p_t@96:25<adl_ns::S> delegation=partial:BadP@95:8<adl_ns::S, void>
 keys  key=alias:bad_p_t@96:25<adl_ns::S> place=subst:base-clause:DBadAlias@100:26<adl_ns::S>
@@ -285,6 +286,7 @@ keys  key=alias:bad_p_t@96:25<adl_ns::S> place=written:template@108:24
 keys  key=alias:bad_p_t@96:25<adl_ns::S> made=spec:96:53-96:57 type 'type' -> BadP<adl_ns::S>::type@95:48 spec=bad_p_t@96:25
 keys  key=alias:bad_p_t@96:25<adl_ns::S> root[0]=typename BadP<adl_ns::S>::type
 keys  key=alias:bad_p_t@96:25<adl_ns::S> unaccounted-misses=1
+keys  key=alias:bad_p_t@96:25<adl_ns::S> miss-at=96:25 reason=miss-in-key
 keys  key=alias:en_if_t@90:24<true> rows=1 unaccounted=0 cert=1
 keys  key=alias:en_if_t@90:24<true> place=subst:partial:BadP@95:8<adl_ns::S, void>
 keys  key=alias:en_if_t@90:24<true> made=spec:90:53-90:57 type 'type' -> en_if<true>::type@89:39 spec=en_if_t@90:24
@@ -336,6 +338,7 @@ keys  key=base-clause:DArDirect@23:26<void> delegation=partial:AR@18:26<void, vo
 keys  key=base-clause:DArDirect@23:26<void> place=subst:default:HArDirect@68:54<void>#1
 keys  key=base-clause:DArDirect@23:26<void> root[0]=Y<void, typename AR<void>::type>
 keys  key=base-clause:DArDirect@23:26<void> unaccounted-misses=1
+keys  key=base-clause:DArDirect@23:26<void> miss-at=23:26 reason=miss-in-key
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> rows=0 unaccounted=0 cert=0
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> delegation=alias:bad_p_t@96:25<adl_ns::S>
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> place=subst:default:HBadAlias@103:54<adl_ns::S>#1
@@ -345,6 +348,7 @@ keys  key=base-clause:DBadArg@99:26<adl_ns::S> delegation=partial:BadP@95:8<adl_
 keys  key=base-clause:DBadArg@99:26<adl_ns::S> place=subst:default:HBadArg@102:52<adl_ns::S>#1
 keys  key=base-clause:DBadArg@99:26<adl_ns::S> root[0]=Y<adl_ns::S, typename BadP<adl_ns::S>::type>
 keys  key=base-clause:DBadArg@99:26<adl_ns::S> unaccounted-misses=1
+keys  key=base-clause:DBadArg@99:26<adl_ns::S> miss-at=99:26 reason=miss-in-key
 keys  key=base-clause:DBadDirect@98:26<adl_ns::S> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:DBadDirect@98:26<adl_ns::S> place=subst:default:HBadDirect@101:55<adl_ns::S>#1
 keys  key=base-clause:DBadDirect@98:26<adl_ns::S> root[0]=BadP<adl_ns::S>
@@ -443,6 +447,7 @@ keys  key=default:HBadDirect@101:55<adl_ns::S>#1 place=written:template@130:1
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 made=spec:101:41-101:46 expr 'value' -> BadP<adl_ns::S>::value@95:81 spec=HBadDirect@101:55 naming=DBadDirect<adl_ns::S>@98:26
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 root[0]=true
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 unaccounted-misses=1
+keys  key=default:HBadDirect@101:55<adl_ns::S>#1 miss-at=101:55 reason=miss-in-key
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 delegation=base-clause:DPackWrap@49:30<pack<>...>
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 delegation=base-clause:DPack@47:30<pack<>...>
@@ -544,6 +549,7 @@ keys  key=partial:BadP@95:8<adl_ns::S, void> place=subst:base-clause:DBadArg@99:
 keys  key=partial:BadP@95:8<adl_ns::S, void> root[0]=adl_ns::S
 keys  key=partial:BadP@95:8<adl_ns::S, void> root[1]=en_if_t<call_adl(adl_ns::S{})>
 keys  key=partial:BadP@95:8<adl_ns::S, void> unaccounted-misses=1
+keys  key=partial:BadP@95:8<adl_ns::S, void> miss-at=95:24 reason=miss-in-value
 keys  key=partial:HasM@35:8<NoM, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:HasM@35:8<NoM, void> fail=sema_typename_nested_not_found at=35:35
 keys  key=partial:HasM@35:8<NoM, void> place=spec-entry:base@42:38 in=DHasMBase<NoM>@42:26

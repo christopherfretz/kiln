@@ -194,10 +194,12 @@ keys  key=base-clause:Bc@27:27<int> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:Bc@27:27<int> place=subst:default:DefBcReader@28:50<int>#1
 keys  key=base-clause:Bc@27:27<int> root[0]=IC<bool, noexcept(W<int>())>
 keys  key=base-clause:Bc@27:27<int> unaccounted-misses=1
+keys  key=base-clause:Bc@27:27<int> miss-at=27:41 reason=miss-in-value
 keys  key=base-clause:Bc@27:27<long> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:Bc@27:27<long> place=subst:default:DefBcReader@28:50<long>#1
 keys  key=base-clause:Bc@27:27<long> root[0]=IC<bool, noexcept(W<long>())>
 keys  key=base-clause:Bc@27:27<long> unaccounted-misses=1
+keys  key=base-clause:Bc@27:27<long> miss-at=27:41 reason=miss-in-value
 keys  key=default:DefBcReader@28:50<int>#1 rows=1 unaccounted=0 cert=0
 keys  key=default:DefBcReader@28:50<int>#1 delegation=base-clause:Bc@27:27<int>
 keys  key=default:DefBcReader@28:50<int>#1 place=written:nns@79:15

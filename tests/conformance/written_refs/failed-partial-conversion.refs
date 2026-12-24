@@ -255,6 +255,7 @@ keys  key=sat:CDepTmpl@99:27<X> place=written:concept@114:32
 keys  key=sat:CDepTmpl@99:27<X> made=spec:99:51-99:52 expr 'v' -> PDepTmpl<X>::v@68:73 spec=CDepTmpl@99:27
 keys  key=sat:CDepTmpl@99:27<X> root[0]=PDepTmpl<X>::v
 keys  key=sat:CDepTmpl@99:27<X> unaccounted-misses=1
+keys  key=sat:CDepTmpl@99:27<X> miss-at=99:38 reason=miss-in-constraint
 keys  key=sat:CFixedQual@101:27<X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CFixedQual@101:27<X> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:CFixedQual@101:27<X> delegation=partial:PFixedQual@84:8<X, void>
@@ -262,6 +263,7 @@ keys  key=sat:CFixedQual@101:27<X> place=written:concept@115:16
 keys  key=sat:CFixedQual@101:27<X> made=spec:101:55-101:56 expr 'v' -> PFixedQual<X>::v@82:75 spec=CFixedQual@101:27
 keys  key=sat:CFixedQual@101:27<X> root[0]=PFixedQual<X>::v
 keys  key=sat:CFixedQual@101:27<X> unaccounted-misses=1
+keys  key=sat:CFixedQual@101:27<X> miss-at=101:40 reason=miss-in-constraint
 keys  key=sat:CFixedVoid@102:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CFixedVoid@102:27<X> delegation=partial:PFixedVoid@90:8<X, void>
 keys  key=sat:CFixedVoid@102:27<X> place=written:concept@115:34
@@ -274,6 +276,7 @@ keys  key=sat:CMemArrow@97:27<TypedefOnly> place=written:concept@113:33
 keys  key=sat:CMemArrow@97:27<TypedefOnly> made=spec:97:53-97:54 expr 'v' -> PMemArrow<TypedefOnly>::v@54:74 spec=CMemArrow@97:27
 keys  key=sat:CMemArrow@97:27<TypedefOnly> root[0]=PMemArrow<TypedefOnly>::v
 keys  key=sat:CMemArrow@97:27<TypedefOnly> unaccounted-misses=1
+keys  key=sat:CMemArrow@97:27<TypedefOnly> miss-at=97:39 reason=miss-in-constraint
 keys  key=sat:CMemArrow@97:27<X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CMemArrow@97:27<X> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:CMemArrow@97:27<X> delegation=partial:PMemArrow@56:8<X, void>
@@ -281,6 +284,7 @@ keys  key=sat:CMemArrow@97:27<X> place=written:concept@113:16
 keys  key=sat:CMemArrow@97:27<X> made=spec:97:53-97:54 expr 'v' -> PMemArrow<X>::v@54:74 spec=CMemArrow@97:27
 keys  key=sat:CMemArrow@97:27<X> root[0]=PMemArrow<X>::v
 keys  key=sat:CMemArrow@97:27<X> unaccounted-misses=1
+keys  key=sat:CMemArrow@97:27<X> miss-at=97:39 reason=miss-in-constraint
 keys  key=sat:CMemDot@96:27<TypedefOnly> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CMemDot@96:27<TypedefOnly> delegation=partial:PMemDot@49:8<TypedefOnly, void>
 keys  key=sat:CMemDot@96:27<TypedefOnly> place=written:concept@112:31
@@ -293,6 +297,7 @@ keys  key=sat:CMemDot@96:27<X> place=written:concept@112:16
 keys  key=sat:CMemDot@96:27<X> made=spec:96:49-96:50 expr 'v' -> PMemDot<X>::v@47:72 spec=CMemDot@96:27
 keys  key=sat:CMemDot@96:27<X> root[0]=PMemDot<X>::v
 keys  key=sat:CMemDot@96:27<X> unaccounted-misses=1
+keys  key=sat:CMemDot@96:27<X> miss-at=96:37 reason=miss-in-constraint
 keys  key=sat:CMemQual@98:27<X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CMemQual@98:27<X> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:CMemQual@98:27<X> delegation=partial:PMemQual@63:8<X, void>
@@ -300,6 +305,7 @@ keys  key=sat:CMemQual@98:27<X> place=written:concept@114:16
 keys  key=sat:CMemQual@98:27<X> made=spec:98:51-98:52 expr 'v' -> PMemQual<X>::v@61:73 spec=CMemQual@98:27
 keys  key=sat:CMemQual@98:27<X> root[0]=PMemQual<X>::v
 keys  key=sat:CMemQual@98:27<X> unaccounted-misses=1
+keys  key=sat:CMemQual@98:27<X> miss-at=98:38 reason=miss-in-constraint
 keys  key=sat:CQual@94:27<TypedefOnly> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CQual@94:27<TypedefOnly> delegation=partial:PQual@42:8<TypedefOnly, void>
 keys  key=sat:CQual@94:27<TypedefOnly> place=written:concept@111:47
@@ -312,6 +318,7 @@ keys  key=sat:CQual@94:27<X> place=written:concept@111:16
 keys  key=sat:CQual@94:27<X> made=spec:94:45-94:46 expr 'v' -> PQual<X>::v@40:70 spec=CQual@94:27
 keys  key=sat:CQual@94:27<X> root[0]=PQual<X>::v
 keys  key=sat:CQual@94:27<X> unaccounted-misses=1
+keys  key=sat:CQual@94:27<X> miss-at=94:35 reason=miss-in-constraint
 keys  key=sat:CQualAgain@95:27<X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CQualAgain@95:27<X> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:CQualAgain@95:27<X> delegation=partial:PQual@42:8<X, void>
@@ -319,6 +326,7 @@ keys  key=sat:CQualAgain@95:27<X> place=written:concept@111:29
 keys  key=sat:CQualAgain@95:27<X> made=spec:95:50-95:51 expr 'v' -> PQual<X>::v@40:70 spec=CQualAgain@95:27
 keys  key=sat:CQualAgain@95:27<X> root[0]=PQual<X>::v
 keys  key=sat:CQualAgain@95:27<X> unaccounted-misses=1
+keys  key=sat:CQualAgain@95:27<X> miss-at=95:40 reason=miss-in-constraint
 keys  key=sat:CTmplArg@100:27<X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CTmplArg@100:27<X> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:CTmplArg@100:27<X> delegation=partial:PTmplArg@77:8<X, void>
@@ -326,4 +334,5 @@ keys  key=sat:CTmplArg@100:27<X> place=written:concept@114:48
 keys  key=sat:CTmplArg@100:27<X> made=spec:100:51-100:52 expr 'v' -> PTmplArg<X>::v@75:73 spec=CTmplArg@100:27
 keys  key=sat:CTmplArg@100:27<X> root[0]=PTmplArg<X>::v
 keys  key=sat:CTmplArg@100:27<X> unaccounted-misses=1
+keys  key=sat:CTmplArg@100:27<X> miss-at=100:38 reason=miss-in-constraint
 token-less  90:48  builtin-conversion -> (builtin) in=PFixedVoid@90:8 how=builtin

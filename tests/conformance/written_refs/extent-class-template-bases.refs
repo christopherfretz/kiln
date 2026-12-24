@@ -850,6 +850,7 @@ keys  key=alias:Base@43:35<Meta, S10<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Base@43:35<Meta, S10<long>> place=written:template@59:12
 keys  key=alias:Base@43:35<Meta, S10<long>> root[0]=IC<bool, __is_base_of(Meta, S10<long>)>
 keys  key=alias:Base@43:35<Meta, S10<long>> unaccounted-misses=1
+keys  key=alias:Base@43:35<Meta, S10<long>> miss-at=43:51 reason=miss-in-trait
 keys  key=alias:Base@43:35<Meta, S10C<long>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Base@43:35<Meta, S10C<long>> place=written:template@90:12
 keys  key=alias:Base@43:35<Meta, S10C<long>> root[0]=IC<bool, __is_base_of(Meta, S10C<long>)>
@@ -857,6 +858,7 @@ keys  key=alias:Cm@41:26<D10> rows=0 unaccounted=1 cert=0
 keys  key=alias:Cm@41:26<D10> place=written:template@61:12
 keys  key=alias:Cm@41:26<D10> root[0]=IC<bool, __is_convertible(D10 *, Meta *)>
 keys  key=alias:Cm@41:26<D10> unaccounted-misses=1
+keys  key=alias:Cm@41:26<D10> miss-at=41:40 reason=miss-in-trait
 keys  key=alias:Cm@41:26<D10C> rows=0 unaccounted=0 cert=1
 keys  key=alias:Cm@41:26<D10C> place=written:template@92:12
 keys  key=alias:Cm@41:26<D10C> root[0]=IC<bool, __is_convertible(D10C *, Meta *)>
@@ -867,6 +869,7 @@ keys  key=alias:Cm@41:26<O<long>::In> rows=0 unaccounted=1 cert=0
 keys  key=alias:Cm@41:26<O<long>::In> place=written:template@62:12
 keys  key=alias:Cm@41:26<O<long>::In> root[0]=IC<bool, __is_convertible(O<long>::In *, Meta *)>
 keys  key=alias:Cm@41:26<O<long>::In> unaccounted-misses=1
+keys  key=alias:Cm@41:26<O<long>::In> miss-at=41:40 reason=miss-in-trait
 keys  key=alias:Cm@41:26<OC<long>::In> rows=0 unaccounted=0 cert=1
 keys  key=alias:Cm@41:26<OC<long>::In> place=written:template@93:12
 keys  key=alias:Cm@41:26<OC<long>::In> root[0]=IC<bool, __is_convertible(OC<long>::In *, Meta *)>
@@ -874,6 +877,7 @@ keys  key=alias:Cm@41:26<Ob<long>::In> rows=0 unaccounted=1 cert=0
 keys  key=alias:Cm@41:26<Ob<long>::In> place=written:template@73:12
 keys  key=alias:Cm@41:26<Ob<long>::In> root[0]=IC<bool, __is_convertible(Ob<long>::In *, Meta *)>
 keys  key=alias:Cm@41:26<Ob<long>::In> unaccounted-misses=1
+keys  key=alias:Cm@41:26<Ob<long>::In> miss-at=41:40 reason=miss-in-trait
 keys  key=alias:Cm@41:26<PB<Meta>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Cm@41:26<PB<Meta>> place=written:template@102:13
 keys  key=alias:Cm@41:26<PB<Meta>> root[0]=IC<bool, __is_convertible(PB<Meta> *, Meta *)>
@@ -881,6 +885,7 @@ keys  key=alias:Cm@41:26<S10<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Cm@41:26<S10<long>> place=written:template@57:12
 keys  key=alias:Cm@41:26<S10<long>> root[0]=IC<bool, __is_convertible(S10<long> *, Meta *)>
 keys  key=alias:Cm@41:26<S10<long>> unaccounted-misses=1
+keys  key=alias:Cm@41:26<S10<long>> miss-at=41:40 reason=miss-in-trait
 keys  key=alias:Cm@41:26<S10C<long>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Cm@41:26<S10C<long>> place=written:template@88:12
 keys  key=alias:Cm@41:26<S10C<long>> root[0]=IC<bool, __is_convertible(S10C<long> *, Meta *)>
@@ -891,26 +896,32 @@ keys  key=alias:Cm@41:26<S10b<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Cm@41:26<S10b<long>> place=written:template@71:12
 keys  key=alias:Cm@41:26<S10b<long>> root[0]=IC<bool, __is_convertible(S10b<long> *, Meta *)>
 keys  key=alias:Cm@41:26<S10b<long>> unaccounted-misses=1
+keys  key=alias:Cm@41:26<S10b<long>> miss-at=41:40 reason=miss-in-trait
 keys  key=alias:Conv@121:35<C1<int>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@121:35<C1<int>, Meta> place=written:template@128:13
 keys  key=alias:Conv@121:35<C1<int>, Meta> root[0]=IC<bool, __is_convertible(C1<int>, Meta)>
 keys  key=alias:Conv@121:35<C1<int>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@121:35<C1<int>, Meta> miss-at=121:51 reason=miss-in-trait
 keys  key=alias:Conv@121:35<C1<long>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@121:35<C1<long>, Meta> place=written:template@129:13
 keys  key=alias:Conv@121:35<C1<long>, Meta> root[0]=IC<bool, __is_convertible(C1<long>, Meta)>
 keys  key=alias:Conv@121:35<C1<long>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@121:35<C1<long>, Meta> miss-at=121:51 reason=miss-in-trait
 keys  key=alias:Conv@121:35<C2<int>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@121:35<C2<int>, Meta> place=written:template@134:13
 keys  key=alias:Conv@121:35<C2<int>, Meta> root[0]=IC<bool, __is_convertible(C2<int>, Meta)>
 keys  key=alias:Conv@121:35<C2<int>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@121:35<C2<int>, Meta> miss-at=121:51 reason=miss-in-trait
 keys  key=alias:Conv@121:35<C2<long>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@121:35<C2<long>, Meta> place=written:template@135:13
 keys  key=alias:Conv@121:35<C2<long>, Meta> root[0]=IC<bool, __is_convertible(C2<long>, Meta)>
 keys  key=alias:Conv@121:35<C2<long>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@121:35<C2<long>, Meta> miss-at=121:51 reason=miss-in-trait
 keys  key=alias:Cv@42:26<S9<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Cv@42:26<S9<long>> place=written:template@58:12
 keys  key=alias:Cv@42:26<S9<long>> root[0]=IC<bool, __is_convertible(S9<long> *, MB *)>
 keys  key=alias:Cv@42:26<S9<long>> unaccounted-misses=1
+keys  key=alias:Cv@42:26<S9<long>> miss-at=42:40 reason=miss-in-trait
 keys  key=alias:Cv@42:26<S9C<long>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Cv@42:26<S9C<long>> place=written:template@89:12
 keys  key=alias:Cv@42:26<S9C<long>> root[0]=IC<bool, __is_convertible(S9C<long> *, MB *)>
@@ -918,24 +929,29 @@ keys  key=alias:Cv@42:26<S9b<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Cv@42:26<S9b<long>> place=written:template@72:12
 keys  key=alias:Cv@42:26<S9b<long>> root[0]=IC<bool, __is_convertible(S9b<long> *, MB *)>
 keys  key=alias:Cv@42:26<S9b<long>> unaccounted-misses=1
+keys  key=alias:Cv@42:26<S9b<long>> miss-at=42:40 reason=miss-in-trait
 keys  key=alias:DC@318:26<VC2<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:DC@318:26<VC2<long>> delegation=sat:VC2<long>::VC2@307:3<long>
 keys  key=alias:DC@318:26<VC2<long>> place=written:template@322:13
 keys  key=alias:DC@318:26<VC2<long>> root[0]=IC<bool, __is_constructible(VC2<long>)>
 keys  key=alias:DC@318:26<VC2<long>> unaccounted-misses=1
+keys  key=alias:DC@318:26<VC2<long>> miss-at=318:40 reason=miss-in-trait
 keys  key=alias:DC@318:26<VC3<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:DC@318:26<VC3<long>> delegation=sat:VC3<long>::VC3@311:3<long>
 keys  key=alias:DC@318:26<VC3<long>> place=written:template@324:13
 keys  key=alias:DC@318:26<VC3<long>> root[0]=IC<bool, __is_constructible(VC3<long>)>
 keys  key=alias:DC@318:26<VC3<long>> unaccounted-misses=1
+keys  key=alias:DC@318:26<VC3<long>> miss-at=318:40 reason=miss-in-trait
 keys  key=alias:DD@319:26<VD2<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:DD@319:26<VD2<long>> place=written:template@326:13
 keys  key=alias:DD@319:26<VD2<long>> root[0]=IC<bool, __is_destructible(VD2<long>)>
 keys  key=alias:DD@319:26<VD2<long>> unaccounted-misses=1
+keys  key=alias:DD@319:26<VD2<long>> miss-at=319:40 reason=miss-in-trait
 keys  key=alias:HdA@259:68<char, Other> rows=0 unaccounted=1 cert=0
 keys  key=alias:HdA@259:68<char, Other> place=subst:alias:UHdA@265:26<char>
 keys  key=alias:HdA@259:68<char, Other> root[0]=Other
 keys  key=alias:HdA@259:68<char, Other> unaccounted-misses=1
+keys  key=alias:HdA@259:68<char, Other> miss-at=259:68 reason=miss-in-key
 keys  key=alias:MemOwn@108:26<S8<long>> rows=1 unaccounted=0 cert=1
 keys  key=alias:MemOwn@108:26<S8<long>> place=written:template@111:13
 keys  key=alias:MemOwn@108:26<S8<long>> made=spec:108:47-108:50 type 'own' -> S8<long>::own@109:53 spec=MemOwn@108:26
@@ -949,6 +965,7 @@ keys  key=alias:Mv@44:26<SV<long>> place=written:template@63:12
 keys  key=alias:Mv@44:26<SV<long>> made=spec:44:42-44:43 expr 'v' -> OB::v@36:34 spec=Mv@44:26 naming=SV<long>@52:27
 keys  key=alias:Mv@44:26<SV<long>> root[0]=IC<int, SV<long>::v>
 keys  key=alias:Mv@44:26<SV<long>> unaccounted-misses=1
+keys  key=alias:Mv@44:26<SV<long>> miss-at=44:26 reason=miss-in-key
 keys  key=alias:Mv@44:26<SVC<long>> rows=1 unaccounted=0 cert=1
 keys  key=alias:Mv@44:26<SVC<long>> place=written:template@94:12
 keys  key=alias:Mv@44:26<SVC<long>> made=spec:44:42-44:43 expr 'v' -> MB::v@35:34 spec=Mv@44:26 naming=SVC<long>@83:27
@@ -962,26 +979,31 @@ keys  key=alias:Mv@44:26<SVb<long>> place=written:template@74:12
 keys  key=alias:Mv@44:26<SVb<long>> made=spec:44:42-44:43 expr 'v' -> OB::v@36:34 spec=Mv@44:26 naming=SVb<long>@70:27
 keys  key=alias:Mv@44:26<SVb<long>> root[0]=IC<int, SVb<long>::v>
 keys  key=alias:Mv@44:26<SVb<long>> unaccounted-misses=1
+keys  key=alias:Mv@44:26<SVb<long>> miss-at=44:26 reason=miss-in-key
 keys  key=alias:NoexW@122:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:NoexW@122:26<int> place=unplaced reason=class-definition
 keys  key=alias:NoexW@122:26<int> root[0]=Pick<noexcept(W<int>()), unsigned char, unsigned long>
 keys  key=alias:NoexW@122:26<int> unaccounted-misses=1
+keys  key=alias:NoexW@122:26<int> miss-at=122:39 reason=miss-in-value
 keys  key=alias:NoexW@122:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:NoexW@122:26<long> place=unplaced reason=class-definition
 keys  key=alias:NoexW@122:26<long> root[0]=Pick<noexcept(W<long>()), unsigned char, unsigned long>
 keys  key=alias:NoexW@122:26<long> unaccounted-misses=1
+keys  key=alias:NoexW@122:26<long> miss-at=122:39 reason=miss-in-value
 keys  key=alias:Pk@142:26<D10> rows=1 unaccounted=1 cert=0
 keys  key=alias:Pk@142:26<D10> place=written:template@144:12
 keys  key=alias:Pk@142:26<D10> made=spec:142:40-142:44 expr 'pick' -> pick@141:7 spec=Pk@142:26 how=both adl-ns=:: adl-cls=D10@60:8,S10@49:27,Other@34:8 adl-bring=::<-D10@60:8,S10@49:27,Other@34:8 routes=ord(::->pick@141:7),adl-ns(::->pick@141:7)
 keys  key=alias:Pk@142:26<D10> made=tokenless:142:50  builtin-conversion -> (builtin) in=Pk@142:26 spec=Pk@142:26 how=builtin
 keys  key=alias:Pk@142:26<D10> root[0]=decltype(pick((D10 *)0))
 keys  key=alias:Pk@142:26<D10> unaccounted-misses=1
+keys  key=alias:Pk@142:26<D10> miss-at=142:26 reason=miss-in-key
 keys  key=alias:Pk@142:26<S10<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:Pk@142:26<S10<long>> place=written:template@143:12
 keys  key=alias:Pk@142:26<S10<long>> made=spec:142:40-142:44 expr 'pick' -> pick@141:7 spec=Pk@142:26 how=both adl-ns=:: adl-cls=S10@49:27,Other@34:8 adl-bring=::<-S10@49:27,Other@34:8 routes=ord(::->pick@141:7),adl-ns(::->pick@141:7)
 keys  key=alias:Pk@142:26<S10<long>> made=tokenless:142:50  builtin-conversion -> (builtin) in=Pk@142:26 spec=Pk@142:26 how=builtin
 keys  key=alias:Pk@142:26<S10<long>> root[0]=decltype(pick((S10<long> *)0))
 keys  key=alias:Pk@142:26<S10<long>> unaccounted-misses=1
+keys  key=alias:Pk@142:26<S10<long>> miss-at=142:26 reason=miss-in-key
 keys  key=alias:Pk@142:26<S10C<long>> rows=1 unaccounted=0 cert=1
 keys  key=alias:Pk@142:26<S10C<long>> place=written:template@145:12
 keys  key=alias:Pk@142:26<S10C<long>> made=spec:142:40-142:44 expr 'pick' -> pick@140:6 spec=Pk@142:26 how=both adl-ns=:: adl-cls=S10C@80:27,Meta@33:8 adl-bring=::<-S10C@80:27,Meta@33:8 routes=ord(::->pick@140:6),adl-ns(::->pick@140:6)
@@ -995,6 +1017,7 @@ keys  key=alias:RAdl@185:26<Bi<long>> made=spec:185:47-185:49 expr 'dv' -> dv<Bi
 keys  key=alias:RAdl@185:26<Bi<long>> made=tokenless:185:47  builtin-conversion -> (builtin) in=RAdl@185:26 spec=RAdl@185:26 how=builtin
 keys  key=alias:RAdl@185:26<Bi<long>> root[0]=decltype(adlf(dv<Bi<long> &>()))
 keys  key=alias:RAdl@185:26<Bi<long>> unaccounted-misses=1
+keys  key=alias:RAdl@185:26<Bi<long>> miss-at=185:26 reason=miss-in-key
 keys  key=alias:RAdl@185:26<Bk<long>> rows=2 unaccounted=1 cert=0
 keys  key=alias:RAdl@185:26<Bk<long>> place=written:template@211:13
 keys  key=alias:RAdl@185:26<Bk<long>> made=spec:185:42-185:46 expr 'adlf' -> bo::adlf@172:16 spec=RAdl@185:26 how=adl adl-ns=::,bo@169:11 adl-cls=Bk@190:27,bo::BOB@170:8 adl-bring=::<-Bk@190:27;bo@169:11<-bo::BOB@170:8 routes=adl-friend(bo::BOB@170:8->bo::adlf@172:16)
@@ -1002,6 +1025,7 @@ keys  key=alias:RAdl@185:26<Bk<long>> made=spec:185:47-185:49 expr 'dv' -> dv<Bk
 keys  key=alias:RAdl@185:26<Bk<long>> made=tokenless:185:47  builtin-conversion -> (builtin) in=RAdl@185:26 spec=RAdl@185:26 how=builtin
 keys  key=alias:RAdl@185:26<Bk<long>> root[0]=decltype(adlf(dv<Bk<long> &>()))
 keys  key=alias:RAdl@185:26<Bk<long>> unaccounted-misses=1
+keys  key=alias:RAdl@185:26<Bk<long>> miss-at=185:26 reason=miss-in-key
 keys  key=alias:RAdt@186:26<BCk<long>> rows=2 unaccounted=0 cert=1
 keys  key=alias:RAdt@186:26<BCk<long>> place=written:template@241:13
 keys  key=alias:RAdt@186:26<BCk<long>> made=spec:186:42-186:46 expr 'adlt' -> bm::adlt<BCk<long>>@166:34 found=bm::adlt@166:34 spec=RAdt@186:26 how=adl adl-ns=::,bm@161:11 adl-cls=BCk@193:27,bm::BMB@162:8 adl-bring=::<-BCk@193:27;bm@161:11<-bm::BMB@162:8 routes=adl-friend(bm::BMB@162:8->bm::adlt@166:34)
@@ -1013,24 +1037,28 @@ keys  key=alias:RAdt@186:26<BDn<long>> made=spec:186:42-186:46 expr 'adlt' -> bo
 keys  key=alias:RAdt@186:26<BDn<long>> made=spec:186:47-186:49 expr 'dv' -> dv<BDn<long> &>@176:24 found=dv@176:24 spec=RAdt@186:26 adl-ns= routes=ord(::->dv@176:24)
 keys  key=alias:RAdt@186:26<BDn<long>> root[0]=decltype(adlt(dv<BDn<long> &>()))
 keys  key=alias:RAdt@186:26<BDn<long>> unaccounted-misses=1
+keys  key=alias:RAdt@186:26<BDn<long>> miss-at=186:26 reason=miss-in-key
 keys  key=alias:RAdt@186:26<BDnt> rows=2 unaccounted=1 cert=0
 keys  key=alias:RAdt@186:26<BDnt> place=written:template@235:13
 keys  key=alias:RAdt@186:26<BDnt> made=spec:186:42-186:46 expr 'adlt' -> bo::adlt<BDnt>@173:35 found=bo::adlt@173:35 spec=RAdt@186:26 how=adl adl-ns=::,bo@169:11 adl-cls=BDnt@206:8,Bi@191:27,bo::BOB@170:8 adl-bring=::<-BDnt@206:8,Bi@191:27;bo@169:11<-bo::BOB@170:8 routes=adl-friend(bo::BOB@170:8->bo::adlt@173:35)
 keys  key=alias:RAdt@186:26<BDnt> made=spec:186:47-186:49 expr 'dv' -> dv<BDnt &>@176:24 found=dv@176:24 spec=RAdt@186:26 adl-ns= routes=ord(::->dv@176:24)
 keys  key=alias:RAdt@186:26<BDnt> root[0]=decltype(adlt(dv<BDnt &>()))
 keys  key=alias:RAdt@186:26<BDnt> unaccounted-misses=1
+keys  key=alias:RAdt@186:26<BDnt> miss-at=186:26 reason=miss-in-key
 keys  key=alias:RAdt@186:26<BOut<long>::In> rows=2 unaccounted=1 cert=0
 keys  key=alias:RAdt@186:26<BOut<long>::In> place=written:template@232:13
 keys  key=alias:RAdt@186:26<BOut<long>::In> made=spec:186:42-186:46 expr 'adlt' -> bo::adlt<BOut<long>::In>@173:35 found=bo::adlt@173:35 spec=RAdt@186:26 how=adl adl-ns=::,bo@169:11 adl-cls=BOut<long>::In@205:41,BOut@205:27,bo::BOB@170:8 adl-bring=::<-BOut<long>::In@205:41,BOut@205:27;bo@169:11<-bo::BOB@170:8 routes=adl-friend(bo::BOB@170:8->bo::adlt@173:35)
 keys  key=alias:RAdt@186:26<BOut<long>::In> made=spec:186:47-186:49 expr 'dv' -> dv<BOut<long>::In &>@176:24 found=dv@176:24 spec=RAdt@186:26 adl-ns= routes=ord(::->dv@176:24)
 keys  key=alias:RAdt@186:26<BOut<long>::In> root[0]=decltype(adlt(dv<BOut<long>::In &>()))
 keys  key=alias:RAdt@186:26<BOut<long>::In> unaccounted-misses=1
+keys  key=alias:RAdt@186:26<BOut<long>::In> miss-at=186:26 reason=miss-in-key
 keys  key=alias:RAdt@186:26<BPs<long>> rows=2 unaccounted=1 cert=0
 keys  key=alias:RAdt@186:26<BPs<long>> place=written:template@229:13
 keys  key=alias:RAdt@186:26<BPs<long>> made=spec:186:42-186:46 expr 'adlt' -> bo::adlt<BPs<long>>@173:35 found=bo::adlt@173:35 spec=RAdt@186:26 how=adl adl-ns=::,bo@169:11 adl-cls=BPs@201:27,bo::BOB@170:8 adl-bring=::<-BPs@201:27;bo@169:11<-bo::BOB@170:8 routes=adl-friend(bo::BOB@170:8->bo::adlt@173:35)
 keys  key=alias:RAdt@186:26<BPs<long>> made=spec:186:47-186:49 expr 'dv' -> dv<BPs<long> &>@176:24 found=dv@176:24 spec=RAdt@186:26 adl-ns= routes=ord(::->dv@176:24)
 keys  key=alias:RAdt@186:26<BPs<long>> root[0]=decltype(adlt(dv<BPs<long> &>()))
 keys  key=alias:RAdt@186:26<BPs<long>> unaccounted-misses=1
+keys  key=alias:RAdt@186:26<BPs<long>> miss-at=186:26 reason=miss-in-key
 keys  key=alias:RAdt@186:26<BPsC<long>> rows=2 unaccounted=0 cert=1
 keys  key=alias:RAdt@186:26<BPsC<long>> place=written:template@244:13
 keys  key=alias:RAdt@186:26<BPsC<long>> made=spec:186:42-186:46 expr 'adlt' -> bm::adlt<BPsC<long>>@166:34 found=bm::adlt@166:34 spec=RAdt@186:26 how=adl adl-ns=::,bm@161:11 adl-cls=BPsC@204:27,bm::BMB@162:8 adl-bring=::<-BPsC@204:27;bm@161:11<-bm::BMB@162:8 routes=adl-friend(bm::BMB@162:8->bm::adlt@166:34)
@@ -1042,18 +1070,21 @@ keys  key=alias:RAdt@186:26<Bi<long>> made=spec:186:42-186:46 expr 'adlt' -> bo:
 keys  key=alias:RAdt@186:26<Bi<long>> made=spec:186:47-186:49 expr 'dv' -> dv<Bi<long> &>@176:24 found=dv@176:24 spec=RAdt@186:26 adl-ns= routes=ord(::->dv@176:24)
 keys  key=alias:RAdt@186:26<Bi<long>> root[0]=decltype(adlt(dv<Bi<long> &>()))
 keys  key=alias:RAdt@186:26<Bi<long>> unaccounted-misses=1
+keys  key=alias:RAdt@186:26<Bi<long>> miss-at=186:26 reason=miss-in-key
 keys  key=alias:RAdt@186:26<Bk<long>> rows=2 unaccounted=1 cert=0
 keys  key=alias:RAdt@186:26<Bk<long>> place=written:template@212:13
 keys  key=alias:RAdt@186:26<Bk<long>> made=spec:186:42-186:46 expr 'adlt' -> bo::adlt<Bk<long>>@173:35 found=bo::adlt@173:35 spec=RAdt@186:26 how=adl adl-ns=::,bo@169:11 adl-cls=Bk@190:27,bo::BOB@170:8 adl-bring=::<-Bk@190:27;bo@169:11<-bo::BOB@170:8 routes=adl-friend(bo::BOB@170:8->bo::adlt@173:35)
 keys  key=alias:RAdt@186:26<Bk<long>> made=spec:186:47-186:49 expr 'dv' -> dv<Bk<long> &>@176:24 found=dv@176:24 spec=RAdt@186:26 adl-ns= routes=ord(::->dv@176:24)
 keys  key=alias:RAdt@186:26<Bk<long>> root[0]=decltype(adlt(dv<Bk<long> &>()))
 keys  key=alias:RAdt@186:26<Bk<long>> unaccounted-misses=1
+keys  key=alias:RAdt@186:26<Bk<long>> miss-at=186:26 reason=miss-in-key
 keys  key=alias:RAdt@186:26<Bm<long>> rows=2 unaccounted=1 cert=0
 keys  key=alias:RAdt@186:26<Bm<long>> place=written:template@223:13
 keys  key=alias:RAdt@186:26<Bm<long>> made=spec:186:42-186:46 expr 'adlt' -> bo::adlt<Bm<long>>@173:35 found=bo::adlt@173:35 spec=RAdt@186:26 how=adl adl-ns=::,bo@169:11 adl-cls=Bm@192:27,bo::BOB@170:8 adl-bring=::<-Bm@192:27;bo@169:11<-bo::BOB@170:8 routes=adl-friend(bo::BOB@170:8->bo::adlt@173:35)
 keys  key=alias:RAdt@186:26<Bm<long>> made=spec:186:47-186:49 expr 'dv' -> dv<Bm<long> &>@176:24 found=dv@176:24 spec=RAdt@186:26 adl-ns= routes=ord(::->dv@176:24)
 keys  key=alias:RAdt@186:26<Bm<long>> root[0]=decltype(adlt(dv<Bm<long> &>()))
 keys  key=alias:RAdt@186:26<Bm<long>> unaccounted-misses=1
+keys  key=alias:RAdt@186:26<Bm<long>> miss-at=186:26 reason=miss-in-key
 keys  key=alias:RBo@182:26<BCk<long>> rows=0 unaccounted=0 cert=1
 keys  key=alias:RBo@182:26<BCk<long>> place=written:template@239:13
 keys  key=alias:RBo@182:26<BCk<long>> root[0]=IC<bool, __is_base_of(bm::BMB, BCk<long>)>
@@ -1061,40 +1092,49 @@ keys  key=alias:RBo@182:26<BDn<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:RBo@182:26<BDn<long>> place=written:template@225:13
 keys  key=alias:RBo@182:26<BDn<long>> root[0]=IC<bool, __is_base_of(bm::BMB, BDn<long>)>
 keys  key=alias:RBo@182:26<BDn<long>> unaccounted-misses=1
+keys  key=alias:RBo@182:26<BDn<long>> miss-at=182:41 reason=miss-in-trait
 keys  key=alias:RBo@182:26<BDnt> rows=0 unaccounted=1 cert=0
 keys  key=alias:RBo@182:26<BDnt> place=written:template@234:13
 keys  key=alias:RBo@182:26<BDnt> root[0]=IC<bool, __is_base_of(bm::BMB, BDnt)>
 keys  key=alias:RBo@182:26<BDnt> unaccounted-misses=1
+keys  key=alias:RBo@182:26<BDnt> miss-at=182:41 reason=miss-in-trait
 keys  key=alias:RBo@182:26<BOut<long>::In> rows=0 unaccounted=1 cert=0
 keys  key=alias:RBo@182:26<BOut<long>::In> place=written:template@231:13
 keys  key=alias:RBo@182:26<BOut<long>::In> root[0]=IC<bool, __is_base_of(bm::BMB, BOut<long>::In)>
 keys  key=alias:RBo@182:26<BOut<long>::In> unaccounted-misses=1
+keys  key=alias:RBo@182:26<BOut<long>::In> miss-at=182:41 reason=miss-in-trait
 keys  key=alias:RBo@182:26<BPs<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:RBo@182:26<BPs<long>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:RBo@182:26<BPs<long>> delegation=partial:BSel@200:27<long, void>
 keys  key=alias:RBo@182:26<BPs<long>> place=written:template@228:13
 keys  key=alias:RBo@182:26<BPs<long>> root[0]=IC<bool, __is_base_of(bm::BMB, BPs<long>)>
 keys  key=alias:RBo@182:26<BPs<long>> unaccounted-misses=1
+keys  key=alias:RBo@182:26<BPs<long>> miss-at=182:41 reason=miss-in-trait
 keys  key=alias:RBo@182:26<Bi<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:RBo@182:26<Bi<long>> place=written:template@215:13
 keys  key=alias:RBo@182:26<Bi<long>> root[0]=IC<bool, __is_base_of(bm::BMB, Bi<long>)>
 keys  key=alias:RBo@182:26<Bi<long>> unaccounted-misses=1
+keys  key=alias:RBo@182:26<Bi<long>> miss-at=182:41 reason=miss-in-trait
 keys  key=alias:RBo@182:26<Bk<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:RBo@182:26<Bk<long>> place=written:template@208:13
 keys  key=alias:RBo@182:26<Bk<long>> root[0]=IC<bool, __is_base_of(bm::BMB, Bk<long>)>
 keys  key=alias:RBo@182:26<Bk<long>> unaccounted-misses=1
+keys  key=alias:RBo@182:26<Bk<long>> miss-at=182:41 reason=miss-in-trait
 keys  key=alias:RBo@182:26<Bm<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:RBo@182:26<Bm<long>> place=written:template@222:13
 keys  key=alias:RBo@182:26<Bm<long>> root[0]=IC<bool, __is_base_of(bm::BMB, Bm<long>)>
 keys  key=alias:RBo@182:26<Bm<long>> unaccounted-misses=1
+keys  key=alias:RBo@182:26<Bm<long>> miss-at=182:41 reason=miss-in-trait
 keys  key=alias:RCp@184:26<Bi<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:RCp@184:26<Bi<long>> place=written:template@217:13
 keys  key=alias:RCp@184:26<Bi<long>> root[0]=IC<bool, __is_convertible(Bi<long> *, bm::BMB *)>
 keys  key=alias:RCp@184:26<Bi<long>> unaccounted-misses=1
+keys  key=alias:RCp@184:26<Bi<long>> miss-at=184:41 reason=miss-in-trait
 keys  key=alias:RCp@184:26<Bk<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:RCp@184:26<Bk<long>> place=written:template@210:13
 keys  key=alias:RCp@184:26<Bk<long>> root[0]=IC<bool, __is_convertible(Bk<long> *, bm::BMB *)>
 keys  key=alias:RCp@184:26<Bk<long>> unaccounted-misses=1
+keys  key=alias:RCp@184:26<Bk<long>> miss-at=184:41 reason=miss-in-trait
 keys  key=alias:RCv@183:26<BCk<long>> rows=0 unaccounted=0 cert=1
 keys  key=alias:RCv@183:26<BCk<long>> place=written:template@240:13
 keys  key=alias:RCv@183:26<BCk<long>> root[0]=IC<bool, __is_convertible(BCk<long>, Meta)>
@@ -1102,10 +1142,12 @@ keys  key=alias:RCv@183:26<Bi<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:RCv@183:26<Bi<long>> place=written:template@216:13
 keys  key=alias:RCv@183:26<Bi<long>> root[0]=IC<bool, __is_convertible(Bi<long>, Meta)>
 keys  key=alias:RCv@183:26<Bi<long>> unaccounted-misses=1
+keys  key=alias:RCv@183:26<Bi<long>> miss-at=183:41 reason=miss-in-trait
 keys  key=alias:RCv@183:26<Bk<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:RCv@183:26<Bk<long>> place=written:template@209:13
 keys  key=alias:RCv@183:26<Bk<long>> root[0]=IC<bool, __is_convertible(Bk<long>, Meta)>
 keys  key=alias:RCv@183:26<Bk<long>> unaccounted-misses=1
+keys  key=alias:RCv@183:26<Bk<long>> miss-at=183:41 reason=miss-in-trait
 keys  key=alias:RG@283:26<VF<long>> rows=2 unaccounted=0 cert=1
 keys  key=alias:RG@283:26<VF<long>> delegation=sat:VF<long>::g@288:66<long>
 keys  key=alias:RG@283:26<VF<long>> place=written:template@297:13
@@ -1129,27 +1171,32 @@ keys  key=alias:RIc@187:26<Bi<long>> made=spec:187:41-187:44 expr 'icf' -> icf@1
 keys  key=alias:RIc@187:26<Bi<long>> made=spec:187:45-187:47 expr 'dv' -> dv<Bi<long> &>@176:24 found=dv@176:24 spec=RIc@187:26 adl-ns= routes=ord(::->dv@176:24)
 keys  key=alias:RIc@187:26<Bi<long>> root[0]=decltype(icf(dv<Bi<long> &>()))
 keys  key=alias:RIc@187:26<Bi<long>> unaccounted-misses=1
+keys  key=alias:RIc@187:26<Bi<long>> miss-at=187:26 reason=miss-in-key
 keys  key=alias:RIc@187:26<Bk<long>> rows=2 unaccounted=1 cert=0
 keys  key=alias:RIc@187:26<Bk<long>> place=written:template@213:13
 keys  key=alias:RIc@187:26<Bk<long>> made=spec:187:41-187:44 expr 'icf' -> icf@180:7 spec=RIc@187:26 how=both adl-ns=::,bo@169:11 adl-cls=Bk@190:27,bo::BOB@170:8 adl-bring=::<-Bk@190:27;bo@169:11<-bo::BOB@170:8 routes=ord(::->icf@180:7),adl-ns(::->icf@180:7)
 keys  key=alias:RIc@187:26<Bk<long>> made=spec:187:45-187:47 expr 'dv' -> dv<Bk<long> &>@176:24 found=dv@176:24 spec=RIc@187:26 adl-ns= routes=ord(::->dv@176:24)
 keys  key=alias:RIc@187:26<Bk<long>> root[0]=decltype(icf(dv<Bk<long> &>()))
 keys  key=alias:RIc@187:26<Bk<long>> unaccounted-misses=1
+keys  key=alias:RIc@187:26<Bk<long>> miss-at=187:26 reason=miss-in-key
 keys  key=alias:RO@282:26<VC2<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:RO@282:26<VC2<long>> place=written:template@321:13
 keys  key=alias:RO@282:26<VC2<long>> made=spec:282:43-282:46 type 'own' -> VC2<long>::own@306:9 spec=RO@282:26
 keys  key=alias:RO@282:26<VC2<long>> root[0]=typename VC2<long>::own
 keys  key=alias:RO@282:26<VC2<long>> unaccounted-misses=1
+keys  key=alias:RO@282:26<VC2<long>> miss-at=282:26 reason=miss-in-key
 keys  key=alias:RO@282:26<VC3<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:RO@282:26<VC3<long>> place=written:template@323:13
 keys  key=alias:RO@282:26<VC3<long>> made=spec:282:43-282:46 type 'own' -> VC3<long>::own@310:9 spec=RO@282:26
 keys  key=alias:RO@282:26<VC3<long>> root[0]=typename VC3<long>::own
 keys  key=alias:RO@282:26<VC3<long>> unaccounted-misses=1
+keys  key=alias:RO@282:26<VC3<long>> miss-at=282:26 reason=miss-in-key
 keys  key=alias:RO@282:26<VD2<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:RO@282:26<VD2<long>> place=written:template@325:13
 keys  key=alias:RO@282:26<VD2<long>> made=spec:282:43-282:46 type 'own' -> VD2<long>::own@314:9 spec=RO@282:26
 keys  key=alias:RO@282:26<VD2<long>> root[0]=typename VD2<long>::own
 keys  key=alias:RO@282:26<VD2<long>> unaccounted-misses=1
+keys  key=alias:RO@282:26<VD2<long>> miss-at=282:26 reason=miss-in-key
 keys  key=alias:RO@282:26<VD<long>> rows=1 unaccounted=0 cert=1
 keys  key=alias:RO@282:26<VD<long>> place=written:template@296:13
 keys  key=alias:RO@282:26<VD<long>> made=spec:282:43-282:46 type 'own' -> VD<long>::own@290:53 spec=RO@282:26
@@ -1201,6 +1248,7 @@ keys  key=alias:RPtr@181:26<BDn<long>> made=tokenless:181:48  builtin-conversion
 keys  key=alias:RPtr@181:26<BDn<long>> made=tokenless:181:65  builtin-conversion -> (builtin) in=RPtr@181:26 spec=RPtr@181:26 how=builtin
 keys  key=alias:RPtr@181:26<BDn<long>> root[0]=decltype(bpick(static_cast<BDn<long> *>(nullptr)))
 keys  key=alias:RPtr@181:26<BDn<long>> unaccounted-misses=1
+keys  key=alias:RPtr@181:26<BDn<long>> miss-at=181:26 reason=miss-in-key
 keys  key=alias:RPtr@181:26<BDnt> rows=1 unaccounted=1 cert=0
 keys  key=alias:RPtr@181:26<BDnt> place=written:template@233:13
 keys  key=alias:RPtr@181:26<BDnt> made=spec:181:42-181:47 expr 'bpick' -> bpick@178:7 spec=RPtr@181:26 how=both adl-ns=::,bo@169:11 adl-cls=BDnt@206:8,Bi@191:27,bo::BOB@170:8 adl-bring=::<-BDnt@206:8,Bi@191:27;bo@169:11<-bo::BOB@170:8 routes=ord(::->bpick@178:7),adl-ns(::->bpick@178:7)
@@ -1208,6 +1256,7 @@ keys  key=alias:RPtr@181:26<BDnt> made=tokenless:181:48  builtin-conversion -> (
 keys  key=alias:RPtr@181:26<BDnt> made=tokenless:181:65  builtin-conversion -> (builtin) in=RPtr@181:26 spec=RPtr@181:26 how=builtin
 keys  key=alias:RPtr@181:26<BDnt> root[0]=decltype(bpick(static_cast<BDnt *>(nullptr)))
 keys  key=alias:RPtr@181:26<BDnt> unaccounted-misses=1
+keys  key=alias:RPtr@181:26<BDnt> miss-at=181:26 reason=miss-in-key
 keys  key=alias:RPtr@181:26<BOut<long>::In> rows=1 unaccounted=1 cert=0
 keys  key=alias:RPtr@181:26<BOut<long>::In> place=written:template@230:13
 keys  key=alias:RPtr@181:26<BOut<long>::In> made=spec:181:42-181:47 expr 'bpick' -> bpick@178:7 spec=RPtr@181:26 how=both adl-ns=::,bo@169:11 adl-cls=BOut<long>::In@205:41,BOut@205:27,bo::BOB@170:8 adl-bring=::<-BOut<long>::In@205:41,BOut@205:27;bo@169:11<-bo::BOB@170:8 routes=ord(::->bpick@178:7),adl-ns(::->bpick@178:7)
@@ -1215,6 +1264,7 @@ keys  key=alias:RPtr@181:26<BOut<long>::In> made=tokenless:181:48  builtin-conve
 keys  key=alias:RPtr@181:26<BOut<long>::In> made=tokenless:181:65  builtin-conversion -> (builtin) in=RPtr@181:26 spec=RPtr@181:26 how=builtin
 keys  key=alias:RPtr@181:26<BOut<long>::In> root[0]=decltype(bpick(static_cast<BOut<long>::In *>(nullptr)))
 keys  key=alias:RPtr@181:26<BOut<long>::In> unaccounted-misses=1
+keys  key=alias:RPtr@181:26<BOut<long>::In> miss-at=181:26 reason=miss-in-key
 keys  key=alias:RPtr@181:26<BPs<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:RPtr@181:26<BPs<long>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:RPtr@181:26<BPs<long>> delegation=partial:BSel@200:27<long, void>
@@ -1224,6 +1274,7 @@ keys  key=alias:RPtr@181:26<BPs<long>> made=tokenless:181:48  builtin-conversion
 keys  key=alias:RPtr@181:26<BPs<long>> made=tokenless:181:65  builtin-conversion -> (builtin) in=RPtr@181:26 spec=RPtr@181:26 how=builtin
 keys  key=alias:RPtr@181:26<BPs<long>> root[0]=decltype(bpick(static_cast<BPs<long> *>(nullptr)))
 keys  key=alias:RPtr@181:26<BPs<long>> unaccounted-misses=1
+keys  key=alias:RPtr@181:26<BPs<long>> miss-at=181:26 reason=miss-in-key
 keys  key=alias:RPtr@181:26<Bi<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:RPtr@181:26<Bi<long>> place=written:template@214:13
 keys  key=alias:RPtr@181:26<Bi<long>> made=spec:181:42-181:47 expr 'bpick' -> bpick@178:7 spec=RPtr@181:26 how=both adl-ns=::,bo@169:11 adl-cls=Bi@191:27,bo::BOB@170:8 adl-bring=::<-Bi@191:27;bo@169:11<-bo::BOB@170:8 routes=ord(::->bpick@178:7),adl-ns(::->bpick@178:7)
@@ -1231,6 +1282,7 @@ keys  key=alias:RPtr@181:26<Bi<long>> made=tokenless:181:48  builtin-conversion 
 keys  key=alias:RPtr@181:26<Bi<long>> made=tokenless:181:65  builtin-conversion -> (builtin) in=RPtr@181:26 spec=RPtr@181:26 how=builtin
 keys  key=alias:RPtr@181:26<Bi<long>> root[0]=decltype(bpick(static_cast<Bi<long> *>(nullptr)))
 keys  key=alias:RPtr@181:26<Bi<long>> unaccounted-misses=1
+keys  key=alias:RPtr@181:26<Bi<long>> miss-at=181:26 reason=miss-in-key
 keys  key=alias:RPtr@181:26<Bk<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:RPtr@181:26<Bk<long>> place=written:template@207:13
 keys  key=alias:RPtr@181:26<Bk<long>> made=spec:181:42-181:47 expr 'bpick' -> bpick@178:7 spec=RPtr@181:26 how=both adl-ns=::,bo@169:11 adl-cls=Bk@190:27,bo::BOB@170:8 adl-bring=::<-Bk@190:27;bo@169:11<-bo::BOB@170:8 routes=ord(::->bpick@178:7),adl-ns(::->bpick@178:7)
@@ -1238,6 +1290,7 @@ keys  key=alias:RPtr@181:26<Bk<long>> made=tokenless:181:48  builtin-conversion 
 keys  key=alias:RPtr@181:26<Bk<long>> made=tokenless:181:65  builtin-conversion -> (builtin) in=RPtr@181:26 spec=RPtr@181:26 how=builtin
 keys  key=alias:RPtr@181:26<Bk<long>> root[0]=decltype(bpick(static_cast<Bk<long> *>(nullptr)))
 keys  key=alias:RPtr@181:26<Bk<long>> unaccounted-misses=1
+keys  key=alias:RPtr@181:26<Bk<long>> miss-at=181:26 reason=miss-in-key
 keys  key=alias:RPtr@181:26<Bm<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:RPtr@181:26<Bm<long>> place=written:template@221:13
 keys  key=alias:RPtr@181:26<Bm<long>> made=spec:181:42-181:47 expr 'bpick' -> bpick@178:7 spec=RPtr@181:26 how=both adl-ns=::,bo@169:11 adl-cls=Bm@192:27,bo::BOB@170:8 adl-bring=::<-Bm@192:27;bo@169:11<-bo::BOB@170:8 routes=ord(::->bpick@178:7),adl-ns(::->bpick@178:7)
@@ -1245,21 +1298,25 @@ keys  key=alias:RPtr@181:26<Bm<long>> made=tokenless:181:48  builtin-conversion 
 keys  key=alias:RPtr@181:26<Bm<long>> made=tokenless:181:65  builtin-conversion -> (builtin) in=RPtr@181:26 spec=RPtr@181:26 how=builtin
 keys  key=alias:RPtr@181:26<Bm<long>> root[0]=decltype(bpick(static_cast<Bm<long> *>(nullptr)))
 keys  key=alias:RPtr@181:26<Bm<long>> unaccounted-misses=1
+keys  key=alias:RPtr@181:26<Bm<long>> miss-at=181:26 reason=miss-in-key
 keys  key=alias:RV@189:26<Bi<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:RV@189:26<Bi<long>> place=written:template@237:13
 keys  key=alias:RV@189:26<Bi<long>> made=spec:189:42-189:43 expr 'v' -> bo::BOB::v@171:24 spec=RV@189:26 naming=Bi<long>@191:27
 keys  key=alias:RV@189:26<Bi<long>> root[0]=IC<int, Bi<long>::v>
 keys  key=alias:RV@189:26<Bi<long>> unaccounted-misses=1
+keys  key=alias:RV@189:26<Bi<long>> miss-at=189:26 reason=miss-in-key
 keys  key=alias:RV@189:26<Bk<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:RV@189:26<Bk<long>> place=written:template@236:13
 keys  key=alias:RV@189:26<Bk<long>> made=spec:189:42-189:43 expr 'v' -> bo::BOB::v@171:24 spec=RV@189:26 naming=Bk<long>@190:27
 keys  key=alias:RV@189:26<Bk<long>> root[0]=IC<int, Bk<long>::v>
 keys  key=alias:RV@189:26<Bk<long>> unaccounted-misses=1
+keys  key=alias:RV@189:26<Bk<long>> miss-at=189:26 reason=miss-in-key
 keys  key=alias:UHdA@265:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:UHdA@265:26<char> delegation=alias:HdA@259:68<char, Other>
 keys  key=alias:UHdA@265:26<char> place=written:template@271:13
 keys  key=alias:UHdA@265:26<char> root[0]=HdA<char>
 keys  key=alias:UHdA@265:26<char> unaccounted-misses=1
+keys  key=alias:UHdA@265:26<char> miss-at=265:26 reason=miss-in-key
 keys  key=alias:UHdAc@266:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:UHdAc@266:26<char> place=written:template@272:13
 keys  key=alias:UHdAc@266:26<char> root[0]=HdAc<char>
@@ -1268,6 +1325,7 @@ keys  key=alias:UHdF@263:26<char> place=written:template@269:13
 keys  key=alias:UHdF@263:26<char> made=spec:263:42-263:45 expr 'hdf' -> hdf<char, Other>@257:64 found=hdf@257:64 spec=UHdF@263:26 adl-ns= routes=ord(::->hdf@257:64)
 keys  key=alias:UHdF@263:26<char> root[0]=decltype(hdf<char>())
 keys  key=alias:UHdF@263:26<char> unaccounted-misses=1
+keys  key=alias:UHdF@263:26<char> miss-at=263:26 reason=miss-in-key
 keys  key=alias:UHdFc@264:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:UHdFc@264:26<char> place=written:template@270:13
 keys  key=alias:UHdFc@264:26<char> made=spec:264:43-264:47 expr 'hdfc' -> hdfc<char, Meta>@258:65 found=hdfc@258:65 spec=UHdFc@264:26 adl-ns= routes=ord(::->hdfc@258:65)
@@ -1277,6 +1335,7 @@ keys  key=alias:UHdP@261:26<char> place=written:template@267:13
 keys  key=alias:UHdP@261:26<char> made=spec:261:50-261:54 type 'type' -> HdP<char>::type@255:81 spec=UHdP@261:26
 keys  key=alias:UHdP@261:26<char> root[0]=typename HdP<char>::type
 keys  key=alias:UHdP@261:26<char> unaccounted-misses=1
+keys  key=alias:UHdP@261:26<char> miss-at=261:26 reason=miss-in-key
 keys  key=alias:UHdPc@262:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:UHdPc@262:26<char> place=written:template@268:13
 keys  key=alias:UHdPc@262:26<char> made=spec:262:52-262:56 type 'type' -> HdPc<char>::type@256:83 spec=UHdPc@262:26
@@ -1308,6 +1367,7 @@ keys  key=base-clause:BPs@201:27<long> place=spec:expr@186:42 in=RAdt@186:26
 keys  key=base-clause:BPs@201:27<long> place=subst:alias:RBo@182:26<BPs<long>>
 keys  key=base-clause:BPs@201:27<long> root[0]=BSel<long>::type
 keys  key=base-clause:BPs@201:27<long> unaccounted-misses=1
+keys  key=base-clause:BPs@201:27<long> miss-at=201:27 reason=miss-in-key
 keys  key=base-clause:BPsC@204:27<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:BPsC@204:27<long> delegation=partial:BSelC@203:27<long, void>
 keys  key=base-clause:BPsC@204:27<long> place=spec:expr@186:42 in=RAdt@186:26
@@ -1328,6 +1388,7 @@ keys  key=base-clause:Bi@191:27<long> place=written:base@206:15
 keys  key=base-clause:Bi@191:27<long> place=written:template@195:28
 keys  key=base-clause:Bi@191:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), bm::BMB, bo::BOB>::type
 keys  key=base-clause:Bi@191:27<long> unaccounted-misses=1
+keys  key=base-clause:Bi@191:27<long> miss-at=191:27 reason=miss-in-key
 keys  key=base-clause:Bk@190:27<long> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:Bk@190:27<long> place=spec-entry:base@198:33 in=BDn<long>@198:27
 keys  key=base-clause:Bk@190:27<long> place=spec:expr@181:42 in=RPtr@181:26
@@ -1343,6 +1404,7 @@ keys  key=base-clause:Bk@190:27<long> place=subst:alias:ROwn@188:26<Bk<long>>
 keys  key=base-clause:Bk@190:27<long> place=subst:alias:RV@189:26<Bk<long>>
 keys  key=base-clause:Bk@190:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), bm::BMB, bo::BOB>::type
 keys  key=base-clause:Bk@190:27<long> unaccounted-misses=1
+keys  key=base-clause:Bk@190:27<long> miss-at=190:27 reason=miss-in-key
 keys  key=base-clause:Bm@192:27<long> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:Bm@192:27<long> place=spec:expr@181:42 in=RPtr@181:26
 keys  key=base-clause:Bm@192:27<long> place=spec:expr@186:42 in=RAdt@186:26
@@ -1350,6 +1412,7 @@ keys  key=base-clause:Bm@192:27<long> place=subst:alias:RBo@182:26<Bm<long>>
 keys  key=base-clause:Bm@192:27<long> place=written:nns@197:21
 keys  key=base-clause:Bm@192:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), bm::BMB, bo::BOB>::type
 keys  key=base-clause:Bm@192:27<long> unaccounted-misses=1
+keys  key=base-clause:Bm@192:27<long> miss-at=192:27 reason=miss-in-key
 keys  key=base-clause:O::In@51:38<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:O::In@51:38<long> place=unplaced reason=class-definition
 keys  key=base-clause:O::In@51:38<long> root[0]=TrB<long>::type
@@ -1371,6 +1434,7 @@ keys  key=base-clause:S10@49:27<long> place=written:expr@259:39
 keys  key=base-clause:S10@49:27<long> place=written:template@53:28
 keys  key=base-clause:S10@49:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:S10@49:27<long> unaccounted-misses=1
+keys  key=base-clause:S10@49:27<long> miss-at=49:27 reason=miss-in-key
 keys  key=base-clause:S10C@80:27<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:S10C@80:27<long> place=spec:expr@142:40 in=Pk@142:26
 keys  key=base-clause:S10C@80:27<long> place=subst:alias:Base@43:35<Meta, S10C<long>>
@@ -1390,20 +1454,24 @@ keys  key=base-clause:S10b@67:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:S10b@67:27<long> place=subst:alias:Cm@41:26<S10b<long>>
 keys  key=base-clause:S10b@67:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:S10b@67:27<long> unaccounted-misses=1
+keys  key=base-clause:S10b@67:27<long> miss-at=67:27 reason=miss-in-key
 keys  key=base-clause:S8@109:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:S8@109:27<long> place=subst:alias:MemOwn@108:26<S8<long>>
 keys  key=base-clause:S8@109:27<long> place=written:template@110:27
 keys  key=base-clause:S8@109:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:S8@109:27<long> unaccounted-misses=1
+keys  key=base-clause:S8@109:27<long> miss-at=109:27 reason=miss-in-key
 keys  key=base-clause:S8b@112:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:S8b@112:27<long> place=subst:alias:MemOwn@108:26<S8b<long>>
 keys  key=base-clause:S8b@112:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:S8b@112:27<long> unaccounted-misses=1
+keys  key=base-clause:S8b@112:27<long> miss-at=112:27 reason=miss-in-key
 keys  key=base-clause:S9@50:27<long> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:S9@50:27<long> place=subst:alias:Cv@42:26<S9<long>>
 keys  key=base-clause:S9@50:27<long> place=written:template@54:27
 keys  key=base-clause:S9@50:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:S9@50:27<long> unaccounted-misses=1
+keys  key=base-clause:S9@50:27<long> miss-at=50:27 reason=miss-in-key
 keys  key=base-clause:S9C@81:27<long> rows=2 unaccounted=0 cert=1
 keys  key=base-clause:S9C@81:27<long> place=subst:alias:Cv@42:26<S9C<long>>
 keys  key=base-clause:S9C@81:27<long> place=written:template@85:28
@@ -1412,12 +1480,14 @@ keys  key=base-clause:S9b@68:27<long> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:S9b@68:27<long> place=tokenless:type-query@42:40 in=Cv@42:26
 keys  key=base-clause:S9b@68:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:S9b@68:27<long> unaccounted-misses=1
+keys  key=base-clause:S9b@68:27<long> miss-at=68:27 reason=miss-in-key
 keys  key=base-clause:SV@52:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:SV@52:27<long> place=subst:alias:Mv@44:26<SV<long>>
 keys  key=base-clause:SV@52:27<long> place=subst:default:DefV@45:41<SV<long>>#1
 keys  key=base-clause:SV@52:27<long> place=written:template@56:27
 keys  key=base-clause:SV@52:27<long> root[0]=Pick<noexcept(W<long>()), MB, OB>::type
 keys  key=base-clause:SV@52:27<long> unaccounted-misses=1
+keys  key=base-clause:SV@52:27<long> miss-at=52:37 reason=miss-in-value
 keys  key=base-clause:SVC@83:27<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:SVC@83:27<long> place=subst:alias:Mv@44:26<SVC<long>>
 keys  key=base-clause:SVC@83:27<long> place=subst:default:DefV@45:41<SVC<long>>#1
@@ -1430,16 +1500,19 @@ keys  key=base-clause:SVb@70:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:SVb@70:27<int> place=subst:default:DefV@45:41<SVb<int>>#1
 keys  key=base-clause:SVb@70:27<int> root[0]=Pick<noexcept(W<int>()), MB, OB>::type
 keys  key=base-clause:SVb@70:27<int> unaccounted-misses=1
+keys  key=base-clause:SVb@70:27<int> miss-at=70:38 reason=miss-in-value
 keys  key=base-clause:SVb@70:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:SVb@70:27<long> place=subst:alias:Mv@44:26<SVb<long>>
 keys  key=base-clause:SVb@70:27<long> root[0]=Pick<noexcept(W<long>()), MB, OB>::type
 keys  key=base-clause:SVb@70:27<long> unaccounted-misses=1
+keys  key=base-clause:SVb@70:27<long> miss-at=70:38 reason=miss-in-value
 keys  key=base-clause:VC2@305:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:VC2@305:27<long> place=subst:alias:DC@318:26<VC2<long>>
 keys  key=base-clause:VC2@305:27<long> place=subst:alias:RO@282:26<VC2<long>>
 keys  key=base-clause:VC2@305:27<long> place=subst:sat:VC2<long>::VC2@307:3<long>
 keys  key=base-clause:VC2@305:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:VC2@305:27<long> unaccounted-misses=1
+keys  key=base-clause:VC2@305:27<long> miss-at=305:27 reason=miss-in-key
 keys  key=base-clause:VC3@309:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:VC3@309:27<long> place=subst:alias:DC@318:26<VC3<long>>
 keys  key=base-clause:VC3@309:27<long> place=subst:alias:RO@282:26<VC3<long>>
@@ -1447,43 +1520,51 @@ keys  key=base-clause:VC3@309:27<long> place=subst:sat:VC3<long>::VC3@311:3<long
 keys  key=base-clause:VC3@309:27<long> place=written:template@320:28
 keys  key=base-clause:VC3@309:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:VC3@309:27<long> unaccounted-misses=1
+keys  key=base-clause:VC3@309:27<long> miss-at=309:27 reason=miss-in-key
 keys  key=base-clause:VD2@313:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:VD2@313:27<long> place=subst:alias:DD@319:26<VD2<long>>
 keys  key=base-clause:VD2@313:27<long> place=subst:alias:RO@282:26<VD2<long>>
 keys  key=base-clause:VD2@313:27<long> place=subst:sat:VD2<long>::~VD2@315:3<long>
 keys  key=base-clause:VD2@313:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:VD2@313:27<long> unaccounted-misses=1
+keys  key=base-clause:VD2@313:27<long> miss-at=313:27 reason=miss-in-key
 keys  key=base-clause:VD@290:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:VD@290:27<long> place=subst:alias:RO@282:26<VD<long>>
 keys  key=base-clause:VD@290:27<long> place=subst:sat:VD<long>::~VD@290:62<long>
 keys  key=base-clause:VD@290:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:VD@290:27<long> unaccounted-misses=1
+keys  key=base-clause:VD@290:27<long> miss-at=290:27 reason=miss-in-key
 keys  key=base-clause:VF@288:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:VF@288:27<long> place=subst:alias:RG@283:26<VF<long>>
 keys  key=base-clause:VF@288:27<long> place=subst:alias:RO@282:26<VF<long>>
 keys  key=base-clause:VF@288:27<long> place=subst:sat:VF<long>::g@288:66<long>
 keys  key=base-clause:VF@288:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:VF@288:27<long> unaccounted-misses=1
+keys  key=base-clause:VF@288:27<long> miss-at=288:27 reason=miss-in-key
 keys  key=base-clause:VH@289:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:VH@289:27<long> place=subst:alias:RH@284:26<VH<long>>
 keys  key=base-clause:VH@289:27<long> place=subst:sat:VH<long>::h@289:73<long>
 keys  key=base-clause:VH@289:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:VH@289:27<long> unaccounted-misses=1
+keys  key=base-clause:VH@289:27<long> miss-at=289:27 reason=miss-in-key
 keys  key=base-clause:VI@286:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:VI@286:27<long> place=subst:alias:RO@282:26<VI<long>>
 keys  key=base-clause:VI@286:27<long> place=subst:sat:VI<long>::VI@286:62<long>
 keys  key=base-clause:VI@286:27<long> place=written:template@291:27
 keys  key=base-clause:VI@286:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:VI@286:27<long> unaccounted-misses=1
+keys  key=base-clause:VI@286:27<long> miss-at=286:27 reason=miss-in-key
 keys  key=base-clause:VK@285:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:VK@285:27<long> place=subst:alias:RO@282:26<VK<long>>
 keys  key=base-clause:VK@285:27<long> place=subst:sat:VK<long>::VK@285:62<long>
 keys  key=base-clause:VK@285:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:VK@285:27<long> unaccounted-misses=1
+keys  key=base-clause:VK@285:27<long> miss-at=285:27 reason=miss-in-key
 keys  key=base-clause:VT@287:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:VT@287:27<long> place=subst:alias:RO@282:26<VT<long>>
 keys  key=base-clause:VT@287:27<long> root[0]=TrB<long>::type
 keys  key=base-clause:VT@287:27<long> unaccounted-misses=1
+keys  key=base-clause:VT@287:27<long> miss-at=287:27 reason=miss-in-key
 keys  key=default:DefV@45:41<SV<long>>#1 rows=1 unaccounted=0 cert=0
 keys  key=default:DefV@45:41<SV<long>>#1 delegation=base-clause:SV@52:27<long>
 keys  key=default:DefV@45:41<SV<long>>#1 place=written:template@64:12
@@ -1508,6 +1589,7 @@ keys  key=partial:BSel@200:27<long, void> place=subst:base-clause:BPs@201:27<lon
 keys  key=partial:BSel@200:27<long, void> root[0]=long
 keys  key=partial:BSel@200:27<long, void> root[1]=typename Pick<__is_same(typename TrB<long>::type, Meta), void, int>::type
 keys  key=partial:BSel@200:27<long, void> unaccounted-misses=1
+keys  key=partial:BSel@200:27<long, void> miss-at=200:27 reason=miss-in-key
 keys  key=partial:BSelC@203:27<long, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:BSelC@203:27<long, void> place=subst:base-clause:BPsC@204:27<long>
 keys  key=partial:BSelC@203:27<long, void> root[0]=long
@@ -1558,6 +1640,7 @@ keys  key=sat:VC2<long>::VC2@307:3<long> place=unplaced reason=unswept:spec-repl
 keys  key=sat:VC2<long>::VC2@307:3<long> root[0]=dc
 keys  key=sat:VC2<long>::VC2@307:3<long> root[1]=__is_convertible(VC2<long> *, Meta *)
 keys  key=sat:VC2<long>::VC2@307:3<long> unaccounted-misses=1
+keys  key=sat:VC2<long>::VC2@307:3<long> miss-at=307:29 reason=miss-in-trait
 keys  key=sat:VC3<long>::VC3@311:3<long> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:VC3<long>::VC3@311:3<long> delegation=var-init:dc@280:35<long>
 keys  key=sat:VC3<long>::VC3@311:3<long> place=subst:alias:DC@318:26<VC3<long>>
@@ -1565,12 +1648,14 @@ keys  key=sat:VC3<long>::VC3@311:3<long> place=unplaced reason=unswept:spec-repl
 keys  key=sat:VC3<long>::VC3@311:3<long> root[0]=dc
 keys  key=sat:VC3<long>::VC3@311:3<long> root[1]=__is_convertible(VC3<long> *, Meta *)
 keys  key=sat:VC3<long>::VC3@311:3<long> unaccounted-misses=1
+keys  key=sat:VC3<long>::VC3@311:3<long> miss-at=311:29 reason=miss-in-trait
 keys  key=sat:VD2<long>::~VD2@315:3<long> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:VD2<long>::~VD2@315:3<long> delegation=var-init:dc@280:35<long>
 keys  key=sat:VD2<long>::~VD2@315:3<long> place=unplaced reason=unswept:spec-replay
 keys  key=sat:VD2<long>::~VD2@315:3<long> root[0]=dc
 keys  key=sat:VD2<long>::~VD2@315:3<long> root[1]=__is_convertible(VD2<long> *, Meta *)
 keys  key=sat:VD2<long>::~VD2@315:3<long> unaccounted-misses=1
+keys  key=sat:VD2<long>::~VD2@315:3<long> miss-at=315:30 reason=miss-in-trait
 keys  key=sat:VD<long>::~VD@290:62<long> rows=0 unaccounted=0 cert=1
 keys  key=sat:VD<long>::~VD@290:62<long> delegation=var-init:dc@280:35<long>
 keys  key=sat:VD<long>::~VD@290:62<long> place=unplaced reason=unswept:spec-replay

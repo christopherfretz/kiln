@@ -261,6 +261,7 @@ keys  key=default:DT@103:67<N9>#1 made=spec:103:54-103:55 expr 'a' -> N9::a@79:1
 keys  key=default:DT@103:67<N9>#1 made=tokenless:103:50  converting-ctor -> Q::Q<N9, 0>@70:51 found=Q::Q@70:51 in=DT@103:67 spec=DT@103:67 how=member
 keys  key=default:DT@103:67<N9>#1 root[0]=1
 keys  key=default:DT@103:67<N9>#1 unaccounted-misses=1
+keys  key=default:DT@103:67<N9>#1 miss-at=103:67 reason=miss-in-key
 keys  key=partial:B1@30:8<N1, SV, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:B1@30:8<N1, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:B1@30:8<N1, SV, void> skipped-reason=unknown:1
@@ -309,6 +310,7 @@ keys  key=partial:B1@30:8<N13, Q, void> root[0]=N13
 keys  key=partial:B1@30:8<N13, Q, void> root[1]=Q
 keys  key=partial:B1@30:8<N13, Q, void> root[2]=void_t<decltype(Q[1]{{declval<N13>()}})>
 keys  key=partial:B1@30:8<N13, Q, void> unaccounted-misses=1
+keys  key=partial:B1@30:8<N13, Q, void> miss-at=30:8 reason=miss-in-key
 keys  key=partial:B1@30:8<N13, SV, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:B1@30:8<N13, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:B1@30:8<N13, SV, void> skipped-reason=unknown:1

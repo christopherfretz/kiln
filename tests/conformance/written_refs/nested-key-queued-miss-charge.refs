@@ -39,10 +39,12 @@ keys  key=base-clause:D@20:26<Tag> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:D@20:26<Tag> place=written:template@21:1
 keys  key=base-clause:D@20:26<Tag> root[0]=B<R<Tag>::value>
 keys  key=base-clause:D@20:26<Tag> unaccounted-misses=1
+keys  key=base-clause:D@20:26<Tag> miss-at=20:26 reason=miss-in-key
 keys  key=base-clause:E@30:26<Tag> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:E@30:26<Tag> place=written:template@31:1
 keys  key=base-clause:E@30:26<Tag> root[0]=B<q_v>
 keys  key=base-clause:E@30:26<Tag> unaccounted-misses=1
+keys  key=base-clause:E@30:26<Tag> miss-at=30:32 reason=miss-in-value
 token-less  18:42  builtin-conversion -> (builtin) in=R::value@18:24 spec=R<Tag>::value@18:24 how=builtin
 token-less  18:47  builtin-conversion -> (builtin) in=R::value@18:24 spec=R<Tag>::value@18:24 how=builtin
 token-less  27:32  builtin-conversion -> (builtin) in=Q::value@27:24 how=builtin

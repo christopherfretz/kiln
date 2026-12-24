@@ -135,6 +135,7 @@ keys  key=default:PReq@62:64<S>#1 made=spec:62:43-62:44 designator 'a' -> Agg::a
 keys  key=default:PReq@62:64<S>#1 made=spec:62:50-62:51 expr 'k' -> S::k@29:24 spec=PReq@62:64
 keys  key=default:PReq@62:64<S>#1 root[0]=true
 keys  key=default:PReq@62:64<S>#1 unaccounted-misses=1
+keys  key=default:PReq@62:64<S>#1 miss-at=62:27 reason=miss-in-value
 keys  key=partial:PDepAgg@52:27<Agg, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PDepAgg@52:27<Agg, void> place=written:nns@94:15
 keys  key=partial:PDepAgg@52:27<Agg, void> place=unplaced reason=unrecorded-selection

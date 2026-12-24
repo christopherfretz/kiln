@@ -391,16 +391,19 @@ keys  key=alias:FF@51:26<int> place=written:template@52:12
 keys  key=alias:FF@51:26<int> made=tokenless:51:53  builtin-conversion -> (builtin) in=FF@51:26 spec=FF@51:26 how=builtin
 keys  key=alias:FF@51:26<int> root[0]=IC<int, sizeof(int) * 0 + ff()>
 keys  key=alias:FF@51:26<int> unaccounted-misses=1
+keys  key=alias:FF@51:26<int> miss-at=51:26 reason=miss-in-key
 keys  key=alias:FT@76:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:FT@76:26<int> place=written:template@77:12
 keys  key=alias:FT@76:26<int> made=spec:76:39-76:41 expr 'tg' -> tg<int>@75:34 found=tg@75:34 spec=FT@76:26 adl-ns= routes=ord(::->tg@75:34)
 keys  key=alias:FT@76:26<int> root[0]=IC<int, tg<int>()>
 keys  key=alias:FT@76:26<int> unaccounted-misses=1
+keys  key=alias:FT@76:26<int> miss-at=76:26 reason=miss-in-key
 keys  key=alias:FW@38:26<SI> rows=1 unaccounted=1 cert=0
 keys  key=alias:FW@38:26<SI> place=written:template@80:12
 keys  key=alias:FW@38:26<SI> made=spec:38:43-38:44 member 'v' -> SI::v@79:17 spec=FW@38:26
 keys  key=alias:FW@38:26<SI> root[0]=IC<int, SI{...}.v>
 keys  key=alias:FW@38:26<SI> unaccounted-misses=1
+keys  key=alias:FW@38:26<SI> miss-at=38:26 reason=miss-in-key
 keys  key=alias:FW@38:26<SIC> rows=1 unaccounted=0 cert=1
 keys  key=alias:FW@38:26<SIC> place=written:template@121:13
 keys  key=alias:FW@38:26<SIC> made=spec:38:43-38:44 member 'v' -> SIC::v@120:18 spec=FW@38:26
@@ -410,11 +413,13 @@ keys  key=alias:FX@35:26<D2<int>> place=written:template@45:12
 keys  key=alias:FX@35:26<D2<int>> made=spec:35:42-35:43 expr 'f' -> D2<int>::f@44:53 spec=FX@35:26
 keys  key=alias:FX@35:26<D2<int>> root[0]=IC<int, D2<int>::f()>
 keys  key=alias:FX@35:26<D2<int>> unaccounted-misses=1
+keys  key=alias:FX@35:26<D2<int>> miss-at=35:26 reason=miss-in-key
 keys  key=alias:FX@35:26<D4<int>> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<D4<int>> place=written:template@86:12
 keys  key=alias:FX@35:26<D4<int>> made=spec:35:42-35:43 expr 'f' -> D4<int>::f@85:53 spec=FX@35:26
 keys  key=alias:FX@35:26<D4<int>> root[0]=IC<int, D4<int>::f()>
 keys  key=alias:FX@35:26<D4<int>> unaccounted-misses=1
+keys  key=alias:FX@35:26<D4<int>> miss-at=35:26 reason=miss-in-key
 keys  key=alias:FX@35:26<DC<int>> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<DC<int>> place=written:template@100:12
 keys  key=alias:FX@35:26<DC<int>> made=spec:35:42-35:43 expr 'f' -> DC<int>::f@99:53 spec=FX@35:26
@@ -433,6 +438,7 @@ keys  key=alias:FX@35:26<Kd> place=written:template@91:12
 keys  key=alias:FX@35:26<Kd> made=spec:35:42-35:43 expr 'f' -> Kd::f@90:34 spec=FX@35:26
 keys  key=alias:FX@35:26<Kd> root[0]=IC<int, Kd::f()>
 keys  key=alias:FX@35:26<Kd> unaccounted-misses=1
+keys  key=alias:FX@35:26<Kd> miss-at=35:26 reason=miss-in-key
 keys  key=alias:FX@35:26<Kfunc> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Kfunc> place=written:template@171:15
 keys  key=alias:FX@35:26<Kfunc> made=spec:35:42-35:43 expr 'f' -> Kfunc::f@170:37 spec=FX@35:26
@@ -466,21 +472,25 @@ keys  key=alias:FX@35:26<N2> place=written:template@42:12
 keys  key=alias:FX@35:26<N2> made=spec:35:42-35:43 expr 'f' -> N2::f@41:34 spec=FX@35:26
 keys  key=alias:FX@35:26<N2> root[0]=IC<int, N2::f()>
 keys  key=alias:FX@35:26<N2> unaccounted-misses=1
+keys  key=alias:FX@35:26<N2> miss-at=35:26 reason=miss-in-key
 keys  key=alias:FX@35:26<N6> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<N6> place=written:template@55:12
 keys  key=alias:FX@35:26<N6> made=spec:35:42-35:43 expr 'f' -> N6::f@54:34 spec=FX@35:26
 keys  key=alias:FX@35:26<N6> root[0]=IC<int, N6::f()>
 keys  key=alias:FX@35:26<N6> unaccounted-misses=1
+keys  key=alias:FX@35:26<N6> miss-at=35:26 reason=miss-in-key
 keys  key=alias:FX@35:26<N7> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<N7> place=written:template@62:12
 keys  key=alias:FX@35:26<N7> made=spec:35:42-35:43 expr 'f' -> N7::f@58:24 spec=FX@35:26
 keys  key=alias:FX@35:26<N7> root[0]=IC<int, N7::f()>
 keys  key=alias:FX@35:26<N7> unaccounted-misses=1
+keys  key=alias:FX@35:26<N7> miss-at=35:26 reason=miss-in-key
 keys  key=alias:FX@35:26<N8> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<N8> place=written:template@67:12
 keys  key=alias:FX@35:26<N8> made=spec:35:42-35:43 expr 'f' -> N8::f@64:34 spec=FX@35:26
 keys  key=alias:FX@35:26<N8> root[0]=IC<int, N8::f()>
 keys  key=alias:FX@35:26<N8> unaccounted-misses=1
+keys  key=alias:FX@35:26<N8> miss-at=35:26 reason=miss-in-key
 keys  key=alias:FX@35:26<N9> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<N9> place=written:template@128:12
 keys  key=alias:FX@35:26<N9> made=spec:35:42-35:43 expr 'f' -> N9::f@125:24 spec=FX@35:26
@@ -502,16 +512,19 @@ keys  key=alias:FX@35:26<NV> place=written:template@73:12
 keys  key=alias:FX@35:26<NV> made=spec:35:42-35:43 expr 'f' -> NV::f@72:34 spec=FX@35:26
 keys  key=alias:FX@35:26<NV> root[0]=IC<int, NV::f()>
 keys  key=alias:FX@35:26<NV> unaccounted-misses=1
+keys  key=alias:FX@35:26<NV> miss-at=35:26 reason=miss-in-key
 keys  key=alias:FX@35:26<SA> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<SA> place=written:template@83:12
 keys  key=alias:FX@35:26<SA> made=spec:35:42-35:43 expr 'f' -> SA::f@82:34 spec=FX@35:26
 keys  key=alias:FX@35:26<SA> root[0]=IC<int, SA::f()>
 keys  key=alias:FX@35:26<SA> unaccounted-misses=1
+keys  key=alias:FX@35:26<SA> miss-at=35:26 reason=miss-in-key
 keys  key=alias:FY@36:26<N4> rows=1 unaccounted=1 cert=0
 keys  key=alias:FY@36:26<N4> place=written:template@48:12
 keys  key=alias:FY@36:26<N4> made=spec:36:43-36:44 member 'g' -> N4::g@47:27 spec=FY@36:26
 keys  key=alias:FY@36:26<N4> root[0]=IC<int, N4{}.g()>
 keys  key=alias:FY@36:26<N4> unaccounted-misses=1
+keys  key=alias:FY@36:26<N4> miss-at=36:26 reason=miss-in-key
 keys  key=alias:FY@36:26<NC4> rows=1 unaccounted=0 cert=1
 keys  key=alias:FY@36:26<NC4> place=written:template@103:13
 keys  key=alias:FY@36:26<NC4> made=spec:36:43-36:44 member 'g' -> NC4::g@102:28 spec=FY@36:26

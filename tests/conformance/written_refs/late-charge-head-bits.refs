@@ -203,11 +203,13 @@ keys  key=alias:XE1@39:26<IC<long, 1L>> place=written:template@42:12
 keys  key=alias:XE1@39:26<IC<long, 1L>> made=spec:39:48-39:52 type 'type' -> E1<IC<long, 1>>::type@38:45 spec=XE1@39:26
 keys  key=alias:XE1@39:26<IC<long, 1L>> root[0]=typename E1<IC<long, 1>>::type
 keys  key=alias:XE1@39:26<IC<long, 1L>> unaccounted-misses=1
+keys  key=alias:XE1@39:26<IC<long, 1L>> miss-at=39:26 reason=miss-in-key
 keys  key=alias:XE2@60:26<IC<long, 1L>> rows=1 unaccounted=1 cert=0
 keys  key=alias:XE2@60:26<IC<long, 1L>> place=written:template@65:12
 keys  key=alias:XE2@60:26<IC<long, 1L>> made=spec:60:48-60:52 type 'type' -> E2<IC<long, 1>>::type@59:45 spec=XE2@60:26
 keys  key=alias:XE2@60:26<IC<long, 1L>> root[0]=typename E2<IC<long, 1>>::type
 keys  key=alias:XE2@60:26<IC<long, 1L>> unaccounted-misses=1
+keys  key=alias:XE2@60:26<IC<long, 1L>> miss-at=60:26 reason=miss-in-key
 keys  key=alias:XE3@81:26<IC<long, 1L>> rows=1 unaccounted=0 cert=1
 keys  key=alias:XE3@81:26<IC<long, 1L>> place=written:template@84:12
 keys  key=alias:XE3@81:26<IC<long, 1L>> made=spec:81:48-81:52 type 'type' -> E3<IC<long, 1>>::type@80:45 spec=XE3@81:26
@@ -221,11 +223,13 @@ keys  key=alias:XH1@35:26<char> place=written:template@40:12
 keys  key=alias:XH1@35:26<char> made=spec:35:48-35:52 type 'type' -> H1<char>::type@30:51 spec=XH1@35:26
 keys  key=alias:XH1@35:26<char> root[0]=typename H1<char>::type
 keys  key=alias:XH1@35:26<char> unaccounted-misses=1
+keys  key=alias:XH1@35:26<char> miss-at=35:26 reason=miss-in-key
 keys  key=alias:XH2@56:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:XH2@56:26<char> place=written:template@63:12
 keys  key=alias:XH2@56:26<char> made=spec:56:48-56:52 type 'type' -> H2<char>::type@51:51 spec=XH2@56:26
 keys  key=alias:XH2@56:26<char> root[0]=typename H2<char>::type
 keys  key=alias:XH2@56:26<char> unaccounted-misses=1
+keys  key=alias:XH2@56:26<char> miss-at=56:26 reason=miss-in-key
 keys  key=alias:XH3@77:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:XH3@77:26<char> place=written:template@82:12
 keys  key=alias:XH3@77:26<char> made=spec:77:48-77:52 type 'type' -> H3<char>::type@72:51 spec=XH3@77:26
@@ -239,11 +243,13 @@ keys  key=alias:XP1@36:26<char> place=written:template@41:12
 keys  key=alias:XP1@36:26<char> made=spec:36:48-36:52 type 'type' -> P1<char>::type@33:9 spec=XP1@36:26
 keys  key=alias:XP1@36:26<char> root[0]=typename P1<char>::type
 keys  key=alias:XP1@36:26<char> unaccounted-misses=1
+keys  key=alias:XP1@36:26<char> miss-at=36:26 reason=miss-in-key
 keys  key=alias:XP2@57:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:XP2@57:26<char> place=written:template@64:12
 keys  key=alias:XP2@57:26<char> made=spec:57:48-57:52 type 'type' -> P2<char>::type@54:9 spec=XP2@57:26
 keys  key=alias:XP2@57:26<char> root[0]=typename P2<char>::type
 keys  key=alias:XP2@57:26<char> unaccounted-misses=1
+keys  key=alias:XP2@57:26<char> miss-at=57:26 reason=miss-in-key
 keys  key=alias:XP3@78:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:XP3@78:26<char> place=written:template@83:12
 keys  key=alias:XP3@78:26<char> made=spec:78:48-78:52 type 'type' -> P3<char>::type@75:9 spec=XP3@78:26
@@ -288,11 +294,13 @@ keys  key=partial:P1@32:27<char, void> place=subst:alias:XP1@36:26<char>
 keys  key=partial:P1@32:27<char, void> root[0]=char
 keys  key=partial:P1@32:27<char, void> root[1]=typename EI<v1 + 0 * sizeof(char) == 1>::type
 keys  key=partial:P1@32:27<char, void> unaccounted-misses=1
+keys  key=partial:P1@32:27<char, void> miss-at=32:27 reason=miss-in-key
 keys  key=partial:P2@53:27<char, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:P2@53:27<char, void> place=subst:alias:XP2@57:26<char>
 keys  key=partial:P2@53:27<char, void> root[0]=char
 keys  key=partial:P2@53:27<char, void> root[1]=typename EI<v2 + 0 * sizeof(char) == 1>::type
 keys  key=partial:P2@53:27<char, void> unaccounted-misses=1
+keys  key=partial:P2@53:27<char, void> miss-at=53:27 reason=miss-in-key
 keys  key=partial:P3@74:27<char, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:P3@74:27<char, void> place=subst:alias:XP3@78:26<char>
 keys  key=partial:P3@74:27<char, void> root[0]=char
