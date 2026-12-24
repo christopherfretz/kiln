@@ -5867,6 +5867,40 @@ declared as a friend, and an explicit specialization of a member class or
 member class template (`template<> struct [[gnu::packed]] O<int>::M;`),
 whose own declarations are merged among themselves.
 
+*A friend declaration* before the definition of a class template, or of a class
+in a template, has a part in the merge as any other declaration has, wherever
+the definition stands (`Sema::merge_friend_attrs`), with these exceptions:
+
+- Its `aligned` counts only if no earlier declaration of the class has one: a
+  friend declaration grants access and does not restate the class's
+  alignment. This is the answer of clang and g++ alike for
+  `template<class T> struct __attribute__((aligned(64))) S;` before a friend
+  with a stricter `aligned(128)` or a dependent `aligned(sizeof(T))`: 64 for
+  both. A plain redeclaration in the friend's place gives clang's 128 and
+  the natural alignment.
+- A friend *template* declared in a templated class (a class template, a partial
+  specialization, or a class nested in one) gives no `packed`, `aligned`,
+  `ms_struct`, `gcc_struct`, `may_alias`, `trivial_abi` or
+  `warn_unused_result`, as in clang and g++. An explicit specialization is
+  not a templated class, and a befriended member class that is no template
+  follows the rule.
+- `trivial_abi` and `warn_unused_result`, which only clang has on a class, count
+  as in clang: not on a friend declaration at namespace scope that is not the
+  first one; on a friend of a member's own class, or of a class of the same
+  block, for the next declaration in that class or block
+  (`Sema::take_held_friend_attrs`), so not for a definition out of the class
+  with none in between.
+
+No text decides. For the layout attributes and `may_alias` clang's answer
+depends on where the definition stands, with the same declarations and without
+a warning: a definition in the friend's class or block has them, one at namespace
+scope or out of the class has not. g++ has them in both cases, and kiln with it
+(docs/status/deviations.md). A friend declaration of an ordinary class or an
+enumeration is not covered by this rule; where its layout attributes differ
+from clang and g++ is WP-6007. The kinds not named here, and all but the layout
+kinds of an ordinary class, are WP-6005.
+Tests: `dcl.attr.grammar/template-redecl-friend-*.cpp`.
+
 **Partial and explicit specializations of a class template** (and of a
 member class template) are not merged at all (`Ast::class_keeps_own_attrs`):
 each declaration keeps its own attributes, the definition's decide the
@@ -5890,6 +5924,12 @@ of both (`Ast::var_spec_attr_decls`, `Sema::late_var_spec_attrs`; clang
 `InstantiateVariableDefinition`, `MergeVarDecl`). `used`, `retain` and
 `tls_model` are read from the same declarations by codegen
 (`Ast::emission_attr`); `used` and `retain` count only on a definition.
+
+`visibility` is not copied and does not follow these rules: codegen reads it from
+all declarations of the template (`kiln_ast::visibility`), also from one after
+the definition, which clang ignores (WP-6000). A partial specialization's own
+has no effect, as in clang, and the primary template's counts; clang rejects two
+that differ on its declarations, kiln does not (WP-6000).
 
 *Deviations* (`Sema::later_var_alignments`): alignment on a later
 declaration than the first of a namespace-scope variable template or a

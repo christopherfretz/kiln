@@ -101,6 +101,74 @@ and the test that pins kiln's.
 | **Non-`constexpr` out-of-line defaulted comparison operator calling a `consteval` comparison.** [expr.const]/19: a non-constant immediate invocation in the body of a non-`constexpr` comparison operator defaulted after its first declaration (member, friend, or class-template instantiation) is ill-formed because a comparison operator is not a special member ([special]/1); an external non-inline out-of-line defaulted constructor used before its escalating definition is likewise not tracked by `undefined_use_tracked` (WP-4977) | `EscClass::Tolerate`: accepts the non-constant immediate invocation in the synthesized body and records the reason (for tracked used-before-defined diagnostics), without promoting the operator to an immediate function so later calls remain ordinary calls; external non-inline constructors used before definition are accepted without a diagnostic. These programs are accepted like clang, and like clang and GCC they fail to link at `-O0` | clang 19 and 22 likewise accept them (emitting runtime calls to `consteval` or undefined escalated symbols); GCC 14 accepts the non-reading comparison form and the external non-inline constructor (failing to link at `-O0`) and rejects a later non-constant call of the reading comparison form | spec/sema.md "Escalation" | tests/conformance/expr.const/immediate-escalating-used-before-defined-tolerated.cpp |
 | **Defaulted comparison of a class template defaulted outside its class.** [class.compare.default]/1, [temp.dep.candidate]: the subobject comparisons of a class template's comparison operator defaulted outside its class use the operators unqualified lookup finds at that `= default`, as for one defaulted in its class (WP-5557) | `template<class T> bool L<T>::operator==(const L&) const = default;` finds a non-member `operator==` visible at the `= default`: it is selected when it is the better match, and the comparison is valid when it is the only one. So also for an explicit specialization of a member whose primary is not defaulted: with `namespace e { struct E { int v; }; template <class T> constexpr bool operator==(const T&, const T&) { return true; } }`, `constexpr bool operator==(const e::E&, const e::E&) { return false; }`, `template <class T> struct L { T m; constexpr bool operator==(const L&) const; };` and `template <> constexpr bool L<e::E>::operator==(const L&) const = default;`, `L<e::E>{{1}} == L<e::E>{{1}}` is false in kiln and GCC, true in clang 19 and 22 | clang 19 and 22 do only argument-dependent lookup for this form: they select the operator it finds, or reject ("call to function 'operator==' that is neither visible in the template definition nor found by argument-dependent lookup"); for the in-class form they do both. GCC 14 and 16 as kiln. When argument-dependent lookup finds no operator, clang rejects the explicit specialization ("defaulting this equality comparison operator would delete it after its first declaration") | spec/sema-class.md §4.12 (Templates) | `class.compare.default/template-ordinary-lookup-out-of-line.cpp` |
 
+## Kept with GCC against clang: a friend declaration's layout attributes
+
+`packed`, `aligned`, `ms_struct`, `gcc_struct` and `may_alias` on a friend
+declaration that is not the first declaration of its class. No text decides. clang 22 and 19
+answer by where the *definition* stands: a definition in the same class or block
+has the friend's attributes, one at namespace scope or out of the class has
+not, with the same chain of declarations and without a warning. kiln's answer
+does not depend on it (spec/sema-templates.md "Attributes of a
+specialization"; WP-5800). The struct is `{ char c; int i; }`, the friend
+stands after the declarations named, and the definition has no attribute.
+Tests: `tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-*.cpp`
+(those with `gxx` in the name are skipped under clang).
+
+| Form (`sizeof`) | kiln | clang 22 / 19 | GCC 13 / 14 / 16.1 |
+|---|---|---|---|
+| `packed` on the friend, an ordinary class at namespace scope | 5 | 8 | 5 |
+| `packed` on the friend, a class template at namespace scope | 5 | 8 | 5 |
+| `packed` on the friend, a member class or member class template defined out of its class, also of an explicitly specialized one; a member class of a class template defined out of it | 5 | 8 | 5 |
+| `ms_struct` on the friend, a class template at namespace scope with `{ char a : 4; int b : 4; }` | 8 | 4 | 8 |
+| `aligned(64)` on the friend alone, a class template at namespace scope | 64 | 8 | 64 |
+| `may_alias` on the friend, a class template at namespace scope or a member defined out of its class | kept | dropped | kept |
+| `packed` on a friend after the definition of a class template at namespace scope | 8 | 8 | 5 |
+| `packed` on a friend after the definition of a member class template in its class; 8 when the definition has an attribute | 5 | 8 | 5 |
+| `aligned(128)` on the friend alone, a class template at namespace scope | 128 | 8 | 128 |
+| `packed` first, `aligned(64)` on the friend, a class template at namespace scope | 64 | 5 | 64 |
+| `aligned(64)` first, `aligned(128)` on the friend, a member class template defined in its class | 64 | 128 | 64 |
+| `aligned(64)` first, `aligned(128)` on the friend, an ordinary class at namespace scope | 64 | 64 | 128 |
+
+## Attributes of a redeclaration: known faults
+
+Where kiln is wrong against clang 22 and 19 (and GCC, where the line says so),
+each with the work package that owns it.
+
+- A friend declaration of an ordinary class or an enumeration (WP-6007; clang
+  and GCC agree on each): `packed` on a friend after the class's definition
+  still packs it (both ignore it with a warning); a friend's attributes are
+  lost when the declaration it names has any (`packed` first, `aligned(64)` on
+  the friend, the definition in the same class: 5, both 64); `aligned(64)`
+  first and `aligned(128)` on the friend of a member class defined in its class:
+  64, both 128; a friend that names a specialization
+  (`friend struct __attribute__((packed)) S<int>;`) packs it, both leave it;
+  `aligned(16)` on a friend `enum E` after `enum E : int;` aligns it, both leave
+  it.
+- The attributes of a friend declaration that are not about layout (`visibility`,
+  `deprecated`, `trivial_abi` on an ordinary class, `internal_linkage`, ...): kiln
+  has them wherever the definition stands, clang by where it stands (WP-6005).
+- `warn_unused` on a class has no effect, and `warn_unused_result` on a class's
+  definition is lost when the class was declared before (WP-6008).
+- `abi_tag` that only a redeclaration has is accepted; clang and GCC reject it
+  (WP-5801).
+- `aligned(32)` on a class template's first declaration, a dependent `aligned`
+  on a second, `alignas(16)` on the definition: rejected as under-aligned;
+  clang and GCC accept (WP-5999).
+- A member variable template whose `alignas` the out-of-class definition lacks
+  or changes (`template<class T> alignas(sizeof(T) * 4) static T v;`): accepted,
+  with the alignment of the strictest; clang rejects both, GCC accepts (WP-5999).
+- `visibility` on a variable template: one on a declaration after the
+  definition applies (clang ignores it with a warning), and two that differ on
+  the declarations of a partial specialization are accepted (clang: "visibility
+  does not match previous declaration"; WP-6000).
+- A specialization of a variable template first named in an unevaluated operand
+  before the template's definition is never defined, so the program does not
+  link; clang links it, GCC only for a member template (WP-6001).
+- The redundant out-of-class redeclaration of a `constexpr` static member
+  variable template's partial specialization
+  (`template<class T> constexpr int S::v<T *>;`) is rejected as a redefinition;
+  clang and GCC accept it (WP-6002).
+
 ## GCC 16.1 reflection divergences
 
 Behaviours where kiln's reflection follows the IS rather than GCC 16.1,
