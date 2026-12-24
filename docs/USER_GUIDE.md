@@ -736,7 +736,10 @@ building kiln, to compile in an LLVM directory to try before the search
 or a GCC driver outside `/usr` (spec/driver.md, "LLVM discovery" and
 "GCC installation"). When kiln is started under the name of a GCC driver
 (`argv[0]` is `/opt/gcc-16/bin/g++`, as a tool that replays a compilation
-database does), it uses that driver's own GCC instead.
+database does), it uses that driver's own GCC instead. Such a command may
+also have GCC's code-generation options. kiln does what
+`-fno-lifetime-dse` and `-fstack-reuse=` ask for and ignores the others,
+which `-v` lists (spec/driver.md, "Options of a GCC driver's command").
 
 Experimental: `cargo xtask kiln-hod build --profile release` builds a
 `kiln`/`kiln++` with the hod back end linked in (the `kiln_hod/`

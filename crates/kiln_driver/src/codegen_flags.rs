@@ -6,7 +6,8 @@
 //!    `-f[no-]asynchronous-unwind-tables`, `-f[no-]plt`, `-f[no-]wrapv`,
 //!    `-f[no-]wrapv-pointer`, `-f[no-]strict-overflow`,
 //!    `-f[no-]c++-static-destructors[=…]`,
-//!    `-f[no-]delete-null-pointer-checks`, `-f[no-]function-sections`,
+//!    `-f[no-]delete-null-pointer-checks`, `-f[no-]finite-loops`,
+//!    `-f[no-]function-sections`,
 //!    `-f[no-]data-sections`, `-mtune=`, `-mcmodel=`, and WP-813's
 //!    hardening and instrumentation flags: `-fcf-protection[=…]`,
 //!    `-fpatchable-function-entry=`, `-fzero-call-used-regs=`,
@@ -52,7 +53,9 @@
 //! `-Wp,<args>` and `-Xpreprocessor <arg>` are spliced into the command
 //! line before parsing ([`splice_preprocessor_args`]).
 
-use kiln_codegen::{CodeModel, StackProtector, StaticDestructors, UnwindTables};
+use kiln_codegen::{
+    CodeModel, LifetimeDse, StackProtector, StackReuse, StaticDestructors, UnwindTables,
+};
 
 use crate::args::ArgError;
 
@@ -115,6 +118,13 @@ pub struct CodegenFlags {
     /// The last of `-fdelete-null-pointer-checks` /
     /// `-fno-delete-null-pointer-checks`.
     pub delete_null_pointer_checks: Option<bool>,
+    /// The last of `-ffinite-loops` / `-fno-finite-loops`.
+    pub finite_loops: Option<bool>,
+    /// The last `-fstack-reuse=<v>` of a GCC driver's command
+    /// ([`crate::gcc_options`]).
+    pub stack_reuse: StackReuse,
+    /// The last of `-f[no-]lifetime-dse[=<n>]` of a GCC driver's command.
+    pub lifetime_dse: LifetimeDse,
     /// The last of `-ffunction-sections` / `-fno-function-sections`.
     pub function_sections: bool,
     /// The last of `-fdata-sections` / `-fno-data-sections`.
@@ -313,6 +323,8 @@ impl CodegenFlags {
             "-fno-delete-null-pointer-checks" => {
                 set(&mut self.delete_null_pointer_checks, false);
             }
+            "-ffinite-loops" => set(&mut self.finite_loops, true),
+            "-fno-finite-loops" => set(&mut self.finite_loops, false),
             "-ffunction-sections" => self.function_sections = true,
             "-fno-function-sections" => self.function_sections = false,
             "-fdata-sections" => self.data_sections = true,

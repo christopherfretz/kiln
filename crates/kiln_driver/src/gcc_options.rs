@@ -1,11 +1,14 @@
-//! The options of GCC that a GCC driver's command may have and that kiln
-//! reads and ignores (spec/driver.md "Options of a GCC driver's command",
-//! WP-6144): those that only choose how code is generated.
+//! The options of GCC that only a GCC driver's command may have
+//! (spec/driver.md "Options of a GCC driver's command"): those that kiln does
+//! what they ask for (WP-6267), and those that only choose how code is
+//! generated, which it reads and ignores (WP-6144).
 
 use std::cell::LazyCell;
 
+use crate::codegen_flags::CodegenFlags;
 use crate::compiler_identity::CommandProgram;
 use crate::env::Environment;
+use kiln_codegen::{LifetimeDse, StackReuse};
 use kiln_source::WorkDir;
 
 /// Every option GCC lists, classified; `scripts/gen-gcc-options.py` writes
@@ -42,18 +45,41 @@ fn is_code_generation(option: &str) -> bool {
     })
 }
 
-/// Whether `option`, one that is ignored, is a spelling of GCC's promise to
-/// keep the stores around an object's lifetime. It is the exception to the
-/// rule that no program can tell: kiln does not keep the promise for a
-/// replaced global `operator new` or `operator delete`
-/// (`docs/KNOWN_ISSUES.md` "Flags and attributes").
-pub(crate) fn has_limit(option: &str) -> bool {
-    matches!(option, "-fno-lifetime-dse" | "-flifetime-dse=0" | "-flifetime-dse=1")
+/// An option of GCC's that kiln does what it asks for. The table has it as
+/// `honoured`, in these forms and values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Honoured {
+    LifetimeDse(LifetimeDse),
+    StackReuse(StackReuse),
+}
+
+impl Honoured {
+    pub(crate) fn new(option: &str) -> Option<Self> {
+        Some(match option {
+            "-flifetime-dse" | "-flifetime-dse=2" => Self::LifetimeDse(LifetimeDse::BothEnds),
+            "-flifetime-dse=1" => Self::LifetimeDse(LifetimeDse::AfterDestructor),
+            "-fno-lifetime-dse" | "-flifetime-dse=0" => Self::LifetimeDse(LifetimeDse::Off),
+            "-fstack-reuse=all" => Self::StackReuse(StackReuse::All),
+            "-fstack-reuse=named_vars" => Self::StackReuse(StackReuse::NamedVars),
+            "-fstack-reuse=none" => Self::StackReuse(StackReuse::None),
+            _ => return None,
+        })
+    }
+
+    /// The last one of a command wins.
+    pub(crate) fn set(self, flags: &mut CodegenFlags) {
+        match self {
+            Self::LifetimeDse(value) => flags.lifetime_dse = value,
+            Self::StackReuse(value) => flags.stack_reuse = value,
+        }
+    }
 }
 
 /// What a GCC driver's command means by an option kiln does not know.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum GccOption {
+    /// Read, and done.
+    Honoured(Honoured),
     /// Read and ignored, as written.
     Ignored(String),
     /// The same, and the next word was its value.
@@ -86,7 +112,9 @@ impl<F: FnOnce() -> bool> GccOptions<F> {
     /// The meaning of `option`, which kiln does not know, with `next` after
     /// it. `None`: it stays unknown.
     pub(crate) fn read(&self, option: &str, next: Option<&str>) -> Option<GccOption> {
-        let read = if option != "--param" {
+        let read = if let Some(honoured) = Honoured::new(option) {
+            Some(GccOption::Honoured(honoured))
+        } else if option != "--param" {
             is_code_generation(option).then(|| GccOption::Ignored(option.to_owned()))
         } else if let Some(value) = next {
             is_code_generation(&format!("--param={value}"))
@@ -104,6 +132,50 @@ mod tests {
 
     fn rows() -> impl Iterator<Item = Vec<&'static str>> {
         TABLE.lines().filter(|line| !line.starts_with('#')).map(|line| line.split(' ').collect())
+    }
+
+    /// The options as they are written that the row's forms take. `value`
+    /// has the value 1.
+    fn spellings_of(row: &[&str]) -> Vec<String> {
+        let name = row[5];
+        let form = |form: &str| match form {
+            "plain" => name.to_owned(),
+            "no" => format!("{}no-{}", &name[..2], &name[2..]),
+            "value" => format!("{name}1"),
+            _ => format!("{name}{}", form.strip_prefix("value=").unwrap()),
+        };
+        row[2].split(',').map(form).collect()
+    }
+
+    /// Every form that the table has as `honoured` is done, and nothing else.
+    #[test]
+    fn honoured_options() {
+        let done = |option: &str| {
+            Honoured::new(option).is_some()
+                || CodegenFlags::default().parse_arg(option).is_some_and(|read| read.is_ok())
+        };
+        let (mut count, mut others) = (0, Vec::new());
+        for row in rows() {
+            match row[0] {
+                "honoured" => {
+                    for option in spellings_of(&row) {
+                        assert!(done(&option) && !is_code_generation(&option), "{option}");
+                        count += 1;
+                    }
+                }
+                "ignored" => {
+                    others.extend(
+                        spellings_of(&row).into_iter().filter(|o| Honoured::new(o).is_some()),
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((count, others), (10, Vec::new()));
+        for unknown in ["-flifetime-dse=", "-flifetime-dse=3", "-fstack-reuse=", "-fno-stack-reuse"]
+        {
+            assert_eq!(Honoured::new(unknown), None);
+        }
     }
 
     /// The file is what the script writes: six columns, sorted, each name
@@ -128,37 +200,31 @@ mod tests {
                             && form.strip_prefix("value=").is_some_and(|value| !value.is_empty())
                     }
                 };
-                assert!(known && (verdict == "ignored") == (form != "-"), "{row:?}");
+                assert!(known && (verdict == "refused") == (form == "-"), "{row:?}");
             }
-            assert!(matches!(verdict, "ignored" | "refused"), "{row:?}");
+            assert!(matches!(verdict, "ignored" | "honoured" | "refused"), "{row:?}");
         }
     }
 
     #[test]
     fn spellings() {
-        for ignored in [
-            "-flifetime-dse",
-            "-fno-lifetime-dse",
-            "-flifetime-dse=1",
-            "--param=inline-unit-growth=40",
-            "-mbranch-cost=3",
-            "-ffinite-loops",
-            "-fstack-reuse=all",
-        ] {
+        for ignored in
+            ["-ftree-dse", "-fno-tree-dse", "--param=inline-unit-growth=40", "-mbranch-cost=3"]
+        {
             assert!(is_code_generation(ignored), "{ignored}");
         }
         for unknown in [
             "",
             "-",
             "-fno-",
-            "-flifetime",
-            "-flifetime-ds",
-            "-flifetime-dse2",
-            "-flifetime-dse=",
-            "-fno-lifetime-dse=1",
-            "-fno-no-lifetime-dse",
-            "-f-lifetime-dse",
-            "flifetime-dse",
+            "-ftree",
+            "-ftree-ds",
+            "-ftree-dse2",
+            "-ftree-dse=1",
+            "-fno-tree-dse=1",
+            "-fno-no-tree-dse",
+            "-f-tree-dse",
+            "ftree-dse",
             "--param",
             "--param=",
             "--param=inline-unit-growth",
@@ -166,13 +232,15 @@ mod tests {
             "--param=made-up=1",
             "inline-unit-growth=40",
             "-mno-branch-cost=3",
-            "-fno-finite-loops",
-            "-fstack-reuse",
-            "-fstack-reuse=",
-            "-fstack-reuse=al",
-            "-fstack-reuse=all,",
-            "-fstack-reuse=value=all",
-            "-fstack-reuse=none",
+            "-fmalloc-dce=",
+            "-fmalloc-dce=1",
+            "-fmalloc-dce=22",
+            "-fmalloc-dce=2,",
+            "-fmalloc-dce=value=2",
+            // Done, so not ignored.
+            "-ffinite-loops",
+            "-fno-lifetime-dse",
+            "-fstack-reuse=all",
             "ignored",
         ] {
             assert!(!is_code_generation(unknown), "{unknown}");

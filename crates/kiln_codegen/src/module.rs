@@ -3976,7 +3976,7 @@ impl<'a> Cg<'a> {
         // C has no forward-progress guarantee for functions and no
         // `norecurse` `main` (clang: C++11 / C++ only).
         let cxx = !self.ast.lang_c;
-        if mustprogress && cxx {
+        if mustprogress && cxx && self.opts.finite_loops != Some(false) {
             a.push(Attr::Flag(AttrKind::MustProgress));
         }
         if inline == DefInline::NoInline || inline == DefInline::OptNone {

@@ -1191,7 +1191,11 @@ clang's `EmitCXXNewExpr`, `EmitCXXNewAllocSize`,
   emits nothing (an optimization hint only).
 - **Calls** (`emit_new_delete_call`, clang's `EmitNewDeleteCall`): a
   replaceable callee called from a new- or delete-expression gets the
-  `builtin` call-site attribute; an `operator new` call also
+  `builtin` call-site attribute, by which LLVM takes the storage as
+  uninitialized after `operator new` and dead before `operator delete`
+  (`CodegenOptions::lifetime_dse`: with GCC's `-fno-lifetime-dse` neither call
+  has it, with `-flifetime-dse=1` only the `delete`; the `noalias` result
+  stays, WP-6267); an `operator new` call also
   `allocsize(0)` and the result attributes (`noalias`, `nonnull` unless
   nothrow, `align N` with `N` the allocation alignment:
   `default_new_align` (16) or the type's alignment when aligned, raised to
@@ -1653,6 +1657,9 @@ Tests: `conformance/target.acle/` (`ir-*-19.cpp` exact under oracle 19,
   `llvm.loop.mustprogress`. A loop with a constant-true or absent
   condition and an empty body clears `mustprogress` on the function and
   gets no `mustprogress` entry; a range-based for loop never gets one.
+  `CodegenOptions::finite_loops` (WP-6267, clang `FiniteLoops`): with
+  `-fno-finite-loops` no function and no loop has `mustprogress`; with
+  `-ffinite-loops` C's loops follow the rule for C++'s.
 - **C** (`CodegenOptions::c`, WP-1275): a function gets no
   `mustprogress` attribute and `main` no `norecurse` (clang: C++11 / C++
   only), and no return attribute is strict (`HasStrictReturn` is C++'s).
@@ -5798,7 +5805,7 @@ clang's wording ("this builtin expect that __builtin_coro_begin/id has
 been used earlier in this function").
 
 **IR parity details (WP-370, §7p).** A coroutine gets lifetime markers
-at every level;
+at every level, but with GCC's `-fstack-reuse=none` (WP-6267);
 its cleanup destination slot is promoted to SSA; the `llvm.coro.free`
 call is moved to guard the deallocation (clang `CallCoroDelete`
 remembers the last one); the promise's address passes through a
@@ -6044,6 +6051,12 @@ fields; each follows clang 19's IR.
   temporary when it is created (before the outermost conditional for a
   full-expression temporary with no destructor), and `llvm.lifetime.end` from a
   `LifetimeEnd` cleanup (normal and EH, clang `NormalEHLifetimeMarker`).
+  GCC's `-fstack-reuse=` (`CodegenOptions::stack_reuse`, WP-6267) leaves
+  markers out of every function, coroutines included: `named_vars` those of
+  temporaries, but for one bound to a reference variable, `none` all. A
+  sanitizer that needs markers keeps them. LLVM's inliner puts its own around
+  the objects of an inlined function that have none, so both values also turn
+  off the code generator's stack coloring (`llc -no-stack-coloring`).
   A variable a `goto` or a `switch` jumps past gets none (clang
   `VarBypassDetector`, initialized over the body as in clang
   `GenerateCode`; an indirect `goto` bypasses every variable). Thunks

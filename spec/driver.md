@@ -174,7 +174,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fmodules-cache-path=<dir>`, `-f[no-]kiln-module-cache` | where the `std` / `std.compat` module cache lives, and turning it off (see "Module cache") |
 | `-fmodules-prune-interval=<seconds>`, `-fmodules-prune-after=<seconds>` | how often the module cache is pruned, and after how long unused an entry is removed (clang's flags and defaults; 0 turns pruning off; see "Module cache") |
 | `-f[no-]fast-math`, its parts, `-ffp-model=`, `-ffp-contract=`, `-fdenormal-fp-math=`, the FP environment flags | see "Floating-point flags" (WP-806) |
-| `-fstack-protector*`, `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables`, `-f[no-]plt`, `-ffunction-sections`, `-fdata-sections`, `-mtune=`, `-f[no-]wrapv`, `-f[no-]strict-overflow`, `-f[no-]delete-null-pointer-checks`, `-Wp,<list>`, `-Xpreprocessor <arg>`, and the ignored and rejected sets | see "Codegen flags" (WP-605) |
+| `-fstack-protector*`, `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables`, `-f[no-]plt`, `-ffunction-sections`, `-fdata-sections`, `-mtune=`, `-f[no-]wrapv`, `-f[no-]strict-overflow`, `-f[no-]delete-null-pointer-checks`, `-f[no-]finite-loops`, `-Wp,<list>`, `-Xpreprocessor <arg>`, and the ignored and rejected sets | see "Codegen flags" (WP-605) |
 | `-fcrash-diagnostics[=compiler\|all\|off]`, `-fno-crash-diagnostics` | whether an internal compiler error writes the crash reproducer (default on; `=off` and the negative turn it off, the last wins); see "Internal compiler errors" (WP-911) |
 | `-fcrash-diagnostics-dir=<dir>` | where the crash reproducer is written (default `$TMPDIR`, else `/tmp`) (WP-911) |
 | `-fkiln-crash-for-testing=<phase>` | hidden (kiln's tests): panic on purpose in `<phase>`; see "Internal compiler errors" (WP-911) |
@@ -359,6 +359,7 @@ pass (CMake presets, distribution `CFLAGS`). `CodegenFlags`
 | `-fwrapv`, `-fno-wrapv`, `-f[no-]wrapv-pointer`, `-fno-strict-overflow`, `-fstrict-overflow` | signed overflow wraps (`CodegenOptions::wrapv`): the last of `-f[no-]wrapv`, else `-fno-strict-overflow`; no `nsw` on signed arithmetic, increments, negation, shifts or VLA sizes. Pointer overflow wraps (`wrapv_pointer`): at `-fclang-compat=19` exactly when `wrapv`; at 22 the last of `-f[no-]wrapv-pointer`, else `-fno-strict-overflow`; no `inbounds` on pointer arithmetic and subscripts, and at 22 none on field GEPs either. The Oven is unchanged: signed overflow in a constant expression stays non-constant ([expr.const]/5), unlike GCC, which folds it as wrapping under `-fwrapv` (deliberate divergence, deferred) |
 | `-ftrapv`, `-ftrapv-handler=<name>`, `-ftrapv-handler <name>` (WP-1032, WP-1044) | `CodegenOptions::trapv` / `trapv_handler`, clang's `SOB_Trapping`. clang 19 and 22 have no `-fno-trapv` (GCC's spelling): it is `unknown argument '-fno-trapv'; did you mean '-fno-wrapv'?`. Signed `+ - *`, unary `-` (checked as `0 - x`), `++`/`--` and compound assignment use `llvm.s{add,sub,mul}.with.overflow` and, on overflow, a bare `@llvm.ubsantrap(<id>)` (clang `EmitTrapCheck`: add 0, sub 21, mul 12), with no handler call and no `.src` data; `-ftrapv` beats `-fwrapv` and `-fno-strict-overflow`. Under `-fsanitize=signed-integer-overflow` the sanitizer's check wins for the signed operations it covers. An `_Atomic` signed operand takes the compare-exchange loop. `-ftrapv-handler=<name>`, with `-ftrapv` (alone it has no effect, as clang), replaces the trap or `__ubsan_handle_*` call of every overflow check, `-ftrapv`'s and signed/unsigned-integer-overflow's, by `<name>(i64 sext l, i64 sext r, i8 op, i8 width, ...)` in a block at the function's end whose `i64` result, truncated, is the operation's value (`op` is add 1, sub 2, mul 3, shifted left once, plus 1 when signed); an operation wider than 64 bits (`__int128`) keeps its check without the handler (clang emits an invalid `sext i128` to `i64` and crashes). The handler is the last `-ftrapv-handler=`, unless a cc1 `-Xclang -ftrapv-handler -Xclang <name>` is given: that one wins whatever the order (clang appends `-Xclang` arguments after the ones it renders). The separate `-ftrapv-handler <name>` is cc1-only in clang: as a driver option it takes its value and is `argument unused during compilation: '-ftrapv-handler <name>'` (silenced by `-Qunused-arguments`), and a trailing one is `argument to '-ftrapv-handler' is missing (expected 1 value)`. Test: `tests/conformance/driver.sanitize/trapv-*.cpp`, `crates/kiln_driver/tests/codegen.rs`, `driver.rs` `trapv_spellings_like_clang` |
 | `-fno-delete-null-pointer-checks`, `-fdelete-null-pointer-checks` | `CodegenOptions::null_pointer_is_valid`: every definition gets `null_pointer_is_valid`; reference parameters, returns and `this` lose `nonnull` (`this` gets `dereferenceable_or_null`), `nonnull`/`returns_nonnull` attributes, the `operator new` result and loaded references lose `nonnull` (and `!nonnull` metadata), as clang |
+| `-ffinite-loops`, `-fno-finite-loops` (WP-6267) | `CodegenOptions::finite_loops`, the last one: whether LLVM may take a loop without an effect to end, and remove it. Without either, as the language says: `mustprogress` on C++ functions and `llvm.loop.mustprogress` on loops, in C from C11 on loops whose condition is not constant. `-ffinite-loops` puts it on C's other loops too; `-fno-finite-loops` leaves out both. clang 19 and 22 agree. LLVM's inliner drops the function attribute of a caller that takes in a loop without it. Test: `tests/codegen/finite_loops*.cpp`, `tests/c/stmt/finite-loops*-ir.c` |
 | `-fpatchable-function-entry=N[,M]`, `-fzero-call-used-regs=<kind>`, `-mfunction-return=keep\|thunk-extern` (x86), `-fcf-protection[=full\|branch\|return\|none]` (x86), `-mspeculative-load-hardening`, `-fsplit-stack`, `-finstrument-functions`, `-finstrument-functions-after-inlining`, `-finstrument-function-entry-bare`, `-fxray-instrument`, `-fxray-instruction-threshold=N`, `-fxray-ignore-loops` (WP-813) | `CodegenOptions::hardening` (`kiln_codegen::Hardening`): the function attributes and module flags clang 19 emits for each, with the class B attributes overriding them per function (spec/landed/codegen/WP-813.md). `-mspeculative-load-hardening` on x86 also adds `+retpoline-indirect-calls` to the target features; `-finstrument-functions*` at `-O0` runs `default<O0>` so ee-instrument emits the calls; `-fxray-instrument` is passed on to the link. Errors as clang: a bad `-fpatchable-function-entry=` (`invalid argument 'x' to -fpatchable-function-entry=`, or the offset larger than the count), `-fxray-instrument` with `-fpatchable-function-entry=`, a bad `-fxray-instruction-threshold=` under `-fxray-instrument` are driver errors; a bad `-mfunction-return=` / `-fzero-call-used-regs=` / `-fcf-protection=` value (the last of each wins), `-mfunction-return=` off x86 and (when generating code) `-fcf-protection` off x86 are clang's `-cc1` errors, printed without the `kiln++:` prefix and in cc1's order (an invalid `-mfunction-return=` on x86 is reported twice, as clang 19 does). Without `-fxray-instrument` the other `-fxray-*` options are `argument unused during compilation` |
 | `-mbranches-within-32B-boundaries` (x86; WP-961) | `llc -x86-branches-within-32B-boundaries`, as clang 19's `addX86AlignBranchArgs`: the integrated assembler pads so no branch (fused, `jcc`, `jmp`) crosses or ends on a 32-byte boundary. Off x86, clang's driver error `unsupported option '-mbranches-within-32B-boundaries' for target '<triple>'`. There is no negative form (clang has none). Test: `crates/kiln_driver/tests/hardening.rs` `branches_within_32b_boundaries`, `flag_errors` |
 | `-flto`, `-flto=full\|thin\|auto\|jobserver`, `-fno-lto`, `-f[no-]split-lto-unit` (WP-873) | the last of `-flto[=...]` / `-fno-lto` decides (clang `getLTOMode`: `auto` and `jobserver` are full LTO; another value is `unsupported argument`). The module is an LTO unit (spec/codegen.md "LTO": the `ThinLTO` / `EnableSplitLTOUnit` module flags and vtable `!type` metadata); `opt` runs the level's pre-link pipeline (`lto-pre-link<Ox>` / `thinlto-pre-link<Ox>`, at `-O0` too) instead of `default<Ox>`. `-c` (and each compile before a link) writes a bitcode-only `.o` through `opt`: full LTO with `-module-summary`, thin LTO with `--thinlto-bc` (plus `--thinlto-split-lto-unit` under `-fsplit-lto-unit`, default off for thin, always on for full), as clang; `-S -emit-llvm` carries the summary too; `-S` alone writes textual IR as clang does. `-flto[=thin]` is passed on to the link (lld or the system linker with the LLVM gold plugin). `-disable-llvm-passes` runs no pipeline and writes no summary. `-ffat-lto-objects` is rejected, `'-ffat-lto-objects' is not supported by kiln` (class 3 below; fat objects are a WP-899 follow-up); `-fno-fat-lto-objects`, the default, is accepted and ignored (class 2) |
@@ -1570,16 +1571,17 @@ without compiling, as `search_list(&args)` does for the search list:
 Tests: `crates/kiln_driver/tests/gcc_selection.rs`, and
 `gcc_selection::tests::build_default_gcc` for step 4.
 
-### Options of a GCC driver's command (WP-6144)
+### Options of a GCC driver's command (WP-6144, WP-6267)
 
 A compilation database written for g++ 13 has options that only GCC knows,
 such as `-fno-lifetime-dse` on every unit. When the command's program is a
-GCC driver, kiln reads and ignores those that only choose how GCC generates
-code, and records them. Under any other program nothing changes: kiln
+GCC driver, kiln does what two of them ask for, `-flifetime-dse` and
+`-fstack-reuse=`. It reads and ignores those that only choose how GCC
+generates code, and records them. Under any other program nothing changes: kiln
 refuses each as `unknown argument`, at both levels. clang does not refuse
 all of them: some it knows itself, for others it warns that the optimization
 flag is not supported or that the argument is unused, and some it takes
-silently (`-funroll-loops`, `-fno-finite-loops`, `-falign-functions=`).
+silently (`-funroll-loops`, `-falign-functions=`).
 
 **When.** All of these hold:
 
@@ -1587,11 +1589,11 @@ silently (`-funroll-loops`, `-fno-finite-loops`, `-falign-functions=`).
   refuses by name keeps that meaning with every program
   (`-fno-tree-vectorize`, `-ffast-math`, the suggestion for `-fno-trapv`).
 - The table `crates/kiln_driver/src/gcc_options.txt` has the option as
-  `ignored`, in the form it is written in: `plain`, `no` (`-fno-<x>`,
-  `-mno-<x>`) or `value` (`<name>=<value>`). The value has to be there and is
-  not checked. `value=<v>` in the table is that one value only
-  (`-fstack-reuse=all`, not `-fstack-reuse=none`). The versions and the target do not matter: an option of any
-  of the GCCs below is taken with every GCC driver.
+  `honoured` or `ignored`, in the form it is written in: `plain`, `no`
+  (`-fno-<x>`, `-mno-<x>`) or `value` (`<name>=<value>`). The value has to be
+  there and is not checked. `value=<v>` in the table is that one value only
+  (`-fmalloc-dce=2`, not `-fmalloc-dce=1`). The versions and the target do not
+  matter: an option of any of the GCCs below is taken with every GCC driver.
 - The program is a GCC driver: "Which programs" of "GCC installation" says
   so, whether its installation is then used or not. Its file is looked at
   only for an option that passes the two tests above.
@@ -1606,9 +1608,41 @@ The options are those of the driver, so words handed on (`-Xclang`, `-Wp,`,
 `-Xpreprocessor`, `-Wa,`, `-Xassembler`) are not looked up. The words of a
 response file are.
 
-**Which options.** An option is ignored when it only chooses between ways to
-compile the same program, and never when it can change what the program means
-or what the front end sees, except the one named under "The exception" below.
+**Options that kiln does (WP-6267).** Each promises something that a program
+without a meaning in the language can observe. The last one of a name's forms
+wins. They are not among the ignored ones that `-v` lists, and they stay in the
+command, so a different value is another build: a precompiled header's
+snapshot is not used, a session does not go on, and the scanner's
+`clang-context-hash` differs. A module file is taken with any value
+(spec/modules.md §11.4).
+
+| Option | What kiln does |
+|---|---|
+| `-fno-lifetime-dse`, `-flifetime-dse=0` | A `new` or `delete` calls a replaceable global function as it calls any other one (spec/codegen.md "Calls"). So what a replacement wrote before the constructor and what the destructor wrote stay |
+| `-flifetime-dse=1` | the same for `new` only |
+| `-flifetime-dse`, `=2` | nothing: the default |
+| `-fstack-reuse=none` | no variable or temporary has a lifetime marker, and the code generator puts no two in one place (`llc -no-stack-coloring`), inlined functions' and coroutines' too. An address or memory sanitizer keeps its markers |
+| `-fstack-reuse=named_vars` | temporaries have no markers; variables do, and with them temporaries bound to a reference variable, as g++ 13, 14 and 16 treat them. The code generator puts no two objects in one place here either |
+| `-fstack-reuse=all` | nothing: the default |
+
+With a class's own functions, placement new and storage that is read after a
+destructor, kiln keeps such stores with every value. Differences from GCC:
+
+- With `-fno-lifetime-dse` kiln removes no `new` with its `delete`. GCC does
+  (`-fallocation-dce`, a pass of its own), so a replacement can see calls that
+  GCC leaves out.
+- With `named_vars` variables take as much stack as with `none`. LLVM's inliner
+  gives the temporaries of an inlined function markers of its own, and the code
+  generator cannot tell them from the variables'.
+- With `-flto` the link's own `-fstack-reuse=` says whether the code generator
+  puts two objects in one place, in all of its files.
+
+`-f[no-]finite-loops` has a row in the table too. kiln has it with every
+program, as clang ("Codegen flags").
+
+**Which options are ignored.** An option is ignored when it only chooses
+between ways to compile the same program, and never when it can change what the
+program means or what the front end sees.
 `scripts/gen-gcc-options.py` gives each name of
 GCC's listing one verdict, by the first of these that applies:
 
@@ -1626,14 +1660,16 @@ GCC's listing one verdict, by the first of these that applies:
    values, exception specifications, feature tests). So is one that no GCC
    accepted when it was measured.
 4. An option that `--help=optimizers` or `--help=params` lists is `ignored`,
-   and so is one that every GCC with it says does nothing. Of ten names only
+   and so is one that every GCC with it says does nothing. Of eight names only
    some forms or values are (`KEPT` in the script, "Forms that are refused").
+   The four names that kiln does something for are `honoured` (`HONOURED`).
 5. The options chosen by name in the script are `ignored`: 45 that GCC
    lists only under `common` or `target`, such as `-fvect-cost-model` and
    `-mbranch-cost=`.
 6. Every other one is `refused`.
 
 A refused option that kiln does not know stays an error with every program.
+
 **Forms that are refused.** An option is refused when it withdraws an
 assumption that kiln makes, or promises something that a program can observe,
 and kiln does not do it. A difference in size, speed or a dump does not count,
@@ -1642,8 +1678,6 @@ of its own that kiln knows (`-fno-tree-vrp`: signed overflow, `-fwrapv`).
 
 | Refused | What a program can observe |
 |---|---|
-| `-fno-finite-loops` | a loop without an effect does not end; kiln removes it |
-| `-fstack-reuse=` other than `all` | an object is read after its scope, or after the full-expression of a temporary; kiln reuses its storage |
 | `-fno-toplevel-reorder`, `-fno-unit-at-a-time` | variables and top-level `asm` keep the order they are written in; kiln emits the `asm` first |
 | `-fno-allocation-dce` | a replaced `operator new` counts a call whose result is not used; kiln removes the call |
 | `-fno-malloc-dce`, `-fmalloc-dce=0`, `=1` | the same for `malloc`, and its failure is seen |
@@ -1658,25 +1692,6 @@ An option that asks GCC to assume less stays `ignored` where kiln does not
 make the assumption: `-fno-aggressive-loop-optimizations` and
 `-fno-ipa-strict-aliasing`. An option that kiln implements is not
 looked up in the table (`-fno-strict-aliasing`).
-
-**The exception.** `-fno-lifetime-dse` (`-flifetime-dse=0`, and `=1` for the
-first half) is ignored, though kiln does not always do what it asks for. The
-option keeps the stores to an object's storage from before its constructor and those
-of its destructor, which are dead by the language. Whole builds have it on
-every unit, and refusing it would refuse all their commands. kiln keeps such
-stores for a class's own `operator new` and `operator delete`, in the same
-file or in another one, for placement new, and for a destructor whose storage
-is read afterwards.
-
-At `-O2` and above, for a replaced global `operator new` or
-`operator delete`, kiln does not do what the option asks for; where the call
-of the replacement is inlined, the result happens to be right.
-LLVM takes the storage from `operator new` as uninitialized, so a member that
-no constructor sets has no value though the replacement filled it, and such a
-program can crash. It takes stores before `operator delete` as dead. The
-language gives these programs no meaning, and kiln treats them the same with
-and without the option, as clang does. `-v` names the limit for this option,
-[KNOWN_ISSUES.md](../docs/KNOWN_ISSUES.md) has it, and WP-6267 is to remove it.
 
 **Where the table comes from.** The names are what these commands list, for
 GCC 13, 14, 15 and 16, each for x86-64 and for AArch64:
@@ -1714,14 +1729,12 @@ for each
 GCC option '<option>' of the command's program read and ignored
 ```
 
-and adds `; see the limit in docs/KNOWN_ISSUES.md, "Flags and attributes"` for
-the exception above.
-
-There is no warning. `Args::argv` does not have these options, so nothing
+There is no warning. `Args::argv` does not have the ignored options, so nothing
 else depends on them: precompiled headers, modules and the exact path
 are reused between commands that differ only in them, their
 `clang-context-hash` is the same, and a `-MJ` fragment, which names kiln as
-its program, leaves them out. The run script of a crash report has the
+its program, leaves them out, and the ones that kiln does too, except
+`-f[no-]finite-loops`. The run script of a crash report has the
 command as it was written.
 
 `Args::parse_command` parses a command in an environment and a directory

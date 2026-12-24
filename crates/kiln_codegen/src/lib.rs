@@ -327,6 +327,15 @@ pub struct CodegenOptions {
     /// `null_pointer_is_valid`, and references, `this` and `operator new`
     /// carry no `nonnull` (`this` is `dereferenceable_or_null`).
     pub null_pointer_is_valid: bool,
+    /// The last of `-ffinite-loops` (true) / `-fno-finite-loops`: clang
+    /// `CodeGenOpts.FiniteLoops`, whether a loop without an effect may be
+    /// taken to end. `None`: as the language says (spec/codegen.md
+    /// "Forward progress").
+    pub finite_loops: Option<bool>,
+    /// GCC's `-fstack-reuse=`.
+    pub stack_reuse: StackReuse,
+    /// GCC's `-flifetime-dse=`.
+    pub lifetime_dse: LifetimeDse,
     /// `-fno-builtin` / `-ffreestanding` (clang `LangOpts.NoBuiltin`):
     /// every function and call site is `"no-builtins"`, a call site also
     /// `nobuiltin`, and no library function is lowered as its builtin
@@ -583,6 +592,32 @@ pub enum StackProtector {
     Strong,
     /// `-fstack-protector-all`: `sspreq`.
     All,
+}
+
+/// GCC's `-fstack-reuse=`: which objects give their storage back when their
+/// lifetime ends (`crate::lifetime`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StackReuse {
+    /// None.
+    None,
+    /// Variables, and temporaries bound to a reference variable.
+    NamedVars,
+    /// Temporaries of a full-expression too.
+    #[default]
+    All,
+}
+
+/// GCC's `-flifetime-dse=`: which stores around the lifetime of an object
+/// from a replaceable global `operator new` are taken as dead.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LifetimeDse {
+    /// `=2`: those before its constructor and those of its destructor.
+    #[default]
+    BothEnds,
+    /// `=1`: those of its destructor.
+    AfterDestructor,
+    /// `=0`, `-fno-lifetime-dse`: none.
+    Off,
 }
 
 /// The kind of unwind table definitions carry (clang
@@ -871,6 +906,9 @@ impl Default for CodegenOptions {
             trapv: false,
             trapv_handler: None,
             null_pointer_is_valid: false,
+            finite_loops: None,
+            stack_reuse: StackReuse::All,
+            lifetime_dse: LifetimeDse::BothEnds,
             no_builtin: false,
             no_builtin_fns: Vec::new(),
             target_cpu: None,
