@@ -2893,6 +2893,23 @@ argument deduction not allowed in function prototype"); the ids
     and its parent's, [namespace.def.general]/7) is "reference to 'X'
     is ambiguous" with candidate notes, recovering with the last tag;
     the parser reports a class template-id `X<int>` the same way.
+  - The lookup of a reference ignores only non-type names
+    ([basic.lookup.elab]/1): a typedef-name, class template or alias
+    template that `LookupKind::Elaborated` finds instead of the tag or
+    beside it makes the reference ill-formed ([dcl.type.elab]/2). A
+    typedef-name for the tag of its own name and scope
+    (`typedef struct S S;`) is looked through. The texts are clang's:
+    "typedef 'S' cannot be referenced with the 'struct' specifier" when
+    the lookup finds no tag; "a type named 'S' is hidden by a
+    declaration in a different namespace" when a qualified name finds a
+    tag of one nominated namespace and a non-tag of another one;
+    "reference to 'S' is ambiguous" for the other pairs. The reference
+    recovers with the tag. A tag of a dependent qualifier
+    (`struct T::S`) is checked at the instantiation, a substitution
+    failure in the immediate context. `friend struct S;` keeps its own
+    check (`diagnose_friend_tag_non_tag`). Tests:
+    `dcl.type.elab/tag-beside-type-name{,-ok,-friend,-moved,-moved-run}.cpp`,
+    `.c` (WP-6279).
   - `struct N::X;` (or an opaque `enum N::E : int;`) outside an
     explicit specialization or instantiation is "forward declaration
     of struct cannot have a nested name specifier" (or "of enum") at

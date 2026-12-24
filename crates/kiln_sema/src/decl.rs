@@ -12588,9 +12588,7 @@ impl Sema<'_, '_> {
                 let found =
                     self.lookup_qualified_written(q, DeclName::ident(n), LookupKind::Tag, nloc);
                 if self.is_ambiguous_lookup(&found) {
-                    // clang lists these candidates latest-nominated first.
-                    let rev: Vec<DeclId> = found.decls.iter().rev().copied().collect();
-                    self.diagnose_ambiguous_reference(DeclName::ident(n), &rev, false, nloc);
+                    self.diagnose_ambiguous_tag(n, Some(q), nloc);
                 }
                 if let Some(via) = friend_via {
                     *via = found.found.last().and_then(|&d| self.ast.shadow_using(d));
@@ -12630,7 +12628,7 @@ impl Sema<'_, '_> {
                     self.lookup_name(n, LookupKind::Tag)
                 };
                 if self.is_ambiguous_lookup(&found) {
-                    self.diagnose_ambiguous_reference(DeclName::ident(n), &found.decls, true, nloc);
+                    self.diagnose_ambiguous_tag(n, None, nloc);
                 }
                 found.decls
             }
@@ -13231,9 +13229,9 @@ impl Sema<'_, '_> {
             }
             if let Some(&p) = found.last()
                 && use_ == TagUse::Reference
-                && qualifier.is_none()
-                && !self.is_elab_only_local(p)
-                && self.diagnose_tag_hidden_by_type_name(keyword, n, p, nloc)
+                && (qualifier.is_some() || !self.is_elab_only_local(p))
+                && !self.ast.is_ambiguous_ordinary_lookup(&found)
+                && self.diagnose_tag_hidden_by_type_name(keyword, (n, nloc), qualifier, p)
             {
                 // clang's recovery: the elaborated name still denotes the tag.
                 return p;
@@ -19266,7 +19264,7 @@ impl Sema<'_, '_> {
         msg = self.about_name(msg, kiln_diag::SubjectRole::Name, loc, None, name);
         for c in self.ambiguity_order(decls, unqualified) {
             let n = self
-                .diag(DiagId::note_ambiguous_candidate, self.ast.decls.get(c).loc())
+                .diag(DiagId::note_ambiguous_candidate, self.conflict_loc(c))
                 .arg(self.qualified_decl_name(c));
             msg = msg.with_note(n);
         }

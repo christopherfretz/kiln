@@ -928,7 +928,10 @@ impl Sema<'_, '_> {
                 let found = self.filter(v, kind);
                 return (!found.is_empty()).then_some(found);
             }
-            LookupKind::Nested | LookupKind::Type | LookupKind::Namespace => s
+            LookupKind::Nested
+            | LookupKind::Type
+            | LookupKind::Elaborated
+            | LookupKind::Namespace => s
                 .locals
                 .iter()
                 .rev()

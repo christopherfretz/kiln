@@ -3904,7 +3904,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             if before_class_body(ast, exact.sm, class, at) {
                 return if decl.name() == name
                     && !matches!(kind, LookupKind::All | LookupKind::Namespace)
-                    && (!ast.lang_c || kind == LookupKind::Tag)
+                    && (!ast.lang_c || matches!(kind, LookupKind::Tag | LookupKind::Elaborated))
                 {
                     ScopeCheck::Blocked
                 } else {

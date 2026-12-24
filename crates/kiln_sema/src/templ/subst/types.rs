@@ -1910,6 +1910,11 @@ impl Substituter<'_, '_, '_> {
         let found = self.sema.lookup_qualified(ctx, name, LookupKind::Tag);
         let Some(&d) = found.decls.first() else {
             self.note_spec_type(q, loc, None, None, Some(nns), None);
+            // A typedef-name or a type template instead of the tag.
+            let other = self.sema.lookup_elaborated(name, Some(ctx));
+            if self.sema.diagnose_tag_reference_non_tag(keyword, name, &other.decls, loc) {
+                return Err(SubstFail);
+            }
             let kind = match keyword {
                 K::Union => 2u8,
                 K::Class => 3,
@@ -1925,6 +1930,10 @@ impl Substituter<'_, '_, '_> {
             self.sema.emit(d);
             return Err(SubstFail);
         };
+        if self.sema.diagnose_tag_hidden_by_type_name(keyword, (name, loc), Some(ctx), d) {
+            self.note_spec_type(q, loc, None, None, Some(nns), None);
+            return Err(SubstFail);
+        }
         if !self.sema.tag_matches(d, keyword) {
             let f = found.found.first().copied().or(Some(d));
             self.note_spec_type(q, loc, None, f, Some(nns), found.naming);

@@ -2523,9 +2523,15 @@ namespace-qualified lookup (`[namespace.qual]`), scope filtering, and
 ambiguity classification, shared directly by `Sema::lookup_qualified_walk`
 and read-only tooling queries on a finished `Ast`:
 
-- **`LookupKind`** (`Ordinary`, `Tag`, `Nested`, `All`, `Type`, `Namespace`;
-  aliased as `kiln_ast::exact_map::NsLookupKind`) and `is_tag_kind` /
-  `is_type_kind` / `is_invalid_typedef_name` / `scope_for_hiding`.
+- **`LookupKind`** (`Ordinary`, `Tag`, `Elaborated`, `Nested`, `All`,
+  `Type`, `Namespace`; aliased as `kiln_ast::exact_map::NsLookupKind`) and
+  `is_tag_kind` / `is_type_kind` / `is_invalid_typedef_name` /
+  `scope_for_hiding`. `Tag` finds tags only: what a declaration, definition
+  or friend redeclares. `Elaborated` is the lookup of a reference
+  `struct S` ([basic.lookup.elab]/1): it finds what `Type` finds, except a
+  typedef-name for a tag of its own name and scope
+  (`Ast::typedef_names_own_tag`) beside a tag, and tags only in C
+  (WP-6279).
 - **`LookupEdgeProvider` trait:** yields a primary namespace's local ordinary
   entries (`local_ordinary`) and its namespace-scope using-directives
   (`using_directives`, `has_no_using_directives`). `Ast` implements

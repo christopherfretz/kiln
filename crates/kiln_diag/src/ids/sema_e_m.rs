@@ -209,6 +209,7 @@ sema_gnu_inline_cpp_without_extern = Warning [GnuInlineCppWithoutExtern] (0) "'g
 sema_gnu_inline_requires_inline = Warning [IgnoredAttributes] (0) "'gnu_inline' attribute requires function to be marked 'inline', attribute ignored";
 sema_goto_into_protected_scope = Error (0) "cannot jump from this goto statement to its label";
 sema_hidden_overloaded_virtual = WarningOff [OverloadedVirtual] (2) "'{0}' hides overloaded virtual {1:function|functions}";
+sema_hidden_tag = Error (1) "a type named '{0}' is hidden by a declaration in a different namespace";
 sema_ice_ambiguous_conversion = Error (1) "ambiguous conversion from type {0} to an integral or unscoped enumeration type";
 sema_ice_explicit_conversion = Error (2) "integral constant expression requires explicit conversion from {0} to {1}";
 sema_ice_incomplete_type = Error (1) "integral constant expression has incomplete class type {0}";
