@@ -75,6 +75,9 @@ pub struct Ast {
     pub templates: TemplateTables,
     /// Interned constant values (§9).
     pub consts: ConstStore,
+    /// Where the classes are written that a declaration first declares inside
+    /// it (§6.1 "Lexical lists", WP-5596).
+    pub(crate) lexical_lists: crate::lexical_lists::LexicalLists,
     /// Interned reflections (§10, M6).
     pub reflections: ReflectionTable,
     /// Record layouts (spec/types.md §11).
@@ -678,6 +681,7 @@ impl Ast {
             redecls: RedeclTable::new(),
             templates: TemplateTables::default(),
             consts: ConstStore::default(),
+            lexical_lists: crate::lexical_lists::LexicalLists::default(),
             reflections: ReflectionTable::default(),
             layouts: LayoutCache::default(),
             virtuals: ClassCache::default(),
@@ -3189,6 +3193,7 @@ impl Ast {
         r.extend_prefixed("templates", self.templates.heap_bytes());
         r.extend_prefixed("consts", self.consts.heap_bytes());
         r.extend_prefixed("reflections", self.reflections.heap_bytes());
+        r.extend_prefixed("lexical_lists", self.lexical_lists.mem());
         r.extend_prefixed("layouts", self.layouts.heap_bytes());
         r.extend_prefixed("virtuals", self.virtuals.heap_bytes());
         r.extend_prefixed("vtables", self.vtables.heap_bytes());

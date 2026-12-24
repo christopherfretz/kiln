@@ -561,11 +561,16 @@ impl WrittenRefs {
             if k.kind == SubstKind::Deduction && (!slots.is_empty() || k.unaccounted().is_none()) {
                 return Err("a deduction key has a root or no account");
             }
+            // The slots after one that trapped an error but returned a result
+            // are substituted, so `Failed` can stand before or between the
+            // argument slots of a failed match (WP-5603).
+            let failed_ok =
+                |x: &RootSlot| x.tag == RootTag::Failed && k.outcome == SubstOutcome::Failed;
             if k.kind == SubstKind::PartialMatch
-                && slots.iter().skip_while(|x| x.tag == RootTag::Args).any(|x| {
-                    !matches!(x.tag, RootTag::Type | RootTag::NotReached)
-                        && (x.tag != RootTag::Failed || k.outcome != SubstOutcome::Failed)
-                })
+                && slots
+                    .iter()
+                    .skip_while(|x| x.tag == RootTag::Args || failed_ok(x))
+                    .any(|x| !matches!(x.tag, RootTag::Type | RootTag::NotReached) && !failed_ok(x))
             {
                 return Err(
                     "a partial specialization match's argument or parameter type slots are invalid",
@@ -3721,6 +3726,43 @@ mod tests {
             let mut rd = Reader::new(&bytes);
             assert!(back.get_written_refs(&mut rd, (true, true), 0).is_err(), "{slot:?}");
         }
+    }
+
+    /// §18.14.10: the slots after one that trapped an error but returned a
+    /// result are substituted, so on a failed match a
+    /// `Failed` slot can stand before, between and after the argument
+    /// slots and its parameter type slots (WP-5603); an argument slot
+    /// after a parameter type slot is still an error, and so is a
+    /// `Failed` slot of a match that succeeded.
+    #[test]
+    fn a_failed_slot_can_stand_before_an_argument_slot() {
+        use crate::written_refs::{SubstAccountCommit, SubstKind as K, SubstOutcome as O};
+        let tu = DeclId::new(ast_tu_index());
+        let int = RootSlot::ty(crate::types::BuiltinType::Int.qual_type());
+        let read = |outcome, slots: &dyn Fn(RootSlot) -> Vec<RootSlot>| {
+            let (mut ast, l) = with_args();
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            let failure = (outcome == O::Failed).then_some(SubstFail {
+                entry: None,
+                child: SubstFail::NO_CHILD,
+                reason: FailReason::MISMATCH,
+            });
+            let account = SubstAccountCommit { unaccounted: 0, failure, ..Default::default() };
+            let root = slots(RootSlot::args(l));
+            let t = &mut ast.written_refs;
+            t.commit_subst_with_account(K::PartialMatch, outcome, tu, l, 0, &[], &root, account)
+                .unwrap();
+            WrittenRefs::from_section(t.section(), true).map(|_| ())
+        };
+        let failed = RootSlot::FAILED;
+        let invalid =
+            Err("a partial specialization match's argument or parameter type slots are invalid");
+        let mixed = |a| vec![failed, a, failed, a, int, failed, int];
+        assert_eq!(read(O::Failed, &mixed), Ok(()));
+        assert_eq!(read(O::Substituted, &mixed), invalid);
+        assert_eq!(read(O::Substituted, &|a| vec![a, a, int]), Ok(()));
+        assert_eq!(read(O::Failed, &|a| vec![failed, int, a]), invalid);
     }
 
     /// §18.14.10: an unknown root slot tag (the one byte a not-reached

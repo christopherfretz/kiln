@@ -3250,6 +3250,56 @@ impl SourceManager {
         loc
     }
 
+    /// The file location of the last token of the outermost macro invocation
+    /// that produced `loc`: the `)` of a function-like macro's invocation,
+    /// the name of an object-like macro (clang
+    /// `SourceManager::getExpansionRange(Loc).getEnd()`, the start of that
+    /// token). Identity for file locations. As the lexer places a token
+    /// after a line splice at the splice, so is a `)` right after one;
+    /// `trigraphs` says whether `??/` starts a splice.
+    pub fn expansion_last_token_loc(&self, mut loc: Loc, trigraphs: bool) -> Loc {
+        while loc.is_macro() {
+            let Some(e) = self.expansion_info(loc) else { return Loc::INVALID };
+            loc = match e.kind {
+                // The entry's end is one past the `)`.
+                ExpansionKind::Macro { name } if e.expansion.hi != name.hi => {
+                    let paren = Loc(e.expansion.hi.0 - 1);
+                    if paren.is_file() { self.before_splices(paren, trigraphs) } else { paren }
+                }
+                _ => e.expansion.lo,
+            };
+        }
+        loc
+    }
+
+    /// `loc` moved back over the line splices (`\\`, or `??/` with
+    /// `trigraphs`, then optional blanks and a newline) that end at it.
+    fn before_splices(&self, loc: Loc, trigraphs: bool) -> Loc {
+        let Some((file, offset)) = self.offset_of(loc) else { return loc };
+        let Some(mut rest) = self.text(file).as_bytes().get(..offset as usize) else { return loc };
+        let mut at = rest.len();
+        while let [head @ .., b'\n' | b'\r'] = rest {
+            let nl = rest[head.len()];
+            let mut line = head;
+            if let [h @ .., b'\n' | b'\r'] = line
+                && line[h.len()] != nl
+            {
+                line = h;
+            }
+            while let [h @ .., b' ' | b'\t' | 0x0B | 0x0C] = line {
+                line = h;
+            }
+            rest = match line {
+                [h @ .., b'\\'] => h,
+                [h @ .., b'?', b'?', b'/'] if trigraphs => h,
+                _ => break,
+            };
+            at = rest.len();
+        }
+        // Same inclusion range as `loc`.
+        Loc(loc.0 - (offset - u32::try_from(at).unwrap_or(offset)))
+    }
+
     /// Ensures `range_boundaries` covers every range and expansion entry
     /// recorded so far, returning a read guard to the sorted index.
     fn refresh_range_boundaries(&self) -> std::sync::RwLockReadGuard<'_, RangeBoundaryIndex> {
