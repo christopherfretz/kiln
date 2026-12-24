@@ -48956,3 +48956,88 @@ template int use_dep<S>(int);
         }
     }
 }
+
+/// The exact map compares a class's layout attributes on the declarations
+/// that give it some (`Ast::attr_self_and_prev`, `Ast::attr_redecls`): an
+/// explicit specialization has those of its definition alone, so moving
+/// `aligned(64)` or `packed` between its declaration and its definition
+/// changes its size, and a class that holds one is not mapped (WP-5800).
+#[test]
+fn wp5800_specialization_layout_attr_moved_off_the_definition() {
+    use kiln_ast::decl::{DeclFlags, DeclKind};
+    use kiln_ast::exact_map::{
+        DeclMap, ReferentReadKind, ResolvedFileEdit, TextReplacement, UnmappedReason,
+        file_identity_in_sm,
+    };
+
+    let parse_one = |src: String| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp5800.cpp", src).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(engine.error_count(), 0);
+        drop(engine);
+        (tu.ast, sm, file)
+    };
+    let holder = |ast: &kiln_ast::Ast| {
+        (1..=ast.decls.len())
+            .map(|i| kiln_ast::DeclId::new(i as u32))
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::CXXRecord
+                    && !n.has(DeclFlags::IMPLICIT)
+                    && n.name().as_ident().map(|s| ast.symbols().as_str(s)) == Some("U")
+            })
+            .expect("U")
+    };
+
+    // The attribute, and the sizes of `S<int>` without and with it.
+    for (attr, without, with) in [("aligned(64)", 8, 64), ("packed", 8, 5)] {
+        let src = format!(
+            "template<class T> struct S;
+#ifdef B
+template<> struct S<int>;
+template<> struct __attribute__(({attr})) S<int> {{ char c; int i; }};
+static_assert(sizeof(S<int>) == {with});
+#else
+template<> struct __attribute__(({attr})) S<int>;
+template<> struct S<int> {{ char c; int i; }};
+static_assert(sizeof(S<int>) == {without});
+#endif
+struct U {{ S<int> s; }};
+"
+        );
+        let (ast_a, sm_a, file_a) = parse_one(format!("//         \n{src}"));
+        let (ast_b, sm_b, _) = parse_one(format!("#define B 1\n{src}"));
+        let edits = vec![ResolvedFileEdit {
+            file: file_identity_in_sm(&sm_a, file_a).expect("file identity"),
+            replacements: vec![TextReplacement::new(0, 11, "#define B 1")],
+        }];
+        let map = DeclMap::build(&ast_a, &sm_a, &ast_b, &sm_b, &edits, &[]);
+        let u = holder(&ast_a);
+        assert_eq!(map.get(u), None, "{attr}: the size of U's member changed");
+        assert!(
+            matches!(
+                map.unmapped_reason(u),
+                Some(UnmappedReason::ReferentUnmapped { read: ReferentReadKind::Layout, .. })
+            ),
+            "{attr}: {:?}",
+            map.unmapped_reason(u)
+        );
+
+        // Control: the same text maps.
+        let (ast_a2, sm_a2, _) = parse_one(format!("//         \n{src}"));
+        let same = DeclMap::build(&ast_a, &sm_a, &ast_a2, &sm_a2, &[], &[]);
+        assert_eq!(same.get(u), Some(holder(&ast_a2)), "{attr}: unchanged");
+    }
+}
