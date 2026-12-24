@@ -25,8 +25,8 @@
 //! the memory cap or the timeout, and an early `?` return all give the token
 //! back, and [`finish`] makes sure that the helper keeps none when the process
 //! ends. SIGINT, SIGTERM and SIGHUP (unless it was ignored at the start, as
-//! under `nohup`) are caught (by a `signal-hook` thread, so the
-//! `unsafe` of signal handling stays in that dependency): every live child of
+//! under `nohup`) are caught (by a `signal-hook` thread, so the `unsafe` of
+//! signal handling stays in that dependency): every live child of
 //! `util::process` is killed and reaped, then the held and spare pool bytes
 //! are written back, then the signal's default action ends the process,
 //! always, within a bound, whatever the cleanup or the other threads do
@@ -425,9 +425,9 @@ struct State {
 impl State {
     /// The job server failed, as `why` says: the waiting workers take turns
     /// with the implicit token from now on, each when that comes free, so
-    /// nobody is woken here. The first failure returns the
-    /// warning, which the caller prints once the lock is released
-    /// ([`say_warning`]): a message that blocks must hold up nobody.
+    /// nobody is woken here. The first failure returns the warning, which the
+    /// caller prints once the lock is released ([`say_warning`]): a message
+    /// that blocks must hold up nobody.
     #[must_use]
     fn failed(&mut self, why: &str) -> Option<String> {
         if std::mem::replace(&mut self.broken, true) {

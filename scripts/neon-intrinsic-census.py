@@ -238,13 +238,12 @@ class Jobserver:
         return None
 
     def bail(self, *_):
-        """Ends a census that gets SIGTERM, SIGINT or SIGHUP, with every token
-        back in the shared pool. The other workers go on meanwhile, and each
-        that waits in `read` can take a byte, also one just written here. It
-        writes that byte back and stops, and the process waits for this
-        (`settle`). A byte that comes in between the last look and the end is
-        lost, and SIGKILL loses every token. Compilers that run are not
-        stopped."""
+        """Ends a census that gets SIGTERM, SIGINT or SIGHUP, and gives every
+        token back to the shared pool first. A worker that waits in `read` can
+        still take one, also one just written here. It writes that one back
+        and stops, and the process waits for this (`settle`). A token that
+        comes in between the last look and the end is lost, and SIGKILL loses
+        all of them. Compilers that run are not stopped."""
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)  # `timeout` sends its signal twice
         signal.alarm(self.LIMIT)
@@ -308,7 +307,7 @@ class Jobserver:
                     print("warning: the job server is gone; going on with the implicit token only, "
                           "one compiler at a time", file=sys.stderr)
         with self.lock:
-            while self.ending or not self.free_implicit:
+            while not self.free_implicit:
                 self.turn.wait()
             self.free_implicit = False
             return None

@@ -141,9 +141,13 @@ def wait_until(ready):
     while not ready():
         assert time.monotonic() < until
         time.sleep(0.001)
+def work():
+    js.acquire()
+    if js.ending:
+        real_write(1, b"starts\n")
 def wait_in_read():
     for _ in range(4):
-        threading.Thread(target=js.acquire, daemon=True).start()
+        threading.Thread(target=work, daemon=True).start()
     wait_until(lambda: reads() == 4)
 "#;
 
@@ -178,8 +182,7 @@ taken.wait()
 js.release(None)
 def start():
     wait_until(lambda: js.ending)
-    js.acquire()
-    print("starts", flush=True)
+    work()
 threading.Thread(target=start, daemon=True).start()
 "#;
 
@@ -209,7 +212,7 @@ threading.Thread(target=release, daemon=True).start()
 "#;
 
 /// Kills the script in `state` with `signals` on `pool`. It ends by itself,
-/// with status 1.
+/// with status 1, and no worker starts a compiler meanwhile.
 fn kill(pool: &Path, state: &str, signals: &[i32]) {
     let mut script = census_client(pool, &format!("{KILLED}{state}{WAIT}"));
     let mut out = BufReader::new(script.stdout.take().unwrap());
