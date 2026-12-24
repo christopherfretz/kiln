@@ -54,6 +54,9 @@ const PROFILE_MARKER: &str = "kiln-build-profile=";
 /// How to re-record, in every message that asks for it.
 const BLESS: &str = "cargo xtask ci --step oven-guard --bless \"<reason>\"";
 
+/// What to do about a loss that earlier changes caused.
+const DRIFT: &str = "docs/VALIDATION.md \"Drift from earlier changes\"";
+
 /// `ci`'s options for this step.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -516,7 +519,9 @@ fn report(
     Err(format!(
         "{} of the figures failed:\n  {}\n\
          If every program moved by about the same amount and a line above says CHANGED, the \
-         runner moved and not the compiler: run the step on the parent commit there.",
+         runner moved and not the compiler: run the step on the parent commit there.\n\
+         If the parent commit fails too, or nearly, and no line says CHANGED, earlier changes \
+         caused it: do not record, see {DRIFT}",
         failures.len(),
         failures.join("\n  ")
     ))

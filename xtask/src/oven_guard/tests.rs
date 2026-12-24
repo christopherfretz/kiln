@@ -181,6 +181,9 @@ fn the_step_end_to_end() {
     install("valgrind-2", 101_100);
     let e = step(&opts).unwrap_err();
     assert!(e.starts_with("8 of the figures failed") && e.contains("+1.10 %"), "{e}");
+    assert!(e.ends_with(&format!("do not record, see {DRIFT}")), "{e}");
+    let doc = std::fs::read_to_string(root.join("docs/VALIDATION.md")).unwrap();
+    assert!(doc.contains("\n#### Drift from earlier changes\n"), "{DRIFT} is gone");
     let again = Options { bless: Some("slower on purpose".into()), ..opts.clone() };
     assert_eq!(step(&again), Ok(()));
     assert_eq!(step(&opts), Ok(()));

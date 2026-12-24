@@ -1122,6 +1122,37 @@ the printed table says so.
   then fails the same way, and the baseline is recorded again with that as
   the reason.
 
+#### Drift from earlier changes
+
+The step can fail on a change that cost little or nothing itself, because
+several earlier ones each lost less than 1 % and the sum crossed the
+ceiling. The parent commit then fails too, or is close to the ceiling, with
+no line marked `CHANGED`. That pull request does not re-record on its own
+account: `--bless` would turn a real loss into the new baseline, and the
+last to arrive would have signed for it.
+
+1. Find the last record: `git log -1 --format=%h --
+   bench/baselines/oven-guard-<arch>.txt`.
+2. List the merges since then that touch the compiler: `git log
+   --first-parent --oneline <record>..HEAD -- crates resource Cargo.toml
+   Cargo.lock rust-toolchain.toml`.
+3. For each, and for its parent where that is not on the list, build the
+   compiler in a worktree of that commit (`cargo build --release -p
+   kiln_driver --bin kiln`) and measure it from the failing head, with the
+   same programs and baseline: `cargo xtask ci --step oven-guard
+   --guard-kiln <that worktree's target>/release/kiln`. The counts of two
+   neighbours give what the later one cost. With a long list, measure the
+   middle first. A commit from before WP-5867 is refused: its binary does
+   not name its profile.
+4. Put the commits with their figures into the pull request. The
+   maintainer who lands it decides: record the sum, with those commits as
+   the reason, or send one of them back.
+
+The baseline has one line per program, so two heads that both re-record
+edit the same lines. A head that re-records merges `main` first. If the
+file conflicts, it takes `main`'s version whole and runs `--bless` again,
+which keeps `main`'s history lines and adds its own.
+
 The step builds `kiln++` in the `release` profile and refuses a binary of
 any other: the change it was made for cost the eight programs 1 to 6 % in
 `release`, showed nothing in `dev` and looked like a small gain in
