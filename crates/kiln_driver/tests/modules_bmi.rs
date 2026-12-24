@@ -1225,6 +1225,24 @@ fn kind2_declaration_image_static_assert_in_template() {
     );
 }
 
+/// The writer's `-v` line for a module that gets no declaration image.
+const NO_IMAGE: &str = "(no declaration image: a global module fragment)";
+
+/// How `cell`'s importer (stderr `user`) got the module that `writer`
+/// describes: with the note `route` through or past the declaration image,
+/// or without one ([`NO_IMAGE`], or no image asked for: `None`).
+fn assert_import_route(cell: &str, writer: &str, user: &str, route: Option<&str>) {
+    let imported: Vec<&str> = user
+        .lines()
+        .filter(|l| l.starts_with("note: imported '") || l.starts_with("note: replayed '"))
+        .collect();
+    let note = route.filter(|r| *r != NO_IMAGE);
+    assert_eq!(imported, Vec::from_iter(note), "{cell}");
+    let has_image = writer.contains("with a declaration image of ");
+    assert_eq!(has_image, note.is_some(), "{cell}\n{writer}");
+    assert_eq!(writer.contains(NO_IMAGE), route == Some(NO_IMAGE), "{cell}\n{writer}");
+}
+
 /// WP-5769, [dcl.fct.default]/4: the friend of an imported class template
 /// adds a default argument to a function (template) declared elsewhere in
 /// the module or by the importer. Replay and declaration image agree, at
@@ -1240,7 +1258,6 @@ fn friend_default_argument_added_to_an_imported_declaration() {
     const FOREIGN: &str = "declaration of 'probe' in module m follows declaration in the global";
     const IMAGE: &str = "note: imported 'm' from its declaration image";
     const SEEN: &str = "note: replayed 'm': its image declares 'K', already seen";
-    const FRAGMENT: &str = "(no declaration image: a global module fragment)";
     // The declaration `probe` and the friend, as a template and as a function.
     let forms = [
         (
@@ -1290,7 +1307,7 @@ fn friend_default_argument_added_to_an_imported_declaration() {
                 &[ONLY],
                 IMAGE,
             ),
-            ("merged", fragment, after_header.clone(), &[], FRAGMENT),
+            ("merged", fragment, after_header.clone(), &[], NO_IMAGE),
             ("seen", format!("{linkage}export inline K<int> i;\n"), after_header, &[], SEEN),
         ];
         for (name, module, user, expected, route) in cells {
@@ -1308,29 +1325,8 @@ fn friend_default_argument_added_to_an_imported_declaration() {
                         &d,
                         &[level, image, "-v", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"],
                     );
-                    let imported: Vec<&str> = e
-                        .stderr
-                        .lines()
-                        .filter(|l| {
-                            l.starts_with("note: imported '") || l.starts_with("note: replayed '")
-                        })
-                        .collect();
-                    let with_image = image == "-fkiln-bmi-image";
-                    let notes: &[&str] =
-                        if with_image && route != FRAGMENT { &[route] } else { &[] };
-                    assert_eq!(imported, notes, "{cell}");
-                    assert_eq!(
-                        w.stderr.contains("with a declaration image of "),
-                        !notes.is_empty(),
-                        "{cell}\n{}",
-                        w.stderr
-                    );
-                    assert_eq!(
-                        w.stderr.contains(FRAGMENT),
-                        with_image && route == FRAGMENT,
-                        "{cell}\n{}",
-                        w.stderr
-                    );
+                    let wanted = (image == "-fkiln-bmi-image").then_some(route);
+                    assert_import_route(&cell, &w.stderr, &e.stderr, wanted);
                     let errors: Vec<&str> =
                         e.stderr.lines().filter(|l| l.contains(" error: ")).collect();
                     let as_expected = errors.len() == expected.len()
