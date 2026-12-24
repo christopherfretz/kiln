@@ -3275,7 +3275,8 @@ impl Substituter<'_, '_, '_> {
     /// The object of member access `e`, substituted as `base`, before the
     /// access's qualifier is looked up in its class (clang
     /// `ActOnStartCXXMemberReference`): the `operator->` calls of `x->N::m`
-    /// on a class `x` are applied ([over.ref]/1), and the object's class,
+    /// on a class `x` are applied ([over.ref]/1), and the object's class
+    /// (for `x->` on an array, its elements' class: the array decays),
     /// which must be complete ([expr.ref]/4), is instantiated as
     /// `Sema::member_object` does it after the qualifier. The object and
     /// whether the access is still an arrow; `Err` carries the recovery
@@ -3299,7 +3300,8 @@ impl Substituter<'_, '_, '_> {
             s.note_applied_arrow(base, arrow);
             let (base, arrow) = s.member_arrow_base(base, loc, op, arrow)?;
             let bt = s.ety(base);
-            let obj = if arrow { s.ast.types.pointee(bt) } else { Some(bt) };
+            let t = &s.ast.types;
+            let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) };
             if let Some(obj) = obj
                 && s.ast.types.as_record(obj).is_some_and(|r| s.ast.definition(r).is_none())
                 && s.instantiation_fails_no_base_read(obj, op)
