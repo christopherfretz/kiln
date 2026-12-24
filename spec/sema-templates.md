@@ -5361,7 +5361,12 @@ here because the GCC cases reaching them are template tests:
      or is dependent makes the whole unknown. A cast to a written type,
      `sizeof` and `noexcept` have a known type whatever they hold
      (`Sema::is_own_arrow_object`). Where it is not known the instantiation's
-     class is asked first, as for `T`. For a template template parameter
+     class is asked first, as for `T`. In some forms clang knows the type
+     and kiln does not, so kiln accepts a template `N` that clang refuses:
+     a call and an unscoped enumerator in the index, a name declared with
+     `auto`, `!` and `+` on a pointer to the class and `__builtin_va_arg`
+     (WP-6377), `*a` and `a->` on an array `a` of the class (WP-5875).
+     For a template template parameter
      `N` the error comes in the instantiation, for `this->` too; clang
      gives it at the definition.
      Access is a gap (WP-6262): `this->N::f()` is accepted when the `N`
