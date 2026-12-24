@@ -2540,11 +2540,15 @@ impl Sema<'_, '_> {
         if self.is_err_expr(base) {
             return Err(self.recover_err(&[base], loc));
         }
+        self.note_applied_arrow(base, arrow);
         let bt = self.ety(base);
         let dependent = self.ast.types.is_dependent(bt);
         let (base, arrow) = if arrow && !dependent && self.ast.types.as_record(bt).is_some() {
             match self.arrow_base(base, op_loc) {
-                crate::overload::arrow::ArrowBase::Arrow(e) => (e, true),
+                crate::overload::arrow::ArrowBase::Arrow(e) => {
+                    self.note_applied_arrow_chain(e);
+                    (e, true)
+                }
                 crate::overload::arrow::ArrowBase::Dot => (base, false),
                 crate::overload::arrow::ArrowBase::Err => {
                     return Err(self.recover_err(&[base], loc));

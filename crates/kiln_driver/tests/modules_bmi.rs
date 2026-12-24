@@ -2145,7 +2145,7 @@ fn kind2_older_image_replays_capsule() {
     }
 }
 
-/// WP-5560: an image of version 238 or before says nothing of the operands
+/// WP-5560: an image of version 242 or before says nothing of the operands
 /// of `^^`. It is refused, and the replayed unit has their entries.
 #[test]
 fn kind2_image_without_reflection_operands_is_refused() {
@@ -2173,7 +2173,7 @@ fn kind2_image_without_reflection_operands_is_refused() {
     assert!(current.stderr.contains("imported 'm' from its declaration image"));
     assert!(current.stdout.contains(row), "{}", current.stdout);
     let c = bmi::read(&std::fs::read(d.join("m.pcm")).unwrap()).unwrap();
-    for older in [225u32, 231, 238] {
+    for older in [225u32, 231, 238, 242] {
         let mut c = c.clone();
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());

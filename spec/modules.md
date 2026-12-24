@@ -5201,8 +5201,8 @@ two words, the keys left out and their rows. A key is carried whole or
 left out and counted, never failing the image. The validator checks
 kinds and outcomes (`Unsatisfied` on a satisfaction key only), the
 template and parameter words, every argument, every root slot (a known
-tag, its expression, type and arguments in range, only `Args` slots on a
-`PartialMatch` key), that the row counts sum
+tag, its expression, type and arguments in range, and on a `PartialMatch`
+key the slot order of spec/ast.md §18.14.5), that the row counts sum
 to the rows, that every row's entry is a dependent entry of the section,
 and that a unit without keys carries no key and no count. An importer
 that records keys commits each key it can map (an identity it has is
@@ -6282,7 +6282,11 @@ refused top-level declaration in source order, "refused: <example>:
 marks of the entries that name the operand of a `^^` (`reflect_operands`,
 after `dtor_companions`) in `refs` (spec/ast.md §18.4.1). A previous image
 has neither the marks nor the entries of operands that are no type-id.
-Version 231 (WP-5557) requires a template's defaulted comparisons to use
+Version 242 (WP-5603) reads `failed`
+for every failed root slot of a failed partial match, also before an
+argument slot, and carries the `->` row of a failed member access
+(spec/ast.md §18.14.10 and §18.14.12); an older image holds the earlier
+roots, so its interface is replayed. Version 231 (WP-5557) requires a template's defaulted comparisons to use
 the operators unqualified lookup finds at the `= default`, with the layout
 of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after

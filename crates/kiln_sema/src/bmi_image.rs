@@ -298,6 +298,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
+/// Version 242 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Older images hold the earlier roots.
 /// Version 243 (WP-5560) carries the entries of `^^` operands and their
 /// marks (`reflect_operands`, after `dtor_companions`) in `refs`. An older
 /// image has neither: its importer would read a name after `^^` as absent.
@@ -7022,7 +7025,10 @@ impl Sema<'_, '_> {
         // The matches the records re-run are the unit's: their keys come
         // from the image (spec/ast.md §18.14.5).
         self.key_scopes.image_builds += 1;
+        // The records do not say where a class is written (spec/ast.md §6.1).
+        let mark = self.ast.image_mark();
         self.build_image_records(img, main, files);
+        self.ast.note_restored_from_image(mark);
         self.key_scopes.image_builds -= 1;
         if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
             let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);

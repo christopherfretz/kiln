@@ -823,8 +823,8 @@ static_assert(alignof(typename [: saved :]) == 16);
         bytes
     }
 
-    /// WP-5560: a snapshot of format 362 or before says nothing of the
-    /// operands of `^^` (362 is the last one written without them). It is
+    /// WP-5560: a snapshot of format 369 or before says nothing of the
+    /// operands of `^^` (369 is the last one written without them). It is
     /// refused, and the header processed again has their entries.
     #[test]
     fn snapshot_without_reflection_operands_is_refused() {
@@ -843,7 +843,7 @@ static_assert(alignof(typename [: saved :]) == 16);
         assert_eq!(note(&current), USED, "{}", current.stderr);
         assert!(current.stdout.contains(row), "{}", current.stdout);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        for older in [353u32, 362] {
+        for older in [353u32, 362, 369] {
             let edited = with_section(&pch, |b: &[u8]| {
                 [&b[..8], &older.to_le_bytes()[..], &b[12..]].concat()
             });
@@ -853,6 +853,60 @@ static_assert(alignof(typename [: saved :]) == 16);
             assert!(note(&o).starts_with(&why), "{}", o.stderr);
             assert!(o.stdout.contains(row), "{}", o.stdout);
         }
+    }
+
+    /// WP-5603: snapshots before version 369 hold the tree of a failed root
+    /// slot. One is refused by its number, with the ordinary warning, and
+    /// the replayed header gives the roots of a textual include.
+    #[test]
+    fn a_snapshot_with_the_earlier_failed_roots_is_replayed() {
+        let d = scratch("wp5603-earlier-roots");
+        std::fs::write(
+            d.join("h.h"),
+            "struct Pub { using type = void; };\n\
+             class Prv { using type = void; };\n\
+             template <class T> struct Ok { using type = T; };\n\
+             template <class T, class = void, class = int> struct N {};\n\
+             template <class T> struct N<T, typename T::type, typename Ok<int>::type> {};\n\
+             N<Prv> b;\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "int x;\n").unwrap();
+        let base = ["-std=c++20", "-fkiln-written-ref-keys", "-v"];
+        let built = ok(&d, &[&base[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+        assert_eq!(note(&built), "written", "{}", built.stderr);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_section(&pch, |b| [&b[..8], &353u32.to_le_bytes()[..], &b[12..]].concat());
+        std::fs::write(d.join("v353.pch"), old).unwrap();
+
+        let roots = |include: &[&str]| {
+            let dump = ["-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"];
+            let o = ok(&d, &[&base[..], include, &dump].concat());
+            let lines: Vec<String> = o
+                .stdout
+                .lines()
+                .filter_map(|l| l.split_once("<Prv, void, int> root"))
+                .map(|(_, slot)| slot.to_owned())
+                .collect();
+            (o, lines)
+        };
+        let want = ["[0]=Prv", "[1]=failed", "[2]=typename Ok<int>::type"];
+        assert_eq!(roots(&["-include", "h.h"]).1, want);
+        let (used, lines) = roots(&["-include-pch", "h.pch"]);
+        assert_eq!(note(&used), USED, "{}", used.stderr);
+        assert_eq!(lines, want);
+        let (replayed, lines) = roots(&["-include-pch", "v353.pch"]);
+        let why = format!("its section has format version 353, expected {}", format_version());
+        assert_eq!(note(&replayed), format!("not used: {why}"), "{}", replayed.stderr);
+        assert!(
+            replayed.stderr.contains(&format!(
+                "warning: precompiled header 'v353.pch' was built with a different configuration \
+                 ({why}); the header is processed again [-Wpch-snapshot-unused]"
+            )),
+            "{}",
+            replayed.stderr
+        );
+        assert_eq!(lines, want);
     }
 
     /// WP-1397 (spec/pch.md "Format versioning"): a PCH from another

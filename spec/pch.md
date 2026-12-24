@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 344)
+u32 FORMAT_VERSION                      little-endian (now 369)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -571,6 +571,13 @@ Version 379 (WP-5560) carries `WrittenRefsSection::reflect_operands`, the
 marks of the entries that name the operand of a `^^` (spec/ast.md
 §18.4.1), validated on restore: strictly ascending, in range, each on an
 entry whose role can name an operand.
+
+Version 369 (WP-5603) changes no type. It reads `failed` for every failed
+root slot of a failed partial match, also before an argument slot, and
+carries the `->` row of a failed member access (spec/ast.md §18.14.10 and
+§18.14.12). A snapshot of an earlier version holds the earlier roots, so
+its header is replayed (`tests/pch_snapshot.rs`
+`a_snapshot_with_the_earlier_failed_roots_is_replayed`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
