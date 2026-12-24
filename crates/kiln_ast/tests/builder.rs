@@ -1442,3 +1442,15 @@ fn call_lookup_deferred_to_instantiation_ast_cases() {
     assert!(!ast.call_lookup_deferred_to_instantiation(bin_op));
     assert!(!ast.call_lookup_deferred_to_instantiation(op_call));
 }
+
+/// `clone_with_children` does not copy a pseudo-destructor (WP-5579): its
+/// written qualifier is a record of the expression
+/// (`WrittenRefs::pseudo_dtor_link`) that such a copy would lose.
+#[test]
+fn clone_with_children_refuses_a_pseudo_destructor() {
+    let mut ast = new_ast();
+    let obj = lit(&mut ast, 1);
+    let e = ast.builder().pseudo_destructor(obj, false, builtin(INT), L);
+    assert_eq!(ast.exprs.children(e, &ast.lists), vec![obj]);
+    assert!(ast.exprs.clone_with_children(e, &mut ast.lists, &[obj]).is_none());
+}

@@ -54,10 +54,16 @@ pub const GIT_SHA: Option<&str> = option_env!("KILN_BUILD_GIT_SHA");
 pub fn build_id() -> Option<&'static str> {
     if env!("KILN_BUILD_SOURCE_DIGEST").is_empty() {
         None
-    } else if kiln_sema::ODR_VERIFY_MUTATION {
-        Some(concat!(env!("KILN_BUILD_SOURCE_DIGEST"), "+odr-verify-mutation"))
     } else {
-        Some(env!("KILN_BUILD_SOURCE_DIGEST"))
+        Some(match (kiln_sema::HELD_VERIFY_MUTATION, kiln_sema::ODR_VERIFY_MUTATION) {
+            (false, false) => env!("KILN_BUILD_SOURCE_DIGEST"),
+            (false, true) => concat!(env!("KILN_BUILD_SOURCE_DIGEST"), "+odr-verify-mutation"),
+            (true, false) => concat!(env!("KILN_BUILD_SOURCE_DIGEST"), "+held-verify-mutation"),
+            (true, true) => concat!(
+                env!("KILN_BUILD_SOURCE_DIGEST"),
+                "+held-verify-mutation+odr-verify-mutation"
+            ),
+        })
     }
 }
 
@@ -151,7 +157,12 @@ mod tests {
         assert_eq!(build_text(None, Some("0a1b2c3"), true), "Build: none");
         let digest = env!("KILN_BUILD_SOURCE_DIGEST");
         assert!(digest.len() == 32 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "{digest}");
-        assert_eq!(build_id().unwrap().contains('+'), kiln_sema::ODR_VERIFY_MUTATION);
+        for (name, on) in [
+            ("+held-verify-mutation", kiln_sema::HELD_VERIFY_MUTATION),
+            ("+odr-verify-mutation", kiln_sema::ODR_VERIFY_MUTATION),
+        ] {
+            assert_eq!(build_id().unwrap().contains(name), on, "{name}");
+        }
     }
 
     #[test]
