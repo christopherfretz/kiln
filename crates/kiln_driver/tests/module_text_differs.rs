@@ -74,13 +74,11 @@ fn accepted(name: &str, modules: &[(&str, &str)], programs: &[&str]) {
 }
 
 /// Another entity in each unit: internal linkage, another name, other
-/// parameters, other constraints. (Each program calls what only its own
+/// parameters. (Each program calls what only its own
 /// expansion declares, or is run by the conformance corpus.)
 #[test]
 fn own_entities() {
-    for (m, name) in
-        [("td_own", "own"), ("td_helper", "helper"), ("td_pick", "constraint"), ("td_name", "name")]
-    {
+    for (m, name) in [("td_own", "own"), ("td_helper", "helper"), ("td_name", "name")] {
         let programs =
             ["after", "before"].map(|order| format!("text-differs-{name}-{order}-run.cpp"));
         accepted(
@@ -88,6 +86,44 @@ fn own_entities() {
             &[(m, &format!("{}.cppm", m.replace('_', "-")))],
             &[&programs[0], &programs[1]],
         );
+    }
+}
+
+/// Other constraints, of as many tokens: two templates, of which the
+/// importer's is the more constrained one ([over.match.best]). (Not in the
+/// conformance corpus: its written-reference sweep names the keys of a
+/// template by its position, which the two share.)
+#[test]
+fn other_constraints() {
+    let dir = scratch("module-text-differs-constraint");
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    write(
+        "h.h",
+        "#ifndef H\n#define H\n\
+         struct Y { static constexpr bool v = true, w = true; };\n\
+         template <class T> concept C1 = T::v;\n\
+         template <class T> concept C2 = C1<T> && T::w;\n\
+         #endif\n\
+         template <class T> requires PICK<T> constexpr int pick(T) { return VALUE; }\n",
+    );
+    write(
+        "m.cppm",
+        "module;\n#define PICK C1\n#define VALUE 1\n#include \"h.h\"\nexport module m;\n\
+         export using ::pick;\nexport using ::Y;\n\
+         export constexpr int from_module() { return pick(Y()); }\n",
+    );
+    let text = "#define PICK C2\n#define VALUE 2\n#include \"h.h\"\n";
+    let use_ = "static_assert(pick(Y()) == 2 && from_module() == 1);\n";
+    write("after.cpp", &format!("import m;\n{text}{use_}"));
+    write("before.cpp", &format!("{text}import m;\n{use_}"));
+    for level in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let (code, err) = kiln(&dir, &[level, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert_eq!(code, Some(0), "{level}:\n{err}");
+        for file in ["after.cpp", "before.cpp"] {
+            let args = [level, "-fmodule-file=m=m.pcm", "-fsyntax-only", file];
+            let (code, err) = kiln(&dir, &args);
+            assert_eq!(code, Some(0), "{level} {file}:\n{err}");
+        }
     }
 }
 
