@@ -40,7 +40,7 @@ impl Server {
         let answers = BufReader::new(child.stdout.take().unwrap());
         let mut s = Self { child, ask, answers, path: PathBuf::new() };
         s.path = PathBuf::from(s.answer());
-        assert!(s.path.is_absolute(), "the helper printed {:?}", s.path);
+        assert!(s.path.is_absolute(), "the helper printed {}", s.path.display());
         Some(s)
     }
 

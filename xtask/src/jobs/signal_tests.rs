@@ -371,10 +371,10 @@ fn stuck_cleanup_is_bounded() {
 
 /// The same over a terminal device (WP-5979): the held bytes reach the
 /// server, each the one that was read, exactly once.
-fn terminal(case: Case) -> Option<Outcome> {
+fn terminal(case: &Case) -> Option<Outcome> {
     Server::start(0, &[])?; // python3 is there
     let signal = case.signal;
-    let o = run(&Case { terminal: true, ..case });
+    let o = run(&Case { terminal: true, ..*case });
     killed_by(&o, signal);
     assert!(!o.stderr.contains("falling back"), "{}", o.stderr);
     Some(o)
@@ -383,23 +383,23 @@ fn terminal(case: Case) -> Option<Outcome> {
 #[test]
 fn terminal_sigterm_while_tests_run() {
     let case = Case { phase: "tests", signal: SIGTERM, ..Case::default() };
-    let Some(o) = terminal(case) else { return };
+    let Some(o) = terminal(&case) else { return };
     assert!(o.stderr.contains("killed 3 child process(es)"), "{}", o.stderr);
 }
 
 #[test]
 fn terminal_sigint_while_tests_run_with_stderr_reader_gone() {
-    terminal(Case { phase: "tests", signal: SIGINT, dead_reader: true, ..Case::default() });
+    terminal(&Case { phase: "tests", signal: SIGINT, dead_reader: true, ..Case::default() });
 }
 
 #[test]
 fn terminal_sigterm_between_spawns() {
-    terminal(Case { phase: "between", signal: SIGTERM, ..Case::default() });
+    terminal(&Case { phase: "between", signal: SIGTERM, ..Case::default() });
 }
 
 #[test]
 fn terminal_second_signal_exits_at_once() {
-    terminal(Case {
+    terminal(&Case {
         phase: "ignores-term",
         signal: SIGTERM,
         limits: Some((60_000, 60_000, 60_000)),
