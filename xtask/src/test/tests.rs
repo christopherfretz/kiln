@@ -2241,6 +2241,86 @@ fn keys_sweep_ceilings_apply_at_level_22_only() {
     }
 }
 
+/// WP-6250: outside `tests/conformance` no ceiling applies at any level, and
+/// what must be 0 fails there too, as it does under it at level 19.
+#[test]
+fn keys_sweep_gates_apply_to_every_path_and_level() {
+    use crate::written_refs::{CensusReport, PerTestCounts};
+
+    let root = repo_root();
+    let run = |path: &str, level: u32, reason: &str, n: u64| {
+        let opts = Options {
+            written_ref_keys_sweep: true,
+            paths: vec![root.join(path)],
+            ..Options::default()
+        };
+        let mut rep = CensusReport { files: 1, ..CensusReport::default() };
+        rep.place_incomplete_by_reason.insert(reason.to_owned(), n);
+        let mut text = String::new();
+        let none = PerTestCounts::new();
+        let errs = keys_sweep_ratchet(&root, &opts, level, &[], &rep, &none, &mut text);
+        (errs, text)
+    };
+    for (path, level) in [("tests/stress", 22), ("tests/stress", 19), ("tests/conformance", 19)] {
+        let (errs, text) = run(path, level, "unrecorded-selection", 1_000_000_000);
+        assert!(errs.is_empty(), "{path} at {level}: {errs:?}");
+        assert_eq!(
+            text.matches("the ceilings are level 22 counts; not applied at level 19\n").count(),
+            usize::from(level == 19),
+            "{path} at {level}: {text}"
+        );
+        for (reason, want) in [
+            ("unplaced", "observed 1 `unplaced` key(s) (must be 0)"),
+            ("unswept:new", "unknown unswept reason `unswept:new` has count 1"),
+            ("unswept:type-head", "observed 1 `unswept:type-head` key(s) (must be 0)"),
+            ("unswept:ambient", "observed 1 `unswept:ambient` key(s) (must be 0)"),
+        ] {
+            let (errs, _) = run(path, level, reason, 1);
+            assert_eq!(errs, [format!("written-ref-keys-sweep: {want}")], "{path} at {level}");
+        }
+    }
+    // Under `tests/conformance` at level 22 the suite's implicit ceiling 0
+    // catches the two.
+    for reason in ["unswept:type-head", "unswept:ambient"] {
+        let (errs, _) = run("tests/conformance", 22, reason, 1);
+        assert!(errs.iter().any(|e| e.contains(&format!("`{reason}` has count 1"))), "{errs:?}");
+    }
+}
+
+/// WP-6250: a whole run prints the level it compiled at in the census line,
+/// not the level of the ceilings.
+#[cfg(unix)]
+#[test]
+fn keys_sweep_run_prints_its_level() {
+    let dir = std::env::temp_dir().join(format!("xtask-keys-sweep-line-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (kiln, _) = command_logging_kiln(&dir);
+    let source = dir.join("t.cpp");
+    std::fs::write(&source, "//@ expect: compile-ok\n").unwrap();
+    let printed = [19, 22].map(|level| {
+        let opts = Options {
+            compiler: Some(kiln.clone()),
+            toolchain: Some(crate::oracle::Oracle { version: level }),
+            no_gcc: true,
+            written_ref_keys_sweep: true,
+            jobs: Some(1),
+            paths: vec![source.clone()],
+            ..Options::default()
+        };
+        let mut text = String::new();
+        let results = execute_emitting(&opts, &mut |t| text.push_str(t));
+        (level, results, text)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    for (level, results, text) in printed {
+        assert_eq!(results.unwrap()[0].status, Status::Pass, "{text}");
+        let line = format!("written-ref-keys-sweep census (files=1, level={level}): ");
+        assert_eq!(text.matches(&line).count(), 1, "{text}");
+        assert_eq!(text.contains("; not applied at level 19\n"), level == 19, "{text}");
+    }
+}
+
 /// WP-6250: `--written-ref-keys-sweep --update` at level 19 would write its
 /// counts over the level 22 ceilings: refused before anything is compiled.
 #[cfg(unix)]

@@ -655,8 +655,9 @@ Those counts may only fall. `cargo xtask ci` runs this sweep over all
 of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
 `--shard`, in six shards on GitHub. The run fails (WP-4790, WP-4965):
 
-- in any run, on an `unplaced` key or an `unswept:*` reason the harness
-  does not know;
+- in any run, whatever its paths and its level, on an `unplaced` key, an
+  `unswept:*` reason the harness does not know, or an `unswept:type-head`
+  or `unswept:ambient` key (no keys-sweep section lists these two);
 - in a run of tests under `tests/conformance` (sharded, filtered or not):
   on a total above the host architecture's ceiling in
   `tests/written_refs_census/unswept-ratchet.txt` (the section
@@ -710,12 +711,12 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
 
 **The ceilings are counts at level 22** (WP-6250). A run at another level
 (`KILN_ORACLE=19`) applies none of them, neither the suite's nor a test's,
-and does not ask that every listed test was swept. It prints
-`written-ref-keys-sweep ratchet: the ceilings are level 22 counts; not
-applied at level 19`, prints the census as usual, and still fails on what
-must be 0 at any level: `unplaced` keys, an `unswept:*` reason the harness
-does not know, cyclic or dead nested places, unattributed operand rows,
-and naming-audit misses. An unsharded, unfiltered run of the whole
+and does not ask that every listed test was swept. Whatever its paths, it
+prints `written-ref-keys-sweep ratchet: the ceilings are level 22 counts;
+not applied at level 19` and the census as usual, and still fails on what
+must be 0 at any level: the keys and reasons of the first item above,
+cyclic or dead nested places, unattributed operand rows, and naming-audit
+misses. An unsharded, unfiltered run of the whole
 directory that swept no test fails too. `--update` with the sweep at
 another level than 22 is an error (exit 2) before any test runs: it would
 write that level's counts over the ceilings.
@@ -3477,7 +3478,9 @@ or infrastructure error. Parse errors name their line.
 - The level of the keys sweep (WP-6250), in tests.rs:
   `written_ref_keys_sweep_passes_its_level_to_every_command` (the command
   lines of a fake kiln at levels 19 and 22),
-  `keys_sweep_ceilings_apply_at_level_22_only` and
+  `keys_sweep_ceilings_apply_at_level_22_only`,
+  `keys_sweep_gates_apply_to_every_path_and_level`,
+  `keys_sweep_run_prints_its_level` (the census line of a whole run) and
   `keys_sweep_update_is_refused_at_another_level`.
 - `module:` / `min-oracle:` (WP-405): `module_and_min_oracle_directives`
   (directives.rs) and the `xtask/fixtures/basic` fixtures
