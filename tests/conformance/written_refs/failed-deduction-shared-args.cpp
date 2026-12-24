@@ -106,10 +106,12 @@ constexpr int inner(...) { return 0; }
 static_assert(inner(S{}) == 0);
 static_assert(inner(S{}) == 0);
 
-// Two closures of one lambda-expression: a key each, not one for both.
+// Two closures of one lambda-expression: a key each, not one for both. In a
+// call, not a fold: a discarded fold's operators have extents no walk reaches.
 template <class X> auto opt(int) -> decltype(X::nope);
 template <class X> constexpr int opt(...) { return 0; }
-template <class... Ts> auto count(Ts... ts) -> decltype((0 + ... + opt<decltype([](Ts *) { return 0; })>(0)), (ts.nope + ...));
+constexpr int sum(...) { return 0; }
+template <class... Ts> auto count(Ts... ts) -> decltype(sum(opt<decltype([](Ts *) { return 0; })>(0)...), (ts.nope + ...));
 constexpr int count(...) { return 0; }
 static_assert(count(S{}, S{}) == 0);
 static_assert(count(S{}, S{}) == 0);
