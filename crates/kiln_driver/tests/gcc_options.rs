@@ -619,7 +619,7 @@ fn stores_around_a_replaced_functions_lifetime() {
             printf("%d\n", mark);
         }
     "#;
-    const FUNCTIONS: &str = r#"
+    const FUNCTIONS: &str = r"
         int mark;
         __attribute__((noinline)) void *operator new(size_t n) {
             int *p = (int *)malloc(n);
@@ -632,7 +632,7 @@ fn stores_around_a_replaced_functions_lifetime() {
             free(p);
         }
         void operator delete(void *p, size_t) noexcept { operator delete(p); }
-    "#;
+    ";
     if !have_linker() {
         return;
     }
@@ -770,10 +770,13 @@ fn storage_after_a_lifetime() {
     }
 }
 
-/// What the three options decide in the IR of `source`: whether a loop has
+/// What the three options decide in an IR text: whether a loop has
 /// to make progress, whether a `delete` calls the `builtin` function, and
 /// how many objects have a lifetime.
-fn decided(ir: &str) -> (bool, bool, usize) {
+type Decided = (bool, bool, usize);
+
+/// Reads them from `ir`.
+fn decided(ir: &str) -> Decided {
     let builtin = |l: &str| l.starts_with("attributes #") && l.split(' ').any(|w| w == "builtin");
     (
         ir.contains("!\"llvm.loop.mustprogress\""),
@@ -782,7 +785,7 @@ fn decided(ir: &str) -> (bool, bool, usize) {
     )
 }
 
-const DECIDING: &str = r#"
+const DECIDING: &str = r"
     struct D { int a[8]; D(int); ~D(); };
     void see(const D &);
     inline int all(unsigned n, D *d) {
@@ -792,10 +795,10 @@ const DECIDING: &str = r#"
         delete d;
         return n;
     }
-"#;
+";
 
 /// A command's options, what [`decided`] says of [`DECIDING`] with them.
-const DECISIONS: [(&[&str], (bool, bool, usize)); 9] = [
+const DECISIONS: [(&[&str], Decided); 9] = [
     (&[], (true, true, 2)),
     (&["-ffinite-loops", "-flifetime-dse=2", "-fstack-reuse=all"], (true, true, 2)),
     (&["-fno-finite-loops"], (false, true, 2)),
