@@ -2973,11 +2973,15 @@ architecture enforcing **Invariant I**:
        C++26 `std::meta::info` values across `P` and `P'` under `R` (`Null`,
        `Type` preserving top-level alias/typedef identity per `[expr.reflect]/6`,
        `Decl`/`Namespace`/`NamespaceAlias`, `Template`, `Value`/`Object`,
-       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and populated
-       `DataMemberSpec`), failing closed (`ReferentUnmapped`) only for
-       unpopulated Oven-only `DataMemberSpec` handles (not mirrored into
-       `ReflectionTable::dms` under `-fsyntax-only`) and base-specifier or
-       unattached `Annotation` handles.
+       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and
+       `DataMemberSpec`), failing closed (`ReferentUnmapped`) for an entity
+       `R` does not map, a base-specifier, unattached or unevaluated
+       `Annotation`, nesting past the depth cap, and a `DataMemberSpec`
+       whose description is not in `ReflectionTable::dms`. Every finished
+       parse has all its descriptions there: under `-fsyntax-only`, with
+       errors, after a PCH restore and in an importer (WP-5663,
+       `crates/kiln_driver/tests/reflected_entity.rs`). The table is empty
+       only while a parse runs, or after a caller replaced it.
     2. **`R-layout` (`SealedLayoutCache` + trait evaluator + `layout_lint`):**
        `Sema`'s `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs`
        behind one private wrapper (`SealedLayoutCache`, transparent `Snap` impl
@@ -18415,6 +18419,136 @@ reasons in the driver's `written_ref_keys` unit tests; the formed record's
 rollback, drop path and validation in `kiln_ast`
 (`formed_records_follow_rollback_drop_and_validate`) and its module image
 carriage in `kiln_sema` (`formed_records_round_trip_and_validate`).
+
+#### 18.12.11 The entity of a reflection value (WP-5663)
+
+`Ast::reflected_entity(id) -> ReflectedEntity` gives what a reflection
+value designates ([expr.reflect]; spec/reflection.md §2.2), as identities
+a client can compare with a row (§18.2) or write. The id comes from a
+`Scalar::Reflection`: a template argument (`Gen<^^legacy::T>`), a
+`constexpr std::meta::info` variable, an element of a constant. It reads
+the finished tables only: nothing is recorded for it, and no PCH or
+module image format knows it.
+
+| answer | for |
+|---|---|
+| `Entity { entity, template }` | a declaration, namespace, namespace alias (the alias), template or concept; `^^::` is the translation unit. `template` is the primary template when `entity` is a function or variable template specialization, a partial specialization's or an explicit one included |
+| `Type(q)` | every type, as the reflection holds it: a top-level alias is kept |
+| `Part { owner, part }` | `Base(i)`: a direct base-specifier of the class; `Param(i)`: a parameter of the function (`parameters_of`), pack elements counted one by one in an instance; `Annotation { on, ordinal }`: an annotation `on` the owner itself (`Entity`), its `Base(i)` or its `Param(i)`, at `ordinal` among those of that place over all declarations of the owner, first to latest |
+| `Value(c)` | `reflect_constant` of a value: the constant |
+| `Object(c)` | an object: the pointer constant that designates it. `reflect_object(v)`, `reflect_constant(&v)` and `^^v` are three reflections and have three answers |
+| `MemberSpec(m)` | a `data_member_spec` result: `reflections.dms(m)` has the type, name (`None`: an unnamed bit-field), alignment, width, `[[no_unique_address]]` and annotations |
+| `Null` | the null reflection, or an id the table did not hand out |
+
+`Ast::type_entity(q) -> Option<TypeEntity>` gives the declaration a type
+names, qualifiers ignored: the class, enumeration or class template
+specialization, with its `template`; for an alias the alias, never its
+target; for an alias template specialization, which has no declaration,
+the alias template in both fields. `None` for `int`, `S *`, `S &`, arrays
+and function types, and for a dependent type that is no alias and not the
+injected-class-name: `T`, `typename T::x`, `TO<T>`.
+
+**Comparing with a row.** Every `DeclId` in an answer is an entity key
+(§4.4, "The entity key"). A row's `entity` and `found` are what lookup
+found: `ff` in `ff(1)` may name a later redeclaration, or the entity's
+key may be a friend of a class template that declared it first (three
+different ids for one function), `&O::ua` names an anonymous union's
+member through its `IndirectField` while the reflection holds the member,
+and a row that redeclares or befriends a template (`template<class T>
+struct TO;`, `template<class U> friend struct TO;`, `template<class T>
+void ft(T) { }`, `template<class T> int S::sv = 0;`, a repeated
+`template<class T> using AT = ...;`) has the template's pattern as its
+entity while the reflection holds the template. Compare through
+`Ast::reflected_key(d)`, which looks through all of these, never the raw
+row id.
+
+An answer computed in a template's own body from
+`std::meta::access_context::current()` can have the template's pattern, or
+a class template partial specialization, as its `entity` or `owner`. No
+`^^` gives either: in a template's body `^^ft` is the template, and `^^W`
+of the class's own name is dependent and has no value. That scope is not
+dependent: in `template<class T> void ft(int p)` it is the pattern of
+`ft`, and the first of its `parameters_of` has that pattern as its
+`owner`. It is another reflection than `^^ft`, so the answer keeps the
+pattern. A row names the template for both, so to compare an answer with a
+row pass its `entity` and `owner` through `reflected_key` as well. No
+other answer is changed by that.
+
+**Comparing two answers.** `reflected_key` is for a comparison with a row
+only. Two answers are compared with each other, and an answer is written,
+by their fields as they are, unmapped: `reflected_key` gives a class
+template and all its partial specializations one identity. With
+`template<class T> struct W : B`, `struct W<T *> : B` and
+`struct W<T &> : B2`, the first base of each is `Base(0)` of three
+different `owner`s, which `reflected_key` would make one; the same holds
+for the annotations of partial specializations. No row names a base or an
+annotation, so no row rule below maps the `owner` of either.
+
+In the row rules below, `entity` and `owner` stand for the mapped ones:
+
+- `Entity`: `entity == reflected_key(row.entity)`, and with a `template`
+  also `template == reflected_key(row.found)`. A row that targets a
+  specialization of a function or variable template (`template<> void
+  ft<char>(char);`, `template void ft<int>(int);`, `friend void
+  ft<int>(int);`, `template<> int vt<char>;`) has the template as its
+  entity and no `found`: `template == reflected_key(row.entity)` says that
+  it names the template, not which specialization;
+- `Type(q)`: `type_entity(q).is_named_by(reflected_key(row.entity))`. This
+  is the one rule for types: true when the row names the type's entity or
+  its template. Neither the row's role nor its `found` tells which of the
+  two a row has, the spelling does: with template arguments it is the
+  template (`TO<int>::s`, `struct B : TO<int>`), as the
+  injected-class-name the specialization (`D::TO::s` with `struct D :
+  TO<int>`, `struct B : D::TO`, `^^TO` inside `struct Z : TO<int>` or
+  inside `template<> struct TO<char>`), and both occur under the roles
+  `Base`, `MemInit`, `Nns`, `Elaborated` and `UsingDecl`. A match on the
+  template says "this row names the type's template": the arguments, like
+  the qualifiers, are compared through `q`. The injected-class-name inside
+  the primary template or a partial specialization (`template<class T>
+  struct TO<T &> { TO *self; };`) names the template `TO` in this sense,
+  not which partial specialization. The type of `self` is the pattern's or
+  the partial specialization's own, and `type_entity` gives it that
+  template too, through the same lookup as `reflected_key`. Two types are
+  compared with each other by `q`: two specializations of one alias
+  template have equal `type_entity`s, as do `S` and `const S`;
+- `Param(i)` of `owner`: each declaration of a function has its own
+  `ParmVar`s and a row names one of them, so the way is from the row to
+  the part: row entity `p` is that parameter when `decls.param(p).index`
+  is `i` and `reflected_key` of its context is `owner`. Rows of a template's
+  pattern name the pattern's parameters, which a pack shifts. The other
+  parts have no row.
+
+A row in a template's pattern names the pattern's entities, an argument
+of an instance the instance's. An entity nobody wrote (`^^::`, an unnamed
+class, an implicit member, a result of `substitute`) has an answer and no
+row. The key is for identity only: linkage, attachment and the other
+properties are those of the redeclaration chain (`Ast::first`, §4.4).
+
+**Limits.**
+
+- An alias under a qualifier of its own is not kept
+  (`Ast::reflection_type`): with `using TS = S;`, the row of `^^const TS`
+  names `TS` and the answer's type entity is `S`.
+- A row on a constructor's or destructor's name (`using TO<int>::TO;`,
+  `p->~TO()`) has that function as its entity and does not name the type.
+  A destructor's name has a second row of role `Type` that does (§18.4).
+- An attribute before several declarators (`[[=1]] int a, b;`) is one
+  annotation. Its `owner` is the entity of the first declarator, also when
+  it is an element of `annotations_of(^^b)`.
+- Two refusals: `dms(m) == None` (a query while the parse runs, or a
+  table a caller replaced), and an annotation with ordinal `None`: it is
+  in no list, because an explicit specialization dropped or replaced the
+  annotations instantiated from the pattern after it was reflected. A
+  parameter's annotation is replaced: `annotations_of` of the parameter
+  then lists a new one with the same value, so the refusal does not say
+  that the place has no annotation.
+- No id in an answer is stable across parses. Declarations have
+  `decl_identity_key` (§18.12.10); constants, types and descriptions are
+  written by their content.
+- Constant time without allocation, except that an annotation is searched
+  for among those of its owner's declarations, bases or parameters.
+
+Tests: `crates/kiln_driver/tests/reflected_entity.rs`.
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
