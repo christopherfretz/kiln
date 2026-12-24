@@ -32,16 +32,28 @@ fn parse_with<R>(
     keys: bool,
     read: impl FnOnce(&Ast, &SourceManager, FileId) -> R,
 ) -> (R, Vec<String>) {
+    parse_at(22, src, keys, read)
+}
+
+/// [`parse_with`] at clang compatibility level `level`.
+fn parse_at<R>(
+    level: u32,
+    src: &str,
+    keys: bool,
+    read: impl FnOnce(&Ast, &SourceManager, FileId) -> R,
+) -> (R, Vec<String>) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let dopts = DiagOptions { clang_compat: level, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &dopts, sink.clone());
     let opts = ParseOptions {
         std: Std::Cxx26,
         reflection: true,
         written_refs: true,
         written_ref_keys: keys,
+        clang_compat: level,
         ..ParseOptions::default()
     };
     let target = Target::for_arch(Arch::X86_64);
@@ -644,6 +656,48 @@ fn an_operand_reads_the_argument_of_a_template_template_parameter() {
     assert_eq!(wrong, "");
 }
 
+/// KNOWN LIMIT (WP-6251; spec/ast.md §18.14.11): the `cert=1` of the first
+/// program of each pair is FALSE. The arguments of a partial specialization
+/// of a member template are substituted when the enclosing class is
+/// instantiated, and no key is open then, so what they read through a
+/// parameter of the enclosing template (`lam` here) charges nothing. The
+/// second program writes the entity itself and is charged. WP-6251 turns
+/// the first of each pair to `unaccounted=1 cert=0`.
+#[test]
+fn known_limit_a_member_partial_specialization_is_falsely_certified() {
+    let lam = "constexpr auto lam = [](int v) { return v + 1; };\n\
+        template <unsigned long> struct P {};\n";
+    let head = "template <class T, int N = lam(1)> struct hd {};\n\
+        template <template <class, int> class TT> struct S {\n\
+          template <class U, class V> struct X {};\n\
+          template <class U> struct X<U, P<sizeof(E)>> { int q; };\n\
+        };\n\
+        int y = S<hd>::X<int, P<8>>{}.q;\n";
+    let value = "template <class T> struct hv { static constexpr int v = lam(1); };\n\
+        template <class T> struct S {\n\
+          template <class U, class V> struct X { static constexpr int k = 0; };\n\
+          template <class U> struct X<U, P<[:E:]::v>> { static constexpr int k = 1; };\n\
+        };\n\
+        static_assert(S<hv<int>>::X<int, P<2>>::k == 1);\n";
+    let accounts = |level: u32, src: &str| {
+        let (d, errors) =
+            parse_at(level, src, true, |ast, sm, file| ast.written_refs.dump(ast, sm, Some(file)));
+        assert_eq!(errors, Vec::<String>::new(), "{src}");
+        let keys = d.lines().filter(|l| l.starts_with("keys  key=partial:S<"));
+        keys.filter_map(|l| Some(l[l.find(" rows=")? + 1..].to_owned())).collect::<Vec<_>>()
+    };
+    for level in [22, 19] {
+        for (rest, through, direct) in [(head, "^^TT", "^^hd"), (value, "^^T", "^^hv<int>")] {
+            let src = |operand: &str| format!("{lam}{rest}").replace('E', operand);
+            assert_eq!(accounts(level, &src(through)), ["rows=0 unaccounted=0 cert=1"], "{level}");
+            assert_eq!(accounts(level, &src(direct)), ["rows=0 unaccounted=1 cert=0"], "{level}");
+        }
+        // Why it is false: another body of `lam` selects the primary template.
+        let other = format!("{lam}{value}").replace('E', "^^T").replace("v + 1", "v + 5");
+        assert_eq!(accounts(level, &other.replace("k == 1)", "k == 0)")), Vec::<String>::new());
+    }
+}
+
 /// A variable template-id through a using-declaration: `found=` and the
 /// routes go through the declaration, as for the name without `^^` in the
 /// same scope; in a pattern, and in the entry of each specialization.
@@ -698,6 +752,19 @@ fn a_variable_template_id_is_found_as_its_name_is() {
     assert_eq!(wrong, "");
 }
 
+/// The declarations that [`FAILING_OPERANDS`] fail over.
+const FAILING_CLASSES: &str = "struct N { }; struct Ov { static int zz(int); static int zz(long); }; \
+    struct Ty { using zz = int; }; class Pr { static int zz; }; struct Bz { static int zz; }; \
+    struct Zu : Bz { using Bz::zz; }; template<auto> struct I; template<class...> struct Q { }; \
+    template<class T> concept Big = sizeof(T) > 99; template<Big T> int bf(); \
+    template<Big T> constexpr int bv = 1; namespace q { using ::bf; using ::bv; } \
+    struct M { template<Big T> static int bf(); template<Big T> static constexpr int bv = 1; \
+        struct In { template<int> static int ti; template<class> static int tt; }; }; \
+    template<Big T> struct Bc { static int z; }; \
+    template<class T> int two(int); template<class T> int two(long); \
+    struct Tw { template<class T> static int two(int); template<class T> static int two(long); }; \
+    struct Mx { static int zz(int); template<class T> static int zz(T); };";
+
 /// The class, the operand and its control, and whether the failed key and
 /// the key of the constraint are certified. A set of overloads is listed
 /// in no row.
@@ -739,17 +806,6 @@ const FAILING_OPERANDS: [(&str, &str, &str, bool, bool); 21] = [
 /// constraint that is unsatisfied for its operand.
 #[test]
 fn an_attempt_that_fails_on_an_operand_commits_its_key() {
-    const CLASSES: &str = "struct N { }; struct Ov { static int zz(int); static int zz(long); }; \
-        struct Ty { using zz = int; }; class Pr { static int zz; }; struct Bz { static int zz; }; \
-        struct Zu : Bz { using Bz::zz; }; template<auto> struct I; template<class...> struct Q { }; \
-        template<class T> concept Big = sizeof(T) > 99; template<Big T> int bf(); \
-        template<Big T> constexpr int bv = 1; namespace q { using ::bf; using ::bv; } \
-        struct M { template<Big T> static int bf(); template<Big T> static constexpr int bv = 1; \
-            struct In { template<int> static int ti; template<class> static int tt; }; }; \
-        template<Big T> struct Bc { static int z; }; \
-        template<class T> int two(int); template<class T> int two(long); \
-        struct Tw { template<class T> static int two(int); template<class T> static int two(long); }; \
-        struct Mx { static int zz(int); template<class T> static int zz(T); };";
     // Where `E` fails, and the last line, which makes it fail for `A`.
     let deduction = "template<class T> int s(long);\nauto r = s<A>(0);";
     let positions = [
@@ -783,7 +839,7 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
             let certified = if constraint { unsatisfied } else { attempt };
             let control = if constraint { control.trim_start_matches('&') } else { control };
             let failed = |e: &str| {
-                let src = format!("{CLASSES}\n{pattern}\n{rest}\n")
+                let src = format!("{FAILING_CLASSES}\n{pattern}\n{rest}\n")
                     .replace("(E)", &format!("({e})"))
                     .replace("<A>", &format!("<{class}>"));
                 let (d, errors) = parse_with(&src, true, |ast, sm, file| {
@@ -821,7 +877,7 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
     // A qualifier that fails with no row of its own charges a miss.
     let (d, errors) = parse_with(
         &format!(
-            "{CLASSES}\ntemplate<class T> auto s(int) -> decltype(^^Bc<T>::z);\n{deduction}\n"
+            "{FAILING_CLASSES}\ntemplate<class T> auto s(int) -> decltype(^^Bc<T>::z);\n{deduction}\n"
         )
         .replace("<A>", "<N>"),
         true,
@@ -829,6 +885,32 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
     );
     assert_eq!(errors, Vec::<String>::new());
     assert!(d.lines().any(|l| l.contains(" rows=0 unaccounted=1 failed cert=0")), "{d}");
+    assert_eq!(wrong, "");
+}
+
+/// A requirement that fails on its operand charges its key one miss, for an
+/// overload set as for any other failure: the set is not charged again.
+#[test]
+fn a_requirement_charges_one_miss_for_its_operand() {
+    let mut wrong = String::new();
+    for (class, operand, _, _, _) in FAILING_OPERANDS {
+        // Here the template argument is charged as well.
+        let misses = if operand.contains("<typename T::zz>") { 2 } else { 1 };
+        let src = format!(
+            "{FAILING_CLASSES}\ntemplate<class T> concept K = requires {{ {operand}; }};\n\
+             constexpr bool r = K<{class}>;\n"
+        );
+        let (d, errors) =
+            parse_with(&src, true, |ast, sm, file| ast.written_refs.dump(ast, sm, Some(file)));
+        let want = format!(" unaccounted={misses} unsatisfied cert=0");
+        let keys: Vec<_> = d
+            .lines()
+            .filter(|l| l.starts_with("keys  key=sat:K@") && l.contains(" cert="))
+            .collect();
+        if keys.len() != 1 || !keys[0].ends_with(&want) || !errors.is_empty() {
+            writeln!(wrong, "{class}, {operand}: {keys:?} {errors:?}").unwrap();
+        }
+    }
     assert_eq!(wrong, "");
 }
 

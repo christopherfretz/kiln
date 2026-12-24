@@ -22008,12 +22008,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   declaration (type-name, nested-name-specifier component, id-expression, using-declaration, overload
   candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
   non-dependent function body under a written return type (outside a `constexpr` body extent).
-  Two reads are not charged, so a certificate says nothing about them (WP-5985). (1) The entity of a
+  Three reads are not charged, so a certificate says nothing about them ((1) and (2): WP-5985, (3):
+  WP-6251). (1) The entity of a
   reflection that is a template argument: `A<^^d>` is certified whatever `d` reads, while `A<&d>` is
   charged. (2) What the initializer of a variable template or of a static data member of a class
   template names, when the initializer is not value-dependent: a key that reads a variable
   initialized with `sizeof(^^ft<T>)` is certified whatever `ft` reads, and so is, without `^^`, one
-  initialized with `sizeof(((void)&ft<T>, 1ul))`.
+  initialized with `sizeof(((void)&ft<T>, 1ul))`. (3) What a partial specialization of a member
+  template (class or variable, at any depth) reads through a parameter of an enclosing template, in its
+  arguments or in the primary template's parameter types: they are substituted when the enclosing class
+  is instantiated, and no key is open then. In `template<template<class, int> class TT> struct S`, the
+  key of `template<class U> struct X<U, P<sizeof(^^TT)>>` is certified whatever the head of the template
+  that `TT` stands for reads, and so it is, without `^^`, for `sizeof(TT<int, 2> *)`; `^^hd` written in
+  the place of `^^TT` is charged.
   Template patterns are held through pattern bits (WP-5068, WP-5089, WP-5106, WP-5125, WP-5095):
   class-template member declarations (each member declaration's own extent, including hidden friends
   and member templates), function-template and member-function default arguments (per-parameter
