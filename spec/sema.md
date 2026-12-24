@@ -8211,10 +8211,15 @@ respectively. The reflection case is pinned in
   statement ([stmt.if]/2): before `-fclang-compat=22` it is evaluated as
   anywhere else (clang 19's context for it is not the statement's). From
   22 on it belongs to the statement (`default_use_discarded`), and so do
-  the initializers instantiated for it and those used in the member
+  the default initializers instantiated for it and those used in the member
   functions of a local class written there: their uses are only stored,
   for a use outside the statement. An unevaluated operand in the
-  statement, and the body of a lambda, have a context of their own. The
+  statement, and the body of a lambda or of a function defined for it, have
+  a context of their own. So has the initializer of a variable template
+  specialization, a deviation: clang 22 discards that too, and since it is
+  instantiated once for all uses, a later use of `template<class T>
+  constexpr int *p = &X<T>::m;` is then an undefined reference to
+  `X<int>::m` (`temp.inst/discarded-default-init-variable-run.cpp`). The
   uses of a discarded initializer written inside another one join that
   one's stored uses.
 - At the end of the translation unit (`act_on_end_of_translation_unit`,

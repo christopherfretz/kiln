@@ -1,9 +1,8 @@
 // [stmt.if]/2, [temp.inst]/11 (WP-5852): from clang 22 a default argument
 // or default member initializer used in a discarded statement is discarded
 // with it, also through the initializers instantiated for it, in a
-// variable's initializer and in the member functions of a local class. An
-// unevaluated operand and a lambda have an evaluation context of their
-// own. In clang 19 every initializer has: nothing here is discarded.
+// variable's initializer and in the member functions of a local class. An unevaluated operand, a lambda and a function defined
+// for the use have an evaluation context of their own. In clang 19 every initializer has: nothing here is discarded.
 //@ expect: run
 //@ std: c++17
 extern "C" int printf(const char *, ...);
@@ -32,6 +31,14 @@ template <class T> int hh(T, int = gd(T())) { return 0; }
 template <int N> int var = start(N);
 template <int N> int vd(Id<N>, int = var<N>) { return 0; }
 template <int N> struct V { int i = var<N>; };
+template <int N> constexpr bool address(Id<N>, int *p = &var<N>) { return p != nullptr; }
+template <int N> constexpr bool constant = address(Id<N>());
+template <int N> constexpr bool in_body() { return constant<N>; }
+template <int N> struct Ctor {
+  bool b;
+  constexpr Ctor() : b(constant<N>) {}
+};
+template <class T> struct O { T t = T{}; };
 
 // Discarded from clang 22 on.
 inline void in_function() {
@@ -65,6 +72,7 @@ struct Outer {
   }();
 };
 // Used at both levels.
+constexpr int last = 22;
 constexpr bool live_at(int i) { return (i >= 13 && i <= 16) || i >= 19; }
 inline void live() {
   if constexpr (false) {
@@ -74,6 +82,8 @@ inline void live() {
     H<Id<16>>{};
     vd(Id<19>());
     V<20>{};
+    O<Ctor<21>>{};
+    [](bool = in_body<22>()) {}();
   }
 }
 int later() {
@@ -82,7 +92,7 @@ int later() {
 }
 int main() {
   int bad = 0;
-  for (int i = 1; i <= 20; ++i) {
+  for (int i = 1; i <= last; ++i) {
     bool want = live_at(i) || __clang_major__ < 22;
     if (started[i] != want) {
       printf("%d %s\n", i, want ? "not started" : "started");

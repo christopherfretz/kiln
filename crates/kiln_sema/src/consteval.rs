@@ -439,10 +439,11 @@ impl Sema<'_, '_> {
     /// Whether the expression being built is directly in a default argument
     /// or default member initializer that is instantiated for a use in a
     /// discarded statement ([`Sema::instantiating_default`]): not in a
-    /// function, nor in what is instantiated or implicitly defined for it
-    /// (the variable template that the default member initializer of an
-    /// implicit constructor names is initialized in no function either,
-    /// but it belongs to that constructor).
+    /// function, nor in what else is instantiated for it. A variable
+    /// template's initializer is instantiated once for all its uses, so
+    /// what it names is used even then. (clang 22 discards it: a later use
+    /// of `template<class T> constexpr int *p = &X<T>::m;` refers to an
+    /// `X<int>::m` that nothing defines.)
     pub(crate) fn in_discarded_default(&self) -> bool {
         self.imm.pending.discarded_default && self.func.is_none()
     }
