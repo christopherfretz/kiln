@@ -10,7 +10,7 @@ use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind, FnStorage, VarStorage};
 use kiln_ast::modules::{Owner, UnitInfo, UnitKind};
 use kiln_ast::names::DeclName;
-use kiln_diag::DiagId;
+use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
 
@@ -240,9 +240,14 @@ pub struct PrefixKey {
     pub hi: u32,
 }
 
+/// What a declaration is attached to ([module.unit]/7), for a message.
+fn module_shown(m: Option<&str>) -> String {
+    m.map_or_else(|| "the global module".to_owned(), |m| format!("module {m}"))
+}
+
 /// True for a function or variable declared `static` at namespace scope, a
-/// non-inline `const` variable there,
-/// or any declaration in an unnamed namespace ([basic.link]/3).
+/// non-inline `const` variable there, or any declaration in an unnamed
+/// namespace ([basic.link]/3).
 fn internal(s: &Sema<'_, '_>, d: DeclId) -> bool {
     let ast = &s.ast;
     let first = ast.first(d);
@@ -1159,6 +1164,16 @@ impl Sema<'_, '_> {
     /// Redeclaration lookup ([basic.link]/8): drops the declarations of
     /// another named module that are not exported (module linkage: a
     /// different entity) and internal-linkage declarations of other units.
+    ///
+    /// A declaration of another unit attached to another module (the global
+    /// module counts as one) than the declaration made now is a different
+    /// entity too, and the two conflict only if one precedes the other
+    /// ([basic.scope.scope]/6): an exported name precedes only what follows
+    /// its import ([basic.lookup.general]/2). One the current unit does not
+    /// see is dropped: the importer's own declarations before
+    /// `import M;` while M's purview is parsed, the global module fragment
+    /// of another unit of M likewise, and the exported names of a module the
+    /// current unit does not import (WP-5893).
     pub(crate) fn module_redecl_candidate(&self, raw: DeclId) -> bool {
         let mt = &self.ast.modules;
         if !mt.active {
@@ -1173,12 +1188,27 @@ impl Sema<'_, '_> {
         if internal(self, self.ast.strip_shadow(d)) {
             return false;
         }
-        if !o.purview
-            || self.ambient().module_ambient.same.get(usize::from(o.unit)).copied().unwrap_or(false)
+        if o.purview
+            && self.ambient().module_ambient.same.get(usize::from(o.unit)).copied().unwrap_or(false)
         {
             return true;
         }
-        o.exported || self.ast.entity_is_exported(d)
+        if o.purview && !o.exported && !self.ast.entity_is_exported(d) {
+            return false;
+        }
+        (!o.purview && !self.module_declares_attached())
+            || self.module_visible_redecl(raw).is_some()
+    }
+
+    /// Whether a declaration made now is attached to a named module
+    /// ([module.unit]/7): in a purview and in no linkage specification, at
+    /// any depth.
+    fn module_declares_attached(&self) -> bool {
+        self.module_owner().purview
+            && !self.scopes.iter().any(|s| {
+                s.kind == ScopeKind::LinkageSpec
+                    && s.entity.is_some_and(|e| self.kind_of(e) == DeclKind::LinkageSpec)
+            })
     }
 
     /// A redeclaration in the current unit of `prev`, an entity of the
@@ -1366,16 +1396,12 @@ impl Sema<'_, '_> {
             let (a, b) = (self.module_attachment(from), self.module_attachment(prev_from));
             let name = self.decl_name_str(dn.name());
             if a != b {
-                let say = |m: &Option<String>| {
-                    m.as_ref()
-                        .map_or_else(|| "the global module".to_owned(), |m| format!("module {m}"))
-                };
                 let note = self.diag(DiagId::note_previous_declaration, pn.loc());
                 let m = self
                     .diag(DiagId::sema_module_redecl_attachment, dn.loc())
                     .arg(name)
-                    .arg(say(&a))
-                    .arg(say(&b));
+                    .arg(module_shown(a.as_deref()))
+                    .arg(module_shown(b.as_deref()));
                 self.emit(m.with_note(note));
                 continue;
             }
@@ -1419,5 +1445,35 @@ impl Sema<'_, '_> {
     /// module unless it is in a linkage specification.
     fn module_attachment(&self, d: DeclId) -> Option<String> {
         self.ast.module_attachment(d).map(str::to_owned)
+    }
+
+    /// Adds to the ambiguity `msg` about `name` which modules the first two
+    /// of `decls` that correspond ([basic.scope.scope]/3) are attached to,
+    /// if they differ: the text of the two is often the same (WP-5893).
+    pub(crate) fn with_module_entities_note(
+        &self,
+        msg: Diag,
+        name: DeclName,
+        decls: &[DeclId],
+    ) -> Diag {
+        if !self.ast.modules.active {
+            return msg;
+        }
+        let of = |d: DeclId| self.ast.module_attachment(self.ast.strip_shadow(d));
+        let ty = |d: DeclId| {
+            let n = self.ast.decls.get(self.ast.strip_shadow(d));
+            (n.kind(), n.kind().is_function().then(|| n.ty().map(|t| self.ast.types.canonical(t))))
+        };
+        let pair = decls.iter().enumerate().find_map(|(i, &a)| {
+            decls[i + 1..].iter().find(|&&b| of(a) != of(b) && ty(a) == ty(b)).map(|&b| (a, b))
+        });
+        let Some((a, b)) = pair else { return msg };
+        let at = self.ast.decls.get(self.ast.strip_shadow(b)).loc();
+        let note = self
+            .diag(DiagId::note_module_different_entities, at)
+            .arg(self.decl_name_str(name))
+            .arg(module_shown(of(a)))
+            .arg(module_shown(of(b)));
+        msg.with_note(note)
     }
 }

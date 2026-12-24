@@ -1518,6 +1518,9 @@ namespace's `{`, and `export block begins here` is attached only for an
 diagnostic differently (`... within a module purview`), the corpus test is
 `requires: clang>=22`.
 
+kiln alone has `note_module_different_entities` (WP-5893, spec/modules.md
+§5), at an ambiguity between entities of two modules.
+
 ## 12. Deviations from clang 19
 
 | # | Deviation | Why |

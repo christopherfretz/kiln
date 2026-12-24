@@ -338,8 +338,17 @@ while a GMF or module-linkage declaration is reported at every use
 Redeclaration matching ([basic.link]/8) excludes non-exported purview
 declarations of another named module (a declaration with module linkage of
 another module is a different entity); internal-linkage declarations of
-other units are excluded as well. A matched previous declaration attached
-to a different module is the [basic.link]/11 error. A declaration an
+other units are excluded as well. Declarations attached to different modules
+declare different entities, and two such declarations conflict only if one
+precedes the other ([basic.scope.scope]/6): an exported name precedes what
+follows its import ([basic.lookup.general]/2), and nothing of the importer
+precedes the module's purview. So `inline int counter; import M;` is valid
+whatever M's purview calls `counter`, and so are two imported modules that
+export one name; an unqualified use that finds both is ambiguous
+(`Sema::module_redecl_candidate`, WP-5893;
+`crates/kiln_driver/tests/module_purview_names.rs`). A matched previous
+declaration attached to a different module is the [basic.link]/11 error. A
+declaration an
 instantiation made (a befriended function template of `It<char>`
 instantiated in an importer) is attached as the declaration it was
 instantiated from (`instantiated_from`), not as the unit performing the

@@ -19270,7 +19270,7 @@ impl Sema<'_, '_> {
                 .arg(self.qualified_decl_name(c));
             msg = msg.with_note(n);
         }
-        self.emit(msg);
+        self.emit(self.with_module_entities_note(msg, name, decls));
     }
 
     /// The context a nested-name-specifier component `name::` names

@@ -25,6 +25,7 @@ note_module_add_export = Note (0) "add 'export' here if this is intended to be a
 note_module_add_gmf = Note (0) "add 'module;' to the start of the file to introduce a global module fragment";
 note_module_anon_ns_begins = Note (0) "anonymous namespace begins here";
 note_module_decl_not_visible = Note (0) "declaration here is not visible";
+note_module_different_entities = Note (3) "'{0}' in {1} and '{0}' in {2} are different entities";
 note_module_export_block_begins = Note (0) "export block begins here";
 note_module_previous_decl = Note (0) "previous module declaration is here";
 note_module_private_begins = Note (0) "private module fragment begins here";
