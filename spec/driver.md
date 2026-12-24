@@ -4799,12 +4799,13 @@ and `codegen`.
   Build: <12 digits> (<commit>)
   ```
 
-  The `Build:` line is always the last (WP-5749): the first 12 digits of
-  the build identity ("Build identity") and `GIT_SHA` when it is known, or
-  `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
-  (WP-1016) names the installation "LLVM discovery"
-  selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
-  22)`. It never says `clang version` (the identity rule, "Identity").
+  The `Build:` line is always the last (WP-5749): the first 12 digits of the
+  build identity ("Build identity") and `GIT_SHA`, or `(unknown)` when the
+  build found no commit (WP-6076); without an identity `Build: none`. `-v`
+  has the identity in full. The `LLVM backend:` line (WP-1016) names the
+  installation "LLVM discovery" selected; with none, `LLVM backend: none
+  (kiln supports LLVM 19 and 22)`. It never says `clang version` (the
+  identity rule, "Identity").
 
 - `-v` prints the same to standard error, plus the selected clang
   compatibility level and its source (`Clang compat: <major> (flag|program
@@ -4852,14 +4853,73 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
 - `MAJOR`, `MINOR`, `PATCH` are `__KILN_MAJOR__`, `__KILN_MINOR__`,
   `__KILN_PATCH__` ("Predefines") and `MAJOR` names the installed
   resource directory `lib/kiln/<major>` ("Installation layout");
-- `GIT_SHA` is the 12-digit commit the binary was built from, recorded
-  by `crates/kiln_driver/build.rs`: `$KILN_GIT_SHA` at build time when it
-  is 7-40 hex digits, else `git rev-parse --short=12 HEAD` when the
-  workspace is the root of a git work tree (a source archive unpacked
-  inside another repository does not take that repository's commit),
-  else none; a build without git or `.git` records nothing and succeeds.
-  `long_version()` is `<v> (<sha>)`. The identity text is "Identity"
+- `GIT_SHA` is the 12-digit commit the binary was built from, recorded by
+  `crates/kiln_driver/build.rs`: `$KILN_GIT_SHA` at build time when it is
+  7-40 hex digits, else `git rev-parse --short=12 HEAD` when the workspace
+  is the root of a git work tree (a source archive unpacked inside another
+  repository does not take that repository's commit), else none, which
+  `--version` and a crash report call `unknown`; a build without git or
+  `.git` succeeds. `$KILN_GIT_SHA` wins in each case. The commit is right
+  after each commit, checkout, reset, merge, rebase or other update of
+  `HEAD`, except the limits in "When the commit is read" below (WP-6076).
+  A build without such an update runs no script and compiles nothing,
+  except the runs named there. `long_version()` is
+  `<v> (<sha>)` or `<v> (unknown)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
+
+### When the commit is read
+
+`git_commit` (`crates/kiln_driver/src/git_commit.rs`, WP-6076) finds the
+commit for the build script, and the files whose change makes cargo run
+the script again. Only paths that exist are named: cargo runs a script
+on every build while a named path is missing. `git rev-parse --git-path`
+gives the paths. A submodule has all of them for itself. A linked work
+tree has only its own `HEAD` (with `reftable`, one `tables.list`); the
+branch's file, `packed-refs` and the reflog are the repository's, shared
+by its work trees.
+
+| Case | Watched |
+|---|---|
+| always, except with `reftable` | `HEAD`: a checkout, a commit on a detached `HEAD` |
+| the branch has a file (`refs/heads/<branch>`) | the file; `git pack-refs` and `git gc` remove it, which runs the script once more |
+| the branch is only in `packed-refs` | `packed-refs`, and the branch's reflog (`logs/refs/heads/<branch>`), to which git appends each update from any work tree |
+| only in `packed-refs`, without a reflog, or no commit yet | `packed-refs` if there is one, and the nearest directory above the branch's file |
+| the `reftable` format | only `reftable/tables.list` of the work tree and of the repository; its `HEAD` file never changes |
+
+The reflog is the branch's and not `HEAD`'s, which does not record an
+update of the branch from another work tree. A directory is also shared: a
+new or changed branch in it runs the script although `HEAD` is the same,
+until the branch's next commit gives it a file. With `reftable` that is so
+for each update of any branch in any work tree. `git reflog expire`
+rewrites the reflog and costs one run. A commit made while kiln is being
+built is in the next build.
+
+`git` is asked about the repository the sources are in: `GIT_DIR`,
+`GIT_WORK_TREE` and `GIT_COMMON_DIR` do not count, which a hook of another
+repository has set. So a checkout of kiln whose git directory only these
+variables name has no commit of its own: such a build sets `KILN_GIT_SHA`.
+Not seen until something else runs the script: a source tree that
+becomes a git repository (or in which git starts to work) after the
+build, a linked work tree or a submodule whose `.git` file is taken away
+after the build, and a symbolic ref between `HEAD` and the branch that
+is pointed at another branch.
+
+Two more limits; WP-6177 is to remove them, and until then such a build
+sets `KILN_GIT_SHA`:
+
+- Names that are not UTF-8. While `HEAD` names a branch whose name is
+  not, only `HEAD` is watched (without `reftable`): no commit on the
+  branch is seen, also not after `git pack-refs`, and the old commit
+  stays. The script before WP-6076 watched `packed-refs` too and named
+  the right commit again after `git pack-refs`. A work tree has no
+  commit (`unknown`) when its own path is not UTF-8, as before, or, for
+  a linked one, when the path of its main repository is not; there the
+  script before WP-6076 found the commit.
+- `HEAD` kept as a symbolic link (git's `core.preferSymlinkRefs`): a
+  checkout of another branch is not seen, because the file the link
+  points to is what is looked at. A later commit on that branch is seen
+  only if the branch of the last build had a file then, and was not only
+  in `packed-refs`. It was so before WP-6076.
 
 ### Build identity
 

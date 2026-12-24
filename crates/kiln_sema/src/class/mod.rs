@@ -121,6 +121,10 @@ pub struct ClassBuild {
     /// The first declarations befriended by this class, in order; stored
     /// in `RecordCold.friends` at `}`.
     pub friends: Vec<DeclId>,
+    /// Attributes of friend declarations in this class of a member class of
+    /// it, each with that class's first declaration: the next declaration
+    /// of it here takes them (`Sema::take_held_friend_attrs`).
+    pub(crate) held_friend_attrs: Vec<(DeclId, AttrId)>,
     /// The context current where the definition began, current again at
     /// `}` (an out-of-line definition of a member partial specialization
     /// declared in its class is lexically outside it).
@@ -164,6 +168,7 @@ impl ClassBuild {
             pending_nsdmi: 0,
             pending_default_args: 0,
             friends: Vec::new(),
+            held_friend_attrs: Vec::new(),
             outer,
             heads: 0,
             decl_extent: None,

@@ -58,6 +58,8 @@ listed where they live (spec/codegen.md "Deviation" paragraphs).
 | [temp.friend]/1.2-1.3, [dcl.constexpr]/1 (GCC): as above, in a class that is not a template (WP-5928) | `struct M { friend int data<M>(const M&); };` after `template<class T> constexpr int data(const T&);` is accepted, as in a class template | GCC 13/14/16.1 reject it ("redeclaration ... differs in 'constexpr' from previous declaration") though they accept the same friend in a class template; clang 19/22 accept it. Not a deviation: a friend that differs from an explicit specialization declared before it (`template<> constexpr int f<int>(int); struct A { friend int f<int>(int); };`) is rejected by kiln, clang and GCC (friend-explicit-spec-constexpr-redecl.cpp) | spec/sema-class.md, friend redeclarations | tests/conformance/class.friend/friend-spec-constexpr-ordinary-class-run.cpp |
 | [class.mem.general]/10, [temp.friend]/1: in a friend declaration of a class template, a template parameter in the noexcept-specifier is the class template's (WP-5992). "A complete-class context of a class (template) is a … noexcept-specifier … within the member-specification of the class or class template" | `namespace N { template<class T> int f(T&) noexcept; } template<class U> class S { friend int ::N::f(S<U>&) noexcept(sizeof(U) == 4); }; S<int> s;` is accepted: `U` is `int`; with `sizeof(U) == 1` it is "exception specification in declaration does not match previous declaration". The same for `::N::f<>(S<U>&)` | clang 19/22 reject both forms: "invalid application of 'sizeof' to an incomplete type 'S<int>'": they substitute the argument of `f`, `S<int>`, for `U`, before `S<int>` is complete; one whose type does not depend on `U` (`friend int ::N::f(int&) noexcept(sizeof(U) == 4);`) they reject at the definition whatever the value: "exception specification in declaration does not match previous declaration"; GCC 13/14/16.1 accept the friend with either comparison | spec/sema-class.md, qualified friends | tests/conformance/temp.friend/qualified-friend-deduced-specialization-dependent-noexcept.cpp, qualified-friend-deduced-specialization-noexcept-per-instantiation.cpp |
 | [dcl.meaning.general]/1, [dcl.attr.grammar]/7: an attribute-specifier-seq after the declarator-id appertains to the declared entity, so in a friend declaration that is no definition it belongs to the function, not to the friend declaration (WP-5992) | `namespace N { template<class T> int f(T&); } class S { friend int ::N::f [[deprecated]] (S&); };` is accepted, also with `f<>` and where `f` is a non-template function. The attribute takes effect on a non-template function; on a specialization that a friend names it has none. One at the front of the declaration (`[[deprecated]] friend int ::N::f(S&);`) appertains to the friend declaration and is "an attribute list cannot appear here" | clang 19/22 reject both places with that error; GCC 13/14/16.1 accept both, ignore the attribute and warn that it "appertains to a friend declaration that is not a definition" | spec/sema-class.md, qualified friends | tests/conformance/temp.friend/qualified-friend-deduced-specialization-attribute-run.cpp |
+| [dcl.align]: a declaration of a variable that is not a definition may have no alignment-specifier, and the definition's counts (WP-5800) | the `alignas` on the definition of a namespace-scope variable template, or of a partial specialization of one, holds for the specializations formed after it: `template<class T> extern T v; template<class T> alignas(64) T v = T();` has the alignment 64, the object and `__alignof__` alike | clang 19/22 instantiate from the first declaration alone and give the type's alignment for both; GCC 13/14/16.1 too for the template unless the operand is dependent, and agree with kiln for a partial specialization | spec/sema-templates.md "Attributes of a specialization" | tests/conformance/dcl.attr.grammar/template-redecl-var-alignas.cpp, template-redecl-var-partial-align.cpp |
+| [GNU] `aligned` on a partial specialization of a namespace-scope variable template: no text says which declaration counts; the strictest of those before the specialization is formed, so that the object is never less aligned than one of them asks (WP-5800) | `template<class T> extern T *v<T*>;` with `aligned(32)`, then the definition with `aligned(64)`, has the alignment 64; the definition with `aligned(32)`, then a redeclaration with `aligned(128)`, has 128 (after a definition without `aligned` the later one is dropped with clang's warning, and GCC applies it) | clang 19/22 take the first declaration's alone (32 in both); GCC 13/14/16.1 agree with kiln. A definition that lacks the earlier `alignas`, or has another one, is rejected as in clang; GCC accepts it | spec/sema-templates.md "Attributes of a specialization" | tests/conformance/dcl.attr.grammar/template-redecl-var-partial-align.cpp |
 
 ## Accepted against the text with clang and GCC
 
@@ -125,6 +127,146 @@ and the test that pins kiln's.
 | **A source location in the mask of `__builtin_shufflevector`, in a default argument or default member initializer** (a gap, found in WP-5556) | where it is written: `int v = __builtin_shufflevector(a, a, SL::current().line() < 50 ? 0 : 1, 2, 0, 0)[0];` on a line below 50, used on line 100, takes element 0 | clang 19 and 22: the use's (element 1). GCC 14.2 and 16.1: where it is written | spec/ast.md §5.8 "Position" | none yet |
 | **A source location in a GNU statement expression of a local class's default member initializer** (a gap, WP-5746; found in WP-5556) | the place where it is written: `struct A { int a = ({ (int)SL::current().line(); }); A() {} };` in a function gives the line of `a` | clang 19 and 22: the use (the constructor), except in the initializer of a constant variable of the statement expression (`({ const int k = SL::current().line(); k; })`), which has its own place. GCC rejects a statement expression there | spec/ast.md §5.8 "Position" | none yet (WP-5746) |
 | **Implicit `==` of a `<=>` defaulted outside its class.** [class.compare.default]/4: an `operator==` is declared implicitly for each three-way comparison operator function "defined as defaulted in the member-specification", so not for one that is defaulted outside its class (WP-5795) | with `template<class T> struct RO { int n; T t() const; std::strong_ordering operator<=>(const RO& w) const requires requires { w.t().m; }; };` and `template<class T> std::strong_ordering RO<T>::operator<=>(const RO& v) const requires requires { v.t().m; } = default;`, `<` of two `RO<Y>` is valid and `==` and `!=` are not | clang 19 and 22 alike; GCC 13 and 14 declare the `==` for this `<=>` too and accept all three | spec/sema-class.md §4.12 | tests/conformance/class.compare.default/implicit-eq-names-parameter.cpp |
+
+## Kept with GCC against clang: a friend declaration's layout attributes and `unused`
+
+`packed`, `aligned`, `ms_struct`, `gcc_struct` and `may_alias` on a friend
+declaration that is not the first declaration of its class. No text decides. clang 22 and 19
+answer by where the *definition* stands: a definition in the same class or block
+has the friend's attributes, one at namespace scope or out of the class has
+not, with the same chain of declarations and without a warning. kiln's answer
+does not depend on it (spec/sema-templates.md "Attributes of a
+specialization"; WP-5800). The struct is `{ char c; int i; }`, the friend
+stands after the declarations named, and the definition has no attribute.
+A class template is one that the friend names in its own namespace or with a
+qualified name: an unqualified friend that reaches a template of an *inline*
+namespace gives it nothing (8 everywhere, for GCC it declares another
+template). The last rows, from the one with the *using-declaration* on, are the
+other way round: kiln has clang's answer.
+Tests: `tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-*.cpp`
+(those with `gxx` in the name are skipped under clang).
+
+| Form (`sizeof`) | kiln | clang 22 / 19 | GCC 13 / 14 / 16.1 |
+|---|---|---|---|
+| `packed` on the friend, an ordinary class at namespace scope | 5 | 8 | 5 |
+| `packed` on the friend, a class template at namespace scope | 5 | 8 | 5 |
+| `packed` on the friend, a member class or member class template defined out of its class, also of an explicitly specialized one; a member class of a class template defined out of it | 5 | 8 | 5 |
+| `ms_struct` on the friend, a class template at namespace scope with `{ char a : 4; int b : 4; }` | 8 | 4 | 8 |
+| `aligned(64)` on the friend alone, a class template at namespace scope | 64 | 8 | 64 |
+| `may_alias` on the friend, a class template at namespace scope or a member defined out of its class | kept | dropped | kept |
+| `packed` on a friend after the definition of a class template or of a member class template, a specialization instantiated after it, the friend's name qualified or not (WP-6197) | 5 | 8, with a warning | 5 |
+| the same with `aligned(64)` | 64 | 8, with a warning | 64 |
+| `packed` on a friend after the definition of a member class template defined with `aligned(16)`: `sizeof`, offset of `i` | 16, 1 | 16, 4, with a warning | 16, 1 |
+| `packed` on a friend after `S<int>` was instantiated: `S<int>`, a later `S<short>` (WP-6197) | 8, 3, with a warning | 8, 4, with a warning | 8, 3 |
+| the same with `aligned(64)` | 8, 64, with a warning | 8, 4, with a warning | 8, 64 |
+| `packed` on a friend of member class `M` in a class that is defined out of class template `K`, after `M`'s definition: `K<int>::M`, `K<short>::M`, also when `K<int>` itself is instantiated already (WP-6197) | 5, 3 | 8, 4, with a warning | 5, 3 |
+| `packed` or `aligned(64)` on a friend after the definition of a class in the block of a function template, of a member function of a class template or of a generic lambda (WP-6197) | 5; 64 | 8, with a warning | 5; 64 |
+| `packed` on the friend of member class `M` above after `K<int>::M` was instantiated | 8, 3, with a warning | 8, 4, with a warning | 8, 3 |
+| `aligned(128)` on the friend alone, a class template at namespace scope | 128 | 8 | 128 |
+| `packed` first, `aligned(64)` on the friend, a class template at namespace scope | 64 | 5 | 64 |
+| `aligned(64)` first, `aligned(128)` on the friend, a member class template defined in its class | 64 | 128 | 64 |
+| `aligned(64)` first, `aligned(128)` on the friend, an ordinary class at namespace scope | 64 | 64 | 128 |
+| `packed` or `aligned(64)` on an unqualified friend that reaches a class template of another namespace through a *using-declaration*, before its definition | 8 | 8 | 5; 64 |
+| `packed` or `aligned(64)` on a friend template with a *qualified* name in a templated class, instantiated or not, before the definition: `template<class U> struct F { template<class T> friend struct __attribute__((packed)) ::S; };` (an unqualified name: 8 everywhere) | 8 | 8 | 5; 64 |
+| the same after the definition (kiln before WP-5800: 5; 64) | 8 | 8, with a warning | 5; 64 |
+
+**Two units that see the friend declarations in different orders** (the
+class template at namespace scope, `template<class T> struct S;`
+first, its plain definition last).
+
+| Friend declarations | kiln | clang 22 / 19 | GCC 13 / 14 / 16.1 |
+|---|---|---|---|
+| `aligned(64)`, then `aligned(128)` | 64, with the warning "attribute 'aligned' is already applied with different arguments" at the second and a note at the first | 8 | 64 |
+| `aligned(128)`, then `aligned(64)` | 128, with that warning | 8 | 128 |
+| `packed` before the definition | 5 | 8 | 5 |
+| `packed` after the definition; `S<int>` is instantiated after it, another specialization before it in neither or in one of the units (WP-6197) | 5 | 8, with a warning | 5 |
+
+Tests: `template-redecl-friend-aligned-{order,reverse}-diag.cpp`,
+`template-redecl-friend-after-instantiation-{diag,gxx-diag}.cpp`,
+`template-redecl-friend-two-units-run.cpp`. A specialization that one unit
+instantiates before the friend and the other after it has two layouts, as with
+GCC; the warning is in the first unit. What instantiates is as in GCC but for a
+pointer to member: after `extern int S<int>::*p;` before the friend GCC keeps
+`S<int>` as it was (8), while kiln (also before WP-5800) and clang do not
+instantiate it there, so that in kiln the friend's attribute counts (5; 64);
+[temp.inst]/2 does not ask for the instantiation. The same for a member class
+of a class template (WP-6197).
+
+**Neither compiler's answer.** A friend's attributes merge as in GCC and those
+of the other declarations as in clang, so a chain where both rules decide can
+have a layout of its own. The class template is at namespace scope unless the
+line says otherwise; `sizeof`, and the offset of `i` where it differs.
+
+| Declarations, in order | kiln | clang 22 / 19 | GCC 13 / 14 / 16.1 |
+|---|---|---|---|
+| plain, `ms_struct` friend, `packed` definition of `{ char a : 4; int b : 4; char z; }`; the same with `packed` on an earlier declaration or on another friend, for an ordinary class (also before WP-5800), and with an `aligned` on any of them, where the offset of `z` is 8, 1 and 5 (kiln and clang: `ms_struct` ignores `packed`, so clang has 12 too for a definition in the friend's class) | 12 | 2; 4 with `packed` on another friend | 6 |
+| `aligned(16)`, `ms_struct` friend, `aligned(32)` definition, the same struct: offset of `z` | 32, 8 | 32, 1 | 16, 8 |
+| plain, `packed` or `ms_struct` friend, dependent `aligned(sizeof(T) * 8)`, plain definition; also with `aligned(sizeof(T))`, and with `packed` or `aligned(32)` on the definition. (With the dependent one *before* the friend kiln is as clang, and so it is when the friend stands after the plain definition: 8, 4 with a warning, where kiln before WP-5800 had 5, 1; WP-6275.) `packed`: | 5, 1 | 8, 4 | 32, 1 |
+| `aligned(16)`, `packed` friend, `aligned(32)` definition; also the friend after that definition, for each specialization instantiated after the friend, with or without another one instantiated before it (WP-6197; GCC takes the first `aligned`, clang the strictest): `template<class T> struct __attribute__((aligned(16))) S; template<class T> struct __attribute__((aligned(32))) S { char c; T i; }; int k = sizeof(S<int>); struct F { template<class T> friend struct __attribute__((packed)) S; };` and then `S<short>`: kiln 32, 1, clang 32, 2, GCC 16, 1. Test: `template-redecl-friend-ruled-align-run.cpp` | 32, 1 | 32, 4 | 16, 1 |
+| `aligned(16)`, `aligned(64)` friend, `aligned(32)` definition in the friend's class or block | 32 | 64 | 16 |
+| dependent `aligned(sizeof(T) * 8)`, `aligned(64)` friend, plain definition of a class in the block of a function template; also with `aligned(16)` before the dependent one (GCC 16), and with `packed` or `aligned(32)` on the definition | 8 | 64 | 32 |
+
+The same for `unused` on such a friend of a class template or of a class in a
+template, no layout attribute: it decides `-Wunused-variable` alone. clang 22
+and 19 (and kiln before WP-5800) report an unused variable of a specialization
+in these 8 forms, kiln and GCC 13, 14 and 16.1 do not, as kiln already did for
+an ordinary class: at namespace scope after a plain declaration, after another
+friend, and with a plain redeclaration before the definition; a member class
+template defined out of its class, the same of an explicitly specialized
+class, a member class of a class template defined out of it; the friend in
+another class, or in a class nested in the member's own. Test:
+`tests/conformance/dcl.attr.grammar/template-redecl-friend-unused-gxx.cpp`.
+
+## Attributes of a redeclaration: known faults
+
+Where kiln is wrong against clang 22 and 19 (and GCC, where the line says so),
+each with the work package that owns it.
+
+- A friend declaration of an ordinary class or an enumeration (WP-6007; clang
+  and GCC agree on each): `packed` on a friend after the class's definition
+  still packs it (both ignore it with a warning), and so does one on an
+  unqualified friend that reaches a class of an inline namespace, before the
+  definition too (`{ char c; int i; }`: 5, both 8); a friend's attributes are
+  lost when the declaration it names has any (`packed` first, `aligned(64)` on
+  the friend, the definition in the same class: 5, both 64); `aligned(64)`
+  first and `aligned(128)` on the friend of a member class defined in its class:
+  64, both 128; a friend that names a specialization
+  (`friend struct __attribute__((packed)) S<int>;`) packs it, both leave it;
+  `aligned(16)` on a friend `enum E` after `enum E : int;` aligns it, both leave
+  it.
+- `[[...]]` or `alignas` between the class-key and the name in a friend
+  declaration (`friend struct [[gnu::packed]] S;`) is accepted without a
+  diagnostic (WP-5835): clang rejects it ("an attribute list cannot appear
+  here"), GCC ignores it with a warning. On a friend of an ordinary class the
+  attribute counts (`{ char c; int i; }` with `[[gnu::packed]]`: 5, GCC 8); a
+  class template or a class in a template takes no layout attribute and no
+  `unused` from it (8)
+  (`dcl.attr.grammar/template-redecl-friend-brackets-gxx.cpp`).
+- The attributes of a friend declaration that are not about layout (`visibility`,
+  `deprecated`, `trivial_abi` on an ordinary class, `internal_linkage`, ...): kiln
+  has them wherever the definition stands, clang by where it stands (WP-6005).
+- `warn_unused` on a class has no effect, and `warn_unused_result` on a class's
+  definition, or on a friend declaration of a class of the same block, is
+  lost when the class was declared before (WP-6008).
+- `abi_tag` that only a redeclaration has is accepted; clang and GCC reject it
+  (WP-5801).
+- `aligned(32)` on a class template's first declaration, a dependent `aligned`
+  on a second, `alignas(16)` on the definition: rejected as under-aligned;
+  clang and GCC accept (WP-5999).
+- A member variable template whose `alignas` the out-of-class definition lacks
+  or changes (`template<class T> alignas(sizeof(T) * 4) static T v;`): accepted,
+  with the alignment of the strictest; clang rejects both, GCC accepts (WP-5999).
+- `visibility` on a variable template: one on a declaration after the
+  definition applies (clang ignores it with a warning), and two that differ on
+  the declarations of a partial specialization are accepted (clang: "visibility
+  does not match previous declaration"; WP-6000).
+- A specialization of a variable template first named in an unevaluated operand
+  before the template's definition is never defined, so the program does not
+  link; clang links it, GCC only for a member template (WP-6001).
+- The redundant out-of-class redeclaration of a `constexpr` static member
+  variable template's partial specialization
+  (`template<class T> constexpr int S::v<T *>;`) is rejected as a redefinition;
+  clang and GCC accept it (WP-6002).
 
 ## GCC 16.1 reflection divergences
 
