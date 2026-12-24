@@ -42,7 +42,7 @@ gone; `__kiln_define_member` (spec/reflection.md §6.3) stays.
   constructor, move assignment, destructor (GCC 16.1's order; each only
   if [class.default.ctor], [class.copy.ctor], [class.copy.assign] and
   [class.dtor] declare it), then the implicit `operator==` of each
-  explicitly defaulted member `operator<=>` ([class.compare.default]/5:
+  explicitly defaulted member `operator<=>` ([class.compare.default]/4:
   same parameters, ref-qualifier, access and `constexpr`ness, returns
   `bool`, defaulted, not user-declared; declared at the class's `}`
   unless the class declares an `operator==`; GCC 16.1's position, after

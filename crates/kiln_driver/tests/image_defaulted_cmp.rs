@@ -638,3 +638,99 @@ fn comparisons_of_modules_without_an_image_are_the_replays() {
         },
     ]);
 }
+
+/// `strong_ordering` as the defaulted `operator<=>` needs it, and class
+/// templates whose requires-clause names the parameters of the `<=>`.
+const NAMED: &str = "namespace std { struct strong_ordering {\n\
+    int v; static const strong_ordering less, equal, greater;\n\
+    friend constexpr bool operator<(strong_ordering o, int) { return o.v < 0; }\n\
+    friend constexpr bool operator==(strong_ordering o, int) { return o.v == 0; }\n\
+    friend constexpr bool operator!=(strong_ordering o, int) { return o.v != 0; }\n\
+    };\n\
+    inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, \
+    strong_ordering::greater{1}; }\n\
+    struct Y { static constexpr bool v = true; int m; };\n\
+    struct N { static constexpr bool v = false; };\n\
+    template <class T> struct M { int n; T t() const;\n\
+    std::strong_ordering operator<=>(const M& w) const requires (T::v) && requires { w.t().m; } = default; };\n\
+    template <class T> struct F { int n; T t() const;\n\
+    friend std::strong_ordering operator<=>(const F& a, const F& b) requires requires { a.t().m; b.t().m; } \
+    = default; };\n\
+    template <class T> struct O { template <class U> struct I { int n; T t() const; U u() const;\n\
+    std::strong_ordering operator<=>(const I& w) const requires requires { w.t().m; w.u().m; } = default; }; };\n";
+
+/// [class.compare.default]/4 (WP-5795): the requires-clause of an implicit
+/// `operator==` names the parameters of its `<=>` also when a PCH or a
+/// module declared the two, for a specialization made there and for one
+/// made in the importer. A module that has such a class has no image.
+#[test]
+fn implicit_equality_whose_clause_names_a_parameter_is_carried() {
+    let done = "inline constexpr M<Y> m1{1}; inline constexpr F<Y> f1{1};\n\
+                inline constexpr O<Y>::I<Y> i1{1};\n";
+    let uses = "template <class W> constexpr bool eq = \
+                requires(const W& a, const W& b) { a == b; a != b; };\n\
+                struct Z { static constexpr bool v = true; int m; };\n\
+                static_assert(m1 == M<Y>{1} && m1 != M<Y>{2} && f1 == F<Y>{1} && f1 != F<Y>{2});\n\
+                static_assert(i1 == O<Y>::I<Y>{1} && i1 != O<Y>::I<Y>{2});\n\
+                static_assert(eq<M<Z>> && eq<F<Z>> && eq<O<Z>::I<Y>>);\n\
+                static_assert(!eq<M<N>> && !eq<F<N>> && !eq<O<Y>::I<N>> && !eq<O<N>::I<Y>>);\n";
+    let (header, module) =
+        (format!("{NAMED}{done}"), format!("export module m;\nexport {{\n{NAMED}{done}}}\n"));
+    check(&[
+        Program {
+            name: "implicit-eq-named-pch",
+            units: &[],
+            header: Some(&header),
+            main: uses.to_owned(),
+            rows: None,
+        },
+        Program {
+            name: "implicit-eq-named-module",
+            units: &[(
+                "m",
+                module,
+                Some("a defaulted three-way comparison that declared an equality operator"),
+            )],
+            header: None,
+            main: format!("import m;\n{uses}"),
+            rows: None,
+        },
+    ]);
+}
+
+/// The satisfaction of such a clause for the `==` has the rows the one for
+/// the `<=>` has, and is never certified where that one is not.
+#[test]
+fn implicit_equality_whose_clause_names_a_parameter_has_the_clauses_rows() {
+    let dir = scratch("implicit-eq-named-keys");
+    let main = format!(
+        "{NAMED}bool a = M<Y>{{1}} == M<Y>{{1}}, b = M<Y>{{1}} < M<Y>{{1}};\n\
+         bool c = F<Y>{{1}} == F<Y>{{1}}, d = F<Y>{{1}} < F<Y>{{1}};\n"
+    );
+    std::fs::write(dir.join("u.cpp"), main).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let args = ["-fkiln-written-ref-keys", "-fkiln-dump-written-refs", "-fsyntax-only"];
+        let o = kiln(&dir, &[&[compat][..], &args, &["u.cpp"]].concat());
+        assert_eq!(o.code, Some(0), "{compat}:\n{}", o.stderr);
+        for (class, count) in [("M", 2), ("F", 2)] {
+            // The places and entities of the rows, without the key.
+            let rows = |op: &str| -> Vec<String> {
+                let key = format!(" key=sat:{class}<Y>::operator{op}");
+                let of_key = o.stdout.lines().filter(|l| !l.starts_with("keys "));
+                let rows = of_key
+                    .filter_map(|l| l.split_once(&key))
+                    .filter(|(_, after)| !after.ends_with(" unsatisfied"));
+                rows.map(|(before, _)| before.to_owned()).collect()
+            };
+            let (eq, cmp) = (rows("=="), rows("<=>"));
+            assert_eq!(eq, cmp, "{compat} {class}:\n{}", o.stdout);
+            assert!(eq.len() >= count, "{compat} {class}: {eq:?}\n{}", o.stdout);
+            let cert = |op: &str| {
+                let key = format!("keys  key=sat:{class}<Y>::operator{op}");
+                let mut lines = o.stdout.lines().filter(|l| l.starts_with(&key));
+                lines.find(|l| l.contains(" cert=")).unwrap().ends_with(" cert=1")
+            };
+            assert!(!cert("==") || cert("<=>"), "{compat} {class}:\n{}", o.stdout);
+        }
+    }
+}
