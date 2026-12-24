@@ -26522,7 +26522,10 @@ open (a local class without a dependent base) is refused only where a row or
 gap contradicts the definition (`ObjectClassLookup`). Only an `Ok` is turned
 into a refusal, so no other reason changes. Rows on the current instantiation
 (`this->`, `C &l = *this; l.`) keep their answers: every compiler keeps the
-definition's name there.
+definition's name there. One query moves: where the member can come from the
+dependent base (`struct S : T { int g() { return this->N::B::f(); } }`),
+`projected_respell_target` refuses with `DependentMemberQualifier`, as the
+other queries do.
 
 Which `Base` the call uses, the definition's (d) or the one in the member
 (m), where the class behind `T`, or an explicit specialization of the member

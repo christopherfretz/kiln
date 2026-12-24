@@ -346,6 +346,28 @@ int main() {{ return C<D>().f(); }}
     }
 }
 
+/// `this->` where the member can come from the dependent base: no query
+/// answers `Ok`, `projected_respell_target` neither.
+#[test]
+fn the_current_instantiation_with_a_member_of_its_dependent_base() {
+    let src = "\
+namespace legacy { struct B { int m() { return 1; } }; }
+struct Own { int m() { return 2; } };
+struct D : legacy::B, Own { struct legacy { using B = Own; }; };
+template <class T> struct S : T {
+  int f() { return this->legacy::B::m(); }
+  int g(S *p) { return p->legacy::B::m(); }
+};
+int main() { S<D> s; return s.f() + s.g(&s); }
+";
+    each_mode("object_lookup_this_dependent_member", src, |fe, what| {
+        for line in [5, 6] {
+            let row = component(fe, line, "legacy");
+            assert_refused(fe, row, RequalReason::DependentMemberQualifier, what);
+        }
+    });
+}
+
 /// Programs `edit` of which moves a call: respelling the first name of the
 /// qualifier, or dropping the `::` before it, makes a specialization look a
 /// name up in the object's class that the written one did not. The runs of
