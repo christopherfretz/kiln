@@ -47,6 +47,7 @@ tests/conformance/basic.lookup.argdep/instantiates-associated-class.cpp unrecord
 tests/conformance/basic.lookup.argdep/p3-meta-info-is-object.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/basic.lookup.argdep/p3-meta-info-std-meta.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/basic.lookup.qual.general/p3-member-qualifier-friend-of-member-class-run.cpp unrecorded-selection=1
+tests/conformance/basic.lookup.qual.general/p3-member-qualifier-own-class-run.cpp unswept:spec-replay=2
 tests/conformance/basic.lookup.qual.general/p3-member-qualifier-this-outside-body-run.cpp unrecorded-selection=1
 tests/conformance/basic.lookup.unqual/qualified-declarator-run.cpp unrecorded-selection=1
 tests/conformance/basic.scope.pdecl/template-param-own-default.cpp unrecorded-selection=1
