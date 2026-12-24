@@ -5444,12 +5444,99 @@ static_assert(sizeof(middle<S>(0)) == {ret} && sizeof(ret<S>(0)) == {ret});
                     assert_eq!(sat("middle"), (true, want(&[n, "M -> (unresolved)"])));
                     assert_eq!(ded("ret").1, want(&[n, "W -> (unresolved)"]) as Vec<String>);
                 } else {
-                    for (_, rows) in [sat("last"), sat("id"), sat("middle"), ded("ret")] {
+                    // `ret` succeeds and has no key of a failed deduction.
+                    for (_, rows) in [sat("last"), sat("id"), sat("middle")] {
                         assert_eq!(rows[0], "N -> S::N");
                         assert!(rows.iter().all(|r| !r.ends_with("(unresolved)")), "{rows:?}");
                     }
                 }
             });
+        }
+    }
+}
+
+/// The keys of [`keys_name_the_class_scope_where_a_destructor_name_lookup_fails`]
+/// are the same, row for row, if the templates come from a precompiled header's
+/// snapshot or from module files of kind 1 and 2 (WP-6274). No declaration
+/// image is written for such an interface with keys: the names stand outside
+/// of a body.
+#[test]
+fn failed_destructor_name_keys_are_the_same_by_every_route() {
+    let templates = r"
+template <class T> T dv() noexcept;
+namespace N {
+struct B {};
+template <class> struct W {};
+namespace M { struct B {}; }
+}
+template <class T> requires (noexcept(dv<T &>().N::B::~B())) char (&last(int))[2];
+template <class T> char last(...);
+template <class T> requires (noexcept(dv<T &>().N::M::B::~B())) char (&middle(int))[2];
+template <class T> char middle(...);
+template <class T> auto ret(int)
+    -> decltype(dv<T &>().N::template W<int>::~W<int>(), *(char (*)[2])0);
+template <class T> char ret(...);
+template <class T, class = decltype(dv<T &>().N::B::~B())> char (&def(int))[2];
+template <class T> char def(...);
+";
+    let uses = r"
+struct S { struct N {}; };
+static_assert(sizeof(last<S>(0)) == 1 && sizeof(middle<S>(0)) == 1);
+static_assert(sizeof(ret<S>(0)) == 1 && sizeof(def<S>(0)) == 1);
+struct Other { struct N { typedef S B; }; };
+static_assert(sizeof(def<Other>(0)) == 1);
+";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let dir = scratch(&format!("dtor_lookup_routes_{}", &level[15..]));
+        let run = |args: &[&str]| {
+            let out = Command::new(kiln_bin())
+                .current_dir(&dir)
+                .args(["--target=aarch64-unknown-linux-gnu", "-std=c++20", level])
+                .arg("-fkiln-written-ref-keys")
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{level} {args:?}\n{stderr}");
+            (String::from_utf8_lossy(&out.stdout).into_owned(), stderr)
+        };
+        // The failed keys' rows, their account and certificate.
+        let keys = |route: &str, args: &[&str], note: &str| {
+            let dump = ["-v", "-fkiln-dump-written-refs", "-fsyntax-only"];
+            let (out, stderr) = run(&[&dump[..], args].concat());
+            assert!(stderr.contains(note), "{level} {route}: not used\n{stderr}");
+            let mut lines: Vec<_> = out
+                .lines()
+                .filter(|l| {
+                    l.contains(" key=") && (l.contains("  nns  ") || l.contains("  type  "))
+                        || l.contains(" cert=")
+                })
+                .map(|l| l.replace("m.cppm:", "h.h:").replace("@m", ""))
+                .collect();
+            lines.sort();
+            lines
+        };
+        fs::write(dir.join("h.h"), templates).unwrap();
+        fs::write(dir.join("use.cpp"), uses).unwrap();
+        fs::write(dir.join("m.cppm"), format!("export module m; export {{{templates}}}\n"))
+            .unwrap();
+        fs::write(dir.join("import.cpp"), format!("import m;{uses}")).unwrap();
+        run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+        for (kind, file) in [("-fkiln-bmi-kind=1", "m1.pcm"), ("-fkiln-bmi-kind=2", "m2.pcm")] {
+            run(&[kind, "--precompile", "m.cppm", "-o", file]);
+        }
+        let textual = keys("textual", &["-include", "h.h", "use.cpp"], "");
+        for name in
+            ["'N' -> S::N@", "'B' -> (unresolved)", "'M' -> (unresolved)", "'W' -> (unresolved)"]
+        {
+            assert!(textual.iter().any(|l| l.contains(name)), "{level} {name}\n{textual:#?}");
+        }
+        assert!(textual.iter().all(|l| !l.contains(" cert=0")), "{level}\n{textual:#?}");
+        let pch = ["-include-pch", "h.pch", "use.cpp"];
+        assert_eq!(keys("snapshot", &pch, "matches; restoring it"), textual, "{level}");
+        for module in ["-fmodule-file=m=m1.pcm", "-fmodule-file=m=m2.pcm"] {
+            assert_eq!(keys(module, &[module, "import.cpp"], ""), textual, "{level} {module}");
         }
     }
 }
