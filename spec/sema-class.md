@@ -2306,6 +2306,10 @@ an error (§3.4).
   `tests/conformance/class.temporary/result-object-passed-on-*-run.cpp`),
   as does the CWG2327 result of `S{tl}` (`TL::operator S()`; WP-811,
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
+  One object has one destruction, so an inaccessible destructor is reported
+  once, at the operand that creates the object; clang repeats the error for a
+  compound literal `(P){P{}}` (docs/status/deviations.md,
+  `tests/conformance/class.temporary/compound-literal-private-destructor-once.cpp`).
   A `ConstantExpr` is not followed: the value of an immediate invocation is
   stored without running its operand, so the bind inside it destroys nothing
   and one around it is needed. When one arm of `?:` is an immediate
