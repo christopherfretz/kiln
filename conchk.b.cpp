@@ -1,0 +1,12 @@
+template <class T> using iter = decltype(T() + 1);
+template <class A> concept C = sizeof(A) == 8;
+template <class I, bool K = C<I>> struct sub { };
+template <class T> using bs = sub<iter<T>>;
+template <class T, class U> requires (sizeof(U) == 4) using firstc = T;
+template <class T> struct tr { typedef int  type; };
+template <> struct tr<long> { typedef int  type; };
+template <class T> struct S { typedef typename tr<T>::type t; template <class A> static bs<firstc<A, t>> f(A &&); static char f(...); };
+template struct S<int>;
+template struct S<long>;
+template <class T> struct is_ch { static constexpr int v = 0; }; template <> struct is_ch<char> { static constexpr int v = 1; };
+static_assert(is_ch<decltype(S<long>::f(0))>::v == 0);

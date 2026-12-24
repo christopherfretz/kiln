@@ -1,0 +1,10 @@
+template <class T> using iter = decltype(T() + 1);
+template <class A> concept C = sizeof(A) == 8;
+template <class I, bool K = C<I>> struct sub { };
+template <class T> using bs = sub<iter<T>>;
+template <class T, class U> using first = T;
+template <class T> struct tr { typedef int  type; };
+template <> struct tr<long> { typedef long type; };
+template <class T> struct S { typedef typename tr<T>::type t; template <class A> bs<first<A, t>> f(A &&); };
+template struct S<long>;
+template struct S<int>;
