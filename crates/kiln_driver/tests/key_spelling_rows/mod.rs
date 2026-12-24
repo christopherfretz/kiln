@@ -371,7 +371,7 @@ pub const PAIRS: &[Pair] = &[
         ["sizeof(z::t)", "alignof(z::t)"],
         true,
     ),
-    ("type trait", "", ["", ""], ["__is_class(z::K)", "__is_enum(z::K)"], true),
+    ("type trait", "", ["", ""], ["__is_class(z::K)", "__is_object(z::K)"], true),
     (
         "type trait: type",
         "namespace z { typedef int t; typedef int u; }",
@@ -908,6 +908,30 @@ pub const PAIRS: &[Pair] = &[
 /// `A` that prints `...` for the expression `X`.
 pub const UNITS: &[(&str, u32, &str, bool)] = &[
     (
+        "a trait's answer: class complete now",
+        20,
+        "struct B0; struct D0; template <class A> $A:__is_convertible(D0 *, B0 *)$ f(A &&);
+         struct B0 { int b; }; struct D0 : B0 { int d; };
+         template <class R> $R:__is_convertible(D0 *, B0 *)$ g(R &&);",
+        true,
+    ),
+    (
+        "answer of noexcept: class complete now",
+        20,
+        "struct I0; extern I0 *i0; template <class A> $A:noexcept(delete i0)$ f(A &&);
+         struct I0 { ~I0() noexcept(false); };
+         template <class R> $R:noexcept(delete i0)$ g(R &&);",
+        true,
+    ),
+    (
+        "function that delete calls: class complete now",
+        20,
+        "struct J0; extern J0 *j0; template <class A> $A:(delete j0, 1)$ f(A &&);
+         struct J0 { void operator delete(void *); };
+         template <class R> $R:(delete j0, 1)$ g(R &&);",
+        true,
+    ),
+    (
         "C cast: class complete now",
         20,
         "struct B0; struct D0; extern B0 *b0;template <class A> $A:(D0 *)b0$ f(A &&);
@@ -1443,6 +1467,64 @@ pub const EDITS: &[(&str, &str, bool)] = &[
          namespace q { typedef int *t;
          template <class @2> bs<firstn<@2, alignof(decltype(*t())) + sizeof(@2)>> f(@2); }",
         true,
+    ),
+    (
+        "`alignof` of what a typedef of a pointer to a function returns",
+        "namespace p { typedef int u __attribute__((aligned(16))); typedef u (*t)();
+         template <class @1> bs<firstn<@1, alignof(decltype(t()())) + sizeof(@1)>> f(@1); }
+         namespace q { typedef int (*t)();
+         template <class @2> bs<firstn<@2, alignof(decltype(t()())) + sizeof(@2)>> f(@2); }",
+        true,
+    ),
+    (
+        "`alignof` of what a typedef of a function type returns",
+        "namespace p { typedef int u __attribute__((aligned(16))); typedef u t();
+         template <class @1> bs<firstn<@1, alignof(decltype(((t *)0)())) + sizeof(@1)>> f(@1); }
+         namespace q { typedef int t();
+         template <class @2> bs<firstn<@2, alignof(decltype(((t *)0)())) + sizeof(@2)>> f(@2); }",
+        true,
+    ),
+    (
+        "`alignof` of a typedef of an alias template of an aligned one",
+        "namespace p { template <class T> using v = T;
+         typedef int u __attribute__((aligned(16))); typedef v<u> *t;
+         template <class @1> bs<firstn<@1, alignof(decltype(*t())) + sizeof(@1)>> f(@1); }
+         namespace q { template <class T> using v = T;
+         typedef v<int> *t;
+         template <class @2> bs<firstn<@2, alignof(decltype(*t())) + sizeof(@2)>> f(@2); }",
+        true,
+    ),
+    (
+        "`alignof` of a function parameter",
+        "namespace p { typedef int t __attribute__((aligned(16)));
+         template <class @1> auto f(@1, t x) -> bs<firstn<@1, alignof(x) + sizeof(@1)>>; }
+         namespace q { typedef int t;
+         template <class @2> auto f(@2, t x) -> bs<firstn<@2, alignof(x) + sizeof(@2)>>; }",
+        true,
+    ),
+    (
+        "`alignof` of a function parameter's type",
+        "namespace p { typedef int t __attribute__((aligned(16)));
+         template <class @1> auto f(@1, t x) -> bs<firstn<@1, alignof(decltype(x)) + sizeof(@1)>>; }
+         namespace q { typedef int t;
+         template <class @2> auto f(@2, t x) -> bs<firstn<@2, alignof(decltype(x)) + sizeof(@2)>>; }",
+        true,
+    ),
+    (
+        "`alignof` of what a function parameter points to",
+        "namespace p { typedef int u __attribute__((aligned(16))); typedef u *t;
+         template <class @1> auto f(@1, t x) -> bs<firstn<@1, alignof(*x) + sizeof(@1)>>; }
+         namespace q { typedef int *t;
+         template <class @2> auto f(@2, t x) -> bs<firstn<@2, alignof(*x) + sizeof(@2)>>; }",
+        true,
+    ),
+    (
+        "nothing: a function parameter with an attribute that changes no answer",
+        "namespace p { typedef int t;
+         template <class @1> auto f(@1, t x) -> bs<firstn<@1, alignof(x) + sizeof(@1)>>; }
+         namespace q { typedef int t __attribute__((unused));
+         template <class @2> auto f(@2, t x) -> bs<firstn<@2, alignof(x) + sizeof(@2)>>; }",
+        false,
     ),
     (
         "`nodebug`, which changes no answer",

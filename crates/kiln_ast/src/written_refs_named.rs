@@ -205,14 +205,13 @@ impl Walk<'_> {
             }
             // A typedef counts by its name and the type it denotes, wherever
             // it is declared (the flag says that two runs differ, not that an
-            // edit cannot part them), and by its declaration when an attribute
-            // on it, or on a typedef it is made of, can say more than the type
-            // (`aligned`).
+            // edit cannot part them), and by its declaration when it can say
+            // more than the canonical type (`plain_attrs`, `plain_sugar`).
             DeclKind::Typedef | DeclKind::TypeAlias if let Some(q) = n.ty() => {
                 let name = n.name().as_ident().map_or(0, |s| s.index() + 1);
                 self.emit(&[Tag::Alias as u32, name]);
                 self.canon(q);
-                let plain = self.plain_typedef(d) && self.plain_sugar(q);
+                let plain = self.plain_attrs(d) && self.plain_sugar(q);
                 self.emit(&[if plain { 0 } else { first.raw() }]);
             }
             // A function parameter names its type; two of one position are the
@@ -262,7 +261,7 @@ impl Walk<'_> {
     /// Whether typedef `d` has no attribute that can change an answer. The
     /// list holds what is ignored (spec/ast.md §18.14.13), so an attribute
     /// that is not on it, a new one included, counts.
-    fn plain_typedef(&self, d: DeclId) -> bool {
+    fn plain_attrs(&self, d: DeclId) -> bool {
         let ast = self.ast;
         ast.self_and_prev(d).filter(|&r| ast.decls.get(r).has(DeclFlags::HAS_ATTRS)).all(|r| {
             ast.lists.iter::<crate::ids::AttrId>(ast.attrs.of_decl(r)).all(|a| {
@@ -277,34 +276,145 @@ impl Walk<'_> {
         })
     }
 
-    /// Whether no sugar in `q` has such an attribute: through typedefs,
-    /// arrays, pointers and references, down to a canonical type.
+    /// Whether `q` says nothing that its canonical type does not: no part of
+    /// it is written with such an attribute (`alignof` of what a pointer, a
+    /// function or an array of the type gives reads it too), nor with an
+    /// exception specification that the canonical type lacks. Every kind of
+    /// type is named here, as in [`Walk::ty`].
     fn plain_sugar(&self, q: QualType) -> bool {
-        let types = &self.ast.types;
-        let mut x = q;
-        for _ in 0..256 {
-            if types.is_canonical(x.ty()) {
-                return true;
-            }
-            x = match types.view(x.ty()) {
-                TypeView::Typedef { decl, .. } if !self.plain_typedef(decl) => return false,
-                TypeView::Attributed { .. } => return false,
-                TypeView::QualifiedArray { base, .. } => QualType::unqual(base),
-                TypeView::ConstantArray(a) => a.elem,
-                TypeView::IncompleteArray(e)
-                | TypeView::Pointer(e)
-                | TypeView::LValueRef(e)
-                | TypeView::RValueRef(e) => e,
-                _ => {
-                    let d = self.ast.layout_desugar_once(x);
-                    if d.ty() == x.ty() {
-                        return true;
-                    }
-                    d
-                }
-            };
+        let ast = self.ast;
+        let types = &ast.types;
+        if types.is_canonical(q.ty()) {
+            return true;
         }
-        false
+        let mut stack = vec![q];
+        let mut left = 1 << 12;
+        while let Some(x) = stack.pop() {
+            // Written with nothing but itself.
+            if types.is_canonical(x.ty()) {
+                continue;
+            }
+            if left == 0 {
+                return false;
+            }
+            left -= 1;
+            match types.view(x.ty()) {
+                TypeView::Typedef { decl, underlying } => {
+                    if !self.plain_attrs(decl) {
+                        return false;
+                    }
+                    stack.push(underlying);
+                }
+                TypeView::Attributed { .. } => return false,
+                TypeView::Pointer(e)
+                | TypeView::LValueRef(e)
+                | TypeView::RValueRef(e)
+                | TypeView::IncompleteArray(e)
+                | TypeView::Complex(e)
+                | TypeView::Atomic(e)
+                | TypeView::Paren(e)
+                | TypeView::ConstantArray(ConstArray { elem: e, size: _, size_expr: _ })
+                | TypeView::VariableArray { elem: e, size: _ }
+                | TypeView::DependentSizedArray { elem: e, size: _ }
+                | TypeView::Vector { elem: e, count: _, kind: _, size_expr: _ }
+                | TypeView::DependentVector { elem: e, size: _, kind: _ }
+                | TypeView::ExtQual { base: e, word: _ }
+                | TypeView::DependentAddrSpace { pointee: e, space: _ }
+                | TypeView::Using { shadow: _, underlying: e }
+                | TypeView::Elaborated { keyword: _, nns: _, named: e }
+                | TypeView::InjectedClassName { pattern: _, injected: e }
+                | TypeView::PackExpansion { pattern: e, num_expansions: _ }
+                | TypeView::Decltype { expr: _, underlying: e } => stack.push(e),
+                TypeView::QualifiedArray { quals: _, base } => stack.push(QualType::unqual(base)),
+                TypeView::MemberPointer { pointee, class } => {
+                    stack.extend([pointee, QualType::unqual(class)]);
+                }
+                TypeView::Function(p) => {
+                    // Before C++17 no canonical type holds an exception
+                    // specification, and `noexcept` of a call reads it.
+                    let bare = |t: QualType| match types.view(t.ty()) {
+                        TypeView::Function(p) => types.exc_spec(&p) == ExcSpec::None,
+                        _ => false,
+                    };
+                    if !bare(x) && bare(types.canonical(x)) {
+                        return false;
+                    }
+                    stack.push(p.ret);
+                    stack.extend_from_slice(types.params(&p));
+                }
+                TypeView::Decayed { original, adjusted } => stack.extend([original, adjusted]),
+                // Only an alias template's argument keeps what it is written
+                // with; a class template's is its canonical type.
+                TypeView::SubstTemplateTypeParm {
+                    replacement,
+                    associated,
+                    index: _,
+                    pack_index: _,
+                } => {
+                    if ast.subst_keeps_layout_sugar(associated) {
+                        stack.push(replacement);
+                    }
+                }
+                TypeView::TemplateSpecialization { name: _, args, underlying, alias } => {
+                    stack.extend(underlying);
+                    if alias {
+                        self.type_args(args, &mut stack);
+                    }
+                }
+                // Can turn out to be an alias template.
+                TypeView::DependentTemplateSpecialization { keyword: _, nns: _, name: _, args }
+                | TypeView::SubstTemplateTypeParmPack { associated: _, index: _, pack: args } => {
+                    self.type_args(args, &mut stack);
+                }
+                TypeView::PackIndexing { pattern, index: _, selected } => {
+                    stack.push(selected.unwrap_or(pattern));
+                }
+                TypeView::UnaryTransform { kind: _, base, result } => {
+                    stack.push(result.unwrap_or(base));
+                }
+                TypeView::TypeOf { operand, underlying, unqual: _ } => {
+                    stack.extend(underlying);
+                    if let TypeOfOperand::Type(t) = operand {
+                        stack.push(t);
+                    }
+                }
+                TypeView::Auto { keyword: _, deduced: x, concept: _, args: _, pack: _ }
+                | TypeView::DeducedTemplateSpecialization { name: _, deduced: x }
+                | TypeView::Splice { operand: _, designated: x } => {
+                    stack.extend(x.filter(|&x| x != QualType::DEPENDENT));
+                }
+                // These hold no type.
+                TypeView::Invalid
+                | TypeView::Builtin(_)
+                | TypeView::BitInt { .. }
+                | TypeView::DependentBitInt { .. }
+                | TypeView::Record(_)
+                | TypeView::Enum(_)
+                | TypeView::UnresolvedUsing(_)
+                | TypeView::TemplateTypeParm(_)
+                | TypeView::CanonTemplateTypeParm { .. }
+                | TypeView::DependentDecltype(_)
+                // A member of a class: found by the class's canonical type.
+                | TypeView::DependentName { .. } => {}
+            }
+        }
+        true
+    }
+
+    /// Adds the types among the arguments `l` to `out`.
+    fn type_args(&self, l: ArgListId, out: &mut Vec<QualType>) {
+        for &a in self.ast.types.args(l) {
+            match a.view() {
+                ArgView::Type(q) => out.push(q),
+                ArgView::Pack(l) => self.type_args(l, out),
+                ArgView::Null
+                | ArgView::Value { .. }
+                | ArgView::Template(_)
+                | ArgView::TemplateExpansion { .. }
+                | ArgView::Expr { .. }
+                | ArgView::Profile(_) => {}
+            }
+        }
     }
 
     /// The declarations a lookup found: a set, each by its first declaration
@@ -854,6 +964,9 @@ impl Walk<'_> {
         // Not the bits that say how the declaration was found.
         self.emit(&[u32::from(bits & !roles.flag_roles.spelling_only)]);
         self.canon(ty);
+        // What the type is written with, where that says more than the
+        // canonical one: of a function parameter nothing else does.
+        self.emit(&[if self.plain_sugar(ty) { 0 } else { ty.to_raw() }]);
 
         // ----- what a kind can carry
         if let Some(l) = self.opt(args) {
@@ -945,20 +1058,18 @@ impl Walk<'_> {
             | K::ArrayTypeTraitExpr
             // `b` is the evaluated value or a place.
             | K::ConstantExpr
-            | K::CXXNoexceptExpr
             | K::CXXTypeidExpr
             | K::ParenExpr
             // `b` is the operands and `aux` the operator, both of which are in
             // the comparison's own form, `a`.
             | K::CXXRewrittenBinaryOperator
             // The kind and the base path follow from the types and the value
-            // categories, the destructor and a filler from the type, a
-            // deallocation function from the type and the flags, a storage
-            // duration from the expression around it.
+            // categories, the destructor and a filler from the type (each of
+            // them needs a complete class), a storage duration from the
+            // expression around it.
             | K::ImplicitCastExpr
             | K::CXXBindTemporaryExpr
             | K::CXXParenListInitExpr
-            | K::CXXDeleteExpr
             | K::MaterializeTemporaryExpr
             // Nothing else is there.
             | K::ParenListExpr
@@ -982,9 +1093,20 @@ impl Walk<'_> {
                 self.word(role_b, b);
                 self.word(role_a, a);
             }
-            // `b` is the answer.
-            K::TypeTraitExpr
-            | K::ExpressionTraitExpr
+            // The answer, and the function that `delete` calls, are fixed at
+            // the use, and a class can be completed after it. (`aux` of a
+            // `delete` is what that function takes.)
+            K::CXXNoexceptExpr | K::CXXDeleteExpr => {
+                self.word(role_b, b);
+                self.word(role_a, a);
+            }
+            K::TypeTraitExpr => {
+                self.word(role_aux, u32::from(aux));
+                self.word(role_b, b);
+                self.word(role_a, a);
+            }
+            // `b` is the answer: the operand's value category.
+            K::ExpressionTraitExpr
             | K::UnaryExprOrTypeTraitExpr
             | K::UnaryOperator
             | K::CXXThisExpr => {

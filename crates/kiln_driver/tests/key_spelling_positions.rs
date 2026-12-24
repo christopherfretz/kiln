@@ -1828,6 +1828,65 @@ fn a_difference_deep_in_a_form_marks_the_record() {
     }
 }
 
+/// Before C++17 an exception specification is no part of a type, but a typedef
+/// and a function parameter keep it, and `noexcept` of a call reads it.
+#[test]
+fn an_exception_specification_counts_where_the_type_lacks_it() {
+    let dir = scratch("spelling-exceptions");
+    let file = dir.join("t.cpp");
+    let typedef = |t: &str| (format!("typedef decltype({t}) t;"), String::new());
+    let parm = |s: &str| (String::new(), format!(", void (*t)(){s}"));
+    for (p, q, real) in [
+        (typedef("&f1"), typedef("&f2"), true),
+        (typedef("&f2"), typedef("&f2"), false),
+        (parm(" noexcept"), parm(""), true),
+        (parm(""), parm(""), false),
+    ] {
+        let run = |ns: &str, a: &str, (d, x): &(String, String)| {
+            let call = if x.is_empty() { "t()()" } else { "t()" };
+            let u = format!("bs<firstn<{a}, noexcept({call}) + sizeof({a})>>");
+            format!("namespace {ns} {{ {d} template <class {a}> auto f({a}{x}) -> {u}; }}\n")
+        };
+        let runs = [run("p", "A", &p), run("q", "R", &q)].concat();
+        let body = format!("{SHARED}{ROWS}void f1() noexcept; void f2();\n{runs}");
+        std::fs::write(&file, body).unwrap();
+        for std in ["-std=c++14", "-std=c++17"] {
+            for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+                let args = [std, TARGET, compat, "-w", "-fsyntax-only", file.to_str().unwrap()];
+                assert_eq!(
+                    one(&parse(&args), "default:bs", &runs).2,
+                    real,
+                    "{std} {compat}: {runs}"
+                );
+            }
+        }
+    }
+}
+
+/// The answer of `noexcept` on its own: without sized deallocation the class
+/// that is completed between the uses changes nothing else.
+#[test]
+fn an_answer_of_noexcept_counts() {
+    let dir = scratch("spelling-noexcept");
+    let file = dir.join("t.cpp");
+    for (destructor, real) in [("~I() noexcept(false);", true), ("", false)] {
+        let run = |a: &str, f: &str| {
+            let u = format!("bs<firstn<{a}, noexcept(delete i) + sizeof({a})>>");
+            format!("template <class {a}> {u} {f}({a});\n")
+        };
+        let (p, q) = (run("A", "f"), run("R", "g"));
+        let body =
+            format!("{SHARED}{ROWS}struct I; extern I *i;\n{p}struct I {{ {destructor} }};\n{q}");
+        std::fs::write(&file, &body).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let f = file.to_str().unwrap();
+            let sized = "-fno-sized-deallocation";
+            let r = parse(&["-std=c++20", sized, TARGET, compat, "-w", "-fsyntax-only", f]);
+            assert_eq!(one(&r, "default:bs", &body).2, real, "{compat}: {body}");
+        }
+    }
+}
+
 /// One typedef, declared twice with one name and one type: an attribute that
 /// changes no answer leaves the record unmarked, any other one marks it.
 #[test]

@@ -24180,19 +24180,24 @@ the one expression); and a walk that reaches a million nodes gives up and
 counts as a difference. It goes as deep as the form does, on a stack of its
 own. A field stays out for one reason only: that it follows from what is
 compared (the kind of an implicit cast from its two types), so that an edit
-which parts two runs by it parts them by the other too. The rules that say more
-than "every part counts":
+which parts two runs by it parts them by the other too. That does not hold for
+what a use fixes while a class is incomplete: a trait's answer
+(`__is_convertible(D *, B *)`), the answer of `noexcept(delete p)` and the
+function that `delete p` calls are compared. The rules that say more than
+"every part counts":
 
 - a declaration is its first declaration, so a redeclaration is the same;
 - a typedef or alias counts by its name and the canonical type it denotes,
   wherever it is declared; functions, variables, classes and templates count
   strictly. Two typedefs of one name and one type, or a member typedef of two
   specializations, do not flag the key (libstdc++'s classes hold many:
-  `iterator`, `value_type`). An attribute can make a typedef say more than its
-  canonical type does: `alignof(t)` is 16 for
-  `typedef int t __attribute__((aligned(16)))`, for a typedef of `t`, and for
-  what a typedef of `t *` points to. A typedef that has an attribute, or is
-  made of one that has, therefore counts by its declaration. The attributes
+  `iterator`, `value_type`). A typedef can say more than its canonical type
+  does: `alignof(t)` is 16 for `typedef int t __attribute__((aligned(16)))`, for
+  a typedef of `t`, and for what a pointer to `t` points to or a function that
+  returns `t` gives; and before C++17 no canonical type holds the `noexcept` of
+  `typedef decltype(f) t`. A typedef therefore counts by its declaration when it
+  has an attribute or such an exception specification, or when any part of the
+  type it denotes is written with one that has. The attributes
   **that are ignored** are a closed list, so one that is not on it counts:
   `nodebug` (which debug information is written), `maybe_unused` and `unused`
   (a warning about a name without a use), `deprecated` (a warning at a use);
@@ -24202,6 +24207,9 @@ than "every part counts":
 - a function parameter is its canonical type, the depth of its function scope
   and its index: a parameter of a redeclaration, of a friend declaration and of
   a definition outside the class is the one of the first declaration;
+- an expression's type is its canonical type, and also the type as written where
+  that says more in the sense above (a name of a function parameter whose type
+  is such a typedef);
 - `this` and `*this` count by their class;
 - a name, an operator or a member whose lookup found a set (`h(A())`,
   `k + A()`, `this->h(A())`) is that set, by first declarations, without order
@@ -24240,7 +24248,8 @@ one of them):
   `__builtin_convertvector`, a named vector element, an atomic builtin,
   `__integer_pack`, a label's address, a reflection or a splice, a
   `std::initializer_list` made from braces, an expression that destroys
-  temporaries at its end, a temporary whose lifetime a variable extends, a
+  temporaries at its end, a temporary whose lifetime a variable extends, the
+  nodes that only a checked initializer or function body holds, a
   member of an enclosing class template found before the class is known, and a
   pack of which only a part is substituted;
 - types: `_BitInt`, vectors other than GCC's, variable array types, address
@@ -24254,7 +24263,11 @@ one of them):
 **What the tree does not keep** cannot be compared: `new decltype(auto)(1)`
 is `new int(1)`, a conversion function named with a type that does not depend
 on a parameter is that function, and a destructor's qualifier is dropped unless
-it is dependent. The two forms mean the same.
+it is dependent. The two forms mean the same. What a named entity is given
+after a use is not in the use either: with `extern const int n;` and later
+`const int n = 3;`, `__builtin_constant_p(n)` names one variable twice, and a
+concept names one concept, so neither is a difference, though the first can
+answer 0 and then 1 (for a concept [temp.constr.atomic] forbids that).
 
 The flag says that two runs of one parse spelled the key differently. It is no
 part of the key's account and does not enter `cert=`: a flagged key can read
