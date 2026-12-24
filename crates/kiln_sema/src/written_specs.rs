@@ -3189,6 +3189,10 @@ impl Sema<'_, '_> {
         let r = *self.ast.written_refs.get(w);
         let builtin = flags & SPEC_BUILTIN != 0;
         let (entity, found) = if builtin { (None, None) } else { (entity, found) };
+        let (entity, found) = entity.map_or((None, found), |d| {
+            let (d, found) = self.written_hit(d, found);
+            (Some(d), found)
+        });
         let found = found.filter(|&d| Some(d) != entity);
         if keys.spec.is_none() && keys.key.is_none() {
             let concrete = entity.is_some() || builtin;

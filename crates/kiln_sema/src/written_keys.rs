@@ -8058,7 +8058,7 @@ impl Sema<'_, '_> {
             let d = self.ast.exprs.decl(expr);
             let in_rows = (self.ast.decls.var(d).is_some()
                 || self.ast.decls.enumerator(d).is_some())
-                && self.key_scopes.scopes[id.0 as usize].rows.iter().any(|r| r.entity == Some(d));
+                && self.scope_has_row_entity(id.0 as usize, d);
             if in_rows {
                 let first = self.ast.first(d);
                 if self.templ.extent_miss.contains(&first)
@@ -19562,7 +19562,9 @@ impl Sema<'_, '_> {
             ) {
                 let d = self.ast.exprs.decl(expr);
                 if (self.ast.decls.var(d).is_some() || self.ast.decls.enumerator(d).is_some())
-                    && s.rows.iter().any(|r| r.entity == Some(d))
+                    && s.rows
+                        .iter()
+                        .any(|r| r.entity.is_some_and(|e| self.ast.first(e) == self.ast.first(d)))
                 {
                     continue;
                 }

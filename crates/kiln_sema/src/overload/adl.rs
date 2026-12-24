@@ -262,8 +262,19 @@ impl Sema<'_, '_> {
                     all.push((d, raw));
                 }
                 if let Some(i) = out.iter().position(|&(o, _)| self.ast.first(o) == f) {
-                    if self.scope_has_more_defaults(d, out[i].0) {
-                        out[i] = (d, raw);
+                    let (o, hit) = out[i];
+                    // The row's hit: ordinary lookup's stays, but for a
+                    // default argument (`Sema::compare_hits`).
+                    let better = if i < ordinary {
+                        self.fn_min_args(d) < self.fn_min_args(o)
+                    } else {
+                        self.compare_hits(raw, hit).is_gt()
+                    };
+                    if better {
+                        out[i].1 = raw;
+                    }
+                    if self.scope_has_more_defaults(d, o) {
+                        out[i].0 = d;
                     }
                     if explain
                         && !also.contains(&f)

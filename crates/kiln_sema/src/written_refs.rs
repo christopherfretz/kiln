@@ -655,6 +655,7 @@ impl Sema<'_, '_> {
         found: Option<DeclId>,
         expr: Option<ExprId>,
     ) {
+        let (entity, found) = self.written_hit(entity, found);
         let refs = &mut self.ast.written_refs;
         let r = *refs.get(id);
         if r.flags & REF_DEPENDENT == 0 {
@@ -3734,6 +3735,7 @@ impl Sema<'_, '_> {
             cap.refs.push((x, d, found, naming));
             return;
         }
+        let (d, found) = self.written_hit(d, found);
         if self.ast.written_refs.has_pending()
             && self.inst.stack.is_empty()
             && let Some(id) = self.ast.written_refs.resolve(x, d, found)
@@ -3756,6 +3758,7 @@ impl Sema<'_, '_> {
         d: DeclId,
         found: Option<DeclId>,
     ) {
+        let (d, found) = self.written_hit(d, found);
         let id = if self.ast.written_refs.has_pending() {
             self.ast.written_refs.resolve(x, d, found)
         } else {
@@ -7116,6 +7119,10 @@ impl Sema<'_, '_> {
         qualifier: RefQualifier,
         flags: u8,
     ) -> Option<WrittenRefId> {
+        let (entity, found) = entity.map_or((None, found), |d| {
+            let (d, found) = self.written_hit(d, found);
+            (Some(d), found)
+        });
         let enclosing = Some(self.written_holder_ctx());
         let MeasuredName { written, range, exact } = at;
         let written_lo = written.lo;
@@ -7255,8 +7262,30 @@ impl Sema<'_, '_> {
         (first, false)
     }
 
+    /// The entity and the found declaration of a row for a use of `d`,
+    /// found as `found`: of a function or variable found through a
+    /// using-declaration the declaration that was there at the
+    /// using-declaration, as in clang's `DeclRefExpr`, also where the use
+    /// reads a later redeclaration ([`Self::newest_in_host_scope`],
+    /// spec/ast.md §18.2); of a function found in two scopes the hit's own
+    /// declaration ([`Self::compare_hits`]), also where the call reads the
+    /// other scope's (WP-5941).
+    pub(crate) fn written_hit(&self, d: DeclId, found: Option<DeclId>) -> (DeclId, Option<DeclId>) {
+        if let Some(raw) = found.filter(|&f| f != d)
+            && matches!(self.kind_of(d), DeclKind::Function | DeclKind::CXXMethod | DeclKind::Var)
+            && let target = self.ast.strip_shadow(raw)
+            && target != d
+            && self.ast.first(target) == self.ast.first(d)
+            && (target != raw || !self.same_host_scope(target, d))
+        {
+            return (target, found.filter(|&f| f != target));
+        }
+        (d, found)
+    }
+
     /// What the name expression `e` (implicit conversions peeled)
-    /// resolved to.
+    /// resolved to, its declaration as a row names it
+    /// ([`Self::written_hit`]).
     pub(crate) fn written_target(&self, mut e: ExprId) -> Target {
         let exprs = &self.ast.exprs;
         loop {
@@ -7282,7 +7311,8 @@ impl Sema<'_, '_> {
                 }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let found = exprs.decl_ref_extra(e).and_then(|x| x.found_decl);
-                    return Target::Decl(exprs.decl(e), found);
+                    let (d, found) = self.written_hit(exprs.decl(e), found);
+                    return Target::Decl(d, found);
                 }
                 ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr => {
                     return Target::Overloaded(e);

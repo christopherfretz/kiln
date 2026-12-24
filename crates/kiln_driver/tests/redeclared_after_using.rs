@@ -114,12 +114,13 @@ fn front_end<T: Send>(
     report.value.expect("no translation unit")
 }
 
-/// The expression row of the first `name` in `phrase`.
+/// The expression or member row of the first `name` in `phrase`.
 fn row(fe: &FrontEnd<'_, '_>, src: &str, phrase: &str, name: &str) -> WrittenRefId {
     let at = src.find(phrase).unwrap() + phrase.find(name).unwrap();
     let want = Some((fe.main_file.unwrap(), u32::try_from(at).unwrap()));
     let mut rows = fe.ast.written_refs.iter().filter(|(_, r)| {
-        r.role == RefRole::Expr && fe.sm.offset_of(fe.sm.spelling_loc(r.range.lo)) == want
+        matches!(r.role, RefRole::Expr | RefRole::Member)
+            && fe.sm.offset_of(fe.sm.spelling_loc(r.range.lo)) == want
     });
     let id = rows.next().unwrap_or_else(|| panic!("no row at {phrase:?}")).0;
     assert!(rows.next().is_none(), "{phrase:?}");
@@ -140,11 +141,12 @@ fn describe(fe: &FrontEnd<'_, '_>, d: DeclId) -> String {
 
 /// What each row must say, read off the program (`NAMES`' first line is
 /// empty, so `namespace p` is line 2), not off kiln's output:
-/// - the entity is the declaration whose default argument (or bound) the use
-///   needs, so the later one: 22 for `f`, 23 for `g`, 24 for `x`, 26 for `n`;
 /// - a using-shadow names the declaration there was at its using-declaration:
 ///   4 for `f`, 6 for `g`, 8 for `x`, 14 for `n`. `using q::f;` in `r` brings
 ///   in what `q::f` names, also 4 ([namespace.udecl]/1);
+/// - the entity of a name found through one is that declaration, as in
+///   clang's `DeclRefExpr`, though the use reads the redeclaration (`USES`
+///   checks that);
 /// - `p::f(0)`: `p` declares `f` itself, so one direct route;
 /// - `q::f`, `r::f`, `q::x`: the qualifying namespace holds the name only
 ///   through its using-declaration (11, 19, 12), so one route;
@@ -157,33 +159,33 @@ fn describe(fe: &FrontEnd<'_, '_>, d: DeclId) -> String {
 /// - with two routes `found` is one of the two, both true: the using-shadow
 ///   for `n`, whose entry in `q` is newer than that of `v::n` (a
 ///   redeclaration keeps its entry's place), and for `g`, whose ordinary
-///   lookup comes first. clang names the redeclaration for `n`.
+///   lookup comes first. clang names the redeclaration, line 26, for `n`.
 const EXPECTED_ROWS: &[(&str, &str, &str, &str, &[&str])] = &[
     (
         "q::f(0)",
         "f",
-        "line 22",
+        "line 4",
         "using at line 11 of line 4",
         &["qualified using at line 11 of line 4"],
     ),
     (
         "r::f(0)",
         "f",
-        "line 22",
+        "line 4",
         "using at line 19 of line 4",
         &["qualified using at line 19 of line 4"],
     ),
     (
         "q::n(0)",
         "n",
-        "line 26",
+        "line 14",
         "using at line 17 of line 14",
         &["qualified line 26", "qualified using at line 17 of line 14"],
     ),
     (
         "g(p::T{})",
         "g",
-        "line 23",
+        "line 6",
         "using at line 20 of line 6",
         &["adl line 23", "ordinary using at line 20 of line 6"],
     ),
@@ -191,25 +193,44 @@ const EXPECTED_ROWS: &[(&str, &str, &str, &str, &[&str])] = &[
     (
         "{ static_assert(f(0)",
         "f(0)",
-        "line 22",
+        "line 4",
         "using at line 11 of line 4",
         &["ordinary using at line 11 of line 4"],
     ),
     (
         "static_assert(n(0)",
         "n(0)",
-        "line 26",
+        "line 14",
         "using at line 17 of line 14",
         &["ordinary line 26", "ordinary using at line 17 of line 14"],
     ),
     (
         "sizeof(q::x)",
         "x",
-        "line 24",
+        "line 8",
         "using at line 12 of line 8",
         &["qualified using at line 12 of line 8"],
     ),
 ];
+
+/// The routes of `id` that lead to `e`, in their order. The set holds the
+/// routes to the other overloads too.
+fn routes_to(fe: &FrontEnd<'_, '_>, id: WrittenRefId, e: DeclId) -> Vec<String> {
+    let ast = fe.ast;
+    ast.written_refs
+        .routes(id)
+        .iter()
+        .filter(|r| ast.first(ast.strip_shadow(r.found)) == ast.first(e))
+        .map(|route| {
+            let by = match route.kind {
+                RouteKind::Ordinary { .. } => "ordinary",
+                RouteKind::AdlNamespace { .. } | RouteKind::AdlFriend { .. } => "adl",
+                _ => "qualified",
+            };
+            format!("{by} {}", describe(fe, route.found))
+        })
+        .collect()
+}
 
 #[test]
 fn rows_name_what_lookup_found() {
@@ -225,21 +246,7 @@ fn rows_name_what_lookup_found() {
                 let r = ast.written_refs.get(id);
                 let e = r.entity.unwrap();
                 let got_found = r.found.map_or_else(|| "-".to_owned(), |d| describe(fe, d));
-                let mut routes: Vec<String> = ast
-                    .written_refs
-                    .routes(id)
-                    .iter()
-                    // The set holds the routes to the other overloads too.
-                    .filter(|r| ast.first(ast.strip_shadow(r.found)) == ast.first(e))
-                    .map(|route| {
-                        let by = match route.kind {
-                            RouteKind::Ordinary { .. } => "ordinary",
-                            RouteKind::AdlNamespace { .. } | RouteKind::AdlFriend { .. } => "adl",
-                            _ => "qualified",
-                        };
-                        format!("{by} {}", describe(fe, route.found))
-                    })
-                    .collect();
+                let mut routes = routes_to(fe, id, e);
                 routes.sort();
                 assert_eq!(
                     (describe(fe, e).as_str(), got_found.as_str(), routes),
@@ -260,10 +267,10 @@ fn dumped_entities(dump: &str, name: &str, spec: &str) -> Vec<String> {
         .collect()
 }
 
-/// The row a specialization adds names what its call selects: the
-/// definition's declaration (line 4) for a call that is not dependent, the
-/// redeclaration (line 19), whose default argument it uses, for one that
-/// is. Checked against the program, `MEMBERS`' first line being empty.
+/// The row a specialization adds names the declaration the using-declaration
+/// named (line 4), as clang's, also for a dependent call, which uses the
+/// default argument of the redeclaration (line 19; `MEMBER_USES` checks
+/// that). Read off the program, `MEMBERS`' first line being empty.
 #[test]
 fn a_template_s_call_names_the_declaration_it_saw() {
     let dir = scratch("redeclared-after-using-members");
@@ -281,11 +288,11 @@ fn a_template_s_call_names_the_declaration_it_saw() {
             assert_eq!(code, 0, "{err}");
             for (spec, line) in [
                 ("object<int>", None),
-                ("argument<int>", Some("19:18")),
+                ("argument<int>", Some("4:15")),
                 ("X<int>::self", Some("4:15")),
                 ("X<int>::bare", Some("4:15")),
-                ("X<int>::given", Some("19:18")),
-                ("U<B>::own", Some("19:18")),
+                ("X<int>::given", Some("4:15")),
+                ("U<B>::own", Some("4:15")),
             ] {
                 let got = dumped_entities(&dump, "m", spec);
                 let ok = match line {
@@ -305,10 +312,11 @@ fn a_template_s_call_names_the_declaration_it_saw() {
 /// `target` of a using-shadow gives way to no friend declaration (which can
 /// add no default argument), and a static data member's explicit
 /// specialization, unlike a member function's, is a declaration to read.
-/// Of an `extern "C"` function in two namespaces the row names the
-/// declaration whose default argument the call uses, and its shadow.
+/// The rows name what the using-declarations named. Of an `extern "C"`
+/// function in two namespaces that is the declaration whose default
+/// argument the call uses.
 #[test]
-fn a_row_names_the_declaration_a_use_needs() {
+fn a_row_names_the_declaration_its_shadow_named() {
     let src = "
 namespace p { constexpr int h(int, int b) { return b; } constexpr int h(long) { return 2; } }
 namespace q { using p::h; }
@@ -331,8 +339,8 @@ int used = cd::one(0);
     for compat in [22, 19] {
         front_end(&path, compat, |fe| {
             for (phrase, name, entity, found) in [
-                ("q::h(0)", "h", "line 4", "using at line 3 of line 2"),
-                ("D::a)", "a", "line 10", "using at line 8 of line 7"),
+                ("q::h(0)", "h", "line 2", "using at line 3 of line 2"),
+                ("D::a)", "a", "line 7", "using at line 8 of line 7"),
                 ("cd::one(0)", "one", "line 12", "using at line 14 of line 12"),
             ] {
                 let r = fe.ast.written_refs.get(row(fe, src, phrase, name));
@@ -340,6 +348,267 @@ int used = cd::one(0);
                 assert_eq!(got, [entity, found], "{phrase} at level {compat}");
             }
         });
+    }
+}
+
+/// Which declaration of a function found more than once a row names, and
+/// the order of its routes: of a qualified name the selected one's first,
+/// else in the order of lookup. Every use writes all its arguments.
+const SEVERAL: &str = r#"
+extern "C" int a(int);
+namespace A { extern "C" int a(int); using ::a; }
+namespace B { using ::a; extern "C" int a(int); }
+namespace p { extern "C" int c(int); }
+namespace r { extern "C" int c(int); }
+namespace C { using r::c;
+using p::c; }
+namespace D { using p::c;
+using r::c; }
+namespace E { using namespace r; using namespace p; }
+namespace Fr { using r::c; }
+namespace Fp { using p::c; }
+namespace F { using namespace Fr; using namespace Fp; }
+namespace G { extern "C" int j(int); }
+namespace s { extern "C" int j(int); }
+namespace G { using s::j; }
+namespace t { extern "C" int k(int); }
+namespace H { using t::k;
+extern "C" int k(int); }
+namespace t { extern "C" int k(int); }
+namespace u { int f(int); extern int w; struct X { int m(int); static int n; }; }
+namespace o { using u::f; using u::w; }
+struct Y : u::X { using u::X::m; using u::X::n; };
+int u::f(int x) { return x; }
+int u::w = 1;
+int u::X::m(int x) { return x; }
+int u::X::n = 1;
+namespace R { int g();
+using R::g;
+inline namespace v { int h(); }
+using v::h; }
+int R::g() { return 14; }
+int R::h() { return 15; }
+namespace z { struct T {}; extern "C" int l(T); }
+namespace y { using z::T; extern "C" int l(T); }
+namespace J { struct V : z::T {}; using y::l;
+using z::l; }
+struct Friend { friend int A::a(int); };
+int use = A::a(1) + B::a(1) + C::c(1) + D::c(1) + E::c(1) + F::c(1) + G::j(1) + H::k(1);
+int named = o::f(1) + o::w + Y().m(1) + Y::n;
+int own = R::g() + R::h() + l(J::V());
+int block() { using r::c; using p::c; return c(2); }
+namespace w { template <class T> int m2(T, int); }
+using w::m2;
+namespace w { struct S {}; template <class T> int m2(T, int); }
+int tpl = m2(w::S(), 1);
+"#;
+
+/// Entity and shadow as clang 22 and 19 have them (their AST, on this
+/// program), and the routes read off the program:
+/// - a namespace's own declaration and a using-declaration (`A`, `B`, `G`,
+///   `H`): the newer of the two declarations named, so the own one unless
+///   the using-declaration names a later one (`G`). In `H` the later
+///   declaration of `t::k` comes after the using-declaration;
+/// - two using-declarations in one scope (`C`, `D`, the block): the later;
+/// - two scopes, through using-directives (`E`, `F`): the newer declaration;
+/// - one hit through a using-declaration (`o`, `Y`): what it named;
+/// - argument-dependent lookup alone (`l`): as in `C`; clang gives no shadow;
+/// - `m2`: ordinary lookup's shadow stays.
+///
+/// `R` differs from clang, which names the redeclarations (lines 33, 34)
+/// without a shadow: a using-declaration for a function of the same
+/// namespace, or of its inline namespace, stays what lookup found.
+const EXPECTED_SEVERAL: &[(&str, &str, &str, &str, &[&str])] = &[
+    ("A::a(1)", "a", "line 3", "-", &["qualified line 3", "qualified using at line 3 of line 2"]),
+    ("B::a(1)", "a", "line 4", "-", &["qualified line 4", "qualified using at line 4 of line 2"]),
+    (
+        "C::c(1)",
+        "c",
+        "line 5",
+        "using at line 8 of line 5",
+        &["qualified using at line 8 of line 5", "qualified using at line 7 of line 6"],
+    ),
+    (
+        "D::c(1)",
+        "c",
+        "line 6",
+        "using at line 10 of line 6",
+        &["qualified using at line 10 of line 6", "qualified using at line 9 of line 5"],
+    ),
+    ("E::c(1)", "c", "line 6", "-", &["qualified line 6", "qualified line 5"]),
+    (
+        "F::c(1)",
+        "c",
+        "line 6",
+        "using at line 12 of line 6",
+        &["qualified using at line 12 of line 6", "qualified using at line 13 of line 5"],
+    ),
+    (
+        "G::j(1)",
+        "j",
+        "line 16",
+        "using at line 17 of line 16",
+        &["qualified using at line 17 of line 16", "qualified line 15"],
+    ),
+    (
+        "H::k(1)",
+        "k",
+        "line 20",
+        "-",
+        &["qualified line 20", "qualified using at line 19 of line 18"],
+    ),
+    (
+        "o::f(1)",
+        "f",
+        "line 22",
+        "using at line 23 of line 22",
+        &["qualified using at line 23 of line 22"],
+    ),
+    (
+        "o::w",
+        "w",
+        "line 22",
+        "using at line 23 of line 22",
+        &["qualified using at line 23 of line 22"],
+    ),
+    (
+        "Y().m(1)",
+        "m",
+        "line 22",
+        "using at line 24 of line 22",
+        &["qualified using at line 24 of line 22"],
+    ),
+    (
+        "Y::n;",
+        "n",
+        "line 22",
+        "using at line 24 of line 22",
+        &["qualified using at line 24 of line 22"],
+    ),
+    (
+        "R::g() + ",
+        "g",
+        "line 29",
+        "using at line 30 of line 29",
+        &["qualified using at line 30 of line 29", "qualified line 33"],
+    ),
+    (
+        "R::h() + ",
+        "h",
+        "line 31",
+        "using at line 32 of line 31",
+        &["qualified using at line 32 of line 31", "qualified line 34"],
+    ),
+    (
+        "l(J::V())",
+        "l",
+        "line 35",
+        "using at line 38 of line 35",
+        &["adl using at line 37 of line 36", "adl using at line 38 of line 35", "adl line 35"],
+    ),
+    (
+        "c(2)",
+        "c",
+        "line 5",
+        "using at line 43 of line 5",
+        &["ordinary using at line 43 of line 6", "ordinary using at line 43 of line 5"],
+    ),
+];
+
+#[test]
+fn a_function_found_twice_is_named_as_in_clang() {
+    let dir = scratch("redeclared-after-using-several");
+    let path = dir.join("several.cpp");
+    std::fs::write(&path, SEVERAL).unwrap();
+    for compat in [22, 19] {
+        front_end(&path, compat, |fe| {
+            for &(phrase, name, entity, found, want) in EXPECTED_SEVERAL {
+                let id = row(fe, SEVERAL, phrase, name);
+                let r = fe.ast.written_refs.get(id);
+                let e = r.entity.unwrap();
+                let got_found = r.found.map_or_else(|| "-".to_owned(), |d| describe(fe, d));
+                assert_eq!(
+                    (describe(fe, e).as_str(), got_found.as_str(), routes_to(fe, id, e)),
+                    (entity, found, want.iter().map(|&s| s.to_owned()).collect()),
+                    "{phrase} at level {compat}"
+                );
+            }
+            // The found declaration of a function template's specialization.
+            let r = fe.ast.written_refs.get(row(fe, SEVERAL, "m2(w::S(), 1)", "m2"));
+            assert_eq!(describe(fe, r.found.unwrap()), "using at line 45 of line 44");
+        });
+    }
+}
+
+/// A namespace with its own declaration of an `extern "C"` function and a
+/// using-declaration of it: the friend redeclares the own one
+/// ([namespace.udecl]/16 bars only the target of a using-declaration).
+#[test]
+fn a_friend_redeclares_the_namespace_s_own_function() {
+    let dir = scratch("redeclared-after-using-own-friend");
+    for (name, body) in [
+        ("after", "extern \"C\" int cf(int); using ::cf;"),
+        ("before", "using ::cf; extern \"C\" int cf(int);"),
+    ] {
+        let src = format!(
+            "extern \"C\" int cf(int);\nnamespace A {{ {body} }}\n\
+             class S {{ friend int A::cf(int); static int s; }};\n\
+             extern \"C\" int cf(int) {{ return S::s; }}\n"
+        );
+        let file = format!("{name}.cpp");
+        std::fs::write(dir.join(&file), src).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let (code, err) = kiln(&dir, &["-std=c++20", compat, "-fsyntax-only", &file]);
+            assert_eq!(code, 0, "{name} at {compat}: {err}");
+        }
+    }
+}
+
+/// A variable redeclared after its using-declaration, read in templates that
+/// follow: the rows name the declaration before it, and each substitution
+/// key has the rows and roots of the same program with the redeclaration
+/// first, so no row is reported as missing.
+#[test]
+fn a_redeclared_variable_leaves_a_template_s_keys() {
+    let class = "struct S { static const int s; };\n";
+    let value = "constexpr int S::s = 5;\n";
+    let user = "template <int N> struct I { static constexpr int v = N; };\n\
+        template <class T> struct V : T {\n\
+        using T::s;\n\
+        template <class U> using W = I<sizeof(U) + V::s>;\n\
+        template <class U> static constexpr bool big = sizeof(U) > V::s;\n\
+        };\n\
+        template <class T, class U> concept Big = sizeof(U) > V<T>::s;\n";
+    let uses = "V<S>::W<int> w;\n\
+        static_assert(decltype(w)::v == 9 && !V<S>::big<int> && !Big<S, int>);\n";
+    let dir = scratch("redeclared-after-using-keys");
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let keys = |name: &str, src: String| {
+            std::fs::write(dir.join(name), src).unwrap();
+            let args = ["-std=c++20", compat, "-fsyntax-only", "-fkiln-written-ref-keys"];
+            let dump = ["-fkiln-dump-written-refs", name];
+            let (code, out, err) = kiln_out(&dir, &[&args[..], &dump].concat());
+            assert_eq!(code, 0, "{name} at {compat}: {err}");
+            let rows = out
+                .lines()
+                .filter(|l| l.contains("'s' -> ") && l.contains("found="))
+                .map(|l| l.split(" -> ").nth(1).unwrap().split(' ').next().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            // Without the positions, which the order of the lines moves.
+            let facts = out
+                .lines()
+                .filter(|l| l.starts_with("keys "))
+                .filter(|l| l.contains(" rows=") || l.contains(" root["))
+                .map(|l| l.split(' ').map(|w| w.split('@').next().unwrap()).collect::<Vec<_>>())
+                .map(|l| l.join(" "))
+                .collect::<Vec<_>>();
+            (rows, facts)
+        };
+        let (rows, late) = keys("late.cpp", format!("{class}{user}V<S> before;\n{value}{uses}"));
+        let (_, early) = keys("early.cpp", format!("{class}{value}{user}V<S> before;\n{uses}"));
+        assert!(!rows.is_empty() && rows.iter().all(|r| r == "S::s@1:29"), "{compat}: {rows:?}");
+        assert!(late.iter().any(|l| l.contains("rows=2 unaccounted=0")), "{compat}: {late:#?}");
+        assert_eq!(late, early, "{compat}");
     }
 }
 

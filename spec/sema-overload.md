@@ -1382,7 +1382,9 @@ and the format-attribute and immediate-invocation checks apply
 [over.match.viable]/2.3; WP-5941): a using-declaration names an entity,
 so what a later redeclaration adds is seen through it from there on: a
 default argument, an array bound ([dcl.array]/8), an alignment
-([dcl.align]/6). A `UsingShadow` keeps as its target the declaration
+([dcl.align]/6). A written-reference row names the declaration found at
+the using-declaration all the same, as clang's `DeclRefExpr` does
+(`Sema::written_hit`, spec/ast.md §18.2). A `UsingShadow` keeps as its target the declaration
 found at the using-declaration (written once, spec/ast.md §4.2), and
 `Found::found` stays that shadow; `Found::decls` holds, for a function,
 member function or variable found through one, the entity's newest
@@ -1399,7 +1401,7 @@ instantiation, or the explicit specialization of a class template's member
 function (it can add no default argument, [temp.expl.spec]/19, and keeps
 the template's). Function templates take none of this: no redeclaration
 can add a default function argument, and default template arguments and
-attributes are read from all declarations. 
+attributes are read from all declarations.
 **In a template** ([temp.nondep]/1; WP-5941): the lookup of a member call
 is repeated at instantiation. For a dependent call it then sees the
 redeclarations before the instantiation. For a call that is not dependent
@@ -1419,10 +1421,34 @@ a function in its namespace and in a block. `Found::decls` has one entry
 for it: of the newest declarations of the scopes, the one that needs the
 fewest arguments, of two alike the newer (`scope_has_more_defaults`,
 applied by `found_now` to the entries the filter dropped,
-`FilteredLookup::also`, and by `adl_lookup_in`); so the answer does not
-depend on the order in which they are found. A scope's default arguments
-always reach to the last parameter, so that entry has every default
-argument another scope could supply. For this a second using-declaration
+`FilteredLookup::also`, and by `adl_lookup_in`); so what a call reads does
+not depend on the order in which they are found. A scope's default
+arguments always reach to the last parameter, so that entry has every
+default argument another scope could supply.
+
+`Found::found` is chosen apart from it, as the hit clang selects, and is
+what a written-reference row names (`compare_hits`, `written_hit`); the
+first of these that decides:
+
+1. the hit whose scope needs the fewest arguments;
+2. ordinary lookup's hit before one argument-dependent lookup adds;
+3. of two using-declarations in one scope the later;
+4. the hit that names the newer declaration, a using-declaration the one
+   it found, not a later redeclaration.
+
+A namespace's own declaration and a using-declaration for it in that
+namespace, or in one it is inline in, are hits of one scope: the one found
+last stays (clang names the own declaration).
+
+**Not covered.** The row of a call that writes all arguments, where only
+the first of two using-declarations in a scope finds a default argument
+(WP-NNNN): with `namespace p { extern "C" int cf(int, int = 1); }`,
+`namespace r { extern "C" int cf(int, int); }` and
+`namespace C { using p::cf; using r::cf; }`, `C::cf(1, 2)` names `p`'s
+declaration by rule 1, clang the last one, `r`'s. The function called is
+the same.
+
+For the default arguments a second using-declaration
 of an `extern "C"` function from another namespace does not replace the
 first one's shadow in the lookup table (`Sema::introduce_shadow`). That a
 call is ill-formed when two scopes supply its default argument is not

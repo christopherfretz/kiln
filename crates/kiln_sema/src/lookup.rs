@@ -383,6 +383,9 @@ impl Sema<'_, '_> {
     /// using-shadow gives way to the entity's newest one
     /// ([`Sema::newest_in_host_scope`]). `found` keeps the shadow, whose
     /// own target stays the declaration the using-declaration named.
+    /// Of a function found in several scopes `decls` has the declaration a
+    /// call reads and `found` the hit a row names, which can be of two of
+    /// them.
     ///
     /// Inline in each of its callers: every lookup ends here, few have a
     /// using-declaration, and a call costs more than the test.
@@ -405,13 +408,15 @@ impl Sema<'_, '_> {
                 *d = self.newest_in_host_scope(*d);
             }
         }
-        for &raw in &*also {
-            let target = self.ast.strip_shadow(raw);
-            let first = self.ast.first(target);
+        // Backwards: each was found before the entry it meets.
+        for &raw in also.iter().rev() {
+            let d = self.hit_now(raw);
+            let first = self.ast.first(d);
             if let Some(i) = decls.iter().position(|&d| self.ast.first(d) == first) {
-                let d = if target == raw { target } else { self.newest_in_host_scope(target) };
                 if self.scope_has_more_defaults(d, decls[i]) {
                     decls[i] = d;
+                }
+                if self.compare_hits(found[i], raw).is_lt() {
                     found[i] = raw;
                 }
             }
@@ -491,6 +496,43 @@ impl Sema<'_, '_> {
             }
             std::cmp::Ordering::Greater => false,
         }
+    }
+
+    /// Which of two hits of one function a written-reference row names, each
+    /// a declaration or a using-shadow (WP-5941): `Greater` for `later`, the
+    /// one found last. It is what clang selects: the hit that needs fewer
+    /// arguments; of two using-declarations in one scope the later; else the
+    /// hit that names the newer declaration, a using-declaration the one it
+    /// found. Which declaration the call reads is
+    /// [`Self::scope_has_more_defaults`]' answer: that must not depend on the
+    /// order of using-declarations.
+    #[inline(never)]
+    pub(crate) fn compare_hits(&self, later: DeclId, earlier: DeclId) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        let [d, e] = [later, earlier].map(|raw| self.hit_now(raw));
+        // One scope's own declaration and a using-declaration for it.
+        if d == e {
+            return Ordering::Equal;
+        }
+        self.fn_min_args(e).cmp(&self.fn_min_args(d)).then_with(|| {
+            let [a, b] = [later, earlier].map(|raw| self.ast.strip_shadow(raw));
+            if a == b {
+                Ordering::Equal
+            } else if a != later && b != earlier && self.same_host_scope(later, earlier)
+                || self.ast.redecls_of(a).find(|&r| r == a || r == b) == Some(a)
+            {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            }
+        })
+    }
+
+    /// The declaration a hit stands for now: itself, or for a using-shadow
+    /// the newest one of its target's scope.
+    pub(crate) fn hit_now(&self, raw: DeclId) -> DeclId {
+        let target = self.ast.strip_shadow(raw);
+        if target == raw { target } else { self.newest_in_host_scope(target) }
     }
 
     /// Whether `a` and `b` are declared in the same class or namespace.
