@@ -20590,6 +20590,8 @@ or named by the key's arguments (`Y<int>`), is recorded by its name only: its
 instantiation is a substitution, and what that looked up has its own record or
 is counted as unaccounted. `cert=1` does not say the list of places is
 complete; a key with an unplaced place is marked place-incomplete.
+What it says about text that a substitution left out, and the known programs in
+which kiln misses such text, is in §18.14.15.
 
 Three kinds of substitution made by the completion of a class are exempt, as a
 stated limit: the key that completed the class can keep its certificate
@@ -24570,7 +24572,9 @@ A substitution does not always reach every name of its pattern: it stops
 at the first failure, and a constraint is decided without the operands
 that no longer matter. The result is right without them, and still an
 edit can change what the text left out would find. A key therefore
-records each place it skipped, with a reason.
+records the places it skipped, each with a reason. In five known classes
+of programs it misses one and still reads `cert=1`: **Not covered** below.
+Every other statement of this section is to be read with that exception.
 
 **Contract.**
 
@@ -24601,9 +24605,10 @@ records each place it skipped, with a reason.
 - **Unrecorded** is a name that was looked up and has no row. It is no
   skip and has its own count.
 - `cert=1`: **every lookup and substitution the standard performs for the
-  key has its record**, in the key and in every key it relies on. It does
+  key has its record**, in the key and in every key it relies on, except in
+  the programs named under **Not covered**. It does
   not say that nothing was left out: the first failure ends a substitution
-  ([temp.deduct]/8), and what stands behind it is listed. Only the places
+  ([temp.deduct]/8), and what kiln finds behind it is listed. Only the places
   under **Behind a failure** and the `parameter-only` parts are listed
   without counting. The stored account of a key includes
   its other skipped places, so `unaccounted()` is above 0 and `subst_certified()`
@@ -24635,7 +24640,8 @@ records each place it skipped, with a reason.
 
 **What was reached.** Text with a parameter but no dependent name (`B<T>`,
 `sizeof(T)`) leaves no record of its own, so what stands beside a failure is
-taken for substituted only on one of these grounds. Anything else counts.
+taken for substituted only on one of these grounds. Anything else counts,
+where kiln sees that it is there (**Not covered**, points 1 and 2).
 
 - *A recorded lookup needed it*: the qualifier of the name, with its template
   arguments; the template arguments of a type's name, but not those of a
@@ -24655,7 +24661,9 @@ taken for substituted only on one of these grounds. Anything else counts.
   a function type with a trailing return type (the declaration's own is
   none), an array of arrays, a fold with an initial value,
   `__builtin_convertvector`, or a lambda or statement expression, whose
-  inside is not looked at.
+  inside is not looked at. The list is not complete (**Not covered**, point
+  4). Where the failure stands is read from the text and can be wrong (point
+  3).
 - *It is a given template argument's place*: given arguments are in the
   whole signature before anything is deduced, unless that substitution is
   what failed. A trailing return type is left for the last step and is not
@@ -24675,9 +24683,10 @@ the table with its own failure) and one of these holds:
 2. It has the word `pack-element-after-failed` or `rest-of-declaration`,
    which are given only by the closed lists below.
 
-Everything else counts, above all **an operand beside the one that failed**:
-g++ 13, 14 and 16.1 substitute it and look up its names, and a program's
-value can depend on it. In detail:
+Everything else that kiln finds counts, above all **an operand beside the one
+that failed** (**Not covered** has the forms in which it finds none): g++ 13,
+14 and 16.1 substitute it and look up its names, and a program's value can
+depend on it. In detail:
 
 - `c ? f : x` with a failed `f`: `x` counts. So does an operator's other
   operand, a later argument of a call and a later element of a braced list.
@@ -24693,8 +24702,11 @@ value can depend on it. In detail:
   the failed object counts too.
 - The key of a constraint does not record which step failed, so point 1 is
   not applied to it: the operator around the failure counts.
-- The place of the failure must be known for certain: a template named twice
-  in the pattern, one use of which failed, takes nothing out.
+- For point 1 the place of the failure is the name that failed or, when the
+  substitution of another template failed, the place where the pattern names
+  that template. A template named twice in the pattern, one use of which
+  failed, takes nothing out. A template named once is taken for the one that
+  failed, which can be wrong (**Not covered**, point 3).
 
 *The failures* are a closed list, for the origin of the failure in the key it
 failed through: a missing nested type; a missing member; `X::` with an `X`
@@ -24734,14 +24746,17 @@ word is a claim about what every supported compiler does.
 | `parameter-only` | a part that is nothing but a parameter, by the definition above; not counted | no |
 | `unknown` | everything else | no |
 
-The words are never merged, and a place that cannot tell is `unknown`,
-never another word. `discarded-statement`, `concept-argument-of-skipped`,
+The words are never merged, and a place that cannot tell is `unknown`.
+`needs-failed-operand` rests on the place of the failure and is given
+wrongly where that is wrong (**Not covered**, point 3).
+`discarded-statement`, `concept-argument-of-skipped`,
 `atom-operand-after-deciding`, `discarded-in-dependent-lambda`,
 `rest-of-expression`, `later-requirement`, `rest-of-trial` and
-`rest-of-deduction` are reserved: places of those kinds print `unknown`.
-A skipped operand of a constraint is `unknown` when the constraint can be
-substituted with the arguments of an enclosing template first (a friend,
-a member of a templated class).
+`rest-of-deduction` are reserved: places of those kinds print `unknown`
+where they are found (a candidate left out of a trial at level 22 is not:
+**Not covered**, point 5). A skipped operand of a constraint is `unknown`
+when the constraint can be substituted with the arguments of an enclosing
+template first (a friend, a member of a templated class).
 
 **A skipped operand of a constraint counts**, although no compiler checks it
 once the operand to its left decides. It stays part of the normal form of the
@@ -24839,8 +24854,51 @@ out of the image, like one with such a row. `through`, `text-only`, the place
 `unknown` of an absent key and the number behind `exempt=` are computed in the
 unit that reads them. An importer that already has a key keeps its own record.
 
+**Not covered.** In five classes of programs a key reads `cert=1` although
+text that some supported compiler substitutes was left out and is in no line.
+Each was found with a program whose value changes from 7 to 50 under g++ 13
+and 14 (points 1 to 4) or clang 19 (point 5) when a class template named only
+in that text gets a friend function, or, for the operator of point 3, when a
+class moves to another namespace. The list is what is known. A reader that has
+to be right must not rely on a certificate for such a pattern.
+
+1. **Macro text beside a failure** (WP-6132). In a constraint, an operand that
+   a macro writes, beside the one that failed, does not count:
+   `requires { sizeof(typename T::x) + SZ(Inj<T>); }` with
+   `#define SZ(a) sizeof(a)`. Seen for the definition of a concept, a nested
+   requirement, a trailing requires-clause and the constraint of a partial
+   specialization. In a deduction, an alias and the arguments of a partial
+   specialization the same macro text counts.
+2. **A failed pack expansion in the same part** (WP-6132). In
+   `sizeof(H<typename U::x...>) + sizeof(Inj<T>)`, when an element of `U` that
+   is not the last one fails, the later elements are listed as
+   `pack-element-after-failed`, and the operand `sizeof(Inj<T>)` is not
+   listed. A comma between the two makes no difference. When the last element
+   fails, the operand counts.
+3. **A failure place guessed from a template name** (WP-6132). When the
+   substitution of another template failed, the place of the failure is where
+   the pattern names that template. That is the wrong place when the failed
+   use goes through a template template parameter. In
+   `sizeof(TT<T>) + (sizeof(Inj<T>) + sizeof(F<R>))` with `F` for `TT`, the
+   good `F<R>` is taken for the failure and `Inj<T>` for text in front of it.
+   In `sizeof(TT<T>) * sizeof(t + F<R>())` the `+` gets the word
+   `needs-failed-operand` and does not count.
+4. **Type forms that kiln does not substitute in the order written**
+   (WP-6133). The list under **What was reached** lacks the pointer to member
+   function: in `int (Arr<int, sizeof(Inj<T>)>::*)(typename T::x)` the class
+   is written first and kiln substitutes the function type first. Seen in a
+   trailing return type, a cast, a function parameter, a default template
+   argument, an alias template and a partial specialization. It also lacks
+   `int (X::*)[T::x]`, `int (*(*)(H<A<T>>))(typename T::x)` and a vector whose
+   element type fails, for which no compiler tried here changes a value.
+5. **Candidates left out of a trial at level 22** (WP-6134). With
+   `-fclang-compat=22` a function template whose signature is not substituted,
+   because a function that is no template matches exactly or because its
+   constraints do not hold, is in no line of the key that ran the trial.
+   Clang 19 substitutes the signature. At level 19 the key reads `cert=0`.
+
 **Limits.** A run that commits no key (§18.14.3) leaves no trace here, and
-neither does the edge its caller omits (WP-5753); only the operands and
+neither does the edge its caller omits; only the operands and
 pack elements such a run left out are passed to its caller, as `unknown`.
 A failure without any lookup commits no key either when it left nothing
 out: it follows from the arguments. When it left something out

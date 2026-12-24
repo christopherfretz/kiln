@@ -1073,7 +1073,8 @@ impl WrittenRefs {
 
     /// The consumer's verdict on every committed key, indexed by
     /// [`SubstKeyId::index`] (spec/ast.md §18.14.11 "Certified"). A key is
-    /// certified when its own account is zero (so it skipped nothing) and
+    /// certified when its own account is zero (so no skipped place that
+    /// counts is on record; §18.14.15, "Not covered", has those missed) and
     /// every name it looked up left a row, every delegation it records
     /// has a certified target (a delegation with no committed target only
     /// when [`Self::is_delegation_trivial`]), and every key attempted at its

@@ -2,7 +2,8 @@
 //! §18.14.15, "What was reached", WP-5745). Every program here holds one
 //! template whose instantiation is a hard error, next to the place that
 //! fails. A program that compiles shows that kiln did not reach it, and then
-//! the key must say so: `cert=0` and `unaccounted` above 0.
+//! the key must say so: `cert=0` and `unaccounted` above 0. The forms for
+//! which it does not are named there under "Not covered".
 
 #![forbid(unsafe_code)]
 
@@ -146,8 +147,8 @@ fn check(tag: &str, forms: &[&str], kinds: &[(&str, &str, &str)]) -> usize {
     })
 }
 
-/// A key never reads `cert=1` when text next to the failure was not
-/// substituted. Where it can, a form has the trap in front of the failure and
+/// In each of these forms a key reads `cert=0` when text next to the failure
+/// was not substituted. Where it can, a form has the trap in front of the failure and
 /// something behind that was not substituted either.
 #[test]
 fn an_unreached_place_is_counted_in_every_form() {

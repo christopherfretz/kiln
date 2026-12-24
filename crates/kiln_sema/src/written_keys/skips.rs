@@ -737,8 +737,9 @@ impl Sema<'_, '_> {
     /// The parts of the region of failed key `s` with text behind the place
     /// that failed that names a template parameter, but no dependent name
     /// (`B<T>`, `sizeof(T)`): no lookup was left out, and still the text was
-    /// not substituted. One place per part; `taken` are the names counted
-    /// already.
+    /// not substituted. One place per part; `taken` are the names listed
+    /// already. A part with one of them gets no place, also when that name
+    /// does not count (a known gap: spec/ast.md §18.14.15, "Not covered").
     fn plain_parts_behind(
         &self,
         s: &KeyScope,
@@ -1110,7 +1111,8 @@ impl Sema<'_, '_> {
     }
 
     /// The end of the first template-id in the region of `s` that names the
-    /// template of child key `d`.
+    /// template of child key `d`. It need not be the use that failed
+    /// (spec/ast.md §18.14.15, "Not covered").
     fn child_site_end(&self, s: &KeyScope, d: SubstDelegation) -> Option<Loc> {
         let refs = &self.ast.written_refs;
         let of = |t: DeclId| self.ast.first(WrittenRefs::subst_written_decl(&self.ast, t));
@@ -1276,8 +1278,9 @@ impl Sema<'_, '_> {
     /// operand that failed: those of every expression with the failure of
     /// `s` inside one of its operands, at any depth. A closed list of
     /// expressions: a failure inside a lambda, a statement expression or a
-    /// requires-expression does not end what is around it. Empty when the
-    /// place of the failure is not known for certain. (The name of a call
+    /// requires-expression does not end what is around it. Empty when there
+    /// is no single place for the failure ([`Self::only_site_of`], which can
+    /// name the wrong one). (The name of a call
     /// around the failure is not among them: it was looked up at the
     /// definition, and the account counts it.)
     fn operators_around_failure(&self, s: &KeyScope, failure: Option<SubstFail>) -> FxHashSet<Loc> {
@@ -1366,7 +1369,8 @@ impl Sema<'_, '_> {
     }
 
     /// Where the template of child key `d` is named in the region of `s`,
-    /// when it is named there once.
+    /// when it is named there once. The failed use can be another one, through
+    /// a template template parameter (spec/ast.md §18.14.15, "Not covered").
     fn only_site_of(&self, s: &KeyScope, d: SubstDelegation) -> Option<Loc> {
         let refs = &self.ast.written_refs;
         let of = |t: DeclId| self.ast.first(WrittenRefs::subst_written_decl(&self.ast, t));

@@ -4,9 +4,11 @@
 //! result. Some of them were never looked up: the substitution failed
 //! before it reached them, or a constraint was decided without them. The
 //! answer is right without their results, and yet an edit can change what
-//! they would find. This table names each skipped place with the reason it
-//! was skipped, so a reader can tell such a key from one kiln could not
-//! account for. A key with a skipped name is never certified.
+//! they would find. This table names the skipped places kiln found, each with
+//! the reason it was skipped, so a reader can tell such a key from one kiln
+//! could not account for. A key with a place here that counts
+//! ([`SkipReason::counts`]) is never certified. The reverse does not hold:
+//! §18.14.15, "Not covered", names the programs in which a place is missed.
 
 use std::fmt::Write as _;
 
@@ -15,8 +17,9 @@ use kiln_source::Loc;
 use super::{SUBST_UNACCOUNTED_MAX, SubstDelegation, SubstKeyId, WrittenRefId, WrittenRefs};
 
 /// Why a name was not looked up. [`Self::Unknown`] is the answer of every
-/// place that cannot tell; the other reasons are claims, made only by a
-/// place that is sure of them.
+/// place that cannot tell; the other reasons are claims.
+/// [`Self::NeedsFailedOperand`] is only as good as the place of the failure,
+/// which can be a guess (spec/ast.md §18.14.15, "Not covered").
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, kiln_snap::Snap)]
 #[repr(u8)]
@@ -227,8 +230,9 @@ pub(super) struct KeySkipRec {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeySkips {
-    /// The written places that were never looked up; `None` when kiln
-    /// cannot count them, to be read as more than 0.
+    /// The written places that were never looked up, as far as kiln found
+    /// them (spec/ast.md §18.14.15, "Not covered"); `None` when it cannot
+    /// count them, to be read as more than 0.
     pub skipped: Option<u32>,
     /// The names that were looked up and left no row; `None` as above.
     pub unrecorded: Option<u32>,
