@@ -3775,7 +3775,9 @@ access, out-of-line declarator scope.**
   `e.N::m`, `p->B::f()`, `this->Base::x`, dependent qualifiers.
   `begin_member_qualifier`/`end_member_qualifier` bracket the qualifier
   (`Sema.member_scope: Option<MemberScope>`: the object's class is looked
-  up first, [basic.lookup.qual.general]/2), then `act_on_member_q` /
+  up first, [basic.lookup.qual.general]/2; when and where it is looked up
+  again in an instantiation: spec/sema-templates.md, "The first name of a
+  member access's qualifier"), then `act_on_member_q` /
   `act_on_template_member_q`. A template-id first component
   (`x.TB<int>::f()`) names the object's class's member template `TB`
   before one the context finds (`Sema::member_qualifier_class`, read by

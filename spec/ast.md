@@ -15221,6 +15221,28 @@ classification for the supported patterns.
   (`WB::f`). A specialization whose class has no `acme` adds no
   qualifier rows (WP-3406;
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`).
+  Objects of an open local or member class (spec/sema-templates.md, "The
+  first name of a member access's qualifier") and what an `operator->`
+  returns have the same rows. So has the destructor form
+  `t->acme::B::~B()`: `acme`, the first `B` (resolved entries) and the
+  destroyed type `B` (WP-5792;
+  `tests/conformance/written_refs/spec-member-qualifier-open-class.cpp`).
+- **The first component found again as the same entity.** When the open
+  class has the name `N` and it names what the definition found (`l.B1::m()`
+  with `B1` the injected-class-name of a base), the first component gets a
+  row naming that entity, with `how` `Member`, and **without** `routes` and
+  `udir`: the instantiation found the name in the class, so no scope,
+  using-declaration or using-directive of the definition brought it in, and
+  a reader that asks whether one is used must not take this row for a use.
+  Every other row whose lookup was unqualified or qualified has its routes.
+  The rows without routes are thus the first component of a member
+  qualifier found in the object's class (same entity or another; the
+  latter as every `Member` row) and nothing after it in the qualifier:
+  later components are looked up in what the one before them names and are
+  recorded only if they name something else. For an object of dependent type
+  (`T`) only the row for another entity is recorded, not yet the one for the
+  same; a destructor name has both for every object
+  (`Sema::note_written_spec_root_in_class`; WP-5792).
 - **The using-directive.** Ordinary unqualified lookup of a dependent
   name runs at the pattern's definition ([temp.dep.candidate]/1,
   [temp.res.general]/1); only argument-dependent lookup runs at the

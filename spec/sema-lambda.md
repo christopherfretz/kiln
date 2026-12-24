@@ -1345,6 +1345,26 @@ clang 19 and 22 mangle them
 (tests/conformance/temp.arg.nontype/lambda-default-argument-member.cpp,
 lambda-default-argument-siblings.cpp; WP-1497).
 
+A lambda in the declarator of a generic lambda (its exception
+specification, trailing return type, parameters or default arguments) that
+names a template parameter of that lambda is not never-dependent while the
+parameter is still open
+(`Substituter::lambda_names_enclosing_lambda_param`, WP-5697): in
+`template<class T> using A = decltype([]<class X>(X *)
+noexcept(noexcept([](auto) requires C<X> {}(0))) {}((T *)0))`, the inner
+lambda is rebuilt for `T` alone and again when the outer operator is
+instantiated, and only the second time are the levels its constraints are
+checked with (`ConceptState::member_constraints`) complete. clang rebuilds
+every lambda-expression on each substitution, but reads some levels one off
+in these programs (clang 19 and 22 take `Q`'s argument for `X`, or crash);
+the standard and GCC decide. A member template's own parameter does not
+count: its signature is substituted from the class's pattern again, and the
+closure stays `S<int>`'s in the mangling above. A constraint of such a
+closure's functions that names a parameter deeper than the recorded levels
+is not checked until the member template is specialized
+(`Sema::check_function_constraints`).
+(tests/conformance/temp.constr.atomic/p3-rebuilt-lambda-*.cpp)
+
 **Always-dependent closures (WP-3860).** A lambda substituted directly
 under an alias template frame (`Sema::alias_template_type`) whose
 innermost arguments are dependent or instantiation-dependent, or whose

@@ -442,7 +442,7 @@ impl Sema<'_, '_> {
         self.has_dependent_bases_fail_closed(def, 0)
     }
 
-    fn has_dependent_bases_fail_closed(&self, c: DeclId, depth: u32) -> bool {
+    pub(super) fn has_dependent_bases_fail_closed(&self, c: DeclId, depth: u32) -> bool {
         if depth > 64 {
             return true;
         }
