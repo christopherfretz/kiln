@@ -108,9 +108,15 @@ The region contains:
   percentiles are nearest-rank over all headers.
 - A run table: kiln version and commit, the reference compiler's version,
   `_GLIBCXX_RELEASE` and `__GLIBCXX__` (from `-E -dM` of `<version>`, by
-  the reference compiler, else kiln) with the include directory, the header
-  selection, the command, the shared flags, the limits, the RSS source and
-  the wall time.
+  the reference compiler, else kiln, with the run's `--gcc-toolchain` and
+  `--sysroot`) with the include directory, the header selection, the
+  command, the shared flags, the limits, the RSS source and the wall time.
+  The command names every option that changes a result, except the limits,
+  which have their own row. The command and the flags show no path of the
+  host: a directory given with `--headers`, `--gcc-toolchain` or
+  `--sysroot` is `<dir>`, and `--clang` has the file name alone. In the
+  include directory, the part that `--gcc-toolchain` or `--sysroot` names
+  is `<dir>` too (WP-5911).
 - **Headers**: one row per header with the columns `header`, `kiln`
   (status), `errors`, `first error` (kiln's; the crash key for a crash),
   `clang++-19` (`ok`, `**rejects** (n): first error`, `**timeout**`, ...,
@@ -133,8 +139,12 @@ Unit tests in `xtask/src/libstdcxx/*.rs`, with the fixture include tree
 - `mod.rs`: options; header enumeration (extension-less files only, every
   skipped directory present in the fixture, `.h`/`.tcc` left out), with and
   without `experimental/`; the numeric choice of the default version
-  directory, and its base with a toolchain and a sysroot; globs.
-- `run.rs`: the shared flags with and without the optional ones; outcome
+  directory, and its base with a toolchain and a sysroot; globs; the
+  options in the run's configuration; the page's command, and its rows
+  without a directory of the host.
+- `run.rs`: the shared flags with and without the optional ones, as run and
+  as the page shows them; the command that asks for the library's version;
+  outcome
   classification, error counting, path shortening, crash keys, memory kills,
   timeouts.
 - `report.rs`: percentiles, the summary line, page rendering (rows, the

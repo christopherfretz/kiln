@@ -326,6 +326,35 @@ fn selected_headers(opts: &Options, dir: &Path) -> Result<Vec<String>, String> {
     Ok(headers)
 }
 
+/// The two compilers of a run, as [`execute`] found them.
+struct Tools {
+    kiln: PathBuf,
+    kiln_kind: CompilerKind,
+    clang: Option<PathBuf>,
+    reference_kind: CompilerKind,
+}
+
+/// What every header of the run is compiled with: `opts`, the compilers and
+/// the directories.
+fn config(opts: &Options, tools: Tools, root: &Path, headers_dir: &Path, scratch: &Path) -> Config {
+    Config {
+        kiln: tools.kiln,
+        kiln_kind: tools.kiln_kind,
+        clang: tools.clang,
+        reference_kind: tools.reference_kind,
+        resource_dir: root.join("resource"),
+        headers_dir: headers_dir.to_owned(),
+        gcc_toolchain: opts.gcc_toolchain.clone(),
+        sysroot: opts.sysroot.clone(),
+        pic: opts.pic,
+        std: opts.std.clone(),
+        timeout: opts.timeout(),
+        mem: MemLimit::from_mib(opts.mem_limit_mib),
+        probe: RssProbe::detect(scratch),
+        scratch: scratch.to_owned(),
+    }
+}
+
 fn execute(opts: &Options) -> Result<(), String> {
     let start = Instant::now();
     let root = repo_root();
@@ -375,22 +404,13 @@ fn execute(opts: &Options) -> Result<(), String> {
         target.join("xtask-libstdcxx").join(format!("run-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&scratch)
         .map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
-    let cfg = Config {
-        kiln: kiln.clone(),
+    let tools = Tools {
         kiln_kind: kiln_id.as_ref().map_or(CompilerKind::Other, |id| id.kind),
-        clang,
+        kiln: kiln.clone(),
         reference_kind: clang_id.as_ref().map_or(CompilerKind::Other, |id| id.kind),
-        resource_dir: root.join("resource"),
-        headers_dir: headers_dir.clone(),
-        gcc_toolchain: opts.gcc_toolchain.clone(),
-        sysroot: opts.sysroot.clone(),
-        pic: opts.pic,
-        std: opts.std.clone(),
-        timeout: opts.timeout(),
-        mem: MemLimit::from_mib(opts.mem_limit_mib),
-        probe: RssProbe::detect(&scratch),
-        scratch: scratch.clone(),
+        clang,
     };
+    let cfg = config(opts, tools, &root, &headers_dir, &scratch);
     println!(
         "xtask libstdcxx: {} headers from {} with {}{} at -std={} (-j {}{})",
         headers.len(),
@@ -477,6 +497,45 @@ pub fn selection_note(experimental: bool) -> String {
     )
 }
 
+/// The command that repeats the run, for the page: every option that changes
+/// a result, a directory as `<dir>`. `clang` is the reference compiler that
+/// ran ([`Config::clang`]).
+fn command_line(opts: &Options, clang: Option<&Path>) -> String {
+    let mut command = format!("cargo xtask libstdcxx --std {} -j {}", opts.std, opts.jobs);
+    if let Some(f) = &opts.filter {
+        let _ = write!(command, " --filter '{f}'");
+    }
+    if opts.headers.is_some() {
+        command.push_str(" --headers <dir>");
+    }
+    if opts.gcc_toolchain.is_some() {
+        command.push_str(" --gcc-toolchain <dir>");
+    }
+    if opts.sysroot.is_some() {
+        command.push_str(" --sysroot <dir>");
+    }
+    if opts.pic {
+        command.push_str(" -fPIC");
+    }
+    if opts.experimental {
+        command.push_str(" --experimental");
+    }
+    match clang {
+        None => command.push_str(" --no-clang"),
+        Some(c) if c != Path::new("clang++-19") => {
+            let _ = write!(command, " --clang {}", run::reference_label(Some(c)));
+        }
+        Some(_) => {}
+    }
+    match &opts.compiler {
+        Some(_) => command.push_str(" --compiler <kiln++>"),
+        None => {
+            let _ = write!(command, " --profile {}", opts.profile.label());
+        }
+    }
+    command
+}
+
 fn run_info(
     opts: &Options,
     cfg: &Config,
@@ -496,32 +555,6 @@ fn run_info(
             || "unknown".to_owned(),
             |o| String::from_utf8_lossy(&o.stdout).trim().to_owned(),
         );
-    let mut command = format!("cargo xtask libstdcxx --std {} -j {}", opts.std, opts.jobs);
-    if let Some(f) = &opts.filter {
-        let _ = write!(command, " --filter '{f}'");
-    }
-    if opts.sysroot.is_some() {
-        command.push_str(" --sysroot <dir>");
-    }
-    if opts.pic {
-        command.push_str(" -fPIC");
-    }
-    if opts.experimental {
-        command.push_str(" --experimental");
-    }
-    match &cfg.clang {
-        None => command.push_str(" --no-clang"),
-        Some(c) if c != Path::new("clang++-19") => {
-            let _ = write!(command, " --clang {}", c.display());
-        }
-        Some(_) => {}
-    }
-    match &opts.compiler {
-        Some(_) => command.push_str(" --compiler <kiln++>"),
-        None => {
-            let _ = write!(command, " --profile {}", opts.profile.label());
-        }
-    }
     report::RunInfo {
         std: opts.std.clone(),
         kiln_version: kiln_id.map_or_else(|| "unknown".to_owned(), |id| id.version),
@@ -529,10 +562,10 @@ fn run_info(
         clang_version: clang_id.map_or_else(|| "not run".to_owned(), |id| id.version),
         reference: cfg.reference_label(),
         libstdcxx: run::libstdcxx_version(cfg),
-        headers_dir: cfg.headers_dir.display().to_string(),
+        headers_dir: cfg.shown_headers_dir(),
         selection: selection_note(opts.experimental),
-        command,
-        flags: cfg.common_flags().join(" "),
+        command: command_line(opts, cfg.clang.as_deref()),
+        flags: cfg.shown_flags().join(" "),
         limits: format!(
             "{} per compile (kiln: plus its stack reservation); timeout {} s; -j {}",
             cfg.mem.map_or_else(
@@ -657,6 +690,117 @@ mod tests {
         {
             assert_eq!(base(args), PathBuf::from("/s/g/usr/include/c++"));
         }
+    }
+
+    /// The [`Config`] of the command line `args`, with stand-in compilers.
+    fn config_of(args: &[&str]) -> Config {
+        let tools = Tools {
+            kiln: PathBuf::from("/k/kiln++"),
+            kiln_kind: CompilerKind::Kiln,
+            clang: Some(PathBuf::from("clang++-19")),
+            reference_kind: CompilerKind::Clang,
+        };
+        let opts = parse(args).unwrap().unwrap();
+        config(&opts, tools, Path::new("/r"), Path::new("/h/13"), Path::new("/scratch"))
+    }
+
+    /// Every option that changes a compile reaches the [`Config`] of the run.
+    #[test]
+    fn options_reach_the_config() {
+        let c = config_of(&[
+            "--std=gnu++23",
+            "--gcc-toolchain=/s/g/usr",
+            "--sysroot=/s",
+            "-fPIC",
+            "--timeout=9",
+            "--mem-limit=100",
+        ]);
+        assert_eq!(c.std, "gnu++23");
+        assert_eq!(c.gcc_toolchain, Some(PathBuf::from("/s/g/usr")));
+        assert_eq!(c.sysroot, Some(PathBuf::from("/s")));
+        assert!(c.pic);
+        assert_eq!(c.timeout, Duration::from_secs(9));
+        assert_eq!(c.mem.map(|m| m.mib), Some(100));
+        assert_eq!((c.kiln, c.clang), ("/k/kiln++".into(), Some("clang++-19".into())));
+        assert_eq!((c.kiln_kind, c.reference_kind), (CompilerKind::Kiln, CompilerKind::Clang));
+        assert_eq!(c.resource_dir, PathBuf::from("/r/resource"));
+        assert_eq!((c.headers_dir, c.scratch), ("/h/13".into(), "/scratch".into()));
+        let c = config_of(&[]);
+        assert_eq!((c.std.as_str(), c.pic), ("c++26", false));
+        assert_eq!((c.gcc_toolchain, c.sysroot), (None, None));
+    }
+
+    /// The page's command names every option that changes a result, and no
+    /// directory of the host.
+    #[test]
+    fn command_of_the_page() {
+        let line = |args: &[&str], clang: Option<&str>| {
+            command_line(&parse(args).unwrap().unwrap(), clang.map(Path::new))
+        };
+        let plain = "cargo xtask libstdcxx --std c++26 -j 2";
+        let harness = "--profile harness";
+        assert_eq!(line(&[], Some("clang++-19")), format!("{plain} {harness}"));
+        assert_eq!(line(&[], None), format!("{plain} --no-clang {harness}"));
+        for clang in ["clang++-22", "/opt/llvm/bin/clang++-22"] {
+            assert_eq!(line(&[], Some(clang)), format!("{plain} --clang clang++-22 {harness}"));
+        }
+        for (args, shown) in [
+            (&["--filter=c*"][..], "--filter 'c*'"),
+            (&["--headers=/h/13"], "--headers <dir>"),
+            (&["--gcc-toolchain=/s/g/usr"], "--gcc-toolchain <dir>"),
+            (&["--sysroot=/s"], "--sysroot <dir>"),
+            (&["-fPIC"], "-fPIC"),
+            (&["--experimental"], "--experimental"),
+        ] {
+            assert_eq!(line(args, Some("clang++-19")), format!("{plain} {shown} {harness}"));
+        }
+        assert_eq!(
+            line(
+                &[
+                    "--std=gnu++23",
+                    "--sysroot=/s",
+                    "--gcc-toolchain=/s/g/usr",
+                    "-fPIC",
+                    "--experimental",
+                    "--compiler=/k/kiln++"
+                ],
+                Some("clang++-19")
+            ),
+            "cargo xtask libstdcxx --std gnu++23 -j 2 --gcc-toolchain <dir> --sysroot <dir> -fPIC \
+             --experimental --compiler <kiln++>"
+        );
+    }
+
+    /// No row of the page has a directory of the host.
+    #[test]
+    fn page_names_no_directory_of_the_host() {
+        let args = &["--gcc-toolchain=/s/g/usr", "--sysroot=/s", "-fPIC", "--compiler=/k/kiln++"];
+        let opts = parse(args).unwrap().unwrap();
+        // No compiler runs: the library's version is unknown.
+        let tools = Tools {
+            kiln: PathBuf::from("/k/kiln++"),
+            kiln_kind: CompilerKind::Kiln,
+            clang: None,
+            reference_kind: CompilerKind::Other,
+        };
+        let scratch =
+            std::env::temp_dir().join(format!("kiln-libstdcxx-page-{}", std::process::id()));
+        let headers = Path::new("/s/g/usr/include/c++/13");
+        let cfg = config(&opts, tools, &repo_root(), headers, &scratch);
+        let info = run_info(&opts, &cfg, &repo_root(), Duration::ZERO, None, None);
+        let _ = std::fs::remove_dir_all(&scratch);
+        assert_eq!(info.libstdcxx, "unknown");
+        assert_eq!(info.headers_dir, "<dir>/include/c++/13");
+        assert_eq!(
+            info.flags,
+            "-std=c++26 -stdlib=libstdc++ -fsyntax-only -ferror-limit=0 --gcc-toolchain=<dir> \
+             --sysroot=<dir> -fPIC"
+        );
+        assert_eq!(
+            info.command,
+            "cargo xtask libstdcxx --std c++26 -j 2 --gcc-toolchain <dir> --sysroot <dir> -fPIC \
+             --no-clang --compiler <kiln++>"
+        );
     }
 
     #[test]

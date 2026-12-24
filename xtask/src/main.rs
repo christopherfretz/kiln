@@ -951,11 +951,21 @@ fn ci_step(step: &[String]) -> bool {
 #[cfg(test)]
 mod ci_tests {
     use super::{
-        CiArgs, CiStep, ORACLE_TESTS, UNIT_GROUPS, UNIT_REST, UnitGroupKind, ci_lint_steps,
-        ci_unit_steps, grouped_packages, is_first_half_test, package_integration_tests,
-        parse_ci_args, test, util,
+        CiArgs, CiStep, ORACLE_TESTS, STRESS_SUITES, UNIT_GROUPS, UNIT_REST, UnitGroupKind,
+        ci_lint_steps, ci_unit_steps, grouped_packages, is_first_half_test,
+        package_integration_tests, parse_ci_args, test, util,
     };
     use std::path::{Path, PathBuf};
+
+    /// `cargo xtask stress` is the one run of these suites: `test` and `ci`
+    /// leave them out (spec/harness.md "Stress suites").
+    #[test]
+    fn stress_runs_the_suites_that_no_other_step_runs() {
+        assert_eq!(STRESS_SUITES, ["tests/header-guard", "tests/header-use"]);
+        for suite in STRESS_SUITES {
+            assert!(util::repo_root().join(suite).is_dir(), "{suite}");
+        }
+    }
 
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().filter_map(Result::ok) {
