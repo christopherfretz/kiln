@@ -20010,6 +20010,9 @@ argument list for `PartialMatch`, the encoded step, count and index for
 expression or type must be in range and its unused payload zero.
 The failure point and after-failure suffix are checked as in §18.14.12.
 A key is carried as a whole, including its rows and root.
+The trivial checks (`subst_trivial_checks`, §18.14.4, WP-6214, `FORMAT_VERSION`
+397) are pairs of a template and an argument list, strictly sorted, in range,
+and none without keys.
 A consumer without keys drops what was carried;
 a consumer with keys continues the prefix's keys (their ids kept, the
 main file's appended). WP-4246 advances the snapshot format so a prefix
@@ -20027,7 +20030,10 @@ argument lists are written as a declaration's written arguments are
 its operand's expression), and its nodes are those the image reaches.
 An importer that records keys maps each key and commits it (an identity
 it already has is kept as it is); one it cannot map is counted with the
-left-out ones. Since WP-5006, key serialization emits carryable implicit
+left-out ones. The trivial checks (§18.14.4, WP-6214, `IMAGE_VERSION` 264)
+follow; one that the image cannot carry is left out uncounted, and the
+importer judges that check when it makes it.
+Since WP-5006, key serialization emits carryable implicit
 specializations and specialization members on demand (`spec_rec` /
 `member_rec`) and runs before per-specialization rows are collected, so
 alias and NTTP-type keys whose rows name specialization members not
@@ -20538,6 +20544,27 @@ Over-reporting is acceptable; under-reporting is a defect.
     (`Y<int>::k`) and what another concept names do not, and the check is
     certified although a specialization changes the answer (WP-6056).
   - A variable template that the constraint asks is not read (WP-6079, below).
+- **A trivial check stays trivial (WP-6214).** Whether a check is trivial is
+  asked once, when it is made, and a check that is completed and trivial is
+  written down with its template and arguments (`WrittenRefs::note_trivial_check`),
+  satisfied or not. `is_delegation_trivial` answers from that list afterwards.
+  The question itself reads what is known of the types at that time, and a
+  later declaration changes this without having had a part in the answer: a
+  default argument given to a member or a friend function of the class after
+  the check, or a reflection anywhere in the unit (both leave no class closed,
+  see the next item). Asked again then, a check that gave no key looked like
+  one whose key is missing, and the verifier stopped the compilation; a second
+  use of the same check gave a key that counts, and the callers lost their
+  certificates. The list belongs to the unit: a PCH and a declaration image
+  carry it, a replayed module makes the check again before what follows it,
+  and a rollback drops what was added after its mark, so that a check of a
+  discarded trial is judged anew. An entry is for one entity: another
+  template, or a partial specialization, with the same clause has its own. A
+  check first made after the declaration counts as before. When two modules
+  make the same check and only one of them made it before the declaration, the
+  order of the imports decides, as the order of the two parts does in one
+  text. The importer reads the list of an image before it settles the accounts
+  of the image's keys, because it knows the late declaration already.
 - **Closed types (WP-5645).** A class or an enumeration written outside
   templates can be made from a template all the same: `enum G : typename
   Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or
@@ -22410,7 +22437,8 @@ Over-reporting is acceptable; under-reporting is a defect.
     A consumer certifying completeness must follow the delegation records
     recursively, requiring `unaccounted() == Some(0)` on every reached key.
     It can accept a missing target key only when
-    `WrittenRefs::is_delegation_trivial` proves the target trivial. Use the
+    `WrittenRefs::is_delegation_trivial` proves the target trivial, or says
+    that it was when the check was made (WP-6214). Use the
     key identity to avoid revisiting a key. A parent's numeric zero accounts
     for its own lookups and links, so a delegated key can still have missing
     rows (WP-4476). The satisfaction cache replays a cached answer to

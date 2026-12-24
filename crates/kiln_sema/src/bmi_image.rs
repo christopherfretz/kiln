@@ -292,7 +292,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-pub const IMAGE_VERSION: u32 = 225;
+/// Version 264 (WP-6214) carries the completed constraint checks that gave
+/// no key because they were trivial (`trivial_checks`, after
+/// `key_fail_regions`) in `refs`.
+pub const IMAGE_VERSION: u32 = 264;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

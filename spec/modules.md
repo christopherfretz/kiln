@@ -5424,6 +5424,7 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            made_by:n (tag:u8 row:u32 kind:u8 unkeyed:u8 keys:n key:u32*)*  since WP-5087 (IMAGE_VERSION 198)
            member_extent_miss:n (class:u32 pattern:u32)*        since WP-5068 (IMAGE_VERSION 199)
            body_miss:n decl:u32*                                since WP-5075 (IMAGE_VERSION 200)
+           trivial_checks:n (template:u32 args)*                since WP-6214 (IMAGE_VERSION 264); written after the failed regions of the keys
 path :=    0:u8 | 1:u8 directive:u32 | 2:u8 chain:u32
 ```
 

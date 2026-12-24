@@ -500,14 +500,14 @@ impl Sema<'_, '_> {
         let suppress = self.inst.suppress_access.replace(false);
         let (ok, mut records) = self.in_inst_context(ctx, |s| {
             let identity = s.satisfaction_key(entity, levels, shown);
-            let key = identity.and_then(|d| {
+            // A key that is committed already keeps its account.
+            let trivial = identity.filter(|&d| {
                 let refs = &s.ast.written_refs;
-                let committed = refs.subst_key_of(d.kind, d.template, d.args, 0).is_some();
-                (committed || !s.delegation_trivial(d))
-                    .then(|| {
-                        s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
-                    })
-                    .flatten()
+                refs.subst_key_of(d.kind, d.template, d.args, 0).is_none()
+                    && s.delegation_trivial(d)
+            });
+            let key = identity.filter(|_| trivial.is_none()).and_then(|d| {
+                s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
             });
             if let (Some(id), Some(sp)) = (key, spelling) {
                 let written = usize::from(sp.written);
@@ -538,6 +538,10 @@ impl Sema<'_, '_> {
             }
             if completed {
                 s.note_completed_written_substitution(identity);
+                // Trivial once and for all (spec/ast.md §18.14.4).
+                if let Some(d) = trivial {
+                    s.ast.written_refs.note_trivial_check(d.template, d.args);
+                }
             }
             (ok, records)
         });

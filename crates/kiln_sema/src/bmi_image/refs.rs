@@ -368,6 +368,10 @@ pub(super) struct RefsRec {
     /// tagged delegation records of kind `Deduction` (§18.14.12, WP-5001);
     /// one the image cannot carry is counted in `keys_left_out`.
     key_fail_regions: Vec<DelegRec>,
+    /// The completed constraint checks that gave no key because they were
+    /// trivial (spec/ast.md §18.14.4, WP-6214): template word and
+    /// arguments. The importer judges one the image cannot carry anew.
+    trivial_checks: Vec<(u32, Vec<ArgRec>)>,
     /// Token-less selections (spec/ast.md §18.15, WP-3706).
     token_less: Vec<TokenLessRec>,
     /// Friend template-head written-reference ranges (`[friend_rec, head_idx,
@@ -2295,6 +2299,13 @@ impl Writer<'_, '_, '_> {
                 }
             }
         }
+        for (template, args) in t.trivial_checks_sorted() {
+            if let Some(word) = self.ref_word(template)
+                && let Ok(args) = self.spec_arg_recs_with_holes(args, true)
+            {
+                out.trivial_checks.push((word, args));
+            }
+        }
         self.ref_template_ids(map, memos, out);
         key_map
     }
@@ -3320,6 +3331,11 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
             b.u32(d.extra);
         }
     }
+    b.len(t.trivial_checks.len());
+    for (template, args) in &t.trivial_checks {
+        b.u32(*template);
+        b.args(args);
+    }
 }
 
 /// The `N` words of a fixed-size record, in order.
@@ -3882,6 +3898,9 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             };
             if fail { t.key_fail_regions.push(d) } else { t.key_passes.push(d) }
         }
+    }
+    for _ in 0..r.count(4 + 4)? {
+        t.trivial_checks.push((r.u32()?, r.args_with_holes(true)?));
     }
     Ok(())
 }
@@ -4688,6 +4707,9 @@ fn keys_ok(
                     && key_extra_ok(img, SubstKind::Deduction, d.template, raw, word_ok)
             })
         })
+        && t.trivial_checks
+            .iter()
+            .all(|(w, args)| *w != LEX_TU && word_ok(*w) && list_ok(args, true))
         && t.inst_caller_events
             .windows(2)
             .all(|w| (w[0].entity, w[0].reach) < (w[1].entity, w[1].reach))
@@ -4765,6 +4787,7 @@ fn keys_ok(
                 && t.key_outer_bounds.is_empty()
                 && t.key_passes.is_empty()
                 && t.key_fail_regions.is_empty()
+                && t.trivial_checks.is_empty()
                 && t.inst_caller_events.is_empty()
                 && t.fn_sig_keys.is_empty()
                 && t.late_vertices.is_empty()
@@ -6072,6 +6095,17 @@ impl Sema<'_, '_> {
                 left_rows += k.rows;
             }
         }
+        // Before the accounts below are settled: a check that the exporter
+        // dropped as trivial is linked, although the importer, which has the
+        // unit's later declarations too, may judge it otherwise (WP-6214).
+        for (template, args) in &t.trivial_checks {
+            if let Some(template) = dec(*template)
+                && let Some(args) = self.image_key_args(img, tys, cx.ids, args, true)
+            {
+                let template = self.ast.first(template);
+                self.ast.written_refs.note_trivial_check(template, args);
+            }
+        }
         // Reconcile delegation accounts after all keys in the image have been
         // imported (covering forward references within the image, targets left
         // out of the image, and targets already committed in the importer).
@@ -6782,6 +6816,10 @@ mod tests {
                 t.key_fail_regions[0].extra = t.key_passes[0].extra;
             }),
             ("failed region of a non-template", |t| t.key_fail_regions[0].template = LEX_TU),
+            ("trivial check of the unit", |t| t.trivial_checks.push((LEX_TU, Vec::new()))),
+            ("trivial check of a template out of range", |t| {
+                t.trivial_checks.push((9999, Vec::new()));
+            }),
             ("unknown failed region", |t| t.key_fail_regions[0].extra |= 0xF << 28),
             ("passed step with keys off", |t| {
                 t.keys.clear();

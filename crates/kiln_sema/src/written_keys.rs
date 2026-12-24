@@ -25489,7 +25489,12 @@ mod tests {
             let old_cursor = s.key_scopes.dep_loc_indexed;
             assert_eq!(old_cursor, 3);
             let decls = s.ast.decls.len() as u32;
-            s.ast.written_refs.truncate(RefMark { entries: 1, decls, token_less: 0 });
+            s.ast.written_refs.truncate(RefMark {
+                entries: 1,
+                decls,
+                token_less: 0,
+                trivial_checks: 0,
+            });
             let w3 = push_dep(s, 300, Some(ft2));
             let w4 = push_dep(s, 400, Some(ft2));
             let w5 = push_dep(s, 500, Some(ft2));
