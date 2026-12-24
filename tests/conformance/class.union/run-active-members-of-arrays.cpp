@@ -46,6 +46,18 @@ constexpr int copy_array_in_class_in_array() {
 }
 static_assert(copy_array_in_class_in_array() == 17);
 
+// The union is in a direct base of the element.
+struct Base { int before; U u; };
+struct Derived : Base { int after; };
+constexpr int copy_array_of_derived() {
+  Derived a[2] = {{{1, {2}}, 3}, {{4, {5}}, 6}};
+  a[1].u.c = 'b';
+  auto [p, q] = a;
+  Derived one = a[1];
+  return p.u.i + (q.u.c == 'b') + (one.u.c == 'b') + q.after;
+}
+static_assert(copy_array_of_derived() == 10);
+
 // A copy of whole arrays, element array by element array.
 constexpr int moved_arrays() {
   S a[2][2] = {}, b[2][2] = {};
@@ -120,7 +132,8 @@ static_assert(from_constants() == 12);
 int main() {
   int n = 3;
   bool ok = copy_array() == 8 && copy_array_of_arrays() == 7 &&
-            copy_array_in_class_in_array() == 17 && moved_arrays() == 2 && zeroed() == 1 && allocated(n) == 27 &&
+            copy_array_in_class_in_array() == 17 &&
+            copy_array_of_derived() == 10 && moved_arrays() == 2 && zeroed() == 1 && allocated(n) == 27 &&
             from_constants() == 12;
   puts(ok ? "ok" : "wrong");
 }

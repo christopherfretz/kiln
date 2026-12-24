@@ -1914,9 +1914,15 @@ Redeclaration and linkage rules:
   the node (`ExprArena::fix_alignof`; `alignas(T)` becomes
   `alignas(alignof(T))`). For a value-dependent operand that place is the
   instantiation, so `alignof(T)` with `T` = `E` is the definition's when the
-  template is instantiated after it. A mangled name made of such an `alignof`
-  holds the definition's alignment, as clang's: it is made at the end of the
-  unit. A class laid out before the definition
+  template is instantiated after it. Known deviation (WP-6345): the value is
+  computed early also where clang evaluates the operand only at its use after
+  the definition (a default argument or default member initializer of type
+  `unsigned long`, an inline function that returns it, a default template
+  argument, a value-dependent expression); clang then has the definition's
+  alignment, which is the target. With type `int` clang checks the conversion
+  where the operand is written, and all agree on the declaration's. A mangled
+  name made of such an `alignof` holds the definition's alignment, as clang's:
+  it is made at the end of the unit. A class laid out before the definition
   has two layouts (WP-6246): `sizeof`, `offsetof` and constants keep the first
   one, emitted code lays the class out anew with the definition's alignment;
   clang and GCC keep the first. clang keeps the first
@@ -1940,6 +1946,7 @@ Redeclaration and linkage rules:
   `dcl.enum/opaque-enumeration-{alignment-used-kinds,alignment-used-reflection,class-behind-pointer}.cpp`,
   `dcl.enum/run-opaque-enumeration-alignof-{written-before,after}-definition.cpp`,
   `dcl.enum/run-opaque-enumeration-alignof-written-before-definition-c.c`,
+  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp` (WP-6345),
   `dcl.enum/run-opaque-enumeration-class-laid-out-before-definition.cpp`
   (`xfail`, WP-6246), `kiln_driver`
   `pch_snapshot::{opaque_enum_alignment_used_in_prefix,alignof_before_definition_and_arrays_of_unions}`,
