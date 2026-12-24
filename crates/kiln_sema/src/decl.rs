@@ -4257,8 +4257,16 @@ impl Sema<'_, '_> {
     /// `set_decl_qualifier` still records the written qualifier `L` (WP-4235).
     /// Tag declarations (`struct L::C`, `enum L::E`, class templates) keep the
     /// written outer namespace `L` as `Decl::ctx()` to match clang's ABI.
+    /// The namespace of an entity first declared at block scope is the
+    /// innermost one around the block ([dcl.meaning.general]/3.5, WP-5751).
     fn redecl_inline_ns_ctx(&self, ctx: DeclId, qualified: bool, prev: Option<DeclId>) -> DeclId {
-        match prev.and_then(|p| self.ast.decls.get(p).ctx()).map(|c| self.ast.redecl_context(c)) {
+        let home = |p: DeclId| {
+            if self.ast.is_block_scope_extern(p) {
+                return Some(self.ast.enclosing_namespace_by_ctx(p));
+            }
+            self.ast.decls.get(p).ctx().map(|c| self.ast.redecl_context(c))
+        };
+        match prev.and_then(home) {
             Some(pctx)
                 if qualified
                     && matches!(
@@ -4424,6 +4432,7 @@ impl Sema<'_, '_> {
             && let Some(p) =
                 self.lookup_in(ns, name, LookupKind::Ordinary).decls.into_iter().rev().find(|&d| {
                     matches!(self.ast.decls.get(d).kind(), DeclKind::Var | DeclKind::Function)
+                        && !self.is_block_entity_of_inline_ns(ns, d)
                 })
         {
             return Some(p);
@@ -4548,6 +4557,7 @@ impl Sema<'_, '_> {
                     let ok = if t == d {
                         matches!(k, DeclKind::Var | DeclKind::Function)
                             && !self.is_dependent_friend_fn(t)
+                            && !self.is_block_entity_of_inline_ns(ns, t)
                     } else {
                         k == DeclKind::Var
                     };
@@ -4782,6 +4792,18 @@ impl Sema<'_, '_> {
     /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
     pub(crate) fn latest_non_directive(&self, d: DeclId) -> DeclId {
         self.ast.latest_non_directive(d)
+    }
+
+    /// Whether `d`, a member of namespace `ns` or of its inline namespace
+    /// set, is first declared at block scope in one of those inline
+    /// namespaces: a later friend or definition qualified by `ns` enters it
+    /// in that namespace's table, and a declaration of `ns` itself declares
+    /// another entity ([basic.scope.scope]/4, WP-5751).
+    fn is_block_entity_of_inline_ns(&self, ns: DeclId, d: DeclId) -> bool {
+        let first = self.ast.first(d);
+        self.ast.is_block_scope_extern(first)
+            && self.ast.enclosing_namespace_by_ctx(first)
+                != self.ast.primary_context(self.ast.redecl_context(ns))
     }
 
     /// The block-scope function and `extern` variable declarations of
@@ -15446,7 +15468,9 @@ impl Sema<'_, '_> {
                 .iter()
                 .filter(|&d| {
                     let k = self.ast.decls.get(d).kind();
-                    !is_tag_kind(k) && k != DeclKind::UsingShadow
+                    !is_tag_kind(k)
+                        && k != DeclKind::UsingShadow
+                        && !self.is_block_entity_of_inline_ns(ent, d)
                 })
                 .collect()
         };

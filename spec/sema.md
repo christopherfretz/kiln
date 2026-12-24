@@ -1254,6 +1254,15 @@ translation unit that fails costs about what it costs clang:
   previous declaration; neither becomes visible to ordinary or qualified
   lookup by it. Argument-dependent lookup finds the friend, qualified or
   not (`FriendKind::Undeclared`): no lookup table held the function before.
+  A friend or definition qualified by a namespace that redeclares a
+  block-scope declaration in an inline namespace of it is a member of that
+  inline namespace (`redecl_inline_ns_ctx`), whose table takes its name. A
+  later declaration of the enclosing namespace, at namespace or at block
+  scope (`is_block_entity_of_inline_ns`), declares another entity, and a name
+  that finds both is ambiguous, as in clang and GCC. A friend qualified
+  by a namespace is ambiguous where an inline namespace of it also declares
+  the function and the namespace's own was first declared at block scope, as
+  in GCC and not in clang (docs/status/deviations.md).
   A hidden friend that redeclares the function does not hide the
   block-scope declaration from a later class template, variable template,
   concept, namespace or enumerator of the name, which conflicts with it
@@ -1271,8 +1280,13 @@ translation unit that fails costs about what it costs clang:
   [basic.link]/11 then rejects, that clang does not look for: one in a unit
   that the current one does not see (a partition or a module that is imported
   there but not exported again), and, for a module unit, one of the global
-  module in another unit. Block-scope declaration D, by the place of its
-  function (of its function's template, for an instantiation):
+  module in another unit. Two more are rejected in such an importer where
+  clang rejects only another type (docs/status/deviations.md): a function D
+  in an instantiation, made by the importer, of a template that its module
+  does not export, then a declaration of the importer; and D in an exported
+  function or in any instantiation, then a qualified friend of the importer.
+  Block-scope declaration D, by the place of its function (of its function's
+  template, for an instantiation):
 
   | D is in a function of | found by |
   |---|---|
@@ -1298,8 +1312,8 @@ translation unit that fails costs about what it costs clang:
   attached to a module and D is a declaration of the global module, not
   exported, in neither the current unit nor that of the friend's template.
 
-  Two answers follow the standard and not clang, after a namespace-scope
-  declaration too: a deleted friend is not a first declaration
+  Two other answers follow the standard and not clang, after a
+  namespace-scope declaration too: a deleted friend is not a first declaration
   ([dcl.fct.def.delete]/4), and a friend in a module's purview does not
   redeclare a function of the global module fragment ([basic.link]/11): it
   is an error after a namespace-scope declaration, and for a qualified

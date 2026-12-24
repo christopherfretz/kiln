@@ -1720,6 +1720,12 @@ fn block_declaration_and_friend_of_two_modules() {
              export template <class T> struct R { friend int hook(T); };\n",
         ),
         ("un.cpp", "import n;\nR<int> r;\n"),
+        (
+            "g.cppm",
+            "module;\nint f() { int hook(int); return 1; }\nexport module g;\n\
+             export template <class T> struct R { friend long hook(int); };\n",
+        ),
+        ("ug.cpp", "import g;\nR<int> r;\n"),
     ] {
         std::fs::write(dir.join(file), text).unwrap();
     }
@@ -1727,7 +1733,7 @@ fn block_declaration_and_friend_of_two_modules() {
         let run = |args: &[&str]| {
             kiln(&dir, &[&["-std=c++20", compat, "-v", "-fkiln-bmi-image"], args].concat())
         };
-        for m in ["m", "e", "n"] {
+        for m in ["m", "e", "n", "g"] {
             let (cppm, pcm) = (format!("{m}.cppm"), format!("{m}.pcm"));
             let (code, _, err) = run(&["--precompile", &cppm, "-o", &pcm]);
             assert_eq!(code, 0, "{err}");
@@ -1753,9 +1759,11 @@ fn block_declaration_and_friend_of_two_modules() {
                         declaration in module e";
             assert!(err.contains(want), "{file}\n{err}");
         }
-        for file in ["n.pcm", "n.cppm"] {
-            let (code, _, err) =
-                run(&["-fsyntax-only", &format!("-fmodule-file=n={file}"), "un.cpp"]);
+        // The friend sees the declarations of its template's unit: one of the
+        // module (`n`) and one of its global module fragment (`g`).
+        for (m, file) in [("n", "n.pcm"), ("n", "n.cppm"), ("g", "g.pcm"), ("g", "g.cppm")] {
+            let import = format!("-fmodule-file={m}={file}");
+            let (code, _, err) = run(&["-fsyntax-only", &import, &format!("u{m}.cpp")]);
             assert_eq!(code, 1, "{file}\n{err}");
             let want =
                 "error: functions that differ only in their return type cannot be overloaded";
