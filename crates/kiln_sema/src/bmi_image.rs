@@ -315,7 +315,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 261 (WP-5745) carries what a substitution key skipped
 /// (§18.14.15) and what its certificate leaves out (§18.14.11), behind two
 /// more key flags.
-pub const IMAGE_VERSION: u32 = 261;
+/// Version 9223 is no released format. It holds version 261 and requires the
+/// constraint region of a lambda's own requires-clause (WP-5645, WP-5685): in
+/// an older image the clause is part of the declaration around the lambda,
+/// whose names would read as covered while the lambda's satisfaction key is
+/// open (`spec/ast.md` §18.19).
+pub const IMAGE_VERSION: u32 = 9223;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

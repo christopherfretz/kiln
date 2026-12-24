@@ -10,6 +10,9 @@
 //! (`kiln_sema::written_keys`); this module is the storage, the read API,
 //! the dump and the memory row.
 
+#[path = "written_refs_subst_trivial.rs"]
+mod trivial;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -28,7 +31,7 @@ use super::{
     WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
     dump_udir,
 };
-use crate::decl::DeclKind;
+use crate::decl::{DeclFlags, DeclKind};
 use crate::ids::{ArgListId, DeclId, ExprId};
 use crate::mem::MemRow;
 use crate::names::DeclName;
@@ -437,10 +440,15 @@ impl WrittenRefs {
     }
 
     /// Whether `decl` has at least one recorded region span belonging to
-    /// `kind`.
+    /// `kind`. `Constraint` spans alone are no region of a deduction: an
+    /// implicit declaration repeats only those (WP-5685), and a written
+    /// function template always has its `ReturnType` span.
     #[inline]
     pub fn has_subst_region_for(&self, decl: DeclId, kind: SubstKind) -> bool {
-        self.subst_region_spans(decl).iter().any(|s| s.part.belongs_to(kind))
+        self.subst_region_spans(decl).iter().any(|s| {
+            s.part.belongs_to(kind)
+                && (kind != SubstKind::Deduction || s.part != RegionPart::Constraint)
+        })
     }
 
     /// The parse-time region spans of written declaration `decl` (empty when
@@ -891,23 +899,69 @@ impl WrittenRefs {
     /// Fail-closed: if the target has no recorded region (e.g. imported from a
     /// keys-off prefix) or a relevant span contains an entry that needs an
     /// account or a template/concept reference that could itself delegate,
-    /// returns `false`.
+    /// returns `false`. So does a constraint that can make a selection with
+    /// no token (a range-based `for`, a conversion to `bool`, an
+    /// initialisation; [`trivial::constraints_can_select`]): it leaves no
+    /// region entry. The check of an implicit deduction guide is never
+    /// trivial ([`Self::checks_implicit_guide`]).
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        if Self::checks_implicit_guide(ast, d) {
+            return false;
+        }
+        self.region_without_lookup(ast, d).is_some_and(|target| {
+            d.kind != SubstKind::Satisfaction
+                || !trivial::constraints_can_select(ast, target, d, trivial::Named::Selects)
+        })
+    }
+
+    /// Whether check `d` can make a selection with no token that nothing
+    /// else can charge its key for (spec/ast.md §18.14.11): no region entry
+    /// stands for it, and one that fails leaves no row. For a constraint
+    /// that names nothing that needs an account; for one that also has such
+    /// a name, only a trait that completes a class made from a template
+    /// (`__is_empty(X<T>)`). Always for an abbreviated function template and
+    /// a generic lambda, whose clause is not judged.
+    pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        if d.kind != SubstKind::Satisfaction {
+            return false;
+        }
+        if let Some(target) = self.region_without_lookup(ast, d) {
+            return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
+        }
+        let target = Self::subst_written_decl(ast, d.template);
+        trivial::constraints_can_select(ast, target, d, trivial::Named::Read)
+    }
+
+    /// Whether `d` is the constraint check of an implicit deduction guide
+    /// ([over.match.class.deduct]/1). Such a check is never left out as
+    /// trivial, and its key always has a miss of its own (spec/ast.md
+    /// §18.14.11, WP-5685): its clauses belong to the class template and the
+    /// constructor, and what forming the guide read of them is in no
+    /// account. A guide whose deduction fails before the check, for example
+    /// in a default template argument, has no key (WP-6094).
+    pub fn checks_implicit_guide(ast: &crate::Ast, d: SubstDelegation) -> bool {
+        d.kind == SubstKind::Satisfaction
+            && ast.template_info(d.template).and_then(|i| i.pattern).is_some_and(|p| {
+                let p = ast.decls.get(p);
+                p.kind() == DeclKind::CXXDeductionGuide && p.flags().contains(DeclFlags::IMPLICIT)
+            })
+    }
+
+    /// The written declaration whose region answers for `d`, when no entry
+    /// of that region needs an account or could itself delegate. `None`
+    /// also when there is no recorded region.
+    fn region_without_lookup(&self, ast: &crate::Ast, d: SubstDelegation) -> Option<DeclId> {
         let target = match d.kind {
             SubstKind::DefaultArg => {
-                let Some(p) = d.parameter() else { return false };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
                 if self.has_subst_region_for(written, SubstKind::DefaultArg) {
                     written
                 } else {
                     // Inherited default from an earlier redeclaration's parameter.
                     let template = Self::subst_written_decl(ast, d.template);
-                    let Some(pat) = ast.template_info(template).and_then(|i| i.pattern) else {
-                        return false;
-                    };
-                    let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
-                        return false;
-                    };
+                    let pat = ast.template_info(template).and_then(|i| i.pattern)?;
+                    let pos = ast.template_parm(p).map(|i| i.index as usize)?;
                     let mut found = None;
                     for r in ast.redecls_of(pat) {
                         if let Some(t) = ast.described_template(r)
@@ -922,14 +976,13 @@ impl WrittenRefs {
                             }
                         }
                     }
-                    let Some(f) = found else { return false };
-                    f
+                    found?
                 }
             }
             SubstKind::NttpType => {
-                let Some(p) = d.parameter() else { return false };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
-                if self.has_subst_region(written) { written } else { return false }
+                if self.has_subst_region(written) { written } else { return None }
             }
             SubstKind::Alias | SubstKind::Satisfaction => {
                 let written = Self::subst_written_decl(ast, d.template);
@@ -937,14 +990,14 @@ impl WrittenRefs {
                     written
                 } else {
                     let first = ast.first(written);
-                    if self.has_subst_region_for(first, d.kind) { first } else { return false }
+                    if self.has_subst_region_for(first, d.kind) { first } else { return None }
                 }
             }
             SubstKind::PartialMatch
             | SubstKind::Deduction
             | SubstKind::BaseClause
             | SubstKind::VarInit
-            | SubstKind::ConstexprBody => return false,
+            | SubstKind::ConstexprBody => return None,
         };
         let spans = self.subst_region_spans(target);
         // Must have at least one span belonging to `d.kind` (or for Alias,
@@ -967,7 +1020,7 @@ impl WrittenRefs {
             let hi = (s.hi as usize).min(self.entries.len());
             for r in &self.entries[lo..hi] {
                 if region_entry_needs_account(s.part, r) {
-                    return false;
+                    return None;
                 }
                 if let Some(e) = r.entity
                     && matches!(
@@ -980,11 +1033,11 @@ impl WrittenRefs {
                             | DeclKind::TemplateTemplateParm
                     )
                 {
-                    return false;
+                    return None;
                 }
             }
         }
-        saw_part
+        saw_part.then_some(target)
     }
 
     /// Whether key `id`'s account is not zero, or can still become so in
@@ -5605,6 +5658,24 @@ mod tests {
         assert!(!t.has_subst_region(ft));
         assert!(!t.has_subst_region_for(ft, SubstKind::Deduction));
         assert!(t.subst_region_spans(ft).is_empty());
+    }
+
+    /// The region of an implicit declaration, `Constraint` spans only, is one
+    /// of a `Satisfaction` key: a `Deduction` key also relies on names of the
+    /// parameter types, which it would leave out of the account (WP-5685).
+    #[test]
+    fn constraint_spans_alone_are_no_deduction_region() {
+        let mut t = table(true);
+        let _ = [dep_entry(&mut t), dep_entry(&mut t)];
+        let guide = DeclId::new(2);
+        let constraint = RegionSpan { lo: 0, hi: 1, part: RegionPart::Constraint, index: 0 };
+        t.set_subst_region(guide, &[constraint]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Satisfaction));
+        assert!(!t.has_subst_region_for(guide, SubstKind::Deduction));
+        let ret = RegionSpan { lo: 1, hi: 2, part: RegionPart::ReturnType, index: 0 };
+        t.set_subst_region(guide, &[constraint, ret]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Deduction));
+        assert_eq!(t.subst_region_for(guide, SubstKind::Deduction).count(), 2);
     }
 
     #[test]

@@ -3540,7 +3540,7 @@ where one does not, as it does entries that are not in ascending order
 (`validate_defaulted_cmps`). The section's layout is unchanged, but what
 a unit stores is not: a kiln before WP-5557 evaluated a template's
 comparison, and wrote its bodies and rows, with the operators
-argument-dependent lookup alone finds. So the image version is 231 and
+argument-dependent lookup alone finds. So the image version became 231 and
 that of the carried constants 12 (see their encoding above): an importer
 replays the source of a module file with an older image and computes the
 constants of an older section again.
@@ -6308,7 +6308,13 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 260 (WP-5693) keeps the layout:
+**Versioning and the fingerprint.** Version 9223 is no released format: it is
+version 261 (WP-5745, spec/ast.md §18.14.15) and requires that the
+requires-clause of a lambda has a constraint region of its own (WP-5645,
+WP-5685). In an older image it is part of the declaration around the lambda,
+whose names would read as covered while the lambda's satisfaction key is open
+(spec/ast.md §18.19).
+Version 260 (WP-5693) keeps the layout:
 the `order_dependent` flag of a key's spelling record compares template
 parameters by identity and not by name (spec/ast.md §18.14.13), and an older
 image can lack the flag for two parameters of one name.

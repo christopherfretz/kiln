@@ -489,19 +489,23 @@ keys  key=alias:CN4@180:26<int> place=written:template@181:14
 keys  key=alias:CN4@180:26<int> made=spec:180:48-180:49 expr 'k' -> CPg<int>::k@179:52 spec=CN4@180:26
 keys  key=alias:CN4@180:26<int> root[0]=IC<int, CPg<int>::k>
 keys  key=alias:CN4@180:26<int> unaccounted-misses=1
-keys  key=alias:CSA1@209:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CSA1@209:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CSA1@209:26<int> place=written:template@210:14
 keys  key=alias:CSA1@209:26<int> root[0]=IC<int, csw>
-keys  key=alias:CSA2@213:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CSA1@209:26<int> unaccounted-misses=1
+keys  key=alias:CSA2@213:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CSA2@213:26<int> place=written:template@214:14
 keys  key=alias:CSA2@213:26<int> root[0]=IC<int, csc>
-keys  key=alias:CSA3@217:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CSA2@213:26<int> unaccounted-misses=1
+keys  key=alias:CSA3@217:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CSA3@217:26<int> place=written:template@218:14
 keys  key=alias:CSA3@217:26<int> root[0]=IC<int, cso>
-keys  key=alias:CSA4@220:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CSA3@217:26<int> unaccounted-misses=1
+keys  key=alias:CSA4@220:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CSA4@220:26<int> place=written:template@221:14
 keys  key=alias:CSA4@220:26<int> made=tokenless:220:45  builtin-conversion -> (builtin) in=CSA4@220:26 spec=CSA4@220:26 how=builtin
 keys  key=alias:CSA4@220:26<int> root[0]=IC<int, csn + 0 * sizeof(int)>
+keys  key=alias:CSA4@220:26<int> unaccounted-misses=1
 keys  key=alias:CV14@119:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CV14@119:26<int> place=written:template@120:14
 keys  key=alias:CV14@119:26<int> made=tokenless:119:48  builtin-conversion -> (builtin) in=CV14@119:26 spec=CV14@119:26 how=builtin
@@ -660,6 +664,45 @@ keys  key=partial:Pick@22:37<false, Meta, Other> place=unplaced reason=unrecorde
 keys  key=partial:Pick@22:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@22:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@22:37<false, Meta, Other> root[2]=Other
+keys  key=sat:Cc@195:28<D6> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Cc@195:28<D6> place=written:concept@196:37
+keys  key=sat:Cc@195:28<D6> root[0]=__is_base_of(Meta, D6)
+keys  key=sat:Cc@195:28<D6> unaccounted-misses=1
+keys  key=sat:Ck@206:28<D6C> rows=0 unaccounted=1 cert=0
+keys  key=sat:Ck@206:28<D6C> place=written:concept@207:15
+keys  key=sat:Ck@206:28<D6C> place=written:concept@207:27
+keys  key=sat:Ck@206:28<D6C> place=written:concept@208:38
+keys  key=sat:Ck@206:28<D6C> root[0]=__is_base_of(Meta, D6C)
+keys  key=sat:Ck@206:28<D6C> unaccounted-misses=1
+keys  key=sat:Ckc@211:28<D6C> rows=0 unaccounted=1 cert=0
+keys  key=sat:Ckc@211:28<D6C> place=written:concept@212:38
+keys  key=sat:Ckc@211:28<D6C> root[0]=__is_base_of(Meta, D6C)
+keys  key=sat:Ckc@211:28<D6C> unaccounted-misses=1
+keys  key=sat:Cko@215:28<D6C> rows=0 unaccounted=1 cert=0
+keys  key=sat:Cko@215:28<D6C> place=written:concept@216:38
+keys  key=sat:Cko@215:28<D6C> place=written:concept@219:21
+keys  key=sat:Cko@215:28<D6C> root[0]=__is_base_of(Meta, D6C)
+keys  key=sat:Cko@215:28<D6C> unaccounted-misses=1
+keys  key=sat:Cm@129:28<D6> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Cm@129:28<D6> place=written:concept@130:39
+keys  key=sat:Cm@129:28<D6> place=written:concept@131:39
+keys  key=sat:Cm@129:28<D6> made=tokenless:129:52  builtin-conversion -> (builtin) in=Cm@129:28 spec=Cm@129:28 how=builtin
+keys  key=sat:Cm@129:28<D6> made=tokenless:129:65  builtin-conversion -> (builtin) in=Cm@129:28 spec=Cm@129:28 how=builtin
+keys  key=sat:Cm@129:28<D6> made=tokenless:129:70  builtin-conversion -> (builtin) in=Cm@129:28 spec=Cm@129:28 how=builtin
+keys  key=sat:Cm@129:28<D6> root[0]=requires (D6 *p) { }
+keys  key=sat:Cm@129:28<D6> root[1]=X((D6 *)nullptr).v == 1
+keys  key=sat:Cm@129:28<D6> unaccounted-misses=1
+keys  key=sat:Co@199:28<D6> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Co@199:28<D6> place=written:concept@200:37
+keys  key=sat:Co@199:28<D6> place=written:concept@203:20
+keys  key=sat:Co@199:28<D6> root[0]=__is_base_of(Meta, D6)
+keys  key=sat:Co@199:28<D6> unaccounted-misses=1
+keys  key=sat:Cw@190:28<D6> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Cw@190:28<D6> place=written:concept@191:15
+keys  key=sat:Cw@190:28<D6> place=written:concept@191:26
+keys  key=sat:Cw@190:28<D6> place=written:concept@192:37
+keys  key=sat:Cw@190:28<D6> root[0]=__is_base_of(Meta, D6)
+keys  key=sat:Cw@190:28<D6> unaccounted-misses=1
 token-less  31:53  builtin-conversion -> (builtin) in=S::operator D6 *@31:22 how=builtin
 token-less  32:55  builtin-conversion -> (builtin) in=SC::operator D6C *@32:23 how=builtin
 token-less  41:21  conversion-function -> S::operator D6 *@31:22 in=m@41:15 how=member

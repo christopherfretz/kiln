@@ -176,9 +176,10 @@ fn a_lookup_that_needs_the_failed_operand_does_not_count() {
         for (n, (form, needs)) in forms.iter().enumerate() {
             each(&format!("around-{f}-{n}"), form, fail, |tag, found| {
                 let k = found.unwrap_or_else(|| panic!("{tag}: went on"));
-                // The key of a constraint does not say what failed.
+                // The key of a constraint does not say what failed. It also
+                // counts what `S<int>()` selects without a token.
                 let (state, word) = if is_constraint(tag) {
-                    ((*needs, 0, false), "unknown")
+                    ((k.unaccounted.max(*needs), 0, false), "unknown")
                 } else {
                     ((0, *needs, true), NEEDS)
                 };
@@ -210,8 +211,12 @@ fn a_called_name_around_the_failure_counts() {
                 // nothing says that its operands were reached. An operator
                 // that counts stands for them.
                 let front = u32::from(fail.ends_with(']') && behind == 0);
-                let state =
-                    if is_constraint(tag) { (names + behind + front, 0) } else { (names, behind) };
+                // Beside it, what `S<int>()` selects without a token.
+                let state = if is_constraint(tag) {
+                    (k.unaccounted.max(names + behind + front), 0)
+                } else {
+                    (names, behind)
+                };
                 assert_eq!((k.unaccounted, k.behind, k.cert), (state.0, state.1, false), "{tag}");
             });
         }

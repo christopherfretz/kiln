@@ -1486,8 +1486,12 @@ impl Parser<'_, '_> {
                 // template parameter: its list is checked now; a
                 // variable's or return type's when it is deduced. After
                 // an error the placeholder is unconstrained (WP-1610).
+                let refs_lo = self.s.written_ref_len();
                 match self.parse_type_constraint(ctx == DeclaratorContext::Prototype) {
                     Some((c, a, true)) => {
+                        if self.s.ast.written_refs.subst_keys_on() {
+                            ds.constraint_refs = Some((refs_lo, self.s.written_ref_len()));
+                        }
                         ds.constraint_arg_locs = self.s.template_arg_locs_of(a.len());
                         ds.auto_constraint = Some((c, a));
                     }
@@ -5927,6 +5931,7 @@ impl Parser<'_, '_> {
                     pname,
                     qualifier,
                 );
+                self.s.note_invented_constraint_span(ds.constraint_refs);
                 ds.base = TypeSpecKind::Named;
                 ds.named = Some(ty);
             }
@@ -5954,6 +5959,7 @@ impl Parser<'_, '_> {
         let pname = pd.name.map(|(n, _)| n);
         let pack = pd.ellipsis.is_some();
         let cloc = pd.trailing_constraint;
+        let crefs = pd.trailing_constraint_refs;
         for c in &mut pd.chunks {
             let Chunk::Function { trailing: Some((t, tloc)), .. } = c else { continue };
             let Some((decltype_auto, constraint)) = self.s.trailing_return_placeholder(*t) else {
@@ -5967,7 +5973,13 @@ impl Parser<'_, '_> {
             } else {
                 let constraint = constraint.map(|(c, a)| (c, a, cloc));
                 let loc = if tloc.is_valid() { *tloc } else { at };
-                self.s.act_on_invented_template_param(loc, pack, constraint, pname, qualifier)
+                let constrained = constraint.is_some();
+                let ty =
+                    self.s.act_on_invented_template_param(loc, pack, constraint, pname, qualifier);
+                if constrained {
+                    self.s.note_invented_constraint_span(crefs);
+                }
+                ty
             };
             *t = self.s.replace_trailing_return_placeholder(*t, with);
         }
@@ -6165,6 +6177,7 @@ impl Parser<'_, '_> {
         // declaration, which knows (WP-1572).
         let watch = this.then(|| self.s.act_on_start_this_watch());
         self.type_id_constraint = Loc::INVALID;
+        self.type_id_constraint_refs = None;
         let mark = self.s.lambda_mark();
         let tloc = self.loc();
         let mut ty = self.parse_type_id_no_ctad().unwrap_or(QualType::ERROR);
@@ -6174,6 +6187,7 @@ impl Parser<'_, '_> {
         self.s.act_on_trailing_return_type(ty, mark);
         if !d.trailing_constraint.is_valid() {
             d.trailing_constraint = self.type_id_constraint;
+            d.trailing_constraint_refs = self.type_id_constraint_refs;
         }
         if let Some(w) = watch {
             let used = self.s.act_on_end_this_watch(w);
@@ -6350,11 +6364,12 @@ impl Parser<'_, '_> {
         self.parse_declarator_in_group(&ds, &mut d);
         let base = self.s.type_from_declspec(&ds);
         let base = self.s.apply_type_id_vector_attrs(base, &ds, warn_mode);
-        self.type_id_constraint = if ds.auto_constraint.is_some() && ds.constraint_loc.is_valid() {
-            ds.constraint_loc
-        } else {
-            d.trailing_constraint
-        };
+        (self.type_id_constraint, self.type_id_constraint_refs) =
+            if ds.auto_constraint.is_some() && ds.constraint_loc.is_valid() {
+                (ds.constraint_loc, ds.constraint_refs)
+            } else {
+                (d.trailing_constraint, d.trailing_constraint_refs)
+            };
         if ds.type_error || ds.tag_rejected {
             // "unknown type name" or "cannot be defined in" was reported:
             // the type-id is clang's invalid type, so a cast or trait of it
