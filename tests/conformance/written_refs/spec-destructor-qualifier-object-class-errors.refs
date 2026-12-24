@@ -1,0 +1,53 @@
+18:11-18:13  type  'B1' -> B1@15:8 in=N::B@18:7 routes=ord(::->B1@15:8)
+19:11-19:13  type  'B1' -> B1@15:8 in=N::C@19:7 routes=ord(::->B1@15:8)
+21:14-21:16  base  'B1' -> B1@15:8 in=NoQ@21:8 routes=ord(::->B1@15:8)
+21:18-21:20  base  'B2' -> B2@16:8 in=NoQ@21:8 routes=ord(::->B2@16:8)
+21:44-21:46  type  'B2' -> B2@16:8 found=B2@16:8 in=NoQ::N::B@21:40 how=injected
+22:14-22:16  base  'B1' -> B1@15:8 in=NoF@22:8 routes=ord(::->B1@15:8)
+22:18-22:20  base  'B2' -> B2@16:8 in=NoF@22:8 routes=ord(::->B2@16:8)
+22:44-22:46  type  'B2' -> B2@16:8 found=B2@16:8 in=NoF::N::C@22:40 how=injected
+23:16-23:18  base  'B1' -> B1@15:8 in=Other@23:8 routes=ord(::->B1@15:8)
+23:20-23:22  base  'B2' -> B2@16:8 in=Other@23:8 routes=ord(::->B2@16:8)
+23:46-23:48  type  'B1' -> B1@15:8 found=B1@15:8 in=Other::N::B@23:42 how=injected
+23:60-23:62  type  'B2' -> B2@16:8 found=B2@16:8 in=Other::N::C@23:56 how=injected
+24:14-24:16  base  'B1' -> B1@15:8 in=Int@24:8 routes=ord(::->B1@15:8)
+24:18-24:20  base  'B2' -> B2@16:8 in=Int@24:8 routes=ord(::->B2@16:8)
+25:30-25:31  type  'T' -> T@25:17 in=t@25:33
+25:38-25:39  expr  't' -> t@25:33 in=no_q@25:25
+25:41-25:42  nns  'N' -> N@17:11 in=no_q@25:25 def-only=dependent-object,base=unknown:ord(::->N@17:11) obj-lookup=dependent-object,base=unknown,name,replaceable:{<NoQ>}=different(NoQ::N)
+25:41-25:42  nns  'N' -> NoQ::N@21:30 spec=no_q<NoQ>@25:25
+25:44-25:45  type  'B' -> N::B@18:7 q=25:41 in=no_q@25:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)
+25:48-25:49  type  'C' -> N::C@19:7 q=25:41 tilde=25:47 in=no_q@25:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::C@19:7)
+25:48-25:49  type  'C' -> (unresolved) spec=no_q<NoQ>@25:25
+26:20-26:23  type  'NoQ' -> NoQ@21:8 in=(anonymous)@26:25 routes=ord(::->NoQ@21:8)
+26:15-26:19  spec-target  'no_q' -> no_q@25:25 in=no_q<NoQ>@25:25
+27:30-27:31  type  'T' -> T@27:17 in=t@27:33
+27:38-27:39  expr  't' -> t@27:33 in=no_f@27:25
+27:41-27:42  nns  'N' -> N@17:11 in=no_f@27:25 def-only=dependent-object,base=unknown:ord(::->N@17:11) obj-lookup=dependent-object,base=unknown,name,replaceable:{<NoF>}=different(NoF::N)
+27:41-27:42  nns  'N' -> NoF::N@22:30 spec=no_f<NoF>@27:25
+27:44-27:45  type  'B' -> N::B@18:7 q=27:41 in=no_f@27:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)
+27:44-27:45  type  'B' -> (unresolved) spec=no_f<NoF>@27:25
+27:48-27:49  type  'C' -> N::C@19:7 q=27:41 tilde=27:47 in=no_f@27:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::C@19:7)
+27:48-27:49  type  'C' -> NoF::N::C@22:40 spec=no_f<NoF>@27:25
+28:20-28:23  type  'NoF' -> NoF@22:8 in=(anonymous)@28:25 routes=ord(::->NoF@22:8)
+28:15-28:19  spec-target  'no_f' -> no_f@27:25 in=no_f<NoF>@27:25
+29:31-29:32  type  'T' -> T@29:17 in=t@29:34
+29:39-29:40  expr  't' -> t@29:34 in=other@29:25
+29:42-29:43  nns  'N' -> N@17:11 in=other@29:25 def-only=dependent-object,base=unknown:ord(::->N@17:11) obj-lookup=dependent-object,base=unknown,name,replaceable:{<Other>}=different(Other::N)
+29:42-29:43  nns  'N' -> Other::N@23:32 spec=other<Other>@29:25
+29:45-29:46  type  'B' -> N::B@18:7 q=29:42 in=other@29:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)
+29:45-29:46  type  'B' -> Other::N::B@23:42 spec=other<Other>@29:25
+29:49-29:50  type  'C' -> N::C@19:7 q=29:42 tilde=29:48 in=other@29:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::C@19:7)
+29:49-29:50  type  'C' -> Other::N::C@23:56 spec=other<Other>@29:25
+30:21-30:26  type  'Other' -> Other@23:8 in=(anonymous)@30:28 routes=ord(::->Other@23:8)
+30:15-30:20  spec-target  'other' -> other@29:25 in=other<Other>@29:25
+31:35-31:36  type  'T' -> T@31:17 in=t@31:38
+31:43-31:44  expr  't' -> t@31:38 in=not_class@31:25
+31:46-31:47  nns  'N' -> N@17:11 in=not_class@31:25 def-only=dependent-object,base=unknown:ord(::->N@17:11) obj-lookup=dependent-object,base=unknown,name,replaceable:{<Int>}=different(Int::N)
+31:46-31:47  nns  'N' -> Int::N@24:30 spec=not_class<Int>@31:25
+31:49-31:50  type  'B' -> N::B@18:7 q=31:46 in=not_class@31:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)
+31:49-31:50  type  'B' -> Int::N::B@24:40 spec=not_class<Int>@31:25
+31:53-31:54  type  'B' -> N::B@18:7 q=31:46 tilde=31:52 in=not_class@31:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)
+31:53-31:54  type  'B' -> Int::N::B@24:40 spec=not_class<Int>@31:25
+32:25-32:28  type  'Int' -> Int@24:8 in=(anonymous)@32:30 routes=ord(::->Int@24:8)
+32:15-32:24  spec-target  'not_class' -> not_class@31:25 in=not_class<Int>@31:25

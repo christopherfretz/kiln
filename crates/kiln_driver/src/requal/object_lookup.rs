@@ -39,6 +39,8 @@ pub(super) fn check(
         return Ok(());
     }
     if is_open(site) {
+        // No program is known to lead here: the access of an open object is
+        // dependent in the pattern (WP-5792), and refused above.
         return Err(R::DependentMemberQualifier);
     }
     if site.site == DefOnlySite::TemplatedClass && site.contradicts_definition() {
@@ -466,6 +468,23 @@ template <class T> struct C : B { int g() { return this->B::m(); } };
             };
             assert_eq!(asked(true), Ok(()));
             assert_eq!(asked(false), Err(RequalReason::NoEvidence));
+        });
+    }
+
+    /// No program is known to lead there: an access that the site calls open
+    /// is dependent in the pattern, and its location refuses it before.
+    #[test]
+    fn an_open_site_is_refused_without_the_location_of_its_access() {
+        let src = "\
+namespace N { struct B { int m(); }; }
+template <class T> int f() { struct L : T, N::B {} l; return l.N::B::m(); }
+template <class T> int g() { struct L : N::B {} l; return l.N::B::m(); }
+";
+        with_session("open", src, |session| {
+            session.dependent_member_access_locs.set(Box::default()).unwrap();
+            let sites: Vec<_> =
+                session.ast.written_refs.object_sites().map(|(id, _)| check(session, id)).collect();
+            assert_eq!(sites, [Err(RequalReason::DependentMemberQualifier), Ok(())]);
         });
     }
 }

@@ -749,9 +749,11 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 10 also requires lexical namespace lookup for block-scope
 /// using-directives (WP-4655).
 /// Version 11 is WP-5556's. Version 12 also requires the unqualified
-/// lookup of a template's defaulted comparison (WP-5557).
-const VERSION: u32 = 12;
-const EVAL_POLICY_VERSION: u32 = 12;
+/// lookup of a template's defaulted comparison (WP-5557). Version 18 also
+/// requires the lookup of a member access's qualifier in the object's class
+/// at the instantiation (WP-5792).
+const VERSION: u32 = 18;
+const EVAL_POLICY_VERSION: u32 = 18;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

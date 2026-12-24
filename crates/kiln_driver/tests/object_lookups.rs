@@ -183,7 +183,8 @@ fn a_typedef_as_first_name() {
 
 /// Every outcome on an object of dependent type (`d`) and of a local class
 /// (`l`): the class has no such name, the same entity, another one (a class,
-/// a typedef, a type that is no class), and two bases that disagree.
+/// a typedef, a type that is no class), and two bases that disagree. The
+/// last two are errors, as in Clang 19 and 22, and keep their rows.
 const OUTCOMES: &str = "\
 namespace legacy { struct B { int m() { return 4; } }; }
 struct OB { int m() { return 50; } };
@@ -205,16 +206,16 @@ int main() { return ns(None{}) + ns(Other{}) + ty(None{}) + ty(SameBase{}) + ty(
 
 #[test]
 fn outcomes() {
-    expect(
-        "object_lookup_outcomes",
-        OUTCOMES,
-        &[
-            "13 legacy: <None>=not-found; <Other>=different(Other::legacy)",
-            "14 Base: <NoScope>=different(NoScope::Base); <None>=not-found; \
-             <SameBase>=same(legacy::B); <Two>=ambiguous",
-            "15 legacy: <Derived>=not-found",
-        ],
-    );
+    let want = [
+        "13 legacy: <None>=not-found; <Other>=different(Other::legacy)",
+        "14 Base: <NoScope>=different(NoScope::Base); <None>=not-found; \
+         <SameBase>=same(legacy::B); <Two>=ambiguous",
+        "15 legacy: <Derived>=not-found",
+    ];
+    let stds = &["17", "20", "23"];
+    each_mode_with(stds, &[], 2, "object_lookup_outcomes", OUTCOMES, |fe, what| {
+        assert_eq!(sites(fe), want, "{what}");
+    });
 }
 
 /// A class without a dependent base: a member class that an explicit
@@ -225,7 +226,7 @@ const MEMBER_CLASS: &str = "\
 namespace legacy { struct B { int m() { return 4; } }; }
 struct OB { int m() { return 50; } };
 template <class T> struct A { struct K : legacy::B {}; int f() { K k; return k.legacy::B::m(); } };
-template <> struct A<int>::K : legacy::B { struct legacy : OB { typedef OB B; }; };
+template <> struct A<int>::K : legacy::B, OB { struct legacy { typedef OB B; }; };
 template <class T> struct C { struct K : legacy::B {}; int f() { K k; return k.legacy::B::m(); } };
 template <class T> struct D { struct K : legacy::B {}; int f() { K k; return k.legacy::B::m(); } };
 template <class T> int l(T) { struct L : legacy::B {} l; return l.legacy::B::m(); }
@@ -258,8 +259,8 @@ fn a_member_class_without_a_dependent_base() {
     });
 }
 
-/// What the record does not cover: `operator->`, a template-id as first
-/// component, a destructor name. Each instantiated site says so, and the
+/// What the record does not cover: `operator->` and a template-id as first
+/// component. Each instantiated site says so, and the
 /// queries refuse. `decltype(...)::` is no name, so it is no site.
 const NOT_COVERED: &str = "\
 namespace legacy { struct B { int m() { return 4; } }; template <class T> struct X { int m() { return 4; } }; }
@@ -1284,7 +1285,8 @@ template <class T> int g(T) { struct L : T, legacy::B {} l; return l.legacy::B::
 template <class T> struct A { struct K : legacy::B {}; int f() { K k; return k.legacy::B::m(); } };
 template <class T> int d(T t) { return t.legacy::B::m(); }
 template <class T> void z(T *t) { t->legacy::B::~B(); }
-inline int here() { legacy::B b; z(&b); return g(None{}) + A<int>{}.f(); }
+template <class T> int arr() { T a[1]; return a->legacy::B::m(); }
+inline int here() { legacy::B b; z(&b); return g(None{}) + A<int>{}.f() + arr<legacy::B>(); }
 ";
     let use_of = "int use() { return g(Other{}) + here(); }\n";
     std::fs::write(dir.join("h.h"), body).unwrap();
@@ -1313,6 +1315,7 @@ inline int here() { legacy::B b; z(&b); return g(None{}) + A<int>{}.f(); }
                 "templated-class,base=yes,name:{<None>}=not-found;\
                  {<Other>}=different(Other::legacy)",
                 "templated-class,base=no,name,replaceable:{<int>}=not-found",
+                "dependent-object,base=unknown,name,replaceable:{<legacy::B>}=not-found",
                 "dependent-object,base=unknown,name,replaceable:incomplete(not-known)",
             ],
             "{level}"

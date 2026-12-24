@@ -2973,11 +2973,15 @@ architecture enforcing **Invariant I**:
        C++26 `std::meta::info` values across `P` and `P'` under `R` (`Null`,
        `Type` preserving top-level alias/typedef identity per `[expr.reflect]/6`,
        `Decl`/`Namespace`/`NamespaceAlias`, `Template`, `Value`/`Object`,
-       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and populated
-       `DataMemberSpec`), failing closed (`ReferentUnmapped`) only for
-       unpopulated Oven-only `DataMemberSpec` handles (not mirrored into
-       `ReflectionTable::dms` under `-fsyntax-only`) and base-specifier or
-       unattached `Annotation` handles.
+       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and
+       `DataMemberSpec`), failing closed (`ReferentUnmapped`) for an entity
+       `R` does not map, a base-specifier, unattached or unevaluated
+       `Annotation`, nesting past the depth cap, and a `DataMemberSpec`
+       whose description is not in `ReflectionTable::dms`. Every finished
+       parse has all its descriptions there: under `-fsyntax-only`, with
+       errors, after a PCH restore and in an importer (WP-5663,
+       `crates/kiln_driver/tests/reflected_entity.rs`). The table is empty
+       only while a parse runs, or after a caller replaced it.
     2. **`R-layout` (`SealedLayoutCache` + trait evaluator + `layout_lint`):**
        `Sema`'s `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs`
        behind one private wrapper (`SealedLayoutCache`, transparent `Snap` impl
@@ -15257,6 +15261,28 @@ classification for the supported patterns.
   (`WB::f`). A specialization whose class has no `acme` adds no
   qualifier rows (WP-3406;
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`).
+  Objects of an open local or member class (spec/sema-templates.md, "The
+  first name of a member access's qualifier") and what an `operator->`
+  returns have the same rows. So has the destructor form
+  `t->acme::B::~B()`: `acme`, the first `B` (resolved entries) and the
+  destroyed type `B` (WP-5792;
+  `tests/conformance/written_refs/spec-member-qualifier-open-class.cpp`).
+- **The first component found again as the same entity.** When the open
+  class has the name `N` and it names what the definition found (`l.B1::m()`
+  with `B1` the injected-class-name of a base), the first component gets a
+  row naming that entity, with `how` `Member`, and **without** `routes` and
+  `udir`: the instantiation found the name in the class, so no scope,
+  using-declaration or using-directive of the definition brought it in, and
+  a reader that asks whether one is used must not take this row for a use.
+  Every other row whose lookup was unqualified or qualified has its routes.
+  The rows without routes are thus the first component of a member
+  qualifier found in the object's class (same entity or another; the
+  latter as every `Member` row) and nothing after it in the qualifier:
+  later components are looked up in what the one before them names and are
+  recorded only if they name something else. For an object of dependent type
+  (`T`) only the row for another entity is recorded, not yet the one for the
+  same; a destructor name has both for every object
+  (`Sema::note_written_spec_root_in_class`; WP-5792).
 - **The using-directive.** Ordinary unqualified lookup of a dependent
   name runs at the pattern's definition ([temp.dep.candidate]/1,
   [temp.res.general]/1); only argument-dependent lookup runs at the
@@ -17183,6 +17209,7 @@ instantiated. The found set is that result.
 | a friend function template specialization with dependent arguments or type (`friend void f<>(T);`, `friend void n::f<T>(T);`, §18.4) | the function templates ordinary or qualified lookup of the name found at the definition | none: closed, each instantiation matches one of them ([temp.friend]/1.3) |
 | one visible `f` with argument-dependent lookup suppressed (a block-scope declaration, a class member), one member found by `this->a(t)` | no set: resolved at the definition, the entry has its entity | |
 | `this->a(t)`, `C::a(t)`, `a(t)` (implicit `this`), `this->mt(t)`, `this->template mt<T>(t)`: members of the current instantiation (`CXXDependentScopeMemberExpr`, or an overloaded member access) | class member lookup in the current instantiation: members of the pattern class and its non-dependent bases | none when the class searched has no dependent base, or declares the name itself (its declaration set is the result, a base's member of the name is hidden, [class.member.lookup]/2; a using-declaration of a non-dependent base's member counts, one of a dependent base's member does not; WP-3450); else `DEPENDENT_BASE`: the instantiation looks the name up again, and a different result is ill-formed ([temp.dep.type]/6; not diagnosed, §18.12.6) |
+| `x.N::B::m`, where the object's class is known but open, so that the instantiation looks `N` up again in it (spec/sema-templates.md, "The first name of a member access's qualifier"; WP-5792) | class member lookup in the class the definition's `N::B` names; no set (`None`) when that finds nothing, or when the definition cannot tell | `DEPENDENT_BASE`: the instantiation can search another class |
 | a name a dependent using-declarator introduces (`using B<T>::bm; ... bm(t)`) | the class's lookup result, the `UnresolvedUsingValue` an element | `UNRESOLVED_USING`: what it names exists per specialization only |
 | `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
 | a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; recorded unconditionally for `co_await`, WP-3805, and for binary `->*` folds, WP-3842, even when written operands are non-overloadable) | `ADL` |
@@ -17273,7 +17300,8 @@ specialization to its template. A row whose `how` is `Both` is from
 `S` too. Exceptions, each visible to the client: an ill-formed
 specialization (kiln's two-phase recovery selects a declaration found
 after an error, spec/sema-templates.md §3.5), `DEPENDENT_BASE` (a member
-of a dependent base), `UNRESOLVED_USING`, a `SPEC_BUILTIN` row (a built-in
+of a dependent base, or of another class that the qualifier names in the
+specialization), `UNRESOLVED_USING`, a `SPEC_BUILTIN` row (a built-in
 operator selects no declaration, §18.13.6), an `operator` row whose `how`
 is `Member` (a member operator function, a function call operator or a
 surrogate's conversion function is looked up in the operand's class at
@@ -18433,6 +18461,136 @@ reasons in the driver's `written_ref_keys` unit tests; the formed record's
 rollback, drop path and validation in `kiln_ast`
 (`formed_records_follow_rollback_drop_and_validate`) and its module image
 carriage in `kiln_sema` (`formed_records_round_trip_and_validate`).
+
+#### 18.12.11 The entity of a reflection value (WP-5663)
+
+`Ast::reflected_entity(id) -> ReflectedEntity` gives what a reflection
+value designates ([expr.reflect]; spec/reflection.md §2.2), as identities
+a client can compare with a row (§18.2) or write. The id comes from a
+`Scalar::Reflection`: a template argument (`Gen<^^legacy::T>`), a
+`constexpr std::meta::info` variable, an element of a constant. It reads
+the finished tables only: nothing is recorded for it, and no PCH or
+module image format knows it.
+
+| answer | for |
+|---|---|
+| `Entity { entity, template }` | a declaration, namespace, namespace alias (the alias), template or concept; `^^::` is the translation unit. `template` is the primary template when `entity` is a function or variable template specialization, a partial specialization's or an explicit one included |
+| `Type(q)` | every type, as the reflection holds it: a top-level alias is kept |
+| `Part { owner, part }` | `Base(i)`: a direct base-specifier of the class; `Param(i)`: a parameter of the function (`parameters_of`), pack elements counted one by one in an instance; `Annotation { on, ordinal }`: an annotation `on` the owner itself (`Entity`), its `Base(i)` or its `Param(i)`, at `ordinal` among those of that place over all declarations of the owner, first to latest |
+| `Value(c)` | `reflect_constant` of a value: the constant |
+| `Object(c)` | an object: the pointer constant that designates it. `reflect_object(v)`, `reflect_constant(&v)` and `^^v` are three reflections and have three answers |
+| `MemberSpec(m)` | a `data_member_spec` result: `reflections.dms(m)` has the type, name (`None`: an unnamed bit-field), alignment, width, `[[no_unique_address]]` and annotations |
+| `Null` | the null reflection, or an id the table did not hand out |
+
+`Ast::type_entity(q) -> Option<TypeEntity>` gives the declaration a type
+names, qualifiers ignored: the class, enumeration or class template
+specialization, with its `template`; for an alias the alias, never its
+target; for an alias template specialization, which has no declaration,
+the alias template in both fields. `None` for `int`, `S *`, `S &`, arrays
+and function types, and for a dependent type that is no alias and not the
+injected-class-name: `T`, `typename T::x`, `TO<T>`.
+
+**Comparing with a row.** Every `DeclId` in an answer is an entity key
+(§4.4, "The entity key"). A row's `entity` and `found` are what lookup
+found: `ff` in `ff(1)` may name a later redeclaration, or the entity's
+key may be a friend of a class template that declared it first (three
+different ids for one function), `&O::ua` names an anonymous union's
+member through its `IndirectField` while the reflection holds the member,
+and a row that redeclares or befriends a template (`template<class T>
+struct TO;`, `template<class U> friend struct TO;`, `template<class T>
+void ft(T) { }`, `template<class T> int S::sv = 0;`, a repeated
+`template<class T> using AT = ...;`) has the template's pattern as its
+entity while the reflection holds the template. Compare through
+`Ast::reflected_key(d)`, which looks through all of these, never the raw
+row id.
+
+An answer computed in a template's own body from
+`std::meta::access_context::current()` can have the template's pattern, or
+a class template partial specialization, as its `entity` or `owner`. No
+`^^` gives either: in a template's body `^^ft` is the template, and `^^W`
+of the class's own name is dependent and has no value. That scope is not
+dependent: in `template<class T> void ft(int p)` it is the pattern of
+`ft`, and the first of its `parameters_of` has that pattern as its
+`owner`. It is another reflection than `^^ft`, so the answer keeps the
+pattern. A row names the template for both, so to compare an answer with a
+row pass its `entity` and `owner` through `reflected_key` as well. No
+other answer is changed by that.
+
+**Comparing two answers.** `reflected_key` is for a comparison with a row
+only. Two answers are compared with each other, and an answer is written,
+by their fields as they are, unmapped: `reflected_key` gives a class
+template and all its partial specializations one identity. With
+`template<class T> struct W : B`, `struct W<T *> : B` and
+`struct W<T &> : B2`, the first base of each is `Base(0)` of three
+different `owner`s, which `reflected_key` would make one; the same holds
+for the annotations of partial specializations. No row names a base or an
+annotation, so no row rule below maps the `owner` of either.
+
+In the row rules below, `entity` and `owner` stand for the mapped ones:
+
+- `Entity`: `entity == reflected_key(row.entity)`, and with a `template`
+  also `template == reflected_key(row.found)`. A row that targets a
+  specialization of a function or variable template (`template<> void
+  ft<char>(char);`, `template void ft<int>(int);`, `friend void
+  ft<int>(int);`, `template<> int vt<char>;`) has the template as its
+  entity and no `found`: `template == reflected_key(row.entity)` says that
+  it names the template, not which specialization;
+- `Type(q)`: `type_entity(q).is_named_by(reflected_key(row.entity))`. This
+  is the one rule for types: true when the row names the type's entity or
+  its template. Neither the row's role nor its `found` tells which of the
+  two a row has, the spelling does: with template arguments it is the
+  template (`TO<int>::s`, `struct B : TO<int>`), as the
+  injected-class-name the specialization (`D::TO::s` with `struct D :
+  TO<int>`, `struct B : D::TO`, `^^TO` inside `struct Z : TO<int>` or
+  inside `template<> struct TO<char>`), and both occur under the roles
+  `Base`, `MemInit`, `Nns`, `Elaborated` and `UsingDecl`. A match on the
+  template says "this row names the type's template": the arguments, like
+  the qualifiers, are compared through `q`. The injected-class-name inside
+  the primary template or a partial specialization (`template<class T>
+  struct TO<T &> { TO *self; };`) names the template `TO` in this sense,
+  not which partial specialization. The type of `self` is the pattern's or
+  the partial specialization's own, and `type_entity` gives it that
+  template too, through the same lookup as `reflected_key`. Two types are
+  compared with each other by `q`: two specializations of one alias
+  template have equal `type_entity`s, as do `S` and `const S`;
+- `Param(i)` of `owner`: each declaration of a function has its own
+  `ParmVar`s and a row names one of them, so the way is from the row to
+  the part: row entity `p` is that parameter when `decls.param(p).index`
+  is `i` and `reflected_key` of its context is `owner`. Rows of a template's
+  pattern name the pattern's parameters, which a pack shifts. The other
+  parts have no row.
+
+A row in a template's pattern names the pattern's entities, an argument
+of an instance the instance's. An entity nobody wrote (`^^::`, an unnamed
+class, an implicit member, a result of `substitute`) has an answer and no
+row. The key is for identity only: linkage, attachment and the other
+properties are those of the redeclaration chain (`Ast::first`, §4.4).
+
+**Limits.**
+
+- An alias under a qualifier of its own is not kept
+  (`Ast::reflection_type`): with `using TS = S;`, the row of `^^const TS`
+  names `TS` and the answer's type entity is `S`.
+- A row on a constructor's or destructor's name (`using TO<int>::TO;`,
+  `p->~TO()`) has that function as its entity and does not name the type.
+  A destructor's name has a second row of role `Type` that does (§18.4).
+- An attribute before several declarators (`[[=1]] int a, b;`) is one
+  annotation. Its `owner` is the entity of the first declarator, also when
+  it is an element of `annotations_of(^^b)`.
+- Two refusals: `dms(m) == None` (a query while the parse runs, or a
+  table a caller replaced), and an annotation with ordinal `None`: it is
+  in no list, because an explicit specialization dropped or replaced the
+  annotations instantiated from the pattern after it was reflected. A
+  parameter's annotation is replaced: `annotations_of` of the parameter
+  then lists a new one with the same value, so the refusal does not say
+  that the place has no annotation.
+- No id in an answer is stable across parses. Declarations have
+  `decl_identity_key` (§18.12.10); constants, types and descriptions are
+  written by their content.
+- Constant time without allocation, except that an annotation is searched
+  for among those of its owner's declarations, bases or parameters.
+
+Tests: `crates/kiln_driver/tests/reflected_entity.rs`.
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
@@ -24761,7 +24919,12 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   scanned/failed nested-name-specifier entries all retain the recorded
   `UsingShadow` in `found`), concept names (concept-ids and type-constraints
   retain the recorded `UsingShadow` in `found`), and unscoped enumerators
-  (WP-4536, WP-5214, WP-5497);
+  (WP-4536, WP-5214, WP-5497). A `using enum` shadow ([enum.udecl]/1) that
+  is a member of a scope the unqualified walk visits is a route like a
+  using-declaration's, whether its enumeration is scoped, unscoped or a
+  class member: `Route::found` is the shadow, and the scope, steps and
+  flags are those of `using E::a;` in its place, at block scope too
+  (WP-5587);
 - a resolved, unqualified, non-member, non-built-in written name in role
   `Type`, `Nns` (type or template component), `Template`, `Base`, `Concept`,
   `MemInit`, or `Expr` naming a namespace-scope variable (`Var`), namespace-scope
@@ -24901,7 +25064,8 @@ their routes; WP-5523; the components that lost their routes by this rule
 have definition-only routes instead, §18.16.9),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
-(including `using enum` of a scoped enumeration) stay `NotInScope`.
+that are named through the enumeration (`E::a`), inside its own definition, or
+by class lookup through a member `using enum`, stay `NotInScope`.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -25596,7 +25760,14 @@ performs lookup or instantiates a declaration.
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
   A `using enum` introducer ([enum.udecl]) has no declaration identity
-  key, so a binding through it is `Unknown`.
+  key, so a binding through it is `Unknown`. The reasons are:
+
+  | reason | when |
+  |---|---|
+  | `NoBinding` | the row has no recorded binding, or its tokens are inexact |
+  | `MissingOrigin` | the lookup kept no route to the raw declaration, as for a class member that class lookup found |
+  | `Ambiguous` | the recorded lookup was ambiguous |
+  | `Unkeyable(d)` | `d`, a declaration on the route, has no identity key; for a name that an unqualified or qualified namespace lookup or a block found through `using enum`, `d` is the using-enum-declaration (WP-5587) |
 
 Every name role uses complete, unambiguous route evidence for the
 winner. Ordinary unqualified lookup and qualified lookup can both find
@@ -26465,15 +26636,17 @@ nothing. `Ambiguous`: two bases disagree ([class.member.lookup]/6).
 (the definition's name is a template parameter or a class of the pattern).
 `NotLookedUp`: the site is `Rooted`.
 Access is not looked at: a private member counts as found. The answer is the
-one `Sema::lookup_object_class_qualifier` gives after the access is formed
-and its object's class complete. The recorder instantiates and completes
+one `Sema::lookup_substituted_object_qualifier` gives after the access is
+formed and its object's class complete. The recorder instantiates and completes
 nothing and changes no binding. `NotFound`, `Same` and `NotLookedUp` all
 mean that the call uses what the definition context found
 (`ObjectLookupOutcome::keeps_definition`).
 
 **What the rows do not say.** It is a gap of the site, never `NotFound`:
 `NOT_KNOWN` (the class is incomplete, the object is reached through an
-overloaded `operator->` (WP-5875), or the first component is no plain name),
+overloaded `operator->` or is an array (`a->N::B::m()`), which the binding
+itself handles (spec/sema-templates.md), or the first component is no plain
+name),
 `NO_SPECIALIZATION` (the lookup ran for a signature that is being deduced, an
 alias, a default argument or a constraint), `NO_ACCESS` (the member access
 could not be tied to the site) and `NOT_CARRIED` (a module image or its
@@ -26553,12 +26726,12 @@ with an explicit specialization:
 
 | the member | compiler | `l.legacy::Base::m()` | `l.acme::Base::m()` | `l.::acme::Base::m()` |
 |---|---|---|---|---|
-| `acme` | clang 22 and 19 | d | m | d |
-| `acme` | g++ 14 and 16, kiln | d | d | d |
-| `legacy` | clang 22 and 19 | m | d | d |
-| `legacy` | g++ 14 and 16, kiln | d | d | d |
+| `acme` | clang 22 and 19, kiln | d | m | d |
+| `acme` | g++ 14 and 16 | d | d | d |
+| `legacy` | clang 22 and 19, kiln | m | d | d |
+| `legacy` | g++ 14 and 16 | d | d | d |
 
-For an object of type `T` kiln answers as clang.
+kiln answers as clang since WP-5792.
 
 A respelling can make the object's class be asked for another name than the
 written one: with another first component (`l.In::` to `l.acme::In::`), or
@@ -26616,7 +26789,7 @@ dependent object is refused as `DependentMemberQualifier`, like the others.
 
 **Carriage.** PCH snapshots carry the sites
 (`WrittenRefsSection::object_sites`, `FORMAT_VERSION` 366) and module
-declaration images do (`object_sites` in `refs`, `IMAGE_VERSION` 302); the
+declaration images do (`object_sites` in `refs`, `IMAGE_VERSION` 314); the
 unit that reads them adds the rows of its own instantiations. A section with
 an entry out of range or out of order, one that is no first qualifier
 component or whose form disagrees with its leading `::`, an unknown word, or a row that is repeated or malformed is

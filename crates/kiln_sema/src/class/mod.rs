@@ -176,7 +176,7 @@ pub(crate) use construct::ConstructSite;
 pub(crate) use ctor_select::InitStyle;
 pub(crate) use ctorinit::MemInitState;
 pub(crate) use member_expr::MemberRef;
-pub(crate) use object_qualifier::ObjectClassQualifier;
+pub(crate) use object_qualifier::{ObjectClassQualifier, PatternObject};
 pub(crate) use special::{
     CtorCall, DeletedAs, DiagSites, InitEntity, SpecialState, SynthContext, SynthKind,
 };

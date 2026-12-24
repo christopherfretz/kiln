@@ -3,6 +3,8 @@
 //! of a member access's qualifier", WP-5792).
 
 use kiln_ast::decl::DeclKind;
+use kiln_ast::ids::NnsId;
+use kiln_ast::types::TypeView;
 use kiln_ast::{DeclId, QualType};
 use kiln_source::symbol::Symbol;
 
@@ -33,6 +35,26 @@ pub(crate) enum ObjectClassQualifier {
     NotKnown,
 }
 
+/// The object of a member access in a template's pattern, for the lookup
+/// of its qualifier's first component in the instantiation
+/// ([`Sema::pattern_object`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PatternObject {
+    /// A known class: the definition's qualifier stands.
+    Known,
+    /// Type-dependent, no class known.
+    Dependent,
+    /// A member or local class of the template: known, but another one in a
+    /// specialization ([`Sema::is_open_object_class`]).
+    Class,
+    /// The same for `x` of `x->` when `x` itself has the class.
+    ArrowClass,
+    /// A class template specialization written out (`C<T>`, `C<T *>`; the
+    /// type as written): the current instantiation inside the template or
+    /// partial specialization that it names.
+    Spec(QualType),
+}
+
 impl Sema<'_, '_> {
     /// Looks up `name`, the first name of a member access's qualifier, in
     /// the class of an object of type `obj` (the pointee for `->`)
@@ -55,10 +77,45 @@ impl Sema<'_, '_> {
         let Some(def) = self.ast.definition(rec) else {
             return ObjectClassQualifier::NotKnown;
         };
+        // Defensive: a class that still has such a base is asked again by the
+        // instantiation that knows it.
         if self.has_dependent_bases_fail_closed(def, 0) {
             return ObjectClassQualifier::NotKnown;
         }
+        self.lookup_qualifier_in_class(def, name)
+    }
+
+    /// [`Sema::lookup_object_class_qualifier`] for the object of a member
+    /// access that is being substituted, whose class `c` may be one of a
+    /// template that is still to be instantiated (a local class in a
+    /// generic lambda, `struct L : T`, once `T` is known): unless another
+    /// instantiation can change the answer ([`Sema::is_open_object_class`]),
+    /// it is the class's.
+    pub(crate) fn lookup_substituted_object_qualifier(
+        &self,
+        obj: QualType,
+        name: Symbol,
+    ) -> ObjectClassQualifier {
+        match self.lookup_object_class_qualifier(obj, name) {
+            ObjectClassQualifier::NotKnown => {}
+            known => return known,
+        }
+        let Some(c) = self.plain_object_class(obj, false) else {
+            return ObjectClassQualifier::NotKnown;
+        };
+        match self.ast.definition(c) {
+            Some(def) if !self.is_open_object_class(c, None) => {
+                self.lookup_qualifier_in_class(def, name)
+            }
+            _ => ObjectClassQualifier::NotKnown,
+        }
+    }
+
+    /// `name` before `::` in the class defined by `def`, whose bases are
+    /// all known.
+    fn lookup_qualifier_in_class(&self, def: DeclId, name: Symbol) -> ObjectClassQualifier {
         let found = self.lookup_in_class(def, name, LookupKind::Nested);
+        // Defensive: forming the specifier from the same result diagnoses it too.
         if found.ambiguity.is_some() || self.is_ambiguous_nested_lookup(&found) {
             return ObjectClassQualifier::Ambiguous(found);
         }
@@ -66,16 +123,201 @@ impl Sema<'_, '_> {
             Some(&d) => {
                 ObjectClassQualifier::Found { entity: self.qualifier_name_entity(d), found }
             }
-            // A member declared later may still be named `name`.
+            // A member declared later may still be named `name`. Defensive: the
+            // callers treat `NotKnown` and `NotFound` alike.
             None if self.is_being_defined(def) => ObjectClassQualifier::NotKnown,
             None => ObjectClassQualifier::NotFound,
         }
+    }
+
+    /// Whether the first name of the qualifier of `x.N::m` (`arrow`:
+    /// `x->N::m`), with `x` of type `bt`, is looked up again in the object's
+    /// class at instantiation although that class is known: `x` is of a
+    /// member or local class of a template in which the instantiation can
+    /// find another `N` ([`Sema::is_open_object_class`]). `qual` is the
+    /// qualifier as the definition resolved it. An object of a type that
+    /// names no class yet (`T`) is not this query's.
+    pub(crate) fn object_class_qualifier_open(
+        &self,
+        bt: QualType,
+        arrow: bool,
+        qual: NnsId,
+    ) -> bool {
+        let Some(c) = self.plain_object_class(bt, arrow) else { return false };
+        let mut root = qual;
+        while let Some(p) = self.ast.types.nns_prefix(root) {
+            root = p;
+        }
+        // `::N::m`, `TB<int>::m`, `decltype(e)::m`: no name that the class is
+        // searched for again.
+        self.nns_component_decl(root).is_some_and(|n| self.is_open_object_class(c, Some(n)))
+    }
+
+    /// What the class of the object of `x.N::m` (`arrow`: `x->N::m`), with
+    /// `x` of type `bt` in a template's pattern, is to the lookup of `N` in
+    /// an instantiation.
+    ///
+    /// `x->` on a class object `x` is decided by the class of `x`, not by
+    /// what its `operator->` returns (as clang's
+    /// `ActOnStartCXXMemberReference`): the current instantiation keeps the
+    /// definition's `N`, any other object is looked up again.
+    pub(crate) fn pattern_object(&self, bt: QualType, arrow: bool) -> PatternObject {
+        let t = &self.ast.types;
+        let of_class = arrow && !t.is_pointer(bt);
+        // As written: canonical arguments do not name the parameters.
+        let obj = if arrow && !of_class { self.pointee_sugared(bt).unwrap_or(bt) } else { bt };
+        if !t.is_dependent(obj) {
+            return PatternObject::Known;
+        }
+        if t.as_record(obj).is_some() {
+            // `None`: the current instantiation (`*this`, an object of the
+            // enclosing class or of a friend's).
+            return match self.plain_object_class(obj, false) {
+                Some(_) if of_class => PatternObject::ArrowClass,
+                Some(_) => PatternObject::Class,
+                None => PatternObject::Known,
+            };
+        }
+        let canon = t.canonical(obj);
+        let spec = [obj, canon].into_iter().any(|ty| {
+            matches!(t.view(ty.ty()), TypeView::TemplateSpecialization { name, .. }
+                if t.template_decl(name).is_some_and(|d| self.kind_of(d) == DeclKind::ClassTemplate))
+        });
+        if spec { PatternObject::Spec(obj) } else { PatternObject::Dependent }
+    }
+
+    /// Whether the current context is in class `c`, or in a friend defined in
+    /// it (whose own context is the namespace).
+    pub(crate) fn encloses_with_friends(&self, c: DeclId) -> bool {
+        let c = self.ast.first(c);
+        let mut cur = Some(self.ctx);
+        for _ in 0..10_000 {
+            let Some(d) = cur else { return false };
+            if self.ast.first(d) == c {
+                return true;
+            }
+            // A specialization of a friend template: the template is in `c`.
+            let d = self.ast.spec_info(d).map_or(d, |(_, i)| i.template);
+            cur = self.ast.decls.lexical_ctx(d);
+        }
+        false
+    }
+
+    /// The class an object of type `bt` (its pointee for `arrow`) has, when
+    /// its type is a class that is neither a template's pattern nor a
+    /// specialization.
+    pub(crate) fn plain_object_class(&self, bt: QualType, arrow: bool) -> Option<DeclId> {
+        let t = &self.ast.types;
+        let obj = if !arrow {
+            bt
+        } else if t.is_pointer(bt) {
+            t.pointee(bt)?
+        } else {
+            // Defensive: the elements of a vector or `_Complex` are no class.
+            t.element(bt).filter(|_| t.is_array(bt))?
+        };
+        match t.view(t.canonical(obj).ty()) {
+            TypeView::Record(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Whether a specialization can find another entity than the definition
+    /// does for a name looked up in class `c`, the class of a member
+    /// access's object ([temp.dep.type]): `c` is declared in a template, is
+    /// not the current instantiation here (`self.ctx` is not in it), and
+    ///
+    /// - is incomplete, or
+    /// - is (or is nested in) a named member class of a class template, which
+    ///   can be explicitly specialized ([temp.dep.type]/10.3,
+    ///   [temp.expl.spec]/1), or
+    /// - has a base, at any depth, that is dependent or itself such a class.
+    ///
+    /// A complete local class without such a base has the same members in
+    /// every instantiation: the definition's lookup is final. `name`, if
+    /// known, is what the definition found: a member that a local class
+    /// declares itself hides the bases' ([class.member.lookup]/4).
+    pub(crate) fn is_open_object_class(&self, c: DeclId, name: Option<DeclId>) -> bool {
+        self.open_object_class(c, name, 0)
+    }
+
+    fn open_object_class(&self, c: DeclId, name: Option<DeclId>, depth: u32) -> bool {
+        if depth > 64 {
+            return true;
+        }
+        let templated =
+            |d: DeclId| self.ast.decls.get(d).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX);
+        let def = self.ast.definition(c);
+        if !templated(self.ast.first(c)) && !def.is_some_and(templated) {
+            return false;
+        }
+        // The pattern of a class template or partial specialization is named
+        // as a class only as the current instantiation, also in the body of
+        // a friend, whose context is the namespace.
+        if self.is_template_pattern_class(c) || self.encloses(c, self.ctx) {
+            // The object itself: the definition's answer stands. As a base
+            // class, its own bases decide.
+            return depth > 0 && def.is_none_or(|d| self.has_open_base(d, depth));
+        }
+        let Some(def) = def else { return true };
+        if self.is_specializable_member_class(def) {
+            return true;
+        }
+        if let Some(n) = name
+            && self.ast.decls.get(n).ctx().is_some_and(|x| self.ast.first(x) == self.ast.first(c))
+        {
+            return false;
+        }
+        self.has_open_base(def, depth)
+    }
+
+    /// Whether `c` is the pattern of a class template or of a class template
+    /// partial specialization.
+    pub(crate) fn is_template_pattern_class(&self, c: DeclId) -> bool {
+        [Some(self.ast.first(c)), self.ast.definition(c)].into_iter().flatten().any(|d| {
+            self.ast.described_template(d).is_some() || self.ast.partial_spec_info(d).is_some()
+        })
+    }
+
+    fn has_open_base(&self, def: DeclId, depth: u32) -> bool {
+        self.ast.decls.bases(def, &self.ast.lists).any(|b| {
+            // A class template's pattern named here (`struct L : C` in `C`).
+            match self.current_instantiation_record(b.ty) {
+                Some(r) => self.open_object_class(r, None, depth + 1),
+                None => self.is_dependent_type(b.ty),
+            }
+        })
+    }
+
+    /// Whether `c`, or a class it is nested in that does not enclose
+    /// `self.ctx`, is a named member class of a class template (not of a
+    /// local class): an explicit specialization can replace it.
+    fn is_specializable_member_class(&self, c: DeclId) -> bool {
+        if self.is_local_class(c) {
+            return false;
+        }
+        let mut cur = c;
+        for _ in 0..1024 {
+            let Some(outer) = self.ast.decls.get(cur).ctx() else { return false };
+            if self.kind_of(outer) != DeclKind::CXXRecord {
+                return false;
+            }
+            if !self.ast.decls.get(cur).name().is_empty() {
+                return true;
+            }
+            cur = outer;
+            if self.encloses(cur, self.ctx) {
+                return false;
+            }
+        }
+        true
     }
 
     /// The entity declaration `d`, found for a name before `::`, names.
     fn qualifier_name_entity(&self, d: DeclId) -> DeclId {
         match self.kind_of(d) {
             DeclKind::Namespace => self.ast.first(d),
+            // Defensive: a class has no such member.
             DeclKind::NamespaceAlias => self.ast.resolve_alias(d),
             DeclKind::CXXRecord | DeclKind::Enum => self.ast.definition(d).unwrap_or(d),
             _ => self.type_name_qualifier(d),

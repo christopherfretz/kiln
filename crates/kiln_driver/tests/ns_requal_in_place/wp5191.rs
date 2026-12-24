@@ -1895,7 +1895,9 @@ int main() {\n\
 /// instantiation, so what the definition context finds need not be what the
 /// specialization calls. The definition-only routes are there, no proven
 /// route is, and every requalification answer is the one kiln gave before
-/// the records existed (this table was taken from that kiln).
+/// the records existed (this table was taken from that kiln), except for the
+/// object `l` of a local class with a dependent base: its class is searched
+/// again too, so the answers are those for `t` (WP-5792).
 #[test]
 fn definition_only_routes_change_no_answer() {
     // The projected owner; the projected respelling, unrooted and rooted;
@@ -1907,10 +1909,6 @@ fn definition_only_routes_change_no_answer() {
     const OBJECT: &str = "Err(DependentMemberQualifier) Err(DependentMemberQualifier) \
                           Err(DependentMemberQualifier) Err(DependentMemberQualifier) \
                           Err(DependentMemberQualifier)";
-    // The two that were `Ok` for the local class are refused since WP-5770:
-    // the class can have a member of that name in a specialization.
-    const LOCAL: &str = "Err(DependentMemberQualifier) Err(QualifierUnstable) Err(QualifierUnstable) \
-                         Err(DependentMemberQualifier) Err(QualifierUnstable)";
     let sources = Sources::new(DEF_ONLY_HEADER, DEF_ONLY_MAIN);
     for compat in ["19", "22"] {
         sources.check(compat, |fe| {
@@ -1926,8 +1924,8 @@ fn definition_only_routes_change_no_answer() {
                 ("this->In::IB::m();", 10, THIS_IN),
                 ("t.In::IB::m();", 2, OBJECT),
                 ("t.In::IB::m();", 6, OBJECT),
-                ("l.In::IB::m();", 2, LOCAL),
-                ("l.In::IB::m();", 6, LOCAL),
+                ("l.In::IB::m();", 2, OBJECT),
+                ("l.In::IB::m();", 6, OBJECT),
             ] {
                 let id = row_in(fe, hdr, DEF_ONLY_HEADER, needle, plus, RefRole::Nns);
                 let what = format!("{compat}, {needle} +{plus}");

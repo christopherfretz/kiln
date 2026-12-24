@@ -1,7 +1,7 @@
 //! Records what the object's class of an instantiated member access says
 //! about the first name of its qualifier (spec/ast.md §18.16.10, WP-5770).
 //!
-//! The answer is [`crate::Sema::lookup_object_class_qualifier`]'s, the
+//! The answer is [`crate::Sema::lookup_substituted_object_qualifier`]'s, the
 //! lookup the instantiation itself acts on, asked once the access is formed
 //! and has completed the class ([expr.ref]/4). Recording completes nothing,
 //! diagnoses nothing and changes no binding.
@@ -88,7 +88,7 @@ impl Substituter<'_, '_, '_> {
         let Some((root, name)) = self.pattern_first_name(e) else {
             return self.note_object_gap(site);
         };
-        let (outcome, entity) = match self.sema.lookup_object_class_qualifier(obj, name) {
+        let (outcome, entity) = match self.sema.lookup_substituted_object_qualifier(obj, name) {
             ObjectClassQualifier::NotFound => (O::NotFound, None),
             ObjectClassQualifier::Found { entity, .. } => {
                 (self.definition_names(root, entity), Some(entity))
