@@ -1704,14 +1704,10 @@ impl Sema<'_, '_> {
         r
     }
 
-    /// Where operand `a` is, for a note: `of` its expression, or the brace
-    /// of a list.
+    /// Where operand `a` is, for a note: `of` its expression. A braced list
+    /// is not asked for here: `list_ics_at` names its brace.
     fn operand_loc(&self, a: &ArgInfo, of: impl FnOnce(&Self, ExprId) -> Loc) -> Loc {
-        match (a.expr, a.list) {
-            (Some(e), _) => of(self, e),
-            (None, Some(l)) => self.ovl.lists.get(l as usize).map_or(Loc::INVALID, |l| l.lbrace),
-            (None, None) => Loc::INVALID,
-        }
+        a.expr.map_or(Loc::INVALID, |e| of(self, e))
     }
 
     /// Fills `set` (kind `CopyInit` or `ConvToNonClass`, target `to`)
