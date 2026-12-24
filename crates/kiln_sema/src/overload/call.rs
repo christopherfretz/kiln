@@ -383,7 +383,7 @@ impl Sema<'_, '_> {
                 self.note_written_call_ordinary(w, ordinary.as_deref());
             }
             if let (Some(w), Some(f)) = (repeat, facts.as_ref()) {
-                self.note_skip_repeat_lookup(w, f);
+                self.note_skip_repeat_candidates(w, |s| s.adl_set_of_facts(f));
             }
             let grew = self.ovl.single_specs.len() > parked;
             match self.ovl.single_specs.last_mut() {
@@ -402,14 +402,13 @@ impl Sema<'_, '_> {
         } else {
             if let Some(f) = facts.filter(|_| protocol) {
                 let at = self.ast.exprs.get(named).loc();
-                let is_braced = |i: usize| braced.get(i).is_some_and(Option::is_some);
-                let args: Vec<ExprId> =
-                    (0..args.len()).filter(|&i| !is_braced(i)).map(|i| args[i]).collect();
+                // Its one argument is the range or the initializer, an
+                // expression and never a braced list.
                 let found = vec![(name, f.found)];
                 self.keep_call_lookup(
                     name,
                     at,
-                    &args,
+                    args,
                     (f.assoc, f.decls, f.flags),
                     found,
                     Vec::new(),

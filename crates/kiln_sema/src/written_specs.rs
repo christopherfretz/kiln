@@ -3204,7 +3204,7 @@ impl Sema<'_, '_> {
         let found = found.filter(|&d| Some(d) != entity);
         if keys.spec.is_none() && keys.key.is_none() {
             if let Some(set) = &adl {
-                self.note_skip_repeat_candidates(w, set);
+                self.note_skip_repeat_candidates(w, |_| set.clone());
             }
             let concrete = entity.is_some() || builtin;
             if concrete && self.has_covered_written_row(w, entity, found, builtin) {
@@ -3226,7 +3226,7 @@ impl Sema<'_, '_> {
         if keys.key.is_none()
             && let Some(set) = &adl
         {
-            self.note_skip_repeat_candidates(w, set);
+            self.note_skip_repeat_candidates(w, |_| set.clone());
         }
         let adl_id = adl.map(|set| self.ast.written_refs.intern_adl(set));
         let mut row = SpecRef {

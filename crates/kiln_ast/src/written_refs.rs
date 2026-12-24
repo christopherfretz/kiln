@@ -54,7 +54,7 @@ mod spelling;
 mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
-pub use candidates::CallCandidates;
+pub use candidates::{CallCandidates, FOUND_INCOMPLETE_CAUSES};
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
 pub use def_only::{
     DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, RoutePathMark,
@@ -1113,9 +1113,23 @@ pub const FOUND_INCOMPLETE_UNRECORDED: u8 = 16;
 /// search ([basic.lookup.argdep]/3): kiln and clang leave them out, g++
 /// searches them (spec/ast.md §18.13.11).
 pub const FOUND_INCOMPLETE_TEMPLATE_ID: u8 = 32;
+/// [`FoundSet::flags`]: the walk over the types of the arguments stopped at
+/// its depth limit ([`crate::assoc::MAX_ASSOC_DEPTH`]; 32 nested template
+/// arguments are whole), so an associated entity can be missing
+/// (spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_DEPTH: u8 = 64;
+/// [`FoundSet::flags`]: the lookup did not search a namespace or class that
+/// [basic.lookup.argdep] or another compiler searches for these arguments
+/// (the list is spec/ast.md §18.13.11's), as
+/// [`FOUND_INCOMPLETE_TEMPLATE_ID`] for a cause other than a template-id.
+/// The byte has no free bit after it.
+pub const FOUND_INCOMPLETE_UNSEARCHED: u8 = 128;
 /// Every cause of an incomplete candidate set.
-pub const FOUND_INCOMPLETE: u8 =
-    FOUND_INCOMPLETE_UNMAPPED | FOUND_INCOMPLETE_UNRECORDED | FOUND_INCOMPLETE_TEMPLATE_ID;
+pub const FOUND_INCOMPLETE: u8 = FOUND_INCOMPLETE_UNMAPPED
+    | FOUND_INCOMPLETE_UNRECORDED
+    | FOUND_INCOMPLETE_TEMPLATE_ID
+    | FOUND_INCOMPLETE_DEPTH
+    | FOUND_INCOMPLETE_UNSEARCHED;
 
 /// The found set of a dependent entry (spec/ast.md §18.12): what the
 /// lookup at the template definition found, and how an instantiation can
@@ -9572,6 +9586,8 @@ mod tests {
             FOUND_INCOMPLETE_UNMAPPED,
             FOUND_INCOMPLETE_UNRECORDED,
             FOUND_INCOMPLETE_TEMPLATE_ID,
+            FOUND_INCOMPLETE_DEPTH,
+            FOUND_INCOMPLETE_UNSEARCHED,
             FOUND_DEPENDENT_BASE,
             FOUND_UNRESOLVED_USING,
         ] {

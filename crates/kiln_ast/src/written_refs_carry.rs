@@ -5323,7 +5323,7 @@ mod tests {
         let c = refs.call_candidates(w).unwrap();
         assert_eq!(c.iter().collect::<Vec<_>>(), cand);
         assert_eq!(c.incomplete(), FOUND_INCOMPLETE_UNMAPPED);
-        assert_eq!(refs.incomplete_candidate_rows(), [1, 0, 0]);
+        assert_eq!(refs.incomplete_candidate_rows(), [1, 0, 0, 0, 0]);
 
         let row = |loc, spec| TokenLessSelection {
             cause: TokenLessCause::Decl(tu),

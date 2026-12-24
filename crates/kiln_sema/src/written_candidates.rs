@@ -148,7 +148,8 @@ impl Sema<'_, '_> {
     }
 
     /// The kept lookups of the resolution of `name` at `loc` applied to
-    /// `args`.
+    /// `args`. An expression is an operand of one construct, so a record
+    /// with an operand in common is one of the resolution at `loc`.
     pub(crate) fn kept_call_lookup(
         &self,
         name: DeclName,
@@ -161,12 +162,13 @@ impl Sema<'_, '_> {
         let hit = |l: &&Arc<CallLookup>| {
             let mut pairs = l.operands.iter().zip(&args);
             l.name == name
-                && l.loc == loc
                 && l.operands.len() == args.len()
                 && pairs.clone().all(|(a, b)| a.is_none() || b.is_none() || a == b)
                 && pairs.any(|(a, b)| a.is_some() && a == b)
         };
-        self.written_walk_prov.call_lookups.0.iter().rev().find(hit).cloned()
+        let kept = self.written_walk_prov.call_lookups.0.iter().rev().find(hit).cloned();
+        debug_assert!(kept.as_ref().is_none_or(|l| l.loc == loc), "another construct's record");
+        kept
     }
 
     /// The lookups of the resolution of operator `op` at `loc` applied to
@@ -191,13 +193,14 @@ impl Sema<'_, '_> {
     ) -> Arc<CallLookup> {
         let decls = self.inst_oper_mark(loc).unwrap_or(self.ast.decls.len());
         let assoc = self.adl_associated_set_with_bringers(ops, loc);
-        let flags = FOUND_INCOMPLETE_UNRECORDED | self.adl_unsearched(ops, &assoc);
         let mut adl = Vec::with_capacity(names.len());
-        for n in names {
+        for &n in &names {
             let mut all = Vec::new();
             let _ = self.adl_lookup_in(n, &assoc, &mut Vec::new(), false, Some(&mut all));
             adl.push((n, all));
         }
+        let held: Vec<Cand> = adl.iter().flat_map(|(_, l)| l.iter().copied()).collect();
+        let flags = FOUND_INCOMPLETE_UNRECORDED | self.adl_unsearched(&names, ops, &assoc, &held);
         Arc::new(CallLookup {
             depth: 0,
             loc,
@@ -255,15 +258,6 @@ impl Sema<'_, '_> {
     /// [`Self::adl_set`] of what an explained lookup saw.
     pub(crate) fn adl_set_of_facts(&mut self, f: &AdlFacts) -> AdlSet {
         self.adl_set(&f.assoc, &f.found, f.flags)
-    }
-
-    /// What the argument-dependent lookup `f` of entry `w` found belongs to
-    /// the committed key a `Skip` scope repeats, which records no row.
-    pub(crate) fn note_skip_repeat_lookup(&mut self, w: WrittenRefId, f: &AdlFacts) {
-        if self.written_key_scope().is_none() && self.written_key_owner().is_some() {
-            let set = self.adl_set_of_facts(f);
-            self.note_skip_repeat_candidates(w, &set);
-        }
     }
 
     /// [`Self::adl_set`] of a kept lookup.

@@ -20327,29 +20327,29 @@ impl Sema<'_, '_> {
     }
 
     /// The same for one lookup of `entry` in a repeat that records no rows
-    /// (a `Skip` scope); nothing in any other scope.
+    /// (a `Skip` scope), whose associated set `set` makes; nothing in any
+    /// other scope. A trial in such a scope looks up at the same point as
+    /// the repeat itself, so what it finds need not be told apart. The
+    /// matches an image build runs again are not the importer's: their keys
+    /// come from the image (spec/ast.md §18.14.5).
     pub(crate) fn note_skip_repeat_candidates(
         &mut self,
         entry: WrittenRefId,
-        set: &kiln_ast::written_refs::AdlSet,
+        set: impl FnOnce(&mut Self) -> kiln_ast::written_refs::AdlSet,
     ) {
-        if self.key_scopes.scopes.is_empty()
-            || self.key_scopes.image_builds != 0
-            || self.in_written_resolution_trial()
-        {
+        if self.key_scopes.image_builds != 0 {
             return;
         }
         let Some(owner) = self.written_key_owner() else { return };
-        if owner.0 < self.key_scopes.silenced() {
-            return;
-        }
         let s = &self.key_scopes.scopes[owner.0 as usize];
         if s.mode != KeyMode::Skip {
             return;
         }
-        let refs = &mut self.ast.written_refs;
-        if let Some(existing) = refs.subst_key_of(s.kind, s.template, s.args, s.extra) {
-            let adl = refs.intern_adl(set.clone());
+        let key = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra);
+        if let Some(existing) = key {
+            let set = set(self);
+            let refs = &mut self.ast.written_refs;
+            let adl = refs.intern_adl(set);
             refs.note_repeat_candidates(existing, entry, adl);
         }
     }

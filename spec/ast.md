@@ -19683,10 +19683,46 @@ absent.
   dependent argument, or a class that is not completed. kiln leaves them
   out as clang 19 and 22 do; g++ searches them, so it can find and try
   more.
+- `FOUND_INCOMPLETE_DEPTH`: the walk over an argument's type stopped at
+  its limit (`MAX_ASSOC_DEPTH`, 32 nested template arguments): the
+  namespaces and hidden friends of what is nested deeper were not
+  searched. clang has no such limit.
+- `FOUND_INCOMPLETE_UNSEARCHED`: the lookup did not search a namespace or
+  class that another compiler searches, or that kiln should. The set can
+  lack candidates which g++ finds, or, for the last cause, which kiln
+  should find and select from. The causes, each with its program in
+  `crates/kiln_driver/tests/call_candidates.rs`:
+  - an argument is an overload set with a function template whose type
+    names a class template or a type of an entity outside the row's
+    associated set, `template <class T> void od(Box<T>)`
+    ([basic.lookup.argdep]/3 associates it; clang 19 and 22 and kiln
+    leave function templates out, g++ 13, 14 and 16 search what their
+    types name): `an_overload_set_that_names_more_is_marked`;
+  - an argument is the address of a set of overloaded non-static member
+    functions, `&S::m`: g++ searches the namespace of the class
+    (`an_overload_set_that_names_more_is_marked`);
+  - an associated class befriends a function or function template of the
+    searched name that the set does not hold, in a namespace that is
+    not associated,
+    `friend int o::touch(E)`: /4.2 finds it ("are declared as a friend of
+    any class with a reachable definition in the set of associated
+    entities"), of the compilers g++ 16.1 alone does
+    (`a_friend_of_another_namespace_is_marked`);
+  - an argument has the closure type of a lambda in an alias template:
+    g++ associates the namespace of the alias template, clang and kiln
+    that of the place where the alias is used
+    (`a_closure_type_declared_elsewhere_is_marked`);
+  - an argument has the closure type of a lambda in the type of a
+    parameter that stands before one declared with `auto`: every other
+    compiler searches the function's namespace, kiln does not and can
+    select another function (WP-6086; the same test).
 - For a dependent call also `FOUND_DEPENDENT_BASE` and
   `FOUND_UNRESOLVED_USING` of its definition-context set (§18.12).
 
-`incomplete_candidate_rows()` counts the rows per cause.
+`incomplete_candidate_rows()` counts the rows per cause
+(`FOUND_INCOMPLETE_CAUSES`). The flags of a found set are one byte, and
+every bit of it has a meaning now: there is no free bit, and the next mark
+needs a layout change.
 
 **Storage.** The argument-dependent part is a field of the interned
 associated set (`AdlSet::found`), so that every kind of row carries it;
@@ -19701,9 +19737,9 @@ the committed rows (§18.14.12).
 **Where.** `resolve_unresolved_call_inner` records both lookups of a named
 call before the candidates are tried. An operator's row is made from the
 built expression, after resolution: `oper_set_inner` keeps its lookups
-(`CallLookup`), and the row's site takes them by operator, location and
-operands, which tell two expansions of one macro argument and two
-instantiations of one place apart. The calls a range-based `for` and a
+(`CallLookup`), and the row's site takes them by operator and operands,
+which tell two expansions of one macro argument and two instantiations of
+one place apart: an expression is an operand of one operator. The calls a range-based `for` and a
 structured binding make for `begin`, `end` and `get` leave the same
 record. A record is dropped with its instantiation frame, and 32 at least
 are kept in one. Nothing that runs more calls between a resolution and
@@ -19717,6 +19753,7 @@ candidate other than the selected function or is incomplete:
 ```
 cand=[ord(<decl>,...)][+adl(<decl>,...)][+incomplete:unmapped]
      [+incomplete:unrecorded][+incomplete:template-id]
+     [+incomplete:depth][+incomplete:unsearched]
 ```
 
 each list sorted, a candidate found through a using-declaration as
@@ -30638,6 +30675,12 @@ arguments) after instantiating each associated class template
 specialization that has no definition, then recomputes. What the
 finished unit cannot answer (now flagged on `AssocSet::incomplete_reasons()`):
 
+- What a dependent type names. `AssocSet::skipped_dependent()` says that
+  the concrete walk met one (WP-5763), and `add_type_named` adds what a
+  function template's type names in an overload-set argument as g++ 13,
+  14 and 16 search it: per template-id its template's namespace, a
+  non-template class around it, and its arguments' entities; no bases, no
+  member types. It decides a mark of §18.13.11, never a lookup.
 - An associated class template specialization that was never
   instantiated (named only through a pointer or reference) has no
   definition, so its bases, and what they associate, are missing

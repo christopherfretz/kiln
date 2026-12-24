@@ -200,6 +200,9 @@ pub struct AssocSet {
     /// Non-empty when the walk stopped early or lacked a definition/lookup
     /// needed to compute the full set (spec/ast.md §29.2, WP-5009).
     incomplete: AssocIncompleteReasons,
+    /// The concrete walk left out a part of a type that depends on a
+    /// template parameter ([`Self::skipped_dependent`]).
+    skipped_dependent: bool,
     /// `(namespace_index, bringer_decl)` pairs in discovery order, deduplicated
     /// per pair; empty when `!track_bringers`.
     ns_bringers: Vec<(u32, DeclId)>,
@@ -246,6 +249,25 @@ impl AssocSet {
     #[inline]
     pub const fn incomplete_reasons(&self) -> AssocIncompleteReasons {
         self.incomplete
+    }
+
+    /// True when [`add_type_associated_concrete`] met a class template
+    /// specialization with dependent arguments, a pack expansion, an array
+    /// of dependent size or a templated class or enumeration and left it
+    /// out ([`add_type_named`] walks into them). Not a reason of
+    /// [`Self::is_incomplete`]: the set is the one clang searches.
+    #[inline]
+    pub const fn skipped_dependent(&self) -> bool {
+        self.skipped_dependent
+    }
+
+    /// True when every entity of `other` is in this set. For a lookup the
+    /// enumerations decide nothing: an enumeration declares no function,
+    /// and the namespace or class it brings is compared beside it.
+    pub fn contains_all(&self, other: &AssocSet) -> bool {
+        other.namespaces.iter().all(|d| self.namespaces.contains(d))
+            && other.classes.iter().all(|d| self.classes.contains(d))
+            && other.enums.iter().all(|d| self.enums.contains(d))
     }
 
     #[inline]
@@ -324,7 +346,7 @@ pub const fn is_class_kind(k: DeclKind) -> bool {
 pub fn associated_entities(ast: &Ast, t: QualType) -> AssocSet {
     let mut out = AssocSet::default();
     let meta = || std_meta(ast);
-    Assoc { ast, meta: &meta, include_dependent: true }.add_type(t, &mut out, 0, true);
+    Assoc { ast, meta: &meta, mode: Mode::Guaranteed }.add_type(t, &mut out, 0, true);
     out
 }
 
@@ -333,7 +355,7 @@ pub fn associated_entities(ast: &Ast, t: QualType) -> AssocSet {
 pub fn associated_entities_with_bringers(ast: &Ast, t: QualType) -> AssocSet {
     let mut out = AssocSet::with_bringers();
     let meta = || std_meta(ast);
-    Assoc { ast, meta: &meta, include_dependent: true }.add_type(t, &mut out, 0, true);
+    Assoc { ast, meta: &meta, mode: Mode::Guaranteed }.add_type(t, &mut out, 0, true);
     out
 }
 
@@ -351,7 +373,7 @@ pub fn add_type_associated(
     depth: u32,
     meta: &dyn Fn() -> Option<StdMeta>,
 ) {
-    Assoc { ast, meta, include_dependent: true }.add_type(t, out, depth, true);
+    Assoc { ast, meta, mode: Mode::Guaranteed }.add_type(t, out, depth, true);
 }
 
 /// Like [`add_type_associated`], restricted to concrete non-dependent types
@@ -365,7 +387,7 @@ pub fn add_type_associated_concrete(
     depth: u32,
     meta: &dyn Fn() -> Option<StdMeta>,
 ) {
-    Assoc { ast, meta, include_dependent: false }.add_type(t, out, depth, false);
+    Assoc { ast, meta, mode: Mode::Concrete }.add_type(t, out, depth, false);
 }
 
 /// The part [`add_type_associated_concrete`] of a function's type leaves
@@ -378,7 +400,38 @@ pub fn add_args_associated_concrete(
     out: &mut AssocSet,
     meta: &dyn Fn() -> Option<StdMeta>,
 ) {
-    Assoc { ast, meta, include_dependent: false }.add_args(args, out, 0);
+    Assoc { ast, meta, mode: Mode::Concrete }.add_args(args, out, 0);
+}
+
+/// Like [`add_type_associated_concrete`], for the type of a function
+/// template that is a member of an overload-set argument, with what the
+/// dependent parts of the type name: for a class template specialization,
+/// at any depth, its template's innermost enclosing namespace, the class
+/// the template is a member of, and what its template arguments have. This
+/// is what g++ 13, 14 and 16 search and clang does not. As in g++, nothing
+/// comes from a base or a friend of the template, a member of a dependent
+/// type (`typename O<T>::I`), a template template parameter or a
+/// `decltype`. The namespace of a templated closure type or local class is
+/// added too: an argument of the type of one reaches the walk only when an
+/// instantiation did not make a type of its own.
+pub fn add_type_named(
+    ast: &Ast,
+    t: QualType,
+    out: &mut AssocSet,
+    meta: &dyn Fn() -> Option<StdMeta>,
+) {
+    Assoc { ast, meta, mode: Mode::Named }.add_type(t, out, 0, true);
+}
+
+/// Adds what a pointer to a member function of class `c` associates beside
+/// the function's type ([basic.lookup.argdep]/3): `c` and what it has.
+pub fn add_class_associated(
+    ast: &Ast,
+    c: DeclId,
+    out: &mut AssocSet,
+    meta: &dyn Fn() -> Option<StdMeta>,
+) {
+    Assoc { ast, meta, mode: Mode::Concrete }.add_class(c, out, 0);
 }
 
 /// `std::meta` and `std::meta::operators` as the unit's lookup tables
@@ -403,6 +456,16 @@ pub fn std_meta(ast: &Ast) -> Option<StdMeta> {
 }
 
 impl Ast {
+    /// The innermost namespace enclosing the text of the lambda-expression
+    /// of closure type `c` ([`Ast::closure_owner`]), as a primary context;
+    /// `None` when `c` is not a closure type. For the lambda of an alias
+    /// template it differs from [`Self::innermost_namespace`]: like clang,
+    /// kiln declares the closure type where the alias is used.
+    pub fn closure_text_namespace(&self, c: DeclId) -> Option<DeclId> {
+        self.closure_lambda(c)?;
+        Some(self.enclosing_namespace_by_ctx(self.closure_owner(c)?))
+    }
+
     /// The innermost namespace (or the translation unit) enclosing `d`,
     /// as a primary context.
     pub fn innermost_namespace(&self, d: DeclId) -> Option<DeclId> {
@@ -420,7 +483,18 @@ impl Ast {
 struct Assoc<'a> {
     ast: &'a Ast,
     meta: &'a dyn Fn() -> Option<StdMeta>,
-    include_dependent: bool,
+    mode: Mode,
+}
+
+/// What the walk takes from a type that depends on a template parameter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Nothing (clang's argument-dependent lookup).
+    Concrete,
+    /// What every specialization has ([`associated_entities`]).
+    Guaranteed,
+    /// What the type names ([`add_type_named`]).
+    Named,
 }
 
 #[derive(Clone, Copy)]
@@ -477,6 +551,12 @@ impl ConflictCheck {
 impl Assoc<'_> {
     fn kind_of(&self, d: DeclId) -> DeclKind {
         self.ast.decls.get(d).kind()
+    }
+
+    /// Whether the walk goes into the parts that depend on a template
+    /// parameter.
+    fn dependent_parts(&self) -> bool {
+        self.mode != Mode::Concrete
     }
 
     fn is_invalid_or_error_type(&self, t: QualType) -> bool {
@@ -670,10 +750,12 @@ impl Assoc<'_> {
                 }
                 self.add_entity_ns(d, ast.first(d), out);
             }
-            TemplateName::DependentIdentifier { nns, name } if self.include_dependent => {
+            TemplateName::DependentIdentifier { nns, name } if self.mode == Mode::Guaranteed => {
                 self.add_dependent_type_template_arg(nns, name, out, depth + 1);
             }
-            TemplateName::SubstTemplateTemplateParmPack { args, .. } if self.include_dependent => {
+            TemplateName::SubstTemplateTemplateParmPack { args, .. }
+                if self.mode == Mode::Guaranteed =>
+            {
                 self.add_args(args, out, depth + 1);
             }
             _ => {}
@@ -1482,6 +1564,20 @@ impl Assoc<'_> {
         self.add_args(args, out, depth + 1);
     }
 
+    /// What the dependent specialization of class template `ct` with `args`
+    /// names ([`add_type_named`]).
+    fn add_named_template(&self, ct: DeclId, args: ArgListId, out: &mut AssocSet, depth: u32) {
+        let ast = self.ast;
+        if let Some(p) = ast.decls.get(ct).ctx()
+            && is_class_kind(self.kind_of(p))
+            && !self.is_templated_entity(p, out)
+        {
+            self.add_class_only(p, out);
+        }
+        self.add_entity_ns(ct, ast.first(ct), out);
+        self.add_args(args, out, depth + 1);
+    }
+
     /// Guaranteed associated entities ([basic.lookup.argdep]/3.2) for a
     /// templated record `d` (a class template pattern, a partial
     /// specialization, a member class inside one, or a local class inside a
@@ -1932,28 +2028,29 @@ impl Assoc<'_> {
                 self.add_type(p, out, depth + 1, false);
             }
             TypeView::PackExpansion { pattern, .. }
-                if self.include_dependent && allow_pack_expansion =>
+                if self.mode == Mode::Named
+                    || (self.mode == Mode::Guaranteed && allow_pack_expansion) =>
             {
                 self.add_type(pattern, out, depth + 1, false);
             }
-            TypeView::PackIndexing { pattern, selected, .. } if self.include_dependent => {
+            TypeView::PackIndexing { pattern, selected, .. } if self.dependent_parts() => {
                 if let Some(s) = selected {
                     self.add_type(s, out, depth + 1, false);
                 } else {
                     self.add_pack_indexing(pattern, out, depth);
                 }
             }
-            TypeView::SubstTemplateTypeParmPack { pack, .. } if self.include_dependent => {
+            TypeView::SubstTemplateTypeParmPack { pack, .. } if self.dependent_parts() => {
                 self.add_args(pack, out, depth + 1);
             }
             TypeView::TypeOf { operand: TypeOfOperand::Type(inner), .. }
-                if self.include_dependent =>
+                if self.mode == Mode::Guaranteed =>
             {
                 self.add_type(inner, out, depth + 1, false);
             }
             TypeView::ConstantArray(a) => self.add_type(a.elem, out, depth + 1, false),
             TypeView::VariableArray { elem, .. } => self.add_type(elem, out, depth + 1, false),
-            TypeView::DependentSizedArray { elem, .. } if self.include_dependent => {
+            TypeView::DependentSizedArray { elem, .. } if self.dependent_parts() => {
                 self.add_type(elem, out, depth + 1, false);
             }
             TypeView::Function(f) => {
@@ -1968,8 +2065,10 @@ impl Assoc<'_> {
             }
             TypeView::Record(d) => {
                 if self.is_templated_entity(d, out) {
-                    if self.include_dependent {
-                        self.add_templated_record(d, out, depth);
+                    match self.mode {
+                        Mode::Concrete => out.skipped_dependent = true,
+                        Mode::Guaranteed => self.add_templated_record(d, out, depth),
+                        Mode::Named => self.add_entity_ns(d, ast.first(d), out),
                     }
                 } else {
                     self.add_class(d, out, depth);
@@ -1977,15 +2076,27 @@ impl Assoc<'_> {
             }
             TypeView::Enum(d) => {
                 if self.is_templated_entity(d, out) {
-                    if self.include_dependent {
-                        self.add_templated_enum(d, out);
+                    match self.mode {
+                        Mode::Concrete => out.skipped_dependent = true,
+                        Mode::Guaranteed => self.add_templated_enum(d, out),
+                        Mode::Named => self.add_entity_ns(d, ast.first(d), out),
                     }
                 } else {
                     self.add_concrete_enum(d, out);
                 }
             }
             TypeView::TemplateSpecialization { name, args, alias: false, .. }
-                if self.include_dependent =>
+                if self.mode == Mode::Named =>
+            {
+                let cn = ast.types.canonical_template_name(name);
+                if let TemplateName::Template(d) = ast.types.template_name_view(cn)
+                    && self.kind_of(d) == DeclKind::ClassTemplate
+                {
+                    self.add_named_template(d, args, out, depth);
+                }
+            }
+            TypeView::TemplateSpecialization { name, args, alias: false, .. }
+                if self.mode == Mode::Guaranteed =>
             {
                 let cn = ast.types.canonical_template_name(name);
                 match ast.types.template_name_view(cn) {
@@ -1998,11 +2109,11 @@ impl Assoc<'_> {
                     _ => {}
                 }
             }
-            TypeView::DependentName { nns, name, .. } if self.include_dependent => {
+            TypeView::DependentName { nns, name, .. } if self.mode == Mode::Guaranteed => {
                 self.add_dependent_name(nns, name, out, depth);
             }
             TypeView::DependentTemplateSpecialization { nns, name, args, .. }
-                if self.include_dependent =>
+                if self.mode == Mode::Guaranteed =>
             {
                 self.add_dependent_template_spec(nns, name, args, out, depth);
             }
@@ -2023,6 +2134,11 @@ impl Assoc<'_> {
                     out.mark_incomplete(AssocIncompleteReason::MissingStdMeta);
                 }
             }
+            TypeView::TemplateSpecialization { .. }
+            | TypeView::PackExpansion { .. }
+            | TypeView::PackIndexing { .. }
+            | TypeView::SubstTemplateTypeParmPack { .. }
+            | TypeView::DependentSizedArray { .. } => out.skipped_dependent = true,
             _ => {}
         }
     }

@@ -17,13 +17,24 @@
 use std::fmt::Write as _;
 
 use super::{
-    AdlSetId, FOUND_DEPENDENT_BASE, FOUND_INCOMPLETE, FOUND_INCOMPLETE_TEMPLATE_ID,
-    FOUND_INCOMPLETE_UNMAPPED, FOUND_INCOMPLETE_UNRECORDED, FOUND_UNRESOLVED_USING, FoundDecl,
-    FoundSet, FoundSetId, REF_DEPENDENT, ROUTES_COMPLETE, RouteSetId, SpecRef, SubstKeyId,
-    SubstRef, TOKEN_LESS_DEPENDENT, TokenLessId, WrittenRefId, WrittenRefs,
+    AdlSetId, FOUND_DEPENDENT_BASE, FOUND_INCOMPLETE, FOUND_INCOMPLETE_DEPTH,
+    FOUND_INCOMPLETE_TEMPLATE_ID, FOUND_INCOMPLETE_UNMAPPED, FOUND_INCOMPLETE_UNRECORDED,
+    FOUND_INCOMPLETE_UNSEARCHED, FOUND_UNRESOLVED_USING, FoundDecl, FoundSet, FoundSetId,
+    REF_DEPENDENT, ROUTES_COMPLETE, RouteSetId, SpecRef, SubstKeyId, SubstRef,
+    TOKEN_LESS_DEPENDENT, TokenLessId, WrittenRefId, WrittenRefs,
 };
 use crate::ids::DeclId;
 use crate::mem::MemRow;
+
+/// The causes of an incomplete set with their words in a dump, in the order
+/// of [`WrittenRefs::incomplete_candidate_rows`].
+pub const FOUND_INCOMPLETE_CAUSES: [(u8, &str); 5] = [
+    (FOUND_INCOMPLETE_UNMAPPED, "unmapped"),
+    (FOUND_INCOMPLETE_UNRECORDED, "unrecorded"),
+    (FOUND_INCOMPLETE_TEMPLATE_ID, "template-id"),
+    (FOUND_INCOMPLETE_DEPTH, "depth"),
+    (FOUND_INCOMPLETE_UNSEARCHED, "unsearched"),
+];
 
 /// The ordinary candidates per row (see the module documentation).
 #[derive(Clone, Debug, Default)]
@@ -193,6 +204,7 @@ impl WrittenRefs {
     pub fn token_less_call_candidates(&self, id: TokenLessId) -> Option<CallCandidates<'_>> {
         let r = self.token_less.get(id.index())?;
         if r.flags & TOKEN_LESS_DEPENDENT != 0 {
+            // It has neither part: those of its instantiations have.
             return None;
         }
         self.candidates_of(self.token_less_ordinary_candidates(id), r.adl)
@@ -253,24 +265,24 @@ impl WrittenRefs {
     }
 
     /// The number of rows whose recorded candidate set is incomplete, per
-    /// `FOUND_INCOMPLETE_*` cause (unmapped, unrecorded, template-id), over
-    /// all four kinds of row.
+    /// cause of [`FOUND_INCOMPLETE_CAUSES`], over all four kinds of row.
     #[must_use]
-    pub fn incomplete_candidate_rows(&self) -> [usize; 3] {
-        const CAUSES: [u8; 3] =
-            [FOUND_INCOMPLETE_UNMAPPED, FOUND_INCOMPLETE_UNRECORDED, FOUND_INCOMPLETE_TEMPLATE_ID];
+    pub fn incomplete_candidate_rows(&self) -> [usize; FOUND_INCOMPLETE_CAUSES.len()] {
         let main = (0..self.entries.len())
             .filter_map(|i| self.call_candidates(WrittenRefId::from_index(i)));
         let spec = self.specs().filter_map(|(_, r)| self.spec_call_candidates(r));
         let keyed = self.subst.rows.iter().filter_map(|r| self.subst_call_candidates(r));
         let token_less =
             self.token_less_entries().filter_map(|(id, _)| self.token_less_call_candidates(id));
-        main.chain(spec).chain(keyed).chain(token_less).fold([0; 3], |mut n, c| {
-            for (n, cause) in n.iter_mut().zip(CAUSES) {
-                *n += usize::from(c.incomplete() & cause != 0);
-            }
-            n
-        })
+        main.chain(spec).chain(keyed).chain(token_less).fold(
+            [0; FOUND_INCOMPLETE_CAUSES.len()],
+            |mut n, c| {
+                for (n, (cause, _)) in n.iter_mut().zip(FOUND_INCOMPLETE_CAUSES) {
+                    *n += usize::from(c.incomplete() & cause != 0);
+                }
+                n
+            },
+        )
     }
 
     /// Drops the ordinary candidates of the main rows at or after `n`.
@@ -364,11 +376,7 @@ impl WrittenRefs {
             let _ = write!(out, "{sep}{word}({})", list.join(","));
             sep = "+";
         }
-        for (bit, cause) in [
-            (FOUND_INCOMPLETE_UNMAPPED, "unmapped"),
-            (FOUND_INCOMPLETE_UNRECORDED, "unrecorded"),
-            (FOUND_INCOMPLETE_TEMPLATE_ID, "template-id"),
-        ] {
+        for (bit, cause) in FOUND_INCOMPLETE_CAUSES {
             if bits & bit != 0 {
                 let _ = write!(out, "{sep}incomplete:{cause}");
                 sep = "+";

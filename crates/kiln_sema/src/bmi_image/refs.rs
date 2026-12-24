@@ -945,6 +945,8 @@ impl Writer<'_, '_, '_> {
                 out.token_less_cand_rows.push([row, set]);
             }
         }
+        // In the order of the rows a reader appends each; in another it
+        // would insert it at its place, which gives the same table.
         out.token_less_cand_rows.sort_unstable();
     }
 

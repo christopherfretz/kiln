@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use kiln_ast::written_refs::{
-    CallCandidates, FOUND_INCOMPLETE_TEMPLATE_ID, FOUND_UNRESOLVED_USING, REF_DEPENDENT,
-    TokenLessRole, WrittenRefId,
+    CallCandidates, FOUND_INCOMPLETE_DEPTH, FOUND_INCOMPLETE_TEMPLATE_ID,
+    FOUND_INCOMPLETE_UNSEARCHED, FOUND_UNRESOLVED_USING, REF_DEPENDENT, TokenLessRole,
+    WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -501,8 +502,224 @@ int a = by_template_id(n::E{}) + by_template_id(0);
             rows.map(|(_, r)| refs.spec_call_candidates(r).unwrap().incomplete()).collect();
         rows.sort_unstable();
         assert_eq!(rows, [0, FOUND_INCOMPLETE_TEMPLATE_ID]);
-        assert_eq!(refs.incomplete_candidate_rows(), [0, 0, 2]);
+        assert_eq!(refs.incomplete_candidate_rows(), [0, 0, 2, 0, 0]);
     });
+}
+
+/// The causes on the one main row of `touch` or of `operator+` in `src`, at
+/// both levels.
+fn causes(what: &str, src: &str) -> u8 {
+    let at = |compat| {
+        read("wp5763-gaps", src, &["-std=c++20", compat], false, |fe| {
+            let (ast, refs) = (fe.ast, &fe.ast.written_refs);
+            let plus = |d| {
+                let n = ast.decls.get(d).name();
+                n == kiln_ast::names::DeclName::operator(kiln_ast::names::OverloadedOperator::Plus)
+            };
+            let here = |d: Option<DeclId>| {
+                d.is_some_and(|d| plus(d) || qualified(ast, d).rsplit("::").next() == Some("touch"))
+            };
+            let rows = refs.iter().filter(|(_, r)| here(r.entity));
+            let sets: Vec<u8> = rows
+                .filter_map(|(id, _)| refs.call_candidates(id))
+                .map(|c| c.incomplete())
+                .collect();
+            assert_eq!(sets.len(), 1, "{what}: one call");
+            sets[0]
+        })
+    };
+    let set = at("-fclang-compat=22");
+    assert_eq!(at("-fclang-compat=19"), set, "{what}: level 19");
+    set
+}
+
+/// The walk over an argument's type stops at 64 steps, two per nested
+/// template argument: 32 are whole. Deeper, the namespace of the innermost
+/// one is not searched, which the set says, for a call and an operator. The
+/// type of a function template in an overload set has the same limit.
+#[test]
+fn a_type_nested_past_the_limit_is_marked() {
+    let head = "\
+struct Any { template <class T> Any(const T &); };
+int touch(...);
+int operator+(Any, Any);
+namespace acme { struct E {}; template <class T> struct Box {}; int touch(E, int); int operator+(E, int); }
+template <class T> struct W {};
+template <int N> struct Nest { using type = W<typename Nest<N - 1>::type>; };
+template <> struct Nest<0> { using type = acme::E; };
+";
+    let set = |n: usize| {
+        let (open, close) = ("W<".repeat(n), ">".repeat(n));
+        // The namespaces of the parameter types themselves are associated.
+        format!(
+            "namespace acme {{ template <class T> void od({open}Box<T>{close}, ::W<E>); void od(int); }}\n\
+             int touch(void (*)(int));\nint a = touch(acme::od);\n"
+        )
+    };
+    for (depth, cause) in [(31, 0), (32, 0), (33, FOUND_INCOMPLETE_DEPTH)] {
+        let call = format!("{head}int a = touch(Nest<{depth}>::type{{}});\n");
+        assert_eq!(causes("call", &call), cause, "a call at depth {depth}");
+        let oper = format!("{head}int a = Nest<{depth}>::type{{}} + 1;\n");
+        assert_eq!(causes("operator", &oper), cause, "an operator at depth {depth}");
+        // The function type is a step, and `Box<T>` is nested in the rest.
+        let inner = format!("{head}{}", set(depth - 2));
+        assert_eq!(causes("overload set", &inner), cause, "an overload set at depth {depth}");
+    }
+}
+
+/// [basic.lookup.argdep]/3, overload-set arguments: g++ 13, 14 and 16 search
+/// the namespace of a class template that the type of a function template in
+/// the set names, and the class whose non-static member functions the set
+/// is; clang 19 and 22 and kiln do not. The set of a call that this leaves
+/// short says so; one that g++ searches no further is whole.
+#[test]
+fn an_overload_set_that_names_more_is_marked() {
+    const HEAD: &str = "\
+int touch(...);
+int touch(void (*)(int), int);
+namespace acme { struct E {}; template <class T> struct Box { enum e {}; }; int touch(E); }
+int touch(void (*)(acme::Box<int>), long);
+struct Any {};
+int operator+(Any, void (*)(acme::Box<int>));
+template <class T> struct W {};
+template <class T, class U> struct Two {};
+template <class T, template <class> class U> struct Temp {};
+struct O { template <class T> struct V {}; };
+struct G {};
+void od(int);
+namespace n {
+struct S { void m(int); void m(long); template <class T> void one(T); static void s(int); static void s(long); };
+struct D : S {};
+}
+int touch(void (n::S::*)(int), int);
+";
+    let marked = [
+        ("template <class T> void od(acme::Box<T>);", "touch(od, 1)"),
+        ("template <class T> void od(acme::Box<T>);", "touch(&od, 1)"),
+        ("template <class T> void od(acme::Box<T>);", "touch((&(od)), 1)"),
+        ("template <class T> void od(const acme::Box<T> *);", "touch(od, 1)"),
+        ("template <class T> acme::Box<T> &od(T);", "touch(od, 1)"),
+        ("template <class T> void od(W<acme::Box<T>>);", "touch(od, 1)"),
+        ("template <class... T> void od(acme::Box<T>...);", "touch(od, 1)"),
+        ("template <class T, int N> void od(acme::Box<T> (&)[N]);", "touch(od, 1)"),
+        ("template <int N> void od(acme::E (&)[N]);", "touch(od, 1)"),
+        ("template <class T> void od(Two<T, acme::E>);", "touch(od, 1)"),
+        ("template <class T> void od(Temp<T, acme::Box>);", "touch(od, 1)"),
+        (
+            "template <class T> using A = acme::Box<T>; template <class T> void od(A<T>);",
+            "touch(od, 1)",
+        ),
+        ("namespace n { void od(int); template <class T> void od(O::V<T>); }", "touch(n::od, 1)"),
+        ("template <class T> void one(acme::Box<T>);", "touch(one, 1)"),
+        ("template <class T> void one(acme::Box<T>);", "Any{} + one"),
+        ("", "touch(&n::S::m, 1)"),
+        ("", "touch(&n::D::m, 1)"),
+        ("", "touch(&n::S::one, 1)"),
+    ];
+    let whole = [
+        ("template <class T> void od(T, T *);", "touch(od, 1)"),
+        ("template <class T> void od(typename acme::Box<T>::e);", "touch(od, 1)"),
+        ("template <template <class> class U> void od(U<acme::E>);", "touch(od, 1)"),
+        ("template <class T> void od(T) noexcept(sizeof(acme::Box<T>) > 0);", "touch(od, 1)"),
+        ("template <class T = acme::E> void od(T *);", "touch(od, 1)"),
+        ("", "touch(n::S::s, 1)"),
+        ("", "touch(&n::S::s, 1)"),
+        // Another operand has the namespace searched already.
+        ("void od(acme::E); template <class T> void od(acme::Box<T>);", "touch(od, 1)"),
+    ];
+    for (cases, cause) in [(&marked[..], FOUND_INCOMPLETE_UNSEARCHED), (&whole[..], 0)] {
+        for (decls, call) in cases {
+            let src = format!("{HEAD}{decls}\nint a = {call};\n");
+            assert_eq!(causes(call, &src), cause, "{decls} {call}");
+        }
+    }
+}
+
+/// [basic.lookup.argdep]/4.2 finds a function an associated class befriends
+/// in any namespace: g++ 16 does, g++ 13 and 14, clang 19 and 22 and kiln
+/// search the associated namespaces only.
+#[test]
+fn a_friend_of_another_namespace_is_marked() {
+    const HEAD: &str = "\
+int touch(...);
+namespace o {
+int touch(const int &, ...); template <class T> int touch(T, T *); int other(int);
+struct M { static int touch(int); };
+template <class T> int spec(T);
+}
+";
+    let friend = |decl: &str| format!("namespace acme {{ struct E {{ {decl} }}; }}");
+    let marked = [
+        friend("friend int o::touch(const int &, ...);"),
+        friend("template <class T> friend int o::touch(T, T *);"),
+        "namespace acme { struct B { friend int o::touch(const int &, ...); }; struct E : B {}; }"
+            .to_owned(),
+        "namespace acme { template <class T> struct F { friend int o::touch(const int &, ...); }; \
+         using E = F<int>; }"
+            .to_owned(),
+        "namespace acme { int touch(...); namespace in { struct E { friend int acme::touch(...); }; } \
+         using in::E; }"
+            .to_owned(),
+    ];
+    let whole = [
+        friend("friend int touch(E);"),
+        friend("friend int o::other(int);"),
+        friend("friend int o::M::touch(int);"),
+        friend("friend o::M;"),
+        // Ordinary lookup finds it.
+        friend("friend int ::touch(...);"),
+        friend("friend int o::touch(const int &, ...);")
+            .replace("struct E", "using o::touch; struct E"),
+    ];
+    for (cases, cause) in [(&marked[..], FOUND_INCOMPLETE_UNSEARCHED), (&whole[..], 0)] {
+        for decls in cases {
+            let src = format!("{HEAD}{decls}\nint a = touch(acme::E{{}});\n");
+            assert_eq!(causes("friend", &src), cause, "{decls}");
+        }
+    }
+    let oper = "\
+struct Any { template <class T> Any(const T &); };
+int operator+(Any, Any);
+namespace acme { struct E; }
+namespace o { int operator+(acme::E, int); }
+namespace acme { struct E { friend int o::operator+(E, int); }; }
+int a = acme::E{} + 1;
+";
+    assert_eq!(causes("operator", oper), FOUND_INCOMPLETE_UNSEARCHED);
+}
+
+/// Two closure types whose namespace the lookup does not search. The lambda
+/// of an alias template: g++ 13, 14 and 16 declare its type in the
+/// template's namespace, clang 19 and 22 and kiln where the alias is used.
+/// The lambda in the type of a parameter before an `auto` parameter: g++ and
+/// clang search its namespace, kiln takes the type for a template's and
+/// selects the wrong function (WP-6086).
+#[test]
+fn a_closure_type_declared_elsewhere_is_marked() {
+    const HEAD: &str = "\
+int touch(...);
+namespace acme {
+int touch(void *, int);
+template <class T> using Alias = decltype([] {});
+using Plain = decltype([] {});
+template <class T> struct W {};
+auto before(decltype([] {}) f, auto) { return f; }
+auto after(auto, decltype([] {}) f) { return f; }
+struct S { static auto before(decltype([] {}) f, auto) { return f; } };
+}
+";
+    for (arg, cause) in [
+        ("acme::Alias<int>{}", FOUND_INCOMPLETE_UNSEARCHED),
+        ("(acme::Alias<int> *)nullptr", FOUND_INCOMPLETE_UNSEARCHED),
+        ("acme::before({}, 1)", FOUND_INCOMPLETE_UNSEARCHED),
+        ("acme::S::before({}, 1)", FOUND_INCOMPLETE_UNSEARCHED),
+        ("acme::Plain{}", 0),
+        ("acme::W<acme::Alias<int>>{}", 0),
+        ("acme::after(1, {})", 0),
+    ] {
+        let src = format!("{HEAD}int a = touch({arg});\n");
+        assert_eq!(causes("closure", &src), cause, "{arg}");
+    }
 }
 
 /// No number of calls between a resolution and its row loses the record:
@@ -563,7 +780,7 @@ void all(n::S &s) {{ use2(s); use4(s); use8<n::Many>(); }}
         for keys in [false, true] {
             read("wp5763-many", &src, &["-std=c++20", compat], keys, |fe| {
                 let refs = &fe.ast.written_refs;
-                assert_eq!(refs.incomplete_candidate_rows(), [0, 0, 0], "{compat} {keys}");
+                assert_eq!(refs.incomplete_candidate_rows(), [0; 5], "{compat} {keys}");
                 let answered = |role: fn(TokenLessRole) -> bool| {
                     let rows = refs.token_less_entries().filter(|(_, r)| role(r.role));
                     rows.filter(|&(id, _)| refs.token_less_call_candidates(id).is_some()).count()
@@ -655,6 +872,182 @@ int main() { return n; }
                     let ran = Command::new(dir.join("t.out")).status().unwrap();
                     assert_eq!(ran.code(), Some(value), "{how}");
                 }
+            }
+        }
+    }
+}
+
+/// ` cand=` without the positions, of each line of `dump` that has `at`.
+fn sets(dump: &str, at: &str) -> Vec<String> {
+    let bare = |f: &str| {
+        let mut parts = f.split('@');
+        let mut out = parts.next().unwrap().to_owned();
+        for p in parts {
+            // `<file>:<line>:<column>`, then what follows it.
+            out.push_str(&p[p.find([',', ')']).unwrap()..]);
+        }
+        out
+    };
+    let rows = dump.lines().filter(|l| l.contains(at));
+    rows.map(|l| field(l).map_or_else(|| "none".to_owned(), bare)).collect()
+}
+
+/// Constructs whose record is kept or read by a path of its own: each row
+/// has its whole set, or the mark that it can lack a candidate.
+#[test]
+fn a_construct_with_its_own_path_keeps_its_set() {
+    /// The return type of a member defined outside its class stands before
+    /// the class is known: the call is resolved in the declaration and again
+    /// at the definition.
+    const LEADING_RETURN: &str = "\
+constexpr int cf(int a) { return a; }
+constexpr int cf(long) { return 2; }
+template <class T> struct C { static constexpr int N = 1; decltype(cf(N)) a(); };
+template <class T> decltype(cf(C<T>::N)) C<T>::a() { return 1; }
+";
+    /// The built-in operators win after the conversion to `int *`.
+    const RANGE_FOR: &str = "\
+namespace n {
+struct X {};
+struct It { int *p; operator int *&() { return p; } It(int *q) : p(q) {} };
+bool operator!=(It, X);
+int operator*(It, X);
+int operator++(X &);
+struct R { It begin(); It end(); };
+}
+bool operator!=(n::X, n::X);
+int operator*(n::X, int);
+int f() { int s = 0; for (int v : n::R{}) s += v; return s; }
+";
+    /// [basic.lookup.argdep]/3: the namespace of a template template
+    /// argument of a template-id is associated.
+    const TEMPLATE_ARGUMENT: &str = "\
+namespace c { template <class> struct T {}; char two(int (*)(long)); }
+int two(...);
+template <template <class> class U> int ht(long);
+int x = sizeof(two(ht<c::T>));
+";
+    /// `c` is searched for `c::E`, the hidden friends of `c::K` are not.
+    const HIDDEN_FRIEND: &str = "\
+namespace c { struct E {}; struct K { friend char only(E, int (*)(long)); }; }
+int only(...);
+template <class T> int h(long);
+int x = sizeof(only(c::E{}, h<c::K>));
+";
+    const MEMBER_TEMPLATE_ID: &str = "\
+namespace c { struct K {}; char two(int (*)(long)); }
+int two(...);
+struct S { template <class T> static int m(long); } s;
+int x = sizeof(two(&s.m<c::K>));
+";
+    const OPERATOR_OPERAND: &str = "\
+struct B {};
+namespace c { struct K {}; char operator<<(B, int (*)(long)); }
+template <class T> int operator<<(B, T);
+template <class T> int h(long);
+int x = sizeof(B{} << h<c::K>);
+";
+    // The default argument is instantiated between the resolution of
+    // `S - S` and its row, and resolves more operators than are kept.
+    let many = format!(
+        "namespace n {{ struct S {{}}; S operator<<(S, int);\n\
+         template <class T, int = sizeof(T{{}}{})> int operator-(T, S); }}\n\
+         int operator-(n::S, int);\nint a = n::S{{}} - n::S{{}};\n",
+        " << 1".repeat(130)
+    );
+    let both = "ord(cf,cf)+adl()";
+    let cases: [(&str, &str, &[&str]); 9] = [
+        (LEADING_RETURN, "  'cf' -> ", &[both, both]),
+        (RANGE_FOR, "  range-ne -> ", &["ord(operator!=)+adl(n::operator!=)"]),
+        (RANGE_FOR, "  range-inc -> ", &["ord()+adl(n::operator++)"]),
+        (RANGE_FOR, "  range-deref -> ", &["ord(operator*)+adl(n::operator*)"]),
+        (TEMPLATE_ARGUMENT, "  'two' -> ", &["ord(two)+adl()+incomplete:template-id"]),
+        (HIDDEN_FRIEND, "  'only' -> ", &["ord(only)+adl()+incomplete:template-id"]),
+        (MEMBER_TEMPLATE_ID, "  'two' -> ", &["ord(two)+adl()+incomplete:template-id"]),
+        (OPERATOR_OPERAND, "  '<<' -> ", &["ord(operator<<)+incomplete:template-id"]),
+        (&many, "  '-' -> ", &["ord(operator-)"]),
+    ];
+    let dir = scratch("wp5763-own-path");
+    for (src, at, expect) in cases {
+        std::fs::write(dir.join("t.cpp"), src).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let dump = ["-std=c++20", compat, "-w", "-fsyntax-only", "-fkiln-dump-written-refs"];
+            for keys in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+                let out = kiln(&dir, &[&dump[..], &[keys, "t.cpp"]].concat());
+                assert_eq!(sets(&out.stdout, at), expect, "{at} {compat} {keys}:\n{src}");
+            }
+        }
+    }
+}
+
+/// The unqualified candidates of the operators of a range-based `for` reach
+/// an importer that takes the function from the module's declaration image.
+#[test]
+fn a_module_image_keeps_the_sets_of_a_range_for() {
+    const UNIT: &str = "\
+export module d;
+struct Other {};
+bool operator!=(Other, Other);
+int operator*(Other);
+int operator++(Other &);
+namespace n {
+export struct It { int *p; };
+bool operator!=(It, It);
+int &operator*(It);
+It &operator++(It &);
+export struct R { It begin(); It end(); };
+}
+export inline int f() { int s = 0; for (int v : n::R{}) s += v; return s; }
+";
+    let dir = scratch("wp5763-image-range-for");
+    std::fs::write(dir.join("d.cppm"), UNIT).unwrap();
+    std::fs::write(dir.join("imp.cpp"), "import d;\nint g;\n").unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let made = ["-std=c++20", compat, "-fkiln-bmi-image", "-fkiln-written-refs"];
+        kiln(&dir, &[&made[..], &["--precompile", "d.cppm", "-o", "d.pcm"]].concat());
+        let read = ["-v", "-fmodule-file=d=d.pcm", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let used = kiln(&dir, &[&made[..], &read[..], &["imp.cpp"]].concat());
+        assert!(used.stderr.contains("imported 'd' from its declaration image"));
+        for (role, op) in [("range-ne", "!="), ("range-inc", "++"), ("range-deref", "*")] {
+            let expect = format!("ord(operator{op})+adl(n::operator{op})");
+            assert_eq!(sets(&used.stdout, &format!("  {role} -> ")), [expect], "{compat}");
+        }
+    }
+}
+
+/// The losing candidate's trial completes `K<int>`, whose friend definition
+/// makes `flag` a constant expression to a builtin another template reads:
+/// the program returns 7 before the class moves into the namespace of
+/// `touch` and 50 after it, and only the candidate set of the call tells
+/// the two compiles apart.
+#[test]
+fn a_move_that_makes_a_function_constant_changes_the_record() {
+    const PROGRAM: &str = "\
+struct Tag {};
+constexpr int flag(Tag);
+template <class T> struct K { friend constexpr int flag(Tag) { return 1; } };
+int touch(...);
+namespace acme { int touch(const K<int> &); }
+namespace NS { struct E { int v; }; }
+int size = sizeof(touch(NS::E{}));
+template <class T> int read() { return __builtin_constant_p(flag(T{})) ? 50 : 7; }
+int main() { return read<Tag>(); }
+";
+    let dir = scratch("wp5763-constant-p");
+    for std in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            for (ns, value, set) in
+                [("legacy", 7, "none"), ("acme", 50, "ord(touch)+adl(acme::touch)")]
+            {
+                let how = format!("{std} {compat} {ns}");
+                std::fs::write(dir.join("t.cpp"), PROGRAM.replace("NS", ns)).unwrap();
+                let base = [std, compat, "-w", "t.cpp"];
+                let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+                let dump = kiln(&dir, &[&base[..], &dump].concat()).stdout;
+                assert_eq!(sets(&dump, "  'touch' -> touch@"), [set], "{how}:\n{dump}");
+                kiln(&dir, &[&base[..], &["-o", "t.out"]].concat());
+                let ran = Command::new(dir.join("t.out")).status().unwrap();
+                assert_eq!(ran.code(), Some(value), "{how}");
             }
         }
     }
