@@ -5064,6 +5064,23 @@ const REPEATED_BY_FRIENDS: &[(&str, &str, &str, &[&str])] = &[
             "incomplete(open-group(no-region))",
         ],
     ),
+    // A library's form ([istreambuf.iterator] and its `copy_n` helper): the two
+    // declarations of `g` pair, the friend in the class template is a third
+    // one. With `g(A<int>{}, 1)` called, every compiler rejects `n::ok` at any
+    // one place and at #0 and #2 together; without a use none does.
+    (
+        "friend_function_unqualified_in_a_class_template",
+        "template<class T> struct A;\n\
+         template<class T> auto g(A<T>, T) -> decltype(ok(T{}));\n\
+         template<class V> struct A { template<class T> friend auto g(A<T>, T) -> decltype(ok(T{})); };\n\
+         template<class T> auto g(A<T>, T) -> decltype(ok(T{})) { return true; }\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+        ],
+    ),
     // The friend is one of the declarations of `A`, which pair. Every compiler
     // rejects `n::ok` at any one place.
     (
