@@ -9,7 +9,9 @@
 //!
 //! The second test compares the routes: the same declarations as text,
 //! from a PCH, a module replayed and a module's declaration image, all
-//! written by the compiler that reads them.
+//! written by the compiler that reads them. The third does the same with
+//! friend declarations that only the reader has: a class instantiated in the
+//! file stays as it is, a later one has their `packed` / `aligned` (WP-6197).
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -95,36 +97,47 @@ unsigned long fresh[] = {sizeof(P<short>), alignof(P<short>), sizeof(A<short>),
 int *use[] = {&v<int>, &late<int>, &part<int, 1>, &part<int, 2>};
 ";
 
+/// The line of `ir` that `has` holds for.
+fn line(ir: &str, has: impl Fn(&str) -> bool) -> String {
+    ir.lines().find(|l| has(l)).expect("a global").to_owned()
+}
+
+/// The initializer of array `name` in `ir`.
+fn array(ir: &str, name: &str) -> Vec<u64> {
+    let l = line(ir, |l| l.starts_with(&format!("@{name} = ")));
+    let (_, init) = l.split_once("] [").unwrap();
+    let (init, _) = init.split_once(']').unwrap();
+    init.split(", ").map(|v| v.strip_prefix("i64 ").unwrap().parse().unwrap()).collect()
+}
+
 /// The initializers of the three arrays in `ir` and the alignments of the
 /// variables `use` names, in order.
-fn answers(ir: &str) -> [Vec<u64>; 4] {
-    let line =
-        |has: &dyn Fn(&str) -> bool| ir.lines().find(|l| has(l)).expect("a global").to_owned();
-    let array = |name: &str| {
-        let l = line(&|l| l.starts_with(&format!("@{name} = ")));
-        let (_, init) = l.split_once("] [").unwrap();
-        let (init, _) = init.split_once(']').unwrap();
-        init.split(", ").map(|v| v.strip_prefix("i64 ").unwrap().parse().unwrap()).collect()
-    };
+fn answers(ir: &str) -> Vec<Vec<u64>> {
     // `_Z1vIiE`, in the module `_ZW1r1vIiE`.
     let align = |suffix: &str| {
-        let l = line(&|l| l.starts_with('@') && l.contains(&format!("{suffix} = ")));
+        let l = line(ir, |l| l.starts_with('@') && l.contains(&format!("{suffix} = ")));
         l.rsplit_once("align ").unwrap().1.parse().unwrap()
     };
     let vars = ["1vIiE", "4lateIiE", "4partIiLi1EE", "4partIiLi2EE"].map(align).to_vec();
-    [array("stored"), array("here"), array("fresh"), vars]
+    vec![array(ir, "stored"), array(ir, "here"), array(ir, "fresh"), vars]
 }
 
-#[test]
-fn every_route_gives_the_same_layout() {
-    let d = scratch("redecl_attrs_routes");
-    let write = |file: &str, text: String| std::fs::write(d.join(file), text).unwrap();
-    write("r.h", DECLS.replace("EXPORT ", ""));
-    write("r.cppm", format!("export module r;\n{}", DECLS.replace("EXPORT ", "export ")));
-    write("text.cpp", format!("#include \"r.h\"\n{USE}"));
-    write("pch.cpp", USE.to_owned());
-    write("import.cpp", format!("import r;\n{USE}"));
-    let want = [vec![5, 1, 64, 64], vec![5, 1, 64, 64, 5, 128], vec![3, 1, 64, 64, 3], vec![64; 4]];
+/// Asserts that `answers` gives `want` for `user` after the text `header`, after
+/// a PCH of it, and after `import r;` of `interface`, replayed and from its
+/// declaration image.
+fn every_route(
+    name: &str,
+    [header, interface, user]: [&str; 3],
+    answers: impl Fn(&str) -> Vec<Vec<u64>>,
+    want: &[Vec<u64>],
+) {
+    let d = scratch(name);
+    let write = |file: &str, text: &str| std::fs::write(d.join(file), text).unwrap();
+    write("r.h", header);
+    write("r.cppm", &format!("export module r;\n{interface}"));
+    write("text.cpp", &format!("#include \"r.h\"\n{user}"));
+    write("pch.cpp", user);
+    write("import.cpp", &format!("import r;\n{user}"));
     let from_image = "note: imported 'r' from its declaration image";
     for target in ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-unknown-linux-gnu"] {
         for level in ["-fclang-compat=22", "-fclang-compat=19"] {
@@ -152,4 +165,52 @@ fn every_route_gives_the_same_layout() {
             assert_eq!(image, want, "declaration image {target} {level}");
         }
     }
+}
+
+#[test]
+fn every_route_gives_the_same_layout() {
+    every_route(
+        "redecl_attrs_routes",
+        [&DECLS.replace("EXPORT ", ""), &DECLS.replace("EXPORT ", "export "), USE],
+        answers,
+        &[vec![5, 1, 64, 64], vec![5, 1, 64, 64, 5, 128], vec![3, 1, 64, 64, 3], vec![64; 4]],
+    );
+}
+
+/// `reads` completes `P<char16_t>` and asks for no layout.
+const PLAIN: &str = "\
+template <class T> struct P { char c; T i; };
+template <class T> struct A { char c; T i; };
+template <class U> struct K { struct M { char c; U i; }; struct G; };
+struct Holds { char c; P<int> p; A<int> a; };
+extern P<long long> *incomplete;
+inline char reads(P<char16_t> *p) { return p->c; }
+inline constexpr unsigned long size_p = sizeof(P<int>), size_a = sizeof(A<int>);
+inline constexpr unsigned long size_m = sizeof(K<int>::M);
+";
+
+const FRIENDS: &str = "\
+struct F {
+  template <class T> friend struct __attribute__((packed)) ::P;
+  template <class T> friend struct __attribute__((aligned(64))) ::A;
+};
+template <class U> struct K<U>::G { friend struct __attribute__((packed)) M; };
+extern \"C\" {
+unsigned long stored[] = {size_p, size_a, size_m};
+unsigned long here[] = {sizeof(P<int>), sizeof(A<int>), sizeof(K<int>::M), sizeof(Holds),
+                        sizeof(P<char16_t>)};
+unsigned long fresh[] = {sizeof(P<long long>), sizeof(P<short>), sizeof(A<short>),
+                         sizeof(K<short>::M)};
+}
+";
+
+/// The numbers are g++ 13, 14 and 16.1's for the text.
+#[test]
+fn a_later_friend_leaves_what_is_instantiated() {
+    every_route(
+        "redecl_attrs_friends",
+        [PLAIN, &format!("export extern \"C++\" {{\n{PLAIN}}}\n"), FRIENDS],
+        |ir| ["stored", "here", "fresh"].map(|a| array(ir, a)).to_vec(),
+        &[vec![8, 8, 8], vec![8, 8, 8, 20, 4], vec![9, 3, 64, 3]],
+    );
 }

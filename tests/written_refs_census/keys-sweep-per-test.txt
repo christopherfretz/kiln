@@ -109,6 +109,8 @@ tests/conformance/dcl.attr.grammar/template-redecl-class-module.cpp unrecorded-s
 tests/conformance/dcl.attr.grammar/template-redecl-class-partial-align.cpp unrecorded-selection=5
 tests/conformance/dcl.attr.grammar/template-redecl-class-pch.cpp unrecorded-selection=3
 tests/conformance/dcl.attr.grammar/template-redecl-class-run.cpp unrecorded-selection=3
+tests/conformance/dcl.attr.grammar/template-redecl-friend-after-instantiation-gxx-diag.cpp unrecorded-selection=3
+tests/conformance/dcl.attr.grammar/template-redecl-friend-after-instantiation-nested-diag.cpp unrecorded-selection=2
 tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-aarch64.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-gxx-aarch64.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-gxx-x86-64.cpp unrecorded-selection=1

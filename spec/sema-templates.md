@@ -5871,14 +5871,18 @@ whose own declarations are merged among themselves.
 *A friend declaration* of a class template, or of a class in a template, has a
 part in the merge as any other declaration has, wherever the definition stands
 (`Sema::merge_friend_attrs`). Its GNU `packed` and `aligned` count after the
-definition too, until the first instantiation from it, whether the friend's name
-is qualified or not
+definition too, for each specialization instantiated after the friend, whether
+the friend's name is qualified or not
 (`Sema::friend_layout_counts_after_def`; g++), so that units with the friend
-before and after the definition agree. After the first instantiation they are
-dropped with clang's warning (`sema_attribute_precede_definition`), for
-later specializations as well; `ms_struct` and `gcc_struct` are dropped with it
-after the definition. A member class of a class template is taken as
-instantiated once the class it is in is complete. The exceptions:
+before and after the definition agree, whatever other specializations they
+use. They go onto the definition; a specialization instantiated before has its
+own copy of the attributes and keeps its layout. A member class of a class
+template is instantiated by its own use, not with the class it is in. clang's
+warning (`sema_attribute_precede_definition`) comes once per attribute, if a
+class instantiated before goes without it. A class in the block of a templated
+function is instantiated with the whole block, so its friend's always
+count. `ms_struct` and `gcc_struct` after the definition are always dropped
+with that warning. The exceptions:
 
 - Its `aligned` counts only if no earlier declaration of the class has one: a
   friend declaration grants access and does not restate the class's
@@ -5903,12 +5907,18 @@ instantiated once the class it is in is complete. The exceptions:
 - An unqualified friend that reaches a class template of an inline (or
   unnamed) namespace nested in its own gives none of the attributes named in
   the next item: clang drops them, and for g++ it declares another template.
+  Nor does one that reaches a template of another namespace through a
+  *using-declaration*, as in clang; g++ counts its `packed` and `aligned`
+  (docs/status/deviations.md).
 - A friend *template* declared in a templated class (a class template, a partial
   specialization, or a class nested in one) gives no `packed`, `aligned`,
   `ms_struct`, `gcc_struct`, `may_alias`, `unused`, `trivial_abi` or
-  `warn_unused_result`, as in clang and g++. An explicit specialization is
-  not a templated class, and a befriended member class that is no template
-  follows the rule.
+  `warn_unused_result`, as in clang. g++ does the same for an unqualified name
+  only: it counts the `packed` and `aligned` of a qualified one
+  (`friend struct __attribute__((packed)) ::S;`), whether the templated class
+  is instantiated or not (docs/status/deviations.md). An explicit
+  specialization is not a templated class, and a befriended member class
+  that is no template follows the rule.
 - The same attributes in a `[[...]]` between the class-key and the name give
   nothing. clang rejects an attribute list there and g++ ignores it; kiln
   accepts it (WP-5835). An `alignas` there is compared with the other

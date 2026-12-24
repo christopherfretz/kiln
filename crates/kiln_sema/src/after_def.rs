@@ -53,7 +53,7 @@ impl Sema<'_, '_> {
             let node = *self.ast.attrs.get(attrs[i]);
             if self.attr_allowed_after_def(&node)
                 || self.def_has_attr_class(def, node.kind)
-                || friend && gnu_layout_attr(&node) && self.friend_layout_counts_after_def(d, def)
+                || friend && gnu_layout_attr(&node) && self.friend_layout_counts_after_def(d)
             {
                 i += 1;
                 continue;

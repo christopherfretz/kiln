@@ -16,7 +16,8 @@
 //!   (`Sema::inherited_aligned_of_chain`). A partial or explicit
 //!   specialization's declarations are not merged
 //!   (`Ast::class_keeps_own_attrs`). Declarations after the definition
-//!   have no part in it.
+//!   have no part in it, but for a friend's `packed` and `aligned`, which
+//!   go onto the definition (`Sema::friend_layout_counts_after_def`).
 //! * A variable is instantiated from its pattern's first declaration
 //!   alone, a member variable template also from its out-of-line
 //!   definition (`Ast::var_spec_attr_decls`).
@@ -25,7 +26,7 @@
 //!   clang ignores (`Sema::later_var_alignments`).
 
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
-use kiln_ast::decl::{DefinitionBits, FriendKind};
+use kiln_ast::decl::FriendKind;
 use kiln_ast::ids::{ExprId, ListId, RawId};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{AttrId, DeclId};
@@ -133,10 +134,11 @@ impl Sema<'_, '_> {
     /// other class. What does not count is taken out of `own`.
     ///
     /// The layout attributes merge as any other declaration's, also after
-    /// the definition until the first instantiation (g++), except that an
-    /// `aligned` counts only if no earlier declaration has one. When an
-    /// earlier one has a *dependent* `aligned`, which nothing inherits (as in
-    /// clang), they count as in clang, like the two kinds only clang knows
+    /// the definition for each class instantiated later (g++; reported when
+    /// one was instantiated before), except that an `aligned` counts only
+    /// if no earlier declaration has one. When an earlier one has a
+    /// *dependent* `aligned`, which nothing inherits (as in clang), they
+    /// count as in clang, like the two kinds only clang knows
     /// ([`clang_class_attr`]): not on a later declaration at namespace
     /// scope, and on a friend of a member's own class for the next
     /// declaration in that class.
@@ -181,14 +183,14 @@ impl Sema<'_, '_> {
         let ns = self.ast.is_file_context(d);
         let def = self.ast.definition(d);
         if let Some(def) = def {
-            let counts = self.friend_layout_counts_after_def(d, def);
+            let counts = self.friend_layout_counts_after_def(d);
             let (late, rest): (Vec<AttrId>, Vec<AttrId>) =
                 own.iter().partition(|&&a| gnu_layout_attr(self.ast.attrs.get(a)));
             *own = rest;
-            if counts {
-                self.builder().append_attrs(def, &late);
-            } else {
-                for a in late {
+            // A class without them was instantiated already, or nothing
+            // gets them.
+            if !late.is_empty() && (!counts || self.has_instance(def)) {
+                for &a in &late {
                     let n = *self.ast.attrs.get(a);
                     if dependent && n.kind == AttrKind::ALIGNED
                         || !self.def_has_attr_class(def, n.kind)
@@ -196,6 +198,9 @@ impl Sema<'_, '_> {
                         self.warn_attr_after_def(&n, def);
                     }
                 }
+            }
+            if counts {
+                self.builder().append_attrs(def, &late);
             }
         }
         let as_clang = |s: &Self, a: AttrId| {
@@ -238,12 +243,12 @@ impl Sema<'_, '_> {
         // An unqualified friend names a template of the innermost enclosing
         // namespace. kiln and clang take one found in an inline namespace
         // of it for that, and clang drops the attributes; for g++ the friend
-        // declares another template.
+        // declares another template. A qualified one makes no declaration, and
+        // the one it finds is none of a friend.
         let namespace =
             |c: Option<DeclId>| c.and_then(|c| self.namespace_around(c)).map(|n| self.ast.first(n));
         let deeper = template
             && self.ast.decls.get(d).misc().friend() != FriendKind::None
-            && self.ast.decls.lexical_ctx(d) == Some(self.ctx)
             && namespace(self.ast.decls.get(first).ctx()) != namespace(Some(self.ctx));
         if template && self.in_templated_class(Some(self.ctx)) || deeper {
             FriendRule::GivesNone
@@ -292,31 +297,61 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the GNU `packed` and `aligned` of a friend declaration of
-    /// class `d` after its definition `def` still count: until the first
-    /// instantiation from `def`, as in g++, so that a unit with the friend
-    /// before the definition and one with it after agree. Not with a
-    /// dependent `aligned` on another declaration.
-    pub(crate) fn friend_layout_counts_after_def(&mut self, d: DeclId, def: DeclId) -> bool {
-        if self.friend_rule(d) != FriendRule::Merges || self.has_dependent_aligned(d) {
-            return false;
-        }
-        if let Some(t) = self.ast.described_template(self.ast.first(def)) {
-            return !self.ast.templates.specs_of(self.ast.first(t)).iter().any(|&s| {
-                self.ast.definition(s).is_some()
-                    && self.ast.spec_info(s).is_some_and(|(_, i)| {
-                        i.kind != SpecKind::ExplicitSpecialization
-                            && self.ast.partial_spec_info(i.from).is_none()
-                    })
+    /// class `d` after its definition still count, as in g++, so that a
+    /// unit with the friend before the definition and one with it after
+    /// agree. The definition gets them for the classes instantiated from
+    /// then on; one instantiated before has its own copy of the
+    /// attributes and stays as it is ([`Self::instances_of`]). A class of a
+    /// templated function's block is instantiated with the whole block, so
+    /// never before. Not with a dependent `aligned` on another declaration.
+    pub(crate) fn friend_layout_counts_after_def(&mut self, d: DeclId) -> bool {
+        self.friend_rule(d) == FriendRule::Merges && !self.has_dependent_aligned(d)
+    }
+
+    /// The classes made so far from class `pattern`, a class template's, a
+    /// partial specialization or a member class of a template, defined yet
+    /// or not. An explicit specialization is not made from it.
+    fn instances_of(&self, pattern: DeclId) -> Vec<DeclId> {
+        let first = self.ast.first(pattern);
+        // The members of the classes made from the enclosing one.
+        let members = |s: &Self| -> Vec<DeclId> {
+            let outer = s.ast.decls.get(first).ctx().filter(|&c| s.ast.decls.record(c).is_some());
+            let outer = outer.map(|c| s.instances_of(c)).unwrap_or_default();
+            let defs = outer.into_iter().filter_map(|c| s.ast.definition(c));
+            defs.flat_map(|c| s.ast.members(c)).collect()
+        };
+        let made_from = |m: DeclId, p: DeclId| {
+            self.ast.instantiated_from(m).is_some_and(|f| self.ast.first(f) == p)
+        };
+        let partial = self.ast.partial_spec_info(first).map(|(_, i)| i.template);
+        let template = self.ast.described_template(first).or(partial).map(|t| self.ast.first(t));
+        let Some(template) = template else {
+            let explicit = |m| {
+                let info = self.ast.member_spec_info(m);
+                info.is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+            };
+            let mut found = members(self);
+            found.retain(|&m| {
+                self.ast.decls.record(m).is_some() && made_from(m, first) && !explicit(m)
             });
-        }
-        // A member class of a template: nothing is instantiated before the
-        // class it is in is complete, and nothing tells afterwards.
-        self.ast
-            .decls
-            .get(def)
-            .ctx()
-            .and_then(|c| self.ast.decls.record(c))
-            .is_some_and(|r| !r.defn.contains(DefinitionBits::COMPLETE))
+            return found;
+        };
+        let mut templates = members(self);
+        templates.retain(|&m| self.ast.template_info(m).is_some() && made_from(m, template));
+        templates.push(template);
+        let specs = templates.iter().flat_map(|&t| self.ast.templates.specs_of(self.ast.first(t)));
+        let of_pattern = |s: &DeclId| {
+            self.ast.spec_info(*s).is_some_and(|(_, i)| {
+                let from = self.ast.partial_spec_info(i.from).map(|_| self.ast.first(i.from));
+                i.kind != SpecKind::ExplicitSpecialization && from == partial.map(|_| first)
+            })
+        };
+        specs.copied().filter(of_pattern).collect()
+    }
+
+    /// Whether a class was instantiated from class `pattern` already.
+    fn has_instance(&self, pattern: DeclId) -> bool {
+        self.instances_of(pattern).into_iter().any(|s| self.ast.definition(s).is_some())
     }
 
     /// Gives class declaration `d` with the attributes `own` those that

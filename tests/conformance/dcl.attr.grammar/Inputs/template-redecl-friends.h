@@ -112,19 +112,6 @@ struct OrdinaryAligned { char c; int i; };
 CHECK(OrdinaryAligned, 64, 64);
 static_assert(__builtin_offsetof(OrdinaryAligned, i) == 4);
 
-// A friend declaration after the first instantiation changes nothing; kiln and
-// clang warn. clang and g++: 8, 4 for each. (Before it:
-// template-redecl-friends-gxx.h.)
-template <class T> struct Instantiated { char c; T i; };
-CHECK(Instantiated<int>, 8, 4);
-struct F5 {
-  template <class T> friend struct PACKED Instantiated;
-  template <class T> friend struct ALIGNED(64) ::Instantiated;
-};
-CHECK(Instantiated<int>, 8, 4);
-// Nor do they for a specialization formed later. clang: 16, 8; g++: 64, 64.
-CHECK(Instantiated<long long>, 16, 8);
-
 // A template of an inline (or unnamed) namespace that an unqualified friend of
 // the enclosing namespace reaches: the friend gives it nothing (clang; for g++
 // it declares another template). clang and g++: 8, 4 for each.
@@ -192,6 +179,42 @@ template <class U> struct DependentMember {
 };
 CHECK(DependentMember<int>::S, 128, 128);
 
+// The same on a class of a function template's block. clang: 5, 1; g++: 32, 32.
+template <class T> void localDependent() {
+  struct ALIGNED(sizeof(T) * 8) S;
+  struct F { friend struct PACKED S; };
+  struct S { char c; T i; };
+  CHECK(S, 5, 1);
+}
+template void localDependent<int>();
+// And on a friend after the definition, which is dropped with a warning. clang:
+// 8, 4; g++: 32, 32.
+template <class T> struct ALIGNED(sizeof(T) * 8) DependentAfter;
+template <class T> struct DependentAfter { char c; T i; };
+struct DependentAfterFriend {
+  template <class T> friend struct PACKED ::DependentAfter;
+};
+CHECK(DependentAfter<int>, 8, 4);
+
+// A template that an unqualified friend reaches through a using-declaration
+// gets nothing. clang: 8, 4 for each; g++: 5, 1 and 64, 64.
+namespace used {
+template <class T> struct UsedPacked;
+template <class T> struct UsedAligned;
+}
+using used::UsedPacked;
+using used::UsedAligned;
+struct UsingFriends {
+  template <class T> friend struct PACKED UsedPacked;
+  template <class T> friend struct ALIGNED(64) UsedAligned;
+};
+namespace used {
+template <class T> struct UsedPacked { char c; T i; };
+template <class T> struct UsedAligned { char c; T i; };
+}
+CHECK(used::UsedPacked<int>, 8, 4);
+CHECK(used::UsedAligned<int>, 8, 4);
+
 // A friend template declared in a templated class gives nothing. clang and
 // g++: 8, 4 for each.
 template <class T> struct InTemplate {
@@ -233,6 +256,18 @@ template <class U> struct Befriends {
 Befriends<int> befriends;
 template <class T> struct Befriended { char c; T i; };
 CHECK(Befriended<int>, 8, 4);
+// By a qualified name, before and after the definition. clang: 8, 4; g++ counts
+// it, also with the befriending class not instantiated: 5, 1.
+template <class T> struct BefriendedQualified;
+template <class T> struct BefriendedAfter { char c; T i; };
+template <class U> struct BefriendsQualified {
+  template <class T> friend struct PACKED ::BefriendedQualified;
+  template <class T> friend struct PACKED ::BefriendedAfter;
+};
+BefriendsQualified<int> befriendsQualified;
+template <class T> struct BefriendedQualified { char c; T i; };
+CHECK(BefriendedQualified<int>, 8, 4);
+CHECK(BefriendedAfter<int>, 8, 4);
 // An explicit specialization is no templated class. clang and g++: 5, 1.
 template <> struct InTemplate<char> {
   template <class U> struct S;
