@@ -1170,6 +1170,9 @@ virtual base 'A'`).
   A lambda's parameters are checked as a function definition's
   (`check_abstract_param`); its written return type is not, as in clang
   (`abstract-lambda-parameter.cpp`).
+  An init-capture's class is instantiated before the check, so
+  `[x = ref_to_specialization()]` is rejected even when nothing completed the
+  class before (`abstract-class-instantiated-by-initializer.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.
