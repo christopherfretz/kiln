@@ -6986,7 +6986,7 @@ caller renames selected lexical openings at their original positions
 `Redecl` terminal row. Each selected `NamespaceDef` ID designates the
 outermost namespace opening that contains it, including the first
 component of a nested-namespace-definition. The caller replaces the
-name of that outermost opening with the fresh root name. The query
+name of that outermost opening with the destination root name. The query
 returns the revised path, which the caller writes with a leading `::`
 in place of the definition's qualifier. For an unqualified retained
 C-language-linkage definition it returns the keep-as-written verdict
@@ -7007,8 +7007,14 @@ position. A prior ordinary declaration in a selected opening must own
 the definition, and the complete set found by the proposed spelling
 must match the original set (`[namespace.memdef]/2-3`). A redeclaration
 of a carried candidate left in an unselected opening, a missing earlier
-overload or a destination root already present in the unit gives
-`QualifierUnstable`. Destination-root freshness checks translation-unit
+overload or a declaration that the destination root collides with gives
+`QualifierUnstable`. An ordinary namespace that is a direct member of the
+translation unit is no collision: the renamed openings reopen it, and the
+query also asks the split session for the same openings, which joins the
+members of both ("Reopening an existing namespace" below, WP-6068). The
+queries of one `RequalSession` that share `openings` and `new_root` share that
+session; it is not built when the destination root is new in the unit. The
+check for collisions covers translation-unit
 scope including its inline namespace set, hidden friend declarations
 (`[namespace.memdef]/3`, including dependent friend class templates
 `[temp.friend]/1`), and block-scope `extern` variable and function
@@ -7162,7 +7168,7 @@ Class redeclarations left in the old namespace give
 to explicit member specializations and refuses kept explicit
 instantiations. Friends require separate evidence.
 
-Request each form independently. An unrooted path needs the fresh root
+Request each form independently. An unrooted path needs the destination root
 to be free of shadows at the use. Adding a root after a return type uses
 parentheses or a trailing return. A named trailing return must keep the
 original type after entering the class and the selected namespace
@@ -8746,7 +8752,8 @@ and declaration identity.
 
 `RequalSession::with_retained_openings` projects the retained side of an in-place
 namespace split. The plan identifies the renamed lexical openings as for
-WP-4645 and a fresh destination root that exists only in the projection.
+WP-4645 and a destination root that is new in the unit, or that names an
+ordinary namespace of the unit ("Reopening an existing namespace" below).
 The session uses the empty `NsCounterfactual`. The other openings of the
 source namespace and their declarations keep their original namespace path
 and translation-unit positions. Declarations in the renamed openings contribute
@@ -9347,8 +9354,9 @@ identifier of the dialect (`UnsupportedForm`) or is bound by any declaration
 in `E` or in a member of `E`'s inline namespace set at the end of the unit,
 including block-scope `extern` variable and function declarations targeting
 those namespaces (`[namespace.def.general]/2`, `[basic.scope.scope]`)
-(`QualifierUnstable`); and when a root opening's lexical parent is not an
-opening of `E` (`NoEvidence`, naming the opening). Declarations of `new_name`
+(`QualifierUnstable`), other than an ordinary namespace that is a direct
+member of `E` (next section); and when a root opening's lexical parent is not
+an opening of `E` (`NoEvidence`, naming the opening). Declarations of `new_name`
 in other namespaces (or non-`extern` block-scope local variables) do not
 refuse the session and are decided per row.
 
@@ -9383,6 +9391,47 @@ using-directives) and returns a `RenameRulePlan { root, new_name,
 edited_openings, segments }`, or a `RenameRuleRefusal`: `Identity`,
 `DepthChanges`, `SeveralComponents`, `NotANamespace(i)`, `AliasComponent(i)`,
 or `Ambiguous(i)`.
+
+###### Reopening an existing namespace (WP-6068)
+
+When `new_name` names an ordinary namespace that is a direct member of `E`
+(empty or not, opened any number of times, before or after the renamed text,
+with or without attributes), `namespace new_name {` reopens it
+([namespace.def.general]/2). The destination root and that namespace are then
+one namespace of the projection, and so are, below it, a destination and the
+namespace of the same name that is a direct member of the reopened parent, and
+the unnamed namespaces of the two parents. Every lookup, using-directive,
+inline namespace set and namespace path sees the members of both; the
+canonical `NsRef` is the `New` one. Declarations keep the side of their text.
+
+An existing namespace that is inline, or a member of an inline namespace of
+`E`, is not reopened: `QualifierUnstable`, as for a declaration of another
+kind. An inline `R` is refused as without WP-6068 (`UnsupportedForm`).
+
+A name that reaches members of both sides is judged like any other name, so
+a competing declaration of the reopened namespace refuses that name only. In
+addition these have no answer at their own site, and leave the rest of the
+unit unaffected:
+
+- a lookup in a destination whose text merges with a namespace found only
+  through an inline namespace of the reopened parent (`namespace D {` in
+  `acme` reopens `acme::v1::D` for an inline `v1`), which the projection does
+  not join (`NoEvidence`, or `QualifierUnstable` when the name of the
+  destination is itself looked up and reaches both);
+- a lookup in the parent of two joined namespaces of which one is inline, or
+  whose `abi_tag` attributes differ (`NoEvidence`).
+
+`split_nominee_emptiness` counts the contents of the reopened counterpart, and
+`split_directive_pair_independence` answers `Unknown` for a projection that
+joins a namespace.
+
+The session answers for names of the renamed text and for uses of renamed
+declarations. It does not report what the added members change where no written
+name is asked about: an overloaded operator or the `begin` and `end` of a
+range-based `for` that finds a member of the reopened namespace by
+argument-dependent lookup, and a renamed declaration that becomes one entity
+with, or clashes with, a declaration of the reopened namespace that no asked
+name reaches.
 
 ###### Spellings proposed by the caller
 

@@ -682,9 +682,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if let Some(split) = &self.split {
             let found = split.decl_scope(ast, self.source_manager(), decl)?;
             return Ok(if split.original(found) == scope {
-                Some(found)
+                Some(split.canonical(found))
             } else if ast.is_block_scope_extern(decl) {
-                Some(NsRef::Real(scope))
+                Some(split.canonical(NsRef::Real(scope)))
             } else {
                 None
             });
@@ -1078,6 +1078,16 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let split = self.split.as_ref()?;
         let NsRef::New(i) = ns else { return None };
         split.original_for_new(i)
+    }
+
+    /// Whether namespace `primary` of this unit is `ns` in a split projection,
+    /// or one of the two namespaces that `ns` joins there: the renamed one and
+    /// the one it reopens.
+    #[must_use]
+    pub fn split_namespace_contains(&self, ns: NsRef, primary: DeclId) -> bool {
+        self.split.as_ref().is_some_and(|split| {
+            split.namespace(self, ns).is_ok_and(|ns| split.is_part(ns, primary))
+        })
     }
 
     /// Returns the unique projected namespace (`NsRef::Real` or `NsRef::New`)
@@ -3126,7 +3136,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 if ast.decls.get(r).has(DeclFlags::INVALID) {
                     return Ok(None);
                 }
-                let scope = split.decl_scope(ast, exact.sm, r)?;
+                let scope = split.canonical(split.decl_scope(ast, exact.sm, r)?);
                 if !holders.contains(&scope) {
                     holders.push(scope);
                 }
@@ -3221,8 +3231,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if let Some(split) = &self.split {
             let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
             for &ns in scopes {
-                for holder in std::iter::once(ns).chain(split.inline_set(ast, ns)) {
-                    let original = split.original(holder);
+                for (holder, original) in std::iter::once(ns)
+                    .chain(split.inline_set(ast, ns))
+                    .flat_map(|ns| split.halves(ns))
+                {
                     let Some(list) = shadows.get(&(original, name)) else { continue };
                     for &shadow in list {
                         if ast.first(ast.strip_shadow(shadow)) != entity {
@@ -4198,7 +4210,7 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
                 // Declarations on different sides can share their original
                 // namespace. Only the projected scope determines tag hiding.
                 return match split.decl_scope(ast, self.exact().sm, d) {
-                    Ok(scope) => Some(scope),
+                    Ok(scope) => Some(split.canonical(scope)),
                     Err(error) => {
                         view.refuse(error);
                         None
