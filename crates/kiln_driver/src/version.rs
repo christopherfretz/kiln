@@ -29,7 +29,8 @@ pub const PATCH: u32 = component(env!("CARGO_PKG_VERSION_PATCH"));
 /// The short (12 hex digit) git commit kiln was built from: the build
 /// environment's `KILN_GIT_SHA` if set, else `git rev-parse` of the
 /// checkout when the crate is built inside its own git work tree. `None`
-/// for a build from a source archive without either.
+/// for a build from a source archive without either. A build after a new
+/// commit or a checkout records the new one (`src/git_commit.rs`; WP-6076).
 pub const GIT_SHA: Option<&str> = option_env!("KILN_BUILD_GIT_SHA");
 
 /// The identity of this build of kiln, or `None` when the build could not

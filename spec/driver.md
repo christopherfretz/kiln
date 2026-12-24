@@ -4636,8 +4636,43 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
   workspace is the root of a git work tree (a source archive unpacked
   inside another repository does not take that repository's commit),
   else none; a build without git or `.git` records nothing and succeeds.
+  The commit is right after each commit, checkout, reset, merge, rebase
+  or other update of `HEAD`, and a build without one runs no script and
+  compiles nothing ("When the commit is read" below; WP-6076).
   `long_version()` is `<v> (<sha>)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
+
+### When the commit is read
+
+`git_commit` (`crates/kiln_driver/src/git_commit.rs`, WP-6076) finds the
+commit for the build script, and the files whose change makes cargo run
+the script again. Only paths that exist are named: cargo runs a script on
+every build while a named path is missing. In a linked work tree and in a
+submodule they are that work tree's own, as `git rev-parse --git-path`
+gives them.
+
+| Case | Watched |
+|---|---|
+| always | `HEAD`: a checkout, a commit on a detached `HEAD` |
+| the branch has a file (`refs/heads/<branch>`) | the file; `git pack-refs` and `git gc` remove it, which runs the script once more |
+| the branch is only in `packed-refs` | `packed-refs`, and the branch's reflog (`logs/refs/heads/<branch>`), to which git appends each update from any work tree |
+| only in `packed-refs`, without a reflog, or no commit yet | `packed-refs` if there is one, and the nearest directory above the branch's file |
+| the `reftable` format | `reftable/tables.list` of the work tree and of the repository |
+
+The reflog is the branch's and not `HEAD`'s, which does not record an
+update of the branch from another work tree. A directory is also shared: a new or
+changed branch in it runs the script although `HEAD` is the same, until
+the branch's next commit gives it a file. With `reftable` that is so for
+each update of any branch in any work tree. `git reflog expire` rewrites
+the reflog and costs one run. A commit made while kiln is being built is
+in the next build.
+
+`git` is asked about the repository the sources are in: `GIT_DIR`,
+`GIT_WORK_TREE` and `GIT_COMMON_DIR` do not count, which a hook of
+another repository has set. Not seen until something else runs the script: a source tree that
+becomes a git repository (or in which git starts to work) after the
+build, and a symbolic ref between `HEAD` and the branch that is pointed
+at another branch.
 
 ### Build identity
 
