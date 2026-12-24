@@ -70,7 +70,7 @@
 77:12-77:15  operator  'new' -> operator new<Arena>@26:26 found=operator new@26:26 in=t@77:8 how=qualified
 78:32-78:33  type  'C' -> C@28:8 in=static_assert@78:3 routes=ord(::->C@28:8)
 78:28-78:31  operator  'new' -> C::operator new@29:16 in=static_assert@78:3 how=qualified
-79:17-79:29  expr  'operator new' -> operator new@? q=::79:15 in=raw@79:9 routes=qual(::->operator new@?),qual(::->operator new@?),qual(::->operator new@24:7),qual(::->operator new@26:26)
+79:17-79:29  expr  'operator new' -> operator new@? q=::79:15 in=raw@79:9 routes=qual(::->operator new@?),qual(::->operator new@?),qual(::->operator new@24:7),qual(::->operator new@26:26) cand=ord(operator new@24:7,operator new@26:26,operator new@?,operator new@?)
 80:9-80:10  expr  'i' -> i@55:8 in=use@54:6
 80:18-80:19  expr  'p' -> p@67:8 in=use@54:6
 80:27-80:28  expr  't' -> t@77:8 in=use@54:6

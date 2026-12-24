@@ -92,7 +92,13 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Option<ExprId> {
         let ty = self.ety(cond);
-        if !self.require_complete(ty, loc) {
+        // The operand of `new` and `delete` has the expression's own rows.
+        let complete = if matches!(kind, ContextualConv::Switch) {
+            self.completing_at(loc, |s| s.require_complete(ty, loc))
+        } else {
+            self.require_complete(ty, loc)
+        };
+        if !complete {
             let d = self.diag(kind.incomplete(), loc).arg(self.ty_arg(ty));
             let d = self.incomplete_note(d, ty);
             self.emit(d);
