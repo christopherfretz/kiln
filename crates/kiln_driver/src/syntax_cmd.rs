@@ -20,6 +20,7 @@ use kiln_sema::target::Target;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::front_end::Hooks;
+use crate::gcc_selection::GccSelection;
 use crate::pp_cmd::{Job, JobResult, PpInputs};
 use crate::{SharedWriter, make_engine};
 
@@ -391,6 +392,7 @@ impl SyntaxJob<'_> {
             decl_order_verify: crate::env::decl_order_verify(&a.env),
             verify_lexical_lists: crate::env::verify_lexical_lists(&a.env),
             fault_lexical_lists: crate::env::fault_lexical_lists(&a.env),
+            verify_held_vars: crate::env::verify_held_vars(&a.env),
             decl_extents: a.decl_extents,
             ns_layout: !a.no_ns_layout,
             clause_extents: a.clause_extents,
@@ -714,6 +716,7 @@ impl SyntaxJob<'_> {
                 main: main_id,
                 args: job.args,
                 search_identity,
+                gcc: GccSelection::of(job.args, job.toolchain),
             };
             h.see(&unit, &mut pp);
         }
@@ -759,6 +762,7 @@ impl SyntaxJob<'_> {
         }
         if a.dump_written_refs {
             tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
+            tu.ast.written_refs.set_entity_dump(a.dump_key_entities);
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
         if a.dump_selection_coverage {

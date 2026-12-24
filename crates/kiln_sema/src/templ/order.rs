@@ -25,6 +25,7 @@ use crate::templ::args::LevelMode;
 use crate::templ::deduce::{DeducedArgs, DeferredNttpType, TdfFlags, Tdk};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
+use crate::written_keys::LostAttempt;
 
 /// A partial specialization that matched, with its deduced arguments.
 #[derive(Clone, Copy, Debug)]
@@ -244,10 +245,9 @@ impl Sema<'_, '_> {
             None => None,
         };
         let keys_before = self.ast.written_refs.subst_key_len();
-        let droppable = key.is_some_and(|k| {
-            let stable = self.ast.exprs.lambdas.len() == lambdas;
-            self.key_scope_droppable(k, stable, Some(canonical))
-        });
+        let stable =
+            key.is_some_and(|k| r.is_some() || self.key_scope_stable(k, lambdas, Some(canonical)));
+        let lost_attempt = key.map(|k| self.key_scope_lost_attempt(k, stable, Some(canonical)));
         let key = key.and_then(|k| {
             let failure = r.is_none().then(|| {
                 let reason = if matched_args {
@@ -266,7 +266,7 @@ impl Sema<'_, '_> {
                 let reached = lookup.as_ref().map_or(&[][..], |a| a.occurrences.as_slice());
                 (reason, reached)
             });
-            self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
+            self.close_partial_match_key(k, failure, stable)
         });
         if self.ast.written_refs.subst_keys_on() {
             if let Some(ak) = key.or_else(|| {
@@ -288,26 +288,22 @@ impl Sema<'_, '_> {
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
-            let dropped = droppable
-                && key.is_none()
-                && self
-                    .ast
-                    .written_refs
-                    .subst_key_of(
-                        kiln_ast::written_refs::SubstKind::PartialMatch,
-                        self.ast.first(partial),
-                        canonical,
-                        0,
-                    )
-                    .is_none();
+            let template = self.ast.first(partial);
+            let kind = kiln_ast::written_refs::SubstKind::PartialMatch;
+            // An earlier attempt's key accounts for one lost here, but not
+            // for the name that withheld this one's.
+            let lost_attempt = lost_attempt.filter(|&l| {
+                key.is_none()
+                    && (l == LostAttempt::Withheld
+                        || self
+                            .ast
+                            .written_refs
+                            .subst_key_of(kind, template, canonical, 0)
+                            .is_none())
+            });
             self.record_discarded_partial(lookup, key, caller, was_repeat);
-            if dropped {
-                self.note_dropped_attempt(
-                    kiln_ast::written_refs::SubstKind::PartialMatch,
-                    self.ast.first(partial),
-                    caller,
-                    poi,
-                );
+            if let Some(l) = lost_attempt {
+                self.charge_lost_attempt(l, kind, template, caller, poi);
             }
         }
         r
@@ -398,7 +394,9 @@ impl Sema<'_, '_> {
     /// `PartialMatch` key scope so
     /// resolved dependent names in the head (e.g. `void_t<typename T::X> *`)
     /// record keyed written-reference rows through the ordinary substitution
-    /// path. Records the substituted type before parameter adjustment.
+    /// path. Records the substituted type before parameter adjustment, or
+    /// `Failed` when its substitution trapped an error (WP-5603).
+    #[allow(clippy::too_many_lines, reason = "one parameter's checks in order")]
     fn check_deduced_partial_nttp_types(
         &mut self,
         partial: DeclId,
@@ -457,18 +455,23 @@ impl Sema<'_, '_> {
                     sub.final_subst = true;
                     sub.with_written_scope(scope, |sub| {
                         sub.expand_type_pattern(pattern, poi, None, false, |sub| {
-                            sub.ty(pattern, poi)
+                            let trapped = sub.sema.sfinae_errors();
+                            let ty = sub.ty(pattern, poi)?;
+                            Ok((ty, sub.sema.sfinae_errors() > trapped))
                         })
                     })
                 });
                 match expanded {
-                    Ok(Expansion::Elements(elem_tys)) => {
+                    Ok(Expansion::Elements(elems)) => {
                         if let Some(roots) = &mut roots
-                            && !elem_tys.is_empty()
+                            && !elems.is_empty()
                         {
                             roots.pop();
-                            roots.extend(elem_tys.iter().copied().map(RootSlot::ty));
+                            roots.extend(elems.iter().map(|&(ty, failed)| {
+                                if failed { RootSlot::FAILED } else { RootSlot::ty(ty) }
+                            }));
                         }
+                        let elem_tys: Vec<QualType> = elems.iter().map(|&(ty, _)| ty).collect();
                         if !self.check_partial_nttp_pack(&elem_tys, a, checks) {
                             return reject(self, roots, false);
                         }
@@ -489,6 +492,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let args = self.prior_levels(partial, depth, prior);
+            let trapped = self.sfinae_errors();
             let subst_ty = self.in_template_context(partial, |s| {
                 s.access_ctx = Some(partial);
                 let mut sub = Substituter::new(s, &args);
@@ -497,7 +501,12 @@ impl Sema<'_, '_> {
             });
             let Ok(subst_ty) = subst_ty else { return reject(self, roots, true) };
             if let Some(roots) = &mut roots {
-                *roots.last_mut().expect("slot for the current NTTP") = RootSlot::ty(subst_ty);
+                let slot = if self.sfinae_errors() > trapped {
+                    RootSlot::FAILED
+                } else {
+                    RootSlot::ty(subst_ty)
+                };
+                *roots.last_mut().expect("slot for the current NTTP") = slot;
             }
             let subst_ty = self.adjust_nttp_type(subst_ty);
             if !checks.all(|c| self.substituted_nttp_type_matches(subst_ty, c.ty))
@@ -731,9 +740,10 @@ impl Sema<'_, '_> {
         loc: Loc,
         key: Option<crate::written_keys::KeyScopeId>,
     ) -> bool {
-        // The root's slot bounds in `out`, only when the key records.
+        // The root's slot bounds in `out` and whether the slot's
+        // substitution trapped an error, only when the key records.
         let key = key.filter(|&k| self.key_scope_records(k));
-        let mut bounds: Vec<(usize, usize)> = Vec::new();
+        let mut bounds: Vec<(usize, usize, bool)> = Vec::new();
         let (written, packed) = self.partial_written_args(p);
         let deduced_elems: Vec<TemplateArg> = self.ast.types.args(deduced).to_vec();
         let mut args = Self::outer_levels(p.template, depth);
@@ -747,10 +757,11 @@ impl Sema<'_, '_> {
         let mut subst = |s: &mut Substituter<'_, '_, '_>| {
             for &a in &written {
                 let before = out.len();
+                let trapped = s.sema.sfinae_errors();
                 if let Some(i) = s.sema.bare_nttp_index(a, depth) {
                     out.push(deduced_elems.get(usize::from(i)).copied().unwrap_or(a));
                     if key.is_some() {
-                        bounds.push((before, out.len()));
+                        bounds.push((before, out.len(), false));
                     }
                     continue;
                 }
@@ -761,7 +772,7 @@ impl Sema<'_, '_> {
                         expanded = true;
                         out.extend(v);
                         if key.is_some() {
-                            bounds.push((before, out.len()));
+                            bounds.push((before, out.len(), s.sema.sfinae_errors() > trapped));
                         }
                         continue;
                     }
@@ -778,7 +789,7 @@ impl Sema<'_, '_> {
                 has_expr |= matches!(x.view(), ArgView::Expr { .. } | ArgView::Pack(_));
                 out.push(x);
                 if key.is_some() {
-                    bounds.push((before, out.len()));
+                    bounds.push((before, out.len(), s.sema.sfinae_errors() > trapped));
                 }
             }
         };
@@ -793,11 +804,20 @@ impl Sema<'_, '_> {
         // (a written pack group element by element), each the substituted
         // argument as written, before any conversion below; a pack
         // expansion's elements in order; a bare non-type parameter's
-        // deduced value.
+        // deduced value. A slot whose substitution trapped an error reads
+        // `Failed` whatever it returned: a node over an error, or a
+        // complete one (an access check, a narrowing). After a slot that
+        // returned a result the later slots are substituted (WP-5603).
         if let Some(k) = key {
             let mut slots: Vec<RootSlot> = bounds
                 .iter()
-                .map(|&(lo, hi)| RootSlot::args(self.ast.types.arg_list(&out[lo..hi])))
+                .map(|&(lo, hi, trapped)| {
+                    if trapped {
+                        RootSlot::FAILED
+                    } else {
+                        RootSlot::args(self.ast.types.arg_list(&out[lo..hi]))
+                    }
+                })
                 .collect();
             if failed {
                 slots.push(RootSlot::FAILED);

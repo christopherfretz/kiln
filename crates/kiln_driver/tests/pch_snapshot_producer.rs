@@ -267,3 +267,50 @@ fn a_prefix_leaves_end_of_unit_warnings_to_its_consumer() {
     assert!(o.stderr.contains("weak identifier 'later_fn' never declared"), "{}", o.stderr);
     assert!(o.stderr.contains("unused variable 'unused_x'"), "{}", o.stderr);
 }
+
+/// WP-6033: written references with substitution keys go through the single
+/// pass. Under `KILN_VERIFY_WRITTEN_REFS=1` the header pass runs too, since the
+/// pass's continuation no longer has the attempts of the header's part to
+/// check; the snapshot restores the same table either way.
+#[test]
+fn recorded_keys_take_the_single_pass_unless_they_are_verified() {
+    let flags = ["-std=c++20", "-fkiln-written-ref-keys"];
+    let header = "template <class T, class = void> struct g { static constexpr int v = 1; };\n\
+         template <class T> struct g<T, typename T::type> { static constexpr int v = 2; };\n\
+         struct F { using type = void; };\n\
+         inline int f() { return g<F>::v + g<int>::v; }\n";
+    let d = both("keys", header, &flags, true);
+    std::fs::write(d.join("main.cpp"), "int x = g<long>::v;\n").unwrap();
+    let verified = Command::new(kilnpp())
+        .args(flags)
+        .args(["-fkiln-pch-snapshot=write", "-x", "c++-header", "hdr.h", "-o", "verified.pch"])
+        .current_dir(&*d)
+        .env("KILN_SNAP_TIMING", "1")
+        .env("KILN_VERIFY_WRITTEN_REFS", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&verified.stderr);
+    assert!(verified.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("producer single pass: not attempted (KILN_VERIFY_WRITTEN_REFS=1)"),
+        "{stderr}"
+    );
+    let dump = |pch: &str| {
+        let o = Command::new(kilnpp())
+            .args(flags)
+            .args(["-fkiln-pch-snapshot=load", "-include-pch", pch, "-v", "-fsyntax-only"])
+            .args(["-fkiln-dump-written-refs", "main.cpp"])
+            .current_dir(&*d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{pch}: {stderr}");
+        assert!(stderr.contains("snapshot matches; restoring it"), "{pch}: {stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let single = dump("one.pch");
+    assert!(single.contains("key=partial:g@"), "{single}");
+    assert_eq!(dump("verified.pch"), single);
+}

@@ -135,7 +135,10 @@
 109:35-109:37  nns  's8' -> s8@40:11 in=static_assert@109:1 routes=ord(::->s8@105:11)
 109:39-109:40  type  'J' -> s8::J@40:36 q=109:35 in=static_assert@109:1 routes=qual(s8@40:11->s8::J@40:36)
 109:32-109:34  expr  'p8' -> p8<s8::J, decltype(toJSON(*(const s8::J *)nullptr))>@41:82 found=p8@41:82 in=static_assert@109:1 adl-ns= routes=ord(::->p8@41:82)
-keys  key=alias:A5@26:26<s5::K> rows=1 unaccounted=1 diverged failed cert=0
+keys  key=alias:A5@26:26<s5::K> rows=1 unaccounted=2 diverged failed cert=0
+keys  key=alias:A5@26:26<s5::K> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=alias:A5@26:26<s5::K> skipped-reason=unknown:1
+keys  key=alias:A5@26:26<s5::K> skipped-at=26:50 reason=unknown
 keys  key=alias:A5@26:26<s5::K> fail=sema_auto_fn_used_before_defined at=26:40
 keys  key=alias:A5@26:26<s5::K> place=subst:deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1
 keys  key=alias:A5@26:26<s5::K> place=written:expr@83:15
@@ -148,15 +151,25 @@ keys  key=alias:A6@31:26<s6::K> place=subst:deduce:p6(int) -> bool template<type
 keys  key=alias:A6@31:26<s6::K> place=written:expr@87:15
 keys  key=alias:A6@31:26<s6::K> made=spec:31:40-31:41 expr 'g' -> s6::g@85:5 spec=A6@31:26 how=adl adl-ns=s6@30:11 adl-cls=s6::K@30:23 adl-bring=s6@30:11<-s6::K@30:23 routes=adl-ns(s6@30:11->s6::g@85:5)
 keys  key=alias:A6@31:26<s6::K> made=tokenless:31:54  builtin-conversion -> (builtin) in=A6@31:26 spec=A6@31:26 how=builtin
-keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 rows=1 unaccounted=2 diverged failed parameter-only=1 cert=0
+keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 skipped-reason=unknown:1
+keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 skipped-at=36:39 reason=unknown
+keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 skipped-at=36:56 reason=parameter-only
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 fail=sema_auto_fn_used_before_defined at=36:29
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 place=subst:deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 discarded-only=candidate:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0>@36:53 for=subst:deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1@38:55
-keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 rows=1 unaccounted=2 diverged failed cert=0
+keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 skipped-reason=unknown:1
+keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 skipped-at=10:30 reason=unknown
 keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 fail=sema_expr_not_cce
 keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 place=written:expr@12:16
 keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 discarded-only=candidate:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1>@10:51 for=written:expr@12:16@12:16
-keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 rows=1 unaccounted=2 diverged failed cert=0
+keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 skipped-reason=unknown:1
+keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 skipped-at=14:47 reason=unknown
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 fail=sema_auto_fn_used_before_defined at=14:37
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 place=written:expr@16:16
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 discarded-only=candidate:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@14:77 for=written:expr@16:16@16:16
@@ -169,6 +182,7 @@ keys  key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1
 keys  key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s4::K>#default1/e1 place=written:expr@24:16
 keys  key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s4::K>#default1/e1 discarded-only=candidate:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@22:82 for=written:expr@24:16@24:16
 keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 rows=0 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 fail=child child=alias:A5@26:26<s5::K>
 keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 delegation=alias:A5@26:26<s5::K>
 keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 place=written:expr@29:16
@@ -178,7 +192,9 @@ keys  key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1
 keys  key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1 delegation=alias:A6@31:26<s6::K>
 keys  key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1 place=written:expr@34:16
 keys  key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1 discarded-only=candidate:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@32:50 for=written:expr@34:16@34:16
-keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 skipped-at=38:65 reason=needs-failed-operand
 keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 fail=sema_ovl_no_viable_function_in_call at=38:55
 keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 delegation=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0
 keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 place=written:expr@39:16
