@@ -32,9 +32,10 @@ fn elf(rodata: &[u8]) -> Vec<u8> {
 
 /// The driver of GCC `version` for `triple`. An empty `version` is a
 /// driver that does not store one. As in Debian's `g++-14`, there are
-/// also a `13` and a `2.1.0` that say nothing about the driver.
+/// also a `13` and a `2.1.0` that say nothing about the driver. It was
+/// configured without a word about where its C++ headers are.
 pub fn gcc_driver(version: &str, triple: &str) -> Vec<u8> {
-    configured_gcc_driver(version, triple, "")
+    configured_gcc_driver(version, triple, "../src/configure -v --enable-languages=c,c++")
 }
 
 /// [`gcc_driver`] with the line it was `configured` with, the one `-v`

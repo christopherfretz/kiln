@@ -51,12 +51,13 @@ pub enum ProgramGccUnused {
         /// triple.
         triple: Option<String>,
     },
-    /// The driver was configured with a directory of C++ headers
-    /// (`--with-gxx-include-dir`) that is neither in its sysroot nor the
-    /// one of the installation below its prefix.
+    /// The driver's C++ headers are not proven to be the installation's
+    /// own or in the command's sysroot, by the line that the driver was
+    /// configured with.
     HeadersElsewhere {
-        /// That directory.
-        dir: PathBuf,
+        /// The other directory that they are in. `None` when the line is
+        /// missing or does not tell.
+        dir: Option<PathBuf>,
     },
     /// There is no GCC installation below the driver's prefix.
     NoInstallation {
@@ -84,8 +85,11 @@ impl fmt::Display for ProgramGccUnused {
             Self::TripleMismatch { triple: None } => {
                 f.write_str("its target is not one kiln searches for")
             }
-            Self::HeadersElsewhere { dir } => {
+            Self::HeadersElsewhere { dir: Some(dir) } => {
                 write!(f, "it is configured to have its C++ headers in '{}'", dir.display())
+            }
+            Self::HeadersElsewhere { dir: None } => {
+                f.write_str("its configure line does not tell where its C++ headers are")
             }
             Self::NoInstallation { prefix } => {
                 write!(f, "no GCC installation below '{}'", prefix.display())
@@ -193,47 +197,190 @@ pub(crate) struct ProgramGcc {
     pub(crate) gcc: GccInstall,
     /// The version directories seen below the program's prefix.
     pub(crate) seen: Vec<String>,
-    /// [`sysroot_headers`].
-    pub(crate) sysroot_headers: Option<String>,
+    /// Its C++ directories below the command's sysroot, for a GCC that has
+    /// them there ([`header_dirs`]).
+    pub(crate) sysroot_headers: Option<Vec<PathBuf>>,
+}
+
+/// The configure line does not tell where the C++ headers are.
+const HEADERS_UNKNOWN: ProgramGccUnused = ProgramGccUnused::HeadersElsewhere { dir: None };
+
+/// The options of the line a GCC was configured with that say where its
+/// C++ headers are, as `configure` reads them: the last of a repeated
+/// option counts.
+struct HeaderOptions {
+    /// `--prefix`.
+    prefix: String,
+    /// `--with-sysroot`. Without a value it is `yes`, and
+    /// `--without-sysroot` is `no`: both are no directory.
+    sysroot: Option<String>,
+    /// `--with-gxx-include-dir`.
+    dir: Option<String>,
+    /// `--enable-version-specific-runtime-libs`.
+    version_specific: bool,
+}
+
+impl HeaderOptions {
+    /// `None` for a line with a spelling of these options that is not
+    /// understood here.
+    fn parse(configured: &str) -> Option<Self> {
+        // A build tree that was configured again stores both lines
+        // (`gcc/configure.ac`), and the last one is in effect.
+        let line = configured.rsplit(" : (reconfigured) ").next()?;
+        let mut options = Self {
+            prefix: "/usr/local".to_owned(),
+            sysroot: None,
+            dir: None,
+            version_specific: false,
+        };
+        let mut words = crate::rsp::tokenize_gnu(line).into_iter().skip(1);
+        while let Some(word) = words.next() {
+            let (name, value) = match word.split_once('=') {
+                Some((name, value)) => (name, Some(value.to_owned())),
+                None => (&*word, None),
+            };
+            let option = name.strip_prefix("--").or_else(|| name.strip_prefix('-'));
+            let key = option.unwrap_or(name).replace(['_', '+', '.'], "-");
+            let or_yes = |value: Option<String>| value.unwrap_or_else(|| "yes".to_owned());
+            match &*key {
+                // An assignment (`prefix=/usr`), or the value of the
+                // option before.
+                "prefix" | "with-sysroot" | "with-gxx-include-dir" if option.is_none() => {
+                    return None;
+                }
+                "with-sysroot" => options.sysroot = Some(or_yes(value)),
+                "without-sysroot" => options.sysroot = Some("no".to_owned()),
+                "with-gxx-include-dir" => options.dir = Some(or_yes(value)),
+                "without-gxx-include-dir" => options.dir = None,
+                "enable-version-specific-runtime-libs" => {
+                    options.version_specific = or_yes(value) == "yes";
+                }
+                "disable-version-specific-runtime-libs" => options.version_specific = false,
+                // `configure` takes any beginning of `--prefix`, and its
+                // value also as the next word.
+                key if option.is_some() && !key.is_empty() && "prefix".starts_with(key) => {
+                    options.prefix = value.or_else(|| words.next())?;
+                }
+                key if key.contains("gxx-include-dir") => return None,
+                _ => {}
+            }
+        }
+        // `configure` treats these two as not given.
+        options.dir = options.dir.filter(|dir| !dir.is_empty() && dir != "no");
+        Some(options)
+    }
+
+    /// The path of `dir` below the configured sysroot, by the rule of
+    /// `gcc/configure.ac`, or `None` when it is not in it. An error when
+    /// that rule gives something that is no directory below the sysroot.
+    fn dir_in_sysroot<'a>(&self, dir: &'a str) -> Result<Option<&'a str>, ProgramGccUnused> {
+        let Some(root) = &self.sysroot else { return Ok(None) };
+        // Every directory is below `/`.
+        if root == "/" {
+            return Ok(Some(dir));
+        }
+        let root = root.strip_suffix('/').unwrap_or(root);
+        // It is matched as a regular expression, not by whole components.
+        if root.contains(['[', '*', '\\', '^', '$']) {
+            return Err(HEADERS_UNKNOWN);
+        }
+        let same = |(r, d): (u8, u8)| r == b'.' || r == d;
+        let matches = root.len() < dir.len() && root.bytes().zip(dir.bytes()).all(same);
+        match dir.get(root.len()..).filter(|_| matches) {
+            Some(rest) if rest.starts_with('/') => Ok(Some(rest)),
+            Some(_) => Err(HEADERS_UNKNOWN),
+            None => Ok(None),
+        }
+    }
 }
 
 /// Where `gcc`, below `prefix`, has its C++ headers, from the line it was
-/// `configured` with. `Some` is their path below the sysroot, for a GCC
-/// whose `--with-gxx-include-dir` is inside its `--with-sysroot`: its
-/// `--sysroot=S` moves them to `S`. `None` is the installation's own
-/// directory. The rule for the sysroot is the one of `gcc/configure.ac`.
-fn sysroot_headers(
-    configured: &str,
+/// `configured` with. There are three answers, and whatever is not proven
+/// is the last one:
+///
+/// - `Ok(None)`: the installation's own directory;
+/// - `Ok(Some(dirs))`: the GCC has them in its sysroot, and these are the
+///   ones below the command's `sysroot`, as the driver lists them;
+/// - `Err`: another directory, or the line does not tell.
+fn header_dirs(
+    configured: Option<&str>,
     gcc: &GccInstall,
     prefix: &Path,
-) -> Result<Option<String>, ProgramGccUnused> {
-    let words = crate::rsp::tokenize_gnu(configured);
-    let option =
-        |name: &str| words.iter().rev().find_map(|word| word.strip_prefix(name)?.strip_prefix('='));
-    let Some(dir) = option("--with-gxx-include-dir") else { return Ok(None) };
-    let below = |root: &str| dir.strip_prefix(root).filter(|rest| rest.starts_with('/'));
-    if let Some(root) = option("--with-sysroot")
-        && let Some(rest) = below(root.strip_suffix('/').filter(|r| !r.is_empty()).unwrap_or(root))
-    {
-        return Ok(Some(rest.to_owned()));
+    sysroot: Option<&str>,
+    target: &Target,
+) -> Result<Option<Vec<PathBuf>>, ProgramGccUnused> {
+    let options = configured.and_then(HeaderOptions::parse).ok_or(HEADERS_UNKNOWN)?;
+    let Some(dir) = &options.dir else {
+        if options.version_specific {
+            let dir = Some(Path::new(&gcc.path).join("include/c++"));
+            return Err(ProgramGccUnused::HeadersElsewhere { dir });
+        }
+        return Ok(None);
+    };
+    // `$` is a variable of GCC's makefile.
+    if !dir.starts_with('/') || dir.contains('$') {
+        return Err(HEADERS_UNKNOWN);
     }
-    // A GCC that was moved finds a directory of its prefix below the new one.
-    let configured_prefix = option("--prefix").unwrap_or("/usr/local").trim_end_matches('/');
-    let dir =
-        below(configured_prefix).map_or_else(|| PathBuf::from(dir), |rest| prefix.join(&rest[1..]));
+    let in_sysroot = options.dir_in_sysroot(dir)?;
+    if let (Some(path), Some(sysroot)) = (in_sysroot, sysroot) {
+        return dirs_in_sysroot(sysroot, path, gcc, target).map(Some).ok_or(HEADERS_UNKNOWN);
+    }
+
+    // A GCC that was moved finds a directory of its prefix below the new
+    // one, but not one of its sysroot unless that is there too.
+    let below_prefix = |dir: &str| {
+        let rest = dir.strip_prefix(options.prefix.trim_end_matches('/'))?;
+        (rest.is_empty() || rest.starts_with('/')).then(|| rest.trim_start_matches('/').to_owned())
+    };
+    let moves = in_sysroot.is_none()
+        || options.sysroot.as_deref().is_some_and(|root| below_prefix(root).is_some());
+    let dir = match below_prefix(dir).filter(|_| moves) {
+        Some(rest) => prefix.join(rest),
+        None => PathBuf::from(dir),
+    };
     let real = |dir: &Path| std::fs::canonicalize(dir).ok();
     let own = gcc_libstdcxx_dirs(gcc).first().and_then(|own| real(own));
     if own.is_some() && own == real(&dir) {
         return Ok(None);
     }
-    Err(ProgramGccUnused::HeadersElsewhere { dir })
+    Err(ProgramGccUnused::HeadersElsewhere { dir: Some(dir) })
+}
+
+/// The C++ directories at `path` below `sysroot`, none if there is no
+/// such directory. The target's directory is `<path>/<triple>` in GCC, and
+/// Debian's GCC has it beside `c++` (`/usr/include/<multiarch>/c++/14`).
+/// `None` if both exist: the driver's file does not say which GCC it is.
+fn dirs_in_sysroot(
+    sysroot: &str,
+    path: &str,
+    gcc: &GccInstall,
+    target: &Target,
+) -> Option<Vec<PathBuf>> {
+    let sysroot = sysroot.strip_suffix('/').unwrap_or(sysroot);
+    let base = PathBuf::from(format!("{sysroot}{path}"));
+    if !base.is_dir() {
+        return Some(Vec::new());
+    }
+    let nested = base.join(&gcc.triple);
+    let multiarch = path.split_once("/c++/").map(|(include, version)| {
+        PathBuf::from(format!("{sysroot}{include}/{}/c++/{version}", target.multiarch))
+    });
+    let target_dir = match multiarch.filter(|dir| dir.is_dir()) {
+        Some(_) if nested.is_dir() => return None,
+        Some(dir) => dir,
+        None => nested,
+    };
+    let backward = base.join("backward");
+    Some(vec![base, target_dir, backward])
 }
 
 /// The installation of the command's `program`, spelled `argv0`. `Ok(None)`
 /// when neither the name nor the file it leads to has a GCC driver's name.
+/// `sysroot` is the command's root of the headers.
 pub(crate) fn program_gcc(
     argv0: &str,
     program: &CommandProgram,
+    sysroot: Option<&str>,
     target: &Target,
 ) -> Result<Option<ProgramGcc>, ProgramGccUnused> {
     let invoked = GccName::parse(program_basename(argv0));
@@ -286,8 +433,8 @@ pub(crate) fn program_gcc(
         });
     match (gcc, stored.first().copied().or(suffix)) {
         (Some(gcc), _) => {
-            let configured = driver.configured.as_deref().unwrap_or("");
-            let sysroot_headers = sysroot_headers(configured, &gcc, prefix)?;
+            let configured = driver.configured.as_deref();
+            let sysroot_headers = header_dirs(configured, &gcc, prefix, sysroot, target)?;
             Ok(Some(ProgramGcc { gcc, seen, sysroot_headers }))
         }
         (None, Some(version)) if !seen.is_empty() => Err(ProgramGccUnused::VersionMissing {

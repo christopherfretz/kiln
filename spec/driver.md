@@ -1426,33 +1426,71 @@ holds the resolved file. Below it the search above runs, limited to
 and not before it with the other flags, is a deliberate deviation from
 Clang and from kiln before WP-5681, where `P/bin/g++ --sysroot=S` took the
 GCC below `S/usr`. The real driver decides it: `g++ --sysroot=S` keeps its
-own GCC. The C++ headers, `crtbegin.o` and libgcc are that GCC's, and
+own GCC. `crtbegin.o`, libgcc and, for most GCCs, the C++ headers (see
+below) are that GCC's, and
 `S/usr/include` and the libraries come from the sysroot. The command reads
 as its compiler reads it, also when S holds another GCC or none. To choose
 another GCC, pass `--gcc-toolchain=` or `--gcc-install-dir=`.
 
-**C++ headers inside the GCC's sysroot.** A GCC can be configured with
-`--with-gxx-include-dir=<dir>` where `<dir>` begins with the value of its
-`--with-sysroot`. Its `--sysroot=S` then moves the C++ headers too. For
-such a program and `--sysroot=S`, the C++ directories are `S/<rest>`,
-`S/<rest>/<triple>` and `S/<rest>/backward`, where `<rest>` is `<dir>`
-without the sysroot, and none below the prefix. If S has no `<rest>`, there
-are no C++ headers. libgcc and `crtbegin.o` stay with the installation.
-The layout is read in the driver's file, which stores its configure line
-(what `g++ -v` prints after `Configured with: `), with the rule of
-`gcc/configure.ac`. A driver without that line, or with one that does not
-start with `<dir>/configure`, has the ordinary layout: its headers are
-below its prefix.
+**Where its C++ headers are.** The options a GCC was configured with decide
+this. The driver's file stores them (what `g++ -v` prints after
+`Configured with: `), and kiln reads them there. There are three answers:
 
-A `<dir>` that is not in the sysroot has to be the installation's own
-`include/c++/<version>` (a directory of the configured `--prefix` moves with
-the driver). With any other one the program falls back
-(`HeadersElsewhere`).
+1. *The installation's own directory*, `include/c++/<version>` below the
+   prefix. This holds when the line has no `--with-gxx-include-dir`, or one
+   that names this directory. A directory of the configured `--prefix`
+   moves with the driver.
+2. *The command's sysroot.* A GCC whose `--with-gxx-include-dir` is inside
+   its `--with-sysroot` looks for them below the sysroot in use, so
+   `--sysroot=S` moves them. With `/` as the configured sysroot every
+   directory is inside it (Debian 8's GCC 4.9 is configured like this). As
+   in GCC, `-isysroot` decides over `--sysroot` here. The C++ directories
+   are then
+   - `S/<path>`, where `<path>` is the configured directory without the
+     configured sysroot;
+   - the target's directory: `S/<path>/<triple>` in GCC, and
+     `S/usr/include/<multiarch>/c++/<version>` for
+     `<path>` = `/usr/include/c++/<version>` in Debian's GCC. kiln takes the
+     one that exists;
+   - `S/<path>/backward`.
 
-Not covered: such a GCC without `--sysroot`, which uses its built-in
-sysroot. Its C++ headers are looked for below its prefix. Not checked: a
-GCC really built with these options, and a driver whose packager altered
-the stored configure line.
+   None comes from below the prefix. If S has no `<path>`, there are no C++
+   headers. libgcc and `crtbegin.o` stay with the installation.
+   If S has only the other GCC's form of the target's directory, kiln takes
+   it, where the real driver finds no target headers and fails.
+3. *Anything else falls back* (`HeadersElsewhere`), and `-v` prints why. The
+   headers are in another directory:
+   - a `--with-gxx-include-dir` that is neither of the above;
+   - for a GCC of the second kind without `--sysroot` or `-isysroot`, the
+     configured directory, unless it is the installation's own;
+   - `--enable-version-specific-runtime-libs`, which puts them into the GCC
+     installation itself.
+
+   Or it cannot be told where they are:
+   - no stored string, or more than one, is a configure line. The first
+     word of one is `configure` or a path that ends in `/configure`;
+   - one of these options is spelled in a way kiln does not know, or its
+     value is not a plain absolute directory;
+   - the configured sysroot is only a part of a directory name (`/R` and
+     `/Rest/c++`), or has characters that are special in the regular
+     expression GCC's `configure` makes of it;
+   - both forms of the target's directory exist in S. The file does not say
+     which GCC it is.
+
+The options are read as GCC's `configure` reads them: the last of a repeated
+one counts, `--without-<x>` is `--with-<x>=no`, and of a build that was
+configured again only the last line counts. The rule for the sysroot is the
+one of `gcc/configure.ac`.
+
+Compared with the real driver: Debian 8's GCC 4.9 as shipped, and GCC 13, 14
+and 16.1 whose built-in directories and stored line were changed to this
+layout. Not covered:
+
+- `/usr/include` of a built-in sysroot. For a GCC configured with a sysroot
+  and used without `--sysroot`, kiln reads `/usr/include`.
+- `-isysroot` does not move `/usr/include`, for any program.
+- A driver whose packager changed the options in the stored line to others
+  that are also valid.
 
 **`<prefix>/include`.** A GCC whose prefix is neither `/usr` nor
 `/usr/local` also lists its `<prefix>/include`, just before `/usr/include`.
@@ -1470,7 +1508,7 @@ for kiln under its own name, and the reason is kept
 | `Launcher` | the file is a compiler launcher (`g++ -> ccache`) |
 | `NotGcc` | the file is not a GCC driver by its contents |
 | `TripleMismatch` | the driver's target, or a triple in one of its names, is not one that kiln searches for the command's target (a cross GCC without `--target=`); it names that triple |
-| `HeadersElsewhere` | the driver was configured to have its C++ headers in another directory, neither in its sysroot nor its installation's own |
+| `HeadersElsewhere` | the driver's C++ headers are in another directory, which it names, or its configure line does not tell where they are ("Where its C++ headers are") |
 | `NoInstallation` | there is no installation below the prefix |
 | `VersionMissing` | the driver's version is not installed below the prefix |
 
@@ -1491,8 +1529,8 @@ not examined.
 the linking `clang++` (the link, `-print-search-dirs`,
 `-print-file-name=`, `-print-libgcc-file-name`). A `-MJ` fragment names
 kiln as its program, so for step 2 it has that option too. When
-`--sysroot` moved the C++ headers, it also ends in `-nostdinc++` and their
-directories as `-cxx-isystem`.
+the C++ headers are the command's sysroot's, it also ends in `-nostdinc++`
+and their directories as `-cxx-isystem`.
 
 **Reading it back.** `FrontEnd::gcc` and `PreprocessUnit::gcc` give a
 unit's `gcc_selection::GccSelection`, and

@@ -412,10 +412,10 @@ pub struct Toolchain {
     /// Why the GCC installation of the command's program was not used
     /// ([`crate::gcc_selection::GccSelection::program_unused`]).
     pub gcc_program_unused: Option<ProgramGccUnused>,
-    /// The path of `gcc`'s C++ headers below its sysroot, for a program's
-    /// GCC that has them there: `--sysroot` moves them (spec/driver.md
-    /// "GCC installation").
-    pub(crate) gcc_sysroot_headers: Option<String>,
+    /// The C++ directories below the command's sysroot, for a program's
+    /// GCC that has them there and not in `gcc` (spec/driver.md "GCC
+    /// installation"). Empty when the sysroot has none.
+    pub(crate) gcc_sysroot_headers: Option<Vec<PathBuf>>,
     /// The working directory the tools run in ([`crate::link::Command`];
     /// spec/driver.md "Working directory"): the process's unless the
     /// command line or the library entry names one.
@@ -446,6 +446,9 @@ pub(crate) struct GccRequest<'a> {
     pub(crate) toolchain: Option<&'a str>,
     /// The command's program and its file.
     pub(crate) program: Option<(&'a str, &'a CommandProgram)>,
+    /// The root of the headers for that program: `-isysroot`, else
+    /// `--sysroot`.
+    pub(crate) header_sysroot: Option<&'a str>,
     /// The build default ([`DEFAULT_GCC`]).
     pub(crate) default_gcc: Option<&'a str>,
 }
@@ -632,7 +635,9 @@ impl Toolchain {
         if let Some(dir) = request.toolchain {
             return self.select_gcc(GccSearch::Toolchain(dir));
         }
-        let program = request.program.map(|(argv0, p)| program_gcc(argv0, p, &self.target));
+        let program = request
+            .program
+            .map(|(argv0, p)| program_gcc(argv0, p, request.header_sysroot, &self.target));
         let unused = match program {
             Some(Ok(Some(ProgramGcc { gcc, seen, sysroot_headers }))) => {
                 self.use_gcc(gcc, seen, GccOrigin::Program);
@@ -889,26 +894,12 @@ impl Toolchain {
         candidates.into_iter().find(|p| p.is_file())
     }
 
-    /// The libstdc++ directories of the installation, below `--sysroot`
-    /// when the program's GCC has its headers in its sysroot.
+    /// The libstdc++ directories of the installation, below the command's
+    /// sysroot when the program's GCC has its headers in its sysroot.
     fn libstdcxx_dirs(&self) -> Vec<PathBuf> {
         let Some(g) = &self.gcc else { return Vec::new() };
-        let Some(base) = self.libstdcxx_dir_in_sysroot() else { return gcc_libstdcxx_dirs(g) };
         // As the real driver: only there, also when there are none.
-        if !base.is_dir() {
-            return Vec::new();
-        }
-        let (target_dir, backward) = (base.join(&g.triple), base.join("backward"));
-        vec![base, target_dir, backward]
-    }
-
-    /// Where `--sysroot` moves the C++ headers of a program's GCC that has
-    /// them in its sysroot. `None` for any other GCC and without
-    /// `--sysroot`.
-    pub(crate) fn libstdcxx_dir_in_sysroot(&self) -> Option<PathBuf> {
-        let path = self.gcc_sysroot_headers.as_ref().filter(|_| !self.sysroot.is_empty())?;
-        let sysroot = self.sysroot.strip_suffix('/').unwrap_or(&self.sysroot);
-        Some(PathBuf::from(format!("{sysroot}{path}")))
+        self.gcc_sysroot_headers.clone().unwrap_or_else(|| gcc_libstdcxx_dirs(g))
     }
 }
 

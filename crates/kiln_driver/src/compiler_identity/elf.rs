@@ -34,7 +34,8 @@ pub(crate) struct GccDriver {
     /// target (`DEFAULT_TARGET_MACHINE`) is one.
     pub(crate) triples: Vec<String>,
     /// The command line GCC was configured with, what `-v` prints after
-    /// `Configured with: `. `None` when no string looks like one.
+    /// `Configured with: `. `None` when no string looks like one, or
+    /// several do.
     pub(crate) configured: Option<String>,
 }
 
@@ -93,6 +94,7 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
     let mut read_version_next = false;
     let mut version = None;
     let mut driver = GccDriver::default();
+    let mut configure_lines = 0;
     for string in strings(data) {
         // The first byte rules out nearly every string.
         if string[0].is_ascii_digit() {
@@ -102,7 +104,8 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
         } else if string[0].is_ascii_lowercase() && triple_like(string) {
             driver.triples.push(String::from_utf8_lossy(string).into_owned());
         }
-        if driver.configured.is_none() && configure_line(string) {
+        if configure_line(string) {
+            configure_lines += 1;
             driver.configured = Some(String::from_utf8_lossy(string).into_owned());
         }
         if read_version_next {
@@ -119,6 +122,7 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
         }
     }
     driver.version = version.flatten();
+    driver.configured = driver.configured.filter(|_| configure_lines == 1);
     found.iter().all(|&found| found).then_some(Driver::Gcc(driver))
 }
 
@@ -135,10 +139,15 @@ fn strings(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-/// `<dir>/configure <options>`.
+/// `[<dir>/]configure <options>`. GCC stores `$0` and the options as the
+/// build's shell had them, and quotes a `$0` with special characters.
 fn configure_line(value: &[u8]) -> bool {
-    matches!(value[0], b'/' | b'.')
-        && value.split(|&b| b == b' ').next().is_some_and(|word| word.ends_with(b"/configure"))
+    let (program, end) = match value {
+        [b'\'', quoted @ ..] => (quoted, b'\''),
+        _ => (value, b' '),
+    };
+    let program = program.split(|&b| b == end).next().unwrap_or_default();
+    program.strip_suffix(b"configure").is_some_and(|dir| dir.last().is_none_or(|&b| b == b'/'))
 }
 
 /// `<cpu>-<rest>` in the characters of a triple. The caller compares the
@@ -388,6 +397,37 @@ mod tests {
             // The chunk of `x86_64-linux-gnuCOLLECT_GCC_OPTI` is no triple.
             assert_eq!(driver.triples, ["x86_64-linux-gnu"]);
             assert_eq!(driver.configured.as_deref(), Some("../src/configure -v --prefix=/usr"));
+        }
+    }
+
+    #[test]
+    fn configure_lines() {
+        for (text, want) in [
+            ("../src/configure -v --prefix=/usr", true),
+            ("/src/gcc/configure", true),
+            ("gcc-13.3.0/configure --prefix=/usr", true),
+            ("configure --prefix=/usr", true),
+            ("'/a b/configure' --prefix=/usr", true),
+            ("reconfigure --prefix=/usr", false),
+            ("configured --prefix=/usr", false),
+            ("../src/configure.gnu --prefix=/usr", false),
+            ("not /configure", false),
+            ("'/a b' /configure", false),
+        ] {
+            assert_eq!(configure_line(text.as_bytes()), want, "{text}");
+        }
+
+        // Two of them do not say which one is the driver's.
+        let mut data = AMD64_GCC_14.to_vec();
+        for (line, want) in
+            [("./configure --a", Some("./configure --a")), ("./configure --b", None)]
+        {
+            data.extend_from_slice(line.as_bytes());
+            data.push(0);
+            let Some(Driver::Gcc(driver)) = gcc_driver_data(&data, None) else {
+                panic!("not a GCC driver");
+            };
+            assert_eq!(driver.configured.as_deref(), want);
         }
     }
 

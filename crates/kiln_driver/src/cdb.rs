@@ -70,7 +70,7 @@ pub(crate) fn fragment(args: &Args, tc: &Toolchain, jobs: &[CdbJob<'_>]) -> Stri
     let exe = std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_default();
     let rest = render_args(&args.argv);
     let libcxx = args.stdlib == Some(crate::toolchain::StdLib::LibCxx);
-    let moved_headers = tc.libstdcxx_dir_in_sysroot().filter(|_| !libcxx).map(|_| {
+    let moved_headers = tc.gcc_sysroot_headers.as_ref().filter(|_| !libcxx).map(|_| {
         crate::pp_cmd::Job::search_specs(args, tc, "", true)
             .into_iter()
             .filter(|dir| dir.origin == kiln_pp::SearchDirOrigin::CxxStdlib)
@@ -124,7 +124,7 @@ pub(crate) fn fragment(args: &Args, tc: &Toolchain, jobs: &[CdbJob<'_>]) -> Stri
         for a in &rest {
             arg(a);
         }
-        // Nor can that option tell that `--sysroot` moved the C++ headers.
+        // Nor can that option tell that the sysroot has the C++ headers.
         if let Some(dirs) = &moved_headers {
             arg("-nostdinc++");
             for dir in dirs {

@@ -1029,10 +1029,12 @@ fn toolchain_with(
         e.emit(drv);
     }
     let (install_dir, gcc_toolchain) = (dir(&args.gcc_install_dir), dir(&args.gcc_toolchain));
+    let header_sysroot = dir(if args.isysroot.is_some() { &args.isysroot } else { &args.sysroot });
     let request = GccRequest {
         install_dir: install_dir.as_deref(),
         toolchain: gcc_toolchain.as_deref(),
         program: Some((&args.argv0, program)),
+        header_sysroot: header_sysroot.as_deref(),
         default_gcc,
     };
     if let Err(dir) = tc.choose_gcc(&request, &args.env) {
