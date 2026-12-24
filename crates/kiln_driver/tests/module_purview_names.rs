@@ -127,7 +127,7 @@ fn problems_used(
     bad
 }
 
-fn check(bad: Vec<String>) {
+fn check(bad: &[String]) {
     assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n----\n"));
 }
 
@@ -157,7 +157,7 @@ fn a_name_the_module_does_not_export_is_another_entity() {
             bad.extend(problems(&name, &module("", &md, &mu), &importer(&ud, &uu, before), None));
         }
     }
-    check(bad);
+    check(&bad);
 }
 
 /// The error for the name of `kind` found twice.
@@ -188,7 +188,7 @@ fn an_exported_name_and_an_earlier_declaration() {
         let want = Some(ambiguous(kind.0));
         bad.extend(problems(&format!("{}-exported-used", kind.0), &m, &used, want));
     }
-    check(bad);
+    check(&bad);
 }
 
 /// An exported name precedes a declaration after the import: a conflict
@@ -202,7 +202,7 @@ fn an_exported_name_and_a_later_declaration() {
         let main = format!("import m;\n{ud}static_assert(five == 5);\n");
         bad.extend(problems(&format!("{}-exported-after", kind.0), &m, &main, Some("")));
     }
-    check(bad);
+    check(&bad);
 }
 
 /// Two modules export one name each, or one exports it and the other has
@@ -229,7 +229,7 @@ fn two_modules_declare_one_name() {
             bad.extend(problems(&format!("{}-gmf-{order}", kind.0), &units, &main, None));
         }
     }
-    check(bad);
+    check(&bad);
 }
 
 /// A name of a re-exported module precedes what follows the import, one of
@@ -261,5 +261,5 @@ fn other_units_of_the_module() {
         let gmf = format!("module;\n{ud}{uu}module m;\nstatic_assert(true);\n");
         bad.extend(problems_used(&name("impl-gmf"), &m, &gmf, None, false));
     }
-    check(bad);
+    check(&bad);
 }
