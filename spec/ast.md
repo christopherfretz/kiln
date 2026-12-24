@@ -29819,8 +29819,12 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   internal or implicitly instantiated one, unless `used` or a
   constructor function); one in an explicitly instantiated function at
   the instantiation, also inside a namespace. A variable that must be
-  emitted only because its initializer may have side effects (a call written in it has, also
-  a call of a constructor) keeps the evaluation of its declaration,
+  emitted only because its initializer may have side effects (clang
+  `Expr::HasSideEffects`: a call written in it has, also
+  a call of a constructor, one in the initializer of a lambda's capture
+  and a `dynamic_cast` to a reference; a call of a `const` or `pure`
+  function, `__builtin_offsetof`, and what `_Generic` or
+  `__builtin_choose_expr` does not select have none) keeps the evaluation of its declaration,
   except an aggregate with an initializer list, which clang folds
   element by element where it emits the variable. Such a list has side
   effects only when it does not fold at the declaration: `static S s =
@@ -29855,12 +29859,15 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   emitted at the end of the unit, and the fold there sees the later
   definitions: `template <class T> int t() { static const int v = f();
   return v; }` with `t<int>` instantiated before `f` is defined is
-  *early static*. A class object that waits for the end of a namespace
-  or of the unit is folded there whatever its initializer is, as in
+  *early static*. A variable that waits for the end of a namespace
+  or of the unit is folded there whatever its type and its initializer
+  are (a class object, an array of them, a complex, atomic or vector
+  scalar, a reference), as in
   clang, so that every object file that holds it agrees about its guard:
   `inline P *g() { static P p = P{f()}; return &p; }` with `f` defined
   later is *early static*, with bit 26 set at its declaration, before
-  the fold. One whose destructor is `constexpr` and not trivial does not
+  the fold (a scalar or an initializer list, which code generation folds
+  without the bit, goes without it). One whose destructor is `constexpr` and not trivial does not
   wait (above), and one emitted at its declaration has only the folds
   named under (2).
 - **Named modules.** In the purview of a named module the variables that

@@ -208,8 +208,9 @@ impl Sema<'_, '_> {
             return;
         }
         // clang folds any initializer again where it emits the variable; at
-        // the declaration kiln does so only for some (WP-5683).
-        if self.ast.types.as_record(ty).is_some() {
+        // the declaration kiln does so only for some (WP-5683). A scalar's
+        // and a list are folded there without the mark.
+        if !self.folds_again(ty, e) {
             self.ast.decls.set_init_noted(v);
         }
         if emission == Emission::BlockEnd {
@@ -339,7 +340,7 @@ impl Sema<'_, '_> {
     /// Whether code generation folds the initializer of variable `v` again
     /// although it is not a scalar's or an initializer list: its evaluation
     /// had a value and is not constant only because of what clang notes, or
-    /// it is a class object that waits for the place where clang emits it.
+    /// it waits for the place where clang emits it.
     fn folds_noted(&self, v: DeclId) -> bool {
         self.ast.decls.var(v).is_some_and(|x| x.spec.is_init_noted())
     }
@@ -410,7 +411,7 @@ impl Sema<'_, '_> {
             let em = Emit::new(&self.ast, EmissionOpts { clang_compat, ..EmissionOpts::default() });
             // With a value it has no side effects and waits for its use
             // (`VarDecl::hasInitWithSideEffects`).
-            if !em.may_have_side_effects(e)
+            if !em.may_have_side_effects_in_clang(e)
                 || by_element && self.fold_static_fallback(e, v).is_some()
             {
                 return Emission::UnitEnd;
