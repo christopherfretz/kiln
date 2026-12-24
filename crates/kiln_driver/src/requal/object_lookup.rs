@@ -86,9 +86,6 @@ pub(super) fn check_spelling(
         return Ok(());
     }
     let site = site(session, row);
-    if site.is_some_and(|site| site.site == DefOnlySite::DependentBase) {
-        return Ok(());
-    }
     let access = if site.is_none() { member_access(session, row) } else { None };
     if site.is_none() && access.is_none() {
         return Ok(());
@@ -396,6 +393,24 @@ mod tests {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::ns_lookup::NsCounterfactual;
 
+    /// Runs `check` on the session of the program `src`.
+    fn with_session(label: &str, src: &str, check: impl Fn(&RequalSession<'_, '_>) + Sync) {
+        let dir = std::env::temp_dir().join(format!("kiln-object-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.cpp");
+        std::fs::write(&path, src).unwrap();
+        let args = ["-std=c++20", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
+        let opts =
+            FrontEndOptions { written_refs: true, pp_record: true, ..FrontEndOptions::default() };
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            let record = fe.pp.record().unwrap();
+            check(&RequalSession::new(fe.ast, fe.sm, record, &NsCounterfactual::NONE));
+        })
+        .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    }
+
     /// No program is known to lead here with an unknown base: the callers
     /// refuse a dependent one before, and Sema drops an invalid one.
     #[test]
@@ -408,17 +423,8 @@ template <class T> struct Behind { struct Mid : Unknown<T> {}; struct Inner : Mi
 template <class T> struct Hides : T { struct acme {}; };
 template <class T> struct Known : None {};
 ";
-        let dir = std::env::temp_dir().join(format!("kiln-object-lookup-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("bases.cpp");
-        std::fs::write(&path, src).unwrap();
-        let args = ["-std=c++20", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
-        let opts =
-            FrontEndOptions { written_refs: true, pp_record: true, ..FrontEndOptions::default() };
-        let report = run_front_end("kiln++", &args, opts, |fe| {
-            let ast = fe.ast;
-            let record = fe.pp.record().unwrap();
-            let session = RequalSession::new(ast, fe.sm, record, &NsCounterfactual::NONE);
+        with_session("base", src, |session| {
+            let ast = session.ast;
             let asked = |class: &str| {
                 let class = DeclName::ident(ast.symbols().intern(class));
                 let class = ast.decls.ids().find(|&d| {
@@ -426,7 +432,7 @@ template <class T> struct Known : None {};
                     d.kind() == DeclKind::CXXRecord && d.name() == class
                 });
                 let class = ast.definition(class.unwrap()).unwrap();
-                lacks_name(&session, class, ast.symbols().intern("acme"))
+                lacks_name(session, class, ast.symbols().intern("acme"))
             };
             let found = Err(RequalReason::ObjectClassLookup);
             assert_eq!(asked("None"), Ok(true));
@@ -435,9 +441,32 @@ template <class T> struct Known : None {};
             assert_eq!(asked("Hides"), found);
             assert_eq!(asked("Unknown"), Ok(false));
             assert_eq!(asked("Inner"), Ok(false));
-        })
-        .unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        });
+    }
+
+    /// No program is known to lead here with an object of dependent type but
+    /// the current instantiation: such an object has a site.
+    #[test]
+    fn the_class_of_an_object_of_dependent_type_is_not_known() {
+        let src = "\
+struct B { int m(); };
+template <class T> int f(T t) { return t.B::m(); }
+template <class T> struct C : B { int g() { return this->B::m(); } };
+";
+        with_session("type", src, |session| {
+            let exprs = &session.ast.exprs;
+            let asked = |this: bool| {
+                let access =
+                    (1..=u32::try_from(exprs.len()).unwrap()).map(ExprId::new).find(|&e| {
+                        let n = exprs.get(e);
+                        n.kind() == ExprKind::CXXDependentScopeMemberExpr && !this
+                            || n.kind() == ExprKind::MemberExpr && this
+                    });
+                let name = session.ast.symbols().intern("acme");
+                check_plain_objects(session, vec![access.unwrap()], name)
+            };
+            assert_eq!(asked(true), Ok(()));
+            assert_eq!(asked(false), Err(RequalReason::NoEvidence));
+        });
     }
 }
