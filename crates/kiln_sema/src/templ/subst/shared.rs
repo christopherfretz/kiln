@@ -25,6 +25,12 @@ use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 
+/// Throwaway, bits of KILN_FIX.
+pub(crate) fn fix(b: u8) -> bool {
+    static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *M.get_or_init(|| std::env::var("KILN_FIX").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) & b != 0
+}
+
 impl Sema<'_, '_> {
     /// Marks the declaration a shared `DeclRefExpr` or `MemberExpr` `x`
     /// names: counted, referenced if a function, and odr-used if a
@@ -253,6 +259,14 @@ impl Sema<'_, '_> {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
                     self.reference_shared_name(x, kind, loc, defer_ule, &mut stack);
+                    if fix(4) {
+                        let d = self.ast.exprs.decl(x);
+                        if self.ast.decls.get(d).kind() == DeclKind::Var
+                            && self.might_be_constant_var(d)
+                        {
+                            self.note_var_referenced(d, loc);
+                        }
+                    }
                     if track_imm
                         && kind == ExprKind::DeclRefExpr
                         && !in_imm_ctx
@@ -322,16 +336,29 @@ impl Sema<'_, '_> {
     /// template definition ([expr.prim.req.general]/5).
     fn note_shared_constraint(&mut self, e: ExprId) {
         let mut stack = self.take_walk_stack(e);
+        // Stack length below the outermost evaluated `typeid` being walked.
+        let mut typeid_below: Option<usize> = None;
         while let Some(x) = stack.pop() {
+            if typeid_below.is_some_and(|n| stack.len() < n) {
+                typeid_below = None;
+            }
             let kind = self.ast.exprs.get(x).kind();
             let needed = match kind {
                 ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
-                | ExprKind::CXXTypeidExpr
                 | ExprKind::ExpressionTraitExpr
                 | ExprKind::RequiresExpr
                 | ExprKind::ConceptSpecializationExpr
                 | ExprKind::LambdaExpr => continue,
+                ExprKind::CXXTypeidExpr
+                    if !fix(1) || !self.ast.exprs.typeid_potentially_evaluated(x) =>
+                {
+                    continue;
+                }
+                ExprKind::CXXTypeidExpr => {
+                    typeid_below.get_or_insert(stack.len() + 1);
+                    None
+                }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => Some(self.ast.exprs.decl(x)),
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
@@ -342,6 +369,10 @@ impl Sema<'_, '_> {
             if let Some(d) = needed {
                 let loc = self.eloc(x);
                 if self.ast.decls.function(d).is_some() {
+                    if fix(16) && typeid_below.is_some() {
+                        self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+                        continue;
+                    }
                     self.define_for_constant_evaluation(d, loc);
                 } else if self.ast.decls.get(d).kind() == DeclKind::Var {
                     self.note_var_referenced(d, loc);

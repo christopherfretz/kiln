@@ -15,7 +15,7 @@ mod decls;
 mod exprs;
 mod lambda;
 mod local;
-mod shared;
+pub(crate) mod shared;
 mod stmts;
 mod types;
 

@@ -247,7 +247,18 @@ impl Sema<'_, '_> {
                     continue;
                 }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    if crate::templ::subst::shared::fix(8) && self.in_unevaluated() {
+                        continue;
+                    }
                     self.ast.exprs.clear_unevaluated_non_odr_use(x);
+                    let d = self.ast.exprs.decl(x);
+                    if crate::templ::subst::shared::fix(2)
+                        && !self.in_unevaluated()
+                        && self.kind_of(d) == DeclKind::Var
+                        && self.might_be_constant_var(d)
+                    {
+                        self.note_var_referenced(d, self.eloc(x));
+                    }
                 }
                 _ => {}
             }
