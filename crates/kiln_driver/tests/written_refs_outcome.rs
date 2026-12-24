@@ -5374,6 +5374,7 @@ namespace N {{
 struct B {{}};
 template <class> struct W {{}};
 namespace M {{ struct B {{}}; }}
+namespace K {{}}
 }}
 struct S {{ struct N {{ {members} }}; }};
 template <class T> requires (noexcept(dv<T &>().N::B::~B())) char (&last(int))[2];
@@ -5383,15 +5384,18 @@ requires (noexcept(dv<T &>().N::template W<int>::~W<int>())) char (&id(int))[2];
 template <class T> char id(...);
 template <class T> requires (noexcept(dv<T &>().N::M::B::~B())) char (&middle(int))[2];
 template <class T> char middle(...);
+template <class T> requires (noexcept(dv<T &>().N::K::~B())) char (&type(int))[2];
+template <class T> char type(...);
 template <class T> auto ret(int)
     -> decltype(dv<T &>().N::template W<int>::~W<int>(), *(char (*)[2])0);
 template <class T> char ret(...);
 static_assert(sizeof(last<S>(0)) == {ret} && sizeof(id<S>(0)) == {ret});
+static_assert(sizeof(type<S>(0)) == {ret});
 static_assert(sizeof(middle<S>(0)) == {ret} && sizeof(ret<S>(0)) == {ret});
 "
         )
     };
-    let after = "template <class> using W = S; typedef S B; struct M { typedef S B; };";
+    let after = "template <class> using W = S; typedef S B, K; struct M { typedef S B; };";
     for level in ["22", "19"] {
         let args = [format!("-fclang-compat={level}")];
         for (members, size) in [("", 1), (after, 2)] {
@@ -5442,10 +5446,12 @@ static_assert(sizeof(middle<S>(0)) == {ret} && sizeof(ret<S>(0)) == {ret});
                     assert_eq!(sat("last"), (true, want(&[n, "B -> (unresolved)"])));
                     assert_eq!(sat("id"), (true, want(&[n, "W -> (unresolved)"])));
                     assert_eq!(sat("middle"), (true, want(&[n, "M -> (unresolved)"])));
+                    // `B` is not reached, and not accounted for: no certificate.
+                    assert_eq!(sat("type"), (false, want(&[n, "K -> (unresolved)"])));
                     assert_eq!(ded("ret").1, want(&[n, "W -> (unresolved)"]) as Vec<String>);
                 } else {
                     // `ret` succeeds and has no key of a failed deduction.
-                    for (_, rows) in [sat("last"), sat("id"), sat("middle")] {
+                    for (_, rows) in [sat("last"), sat("id"), sat("middle"), sat("type")] {
                         assert_eq!(rows[0], "N -> S::N");
                         assert!(rows.iter().all(|r| !r.ends_with("(unresolved)")), "{rows:?}");
                     }
@@ -5478,13 +5484,16 @@ template <class T> auto ret(int)
 template <class T> char ret(...);
 template <class T, class = decltype(dv<T &>().N::B::~B())> char (&def(int))[2];
 template <class T> char def(...);
+template <class T, class = void> struct Partial { static const int v = 1; };
+template <class T> struct Partial<T, decltype(dv<T &>().N::B::~B())> { static const int v = 2; };
 ";
     let uses = r"
 struct S { struct N {}; };
 static_assert(sizeof(last<S>(0)) == 1 && sizeof(middle<S>(0)) == 1);
 static_assert(sizeof(ret<S>(0)) == 1 && sizeof(def<S>(0)) == 1);
+static_assert(Partial<S>::v == 1);
 struct Other { struct N { typedef S B; }; };
-static_assert(sizeof(def<Other>(0)) == 1);
+static_assert(sizeof(def<Other>(0)) == 1 && Partial<Other>::v == 1);
 ";
     for level in ["-fclang-compat=22", "-fclang-compat=19"] {
         let dir = scratch(&format!("dtor_lookup_routes_{}", &level[15..]));
