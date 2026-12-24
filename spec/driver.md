@@ -2471,7 +2471,7 @@ the caller none.
   started; a `NotParsed` report may carry a job fatal (the four routes
   listed under `NotParsed` above), so "a fatal record, hence cut short"
   holds only once the unit was parsed. One exception to (i) and (ii): the
-  fatal record that `ParsedUnit::into_static_init_facts` itself can give
+  fatal record that `ParsedUnit::static_init_facts` itself can give
   (below) comes after the parse, whose unit stays `Complete`.
 
 `FrontEndReport::into_value(self) -> Result<R, Withheld>` gives the value
@@ -2570,13 +2570,13 @@ as the parser options take it.
 #### Start-up facts of the parsed unit (WP-5687)
 
 `front_end::run_front_end_unit(argv0, command_line, options, f)` is
-`run_front_end` with a closure that takes the unit by value:
+`run_front_end` with a closure that takes the unit itself:
 `f: FnOnce(ParsedUnit<'_, '_>) -> R + Send`. The same job, options,
 report and errors; `run_front_end` calls it with
 `|unit| f(&unit.front_end())`.
 
 - `ParsedUnit::front_end(&self)` is the view `run_front_end` gives.
-- `ParsedUnit::into_static_init_facts(self)` decides how every variable of
+- `ParsedUnit::static_init_facts(&mut self)` decides how every variable of
   static or thread storage duration is initialized and destroyed and in
   which order those that need code start, or says why the unit has no such
   answer (spec/ast.md §25.7: the answer, its limits, the refusals). It
@@ -2585,25 +2585,28 @@ report and errors; `run_front_end` calls it with
   superset of the option's; equal on every other field (spec/ast.md
   §25.7).
 
-**Digest the tree before the call.** It uses the unit up, so a read after
-it, or a view kept across it, does not compile. It can add to the unit:
+**The unit after the call.** The call can be repeated, with the same answer
+or refusal; the second one evaluates nothing. The unit stays readable
+through a new view, with its evaluator, its diagnostics and query sessions
+(`designator_lookup`); a view kept across the call does not compile. The
+first call without the option adds to the unit:
 
 - constants in the table of values (`Ast::consts`);
-- the static-initialization facts and evaluated values of variables;
+- the static-initialization facts and evaluated values of variables, which
+  a dump of the tree then shows;
 - implicit special members nothing had asked for, a destructor for
   example, with what their definition needs.
 
-The report `run_front_end_unit` returns is finished after the closure, so
-the diagnostics are read from it after the call as after any other
-closure: `FrontEndReport::diagnostics` owns every record in emission
-order, `errors`, `warnings`, `fatal` and `first_error` count them. Inside
-the closure no diagnostic can be read once the call was made (the engine
-is reached through the view, `FrontEnd::diags`): a closure that needs them
-reads them before. The call adds at most one, the fatal
-`sema_stack_exhausted` (too little native stack): it stands after the
-last record of the parse, the answer is then `Err(Errors)`, `fatal` is
-true, and `unit_end`, which is about the parse, stays `Complete`. The
-memory report of `-fkiln-memory-report` includes what the call allocated.
+So a closure that digests the whole tree does it on one side of the call
+only.
+
+The call adds at most one diagnostic, the fatal `sema_stack_exhausted` (too
+little native stack), through the job's engine: it stands after the last
+record of the parse, in the closure's view (`FrontEnd::diags`) and in
+`FrontEndReport::diagnostics`. The answer is then `Err(Errors)`, `fatal` is
+true, no query session can be opened, and `unit_end`, which is about the
+parse, stays `Complete`. The memory report of `-fkiln-memory-report`
+includes what the call allocated.
 
 #### Preprocessing library entry (WP-5469)
 

@@ -1764,6 +1764,7 @@ impl<'a> Cg<'a> {
         if self.is_explicit_inst_declaration(first) || self.held.contains(&first) {
             return Ok(());
         }
+        self.note_handed_over(first);
         // Already emitted as a definition (e.g. instantiated at an earlier
         // reference and also named by a later explicit instantiation).
         if self.gvars.get(&first).is_some_and(|&g| {

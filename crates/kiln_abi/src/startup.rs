@@ -43,8 +43,10 @@ pub struct StaticInitFacts {
     /// locals of functions have rows too.
     pub variables: Vec<VariableStartup>,
     /// The variables that need code at start-up, in the order Kiln starts
-    /// them. A local of a function is never here: it starts when control
-    /// first passes its declaration.
+    /// them. No variable whose initializer the unit's code runs at start-up
+    /// is absent, and one that only may be emitted is marked in its own
+    /// entry ([`StartEntry::emission`]). A local of a function is never
+    /// here: it starts when control first passes its declaration.
     ///
     /// The limits of this list:
     ///
@@ -56,14 +58,17 @@ pub struct StaticInitFacts {
     ///    copy, which then starts with that unit.
     /// 4. [`StartEmission::IfUsed`]: whether a variable that may be
     ///    discarded is emitted at all is decided in code generation, by
-    ///    use. The entry carries that mark and never guesses.
+    ///    use. The entry carries that mark and never guesses: the variable
+    ///    starts in this group, or not at all. With `template <class T>
+    ///    struct A { static inline const int m = f(); int g() { return m; }
+    ///    }; int v = A<int>().g();` the variable `A<int>::m` is emitted, and
+    ///    its entry says `IfUsed`.
     ///
     /// And what follows from how code is generated:
     ///
-    /// 5. Entries of the same priority, and [`StartPhase::PerThread`]
-    ///    entries, are emitted in the order written here only among those
-    ///    that are not discardable. The discardable ones stand after them;
-    ///    code generation emits those in the order it meets their uses.
+    /// 5. The place of an [`StartEmission::IfUsed`] entry within its group
+    ///    is unknown, and nothing follows from where it stands here. The
+    ///    order is that of the entries marked [`StartEmission::Always`].
     /// 6. The initializers of an imported module run first and are not in
     ///    the list. Neither are functions with a `constructor` attribute.
     ///
@@ -178,7 +183,7 @@ pub enum StartEmission {
     /// In every compile of this unit.
     Always,
     /// Only if the unit's code uses the variable, which code generation
-    /// decides.
+    /// decides: in this group, at an unknown place, or not at all.
     IfUsed,
     /// Not decided: the variable's row says
     /// [`StaticInit::NotEvaluated`], so whether it needs code at all is
@@ -241,34 +246,44 @@ pub enum StaticDestructors {
 /// The answer for the unit `em` looks at, whose facts sema has recorded.
 #[must_use]
 pub fn static_init_facts(em: Emit<'_>, dtors: StaticDestructors) -> StaticInitFacts {
-    let ast = em.ast();
-    let variables: Vec<VariableStartup> = ast
-        .decls
-        .ids()
-        .filter_map(|decl| {
-            let StaticInitFact { init, late, destruction } =
-                ast.decls.var(decl)?.spec.static_init_fact()?;
-            Some(VariableStartup { decl, init, late, destruction })
-        })
-        .collect();
-    let start_order = start_order(em, dtors, &variables);
+    let variables = rows(em.ast());
+    let start_order = starts(em, dtors, &variables).into_iter().map(|s| s.entry).collect();
     StaticInitFacts { version: STATIC_INIT_FACTS_VERSION, variables, start_order }
 }
 
-/// One variable met by the walk: its place in the list is decided by its
+/// [`StaticInitFacts::variables`].
+fn rows(ast: &Ast) -> Vec<VariableStartup> {
+    let ids = ast.decls.ids();
+    ids.filter_map(|decl| {
+        let StaticInitFact { init, late, destruction } =
+            ast.decls.var(decl)?.spec.static_init_fact()?;
+        Some(VariableStartup { decl, init, late, destruction })
+    })
+    .collect()
+}
+
+/// One variable that needs code: its place in the list is decided by its
 /// group.
 struct Start {
     entry: StartEntry,
     /// Discardable: code generation emits it at its first use, if at all.
     late: bool,
+    /// Never handed over: only its first use makes code generation look at
+    /// it, so it has no place in its group.
+    first_use: bool,
 }
 
-/// [`StaticInitFacts::start_order`] from the rows of the unit.
-fn start_order(
-    em: Emit<'_>,
-    dtors: StaticDestructors,
-    variables: &[VariableStartup],
-) -> Vec<StartEntry> {
+impl Start {
+    /// Whether its place among the others of its group is the list's.
+    fn is_placed(&self) -> bool {
+        !self.first_use
+            && !(self.entry.phase.follows_uses() && self.entry.emission != StartEmission::Always)
+    }
+}
+
+/// [`StaticInitFacts::start_order`] from the rows of the unit: what the
+/// walk hands over, then every other variable that needs code.
+fn starts(em: Emit<'_>, dtors: StaticDestructors, variables: &[VariableStartup]) -> Vec<Start> {
     let ast = em.ast();
     let rows: FxHashMap<DeclId, VariableStartup> = variables
         .iter()
@@ -289,8 +304,19 @@ fn start_order(
     let runs_dtor = |d: DeclId| row(d).is_some_and(|&v| registers_destructor(em, dtors, v));
     let headers = ast.modules.main_header_units();
     let mut starts = Vec::with_capacity(rows.len());
+    let emission = |row: &VariableStartup, late| {
+        if matches!(row.init, StaticInit::NotEvaluated(_)) {
+            StartEmission::Undecided
+        } else if late {
+            StartEmission::IfUsed
+        } else {
+            StartEmission::Always
+        }
+    };
+    let mut met = FxHashSet::default();
     for d in Walk::run(em) {
         let Some(row) = row(d) else { continue };
+        met.insert(ast.first(d));
         let discardable = em.discardable_var(d);
         let eager = !discardable || em.var_must_emit(d, &runs_init, &runs_dtor);
         let late = if em.owned_by_imported_unit(d) {
@@ -302,23 +328,28 @@ fn start_order(
         } else {
             !eager || em.transitive_header_internal_var(d, &headers)
         };
-        let emission = if matches!(row.init, StaticInit::NotEvaluated(_)) {
-            StartEmission::Undecided
-        } else if late {
-            StartEmission::IfUsed
-        } else {
-            StartEmission::Always
-        };
+        let emission = emission(row, late);
         let entry = StartEntry { decl: row.decl, phase: em.start_phase(d), emission };
-        starts.push(Start { entry, late });
+        starts.push(Start { entry, late, first_use: false });
+    }
+    // A definition instantiated inside another instantiation is handed over
+    // nowhere: code generation meets it at its first use
+    // (`Cg::instantiated_var_def`), which only it knows.
+    for v in variables {
+        let first = ast.first(v.decl);
+        if rows.contains_key(&first) && !met.contains(&first) && em.starts_here(v.decl) {
+            let emission = emission(v, true);
+            let entry = StartEntry { decl: v.decl, phase: em.start_phase(v.decl), emission };
+            starts.push(Start { entry, late: true, first_use: true });
+        }
     }
     // Stable: within a group the hand-over order stays.
     let module_unit = em.own_module_init_name().is_some();
     starts.sort_by_key(|s| {
         let phase = s.entry.phase;
-        (phase.rank(module_unit), s.late && phase.follows_uses())
+        (phase.rank(module_unit), s.first_use || s.late && phase.follows_uses())
     });
-    starts.into_iter().map(|s| s.entry).collect()
+    starts
 }
 
 /// The priority of an `llvm.global_ctors` entry without one.
@@ -348,45 +379,63 @@ impl std::fmt::Display for StartOrderFault {
     }
 }
 
-/// Checks the list `derived` against the variables code generation gave an
-/// initialization function, `emitted`, in the order they start with their
-/// groups (spec/ast.md §25.6). Discardable entries of a group that follows
-/// uses are compared by presence only.
+/// A variable code generation gave an initialization function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Started {
+    /// The variable.
+    pub decl: DeclId,
+    /// The group its function starts with.
+    pub phase: StartPhase,
+    /// Whether its definition was handed over at a place in the unit, and
+    /// not only found at a use.
+    pub handed_over: bool,
+}
+
+/// Checks [`StaticInitFacts::start_order`] of the unit `em` looks at
+/// against the variables code generation gave an initialization function,
+/// `emitted`, in the order they start with their groups (spec/ast.md
+/// §25.6). An entry whose place depends on uses is compared by presence and
+/// group.
 ///
 /// # Errors
-/// The first variable that is in one and not in the other, in another
-/// group, or in another place.
+/// The first variable that is in one and not in the other (one that only
+/// may be emitted can be missing), in another group, or in another place.
 pub fn check_start_order(
-    ast: &Ast,
-    derived: &[StartEntry],
-    emitted: &[(StartPhase, DeclId)],
+    em: Emit<'_>,
+    dtors: StaticDestructors,
+    emitted: &[Started],
 ) -> Result<(), StartOrderFault> {
+    let ast = em.ast();
+    let derived = starts(em, dtors, &rows(ast));
     let fault = |decl, what| Err(StartOrderFault { decl, what });
-    let by_first: FxHashMap<DeclId, StartEntry> =
-        derived.iter().map(|e| (ast.first(e.decl), *e)).collect();
+    let by_first: FxHashMap<DeclId, &Start> =
+        derived.iter().map(|s| (ast.first(s.entry.decl), s)).collect();
     let mut out: FxHashSet<DeclId> = FxHashSet::default();
-    let placed = |e: &StartEntry| !(e.phase.follows_uses() && e.emission != StartEmission::Always);
     let mut order = Vec::with_capacity(emitted.len());
-    for &(phase, d) in emitted {
-        let Some(e) = by_first.get(&ast.first(d)) else {
-            return fault(d, "is emitted and not in the list");
+    for e in emitted {
+        let Some(s) = by_first.get(&ast.first(e.decl)) else {
+            return fault(e.decl, "is emitted and not in the list");
         };
-        if e.phase != phase {
-            return fault(d, "is emitted in another group than the list's");
+        if s.entry.phase != e.phase {
+            return fault(e.decl, "is emitted in another group than the list's");
         }
-        out.insert(ast.first(d));
-        if placed(e) {
-            order.push(e.decl);
+        if s.first_use == e.handed_over {
+            return fault(e.decl, "is handed over, or not, against the list");
+        }
+        out.insert(ast.first(e.decl));
+        if s.is_placed() {
+            order.push(s.entry.decl);
         }
     }
     let mut order = order.into_iter();
-    for e in derived {
-        if !out.contains(&ast.first(e.decl)) {
-            if e.emission == StartEmission::Always {
-                return fault(e.decl, "is in the list and not emitted");
+    for s in &derived {
+        let decl = s.entry.decl;
+        if !out.contains(&ast.first(decl)) {
+            if s.entry.emission == StartEmission::Always {
+                return fault(decl, "is in the list and not emitted");
             }
-        } else if placed(e) && order.next() != Some(e.decl) {
-            return fault(e.decl, "is emitted in another place than the list's");
+        } else if s.is_placed() && order.next() != Some(decl) {
+            return fault(decl, "is emitted in another place than the list's");
         }
     }
     Ok(())
@@ -680,6 +729,18 @@ impl<'a> Walk<'a> {
 }
 
 impl Emit<'_> {
+    /// Whether this unit's object code can hold the definition `d` of a
+    /// variable. Not one under an explicit instantiation declaration, one
+    /// whose definition belongs to an imported module unit's object file,
+    /// and a weak reference, which names another symbol.
+    fn starts_here(&self, d: DeclId) -> bool {
+        let ast = self.ast();
+        let first = ast.first(d);
+        self.elsewhere_reason(first).is_none()
+            && (self.discardable_var(d) || !self.owned_by_imported_unit(d))
+            && ast.weakref_target(d).is_none()
+    }
+
     /// The group variable `d` (a definition) starts with, when it needs
     /// code at start-up (clang `EmitCXXGlobalVarDeclInitFunc`).
     #[must_use]

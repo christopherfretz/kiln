@@ -899,9 +899,9 @@ pub fn run_front_end<R: Send>(
 }
 
 /// [`run_front_end`] with the unit itself instead of a view of it: `f`
-/// takes the [`ParsedUnit`] by value, reads it through
-/// [`ParsedUnit::front_end`], and can end with a call that uses it up
-/// ([`ParsedUnit::into_static_init_facts`]).
+/// takes the [`ParsedUnit`], reads it through [`ParsedUnit::front_end`],
+/// and can ask it for what adds to it
+/// ([`ParsedUnit::static_init_facts`]).
 ///
 /// # Errors
 ///

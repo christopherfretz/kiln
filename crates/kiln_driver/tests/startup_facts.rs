@@ -1,5 +1,5 @@
 //! The start-up facts of a parsed unit (spec/ast.md §25.7, WP-5687):
-//! `ParsedUnit::into_static_init_facts` against the option that records the
+//! `ParsedUnit::static_init_facts` against the option that records the
 //! same facts during the parse, its order against the one in the emitted
 //! IR, and its refusals.
 #![forbid(unsafe_code)]
@@ -12,9 +12,9 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use kiln_abi::emission::{EmissionOpts, Emit};
 use kiln_abi::mangle::{AnonIds, mangle_decl};
-use kiln_abi::startup::check_start_order;
-use kiln_ast::Ast;
+use kiln_abi::startup::{Started, StaticDestructors, check_start_order};
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::ids::DeclId;
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
@@ -38,24 +38,54 @@ fn the_answer_is_send() {
     assert_send::<StartupRefusal>();
 }
 
-/// The program next to the two `compile_fail` examples of
-/// `into_static_init_facts`: everything is read before the call, and the
-/// answer leaves the closure.
+/// Everything a closure can read of the unit after the call, against what
+/// it read before: the tree with every declaration it had, the evaluator,
+/// the diagnostics, a query session. The second call gives the same answer
+/// and changes nothing. What the first adds is the facts, constants and
+/// implicit members.
 #[test]
-fn reads_before_the_call_compile() {
+fn the_unit_is_read_after_the_call() {
+    let src = format!(
+        "#warning parsed\n{LATE}struct M {{ ~M(); }}; struct H {{ M m; }}; inline H h;\n\
+         constexpr int sq(int n) {{ return n * 7919; }} int late_value = sq(3);\n"
+    );
     let s = scratch::scratch("startup-reads");
-    let main = write(&s, "main.cpp", "int f(); int a = f();\n");
-    let r = run_front_end_unit("kiln++", &cl(&[], &main), FrontEndOptions::default(), |unit| {
-        let view = unit.front_end();
-        let declarations: Vec<DeclId> = view.ast.decls.ids().collect();
-        let facts = unit.into_static_init_facts();
-        (facts, declarations)
-    });
-    let (facts, declarations) = r.unwrap().value.unwrap();
-    let facts = facts.unwrap();
-    assert_eq!(facts.version, STATIC_INIT_FACTS_VERSION);
-    assert_eq!((facts.variables.len(), facts.start_order.len()), (1, 1));
-    assert!(declarations.contains(&facts.variables[0].decl));
+    let main = write(&s, "main.cpp", &src);
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for option in [false, true] {
+            let mut o = FrontEndOptions::default();
+            o.static_init_facts = option;
+            let line = ["-fsyntax-only", "-std=c++20", level, &main].map(str::to_owned);
+            let r = run_front_end_unit("kiln++", &line, o, |mut unit| {
+                let read = |unit: &ParsedUnit<'_, '_>| {
+                    let view = unit.front_end();
+                    let found = designator_lookup(&view, "X<int>::m", DesignatorOptions::default());
+                    let ids: Vec<_> =
+                        view.ast.decls.ids().map(|d| (d, view.ast.decls.get(d).kind())).collect();
+                    let counts = (view.diags.error_count(), view.diags.warning_count());
+                    (ids, found.map(|d| d.len()), counts, view.ast.static_init_facts)
+                };
+                let consts = |unit: &ParsedUnit<'_, '_>| unit.front_end().ast.consts.len();
+                let (before, had) = (read(&unit), consts(&unit));
+                let facts = unit.static_init_facts().unwrap();
+                let (after, has) = (read(&unit), consts(&unit));
+                assert_eq!((&before.1, &after.1), (&Ok(1), &Ok(1)), "{level} {option}");
+                assert_eq!((before.2, before.3), ((0, 1), option));
+                assert_eq!((after.2, after.3), ((0, 1), true));
+                assert_eq!(after.0[..before.0.len()], before.0);
+                assert_eq!(option, has == had, "{level} {option}: {had} {has}");
+                for v in &facts.variables {
+                    let view = unit.front_end();
+                    let row = view.ast.decls.var(v.decl).unwrap().spec.static_init_fact().unwrap();
+                    assert_eq!((row.init, row.late), (v.init, v.late));
+                }
+                assert_eq!(unit.static_init_facts().as_ref(), Ok(&facts));
+                assert_eq!((read(&unit), consts(&unit)), (after, has));
+                facts
+            });
+            assert_eq!(r.unwrap().value.unwrap().version, STATIC_INIT_FACTS_VERSION);
+        }
+    }
 }
 
 fn write(dir: &Path, name: &str, bytes: &str) -> String {
@@ -81,7 +111,7 @@ struct Seen {
 
 /// Takes the unit apart: checks what holds for every answer (spec/ast.md
 /// §25.7) and returns it.
-fn seen(unit: ParsedUnit<'_, '_>) -> Seen {
+fn seen(mut unit: ParsedUnit<'_, '_>) -> Seen {
     /// What is known of a declaration before the call.
     struct Before {
         var: bool,
@@ -101,7 +131,8 @@ fn seen(unit: ParsedUnit<'_, '_>) -> Seen {
         };
         ast.decls.ids().map(of).collect()
     };
-    let answer = unit.into_static_init_facts();
+    let answer = unit.static_init_facts();
+    assert_eq!(unit.static_init_facts(), answer, "the second call");
     let mut order = Vec::new();
     if let Ok(facts) = &answer {
         for v in &facts.variables {
@@ -177,10 +208,11 @@ fn unit_and_ir(name: &str, src: &str, extra: &[&str]) -> (Seen, String) {
 fn file_and_ir(s: &Path, main: &str, extra: &[&str]) -> (Seen, String) {
     let off = ask_both(&cl(extra, main));
     let out = s.join("out.ll");
-    // In a debug build the option also turns on code generation's own check
-    // of the order.
+    // The variable turns on the option and code generation's own check of
+    // the order (spec/ast.md §25.6).
     let o = Command::new(kiln())
-        .args(["-w", "-S", "-emit-llvm", "-fkiln-static-init-facts"])
+        .env("KILN_STATIC_INIT_FACTS", "1")
+        .args(["-w", "-S", "-emit-llvm"])
         .args(extra)
         .arg(main)
         .arg("-o")
@@ -192,22 +224,30 @@ fn file_and_ir(s: &Path, main: &str, extra: &[&str]) -> (Seen, String) {
 }
 
 /// The variables the start-up functions of `ir` initialize, in the order
-/// the program runs them: `llvm.global_ctors` by priority, each function
-/// followed into the initialization functions it calls. Read from the text
-/// alone. In the tests a variable's function ends with the store to it, or
-/// with the call of its constructor.
+/// the program runs them, without those that start with a thread
+/// ([`emitted`]).
 fn emitted_order(ir: &str) -> Vec<String> {
+    let all = emitted(ir).into_iter();
+    all.filter(|e| e.1 != StartPhase::PerThread).map(|e| e.0).collect()
+}
+
+/// Every variable with an initialization function in `ir`, and its group:
+/// `llvm.global_ctors` by priority, each function followed into the
+/// initialization functions it calls; then those no entry leads to, which
+/// start with a thread. Read from the text alone. In the tests a variable's
+/// function ends with the store to it, or with the call of its constructor.
+fn emitted(ir: &str) -> Vec<(String, StartPhase)> {
     let mut bodies: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut functions = Vec::new();
     let mut lines = ir.lines();
     while let Some(l) = lines.next() {
         if let Some(rest) = l.strip_prefix("define ") {
             let name = rest.split_once('@').unwrap().1.split('(').next().unwrap();
             bodies.insert(name, lines.by_ref().take_while(|l| *l != "}").collect());
+            functions.push(name);
         }
     }
-    let Some(ctors) = ir.lines().find(|l| l.starts_with("@llvm.global_ctors")) else {
-        return Vec::new();
-    };
+    let ctors = ir.lines().find(|l| l.starts_with("@llvm.global_ctors")).unwrap_or_default();
     let mut entries: Vec<(u32, &str)> = ctors
         .split("{ i32 ")
         .skip(1)
@@ -217,9 +257,29 @@ fn emitted_order(ir: &str) -> Vec<String> {
         })
         .collect();
     entries.sort_by_key(|e| e.0);
-    let mut out = Vec::new();
-    for (_, f) in entries {
-        started_by(f, &bodies, &mut out);
+    let mut out: Vec<(String, StartPhase)> = Vec::new();
+    for (priority, f) in entries {
+        // An entry of its own for each unordered variable, one function for
+        // each priority, one for the rest.
+        let phase = if f.starts_with("__cxx_global_var_init") {
+            StartPhase::Unordered
+        } else if f.starts_with("_GLOBAL__I_") {
+            StartPhase::Prioritized(priority)
+        } else {
+            StartPhase::Ordered
+        };
+        let mut started = Vec::new();
+        started_by(f, &bodies, &mut started);
+        out.extend(started.into_iter().map(|v| (v, phase)));
+    }
+    let mut rest = Vec::new();
+    for f in functions.into_iter().filter(|f| f.starts_with("__cxx_global_var_init")) {
+        started_by(f, &bodies, &mut rest);
+    }
+    for v in rest {
+        if out.iter().all(|e| e.0 != v) {
+            out.push((v, StartPhase::PerThread));
+        }
     }
     out
 }
@@ -233,18 +293,41 @@ fn started_by(f: &str, bodies: &BTreeMap<&str, Vec<&str>>, out: &mut Vec<String>
                 started_by(c.split('(').next().unwrap(), bodies, out);
                 continue;
             }
-            Some(c) if c.contains("C1E") => c.split_once(" @"),
+            Some(c) if c.starts_with("llvm.memcpy") => c.split_once(" @"),
+            Some(c) if c.contains("C1E") || c.contains("C2E") => c.split_once(" @"),
             Some(_) => None,
-            None => l.split_once("store ").and_then(|(_, s)| s.split_once("ptr @")),
+            None => l.split_once("store ").and_then(|(_, s)| s.rsplit_once(", ptr @")),
         };
         let var = to.map(|(_, to)| to.split([',', ' ', ')']).next().unwrap());
-        last = var.filter(|v| !v.starts_with("_ZGV")).or(last);
+        // The guard of a variable, or the flag of a module's initializer.
+        let flag = |v: &&str| v.starts_with("_ZGV") || v.starts_with("_ZGIW");
+        last = var.filter(|v| !flag(v)).or(last);
     }
     out.extend(last.map(str::to_owned));
 }
 
 fn symbols(seen: &Seen) -> Vec<&str> {
     seen.order.iter().map(|(s, ..)| s.as_str()).collect()
+}
+
+/// What the list promises, judged by the emitted IR alone: each variable
+/// with an initialization function is in the list, in its group; each entry
+/// marked `Always` has one; and those stand in the order they start in.
+fn keeps_the_promise(seen: &Seen, ir: &str) -> Result<(), String> {
+    let emitted = emitted(ir);
+    let list: BTreeMap<&str, _> = seen.order.iter().map(|e| (e.0.as_str(), (e.1, e.2))).collect();
+    assert_eq!(list.len(), seen.order.len(), "a symbol twice");
+    for (v, phase) in &emitted {
+        match list.get(v.as_str()) {
+            None => return Err(format!("{v} is emitted and not in the list")),
+            Some(e) if e.0 != *phase => return Err(format!("{v} is in {phase:?}, not {e:?}")),
+            _ => {}
+        }
+    }
+    let always = |v: &str| list[v].1 == StartEmission::Always;
+    let listed: Vec<&str> = symbols(seen).into_iter().filter(|&v| always(v)).collect();
+    let started: Vec<&str> = emitted.iter().map(|e| e.0.as_str()).filter(|&v| always(v)).collect();
+    if listed == started { Ok(()) } else { Err(format!("list {listed:?}, emitted {started:?}")) }
 }
 
 /// Two programs that differ in the name of one namespace, which decides
@@ -351,6 +434,289 @@ fn a_rejected_candidate_moves_the_start() {
                 }
             }
         }
+    }
+}
+
+/// Programs of one rule each, and what the list says: the symbol, `U`
+/// unordered, `O` ordered or `T` with a thread, and `?` for one that only
+/// may be started. The first seven hold definitions instantiated inside
+/// another instantiation, which no place in the unit hands over.
+const FORMS: &[(&str, &str, &str)] = &[
+    (
+        "used in a member function",
+        "template <class T> struct A { static inline const int m = f(sizeof(T));\n\
+         int g() { return m; } };\n\
+         int v = A<int>().g();",
+        "_ZN1AIiE1mE:U? v:O",
+    ),
+    (
+        "auto",
+        "template <class T> struct L { static inline auto m = [] { return f(sizeof(T)); }(); };\n\
+         int v = L<char>::m;",
+        "_ZN1LIcE1mE:U? v:O",
+    ),
+    (
+        "used in a base's constructor",
+        "template <class T> struct R { static inline const bool ok = f(1) > 0;\n\
+         R() { (void)ok; } };\n\
+         struct P : R<P> {}; P p;",
+        "_ZN1RI1PE2okE:U? p:O",
+    ),
+    (
+        "used in a default member initializer, a virtual function and two initializers",
+        "template <class T> struct A { static inline const int m = f(1); int d = m; }; A<int> a;\n\
+         template <class T> struct B { static inline const int m = f(2);\n\
+         virtual int g() { return m; } }; B<int> b;\n\
+         template <class T> struct C { static inline const int m = f(3);\n\
+         static inline int n = m; }; int c = C<int>::n;\n\
+         template <class T> struct D { static inline const int m = f(4);\n\
+         static constexpr const int *p = &m; }; const int *dp = D<int>::p;\n\
+         namespace { template <class T> struct E { static inline const int m = f(5);\n\
+         int g() { return m; } }; } int e = E<int>().g();",
+        "_ZN1CIiE1nE:U? _ZN1AIiE1mE:U? _ZN1BIiE1mE:U? _ZN1CIiE1mE:U? _ZN1DIiE1mE:U? \
+         _ZN12_GLOBAL__N_11EIiE1mE:U? a:O c:O e:O",
+    ),
+    (
+        "thread_local",
+        "template <class T> struct A { static inline thread_local const int m = f(1);\n\
+         int g() { return m; } };\n\
+         int v = A<int>().g();",
+        "v:O _ZN1AIiE1mE:T?",
+    ),
+    (
+        "a member variable template",
+        "template <class T> struct A { template <class U> static inline const int m =\n\
+         f(sizeof(U)); int g() { return m<char>; } };\n\
+         int v = A<int>().g();",
+        "_ZN1AIiE1mIcEE:U? v:O",
+    ),
+    (
+        "among others, one of them never used",
+        "template <class T> struct A { static inline const int m = f(1);\n\
+         static inline const int k = f(9);\n\
+         int g() { return m; } int h() { return k; } };\n\
+         template <class T> struct B { static int s; }; template <class T> int B<T>::s = f(2);\n\
+         inline int i1 = f(3); int w = B<int>::s; int v = A<int>().g(); inline int i2 = f(4);\n\
+         inline int u1() { return A<long>().h(); }",
+        "i1:U i2:U _ZN1BIiE1sE:U _ZN1AIiE1mE:U? _ZN1AIlE1kE:U? w:O v:O",
+    ),
+    (
+        "S15: instantiated at a reference in a namespace",
+        "namespace a { template <class T> struct A { static int m; };\n\
+         template <class T> int A<T>::m = f(1);\n\
+         int v1 = A<int>::m; inline int i1 = f(3); } inline int i2 = f(4);",
+        "_ZN1a2i1E:U i2:U _ZN1a1AIiE1mE:U _ZN1a2v1E:O",
+    ),
+    (
+        "S16: under an explicit instantiation declaration",
+        "template <class T> struct A { static inline const int m = f(1); int g() { return m; } };\n\
+         extern template struct A<long>; int v = A<long>().g();",
+        "v:O",
+    ),
+    (
+        "S18: an explicit instantiation before the definition",
+        "template <class T> extern int Z; template int Z<int>;\n\
+         template <class T> int Z = f(8); inline int i6 = f(9);",
+        "i6:U _Z1ZIiE:U",
+    ),
+    (
+        "S19: an explicit instantiation in a namespace",
+        "namespace a { template <class T> struct A { static int m; };\n\
+         template <class T> int A<T>::m = f(1);\n\
+         int v = A<int>::m; inline int i1 = f(3); template struct A<short>; }\n\
+         inline int i2 = f(4);",
+        "_ZN1a1AIsE1mE:U _ZN1a2i1E:U i2:U _ZN1a1AIiE1mE:U _ZN1a1vE:O",
+    ),
+    (
+        "S20: instantiated after the declaration that needs it",
+        "template <class T> const int cv = f(7); static_assert(&cv<int> != nullptr);\n\
+         inline int i1 = f(8);",
+        "_Z2cvIiE:U i1:U",
+    ),
+    (
+        "S21: instantiated before it",
+        "template <class T> const int cv = f(7);\n\
+         inline int i5 = f(8); int z = cv<int>; inline int i6 = f(9);",
+        "i5:U _Z2cvIiE:U i6:U z:O",
+    ),
+    ("S25: selectany", "int o1 = f(2); __attribute__((selectany)) int sa1 = f(1);", "sa1:U o1:O"),
+    (
+        "S26: internal and inline",
+        "inline int i1 = f(2); int o1 = f(3); static inline int si1 = f(6);",
+        "i1:U o1:O _ZL3si1:O",
+    ),
+    (
+        "S27: used",
+        "extern int e; __attribute__((used)) inline int u2 = e; int o = f(1);",
+        "u2:U o:O",
+    ),
+    (
+        "S29: a decomposition by get",
+        "namespace std { using size_t = decltype(sizeof(0));\n\
+         template <class T> struct tuple_size;\n\
+         template <size_t I, class T> struct tuple_element; }\n\
+         struct TP { int a; template <std::size_t I> int get() const { return f(I); } } tp;\n\
+         template <> struct std::tuple_size<TP> { static constexpr size_t value = 2; };\n\
+         template <std::size_t I> struct std::tuple_element<I, TP> { using type = int; };\n\
+         static auto [v3, v4] = tp;",
+        "_ZDC2v32v4E:O _ZL2v3:O _ZL2v4:O",
+    ),
+    (
+        "S10: thread_local, internal or destroyed",
+        "extern int zz; static thread_local int t7 = zz;\n\
+         struct S { S(int); ~S(); }; thread_local S t11(3); int use() { return t7; }",
+        "t11:T _ZL2t7:T?",
+    ),
+    (
+        "S09: not evaluated",
+        "constexpr int deep(int n) { return n ? deep(n - 1) : 0; } int ne = deep(100000);",
+        "ne:O??",
+    ),
+    (
+        "K01: a thread_local constant decided at the end",
+        "constexpr int g(int); template <class T> struct X { static thread_local int t; };\n\
+         template <class T> thread_local int X<T>::t = g(2); int a = X<int>::t;\n\
+         constexpr int g(int x) { return x + 1; }",
+        "a:O",
+    ),
+];
+
+/// The list as [`FORMS`] writes it.
+fn written(seen: &Seen) -> String {
+    let entry = |(symbol, phase, emission): &(String, StartPhase, StartEmission)| {
+        let phase = match phase {
+            StartPhase::Unordered => "U",
+            StartPhase::Ordered => "O",
+            StartPhase::PerThread => "T",
+            _ => "P",
+        };
+        let mark = match emission {
+            StartEmission::Always => "",
+            StartEmission::IfUsed => "?",
+            _ => "??",
+        };
+        format!("{symbol}:{phase}{mark}")
+    };
+    seen.order.iter().map(entry).collect::<Vec<_>>().join(" ")
+}
+
+/// No variable with an initializer in the code is absent from the list, and
+/// none that only may have one is listed as certain: every form at both
+/// levels, for both signs of plain `char` and for another target.
+#[test]
+fn no_emitted_initializer_is_absent() {
+    let mut faults = Vec::new();
+    for (name, src, want) in FORMS {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            for also in [&[][..], &["-funsigned-char"], &["--target=aarch64-linux-gnu"]] {
+                let extra = [&["-std=c++20", level], also].concat();
+                let src = format!("int f(int);\n{src}\n");
+                let (seen, ir) = unit_and_ir("startup-forms", &src, &extra);
+                let list = written(&seen);
+                if let Err(e) = keeps_the_promise(&seen, &ir) {
+                    faults.push(format!("{name} {extra:?}: {e}"));
+                }
+                if list != *want {
+                    faults.push(format!("{name} {extra:?}: {list}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// Every reason to leave a variable that has a row out of the order: each
+/// `x` has a row and no initializer in this unit's code. (The rest are in
+/// [`rows_without_a_place`] and [`what_an_imported_unit_starts`].)
+#[test]
+fn what_is_left_out_is_not_emitted() {
+    let forms = [
+        ("constant", "int x = 4; int o = f(1);", "o:O"),
+        (
+            "no destructor to register",
+            "struct S { ~S(); }; [[clang::no_destroy]] S x; int o = f(1);",
+            "o:O",
+        ),
+        (
+            "another unit instantiates it",
+            "template <class T> struct A { static inline const int x = f(1);\n\
+             int g() { return x; } };\n\
+             extern template struct A<long>; int o = A<long>().g();",
+            "o:O",
+        ),
+        (
+            "a weak reference",
+            "struct S { S(); }; static S x __attribute__((weakref(\"other\"))); int o = f(1);\n\
+             S *use() { return &x; }",
+            "o:O",
+        ),
+        ("no object at run time", "constexpr auto x = ^^int; int o = f(1);", "o:O"),
+        (
+            "a local of a function",
+            "inline int g() { static int x = f(1); return x; } int o = g();",
+            "o:O",
+        ),
+    ];
+    for (name, src, want) in forms {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let src = format!("int f(int);\n{src}\n");
+            let extra = ["-std=c++26", "-freflection", level];
+            let (seen, ir) = unit_and_ir("startup-left-out", &src, &extra);
+            let started: Vec<_> = emitted_order(&ir).into_iter().map(|v| v + ":O").collect();
+            assert_eq!((written(&seen), started.join(" ")), (want.into(), want.into()), "{name}");
+            keeps_the_promise(&seen, &ir).unwrap();
+            let rows = seen.answer.unwrap().variables;
+            assert_eq!(rows.len(), 2, "{name}: {rows:?}");
+        }
+    }
+}
+
+/// A module unit with what it starts itself: an internal variable, an
+/// explicit instantiation and one that is only used; and a unit that
+/// imports it, straight or through a module that imports a header unit.
+/// The importer's list holds its own variables and the inline ones, and as
+/// `IfUsed` what its code would have to start itself if it used it: the
+/// internal variables behind the import. It does not hold the
+/// variable with one definition and the explicit instantiation, which the
+/// module's object file starts.
+#[test]
+fn what_an_imported_unit_starts() {
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let s = scratch::scratch("startup-imported");
+        let header = "#pragma once\nint hg(int); static int hs = hg(1);\n\
+                      inline int hu() { return hs; }\n";
+        write(&s, "h.h", header);
+        let m = "module;\nint f(int);\nexport module m;\nimport \"h.h\";\n\
+                 static int own = f(1); export inline int in = f(2); export int out = f(5);\n\
+                 export int uses() { return own + hu(); }\n\
+                 export template <class T> struct A { static inline const int m = f(3);\n\
+                 int g() { return m; } };\n\
+                 template struct A<int>;\n";
+        let m = write(&s, "m.cppm", m);
+        let user = "import m; int f(int);\n\
+                    int a = A<int>().g(); int b = A<long>().g(); int c = f(4);\n";
+        let user = write(&s, "user.cpp", user);
+        let include = format!("-I{}", s.display());
+        let at = |n: &str| s.join(n).to_str().unwrap().to_owned();
+        let (hbmi, pcm) = (at("h.pcm"), at("m.pcm"));
+        let hu = format!("-fmodule-file={hbmi}");
+        let import = format!("-fmodule-file=m={pcm}");
+        let base = ["-std=c++20", level, include.as_str()];
+        let run = |args: &[&str]| {
+            let o = Command::new(kiln()).arg("-w").args(base).args(args).output().unwrap();
+            assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        run(&["-fmodule-header=user", &at("h.h"), "-o", &hbmi]);
+        run(&[&hu, "--precompile", &m, "-o", &pcm]);
+        let of = |extra: &[&str], main: &str| {
+            let (seen, ir) = file_and_ir(&s, main, &[&base, extra].concat());
+            keeps_the_promise(&seen, &ir).unwrap_or_else(|e| panic!("{level} {main}: {e}"));
+            written(&seen)
+        };
+        let unit = "_ZW1m2in:U _ZNW1m1AIiE1mE:U _ZL2hs:O _ZL3own:O _ZW1m3out:O";
+        let importer = "_ZW1m2in:U _ZNW1m1AIlE1mE:U? _ZL2hs:O? _ZL3own:O? a:O b:O c:O";
+        let lists = (of(&[&hu], &m), of(&[&hu, &import], &user));
+        assert_eq!(lists, (unit.into(), importer.into()), "{level}");
     }
 }
 
@@ -465,14 +831,17 @@ fn rows_without_a_place() {
 /// after its first use, where g++ decides it and starts it dynamically: the
 /// option marks it and so does the call. That of `Y<int>::m` can reach
 /// nothing later: the option, which saw the first use, does not mark it;
-/// the call did not see it and does. A variable decided at its declaration
+/// the call did not see it and does. `Z<int>::m` is as `X<int>::m`, in each
+/// thread. A variable decided at its declaration
 /// is marked by neither.
 const LATE: &str = "constexpr int f();\n\
      template <class T> struct X { static int m; };\n\
      template <class T> int X<T>::m = f();\n\
      template <class T> struct Y { static int m; };\n\
      template <class T> int Y<T>::m = 5;\n\
-     int x = X<int>::m + Y<int>::m;\n\
+     template <class T> struct Z { static thread_local int m; };\n\
+     template <class T> thread_local int Z<T>::m = f();\n\
+     int x = X<int>::m + Y<int>::m + Z<int>::m;\n\
      constexpr int f() { return 7; }\n\
      int early = f();\n\
      int main() { return x; }\n";
@@ -486,14 +855,14 @@ fn the_call_marks_what_the_option_marks_and_more() {
         let rows = |option| {
             let mut o = FrontEndOptions::default();
             o.static_init_facts = option;
-            let r = run_front_end_unit("kiln++", &line, o, |unit| {
+            let r = run_front_end_unit("kiln++", &line, o, |mut unit| {
                 let names: BTreeMap<DeclId, String> = {
                     let ast = unit.front_end().ast;
                     let mut anon = AnonIds::default();
                     let vars = ast.decls.ids().filter(|&d| ast.decls.var(d).is_some());
                     vars.map(|d| (d, mangle_decl(ast, &mut anon, d))).collect()
                 };
-                let facts = unit.into_static_init_facts().unwrap();
+                let facts = unit.static_init_facts().unwrap();
                 let row = |v: &VariableStartup| (names[&v.decl].clone(), (v.init, v.late));
                 facts.variables.iter().map(row).collect::<BTreeMap<_, _>>()
             });
@@ -503,6 +872,7 @@ fn the_call_marks_what_the_option_marks_and_more() {
             [
                 ("_ZN1XIiE1mE", (StaticInit::Constant, true)),
                 ("_ZN1YIiE1mE", (StaticInit::Constant, y)),
+                ("_ZN1ZIiE1mE", (StaticInit::Constant, true)),
                 ("early", (StaticInit::Constant, false)),
                 ("x", (StaticInit::Dynamic, false)),
             ]
@@ -530,18 +900,18 @@ fn late_variables_keep_the_queries() {
         for option in [false, true] {
             let mut o = FrontEndOptions::default();
             o.static_init_facts = option;
-            let r = run_front_end_unit("kiln++", &line, o, |unit| {
+            let r = run_front_end_unit("kiln++", &line, o, |mut unit| {
                 let found = {
                     let view = unit.front_end();
                     designator_lookup(&view, "::early", DesignatorOptions::default())
                         .map(|d| d.len())
                 };
-                let marks = unit.into_static_init_facts().unwrap();
+                let marks = unit.static_init_facts().unwrap();
                 (found, marks.variables.iter().filter(|v| v.late).count())
             });
             let (found, marks) = r.unwrap().value.unwrap();
             assert_eq!(found, Ok(1), "{level}, option {option}");
-            assert_eq!(marks, if option { 1 } else { 2 }, "{level}, option {option}");
+            assert_eq!(marks, if option { 2 } else { 3 }, "{level}, option {option}");
         }
     }
 }
@@ -674,14 +1044,13 @@ fn a_unit_that_cannot_answer_says_why() {
 }
 
 /// Takes the call with too little native stack left for an evaluation.
-fn call_near_the_stack_s_end(unit: ParsedUnit<'_, '_>) -> Result<StaticInitFacts, StartupRefusal> {
+fn call_near_the_stack_s_end(
+    mut unit: ParsedUnit<'_, '_>,
+) -> Result<StaticInitFacts, StartupRefusal> {
     let frame = std::hint::black_box([0u8; 16 << 10]);
     let left = StackGuard::current().remaining().expect("the thread has a guard");
-    let r = if left < RED_ZONE {
-        unit.into_static_init_facts()
-    } else {
-        call_near_the_stack_s_end(unit)
-    };
+    let r =
+        if left < RED_ZONE { unit.static_init_facts() } else { call_near_the_stack_s_end(unit) };
     std::hint::black_box(&frame);
     r
 }
@@ -698,7 +1067,7 @@ fn the_report_holds_the_diagnostics_after_the_call() {
     let parse = run_front_end("kiln++", &line, FrontEndOptions::default(), |_| ()).unwrap();
     assert_eq!((parse.diagnostics.len(), parse.errors, parse.warnings), (1, 0, 1));
 
-    let call = |unit: ParsedUnit<'_, '_>| unit.into_static_init_facts();
+    let call = |mut unit: ParsedUnit<'_, '_>| unit.static_init_facts();
     let r = run_front_end_unit("kiln++", &line, FrontEndOptions::default(), call).unwrap();
     assert_eq!(r.diagnostics, parse.diagnostics);
     assert_eq!(r.value.unwrap().unwrap().variables.len(), 1);
@@ -727,41 +1096,55 @@ fn the_report_holds_the_diagnostics_after_the_call() {
 fn a_planted_difference_is_found() {
     let s = scratch::scratch("startup-planted");
     let src = "int f(int); int a = f(1); int b = f(2); inline int i = f(3);\n\
-               thread_local int t = f(4), u = f(5);\n";
+               thread_local int t = f(4), u = f(5);\n\
+               template <class T> struct A { static inline const int m = f(6);\n\
+               int g() { return m; } }; int use() { return A<int>().g(); }\n";
     let main = write(&s, "main.cpp", src);
     let mut o = FrontEndOptions::default();
     o.static_init_facts = true;
     let line = cl(&[], &main);
-    // Read by the option during the parse, the tree can still be looked at
-    // next to a list made of the same rows.
-    let facts = ask(&line, true).answer.unwrap();
-    run_front_end_unit("kiln++", &line, o, |unit| {
+    run_front_end_unit("kiln++", &line, o, |mut unit| {
+        let facts = unit.static_init_facts().unwrap();
         let view = unit.front_end();
-        let ast: &Ast = view.ast;
-        let list = &facts.start_order;
-        let good: Vec<_> = list.iter().map(|e| (e.phase, e.decl)).collect();
-        let check = |emitted: &[(StartPhase, DeclId)]| {
-            check_start_order(ast, list, emitted).map_err(|e| e.to_string())
+        let em = Emit::new(view.ast, EmissionOpts::default());
+        let good: Vec<Started> = facts
+            .start_order
+            .iter()
+            .map(|e| Started { decl: e.decl, phase: e.phase, handed_over: true })
+            .collect();
+        // The last one of the unordered group is only used.
+        let used = good.iter().rposition(|e| e.phase == StartPhase::Unordered).unwrap();
+        let good: Vec<Started> = good
+            .iter()
+            .enumerate()
+            .map(|(i, e)| Started { handed_over: i != used, ..*e })
+            .collect();
+        let check = |emitted: &[Started]| {
+            check_start_order(em, StaticDestructors::All, emitted).map_err(|e| e.to_string())
         };
-        assert_eq!(good.len(), 5);
+        assert_eq!((good.len(), used), (6, 1));
         assert_eq!(check(&good), Ok(()));
-        let fails = |emitted: &[(StartPhase, DeclId)], why: &str| {
+        let fails = |emitted: &[Started], why: &str| {
             let e = check(emitted).unwrap_err();
             assert!(e.contains(why), "{e}");
         };
-        let mut swapped = good.clone();
-        swapped.swap(1, 2);
-        fails(&swapped, "another place");
-        let mut swapped = good.clone();
-        swapped.swap(3, 4);
-        fails(&swapped, "another place");
+        let changed = |f: &dyn Fn(&mut Vec<Started>)| {
+            let mut c = good.clone();
+            f(&mut c);
+            c
+        };
+        fails(&changed(&|c| c.swap(2, 3)), "another place");
+        fails(&changed(&|c| c.swap(4, 5)), "another place");
         fails(&good[1..], "not emitted");
-        let mut moved = good.clone();
-        moved[0].0 = StartPhase::Ordered;
-        fails(&moved, "another group");
-        let mut more = good.clone();
-        more.push((StartPhase::Ordered, ast.tu));
-        fails(&more, "not in the list");
+        fails(&changed(&|c| c[0].phase = StartPhase::Ordered), "another group");
+        fails(&changed(&|c| c[used].phase = StartPhase::Ordered), "another group");
+        fails(&changed(&|c| c[used].handed_over = true), "against the list");
+        fails(&changed(&|c| c[0].handed_over = false), "against the list");
+        let tu = Started { decl: view.ast.tu, phase: StartPhase::Ordered, handed_over: true };
+        fails(&changed(&|c| c.push(tu)), "not in the list");
+        // One that only may be emitted can be missing, or stand anywhere.
+        assert_eq!(check(&changed(&|c| _ = c.remove(used))), Ok(()));
+        assert_eq!(check(&changed(&|c| c.swap(0, used))), Ok(()));
     })
     .unwrap()
     .value
@@ -823,6 +1206,8 @@ fn cpp_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// the code generation corpus and the start-up chapters of the conformance
 /// corpus; `KILN_STARTUP_CORPUS=all` takes the whole of the latter, and
 /// `KILN_STARTUP_UNITS` names a file of more units, a command line each.
+/// Each unit of the code generation corpus with something to start is also
+/// compiled to code with the check of the order on (§25.6).
 #[test]
 fn the_call_answers_as_the_option_does() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -854,6 +1239,8 @@ fn the_call_answers_as_the_option_does() {
     let failures = Mutex::new(Vec::new());
     let (answered, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let marks = AtomicUsize::new(0);
+    let (checked, only_used) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let out = scratch::scratch("startup-corpus");
     let work = || {
         while let Some((name, line)) = lines.get(next.fetch_add(1, Ordering::Relaxed)) {
             let run = |option| {
@@ -870,7 +1257,22 @@ fn the_call_answers_as_the_option_does() {
                 Err(e) if e.contains("Panicked") => {
                     failures.lock().unwrap().push(format!("{name}: {e}"));
                 }
-                Ok(Some(s)) if s.answer.is_ok() => _ = answered.fetch_add(1, Ordering::Relaxed),
+                Ok(Some(s)) if s.answer.is_ok() => {
+                    let n = answered.fetch_add(1, Ordering::Relaxed);
+                    let used = s.order.iter().filter(|e| e.2 == StartEmission::IfUsed).count();
+                    only_used.fetch_add(used, Ordering::Relaxed);
+                    if !s.order.is_empty() && name.contains("tests/codegen/") {
+                        checked.fetch_add(1, Ordering::Relaxed);
+                        let ll = out.join(format!("{n}.ll"));
+                        let mut c = Command::new(kiln());
+                        c.env("KILN_STATIC_INIT_FACTS", "1").args(["-S", "-emit-llvm", "-o"]);
+                        let o = c.arg(&ll).args(&line[1..]).output().unwrap();
+                        let err = String::from_utf8_lossy(&o.stderr);
+                        if err.contains("start order check") {
+                            failures.lock().unwrap().push(format!("{name}: {err}"));
+                        }
+                    }
+                }
                 _ => _ = refused.fetch_add(1, Ordering::Relaxed),
             }
             let same = match (&off, &on) {
@@ -896,5 +1298,8 @@ fn the_call_answers_as_the_option_does() {
     let (answered, refused) = (answered.into_inner(), refused.into_inner());
     let marks = marks.into_inner();
     println!("{answered} units answered, {refused} refused, {marks} rows only the call marks");
+    let (checked, only_used) = (checked.into_inner(), only_used.into_inner());
+    println!("{checked} compiled with the check of the order, {only_used} entries `IfUsed`");
     assert!(answered >= 600, "only {answered} units answered");
+    assert!(checked >= 75, "only {checked} units checked");
 }

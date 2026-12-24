@@ -1783,13 +1783,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// ([`crate::FinishedSema::record_static_init_facts`]); after a fatal
     /// error nothing is retained.
     pub fn into_parts_with_state(mut self) -> (Ast, Oven, Option<crate::FinishedSema<'a, 'sm>>) {
-        // The end-of-unit drain can substitute closures after the last
-        // top-level declaration has closed. No parser claim remains open.
-        self.end_top_level_closures();
-        // Queries run as ordinary lookups after the end-of-unit drain.
-        self.inst.at_end_of_tu = false;
-        self.inst.stack.drain_phase = false;
-        let at_rest = self.snapshot_ready().is_ok();
+        let at_rest = self.end_unit();
         let oven = self.finalize_parts();
         if self.diags.has_fatal() {
             return (self.ast, oven, None);
@@ -1799,15 +1793,33 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         (ast, oven, Some(crate::FinishedSema { sema: self, at_rest }))
     }
 
-    fn finalize_parts(&mut self) -> Oven {
+    /// The state after the last work at the end of the unit: ready for
+    /// ordinary lookups. Whether it is at rest.
+    pub(crate) fn end_unit(&mut self) -> bool {
+        // The end-of-unit drain can substitute closures after the last
+        // top-level declaration has closed. No parser claim remains open.
+        self.end_top_level_closures();
+        // Queries run as ordinary lookups after the end-of-unit drain.
+        self.inst.at_end_of_tu = false;
+        self.inst.stack.drain_phase = false;
+        self.snapshot_ready().is_ok()
+    }
+
+    /// The tables of the AST that are written once nothing is analysed any
+    /// more.
+    pub(crate) fn close_tables(&mut self) {
         self.flush_subst_failed();
+        self.ast.build_route_selection_keys();
+    }
+
+    fn finalize_parts(&mut self) -> Oven {
+        self.close_tables();
         let Some(mut oven) = self.oven.take() else {
             unreachable!("the Oven is out during an evaluation")
         };
         // The splice fast path's count goes to the Oven's report: the
         // evaluations it saved (spec/reflection.md §5).
         oven.note_splice_fast(self.splice_fast);
-        self.ast.build_route_selection_keys();
         *oven
     }
 }

@@ -149,23 +149,28 @@ impl FinishedSema<'_, '_> {
     /// on the same state. Only the mark
     /// [`late`](kiln_ast::static_init::StaticInitFact::late) can differ: it
     /// is set wherever that recording sets it, and also where what the
-    /// parse did not record would have ruled it out (§25.7). The state is
-    /// used up; `ast.static_init_facts` is
-    /// on afterwards.
-    pub fn record_static_init_facts(self, ast: &mut Ast, oven: &mut kiln_oven::Oven) {
-        let mut s = self.sema;
+    /// parse did not record would have ruled it out (§25.7).
+    /// `ast.static_init_facts` is on afterwards. The unit ends again, so
+    /// the state serves queries as before: [`Self::is_at_rest`] is what it
+    /// is for a parse with the option.
+    pub fn record_static_init_facts(&mut self, ast: &mut Ast, oven: &mut kiln_oven::Oven) {
+        let s = &mut self.sema;
         std::mem::swap(&mut s.ast, ast);
         let hole = kiln_oven::Oven::new(oven.budget());
         s.oven = Some(Box::new(std::mem::replace(oven, hole)));
         s.ast.static_init_facts = true;
         // As at the end of the unit, after its last instantiation.
         s.inst.at_end_of_tu = true;
+        s.inst.stack.drain_phase = true;
         s.vis_namespaces.needs.without_record();
         s.record_static_init_facts();
-        std::mem::swap(&mut s.ast, ast);
+        s.settle_late_charges();
+        self.at_rest = s.end_unit();
+        s.close_tables();
         if let Some(o) = s.oven.take() {
             *oven = *o;
         }
+        std::mem::swap(&mut s.ast, ast);
     }
 
     /// Writes a snapshot of this state with the AST and Oven taken from it.

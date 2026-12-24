@@ -293,8 +293,7 @@ pub struct CodegenOptions {
     pub static_destructors: StaticDestructors,
     /// Checks the order in which the variables start against the one
     /// derived from the tree, where sema recorded the facts
-    /// (`KILN_STATIC_INIT_FACTS=1`; spec/ast.md §25.6). Always on in a
-    /// debug build.
+    /// (`KILN_STATIC_INIT_FACTS=1`; spec/ast.md §25.6).
     pub check_start_order: bool,
     /// `-fno-plt`: a function declaration with no definition in the
     /// translation unit is `nonlazybind`, and the module carries

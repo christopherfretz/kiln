@@ -1,7 +1,6 @@
 //! The parsed unit itself (spec/driver.md "Start-up facts of the parsed
 //! unit", WP-5687): what [`run_front_end_unit`](super::run_front_end_unit)
-//! hands its closure by value, so that a call that uses the unit up can
-//! take it.
+//! hands its closure: the view of it, and the calls that add to it.
 
 use std::sync::Arc;
 
@@ -20,9 +19,8 @@ use crate::toolchain::LangStd;
 
 /// A parsed unit, whole ([`run_front_end_unit`](super::run_front_end_unit)).
 ///
-/// [`Self::front_end`] reads it. [`Self::into_static_init_facts`] uses it
-/// up, so nothing of the unit can be read after it: a view taken before
-/// does not outlive the unit.
+/// [`Self::front_end`] reads it, before and after
+/// [`Self::static_init_facts`], which adds to it.
 pub struct ParsedUnit<'u, 'sm> {
     pub(super) sm: &'sm SourceManager,
     pub(super) interner: &'u Arc<Interner>,
@@ -83,56 +81,59 @@ impl<'sm> ParsedUnit<'_, 'sm> {
 
     /// Decides how every variable of static or thread storage duration is
     /// initialized and destroyed, and in which order those that need code
-    /// start (spec/ast.md §25.7): the last thing done with the unit.
+    /// start (spec/ast.md §25.7).
     ///
-    /// The facts are those of [`static_init_facts`], recorded by the same
-    /// code. With the option on they are recorded already, and nothing is
-    /// evaluated again. Without it one field can differ: the call's
+    /// The facts are those of [the option], recorded by the same code. With
+    /// the option on they are recorded already, and nothing is evaluated
+    /// again. Without it one field can differ: the call's
     /// [`late`](super::VariableStartup::late) is a superset of the
     /// option's; equal on every other field.
     ///
     /// - Every declaration in the answer existed before the call and is a
     ///   variable, or a redeclaration of one, that the tree already showed.
+    /// - No variable this unit's code starts is absent from
+    ///   [`StaticInitFacts::start_order`]; one that only may be started is
+    ///   marked there ([`StartEmission`](super::StartEmission)).
     /// - `static` locals of functions have rows in
     ///   [`StaticInitFacts::variables`] and are never in
     ///   [`StaticInitFacts::start_order`].
     /// - The answer and the refusal are owned and [`Send`].
     ///
-    /// # What the call adds to the unit
+    /// # The unit after the call
     ///
-    /// The evaluation can add constants to the unit's table of values and
-    /// define implicit special members nothing had asked for. The unit is
-    /// used up by the call so that no table can be read with them:
-    /// **digest the tree before the call.** This does not compile:
+    /// The call can be repeated: it gives the same answer, or the same
+    /// refusal, and the second one evaluates nothing. The unit stays
+    /// readable, with its evaluator and its diagnostics, and a query
+    /// session can be opened as before. No declaration number changes. The
+    /// first call without the option adds
     ///
-    /// ```compile_fail,E0382
+    /// - the facts of the variables and the values they were decided by,
+    ///   so a dump of the tree shows them (spec/ast.md §25.4);
+    /// - constants to the table of values (`Ast::consts`);
+    /// - implicit special members nothing had asked for, with what their
+    ///   definition needs, after the declarations there were.
+    ///
+    /// **Whoever digests the whole tree does so on one side of the call
+    /// only.** A view taken before it cannot be read after it:
+    ///
+    /// ```compile_fail,E0502
     /// use kiln_driver::front_end::{FrontEndOptions, run_front_end_unit};
-    /// let _ = run_front_end_unit("kiln++", &[], FrontEndOptions::default(), |unit| {
-    ///     let facts = unit.into_static_init_facts();
-    ///     let declarations = unit.front_end().ast.decls.len();
-    ///     (facts, declarations)
-    /// });
-    /// ```
-    ///
-    /// nor does it with a view taken before the call and read after it:
-    ///
-    /// ```compile_fail,E0505
-    /// use kiln_driver::front_end::{FrontEndOptions, run_front_end_unit};
-    /// let _ = run_front_end_unit("kiln++", &[], FrontEndOptions::default(), |unit| {
+    /// let _ = run_front_end_unit("kiln++", &[], FrontEndOptions::default(), |mut unit| {
     ///     let view = unit.front_end();
-    ///     let facts = unit.into_static_init_facts();
+    ///     let facts = unit.static_init_facts();
     ///     (facts, view.ast.decls.len())
     /// });
     /// ```
     ///
-    /// This does:
+    /// A new one can:
     ///
     /// ```
     /// use kiln_driver::front_end::{FrontEndOptions, run_front_end_unit};
-    /// let _ = run_front_end_unit("kiln++", &[], FrontEndOptions::default(), |unit| {
-    ///     let declarations = unit.front_end().ast.decls.len();
-    ///     let facts = unit.into_static_init_facts();
-    ///     (facts, declarations)
+    /// let _ = run_front_end_unit("kiln++", &[], FrontEndOptions::default(), |mut unit| {
+    ///     let before = unit.front_end().ast.decls.len();
+    ///     let facts = unit.static_init_facts();
+    ///     assert_eq!(facts, unit.static_init_facts());
+    ///     (facts, before, unit.front_end().ast.decls.len())
     /// });
     /// ```
     ///
@@ -140,10 +141,9 @@ impl<'sm> ParsedUnit<'_, 'sm> {
     ///
     /// The evaluation is silent. One diagnostic can come from it, that the
     /// native stack is exhausted: call it near the top of the closure's
-    /// stack. It stands directly after the unit's last diagnostic, and the
-    /// answer is then [`StartupRefusal::Errors`]. The diagnostics are read
-    /// after the call from the report, which owns them
-    /// ([`FrontEndReport::diagnostics`](super::FrontEndReport::diagnostics)).
+    /// stack. It is appended to the unit's, directly after the last one of
+    /// the parse, and the answer is then [`StartupRefusal::Errors`]. It is
+    /// a fatal error, and as after any other no query session can be opened.
     ///
     /// # Errors
     ///
@@ -151,14 +151,8 @@ impl<'sm> ParsedUnit<'_, 'sm> {
     /// variable whose evaluation gave no verdict is not a refusal: its row
     /// says [`NotEvaluated`](kiln_ast::static_init::StaticInit::NotEvaluated).
     ///
-    /// [`static_init_facts`]: super::FrontEndOptions::static_init_facts
-    pub fn into_static_init_facts(mut self) -> Result<StaticInitFacts, StartupRefusal> {
-        self.startup()
-    }
-
-    /// [`Self::into_static_init_facts`], with the unit left to look at for
-    /// the tests here.
-    fn startup(&mut self) -> Result<StaticInitFacts, StartupRefusal> {
+    /// [the option]: super::FrontEndOptions::static_init_facts
+    pub fn static_init_facts(&mut self) -> Result<StaticInitFacts, StartupRefusal> {
         let ParsedTu { ast, oven, .. } = &mut *self.tu;
         if ast.lang_c {
             return Err(StartupRefusal::NotCxx);
@@ -176,9 +170,11 @@ impl<'sm> ParsedUnit<'_, 'sm> {
             return Err(StartupRefusal::Restored);
         }
         if !ast.static_init_facts {
-            let sema = self.sema.take().ok_or(StartupRefusal::StateGone)?;
+            let sema = self.sema.as_mut().ok_or(StartupRefusal::StateGone)?;
             sema.record_static_init_facts(ast, oven);
             if self.engine.error_count() != 0 {
+                // As at the end of a parse with a fatal error.
+                self.sema = None;
                 return Err(StartupRefusal::Errors);
             }
         }
@@ -222,21 +218,26 @@ mod tests {
         r.value.unwrap()
     }
 
-    /// With the option on nothing is evaluated: the state is not used and
-    /// the table of values does not grow. The answer is the same.
+    /// With the option on nothing is evaluated: the table of values does
+    /// not grow. Without it the first call evaluates and the second does
+    /// not. The answers are the same.
     #[test]
     fn recorded_facts_are_not_evaluated_again() {
-        let on = unit("on", SRC, true, |mut u| {
-            let before = u.tu.ast.consts.len();
-            let facts = u.startup().unwrap();
-            assert!(u.sema.is_some(), "the state was used");
-            assert_eq!(u.tu.ast.consts.len(), before);
+        let src = "constexpr int g(int n) { return n * 7919; }\n\
+                   int f(); int a = f(); int b = g(3); struct S { ~S(); } s;\n";
+        let size = |u: &ParsedUnit<'_, '_>| (u.tu.ast.consts.len(), u.tu.ast.decls.len());
+        let on = unit("on", src, true, |mut u| {
+            let before = size(&u);
+            let facts = u.static_init_facts().unwrap();
+            assert_eq!(size(&u), before);
             facts
         });
-        let off = unit("off", SRC, false, |mut u| {
+        let off = unit("off", src, false, |mut u| {
             assert!(!u.tu.ast.static_init_facts);
-            let facts = u.startup().unwrap();
-            assert!(u.sema.is_none());
+            let facts = u.static_init_facts().unwrap();
+            let after = size(&u);
+            assert_eq!(u.static_init_facts().as_ref(), Ok(&facts));
+            assert_eq!(size(&u), after);
             facts
         });
         assert_eq!(on, off);
@@ -248,16 +249,16 @@ mod tests {
     fn a_unit_without_its_state_is_refused() {
         unit("gone", SRC, false, |mut u| {
             u.sema = None;
-            assert_eq!(u.startup(), Err(StartupRefusal::StateGone));
+            assert_eq!(u.static_init_facts(), Err(StartupRefusal::StateGone));
         });
         unit("restored", SRC, false, |mut u| {
             u.restored = true;
-            assert_eq!(u.startup(), Err(StartupRefusal::Restored));
+            assert_eq!(u.static_init_facts(), Err(StartupRefusal::Restored));
         });
         unit("prefix", SRC, false, |mut u| {
             let popts = ParseOptions { prefix: true, ..u.popts.clone() };
             u.popts = Box::leak(Box::new(popts));
-            assert_eq!(u.startup(), Err(StartupRefusal::Prefix));
+            assert_eq!(u.static_init_facts(), Err(StartupRefusal::Prefix));
         });
     }
 }

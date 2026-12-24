@@ -15,7 +15,7 @@
 //! globals ([class.temporary]/6).
 
 use kiln_abi::mangle::{self, Structor};
-use kiln_abi::startup::{self, StartPhase};
+use kiln_abi::startup::{self, StartPhase, Started};
 use kiln_ast::attr::{AttrKind as AstAttr, AttrNode};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
@@ -24,7 +24,7 @@ use kiln_llvm::{
     Attr, AttrKind, BinOp, CallOpts, ComdatKind, Flags, FuncId, GlobalId, IntPredicate, Linkage,
     MemOpts, Ordering, TypeId as LTy, Value, Visibility,
 };
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::cleanup::{Cleanup, JumpDest};
 use crate::fir::{Fir, Op, V};
@@ -54,6 +54,9 @@ pub(crate) struct GlobalInits {
     /// The holding variables that start in the function of the
     /// decomposition being emitted, for `started`.
     held_started: Vec<DeclId>,
+    /// The variables whose definition was handed over
+    /// ([`Cg::note_handed_over`]), by first declaration.
+    handed_over: FxHashSet<DeclId>,
     /// clang `GlobalCtors`: (lexical order, priority, function, comdat
     /// key).
     ctors: Vec<(u32, u32, FuncId, Option<GlobalId>)>,
@@ -968,9 +971,17 @@ impl Cg<'_> {
 
     /// Whether the order in which the variables start is checked against
     /// [`kiln_abi::startup`]'s (spec/ast.md §25.6): only where sema recorded
-    /// the facts it reads, in a debug build or on request.
+    /// the facts it reads, on request.
     fn checks_start_order(&self) -> bool {
-        self.ast.static_init_facts && (cfg!(debug_assertions) || self.opts.check_start_order)
+        self.ast.static_init_facts && self.opts.check_start_order
+    }
+
+    /// The definition of variable `first` is handed over here, not found at
+    /// a use: for the check of the order.
+    pub(crate) fn note_handed_over(&mut self, first: DeclId) {
+        if self.checks_start_order() {
+            self.gi.handed_over.insert(first);
+        }
     }
 
     /// Checks the order (spec/ast.md §25.6); a difference is an error.
@@ -981,9 +992,16 @@ impl Cg<'_> {
         let module_unit = self.own_module_init_name().is_some();
         let mut started = std::mem::take(&mut self.gi.started);
         started.sort_by_key(|&(phase, at, _)| (phase.rank(module_unit), at));
-        let emitted: Vec<_> = started.into_iter().map(|(phase, _, d)| (phase, d)).collect();
-        let facts = startup::static_init_facts(self.em(), self.opts.static_destructors);
-        match startup::check_start_order(self.ast, &facts.start_order, &emitted) {
+        let handed = std::mem::take(&mut self.gi.handed_over);
+        let emitted: Vec<_> = started
+            .into_iter()
+            .map(|(phase, _, decl)| Started {
+                decl,
+                phase,
+                handed_over: handed.contains(&self.ast.first(decl)),
+            })
+            .collect();
+        match startup::check_start_order(self.em(), self.opts.static_destructors, &emitted) {
             Ok(()) => Ok(()),
             Err(e) => {
                 err(Some(self.ast.decls.get(e.decl).loc()), format!("start order check: {e}"))
@@ -1105,7 +1123,7 @@ impl Cg<'_> {
         for (list, name) in [(false, "llvm.used"), (true, "llvm.compiler.used")] {
             let vals =
                 std::mem::take(if list { &mut self.gi.compiler_used } else { &mut self.gi.used });
-            let mut seen = kiln_source::fx::FxHashSet::default();
+            let mut seen = FxHashSet::default();
             let elems: Vec<Value> = vals.into_iter().filter(|v| seen.insert(*v)).collect();
             if !elems.is_empty() {
                 self.appending_global(name, LTy::PTR, &elems, Some("llvm.metadata"))?;

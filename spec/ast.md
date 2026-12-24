@@ -30101,10 +30101,14 @@ each variable whose initialization function it emits, the group and the
 place it gives it, and at the end of the unit compares them with the list
 derived from the tree (`kiln_abi::startup::check_start_order`). An emitted
 variable that is not in the list, a listed one marked `Always` that is not
-emitted, another group, or another place is the error "start order check".
-Discardable variables of a priority group and `thread_local` ones are
-compared by presence and group only (limit 5 of §25.7). A debug build
-checks whenever the facts are recorded.
+emitted, another group, another place, or a definition handed over that
+the list takes as only used (or the reverse) is the error "start order
+check". Discardable variables of a priority group, discardable
+`thread_local` ones, and the definitions that are only used are compared by
+presence and group (limit 5 of §25.7). Nothing but this variable turns the
+check on: when it fails, the list is wrong, not the program.
+`crates/kiln_driver/tests/startup_facts.rs` sets it for every program it
+compiles, among them each unit of `tests/codegen` with something to start.
 
 Tests: `crates/kiln_ast/src/static_init.rs` (encoding round trip),
 `crates/kiln_driver/tests/static_init_facts.rs` (every kind, the IR the
@@ -30120,13 +30124,13 @@ second fold).
 
 A library client that did not ask for the facts before the parse can ask
 the parsed unit for them. `run_front_end_unit` (spec/driver.md "Start-up
-facts of the parsed unit") gives its closure a `ParsedUnit` by value, and
+facts of the parsed unit") gives its closure a `ParsedUnit`, with
 
 ```rust
-fn into_static_init_facts(self) -> Result<StaticInitFacts, StartupRefusal>
+fn static_init_facts(&mut self) -> Result<StaticInitFacts, StartupRefusal>
 ```
 
-uses it up. The answer (`kiln_abi::startup`) is owned:
+The answer (`kiln_abi::startup`) is owned:
 
 | list | holds |
 |---|---|
@@ -30165,12 +30169,28 @@ variable that is known of Kiln and clang alone.
 - `static` and `thread_local` locals of functions have rows in
   `variables` and are never in `start_order`: they start when control
   first passes their declaration.
+- No variable whose initializer this unit's code runs at start-up is
+  absent from `start_order`, and it stands in its group. One that only may
+  be emitted is never listed as certain: its own entry says `IfUsed` or
+  `Undecided` (limit 4).
 - `StaticInitFacts` and `StartupRefusal` are owned and `Send`.
 
-**The unit is used up.** The evaluation can add constants to the unit's
-table of values and define implicit special members nothing had asked for.
-A client that digests the tree does so before the call: no table can be
-read after it, which the borrow checker enforces.
+**The unit after the call.** The call can be repeated: the same answer, or
+the same refusal, and nothing is evaluated a second time. The tree, the
+evaluator and the diagnostics stay readable, and a query session can be
+opened as before the call; only after the fatal error below there is none,
+as after any other. No declaration number changes. The first call without
+the option adds to the tree what a parse with the option adds:
+
+- the facts and the values they were decided by, so a dump shows the words
+  of §25.4;
+- constants to the table of values (`Ast::consts`);
+- implicit special members nothing had asked for, with what their
+  definition needs, after the declarations there were.
+
+A client that digests the whole tree does so on one side of the call only.
+A view taken before the call cannot be read after it, which the borrow
+checker enforces; a new one can.
 
 **The order.** A variable needs code when its initialization is *dynamic*
 or *not evaluated*, or when it registers a destructor. The walk
@@ -30184,7 +30204,25 @@ or *not evaluated*, or when it registers a destructor. The walk
 5. `PerThread`.
 
 In an importable module unit, whose own initializer holds every priority,
-group 2 comes first. The rules code generation shares with the walk
+group 2 comes first.
+
+The walk does not meet a definition that is instantiated inside another
+instantiation (`template <class T> struct A { static inline const int m =
+f(); int g() { return m; } }; int v = A<int>().g();`: `A<int>::m`). Code
+generation finds it at its first use, if the unit's code has one. Every
+such variable that needs code is listed too, marked `IfUsed`, after the
+others of its group. Left out of the order are only
+
+- a variable that needs no code: its row says so, `no_destroy` and
+  `-fc++-static-destructors=` counted;
+- a local of a function;
+- a variable without an object at run time (a consteval-only type);
+- one under an explicit instantiation declaration, whose definition
+  another unit gives;
+- one whose definition belongs to an imported module unit's object file;
+- a weak reference (`weakref`), which names another symbol.
+
+The rules code generation shares with the walk
 (group, priority, whether a discardable variable must be emitted) are one
 implementation, in `kiln_abi`.
 
@@ -30198,12 +30236,16 @@ implementation, in `kiln_abi`.
    that unit.
 4. `IfUsed`: whether a variable that may be discarded is emitted at all is
    decided in code generation, by use. The entry carries that mark and
-   never guesses. (`Undecided` marks a variable whose row is *not
-   evaluated*: whether it needs code is code generation's to decide.)
-5. Entries of the same priority, and `PerThread` entries, are emitted in
-   the order of the list only among those that are not discardable. The
-   discardable ones stand after them; code generation emits those in the
-   order it meets their uses.
+   never guesses. It says: the variable starts in this group, or not at
+   all. In the example above the call of `g` is certain to use
+   `A<int>::m`, which is emitted, and the entry still says `IfUsed`.
+   (`Undecided` marks a variable whose row is *not evaluated*: whether it
+   needs code is code generation's to decide.)
+5. The place of an `IfUsed` entry within its group is unknown, and
+   nothing follows from where it stands in the list. The order of the list
+   is that of the entries marked `Always`. Code generation emits some of
+   the others in the order it meets their uses, which the tree does not
+   say.
 6. The initializers of an imported module run first and are not in the
    list. Neither are functions with a `constructor` attribute.
 
@@ -30241,16 +30283,24 @@ never an empty list, whatever the option says:
 They are asked in the order of the table. One variable whose evaluation
 gave no verdict is not a refusal: its row says *not evaluated*.
 
+**A later change.** To give an `IfUsed` entry a place, or to say more of
+its use, changes what the answer means: it steps
+`STATIC_INIT_FACTS_VERSION`, so that an answer stored before is refused and
+not compared.
+
 **Diagnostics.** The evaluation is silent. The one diagnostic that can
-come from it is that the native stack is exhausted; it stands directly
-after the last diagnostic of the parse.
+come from it is that the native stack is exhausted; it is appended to the
+unit's diagnostics, directly after the last one of the parse.
 
 Tests: `crates/kiln_driver/tests/startup_facts.rs` (the call against the
 option over the corpus, a variable both mark and one only the call marks,
-a query session and a snapshot of a unit with such variables, the order against the emitted IR, the refusals,
-the guarantees, planted differences for the check of §25.6),
-`crates/kiln_driver/src/front_end/parsed_unit.rs` (the option on evaluates
-nothing; a unit without its state; the examples that must not compile),
+a query session and a snapshot of a unit with such variables, the unit
+read after the call, the order against the emitted IR for each rule of the
+walk and each reason to leave a variable out, the refusals, planted
+differences for the check of §25.6),
+`crates/kiln_driver/src/front_end/parsed_unit.rs` (the option on, or a
+second call, evaluates nothing; a unit without its state; the example that
+must not compile),
 `crates/kiln_abi/src/startup.rs` (the version).
 
 ## 26. Written extents of statements (WP-3702)
