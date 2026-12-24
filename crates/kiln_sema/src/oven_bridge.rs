@@ -130,7 +130,7 @@ impl EvalAnswer for kiln_oven::AutomaticInit {
             }
             Self::Folds(v) => {
                 out.mix_val_tag(0x18);
-                out.val_ids.push(v);
+                v.record_eval_answer(out);
             }
             Self::FoldsReference => out.mix_val_tag(0x19),
             Self::NotConstant => out.mix_val_tag(0x1A),
@@ -1099,7 +1099,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// Code generation's fold of the scalar or initializer-list
     /// initializer `e` of static variable `var` that is not a constant initializer
     /// ([`Oven::fold_static_fallback`]; spec/ast.md §25). Silent.
-    pub(crate) fn fold_static_fallback(&mut self, e: ExprId, var: DeclId) -> Option<ConstValueId> {
+    pub(crate) fn fold_static_fallback(&mut self, e: ExprId, var: DeclId) -> Option<FoldValue> {
         if !self.eval_stack_ok(e) {
             return None;
         }

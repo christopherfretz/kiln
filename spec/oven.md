@@ -765,7 +765,7 @@ pays nothing for it.
       | Pre-C++20 non-constexpr trivial default constructor (`C++17`) | `vm.rs` (`Op::Cce`), `compile/class.rs:1103` | **Reported** (`FoldFlags::NON_CONSTANT_OP`) |
       | Pre-C++20 `new`/`delete` expression (`C++17`) | `vm.rs` (`Op::Cce`), `compile/new_delete.rs:138` | **Reported** (`FoldFlags::NON_CONSTANT_OP`) |
       | C flexible/incomplete array member decay | `vm.rs` (`Op::Cce`), `compile.rs:1797` | **Reported** (`FoldFlags::NON_CONSTANT_OP`) |
-      | Lax read of non-constexpr `const` variable (`const double`, `const` class/array/pointer) or refolded non-constant variable (`fold_rvalue`) | `mem.rs` (`LAX_READ` in `check_ordered`), `value.rs:2079,2205` | **Reported** (`FoldFlags::LAX_READ`); for a value folded at the declaration (`VarEval::folded`, WP-5804) alone: what that fold relied on is not kept |
+      | Lax read of non-constexpr `const` variable (`const double`, `const` class/array/pointer) or refolded non-constant variable (`fold_rvalue`) | `mem.rs` (`LAX_READ` in `check_ordered`), `value.rs:2079,2205` | **Reported** (`FoldFlags::LAX_READ`); with what the fold at the declaration relied on (`VarSpec::fold_flags`, WP-5804) |
       | Fold-mode redirect of by-copy lambda capture or P2686-unrepresentable variable outside a call (`fold_outer`) | `value.rs:1751,1763` (`resolve_global`) | **Reported** (`FoldFlags::LAX_READ`) |
       | Codegen/C-static fold extensions when explicitly enabled (`set_fold_float_ub`, `set_fold_leaks`, `set_fold_c_static`, including FP-environment ops via `fp_in_const_ctx` and the `Op::Speculate` lax non-constant exemption) | `lib.rs` (`fp_in_const_ctx`), `vm.rs` (`Op::Field`, `Op::FAdd..Op::FToI`, `Op::Speculate`, `ptr_add_synth`, `ptr_sub_synth`, `label_diff`), `vm/{wide,fast,builtins}.rs`, `value.rs:383` | **Reported** (`FoldFlags::FOLD_EXTENSION`) when enabled; **already a failure in silent mode** by default |
       | Reliance carriers: memo hits (`MemoVal::proof_flags`), cached static globals (`Alloc::flags` bits 12..15), thawed pointers / pointer NTTPs (`thaw_ptr_raw` -> `resolve_var*`), compat-19 pre-evaluated `VarDecl`s / `ConstantExpr`s / NTTP arguments (`Ast::eval_rejected` + `bi::NOTE_REJECTED`) | `memo.rs`, `mem.rs`, `value.rs`, `compile.rs`, `kiln_ast/src/ast.rs`, `kiln_sema` | **Propagated** across fresh `Oven`s, unchecked-then-checked folds, and thawed/recorded constants without penalizing unchecked folds |
@@ -1117,7 +1117,9 @@ pays nothing for it.
   a fold (`int a[cx]` is folded to a constant array, `__builtin_constant_p(cx)`
   is true) while a strict read still faults with that note. That value is
   computed once, at the declaration (`Sema::settle_static_init`, spec/ast.md
-  §25.1), and thawed from `VarEval::folded` (`Oven::folded_var`): a later read
+  §25.1), and thawed from `VarEval::folded` (`Oven::folded_var`), with the
+  rejected behaviours that fold relied on (`VarSpec::fold_flags`), which a
+  checked read reports beside `LAX_READ`: a later read
   evaluates no initializer of a variable that has a verdict, so what is
   defined in between changes nothing (WP-5804), except a reference's, whose
   value is not kept: each read that can have it (below) evaluates it again and

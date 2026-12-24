@@ -405,8 +405,8 @@ fn assert_global_cache_and_memo_cases(
     // succeeds and `try_fold_checked` reports `ENUM_RANGE`.
     // At compat 22 (WP-3787), `fix_const_int_init` records `NotConstant`
     // (matching clang 22), so strict `try_fold` declines while lax
-    // `fold_rvalue` reads the value folded at the declaration
-    // (spec/ast.md §25.1) and `fold_rvalue_checked` reports `LAX_READ`.
+    // `fold_rvalue` folds and `fold_rvalue_checked` reports
+    // `LAX_READ | ENUM_RANGE`.
     for name in ["f_bad_const", "f_bad_via"] {
         let e = return_expr_of(ast, interner, name);
         let mut bridge = ClientBridge { ast, cxx_year: 2020 };
@@ -434,8 +434,8 @@ fn assert_global_cache_and_memo_cases(
                 let fv = oven.fold_rvalue_checked(&mut bridge, e, FoldPolicy::Report).unwrap();
                 assert_eq!(scalar_int(bridge.ast, fv.value), Some(5));
                 assert!(
-                    fv.flags.contains(FoldFlags::LAX_READ),
-                    "{name} round {round} expected LAX_READ, got {:?} (compat={compat})",
+                    fv.flags.contains(FoldFlags::LAX_READ | FoldFlags::ENUM_RANGE),
+                    "{name} round {round} expected LAX_READ|ENUM_RANGE, got {:?} (compat={compat})",
                     fv.flags
                 );
                 assert_eq!(oven.fold_rvalue_checked(&mut bridge, e, FoldPolicy::Strict), None);
@@ -465,9 +465,8 @@ fn assert_global_cache_and_memo_cases(
         let fv = oven.fold_rvalue_checked(&mut bridge, e_only, FoldPolicy::Report).unwrap();
         assert_eq!(scalar_int(bridge.ast, fv.value), Some(5));
         assert!(
-            // The value folded at the declaration (spec/ast.md §25.1).
-            fv.flags.contains(FoldFlags::LAX_READ),
-            "read_bad_via must report LAX_READ (compat={compat}), got {:?}",
+            fv.flags.contains(FoldFlags::LAX_READ | FoldFlags::ENUM_RANGE),
+            "read_bad_via must report LAX_READ|ENUM_RANGE (compat={compat}), got {:?}",
             fv.flags
         );
     }
@@ -578,13 +577,11 @@ int f_leak() { return make_leak(); }
             assert_eq!(fv_d.flags, FoldFlags::LAX_READ);
             assert_eq!(oven.fold_rvalue_checked(&mut bridge, e_d, FoldPolicy::Strict), None);
 
-            // Lax read of a variable whose initializer also relied on ENUM_RANGE.
+            // Lax read of variable whose initializer also relied on ENUM_RANGE reports BOTH.
             let fv_oob = oven.fold_rvalue_checked(&mut bridge, e_oob, FoldPolicy::Report).unwrap();
             assert_eq!(scalar_int(bridge.ast, fv_oob.value), Some(5));
             assert!(fv_oob.flags.contains(FoldFlags::LAX_READ));
-            // At compat 22 it reads the value folded at the declaration, which
-            // holds no flags; `Strict` declines on the read itself.
-            assert_eq!(fv_oob.flags.contains(FoldFlags::ENUM_RANGE), compat < 22);
+            assert!(fv_oob.flags.contains(FoldFlags::ENUM_RANGE));
             assert_eq!(oven.fold_rvalue_checked(&mut bridge, e_oob, FoldPolicy::Strict), None);
 
             // Refolded non-constant variable reports LAX_READ.
@@ -2633,9 +2630,7 @@ int m() { return local(); }
         (19, "f", FoldFlags::ENUM_RANGE),
         (19, "g", FoldFlags::ENUM_RANGE),
         (22, "h", lax),
-        // `w` is not constant: read is the value its declaration folded (WP-5804),
-        // which is a lax read whatever that fold relied on.
-        (19, "h", lax),
+        (19, "h", lax | FoldFlags::ENUM_RANGE),
         (19, "k", FoldFlags::NONE),
         (19, "l", FoldFlags::NON_CONSTANT_OP),
         (19, "m", FoldFlags::NONE),
@@ -2667,6 +2662,178 @@ int m() { return local(); }
                 };
                 assert_eq!(r, Some((Some(5), want)), "{compat} {name} {client_first}");
             }
+        }
+    }
+}
+
+/// What reads of the variables of `FOLDED` rely on, and the temporaries of
+/// `TEMPORARIES` with the value each keeps.
+type Kept = (Vec<(String, Option<i128>, FoldFlags)>, Vec<(String, Option<i128>)>);
+
+const FOLDED: &str = r"
+enum E { A, B };
+struct T { int m; };
+extern const E e; const E e = E(5);
+extern const int a; const int a = e + 0;
+extern const int b; const int b = (1.0 / 0.0 > 1.0) ? 5 : 8;
+extern const T c; const T c = { a };
+extern const T d; const T d = { b };
+extern const int h; const int h = c.m + 0;
+extern const int i; const int i = d.m + 0;
+extern const double d0; const double d0 = 5.5;
+extern const int j; const int j = (int)d0;
+";
+
+const TEMPORARIES: &str = r"
+extern const int &direct; const int &direct = (1.0 / 0.0 > 1.0) ? 7 : 8;
+extern const int &through; const int &through = b + 1;
+extern const int &enumerator; const int &enumerator = E(5) + 1;
+extern const int &through_enumerator; const int &through_enumerator = a + 1;
+extern const int &only_lax; const int &only_lax = (int)d0 + 1;
+";
+
+const READS: &str = r"
+int f_e() { return e; }
+int f_a() { return a; }
+int f_b() { return b; }
+int f_c() { return c.m; }
+int f_d() { return d.m; }
+int f_h() { return h; }
+int f_i() { return i; }
+int f_j() { return j; }
+";
+
+fn kept(fe: &kiln_driver::front_end::FrontEnd<'_, '_>) -> Kept {
+    let compat = if fe.interner.get("level_19").is_some() { 19 } else { 22 };
+    let folds = "eabcdhij"
+        .chars()
+        .filter(|name| fe.interner.get(&format!("f_{name}")).is_some())
+        .map(|name| {
+            let e = return_expr_of(fe.ast, fe.interner, &format!("f_{name}"));
+            let mut oven = Oven::new(kiln_oven::Budget::default());
+            oven.set_clang_compat(compat);
+            let consts: ConstStore =
+                kiln_snap::from_bytes(&kiln_snap::to_bytes(&fe.ast.consts)).unwrap();
+            let mut bridge = ReadOnlyClientBridge { ast: fe.ast, consts, cxx_year: 2020 };
+            let fv = oven.fold_rvalue_checked(&mut bridge, e, FoldPolicy::Report);
+            let fv = fv.unwrap_or_else(|| panic!("{name} did not fold"));
+            let value = match bridge.consts.scalar(fv.value) {
+                Some(Scalar::Int { bits, .. }) => {
+                    bits.to_u128().and_then(|v| i128::try_from(v).ok())
+                }
+                _ => None,
+            };
+            (name.to_string(), value, fv.flags)
+        })
+        .collect();
+    let decls = &fe.ast.decls;
+    let temporaries = (1..=decls.len())
+        .filter_map(|i| decls.lifetime_extended(DeclId::new(i as u32)))
+        .filter_map(|l| {
+            let name = decls.get(l.extending).name().as_ident()?;
+            let value = l.value.and_then(|v| scalar_int(fe.ast, v));
+            Some((fe.interner.as_str(name).to_owned(), value))
+        })
+        .collect();
+    (folds, temporaries)
+}
+
+/// A variable that is not constant keeps the value its declaration folded
+/// (WP-5804) and what that fold relied on: a read relies on it too, and a
+/// temporary gets no value from an evaluation that clang notes something
+/// about, whether it says so itself or reads such a variable. The same from
+/// text, a module file and a declaration image; from a precompiled header:
+/// `pch_snapshot::tests::fold_flags_survive_a_pch_restore`.
+#[test]
+fn a_read_relies_on_what_the_fold_of_the_variable_relied_on() {
+    use std::process::Command;
+
+    let dir = scratch::scratch("fold-flags-kept");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let (enums, lax, ext) = (FoldFlags::ENUM_RANGE, FoldFlags::LAX_READ, FoldFlags::FOLD_EXTENSION);
+    let folds = |compat: u32| {
+        // An enumeration value out of range is a constant below 22.
+        let lax_e = if compat < 22 { FoldFlags::NONE } else { lax };
+        [
+            ("e", 5, enums | lax_e),
+            ("a", 5, enums | lax_e),
+            ("b", 5, ext | lax),
+            ("c", 5, enums | lax),
+            ("d", 5, ext | lax),
+            ("h", 5, enums | lax),
+            ("i", 5, ext | lax),
+            ("j", 5, lax),
+        ]
+        .map(|(name, value, flags)| (name.to_owned(), Some(value), flags))
+        .to_vec()
+    };
+    let temporaries = |compat: u32| {
+        let enumerator = (compat < 22).then_some(6);
+        [
+            ("direct", None),
+            ("through", None),
+            ("enumerator", enumerator),
+            ("through_enumerator", enumerator),
+            ("only_lax", Some(6)),
+        ]
+        .map(|(name, value)| (name.to_owned(), value))
+        .to_vec()
+    };
+    for compat in [22, 19] {
+        let level = format!("-fclang-compat={compat}");
+        let mark = format!("int level_{compat};\n");
+        let base = ["-std=c++20", "-w", "-v", &level];
+        let build = |options: &[&str], from: &str, to: &str| {
+            let out = Command::new(&kilnpp)
+                .args(base)
+                .args(options)
+                .args([&path(from), "-o", &path(to)])
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{compat} {to}: {err}");
+            err
+        };
+        let read = |options: &[&str], main: &str| {
+            let main = path(main);
+            let args = [&base[..], options, &["-fsyntax-only", &main]].concat();
+            let args: Vec<String> = args.into_iter().map(String::from).collect();
+            let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+            opts.own_thread = false;
+            let rep = kiln_driver::front_end::run_front_end("kiln++", &args, opts, kept).unwrap();
+            assert_eq!(rep.errors, 0, "{compat} {options:?}");
+            rep.value.unwrap()
+        };
+        write("text.cpp", &format!("{FOLDED}{TEMPORARIES}{READS}{mark}"));
+        // An image holds no value of class type.
+        let no_class = |text: &str| {
+            let class =
+                |line: &str| ["T ", ".m", "f_h", "f_i"].iter().any(|part| line.contains(part));
+            text.lines().filter(|l| !class(l)).collect::<Vec<_>>().join("\n")
+        };
+        write("m.cppm", &format!("export module m;\nexport {{{}}}", no_class(FOLDED)));
+        write("t.cppm", &format!("export module m;\nexport {{{FOLDED}{TEMPORARIES}}}"));
+        write("import_m.cpp", &format!("import m;\n{}\n{mark}", no_class(READS)));
+        write("import_t.cpp", &format!("import m;\n{READS}{mark}"));
+
+        assert_eq!(read(&[], "text.cpp"), (folds(compat), temporaries(compat)), "{compat} text");
+        for (module, image) in [("m", false), ("m", true), ("t", false)] {
+            let option = if image { &["-fkiln-bmi-image"][..] } else { &[] };
+            let pcm = format!("{module}{image}.pcm");
+            let options = [option, &["--precompile"]].concat();
+            let err = build(&options, &format!("{module}.cppm"), &pcm);
+            assert_eq!(err.contains("with a declaration image of "), image, "{compat}: {err}");
+            let file = format!("-fmodule-file=m={}", path(&pcm));
+            let main = format!("import_{module}.cpp");
+            let got = read(&[option, &[&file]].concat(), &main);
+            let mut want = (folds(compat), temporaries(compat));
+            if module == "m" {
+                want.0.retain(|(name, ..)| !["c", "d", "h", "i"].contains(&name.as_str()));
+                want.1.clear();
+            }
+            assert_eq!(got, want, "{compat} {module} image {image}");
         }
     }
 }

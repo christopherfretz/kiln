@@ -6307,7 +6307,8 @@ refused top-level declaration in source order, "refused: <example>:
 **Versioning and the fingerprint.** Version 305 (WP-5804) carries the
 verdicts of the declarations: bits 24, 25 and 26 of a variable's specifiers
 (`VarSpec::is_init_final`, `is_dtor_final`, `is_init_noted`; spec/ast.md
-§25.1, §25.5 for what an importer does with each), and in its
+§25.1, §25.5 for what an importer does with each), bits 27 to 30, what the fold
+of a kept value relied on (`fold_flags`), and in its
 evaluation word bit 31 with a constant's index for an initializer that is not
 constant and folded to that value there (`VarEval::folded`). An importer does
 not take a verdict again where that could change it, with one exception. The

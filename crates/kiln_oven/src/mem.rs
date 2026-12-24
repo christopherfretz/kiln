@@ -1766,7 +1766,10 @@ impl Memory {
             // Only External and Unknown objects are unbacked.
             return Err(MemFault::Stale);
         }
-        if !write && self.check_mask != flags::EXTERNAL {
+        // A lax read counts in every evaluation: the value of a temporary is
+        // not kept if clang notes something about it (`Oven::freeze_lets`),
+        // whoever evaluates it first.
+        if !write && (lax_hit || self.check_mask != flags::EXTERNAL) {
             let mut rej = (a.flags >> flags::REJECTED_SHIFT) as u8;
             if lax_hit {
                 rej |= crate::FoldFlags::LAX_READ.bits();

@@ -1112,9 +1112,9 @@ pub enum VarPlaceholder {
 /// `VarData.spec`: `storage(3) tls(2) init_style(2) constexpr(1)
 /// constinit(1) inline(1) nrvo(1) exception_var(1) cxx_for_range(1)
 /// inline_implied(1) placeholder(2) static_init_fact(8)
-/// init_final(1) dtor_final(1) init_noted(1)` (the fact recorded by sema at the end of
-/// the unit when asked to, the last three bits at the variable's declaration,
-/// spec/ast.md §25).
+/// init_final(1) dtor_final(1) init_noted(1) fold_flags(4)` (the fact recorded by
+/// sema at the end of the unit when asked to, the last seven bits at the variable's
+/// declaration, spec/ast.md §25).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarSpec(u32);
 
@@ -1216,10 +1216,22 @@ impl VarSpec {
     /// The specifiers without a static-initialization fact: what a module
     /// image carries. An importer that records facts records its own; the
     /// verdicts [`Self::is_init_final`], [`Self::is_dtor_final`] and
-    /// [`Self::is_init_noted`] are carried.
+    /// [`Self::is_init_noted`] and the [`Self::fold_flags`] are carried.
     #[must_use]
     pub const fn without_static_init_fact(self) -> Self {
         VarSpec(self.0 & !crate::static_init::FACT_MASK)
+    }
+
+    /// The rejected behaviours (`kiln_oven::FoldFlags`, a 4-bit mask) that the
+    /// fold relied on whose value a read of a variable that is not constant
+    /// finds ([`VarEval::folded`]). A read relies on them too.
+    pub const fn fold_flags(self) -> u8 {
+        (self.0 >> 27 & 0xf) as u8
+    }
+    /// With [`Self::fold_flags`] set to the low 4 bits of `flags`.
+    #[must_use]
+    pub const fn with_fold_flags(self, flags: u8) -> Self {
+        VarSpec(self.0 & !(0xf << 27) | (flags as u32 & 0xf) << 27)
     }
 }
 
@@ -3557,12 +3569,13 @@ impl DeclArena {
     }
 
     /// Variable `v`, not constant, folds to `value` at its declaration
-    /// ([`VarEval::folded`]).
+    /// ([`VarEval::folded`]), in a fold that relied on the rejected behaviours
+    /// `flags` ([`VarSpec::fold_flags`]).
     ///
     /// # Panics
     /// If `v` is a constant or being evaluated, or already has such a value.
     #[track_caller]
-    pub fn set_folded(&mut self, v: DeclId, value: ConstValueId) {
+    pub fn set_folded(&mut self, v: DeclId, value: ConstValueId, flags: u8) {
         let d = self.var_mut(v);
         assert!(
             matches!(d.eval.state(), VarEvalState::NotEvaluated | VarEvalState::NotConstant)
@@ -3572,6 +3585,7 @@ impl DeclArena {
         );
         assert!(value.index() < VarEval::FOLDED, "ConstValueId collides with VarEval::FOLDED");
         d.eval = VarEval(VarEval::FOLDED | value.index());
+        d.spec = d.spec.with_fold_flags(flags);
     }
 
     /// The value of a module image for variable `v`, not evaluated here, that

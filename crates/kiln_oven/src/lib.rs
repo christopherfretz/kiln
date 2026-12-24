@@ -81,7 +81,7 @@ pub enum AutomaticInit {
     /// A constant initializer, with its value.
     Constant(ConstValueId),
     /// Not constant; it folds to this value outside a constant expression.
-    Folds(ConstValueId),
+    Folds(FoldValue),
     /// A reference that is not constant and folds outside a constant
     /// expression.
     FoldsReference,
@@ -996,6 +996,9 @@ pub struct Oven {
     /// the fold relied on a rejected behaviour ([`Oven::fold_static_fallback`],
     /// [`Oven::ctor_array_noted`]).
     pub(crate) fold_notes: bool,
+    /// The fold is that of an initializer list, whose elements clang folds one
+    /// by one ([`Oven::fold_static_fallback`]).
+    pub(crate) fold_elements: bool,
     /// The fold is a C static initializer's, which clang evaluates in a
     /// constant context ([`Oven::set_fold_c_static`]).
     pub(crate) fold_c_static: bool,
@@ -1153,6 +1156,7 @@ impl Oven {
             addr_int: false,
             fold_leaks: false,
             fold_notes: false,
+            fold_elements: false,
             fold_c_static: false,
             addr_int_disps: FxHashMap::default(),
             synth: std::cell::RefCell::default(),
@@ -1836,11 +1840,17 @@ impl Oven {
     /// not manifestly constant-evaluated: `__builtin_is_constant_evaluated()`
     /// yields false.
     pub fn try_fold(&mut self, bridge: &mut dyn SemaBridge, e: ExprId) -> Option<ConstValueId> {
+        self.try_fold_flags(bridge, e).map(|v| v.value)
+    }
+
+    /// [`Oven::try_fold`], with the rejected behaviours the evaluation
+    /// recorded: all of them only in a checked one (`checking_next`).
+    fn try_fold_flags(&mut self, bridge: &mut dyn SemaBridge, e: ExprId) -> Option<FoldValue> {
         #[cfg(feature = "op-stats")]
         let trial = trial_stats::begin(bridge.ast(), Some(e), self.memo.hits);
         let host = self.host_enter(HostMode::Silent);
         let r = match self.leaf_first(bridge, e) {
-            Some(r) => r,
+            Some(r) => r.map(|value| FoldValue { value, flags: FoldFlags::NONE }),
             None => self.trial_eval(bridge, e),
         };
         self.host_leave(host);
@@ -1939,8 +1949,14 @@ impl Oven {
     /// `const _Atomic(int)`; [expr.const]/4 rejects such a read, clang
     /// only notes it). Strict outside an outermost evaluation.
     pub fn fold_rvalue(&mut self, bridge: &mut dyn SemaBridge, e: ExprId) -> Option<ConstValueId> {
+        self.fold_rvalue_flags(bridge, e).map(|v| v.value)
+    }
+
+    /// [`Oven::fold_rvalue`], with the rejected behaviours the evaluation
+    /// recorded: all of them only in a checked one (`checking_next`).
+    fn fold_rvalue_flags(&mut self, bridge: &mut dyn SemaBridge, e: ExprId) -> Option<FoldValue> {
         if self.ctx_depth != 0 {
-            return self.try_fold(bridge, e);
+            return self.try_fold_flags(bridge, e);
         }
         self.run.lax = true;
         self.mem.lax = true;
@@ -1948,7 +1964,7 @@ impl Oven {
         let trial = trial_stats::begin(bridge.ast(), Some(e), self.memo.hits);
         let host = self.host_enter(HostMode::Silent);
         let r = match self.leaf_first(bridge, e) {
-            Some(r) => r,
+            Some(r) => r.map(|value| FoldValue { value, flags: FoldFlags::NONE }),
             None => self.trial_eval(bridge, e),
         };
         self.host_leave(host);
@@ -2196,7 +2212,7 @@ impl Oven {
         });
         if !is_union {
             return match fallback.then(|| self.fold_static_fallback(bridge, e, var)).flatten() {
-                Some(v) => StaticInitEval::Folded(v),
+                Some(v) => StaticInitEval::Folded(v.value),
                 None => StaticInitEval::NotConstant(FailKind::NotConstant),
             };
         }
@@ -2221,7 +2237,7 @@ impl Oven {
         again: bool,
     ) -> Option<ConstValueId> {
         if again {
-            return self.fold_static(bridge, x, None);
+            return self.fold_static(bridge, x, None).map(|v| v.value);
         }
         match self.static_init_of(bridge, x, None, true, true) {
             StaticInitEval::Constant(v) | StaticInitEval::Folded(v) => Some(v),
@@ -2279,7 +2295,7 @@ impl Oven {
             Ok(_) => StaticInitEval::NotConstant(FailKind::NotConstant),
             Err(_) if noted && !fallback => StaticInitEval::Noted,
             Err(f) => match folds.then(|| self.fold_static(bridge, e, var)).flatten() {
-                Some(v) => StaticInitEval::Folded(v),
+                Some(v) => StaticInitEval::Folded(v.value),
                 None => StaticInitEval::NotConstant(f.kind),
             },
         };
@@ -2299,16 +2315,20 @@ impl Oven {
     /// (clang `ArrayExprEvaluator::VisitCXXConstructExpr`: "any diagnostic
     /// is considered an error"), except in an initializer list, whose
     /// elements clang's `ConstExprEmitter` folds one by one without
-    /// recording diagnostics. Silent; not recorded.
+    /// recording diagnostics. The value comes with the rejected behaviours
+    /// that the fold relied on. Silent; not recorded.
     pub fn fold_static_fallback(
         &mut self,
         bridge: &mut dyn SemaBridge,
         e: ExprId,
         var: DeclId,
-    ) -> Option<ConstValueId> {
+    ) -> Option<FoldValue> {
         let v = self.fold_static(bridge, e, Some(var))?;
         match bridge.ast().flexible_elements_init(e) {
-            Some(x) => self.fold_static(bridge, x, None).map(|_| v),
+            Some(x) => {
+                let flags = self.fold_static(bridge, x, None)?.flags;
+                Some(FoldValue { value: v.value, flags: v.flags | flags })
+            }
             None => Some(v),
         }
     }
@@ -2320,22 +2340,29 @@ impl Oven {
         bridge: &mut dyn SemaBridge,
         e: ExprId,
         var: Option<DeclId>,
-    ) -> Option<ConstValueId> {
-        let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes);
+    ) -> Option<FoldValue> {
+        if self.has_unverified_vars && self.ctx_depth == 0 {
+            let base = self.nested_frame_base();
+            self.verify_unchecked_vars(bridge, base);
+        }
+        let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int);
+        let kinds = (self.fold_notes, self.fold_elements);
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
-        self.fold_notes = !bridge.ast().is_emitted_by_element(e);
-        // A lax read counts too, which only a checked run records.
-        let checking = self.checking_next;
-        self.checking_next |= self.fold_notes;
+        self.fold_elements = bridge.ast().is_emitted_by_element(e);
+        self.fold_notes = !self.fold_elements;
+        // What the values read relied on counts too, which only a checked run
+        // records.
+        let checking = std::mem::replace(&mut self.checking_next, true);
         // A reference holds the address, not the value of the object there.
         let ast = bridge.ast();
         let ty = var.and_then(|d| ast.decls.get(d).ty());
         self.addr_next = ty.is_some_and(|t| ast.types.is_reference(t));
-        let v = self.fold_rvalue(bridge, e);
+        let v = self.fold_rvalue_flags(bridge, e);
         self.addr_next = false;
         self.checking_next = checking;
-        (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes) = modes;
-        v.filter(|&v| automatic_referent(bridge.ast(), v).is_none())
+        (self.fold_float_ub, self.fold_leaks, self.addr_int) = modes;
+        (self.fold_notes, self.fold_elements) = kinds;
+        v.filter(|v| automatic_referent(bridge.ast(), v.value).is_none())
     }
 
     /// The verdict on automatic variable `var` at its declaration, whose
@@ -2772,14 +2799,14 @@ impl Oven {
 
     /// The silent evaluation of a trial fold of `e` (after the leaf fast
     /// path declined): a failed outermost one gives its fresh thunk's code
-    /// back (`reclaim.rs`).
-    fn trial_eval(&mut self, bridge: &mut dyn SemaBridge, e: ExprId) -> Option<ConstValueId> {
+    /// back (`reclaim.rs`). With the rejected behaviours it recorded.
+    fn trial_eval(&mut self, bridge: &mut dyn SemaBridge, e: ExprId) -> Option<FoldValue> {
         let mark = self.trial_mark();
-        let r = self.eval_ctx(bridge, e, None, true, false, false).0.ok();
-        if r.is_none() {
+        let (r, c) = self.eval_ctx(bridge, e, None, true, false, false);
+        if r.is_err() {
             self.reclaim_failed(mark);
         }
-        r
+        r.ok().map(|value| FoldValue { value, flags: c.rejected })
     }
 
     /// Checked variant of [`Oven::trial_eval`], applying `policy` to the

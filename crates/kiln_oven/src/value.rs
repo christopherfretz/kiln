@@ -835,8 +835,11 @@ impl Oven {
         }
         self.let_pending.clear();
         // The variable is not constant-initialized: the temporary gets its
-        // value outside a constant context.
-        if self.is_noted(self.current_rejected()) {
+        // value outside a constant context. In an initializer list, whose
+        // elements clang folds one by one, only what the evaluation itself
+        // relied on counts, not what the values it read did.
+        let rejected = if self.fold_elements { self.run.rejected } else { self.current_rejected() };
+        if self.is_noted(rejected) {
             return Ok(());
         }
         for (t, v) in out {
@@ -2637,7 +2640,9 @@ impl Oven {
         top: u32,
         hu: u16,
     ) -> u64 {
-        let fl = flags::EXTERNAL | flags::CONST | hu;
+        // A read relies on what the fold relied on.
+        let rejected = u16::from(b.ast().folded_init_flags(d)) << flags::REJECTED_SHIFT;
+        let fl = flags::EXTERNAL | flags::CONST | hu | rejected;
         let p = self.global_obj_for(g, ty, fl, d, crate::mem::LAX_READ);
         self.globals[g as usize].state = GState::Resolved(p);
         self.thaw_into(b, cv, p, top);

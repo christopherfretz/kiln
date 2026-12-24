@@ -337,18 +337,11 @@ fn a_shared_library_shares_the_variable() {
                         let so = ["-shared", "two.o", "-o", "libtwo.so"];
                         run(&dir, "kiln++", &[&so[..], link].concat()).unwrap();
                         let here = "-Wl,-rpath,$ORIGIN";
+                        let linked = if shared { "5 5 one" } else { "5 5" };
                         for (main, args, want) in [
-                            (
-                                "linked.o",
-                                vec!["-L.", "-ltwo", here],
-                                if shared { "5 5 one" } else { "5 5" },
-                            ),
+                            ("linked.o", vec!["-L.", "-ltwo", here], linked),
                             ("open.o", vec!["-ldl", here], "5 5"),
-                            (
-                                "open.o",
-                                vec!["-ldl", here, "-rdynamic"],
-                                if shared { "5 5 one" } else { "5 5" },
-                            ),
+                            ("open.o", vec!["-ldl", here, "-rdynamic"], linked),
                         ] {
                             let got = printed(&dir, &[&["one.o", main][..], &args].concat());
                             if got != want {

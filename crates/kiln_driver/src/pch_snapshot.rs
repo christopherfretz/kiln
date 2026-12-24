@@ -3663,6 +3663,74 @@ int g = a + b;
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// WP-5804: the value that a variable that is not constant folded to at
+    /// its declaration, with what that fold relied on, comes out of a snapshot
+    /// as it went in, so an evaluation that reads the variable after the
+    /// restore keeps a temporary's value or not as in the text.
+    #[test]
+    fn fold_flags_survive_a_pch_restore() {
+        use kiln_ast::DeclId;
+
+        use super::Capture;
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5804-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (header, pch, source) = (d.join("h.h"), d.join("h.pch"), d.join("use.cpp"));
+        std::fs::write(
+            &header,
+            "enum E { A, B };\nstruct T { int m; };\nconst T t = { E(5) };\n\
+             const int enumerator = t.m;\n\
+             const int division = (1.0 / 0.0 > 1.0) ? 5 : 8;\n\
+             const double number = 5.5;\nconst int lax = (int)number;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &source,
+            "extern const int &r0; const int &r0 = enumerator + 1;\n\
+             extern const int &r1; const int &r1 = division + 1;\n\
+             extern const int &r2; const int &r2 = lax + 1;\n",
+        )
+        .unwrap();
+        let (header, pch, source) =
+            (header.to_str().unwrap(), pch.to_str().unwrap(), source.to_str().unwrap());
+        // `FoldFlags`: 1 the enumeration's range, 4 a lax read, 8 what clang
+        // folds as an extension.
+        for (compat, kept) in [
+            ("-fclang-compat=19", [true, false, true]),
+            ("-fclang-compat=22", [false, false, true]),
+        ] {
+            let flags = [compat, "-w", "-fkiln-pch-snapshot"];
+            let err = Capture::default();
+            let header_unit = ["-x", "c++-header", header, "-o", pch];
+            let words = [&["-std=c++20", "-fkiln-pp-record"][..], &flags, &header_unit].concat();
+            let io = crate::Io {
+                stdout: Box::new(Capture::default()),
+                stderr: crate::SharedWriter::new(err.clone()),
+                stdin: Box::new(std::io::empty()),
+            };
+            let words: Vec<_> = words.into_iter().map(String::from).collect();
+            assert_eq!(crate::run_as("kiln++", &words, io), 0, "{}", err.text());
+            with_restored_pch(pch, source, &flags, |_, interner, ast, _| {
+                let decls = || (1..=ast.decls.len()).map(|i| DeclId::new(i as u32));
+                let named = |d: DeclId, name: &str| {
+                    ast.decls.get(d).name().as_ident() == interner.get(name)
+                };
+                for (name, want) in [("enumerator", 5), ("division", 8), ("lax", 4)] {
+                    let d = decls().find(|&d| ast.decls.var(d).is_some() && named(d, name));
+                    let d = d.unwrap_or_else(|| panic!("no {name}"));
+                    assert!(ast.folded_init(d).is_some(), "{compat} {name}");
+                    assert_eq!(ast.folded_init_flags(d), want, "{compat} {name}");
+                }
+                let temporaries: Vec<bool> = decls()
+                    .filter_map(|d| ast.decls.lifetime_extended(d))
+                    .map(|l| l.value.is_some())
+                    .collect();
+                assert_eq!(temporaries, kept, "{compat}");
+            });
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn with_restored_pch<R>(
         pch_s: &str,
         use_s: &str,

@@ -755,7 +755,7 @@ struct VarData {                    // 28 bytes
                                     //   inline(1) nrvo(1) exception_var(1) cxx_for_range(1) inline_implied(1)
                                     //   placeholder(2: none/auto/decltype(auto)/__auto_type, bits 14-15)
                                     //   static_init_fact(8, bits 16-23, §25.3; not in module images)
-                                    //   init_final(1) dtor_final(1) (bits 24-25, §25.1; not in module images)
+                                    //   init_final(1) dtor_final(1) init_noted(1) fold_flags(4) (bits 24-30, §25.1)
     eval: VarEval,                  // u32, §9.2: 0 NotEvaluated | MAX Evaluating | MAX-1 NotConstant | else ConstValueId
     templ: TemplLink,
     local_index: u32,               // 0-based local object index (WP-4833), or VarData::NO_LOCAL_INDEX (u32::MAX)
@@ -29959,7 +29959,9 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     false, and `static_assert(n == 5)` is an error. The second fold reads other
     variables the same way: `inline const int b = n + 1;` is *dynamic*.
   - *A value that was folded at the declaration* (`VarEval::folded`) is the
-    storage's and that of every read. It is not folded again. A reference is
+    storage's and that of every read. It is not folded again. What the fold
+    relied on is kept beside it (`VarSpec::fold_flags`, `FoldFlags` of
+    spec/oven.md), and a read relies on it too. A reference is
     the exception: its value is not kept, and a read that can have it
     (spec/oven.md) evaluates the initializer again, with what is defined by
     then. With `extern const int v; constexpr int arr[2] = {10, 20}; static
@@ -30140,8 +30142,9 @@ undecided, 1 trivial, 2 constant, 3 registered). A reason is written only
 with *not evaluated*. Bit 19 with *constant* is `late`: the word is not
 decided (§25.1, the mark). Bits 24 and 25 are `is_init_final` and
 `is_dtor_final`, bit 26 is `is_init_noted` (§25.1: the storage is still to be
-folded), set with the option on or off, `is_init_final` for automatic
-variables too. No node grows; a round-trip unit
+folded), bits 27 to 30 are `fold_flags` (§25.1, a value that was folded at the
+declaration), set with the option on or off, `is_init_final` and `fold_flags`
+for automatic variables too. No node grows; a round-trip unit
 test covers the encoding.
 
 ### 25.4 Dump
@@ -30159,10 +30162,10 @@ The option is not part of a snapshot's identity (spec/pch.md
 needs the prefix recorded for the mark, which do not keep the snapshot from
 being written (§25.1 says what the unit that goes on takes instead); it does
 hold the verdicts of the prefix's variables (`VarData.eval`, bits 24 to
-26, carried raw), so a snapshot written before WP-5804, which has none or
+30, carried raw), so a snapshot written before WP-5804, which has none or
 others, is refused by the `static initialization verdicts` component
 (`FORMAT_VERSION` unchanged). A module image carries `eval` as §9.2 says and
-bits 24 to 26, and never the facts: its writer masks them
+bits 24 to 30, and never the facts: its writer masks them
 (`VarSpec::without_static_init_fact`), and an importer's own definitions
 get its own facts. An image written before WP-5804 has no verdict for a
 variable that is not constant, so it is refused by its version

@@ -453,7 +453,10 @@ fn fold_var_init(
         // sema's fold, at the declaration or where the variable is emitted,
         // else the same fallback fold sema's decision ran.
         Some(StaticInit::EarlyStatic) => {
-            let v = b.ast.static_fold(var).or_else(|| oven.fold_static_fallback(b, e, var));
+            let v = b
+                .ast
+                .static_fold(var)
+                .or_else(|| oven.fold_static_fallback(b, e, var).map(|v| v.value));
             return (v, v.is_some());
         }
         Some(StaticInit::Dynamic) => return (None, false),
@@ -515,7 +518,7 @@ fn fold_var_init(
     }
     // An address cast to an integer stays one
     // (`static intptr_t i = (intptr_t)&g;`, C23 6.6p9).
-    let v = oven.fold_static_fallback(b, e, var);
+    let v = oven.fold_static_fallback(b, e, var).map(|v| v.value);
     (v, v.is_some())
 }
 

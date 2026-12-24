@@ -2098,6 +2098,15 @@ impl Ast {
         self.static_fold(d).filter(|_| !self.is_init_final(d))
     }
 
+    /// The rejected behaviours that the fold of [`Self::folded_init`]'s value
+    /// relied on ([`crate::decl::VarSpec::fold_flags`]).
+    pub fn folded_init_flags(&self, d: DeclId) -> u8 {
+        self.redecls_of(d)
+            .filter_map(|r| self.decls.var(r))
+            .find(|v| v.eval.folded().is_some())
+            .map_or(0, |v| v.spec.fold_flags())
+    }
+
     /// The value that the storage of variable `d`, not constant, is
     /// initialized with: [`Self::folded_init`]'s, or that of the fold where
     /// the variable is emitted, which no read finds (§25.1).

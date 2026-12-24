@@ -306,8 +306,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// computed at the end of the unit, which an importer would emit.
 /// Version 305 (WP-5804) carries that verdict: the evaluation word says of a
 /// variable that is not constant whether it is final and names the value it
-/// folds to at its declaration. An importer of an older image would evaluate
-/// the initializer again.
+/// folds to at its declaration, and its specifiers what that fold relied on.
+/// An importer of an older image would evaluate the initializer again.
 pub const IMAGE_VERSION: u32 = 305;
 
 /// "None" in an index or offset field.
@@ -1393,7 +1393,8 @@ fn var_spec(bits: u32) -> Option<VarSpec> {
         // end of the unit at the end of its own.
         .with_init_final(bit(24))
         .with_dtor_final(bit(25))
-        .with_init_noted(bit(26));
+        .with_init_noted(bit(26))
+        .with_fold_flags((bits >> 27) as u8 & 0xf);
     (spec.bits() == bits & !specinit::INIT_SECT).then_some(spec)
 }
 

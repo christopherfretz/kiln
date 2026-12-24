@@ -238,7 +238,7 @@ impl Sema<'_, '_> {
             .then(|| self.fold_static_fallback(e, v))
             .flatten();
         if let Some(c) = value {
-            self.ast.decls.set_folded(v, c);
+            self.ast.decls.set_folded(v, c.value, c.flags.bits());
             return;
         }
         self.ast.decls.set_init_final(v);
@@ -308,7 +308,9 @@ impl Sema<'_, '_> {
                     self.note_var_eval_rejected(v, rej);
                 }
             }
-            Some(AutomaticInit::Folds(c)) => self.ast.decls.set_folded(v, c),
+            Some(AutomaticInit::Folds(c)) => {
+                self.ast.decls.set_folded(v, c.value, c.flags.bits());
+            }
             Some(AutomaticInit::NotConstant) => self.ast.decls.set_init_final(v),
             // Nothing is recorded: a read evaluates it.
             Some(AutomaticInit::FoldsReference) | None => {}
@@ -352,7 +354,7 @@ impl Sema<'_, '_> {
         for v in std::mem::take(&mut self.vis_namespaces.unemitted) {
             let Some(e) = self.ast.decls.var(v).and_then(|d| d.init) else { continue };
             let value = self.fold_static_fallback(e, v);
-            self.ast.decls.set_storage_fold(v, value);
+            self.ast.decls.set_storage_fold(v, value.map(|c| c.value));
         }
     }
 
@@ -371,7 +373,8 @@ impl Sema<'_, '_> {
             Some(VarEvalState::NotConstant) => {
                 let folds = noted || self.folds_again(ty, e);
                 let read = folds && self.ast.types.effective_quals(ty).is_const();
-                (read.then(|| self.fold_static_fallback(e, v)).flatten(), false)
+                let value = read.then(|| self.fold_static_fallback(e, v)).flatten();
+                (value.map(|c| c.value), false)
             }
             _ => return,
         };
@@ -597,7 +600,7 @@ impl Sema<'_, '_> {
                 } else {
                     let fallback = waits || refolds && !self.ast.is_init_final(holder);
                     match fallback.then(|| self.fold_static_fallback(e, holder)).flatten() {
-                        Some(v) => StaticInitEval::Folded(v),
+                        Some(v) => StaticInitEval::Folded(v.value),
                         None => StaticInitEval::NotConstant(FailKind::NotConstant),
                     }
                 }
