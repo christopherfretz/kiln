@@ -23426,7 +23426,10 @@ special-member, type-trait, and partial-specialization match attempts:
     answer is on the safe side, and it is a loss: in
     `template <class T> concept K = F<T()>::n == 1;`, `n` and `==` are complete
     until a key of the partial `F<R()>` that `K<T1>` relies on has a bare
-    missing place anywhere in the unit.
+    missing place anywhere in the unit. The same miss changes the answer of
+    `holder_coverage` (§18.19) for the token-less selections of the caller's
+    template: for `K` it is `Incomplete(KeyAccount)` where it was `Complete`.
+    `-fkiln-dump-selection-coverage` does not print the holder answers.
   - *At the end of the unit* every key with neither a place nor a reason is
     marked `Unplaced` and charged, except in a table with a prefix or module
     gap in its keys. The end of a PCH prefix marks nothing: the unit that
@@ -27275,7 +27278,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
 | `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
-| `KeyAccount{key}` | a committed key over a part of the group does not have all its rows: its `unaccounted()` is `None`, or counts more than the charge of a bare missing place (`!subst_rows_accounted(key)`, §18.14.12, WP-5838). A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
+| `KeyAccount{key}` | a committed key over a part of the group has an open account, beyond the charge of a bare missing place: its `unaccounted()` is `None`, or counts more than the charge of a bare missing place (`!subst_rows_accounted(key)`, §18.14.12, WP-5838). A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.
