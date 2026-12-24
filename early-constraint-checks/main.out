@@ -1,0 +1,10 @@
+Written by run.sh with kiln++ of main e72057bf5, clang 22 and 19, g++ 14 and 16.1:
+early-check-addr.cpp kiln22=10 clang22=11 kiln19=10 clang19=10 g++14=11 g++16=11
+early-check-cand-better.cpp kiln22=10 clang22=11 kiln19=10 clang19=10 g++14=10 g++16=10
+early-check-conv-ctor.cpp kiln22=10 clang22=11 kiln19=10 clang19=10 g++14=11 g++16=11
+early-check-conv.cpp kiln22=10 clang22=11 kiln19=10 clang19=10 g++14=10 g++16=10
+early-check-default-eq-used.cpp kiln22=10 clang22=11 kiln19=10 clang19=10 g++14=10 g++16=10
+early-check-expl-inst.cpp kiln22=10 clang22=11 kiln19=10 clang19=10 g++14=10 g++16=10
+early-check-guide.cpp kiln22=10 clang22=11 kiln19=10 clang19=10 g++14=10 g++16=10
+early-check-member.cpp kiln22=10 clang22=11 kiln19=10 clang19=10 g++14=10 g++16=10
+early-check-special-member.cpp kiln22=10 clang22=11 kiln19=10 clang19=10 g++14=10 g++16=10
