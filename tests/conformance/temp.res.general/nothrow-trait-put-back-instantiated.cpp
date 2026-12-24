@@ -6,42 +6,47 @@
 //@ expect: compile-fail
 //@ strict-diags
 //@ skip(clang): clang diagnoses the error at the template's definition
-//@ diag: 47:44 error "invalid application of 'sizeof' to an incomplete type 'Later'"
-//@ diag: 51:48 note "in instantiation of exception specification for 'Q' requested here"
-//@ diag: 51:27 note "in instantiation of default member initializer 'first_error::P<Later>::k' requested here"
-//@ diag: 52:21 note "in evaluation of exception specification for 'first_error::P<Later>::P' needed here"
-//@ diag: 53:37 note "in evaluation of exception specification for 'first_error::Z::Z' needed here"
-//@ diag: 54:9 note "in instantiation of function template specialization 'first_error::f<int>' requested here"
-//@ diag: 45:8 note "forward declaration of 'Later'"
-//@ diag: 47:44 error "invalid application of 'sizeof' to an incomplete type 'Later2'"
-//@ diag: 58:57 note "in instantiation of exception specification for 'Q' requested here"
-//@ diag: 58:36 note "in instantiation of default member initializer 'same_initializer::P<Later2, Own>::k' requested here"
-//@ diag: 59:27 note "in evaluation of exception specification for 'same_initializer::P<Later2, Own>::P' needed here"
-//@ diag: 60:37 note "in evaluation of exception specification for 'same_initializer::Z::Z' needed here"
-//@ diag: 61:9 note "in instantiation of function template specialization 'same_initializer::f<int>' requested here"
-//@ diag: 56:8 note "forward declaration of 'Later2'"
-//@ diag: 48:59 error "no member named 'none' in 'Own'"
-//@ diag: 58:73 note "in instantiation of static data member 'V<Own>::v' requested here"
-//@ diag: 58:36 note "in instantiation of default member initializer 'same_initializer::P<Later2, Own>::k' requested here"
-//@ diag: 61:9 note "in instantiation of function template specialization 'same_initializer::f<int>' requested here"
-//@ diag: 47:44 error "invalid application of 'sizeof' to an incomplete type 'Later3'"
-//@ diag: 65:57 note "in instantiation of exception specification for 'Q' requested here"
-//@ diag: 65:36 note "in instantiation of default member initializer 'next_initializer::P<Later3, Own>::j' requested here"
-//@ diag: 66:27 note "in evaluation of exception specification for 'next_initializer::P<Later3, Own>::P' needed here"
-//@ diag: 67:37 note "in evaluation of exception specification for 'next_initializer::Z::Z' needed here"
-//@ diag: 68:9 note "in instantiation of function template specialization 'next_initializer::f<int>' requested here"
-//@ diag: 63:8 note "forward declaration of 'Later3'"
-//@ diag: 65:77 error "no member named 'nope' in 'Own'"
-//@ diag: 65:36 note "in instantiation of default member initializer 'next_initializer::P<Later3, Own>::k' requested here"
-//@ diag: 68:9 note "in instantiation of function template specialization 'next_initializer::f<int>' requested here"
-//@ diag: 71:47 error "no member named 'nope' in 'Own'"
-//@ diag: 72:19 note "in instantiation of exception specification for 'P' requested here"
-//@ diag: 73:37 note "in evaluation of exception specification for 'specification::Z::Z' needed here"
-//@ diag: 74:9 note "in instantiation of function template specialization 'specification::f<int>' requested here"
-//@ diag: 78:47 error "no member named 'nope' in 'Own'"
-//@ diag: 79:19 note "in instantiation of exception specification for 'P' requested here"
-//@ diag: 81:37 note "in evaluation of exception specification for 'two_templates::Z::Z' needed here"
-//@ diag: 82:9 note "in instantiation of function template specialization 'two_templates::g<int>' requested here"
+//@ diag: 52:44 error "invalid application of 'sizeof' to an incomplete type 'Later'"
+//@ diag: 56:48 note "in instantiation of exception specification for 'Q' requested here"
+//@ diag: 56:27 note "in instantiation of default member initializer 'first_error::P<Later>::k' requested here"
+//@ diag: 57:21 note "in evaluation of exception specification for 'first_error::P<Later>::P' needed here"
+//@ diag: 58:37 note "in evaluation of exception specification for 'first_error::Z::Z' needed here"
+//@ diag: 59:9 note "in instantiation of function template specialization 'first_error::f<int>' requested here"
+//@ diag: 50:8 note "forward declaration of 'Later'"
+//@ diag: 52:44 error "invalid application of 'sizeof' to an incomplete type 'Later2'"
+//@ diag: 63:57 note "in instantiation of exception specification for 'Q' requested here"
+//@ diag: 63:36 note "in instantiation of default member initializer 'same_initializer::P<Later2, Own>::k' requested here"
+//@ diag: 64:27 note "in evaluation of exception specification for 'same_initializer::P<Later2, Own>::P' needed here"
+//@ diag: 65:37 note "in evaluation of exception specification for 'same_initializer::Z::Z' needed here"
+//@ diag: 66:9 note "in instantiation of function template specialization 'same_initializer::f<int>' requested here"
+//@ diag: 61:8 note "forward declaration of 'Later2'"
+//@ diag: 53:59 error "no member named 'none' in 'Own'"
+//@ diag: 63:73 note "in instantiation of static data member 'V<Own>::v' requested here"
+//@ diag: 63:36 note "in instantiation of default member initializer 'same_initializer::P<Later2, Own>::k' requested here"
+//@ diag: 66:9 note "in instantiation of function template specialization 'same_initializer::f<int>' requested here"
+//@ diag: 52:44 error "invalid application of 'sizeof' to an incomplete type 'Later3'"
+//@ diag: 70:57 note "in instantiation of exception specification for 'Q' requested here"
+//@ diag: 70:36 note "in instantiation of default member initializer 'next_initializer::P<Later3, Own>::j' requested here"
+//@ diag: 71:27 note "in evaluation of exception specification for 'next_initializer::P<Later3, Own>::P' needed here"
+//@ diag: 72:37 note "in evaluation of exception specification for 'next_initializer::Z::Z' needed here"
+//@ diag: 73:9 note "in instantiation of function template specialization 'next_initializer::f<int>' requested here"
+//@ diag: 68:8 note "forward declaration of 'Later3'"
+//@ diag: 70:77 error "no member named 'nope' in 'Own'"
+//@ diag: 70:36 note "in instantiation of default member initializer 'next_initializer::P<Later3, Own>::k' requested here"
+//@ diag: 73:9 note "in instantiation of function template specialization 'next_initializer::f<int>' requested here"
+//@ diag: 76:47 error "no member named 'nope' in 'Own'"
+//@ diag: 77:19 note "in instantiation of exception specification for 'P' requested here"
+//@ diag: 78:37 note "in evaluation of exception specification for 'specification::Z::Z' needed here"
+//@ diag: 79:9 note "in instantiation of function template specialization 'specification::f<int>' requested here"
+//@ diag: 83:47 error "no member named 'nope' in 'Own'"
+//@ diag: 84:19 note "in instantiation of exception specification for 'P' requested here"
+//@ diag: 86:37 note "in evaluation of exception specification for 'two_templates::Z::Z' needed here"
+//@ diag: 87:9 note "in instantiation of function template specialization 'two_templates::g<int>' requested here"
+//@ diag: 92:53 error "allocating an object of abstract class type 'abstract_class::A'"
+//@ diag: 93:17 note "in instantiation of exception specification for 'P' requested here"
+//@ diag: 94:37 note "in evaluation of exception specification for 'abstract_class::Z::Z' needed here"
+//@ diag: 95:9 note "in instantiation of function template specialization 'abstract_class::f<int>' requested here"
+//@ diag: 91:25 note "unimplemented pure virtual method 'f' in 'A'"
 struct Later;
 struct Own {};
 template <class U> struct Q { Q() noexcept(sizeof(U) == 4) {} };
@@ -80,4 +85,12 @@ struct Z { P<Own> p; };
 template <class T> int f() { return __is_nothrow_constructible(Z); }
 template <class T> int g() { return __is_nothrow_constructible(Z); }
 int n = g<int>();
+}
+// The notes of the first diagnostic about a class are still there.
+namespace abstract_class {
+struct A { virtual void f() = 0; };
+template <class U> struct P { P() noexcept(noexcept(U())) {} };
+struct Z { P<A> p; };
+template <class T> int f() { return __is_nothrow_constructible(Z); }
+int n = f<int>();
 }
