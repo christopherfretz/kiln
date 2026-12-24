@@ -615,15 +615,8 @@ impl Oven {
         // A fold outside a constant context makes no temporary that a static
         // variable extends (clang `VisitMaterializeTemporaryExpr` in
         // `EM_ConstantFold`): the variable whose value points to one is
-        // initialized dynamically (WP-5683). A holding variable's own
-        // object (CWG 3135) is no such temporary where a fold reads it.
-        if self.run.is_fold()
-            && !self.run.const_context
-            && self
-                .let_pending
-                .iter()
-                .any(|&(t, _)| self.run.fold_outer || holding_object(b.ast(), t).is_none())
-        {
+        // initialized dynamically (WP-5683).
+        if self.run.is_fold() && !self.run.const_context && !self.let_pending.is_empty() {
             self.let_pending.clear();
             return Err(EvalFailure::silent(FailKind::NotConstant));
         }
