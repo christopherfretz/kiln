@@ -27502,13 +27502,16 @@ accounts and uncovered kinds. A copy that cannot be paired is
 on. This is the answer for
 
 - a class template that a friend declaration with a template head is bound to
-  without being one of its declarations, however the friend names it
-  (`friend struct ::G;`, `q::G`, `O::G`, `G<int>::N`);
+  without being one of its declarations (`friend struct ::G;`, `q::G`,
+  `O::G`), and every class template of the unit if a friend is not bound
+  (below);
 - a qualified friend declaration that names a member and repeats its class's
   head (`template <class U> requires (C<U>) friend void G<U>::m();`), whether
   or not the head is recorded: the class it names is not followed. If the
   name has the arguments of a partial specialization, the `Args` of that
   partial specialization are open too, and of no other;
+- the arguments of a partial specialization, if a declaration of one of its
+  members, in the class or outside, writes them again in its own type (below);
 - a member of an explicit specialization or of an instantiated class
   (`template <> template <class U> requires (C<U>) void G<int>::I<U>::m() {}`),
   where the member class that the head is compared with was substituted;
@@ -27536,42 +27539,78 @@ it.
 
 | the member is written again by | the member's sites |
 |---|---|
-| a friend with a template head, of the class (`template <class T> friend auto A<T>::g(T) -> decltype(f(T()));`) or of the member template, whatever its qualifier is | open |
+| a friend with a template head, of the class (`template <class T> friend auto A<T>::g(T) -> decltype(f(T()));`) or of the member template | open, and the whole unit if the friend is not bound (below) |
 | the explicit specialization of a member template (`template <> template <class U> auto A<int>::g(U) -> decltype(f(U()));`) | open |
-| its definition outside the class, also of a member (function, variable, class, enumeration or template) of a partial specialization or of a member class template | twins, and so are the arguments of the partial specialization |
+| its definition outside the class, also of a member (function, variable, class, enumeration or template) of a partial specialization or of a member class template | twins, and so are the arguments of the partial specialization in its qualifier; if its type writes them once more they are open |
 | an unqualified friend with a template head that is a declaration of the same class template (`template <class T> requires (f(T())) friend struct A;`) | twins |
 | the explicit specialization of a member that is not a template, an explicit instantiation, a friend with no template head | unchanged: no copy that has to match |
 | a deduction guide, an overriding function, a using-declaration of a base's member | unchanged: another entity, or no copy |
 
-What a friend with a template head opens depends on what is known of it:
+A friend with a template head or a requires-clause is *bound* if kiln
+recorded the declaration that it declares again and its qualifier writes each
+class around that declaration by the class's own name
+(`WrittenRefs::friend_repeats`). One type name counts as the class's own name:
+a type name without a qualifier that is itself a member of a class around the
+friend, is not dependent, and stands for that very class, if neither the class
+nor a class around it is a template, a specialization or an instance
+(`typedef S Z; template <class, class> friend struct Z::N;`). The friend's own
+head is compared as for any other friend. What a friend opens depends on
+whether it is bound:
 
-- *It is bound to a declaration of which it is not itself one*: that
-  declaration, whatever the qualifier is: a namespace, an ordinary class, a
-  class template, a name that a using-declaration brings. A class template
-  is opened with its head and so with the copies of that head, but not its
-  partial specializations, which no friend can declare ([temp.friend]/8). An
-  unqualified friend of a class template or of a function template opens in
-  the same way if it is in a class template (also before that has an
+- *It is bound.* It opens the declaration it is bound to and the heads of the
+  classes in its qualifier. If it is bound to a member, it opens the members
+  of the same name in the partial and explicit specializations of the class
+  too, because the match is known only for the primary template; a special
+  member goes by its kind there. A class
+  template is opened with its head and so with the copies of that head, but not
+  its partial specializations, which no friend can declare ([temp.friend]/8).
+  An unqualified friend of a class template or of a function template opens
+  in the same way if it is in a class template (also before that has an
   instance), and so does one that names a member template of an enclosing
   class.
-- *Its qualifier names a class template or a partial specialization*: the
-  member that its name and type select in the primary template
-  (`Ast::friend_form`, §23), and no other overload. If none is selected, every
-  member of that name. In a partial or an explicit specialization of the
-  class it always opens every member of that name, because the match is known
-  only for the primary template.
-- *Its qualifier names an instance* (`A<int>::g`, also through an alias or
-  `decltype`): every member template of that name in the class template or
-  partial specialization that the instance was made from.
-- *Its qualifier is dependent* (`Z::g`, `typename Z::N`), or names a class
-  that has no member of that name of its own: every member of that name in
-  the unit, and only the member templates if the friend's head is that of the
-  member.
+- *It is bound to a member of an instance* (`A<int>::g`): it opens every
+  member template of that name in the class template or partial specialization
+  that the instance was made from.
+- *It is not bound.* It can repeat any class or function of the unit, and it
+  opens all of them: the heads of all class templates, the arguments of all
+  partial specializations, and the declaration of every class, member and
+  function. This is the answer for a dependent qualifier (`Z::g`), for a
+  class that is named by a type name, an alias template or `decltype`
+  (`A<T>::S::g`, `L<T>::g`), for a name that the qualifier's class inherits,
+  for a type name that a base class, a namespace, an inline namespace or a
+  using-declaration brings,
+  for a name with several overloads of which none was selected, for a friend
+  whose record lacks the template head it was written with, and for one whose
+  written form a declaration image does not carry. A form that is not named
+  here falls on this side as well.
 
-A special member goes by its kind. If a declaration image does not carry the
-friend's written form, every member of the class is open. A friend that
-compilers ignore repeats nothing: `template <class U> friend struct Z::N;`
-with a dependent `Z` is not supported by clang, whose warning kiln gives.
+A friend that declares its entity for the first time repeats nothing. Neither
+does one without a template head and a requires-clause whose qualifier and
+type can hold no constraint and no expression, also if it names an instance
+through a parameter of its class
+(`template <class V> class B { friend void A<V>::g(V); };`). A placeholder
+return type, `decltype`, `noexcept(expr)` and an array bound can hold one, and
+so can every kind of type that `is_plain_type` does not name; such a friend is
+bound or not as if it had a head. A friend that kiln ignores
+(`template <class U> friend struct Z::N;` with a dependent `Z`, not supported
+by clang either) has no declaration and repeats nothing.
+
+**Arguments that a member's type writes (WP-5691).** The type of a member
+can write the arguments of its partial specialization once more:
+
+```cpp
+template <class T> typename A<T, P<T>>::type A<T, P<T>>::f() {}
+```
+
+Kiln has no pair for that place, so the arguments are
+`Incomplete(OpenGroup)` with `NoRegion`, at the partial specialization and at
+each copy. A declaration of a member names the template once in its qualifier,
+if it has one, and by the injected class name otherwise; any other name of
+the template in its return type, its parameters, the type of a variable or its
+heads is such a place. So is a type name, an alias template or a template
+whose default argument leads to the template, and a dependent type name whose
+declaration has no record. Its body, its initializer and its default
+arguments are written once and are no such place.
 
 An open member is open in all that a second declaration must repeat: the
 declaration's type, its heads and its constraints, also those of an

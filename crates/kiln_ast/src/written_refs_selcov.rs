@@ -1034,6 +1034,10 @@ fn is_uncovered_friend_site(
     {
         return true;
     }
+    // The record of the friend does not tell which sites are its head's.
+    if friends.iter().any(|&fd| enclosing::friend_head_lost(ast, fd)) {
+        return true;
+    }
     !ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX)
         && friends.iter().any(|&fd| match ast.friend_form(fd) {
             FriendFormAnswer::NotCarried => true,
@@ -2034,6 +2038,13 @@ impl WrittenRefs {
                 return incomplete(CoverageGap::UnclassifiedPosition {
                     owner: self.site_owner(ast, id).unwrap_or(ast.tu),
                 });
+            }
+            // The site of an unbound friend itself keeps its own answer.
+            Err(CoverageGap::OpenGroup { decl, .. })
+                if ix.enclosing.unit_open_by(decl)
+                    && ix.member_friend.get(id.index()).copied().unwrap_or(false) =>
+            {
+                return incomplete(CoverageGap::Uncovered { kind: Uncovered::FriendTemplateDecl });
             }
             Err(gap) => return incomplete(gap),
         };
