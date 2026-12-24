@@ -514,12 +514,15 @@ impl Late for LateAt<'_> {
             }
             _ => d,
         };
+        if self.open.contains(&ast.first(written)) {
+            return true;
+        }
         let generated = |d| ast.spec_info(d).is_some() || ast.member_spec_info(d).is_some();
         if first.index() < self.prefix_len && generated(first) {
             return true;
         }
         if written.index() < self.clock && !generated(ast.first(written)) {
-            return self.open.contains(&ast.first(written));
+            return false;
         }
         let l = ast.decls.get(d).loc();
         // The location does not tell for another tree of included files (a

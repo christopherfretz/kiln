@@ -553,6 +553,10 @@ fn snapshot_with_the_facts() {
          template <class T> int needed = late(T());\n\
          template <class T> int open = sizeof(T);\n\
          struct S { static constexpr int *use = &open<S>; int x[2]; };\n\
+         struct Q {\n\
+           template <class T> static inline int inside = sizeof(T);\n\
+           static constexpr int *use = &inside<Q>; int x[2];\n\
+         };\n\
          constexpr int between();\n\
          template <class T> int more = between();\n\
          constexpr int between() { return 1; }\n\
@@ -563,12 +567,13 @@ fn snapshot_with_the_facts() {
         .unwrap();
     for level in LEVELS {
         precompile_with_facts(level, &header, &pch);
-        // `open` is needed while `S` is incomplete, `more` only after
-        // `between` is defined: neither place is in the snapshot.
+        // `open` and `inside` are needed while their class is incomplete,
+        // `more` only after `between` is defined: no such place is in the
+        // snapshot.
         let [text, _] = marks(&[level, "-include", &header, &main]);
-        assert_eq!(text, ["needed", "open"], "{level}");
+        assert_eq!(text, ["inside", "needed", "open"], "{level}");
         let [snapshot, _] = marks(&[level, "-include-pch", &pch, &main]);
-        assert_eq!(snapshot, ["more", "needed", "open"], "{level}");
+        assert_eq!(snapshot, ["inside", "more", "needed", "open"], "{level}");
     }
 }
 
