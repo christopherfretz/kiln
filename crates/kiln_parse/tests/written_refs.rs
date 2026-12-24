@@ -41889,7 +41889,7 @@ struct Meta {{ int h(int) const; long h(long) const; }};
 struct Other {{}};
 int g(int);
 long g(long);
-constexpr Meta m{{}};
+extern Meta m;
 template <class U, bool B> concept CB = B && sizeof(U) > 0;
 template <bool B, class X> constexpr bool h(X) {{ return B; }}
 template <bool B> struct EI {{}};
