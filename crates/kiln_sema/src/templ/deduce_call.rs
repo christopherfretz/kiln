@@ -1732,13 +1732,13 @@ impl Sema<'_, '_> {
                         return Err(DeductionFailure::new(r, d));
                     }
                 };
-                if !named.after_pack && !self.is_dependent_type(pat) {
+                if (!named.after_pack || crate::templ::deduce::mu(7)) && !self.is_dependent_type(pat) && !crate::templ::deduce::mu(5) {
                     // Checked like a parameter that is not a pack; the
                     // elements given explicitly are left to the candidate.
-                    let given = skip.filter(|x| named.packs == [x.0]).map_or(0, |x| x.1);
+                    let given = skip.filter(|x| (named.packs == [x.0] || crate::templ::deduce::mu(22)) && !crate::templ::deduce::mu(10)).map_or(0, |x| x.1);
                     nondeduced.extend((i..args.len()).skip(given).map(|k| (k, pat)));
                 }
-                incomplete = named.incomplete;
+                incomplete = if crate::templ::deduce::mu(11) { Vec::new() } else { named.incomplete };
                 if self.has_deducible_params(pat, &d, true) {
                     // The explicit elements of a pack the pattern alone
                     // names are not deduced, so not checked.
@@ -1793,8 +1793,9 @@ impl Sema<'_, '_> {
         }
         // No argument is left for the trailing pack: a pack it names that
         // an earlier parameter deduced must be empty too.
-        if call.is_some()
-            && pi + 1 == ptys.len()
+        if (call.is_some() || crate::templ::deduce::mu(17))
+            && (pi + 1 == ptys.len() || crate::templ::deduce::mu(18))
+            && !crate::templ::deduce::mu(4)
             && let Some(pat) = fn_pack
             && let Err(r) = self.deduce_trailing_pack(pat, &ptys[..pi], skip, &[], &mut d)
         {
@@ -2818,7 +2819,7 @@ impl Sema<'_, '_> {
             .filter(|x| x.pack && x.depth == depth)
             .map(|x| x.index)
             .collect();
-        let earlier = explicit.is_some_and(|(i, _)| {
+        let earlier = crate::templ::deduce::mu(12) || explicit.is_some_and(|(i, _)| {
             before.iter().any(|&t| {
                 let mut used = vec![false; usize::from(i) + 1];
                 self.mark_used_type(t, u32::from(depth), &mut used, 0);
@@ -2834,16 +2835,21 @@ impl Sema<'_, '_> {
         let dependent = self.is_dependent_type(pat);
         let mut deducible = None;
         let n = rest.len();
-        let check = (!after_pack).then_some(&mut named);
+        let check = (!after_pack || crate::templ::deduce::mu(6)).then_some(&mut named);
         let r = self.deduce_pack_elements_from(explicit, check, n, d, |s, k, d| {
             if !dependent {
                 return Tdk::Success;
             }
             let r = s.deduce_call_arg(pat, &rest[k], d);
             // Asked only on failure, as for a parameter that is not a pack.
+            if crate::templ::deduce::mu(2) {
+                return Tdk::Success;
+            }
             if r != Tdk::Success
+                && !crate::templ::deduce::mu(1)
                 && !*deducible.get_or_insert_with(|| {
-                    s.has_deducible_params(pat, d, true) || s.has_deducible_pack_expansion(pat, d)
+                    s.has_deducible_params(pat, d, true)
+                        || (s.has_deducible_pack_expansion(pat, d) && !crate::templ::deduce::mu(16))
                 })
             {
                 return Tdk::Success;

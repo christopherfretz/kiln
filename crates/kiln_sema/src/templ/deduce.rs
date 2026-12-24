@@ -142,6 +142,11 @@ pub(crate) struct DeferredNttpBound {
     pub(crate) ty: QualType,
 }
 
+pub(crate) fn mu(n: u32) -> bool {
+    static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *M.get_or_init(|| std::env::var("KILN_MU").ok().and_then(|x| x.parse().ok()).unwrap_or(0)) == n
+}
+
 /// The packs that the pattern of a call's trailing function parameter
 /// pack names ([`Sema::deduce_pack_elements_from`]).
 #[derive(Debug, Default)]
@@ -795,7 +800,9 @@ impl Sema<'_, '_> {
             d.info = info;
             return r;
         }
-        if let Some(named) = named {
+        if let Some(named) = named
+            && !mu(3)
+        {
             let r = self.check_named_packs(named, &per, explicit, n, d);
             if r != Tdk::Success {
                 return r;
@@ -852,7 +859,7 @@ impl Sema<'_, '_> {
             let given = explicit.filter(|x| x.0 == idx).map(|x| x.1);
             // The explicitly given pack of several keeps its elements, and
             // fewer arguments than it has elements never reach the pack.
-            if given.is_some_and(|m| named.packs.len() > 1 || n < m) {
+            if given.is_some_and(|m| (named.packs.len() > 1 && !mu(8)) || (n < m && !mu(9))) {
                 continue;
             }
             let old = match d.args.get(usize::from(idx)).map(TemplateArg::view) {
@@ -884,20 +891,20 @@ impl Sema<'_, '_> {
                 }
                 // Deduction may extend the explicitly given elements
                 // ([temp.arg.explicit]/9).
-                Some(old) if given == Some(old.len()) && n > m => {
+                Some(old) if given == Some(old.len()) && n > m && !mu(19) => {
                     if holes && !named.earlier {
                         let l = self.ast.types.arg_list(&new);
                         named.incomplete.push((idx, TemplateArg::pack(l)));
                     }
-                    !holes || !named.earlier
+                    !holes || !named.earlier || mu(20)
                 }
-                Some(old) if d.aggregate && n < old.len() => true,
+                Some(old) if d.aggregate && n < old.len() && !mu(13) => true,
                 Some(old) => {
                     n == old.len()
                         && old
                             .iter()
                             .zip(&new)
-                            .all(|(&x, &y)| is_null(&y) || self.same_deduced(x, y))
+                            .all(|(&x, &y)| (is_null(&y) && !mu(15)) || self.same_deduced(x, y) || mu(21))
                 }
             };
             if !agrees {

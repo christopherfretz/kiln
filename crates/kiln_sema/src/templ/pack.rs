@@ -1748,6 +1748,7 @@ impl Sema<'_, '_> {
         if let TemplateName::TemplateTemplateParm { decl, pack: true, .. } =
             self.ast.types.template_name_view(n)
             && !out.contains(&decl)
+            && !crate::templ::deduce::mu(14)
         {
             out.push(decl);
         }
