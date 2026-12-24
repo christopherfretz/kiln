@@ -833,6 +833,14 @@ impl Oven {
             out.push((t, r));
         }
         self.let_pending.clear();
+        // The variable is not constant-initialized: the temporary gets its
+        // value outside a constant context.
+        if self.init_depth != 0
+            && self.init_depth == self.ctx_depth
+            && self.is_noted(self.current_rejected())
+        {
+            return Ok(());
+        }
         for (t, v) in out {
             // A lax evaluation's value is not a constant one: a holding
             // variable's object (CWG 3135) is read through it only once
@@ -2589,10 +2597,11 @@ impl Oven {
     ) -> u64 {
         let lax = (self.run.lax, self.mem.lax);
         (self.run.lax, self.mem.lax) = (true, true);
-        let float_ub = self.fold_float_ub;
-        self.fold_float_ub |= !b.ast().lang_c;
+        let modes = (self.fold_float_ub, self.fold_notes);
+        let cxx = !b.ast().lang_c;
+        (self.fold_float_ub, self.fold_notes) = (modes.0 | cxx, cxx);
         let r = self.eval_var_init(b, g, d, ty, init, top, hu, true, false);
-        self.fold_float_ub = float_ub;
+        (self.fold_float_ub, self.fold_notes) = modes;
         (self.run.lax, self.mem.lax) = lax;
         match r {
             Ok(p) | Err(p) => p,

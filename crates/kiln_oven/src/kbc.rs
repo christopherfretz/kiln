@@ -303,7 +303,8 @@ ops! {
     // null or the start of a string literal), else 0 and its effects are
     // rolled back (a resource limit still fails the evaluation; with aux
     // bit 2, `__builtin_constant_p`'s, a lax fold outside a constant
-    // context fails instead of 0, WP-403); execution resumes at `end`.
+    // context fails instead of 0, WP-403, but not with aux bit 4, an
+    // argument with possible side effects); execution resumes at `end`.
     Speculate = 3,
     // [dr, di, a, b, c, d]: GNU `_Complex` arithmetic, `dr + i di =
     // (a + ib) op (c + id)` (`crate::complex`, spec/oven.md "Complex
@@ -398,7 +399,9 @@ ops! {
     ContractTrial = 3,
     // [saved]: clang's `FoldConstant` of a `__builtin_constant_p`
     // conditional (`Compiler::bcp_fold_enter`): aux = 1 saves
-    // `RunState::fold` in `saved` and enters a fold; aux = 0 restores it.
+    // `RunState::fold` in `saved`, with bit 8 set if nothing rejected was
+    // relied on before, and enters a fold; aux = 0 restores it and, with
+    // that bit, forgets what was relied on inside (`Oven::drop_fold_notes`).
     Fold = 1,
     // [p, global]: the thunk evaluating a variable's initializer made its
     // result object at `p`: from here to the end of the evaluation, the
@@ -736,6 +739,10 @@ pub(crate) mod bi {
     /// yields 1 if constant-initialized, else 0 (fall back to ambient
     /// initialization).
     pub const CONST_LOCAL: u32 = 50;
+    /// The end of an array whose elements a constructor initialized: fails
+    /// a fold that relied on a rejected behaviour before it
+    /// (`Oven::ctor_array_noted`); returns 0.
+    pub const CTOR_ARRAY: u32 = 51;
 
     /// sub of `MEMCMP`/`MEMCHR`: the `w` form (elements compared as
     /// `wchar_t`, no narrow-character restriction).

@@ -373,6 +373,7 @@ impl Compiler<'_> {
                 self.jmp_if(c, false)
             });
             self.fill_loop(dst, 0, cnt, i, elem, e);
+            self.ctor_array_end(e);
             if let Some(j) = skip {
                 self.patch_here(j);
             }

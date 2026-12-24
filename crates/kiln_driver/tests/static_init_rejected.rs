@@ -6,8 +6,7 @@
 //! false, and their recorded word is `early-static`.
 //!
 //! The programs are `static_init_rejected/*.cpp`; the output and the absence
-//! of start-up functions are those of clang 22 and clang 19, except in
-//! `limit.cpp`.
+//! of start-up functions are those of clang 22 and clang 19.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -144,17 +143,18 @@ fn stored() {
     }
 }
 
-/// Today's answer, not clang's (WP-5683).
+/// Class objects, whether a constructor or a list initializes them.
 #[test]
-fn limit() {
-    for level in LEVELS {
-        assert_eq!(output("limit.cpp", level), "1005 1005 1005 1005 1005 5005 5005 5005");
-        let w = words("limit.cpp", level);
-        for name in ["object", "object_enum", "reference", "member", "dflt"] {
-            assert_eq!(w[name], StaticInit::Constant, "{level} {name}");
-        }
-        for name in ["list", "nested", "array"] {
+fn class_object() {
+    for (level, object_enum, word) in
+        [(LEVELS[0], "5005", StaticInit::EarlyStatic), (LEVELS[1], "1005", StaticInit::Constant)]
+    {
+        let want = format!("5005 {object_enum} 5005 5005 5005 5005 5005");
+        assert_eq!(output("class_object.cpp", level), want, "{level}");
+        let w = words("class_object.cpp", level);
+        for name in ["object", "member", "dflt", "list", "nested", "array"] {
             assert_eq!(w[name], StaticInit::EarlyStatic, "{level} {name}");
         }
+        assert_eq!(w["object_enum"], word, "{level}");
     }
 }

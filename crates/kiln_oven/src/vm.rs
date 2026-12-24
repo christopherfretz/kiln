@@ -1000,6 +1000,9 @@ impl Oven {
             self.run.rejected |= crate::FoldFlags::from_bits(t1 as u8);
             return Ok(0);
         }
+        if aux & 0xff == crate::kbc::bi::CTOR_ARRAY {
+            return if self.ctor_array_noted() { Err(Fault::Invalid) } else { Ok(0) };
+        }
         if aux & 0xff == crate::kbc::bi::CONST_LOCAL {
             if self.run.const_context {
                 return Ok(0);
@@ -1251,6 +1254,9 @@ impl Oven {
             self.run.inj_hi,
         );
         let ub_check = std::mem::replace(&mut self.run.ub_check, false);
+        // Its notes are its own, and nothing reads them.
+        let fold_notes = std::mem::replace(&mut self.fold_notes, false);
+        let float_ub = self.fold_float_ub;
         let lax = (self.run.lax, self.mem.lax);
         let saved_checking = self.run.checking;
         let saved_check_mask = self.mem.check_mask;
@@ -1271,8 +1277,9 @@ impl Oven {
             // `EM_ConstantFold`): a read of a `const` variable not usable
             // in constant expressions is only noted, so it is lax too
             // (`__builtin_constant_p(d)` of a `const double d = 2.5;` is
-            // true).
+            // true). So is a floating division by zero or a NaN.
             self.run.fold = 1;
+            self.fold_float_ub = true;
             (self.run.lax, self.mem.lax) = (true, true);
         }
         self.run.cev_warn = false;
@@ -1300,6 +1307,8 @@ impl Oven {
         self.run.inj_lo = inj_lo;
         self.run.inj_hi = inj_hi;
         self.run.ub_check = ub_check;
+        self.fold_notes = fold_notes;
+        self.fold_float_ub = float_ub;
         self.run.entry = saved_entry;
         let v = self.regs[fb + val];
         self.regs[fb] = slot;
@@ -2915,9 +2924,11 @@ impl Oven {
                     // clang `EvaluateBuiltinConstantP` outside a
                     // constant context: a lax fold (`EvaluateAsInt`)
                     // of a non-constant argument fails rather than
-                    // folding to 0; a C static initializer's fold is a
-                    // constant context ([`crate::Oven::set_fold_c_static`]).
-                    Ok(false) if aux & 2 != 0 && self.run.lax && !self.run.const_context => {
+                    // folding to 0, unless the argument has side effects
+                    // (aux 4: `Arg->HasSideEffects`, any call); a C static
+                    // initializer's fold is a constant context
+                    // ([`crate::Oven::set_fold_c_static`]).
+                    Ok(false) if aux & 6 == 2 && self.run.lax && !self.run.const_context => {
                         if !self.fold_c_static {
                             fail!(Fault::Invalid);
                         }
@@ -2932,10 +2943,13 @@ impl Oven {
             }
             Op::Fold => {
                 if aux == 1 {
-                    reg!(0) = u128::from(self.run.fold);
+                    let first = self.rejected_so_far().is_empty();
+                    reg!(0) = u128::from(self.run.fold) | u128::from(first) << 8;
                     self.run.fold = 2;
                 } else {
-                    self.run.fold = reg!(0) as u8;
+                    let saved = reg!(0);
+                    self.run.fold = saved as u8;
+                    self.drop_fold_notes(saved >> 8 != 0);
                 }
                 pc += 2;
             }

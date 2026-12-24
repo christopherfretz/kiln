@@ -462,7 +462,7 @@ impl InstantiationStack {
 
     /// The frames of the item being processed, outermost first: in the
     /// drain, the ones above the kept frames ([`Self::drain_base`]).
-    fn own_frames(&self) -> &[InstFrame] {
+    pub(crate) fn own_frames(&self) -> &[InstFrame] {
         let base = if self.drain_phase { self.drain_base as usize } else { 0 };
         self.frames.get(base..).unwrap_or(&[])
     }

@@ -3259,7 +3259,9 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   (*)())&f;` folds `p(1)` to a direct call): `VarDecl::evaluateValue`
   re-evaluates any variable without constant initialization in
   `EM_ConstantFold`. In C++ that re-fold keeps an infinite or NaN result
-  whatever `set_fold_float_ub` says (`Oven::refold_var_init`): the object
+  whatever `set_fold_float_ub` says, and fails at an array of
+  constructed elements as the fallback fold does
+  (`Oven::refold_var_init`): the object
   is cached, so its value cannot depend on which fold reads it first
   (WP-5584).
 - *Arrays of unknown bound* (WP-5584): the storage of `extern const int
@@ -3369,7 +3371,12 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `FoldConstant`, a GNU extension, GCC PR38377; WP-802): `Op::Fold`
   (aux 1) saves `RunState::fold` in a register and sets it before the
   condition, and `Op::Fold` (aux 0) restores it after the chosen arm,
-  in the rvalue, glvalue and initialization lowerings. So
+  in the rvalue, glvalue and initialization lowerings. The register also
+  holds (bit 8) whether no rejected behaviour was relied on before; then
+  the restore forgets those relied on inside (`Oven::drop_fold_notes`;
+  `FoldConstant` drops the notes it made), so that
+  `__builtin_constant_p(1) ? 1.0 / 0.0 : 0` is a constant initializer
+  (WP-5584). So
   `__builtin_constant_p(E) ? E : E` is a constant expression where `E`
   is a glvalue `reinterpret_cast` (which outside a fold is
   `Cce`'s "reinterpret_cast is not allowed in a constant expression":
@@ -3377,6 +3384,20 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   fold failure inside such a conditional reports the failing access's
   note, where clang keeps the first `Cce` note (a wording difference
   only).
+  **The fallback fold of a static initializer**
+  (`Oven::fold_static_fallback`, spec/ast.md §25.1; clang
+  `ConstantEmitter::tryEmitPrivateForVarInit`) runs outside a constant
+  context with `fold_float_ub`, `fold_leaks` and `addr_int`. In C++, for
+  an initializer that is no `InitListExpr`, also with `fold_notes`: at the
+  end of an array whose elements a constructor call initializes (a
+  variable, a member, `new T[n]`) the compiler emits `bi::CTOR_ARRAY`,
+  which fails that fold if a rejected behaviour (`FoldFlags`; an
+  out-of-range enumeration value at compat >= 22 only) was relied on
+  since it began, in the calls around too. clang evaluates such an
+  initializer with a list for diagnostics, and its array evaluator takes
+  any of them for a failure. The fold is then checked
+  (`Memory::set_checking`), because a read of a lax variable counts, and
+  its answer is not memoized (WP-5584).
   Codegen's folds
   share the TU's bytecode, so they see the TU's language mode
   (`Oven::set_cxx_year`, recorded by sema; before WP-407 they compiled
@@ -4064,7 +4085,14 @@ checkpoint around its region:
   it fails the fold as clang's `EvaluateBuiltinConstantP` caller does
   (WP-403: `x && __builtin_constant_p(x)` gets no
   `-Wconstant-logical-operand`,
-  `tests/conformance/expr.log.and/constant-operand.cpp`). A resource limit (steps, depth, memory) is still
+  `tests/conformance/expr.log.and/constant-operand.cpp`), unless the
+  argument may have side effects (clang `Expr::HasSideEffects`: any call
+  has; aux 4), when it is 0 there too (WP-5584: `int s = (1.0 / 0.0 > 0) +
+  (__builtin_constant_p(late(1)) ? 1 : 2);` is 3). An argument that is no
+  scalar and has none fails that fold as well. In the trial a floating
+  division by zero and a NaN are values (clang only notes them):
+  `__builtin_constant_p(1.0 / 0.0)` is 1 in every context (WP-5584).
+  A resource limit (steps, depth, memory) is still
   rolled back first, and then fails the evaluation.
 
 **Divergence from clang 19.** A failed speculative evaluation that wrote a
@@ -4816,7 +4844,10 @@ supported", a read of another union member names the active one); the
 code generator folds and emits the elements past the object's size on
 its own, with clang's and GCC's bytes and `.size`
 (`ext.gnu.flexible.array/run-union-constexpr-elements.cpp`,
-`union-constexpr-elements-errors.cpp`). A structure's, clang 22 rejects
+`union-constexpr-elements-errors.cpp`). Whether the object is
+constant-initialized depends on both: `Oven::static_init` evaluates the
+elements (`Ast::flexible_elements_init`) after the object, with the same
+rules (WP-5584). A structure's, clang 22 rejects
 in a `constexpr` variable ("flexible array initialization is not yet
 supported"); kiln and GCC 16.1 accept it.
 

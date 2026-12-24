@@ -136,6 +136,8 @@ impl EvalAnswer for kiln_oven::StaticInitEval {
             Self::NotConstant(k) => {
                 out.mix_val_u64(0x12, k as u64);
             }
+            // No `FailKind` has this number.
+            Self::Noted => out.mix_val_u64(0x12, u64::MAX),
         }
     }
 }

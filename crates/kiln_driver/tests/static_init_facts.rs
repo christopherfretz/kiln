@@ -161,7 +161,7 @@ fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
 }
 
 fn fact(init: StaticInit, destruction: StaticDestruction) -> StaticInitFact {
-    StaticInitFact { init, destruction: Some(destruction) }
+    StaticInitFact { init, late: false, destruction: Some(destruction) }
 }
 
 use StaticDestruction::{Constant as DConst, Registered, Trivial};
@@ -330,7 +330,8 @@ fn inline_and_variable_templates() {
 /// why; code generation then decides on its own.
 #[test]
 fn failed_evaluation_is_not_evaluated() {
-    let not_evaluated = |why| StaticInitFact { init: NotEvaluated(why), destruction: None };
+    let not_evaluated =
+        |why| StaticInitFact { init: NotEvaluated(why), late: false, destruction: None };
     let deep = "constexpr int g(int n) { return n ? g(n - 1) : 0; }\n\
                 int deep = g(100000);\n";
     check(deep, &[], &[("deep", not_evaluated(NotEvaluatedWhy::DepthLimit))]);
@@ -427,4 +428,52 @@ fn ext_vector_bool_splat() {
     assert_eq!(got.get("cu128t"), Some(&fact(Constant, Trivial)));
     assert_eq!(got.get("cbit"), Some(&fact(Constant, Trivial)));
     assert_eq!(got.get("cbut"), Some(&fact(Constant, Trivial)));
+}
+
+/// The elements of a GNU flexible array member are judged with the object:
+/// g++ starts the same variables. clang compiles only those with constant
+/// elements. `late` is `constant` with 1 in kiln and 2 in g++ (WP-5804).
+#[test]
+fn flexible_array_member_elements() {
+    let src = "constexpr int f();\n\
+               int g();\n\
+               extern const int k;\n\
+               struct F { int n; int a[]; };\n\
+               F constants = {1, {1, 2}};\n\
+               F folded = {1, {1.0 / 0.0 > 0, 2}};\n\
+               F object_folded = {1.0 / 0.0 > 0, {1, 2}};\n\
+               F call = {1, {g(), 2}};\n\
+               F object_call = {g(), {1, 2}};\n\
+               F undefined = {1, {f(), 2}};\n\
+               F object_undefined = {f(), {1, 2}};\n\
+               F constant_undefined = {1, {k, 2}};\n\
+               static F internal = {1, {f(), 2}};\n\
+               F late = {1, {__builtin_constant_p(f()) ? 1 : 2, 2}};\n\
+               extern const int k = 7;\n\
+               constexpr int f() { return __builtin_is_constant_evaluated() ? 30 : 55; }\n\
+               int use() { return internal.n; }\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let (_dir, ir) = check(
+            src,
+            &[level],
+            &[
+                ("constants", fact(Constant, Trivial)),
+                ("folded", fact(EarlyStatic, Trivial)),
+                ("object_folded", fact(EarlyStatic, Trivial)),
+                ("call", fact(Dynamic, Trivial)),
+                ("object_call", fact(Dynamic, Trivial)),
+                ("undefined", fact(Dynamic, Trivial)),
+                ("object_undefined", fact(Dynamic, Trivial)),
+                ("constant_undefined", fact(Dynamic, Trivial)),
+                ("internal", fact(Dynamic, Trivial)),
+                ("late", fact(Constant, Trivial)),
+            ],
+        );
+        assert_eq!(ir.matches("define internal void @__cxx_global_var_init").count(), 6, "{ir}");
+        assert!(
+            ir.contains("global { i32, [2 x i32] } { i32 1, [2 x i32] [i32 1, i32 2] }"),
+            "{ir}"
+        );
+        assert!(ir.lines().any(|l| l.starts_with("@folded = ") && l.contains("[i32 1, i32 2]")));
+    }
 }
