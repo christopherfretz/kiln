@@ -329,7 +329,10 @@ impl Sema<'_, '_> {
             }
         };
         match spec {
-            // The claimant of an enumerator's value is the pattern's.
+            // The claimant of an enumerator's value is the pattern's. The
+            // walk only fixes the holder's identity, for a pattern that is
+            // itself an instance (a member template's class): both ends have
+            // the same name and position, so no dump shows the difference.
             Some(_) if self.kind_of(h) == DeclKind::EnumConstant => self.token_less_pattern_end(h),
             Some(s) => self.token_less_pattern_holder(h, s),
             None => h,

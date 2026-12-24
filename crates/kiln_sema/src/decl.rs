@@ -915,6 +915,16 @@ impl Sema<'_, '_> {
         target::is_complete_object(&self.ast, q)
     }
 
+    /// Whether `q` is an enumeration without a fixed underlying type whose
+    /// enumerator list is being instantiated: incomplete until its closing
+    /// brace ([dcl.enum]/6), so an object of it cannot be made.
+    pub(crate) fn is_open_enum_instance(&self, q: QualType) -> bool {
+        self.ast.types.as_enum(q).and_then(|e| self.ast.definition(e)).is_some_and(|def| {
+            let data = self.ast.decls.enumeration(def);
+            data.is_some_and(|x| x.flags & EnumData::OPEN_INSTANCE != 0)
+        })
+    }
+
     /// An operator-function-id (literal-operator-id) declarator written
     /// with the `SpecialName::Operator` (`LiteralOperator`) form,
     /// rewritten into the `op_name` (`lit_suffix`) form every operator

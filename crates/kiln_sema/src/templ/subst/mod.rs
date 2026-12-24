@@ -3659,3 +3659,93 @@ impl Sema<'_, '_> {
         f.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{DeclId, MultiLevelArgs, Sema, Substituter};
+    use kiln_ast::decl::{DeclKind, TagKind};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::{TargetTypes, TypeContext};
+    use kiln_ast::{Ast, DeclHead, QualType};
+    use kiln_source::Loc;
+    use kiln_source::symbol::Interner;
+    use std::sync::Arc;
+
+    /// A class with members `a`, `b`, `c`, and an instance of it that has
+    /// no member yet; with whether each is "not reached".
+    struct Members {
+        inst: DeclId,
+        m: [DeclId; 3],
+    }
+
+    impl Members {
+        fn new(s: &mut Sema<'_, '_>) -> Self {
+            let tu = s.ast.tu;
+            let class = |s: &mut Sema<'_, '_>| {
+                let r = s.builder().record(
+                    DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+                    TagKind::Struct,
+                    None,
+                );
+                s.builder().begin_record_definition(r).expect("first definition");
+                r
+            };
+            let (pattern, inst) = (class(s), class(s));
+            let m = [(); 3].map(|()| {
+                let h = DeclHead::new(pattern, DeclName::EMPTY, Loc::INVALID);
+                s.builder().typedef(h, DeclKind::TypeAlias, QualType::INT, None)
+            });
+            Self { inst, m }
+        }
+
+        fn not_reached(&self, s: &mut Sema<'_, '_>) -> [bool; 3] {
+            let args = MultiLevelArgs::default();
+            let sub = Substituter::new(s, &args);
+            self.m.map(|d| sub.member_not_reached(d, self.inst))
+        }
+    }
+
+    fn with_members(f: impl FnOnce(&mut Sema<'_, '_>, Members)) {
+        let sm = kiln_source::SourceManager::new();
+        let sink = kiln_diag::MemorySink::new();
+        let engine = kiln_diag::DiagEngine::new(&sm, &kiln_diag::DiagOptions::default(), sink);
+        let target = TargetTypes::default();
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.clone()));
+        let mut s = Sema::new(ast, &engine, target);
+        let members = Members::new(&mut s);
+        f(&mut s, members);
+    }
+
+    /// WP-5944: a member absent from a finished instance is dropped (an
+    /// internal error), not "not yet instantiated".
+    #[test]
+    fn member_not_reached_only_while_the_class_is_defined() {
+        with_members(|s, x| {
+            assert_eq!(x.not_reached(s), [false; 3]);
+            s.defining.push(x.inst);
+            assert_eq!(x.not_reached(s), [true; 3]);
+        });
+    }
+
+    /// WP-5944: the member whose own declaration is being instantiated has
+    /// been reached.
+    #[test]
+    fn member_not_reached_excludes_the_member_in_progress() {
+        with_members(|s, x| {
+            s.defining.push(x.inst);
+            s.inst.stack.member_salt = x.m[1].index();
+            assert_eq!(x.not_reached(s), [true, false, true]);
+        });
+    }
+
+    /// WP-5944: a member with a later member already instantiated has been
+    /// reached; the ones after that have not.
+    #[test]
+    fn member_not_reached_excludes_members_before_a_recorded_one() {
+        with_members(|s, x| {
+            s.defining.push(x.inst);
+            s.ast.templates.record_member(x.inst, x.m[1], x.m[1]);
+            assert_eq!(x.not_reached(s), [false, false, true]);
+        });
+    }
+}

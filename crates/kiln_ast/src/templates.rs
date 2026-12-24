@@ -820,6 +820,12 @@ impl TemplateTables {
         let _ = self.member_map.insert((spec, pattern), inst);
     }
 
+    /// Takes back [`TemplateTables::record_member`]: the instantiation of
+    /// `pattern` in `spec` failed.
+    pub fn forget_member(&mut self, spec: DeclId, pattern: DeclId) {
+        let _ = self.member_map.remove(&(spec, pattern));
+    }
+
     /// Records that `member` was explicitly instantiated by a definition
     /// right after `after` (see `explicit_member_insts`).
     pub fn add_explicit_member_inst(&mut self, after: DeclId, member: DeclId) {

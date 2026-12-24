@@ -177,6 +177,12 @@ pub(crate) struct Types {
     /// naming the slot stay valid and no layout of an incomplete class
     /// is computed or cached (WP-267). Keyed by the class's first
     /// declaration, so a completion finds its slot in O(1).
+    ///
+    /// Also the slot of an enumeration interned before its underlying
+    /// type was known (`M *` in a value inside `M`'s enumerator list,
+    /// WP-5944): laid out as `int`, and rebuilt by the next
+    /// [`Types::intern`] of it, of an array of it or of a pointer to
+    /// either.
     provisional: FxHashMap<DeclId, OTy>,
     /// The provisional slots, for [`Types::intern`]'s membership test.
     provisional_slots: FxHashSet<OTy>,
@@ -686,10 +692,11 @@ impl Types {
 
     /// Whether `t` is a record with no layout (`provisional_slots`: incomplete
     /// or declined by a client bridge's `ensure_layout`) or an array thereof.
+    /// A provisional enumeration has `int`'s.
     pub fn has_missing_layout(&self, mut t: OTy) -> bool {
         loop {
             if self.provisional_slots.contains(&t) {
-                return true;
+                return matches!(self.kind(t), TyKind::Opaque);
             }
             match self.kind(t) {
                 TyKind::Array { elem, .. } => t = elem,
@@ -730,8 +737,20 @@ impl Types {
         // walks compare it with glvalues of either.
         let c = bridge.ast().types.canonical_unspaced(q).without_quals();
         if let Some(&t) = self.map.get(&c) {
-            if !self.provisional_slots.is_empty() && self.provisional_slots.contains(&t) {
-                self.upgrade(bridge, t);
+            if !self.provisional_slots.is_empty() {
+                // An enumeration's completion is not in the log `refresh`
+                // reads, so a use of a pointer to it, of an array of it
+                // or of a pointer to such an array settles its slot too.
+                let mut named = match self.kind(t) {
+                    TyKind::Ptr(p) => p,
+                    _ => t,
+                };
+                while let TyKind::Array { elem, .. } = self.kind(named) {
+                    named = elem;
+                }
+                if self.provisional_slots.contains(&named) {
+                    self.upgrade(bridge, named);
+                }
             }
             return t;
         }
@@ -973,8 +992,11 @@ impl Types {
             }
             TypeView::Enum(d) => {
                 let def = ast.definition(d).unwrap_or(d);
-                let int =
-                    ast.decls.enumeration(def).and_then(|e| e.int_type).unwrap_or(QualType::INT);
+                let int = ast.decls.enumeration(def).and_then(|e| e.int_type);
+                // Its underlying type is chosen at its closing brace
+                // ([dcl.enum]/7): until then it is laid out as `int`.
+                let open = int.is_none().then(|| ast.first(d));
+                let int = int.unwrap_or(QualType::INT);
                 // An `aligned` attribute on the enumeration raises its
                 // alignment, not its size (clang and GCC: `enum
                 // __attribute__((aligned(8))) E : char` is 1 byte aligned
@@ -992,7 +1014,12 @@ impl Types {
                 } else {
                     info.align
                 };
-                self.simple(c, info.size, align, info.kind)
+                let t = self.simple(c, info.size, align, info.kind);
+                if let Some(first) = open {
+                    self.provisional.insert(first, t);
+                    self.provisional_slots.insert(t);
+                }
+                t
             }
             TypeView::ConstantArray(a) => {
                 let elem = self.intern(bridge, a.elem);
@@ -1118,6 +1145,9 @@ impl Types {
     fn upgrade(&mut self, bridge: &mut dyn SemaBridge, t: OTy) -> bool {
         let c = self.info(t).q;
         let ast = bridge.ast();
+        if let Some(d) = ast.types.as_enum(c) {
+            return self.upgrade_enum(bridge, c, d, t);
+        }
         let Some(d) = ast.types.as_record(c) else { return false };
         if Self::incomplete(ast, d) {
             return false;
@@ -1129,6 +1159,45 @@ impl Types {
         self.provisional_slots.remove(&t);
         self.record_into(bridge, c, d, Some(t));
         true
+    }
+
+    /// [`Types::upgrade`] for slot `t` of enumeration type `c`
+    /// (declaration `d`), interned before its underlying type was known.
+    fn upgrade_enum(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        c: QualType,
+        d: DeclId,
+        t: OTy,
+    ) -> bool {
+        let ast = bridge.ast();
+        let def = ast.definition(d).unwrap_or(d);
+        if ast.decls.enumeration(def).is_none_or(|e| e.int_type.is_none()) {
+            return false;
+        }
+        self.provisional.remove(&ast.first(d));
+        self.provisional_slots.remove(&t);
+        let new = self.build(bridge, c);
+        self.infos[t.0 as usize] = *self.info(new);
+        self.resize_arrays(t);
+        // Walks cached through the slot saw it as `int`.
+        self.paths.clear();
+        self.rebuilt = self.rebuilt.wrapping_add(1);
+        true
+    }
+
+    /// Gives every interned array of `elem`, whose size changed, its size
+    /// (`M (*)[3]` in `M`'s own enumerator list).
+    fn resize_arrays(&mut self, elem: OTy) {
+        let (size, align) = (self.info(elem).size, self.info(elem).align);
+        let of = |m: &FxHashMap<(OTy, u64), OTy>| -> Vec<(u64, OTy)> {
+            m.iter().filter(|(k, _)| k.0 == elem).map(|(k, &t)| (k.1, t)).collect()
+        };
+        for (n, t) in of(&self.const_arrays).into_iter().chain(of(&self.arrays)) {
+            let i = &mut self.infos[t.0 as usize];
+            (i.size, i.align) = (size.saturating_mul(n), align);
+            self.resize_arrays(t);
+        }
     }
 
     /// Whether class `d` has no definition or is still being defined

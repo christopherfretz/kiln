@@ -1182,9 +1182,14 @@ impl Substituter<'_, '_, '_> {
             DeclKind::Enum => {
                 // An opaque-enum-declaration after the definition names
                 // the defined enumeration in the pattern: it redeclares
-                // the instantiated one ([dcl.enum]/3), nothing more.
-                if let Some(super::DeclOrPack::Decl(x)) = self.locals.get(&d) {
-                    return Ok(*x);
+                // the instantiated one ([dcl.enum]/3), nothing more. Both
+                // are in one block: an instance found in another is an
+                // earlier element's, of a lambda in a pack expansion.
+                if let Some(&super::DeclOrPack::Decl(x)) = self.locals.get(&d)
+                    && let Some(name) = self.sema.ast.decls.get(d).name().as_ident()
+                    && self.sema.lookup_current_scope(name).contains(&x)
+                {
+                    return Ok(x);
                 }
                 self.enum_decl(d)
             }

@@ -8027,7 +8027,9 @@ impl Sema<'_, '_> {
         } else {
             (conv::strip_cv(self, ret), ValueCategory::PRValue)
         };
-        if vk == ValueCategory::PRValue && self.ast.types.as_record(ty).is_some() {
+        if vk == ValueCategory::PRValue
+            && (self.ast.types.as_record(ty).is_some() || self.is_open_enum_instance(ty))
+        {
             let call = crate::deduce::DeferredCall { loc, ty, callee, at };
             let unevaluated = self.unevaluated;
             if let Some((depth, calls)) = self.decltype_calls.last_mut()
@@ -9565,6 +9567,13 @@ impl Sema<'_, '_> {
         // their conversions ([expr.const.cast], [expr.reinterpret.cast]):
         // rejected below as for any other type they cannot reach.
         let to = conv::strip_cv(self, ty);
+        // clang `TryStaticCast`: the same for an enumeration that is still
+        // incomplete ([expr.static.cast]/10, WP-5944).
+        if style.allows_static() && self.is_open_enum_instance(to) {
+            let msg = self.diag(DiagId::sema_bad_cast_incomplete, loc).arg(self.ty_arg(ty));
+            self.emit(msg);
+            return self.recover(ty, &[e], loc);
+        }
         // Builtin functions and `__clang_arm_builtin_alias` / `clang_builtin_alias`
         // declarations can only be directly called (matches clang across
         // C-style, functional, `static_cast`, `const_cast`, and `reinterpret_cast`).

@@ -2691,7 +2691,18 @@ impl Substituter<'_, '_, '_> {
             let claimant = self.sema.written_tl_claimant;
             let defined = self.enum_definition(e, src, in_class);
             self.sema.written_tl_claimant = claimant;
-            defined?;
+            if let Err(f) = defined {
+                // Half built: the next substitution of the pattern (the
+                // first element after a pack's length probe) makes its own.
+                if in_class {
+                    if let Some(spec) = self.entity {
+                        self.sema.ast.templates.forget_member(spec, d);
+                    }
+                } else {
+                    self.locals.remove(&d);
+                }
+                return Err(f);
+            }
         }
         Ok(e)
     }
@@ -2708,6 +2719,7 @@ impl Substituter<'_, '_, '_> {
         claim: bool,
     ) -> SubstResult<()> {
         self.sema.act_on_start_enum_definition(e);
+        self.sema.ast.decls.mark_open_enum_instance(e);
         let ens: Vec<DeclId> = self.sema.ast.decls.members(src).collect();
         for en in ens {
             let m = *self.sema.ast.decls.get(en);

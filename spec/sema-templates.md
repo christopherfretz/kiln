@@ -3431,14 +3431,27 @@ declaration-only `template<> struct A<int>::N;`:
    enumeration as the instance of the pattern's (the member map and link
    for a member, `locals` at block scope) right after `act_on_tag` and
    before it substitutes the enumerators; its callers do not record it. A
-   value that names the enumeration (`Y = sizeof(M)`, `M::X`, `requires {
-   M(0); }`) then names the one being defined, incomplete unless its
-   underlying type is fixed. A value of an out-of-line definition that
+   value that names the enumeration (`Y = sizeof(M *)`, `M::X`) then names
+   the one being defined, incomplete unless its underlying type is fixed.
+   Until the closing brace `EnumData::OPEN_INSTANCE` marks an incomplete
+   one, and an expression that would make an object of it is ill-formed
+   (`Sema::is_open_enum_instance`): a static, C-style or functional cast,
+   `M()`, `M{}`, a call that returns `M`, `_Atomic(M)`. So `requires {
+   M(0); }` in the list is false and `sf<M>(0)` fails to deduce, as in
+   clang. Outside a template these casts are still accepted (WP-5954).
+   When a value fails to substitute, the record is taken back
+   (`forget_member`, `locals`): the next substitution of the pattern, such
+   as the first element of a pack expansion after the probe for the
+   pack's length, makes an enumeration of its own. So does each further
+   element: at block scope a recorded instance is reused only by a
+   redeclaration in the same block. A value of an out-of-line definition that
    names a member declared after the opaque declaration is clang's "no
    member 'f' in 'A<int>'; it has not yet been instantiated"
    (`member_not_reached`) (WP-5944,
    `temp.inst/member-enum-names-itself.cpp`,
-   `dcl.enum/block-enum-names-itself-in-template.cpp`).
+   `dcl.enum/block-enum-names-itself-in-template.cpp`,
+   `temp.inst/enum-cast-in-its-own-list.cpp`,
+   `temp.variadic/lambda-enum-in-pack-expansion.cpp`).
 5. `template enum ...`: a qualified name is "enumerations cannot be
    explicitly instantiated". An unqualified name, like `template<> enum
    E ...`, gives "enumeration cannot be a template" at the token after
