@@ -34,9 +34,10 @@ about 13 times as long with a debug build.
 - A few outputs differ between these libraries, for example the values that a
   distribution draws or the shortest digits of a `std::float16_t`. The programs
   check a property there that holds for all of them, not the value.
-- **Everything was measured on x86-64. No program was run on aarch64.** These
-  19 programs of the set depend on the format of `long double`, on `__int128`
-  or on `__float128`, so their output on aarch64 is unknown. They carry
+- **All of that was measured on x86-64. The programs of this directory were not
+  run on aarch64.** Of the 15 in `tests/conformance/`, 13 pass there. These 19
+  programs of the set depend on the format of `long double`, on `__int128` or
+  on `__float128`, so their output on aarch64 is unknown. They carry
   `requires: target-x86_64`: unmeasured there, not passing:
   `bfloat16-limits`, `float128-cmath`, `float128-format`, `float128-limits`,
   `float128-misc`, `float16-limits`, `float32-builtin-limits`,
