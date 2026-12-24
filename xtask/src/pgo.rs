@@ -805,9 +805,10 @@ pub fn merge(tool: &Profdata, dir: &Path, out: &Path) -> Result<(), String> {
 
 /// The most of all counts one block of a sound profile may hold, in
 /// percent. The largest block of the training holds 0.9 %
-/// (`SourceManager::find_expansion`, WP-6225); five times that leaves room
-/// for another host, another architecture and a changed corpus. A damaged
-/// block below the limit does little harm: LLVM optimizes for speed the
+/// (`SourceManager::find_expansion`, WP-6225), 1.0 % without the cases
+/// that need GCC 16, and at most 2.3 % when one group of `bench/` is the
+/// whole training; 5 % leaves room for another host, another architecture
+/// and a changed corpus. A damaged block below the limit does little harm: LLVM optimizes for speed the
 /// blocks that make up 99 % of all counts, and with 5 % of them false that
 /// is still 98.9 % of the true ones. The block that led to this check held
 /// 99.8 %, and nothing else was hot.

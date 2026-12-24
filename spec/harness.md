@@ -3204,14 +3204,15 @@ switch and the step-by-step path cannot drift:
    function, the counter's index, its count and its share, and the
    profile is renamed to `<out>.refused`, so that no later step builds
    with it. In a sound profile the largest block
-   (`SourceManager::find_expansion`) holds 0.9 %. Each of the 1,000
-   largest blocks is compared with the sum of itself and all smaller
-   ones, not of the whole profile, so that several damaged counters do
-   not hide each other. A profile with counts for fewer than 10,000
-   blocks is refused too: it is not one of the training (112,000). The
-   check reads the counters only; it does not see a false count below
-   the limit. What such a count comes from: docs/KNOWN_ISSUES.md "Profile
-   counters". A profile merged by hand after `pgo-train` is not checked.
+   (`SourceManager::find_expansion`) holds 0.9 %, and 1.0 % without the
+   cases that need GCC 16. Each of the 1,000 largest blocks is compared
+   with the sum of itself and all smaller ones, not of the whole
+   profile, so that several damaged counters do not hide each other. A
+   profile with counts for fewer than 10,000 blocks is refused too: it
+   is not one of the training (112,000). The check reads the counters
+   only; it does not see a false count below the limit. What such a
+   count comes from: docs/KNOWN_ISSUES.md "Profile counters". A profile
+   merged by hand after `pgo-train` is not checked.
 4. *Final build:* the same plan in the normal target directory with
    `-Cprofile-use=<absolute path>` and
    `-Cllvm-args=-pgo-warn-missing-function`; xtask hides those per-function
