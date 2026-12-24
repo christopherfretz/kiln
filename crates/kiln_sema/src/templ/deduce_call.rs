@@ -625,7 +625,7 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Result<DeclId, Box<DeductionFailure>> {
         #[cfg(feature = "op-stats")]
-        let (entry, key, outer) = {
+        let (entry, stats_key, outer) = {
             let entry = match target {
                 DeduceTarget::None if call.is_some() => "call",
                 DeduceTarget::None => "explicit",
@@ -633,7 +633,7 @@ impl Sema<'_, '_> {
                 DeduceTarget::Decl(_) => "decl",
                 DeduceTarget::Conversion(_) => "conv",
             };
-            let key = call.map(|(a, _)| {
+            let stats_key = call.map(|(a, _)| {
                 let v: Vec<_> = a.iter().map(|x| (x.ty, x.vk as u8, x.list.is_some())).collect();
                 crate::templ::deduce_stats::key(
                     self.ast.first(ft).index(),
@@ -642,7 +642,7 @@ impl Sema<'_, '_> {
                 )
             });
             let outer = crate::templ::deduce_stats::begin(self.ast.first(ft).index());
-            (entry, key, outer)
+            (entry, stats_key, outer)
         };
         let mut params = self.deduce_scratch.pop().unwrap_or_default();
         // A lambda in the signature is numbered in the template's
@@ -718,7 +718,7 @@ impl Sema<'_, '_> {
         crate::templ::deduce_stats::end(
             entry,
             r.as_ref().map_or_else(|f| f.tdk, |_| Tdk::Success),
-            key,
+            stats_key,
             &outer,
         );
         r
