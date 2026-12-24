@@ -1346,7 +1346,9 @@ clang 19 and 22 mangle them
 lambda-default-argument-siblings.cpp; WP-1497).
 
 A lambda in the declarator of a generic lambda (its exception
-specification, trailing return type, parameters or default arguments) that
+specification, trailing return type, parameters or default arguments; at
+clang 19 compatibility, whose rule does not exclude a generic lambda's
+closure, also in an unevaluated or constant-evaluated operand in its body) that
 names a template parameter of that lambda is not never-dependent while the
 parameter is still open
 (`Substituter::lambda_names_enclosing_lambda_param`, WP-5697): in
