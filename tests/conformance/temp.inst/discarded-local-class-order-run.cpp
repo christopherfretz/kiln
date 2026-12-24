@@ -92,7 +92,7 @@ inline void discarded10() {
 }
 inline void discarded11() {
   if constexpr (false) {
-    (void)new B<Id<21>>;
+    (void)new B<Id<21> >;
     struct R { int f() { return g<Id<22>>(); } };
   }
 }
@@ -155,7 +155,7 @@ void later10() {
   struct R { int f() { return g<Id<20>>(); } };
 }
 void later11() {
-  (void)new B<Id<21>>;
+  (void)new B<Id<21> >;
   struct R { int f() { return g<Id<22>>(); } };
 }
 void later12() {

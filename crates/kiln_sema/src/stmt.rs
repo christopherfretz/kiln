@@ -117,6 +117,12 @@ pub(crate) struct SwitchState {
     pub overflow: Vec<kiln_diag::Diag>,
 }
 
+/// What [`Sema::enter_var_initializer`] replaced: `rt_quiet`; `discarded`
+/// and `in_discarded_class`; the variable whose deprecated uses were
+/// delayed, and the levels of the delayed deprecation and access
+/// diagnostics.
+pub type VarInitState = (u32, (u32, bool), Option<DeclId>, Option<usize>, Option<usize>);
+
 /// Per-function state while its body is analysed.
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools, reason = "independent facts of one body")]
@@ -1127,10 +1133,12 @@ impl Sema<'_, '_> {
         self.in_template() && self.func.as_ref().is_some_and(|f| f.in_discarded_body)
     }
 
-    /// Marks the body of the function just begun as written in a
-    /// discarded statement if the function it is written in is there.
-    /// An instantiated body is written in none (its context was set aside).
-    pub(crate) fn note_body_discarded(&mut self) {
+    /// [`Sema::begin_function_body`] for a body that may be written in
+    /// another function: it is in a discarded statement if that function
+    /// is there. An instantiated body is written in none (its context was
+    /// set aside).
+    pub(crate) fn begin_nested_body(&mut self, f: DeclId, ret: QualType) {
+        self.begin_function_body(f, ret);
         let outer = self.fn_saved.last().and_then(|s| s.func.as_ref());
         let discarded = outer.is_some_and(|f| f.discarded > 0 || f.in_discarded_body);
         if let Some(f) = &mut self.func {
@@ -1149,11 +1157,7 @@ impl Sema<'_, '_> {
     /// discarded statement for odr-use either (clang 19/20's
     /// `PotentiallyEvaluated` context without `InDiscardedStatement`,
     /// [`Sema::in_discarded_statement`]); a default-initialization is.
-    pub fn enter_var_initializer(
-        &mut self,
-        v: Option<DeclId>,
-        has_init: bool,
-    ) -> (u32, (u32, bool), Option<DeclId>, Option<usize>, Option<usize>) {
+    pub fn enter_var_initializer(&mut self, v: Option<DeclId>, has_init: bool) -> VarInitState {
         let keep_discarded = self.clang_compat >= 22;
         let (quiet, discarded) = self.func.as_mut().map_or((0, (0, false)), |f| {
             let keep = if keep_discarded { f.discarded } else { 0 };
@@ -1172,13 +1176,7 @@ impl Sema<'_, '_> {
     /// After a variable's initializer.
     pub fn exit_var_initializer(
         &mut self,
-        (quiet, discarded, depr, depr_level, access_level): (
-            u32,
-            (u32, bool),
-            Option<DeclId>,
-            Option<usize>,
-            Option<usize>,
-        ),
+        (quiet, discarded, depr, depr_level, access_level): VarInitState,
     ) {
         if let Some(f) = self.func.as_mut() {
             f.rt_quiet = quiet;

@@ -1586,8 +1586,7 @@ impl Sema<'_, '_> {
         if let Some(id) = id {
             self.declare_init_captures(id, f);
         }
-        self.begin_function_body(f, ret);
-        self.note_body_discarded();
+        self.begin_nested_body(f, ret);
         // clang `CheckConstexprFunctionDefinition` for a call operator
         // declared `constexpr` or `consteval` (not an implicitly
         // constexpr one).
