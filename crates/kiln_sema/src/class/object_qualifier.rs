@@ -5,7 +5,7 @@
 use kiln_ast::decl::{DeclKind, VarPlaceholder};
 use kiln_ast::expr::{ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::ids::NnsId;
-use kiln_ast::types::{Nns, TypeOfOperand, TypeView};
+use kiln_ast::types::{Nns, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::symbol::Symbol;
 
@@ -395,7 +395,7 @@ impl Sema<'_, '_> {
     fn is_member_of_current(&self, e: ExprId) -> bool {
         let bt = self.ety(self.ast.exprs.operand(e));
         let obj = if self.ast.exprs.get(e).has(ExprFlags::ARROW) {
-            self.ast.types.pointee(bt)
+            self.pointee_sugared(bt)
         } else {
             Some(bt)
         };
@@ -410,7 +410,8 @@ impl Sema<'_, '_> {
     /// declared without `auto` or `decltype`, and parentheses, `*`, `++`,
     /// `--`, an element and a statement expression on these have the type
     /// written; what a call, `&`, a binary or conditional operator or a
-    /// member of another class gives has not.
+    /// member of another class gives has not. `decltype(e)` and
+    /// `__typeof__(e)` are dependent types here too, so no current record.
     pub(crate) fn is_own_arrow_object(&self, x: ExprId) -> bool {
         if self.is_err_expr(x)
             || !self
@@ -423,13 +424,13 @@ impl Sema<'_, '_> {
         let mut e = x;
         loop {
             e = match ex.get(e).kind() {
-                ExprKind::CXXThisExpr => return true,
-                k if k.is_explicit_cast() => return self.is_written_type(self.ety(e)),
-                ExprKind::CXXNewExpr
+                k if k.is_explicit_cast() => return true,
+                ExprKind::CXXThisExpr
+                | ExprKind::CXXNewExpr
                 | ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
                 | ExprKind::CXXScalarValueInitExpr
-                | ExprKind::CXXUnresolvedConstructExpr => return self.is_written_type(self.ety(e)),
+                | ExprKind::CXXUnresolvedConstructExpr => return true,
                 ExprKind::DeclRefExpr => return self.is_declared_with_type(ex.decl(e)),
                 ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => ex.operand(e),
                 ExprKind::UnaryOperator if ex.unary_op(e) != UnaryOp::AddrOf => ex.operand(e),
@@ -497,36 +498,10 @@ impl Sema<'_, '_> {
             }
     }
 
-    /// Whether `d` is a variable or data member whose type is not deduced and
-    /// [`Sema::is_written_type`].
+    /// Whether `d` is a variable or data member whose type is not deduced.
     fn is_declared_with_type(&self, d: DeclId) -> bool {
         matches!(self.kind_of(d), DeclKind::Var | DeclKind::ParmVar | DeclKind::Field)
             && self.ast.decls.var(d).is_none_or(|v| v.spec.placeholder() == VarPlaceholder::None)
-            && self.ast.decls.written_decl_type(d).is_none()
-            && self.ast.decls.get(d).ty().is_some_and(|t| self.is_written_type(t))
-    }
-
-    /// Whether `ty`, through pointers, references, arrays and aliases, names
-    /// its class without `auto`, `decltype(e)` or `__typeof__(e)`.
-    fn is_written_type(&self, mut ty: QualType) -> bool {
-        let t = &self.ast.types;
-        loop {
-            let next = match t.view(ty.ty()) {
-                TypeView::Auto { .. }
-                | TypeView::Decltype { .. }
-                | TypeView::DependentDecltype(_)
-                | TypeView::TypeOf { operand: TypeOfOperand::Expr(_), .. } => return false,
-                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => p,
-                _ => match t.desugar_once(ty) {
-                    same if same == ty => t.element(ty).unwrap_or(ty),
-                    next => next,
-                },
-            };
-            if next == ty {
-                return true;
-            }
-            ty = next;
-        }
     }
 
     /// Whether `d` is a variable or data member declared with a type that
