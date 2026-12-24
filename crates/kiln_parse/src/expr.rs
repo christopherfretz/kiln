@@ -2119,7 +2119,7 @@ impl Parser<'_, '_> {
         // component up in the object's class, then here).
         let mut link = RefQualifier::NONE;
         let qual = if self.at_member_qualifier(template_kw) {
-            self.s.begin_member_qualifier(e, arrow);
+            self.s.begin_member_qualifier(e, arrow, self.ident());
             let q = self.parse_nested_name_nns();
             self.s.end_member_qualifier();
             let Ok(q) = q else { return None };
@@ -2425,7 +2425,7 @@ impl Parser<'_, '_> {
                 loc: start,
             })
         } else if self.pos() < first_at {
-            self.s.begin_member_qualifier(e, arrow);
+            self.s.begin_member_qualifier(e, arrow, self.ident());
             let q = self.parse_nested_name_upto(Some(first_at - 1));
             self.s.end_member_qualifier();
             let q = q.ok()?;
