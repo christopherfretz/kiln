@@ -135,6 +135,58 @@ fn an_unused_member_of_a_class_template_instance_is_not_retained() {
     }
 }
 
+/// An instance of a variable template is no member: it is started without
+/// an instantiation in the lists the member rule asks. A thread-local
+/// instance has a wrapper only where a use instantiated it.
+#[test]
+fn an_unused_instance_of_a_variable_template_is_retained() {
+    let dir = scratch::scratch("abi-unused-variable-templates");
+    let path = dir.join("a.cpp");
+    let obj = dir.join("a.o");
+    let source = format!(
+        "{COMMON}struct G {{ int f = e(); }};\n\
+         template <class T> inline auto call = e();\n\
+         template <class T> inline auto capture = [q = G{{}}] {{ return 0; }};\n\
+         template <class T> inline RD destroyed(1);\n\
+         template <class T> thread_local int named = 1;\n\
+         template <class T> thread_local int measured = 1;\n\
+         inline void use() {{\n\
+         (void)&call<int>; (void)&capture<int>; (void)&destroyed<int>; (void)&named<int>;\n\
+         }}\n\
+         int size = sizeof(measured<int>);\n"
+    );
+    std::fs::write(&path, &source).unwrap();
+    for compat in [19, 22] {
+        let clang = format!("clang++-{compat}");
+        let level = format!("-fclang-compat={compat}");
+        let tu = parse(&path, compat, None, &["-w".to_owned()], |fe| linkage_names(fe, None));
+        for (compiler, args) in
+            [(env!("CARGO_BIN_EXE_kiln"), vec![level.as_str()]), (clang.as_str(), vec![])]
+        {
+            if Command::new(compiler).arg("--version").output().is_err() {
+                continue;
+            }
+            run(Command::new(compiler)
+                .args(["-std=c++20", "-w", "-c"])
+                .args(args)
+                .arg(&path)
+                .arg("-o")
+                .arg(&obj));
+            let object = nm(&obj);
+            for (name, kept) in
+                [("call", true), ("capture", true), ("destroyed", true), ("named", false)]
+            {
+                let symbol = format!("_Z{}{name}IiE", name.len());
+                assert_eq!(object.contains_key(&symbol), kept, "{compiler}: {symbol}");
+                let retained = row(&tu, name).emission == Emission::Always(Always::Retained);
+                assert_eq!(retained, kept, "query at {compat}: {symbol}");
+            }
+        }
+        assert!(names(row(&tu, "named")).contains("_ZTW5namedIiE"));
+        assert!(!names(row(&tu, "measured")).contains("_ZTW8measuredIiE"));
+    }
+}
+
 /// The importer's object against the query for the members of class template
 /// instances the module interface has, used in it or not.
 #[test]
