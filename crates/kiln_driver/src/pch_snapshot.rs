@@ -519,11 +519,14 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
-/// Version 357 (WP-5619) carries the diagnostic ID `drv_verify_held_vars`,
+/// Version 362 (WP-5764) carries the definition-only routes of
+/// member-access qualifier components (`WrittenRefsSection::def_only`) and
+/// their site form in the transient walk provenance.
+/// Version 377 (WP-5619) carries the diagnostic ID `drv_verify_held_vars`,
 /// the counting probes of an expansion statement
 /// (`ExpansionData::count`, `count_form`) and the loops of a body made to
 /// iterate a range argument (`eval_loops`).
-pub(crate) const FORMAT_VERSION: u32 = 357;
+pub(crate) const FORMAT_VERSION: u32 = 377;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
