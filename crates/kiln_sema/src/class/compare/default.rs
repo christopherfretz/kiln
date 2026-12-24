@@ -6,6 +6,7 @@ use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, Fn
 use kiln_ast::friend_form::FriendBindingRule;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator as OO};
 use kiln_ast::types::{ExcSpec, FuncProto, Quals, RefQual, TypeView};
+use kiln_ast::written_refs::SubstKind;
 use kiln_ast::{DeclHead, DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -770,6 +771,7 @@ impl Sema<'_, '_> {
         // specialization's arguments, as the `<=>`'s is.
         if let Some(&req) = self.ast.templates.trailing_requires.get(s) {
             let _ = self.ast.templates.trailing_requires.insert(f, req);
+            self.share_constraint_region(s, f);
         }
         if self.inst.concepts.untemplated_requires.contains(&s) {
             let _ = self.inst.concepts.untemplated_requires.insert(f);
@@ -793,6 +795,25 @@ impl Sema<'_, '_> {
         }
         let _ = self.special.cmp.implicit_eq.insert(s, f);
         f
+    }
+
+    /// Gives the implicit `operator==` `f` of a templated class the entries
+    /// of the trailing requires-clause it has from `s` as written, so that
+    /// its satisfaction keys have an account (spec/ast.md §18.14.11).
+    fn share_constraint_region(&mut self, s: DeclId, f: DeclId) {
+        let refs = &mut self.ast.written_refs;
+        if !refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let spans: Vec<_> = refs
+            .subst_region_spans(s)
+            .iter()
+            .copied()
+            .filter(|x| x.part.belongs_to(SubstKind::Satisfaction))
+            .collect();
+        if !spans.is_empty() {
+            refs.set_subst_region(f, &spans);
+        }
     }
 
     /// The defaulted `operator<=>` whose trailing requires-clause the

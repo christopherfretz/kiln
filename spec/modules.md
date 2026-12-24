@@ -6308,7 +6308,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 260 (WP-5693) keeps the layout:
+**Versioning and the fingerprint.** Version 265 (WP-6249) carries, with the
+skipped places of a key, the failed requirements they stand behind
+(spec/ast.md §18.14.15).
+Version 260 (WP-5693) keeps the layout:
 the `order_dependent` flag of a key's spelling record compares template
 parameters by identity and not by name (spec/ast.md §18.14.13), and an older
 image can lack the flag for two parameters of one name.

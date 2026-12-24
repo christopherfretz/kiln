@@ -771,9 +771,10 @@ pub(crate) enum ScopeEvent {
     /// Where the requirement begins that failed in the requires-expression
     /// of the next `Skipped`: what stands in front of it was substituted.
     SkipFrom(Loc),
-    /// Where the next requirement behind that one begins, when nothing from
-    /// there on was substituted.
-    SkipLater(Loc),
+    /// The number of that requirement among those of its requires-expression
+    /// (from 1; 0 for a parameter), and whether the whole check of the
+    /// expression ended there.
+    RequiresStop(u32, bool),
     /// A requires-expression was substituted without stopping at a
     /// requirement.
     RequiresPassed(ExprId),
@@ -7219,7 +7220,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::Unrecorded
                 | ScopeEvent::Skipped(..)
                 | ScopeEvent::SkipFrom(..)
-                | ScopeEvent::SkipLater(..)
+                | ScopeEvent::RequiresStop(..)
                 | ScopeEvent::RequiresPassed(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
@@ -19431,6 +19432,7 @@ impl Sema<'_, '_> {
                 reach_short: &account.reach_short,
                 skips: SkipCommit {
                     names: &skips.names,
+                    stops: &skips.stops,
                     unrecorded: skips.unrecorded,
                     charged: skips.charged,
                 },
@@ -19958,7 +19960,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::Unrecorded
                 | ScopeEvent::Skipped(..)
                 | ScopeEvent::SkipFrom(..)
-                | ScopeEvent::SkipLater(..)
+                | ScopeEvent::RequiresStop(..)
                 | ScopeEvent::RequiresPassed(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
@@ -21697,7 +21699,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::Unrecorded
             | ScopeEvent::Skipped(..)
             | ScopeEvent::SkipFrom(..)
-            | ScopeEvent::SkipLater(..)
+            | ScopeEvent::RequiresStop(..)
             | ScopeEvent::RequiresPassed(..)
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
@@ -29566,7 +29568,7 @@ mod tests {
                                 failure: None,
                                 diverged: false,
                                 reach_short: &[],
-                                skips: SkipCommit { names: &[], unrecorded, charged: 0 },
+                                skips: SkipCommit { unrecorded, ..SkipCommit::default() },
                             },
                         )
                         .unwrap()

@@ -96,7 +96,8 @@ keys  key=partial:Tw@24:27<Z *, void> root[1]=failed
 keys  key=sat:SpSat@36:28<Z *> rows=1 unaccounted=2 unsatisfied cert=0
 keys  key=sat:SpSat@36:28<Z *> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:SpSat@36:28<Z *> skipped-reason=unknown:1
-keys  key=sat:SpSat@36:28<Z *> skipped-at=36:54 reason=unknown
+keys  key=sat:SpSat@36:28<Z *> skipped-after=36:47#1
+keys  key=sat:SpSat@36:28<Z *> skipped-at=36:54 reason=unknown after=36:47#1
 keys  key=sat:SpSat@36:28<Z *> place=written:concept@37:16
 keys  key=sat:SpSat@36:28<Z *> made=spec:36:47-36:49 expr 'dv' -> dv<Z *>@15:22 found=dv@15:22 spec=SpSat@36:28 adl-ns= routes=ord(::->dv@15:22)
 keys  key=sat:SpSat@36:28<Z *> root[0]=requires { }

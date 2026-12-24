@@ -208,9 +208,9 @@ impl Substituter<'_, '_, '_> {
         let mut new_reqs = Vec::with_capacity(items.len());
         // Whether a requirement stands behind the place that failed.
         let mut left = !ok && !items.is_empty();
-        // Where the failed requirement begins, and the one behind it.
-        let mut from = None;
-        let mut later = None;
+        // The failed requirement (from 1, 0 for a parameter), and whether
+        // the whole check ended there.
+        let mut failed = (!ok).then_some((0, false));
         if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
@@ -220,12 +220,10 @@ impl Substituter<'_, '_, '_> {
                 } else {
                     ok = false;
                     left = i + 1 < n;
-                    from = Some(self.requirement_begin(r, false));
                     // Not for a check in steps, nor for one element of an
                     // expansion: another one can go further.
-                    if !deferred && !dependent && self.pack_index.is_none() {
-                        later = items.get(i + 1).map(|&r| self.requirement_begin(r, true));
-                    }
+                    failed =
+                        Some((i as u32 + 1, !deferred && !dependent && self.pack_index.is_none()));
                     break;
                 }
                 // The first requirement left dependent decides nothing
@@ -281,7 +279,7 @@ impl Substituter<'_, '_, '_> {
             self.sema.note_requires_passed(e);
         } else {
             // The requirements behind the failed one are left out.
-            self.sema.note_skipped_requirements(e, from, later, left);
+            self.sema.note_skipped_requirements(e, failed, left);
         }
         // An unsatisfied requirement settles the value even when a local
         // parameter's type still names a retained level
@@ -305,28 +303,6 @@ impl Substituter<'_, '_, '_> {
         }
         let _ = loc;
         Ok(x)
-    }
-
-    /// Where the first token of requirement `r` stands (behind `requires`
-    /// or `{`). Without `object`, one that begins with the object of a
-    /// dependent member access begins at the member's name: a lookup there
-    /// needed the object.
-    fn requirement_begin(&self, r: Requirement, object: bool) -> Loc {
-        let mut e = match r {
-            Requirement::Simple(x) | Requirement::Nested(x) => x,
-            Requirement::Compound { expr, .. } => expr,
-            Requirement::Type(_, loc) => return loc,
-        };
-        let ast = &self.sema.ast;
-        let mut lo = self.sema.begin_loc(e);
-        while object && let Some(first) = ast.exprs.first_child(e, &ast.lists) {
-            e = first;
-            let at = ast.exprs.get(e).loc();
-            if at.is_file() && lo.is_file() {
-                lo = lo.min(at);
-            }
-        }
-        lo
     }
 
     /// Whether requires-expression `e`, substituted partially (some level
