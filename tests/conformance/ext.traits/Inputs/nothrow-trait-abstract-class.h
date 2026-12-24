@@ -2,7 +2,7 @@
 // Each has its own classes, so that no answer helps another. The includer
 // defines TRAIT(Z, W): the trait over the abstract class Z, which no
 // expression may create ([class.abstract]/3), and W, whose conversion function
-// returns it. MEMBER is a member of Z: with X the implicit destructor of Z is
+// returns it; it may name P and F, which take a Z by reference. MEMBER is a member of Z: with X the implicit destructor of Z is
 // not trivial and its exception specification is computed when it is needed;
 // without one it is trivial. `n` is 1 for true, 2 for false.
 #define CLASSES                                                               \
@@ -13,7 +13,9 @@
     ~X() noexcept;                                                            \
   };                                                                          \
   struct Z { MEMBER virtual void f() = 0; };                                  \
-  struct W { operator Z() noexcept; };
+  struct W { operator Z() noexcept; };                                        \
+  struct P { P(const Z &) noexcept; };                                        \
+  struct F { void operator()(const Z &) noexcept; };
 
 namespace variable_template { CLASSES
 template <class T> constexpr int v = TRAIT(Z, W) ? 1 : 2;

@@ -17,7 +17,6 @@ use kiln_source::Loc;
 use super::define::{SynthContext, SynthKind};
 use super::{Selected, SpecialKind};
 use crate::Sema;
-use crate::trait_hold::HeldStep;
 
 /// The recursion bound of nested subobject resolution.
 const MAX_DEPTH: usize = 256;
@@ -55,6 +54,7 @@ impl Sema<'_, '_> {
         self.resolve_exc_inner(f, depth, at, true)
     }
 
+    #[allow(clippy::too_many_lines, reason = "one computation, with what each early end puts back")]
     fn resolve_exc_inner(&mut self, f: DeclId, depth: usize, at: Loc, observed: bool) -> bool {
         let first = self.ast.first(f);
         self.mark_copied_exc_spec(first);
@@ -80,6 +80,10 @@ impl Sema<'_, '_> {
         }
         if self.uninstantiated_exc.contains_key(&first) {
             self.instantiate_exception_spec(first, at);
+            if self.trait_error_held() && self.uninstantiated_exc.contains_key(&first) {
+                // Put back, or not computed ([`crate::trait_hold`]).
+                return false;
+            }
         } else if self.eval_replay.is_some() {
             // Instantiated or computed by an earlier unit of an evaluation
             // session's run: this request reaches it (spec/eval-session.md
@@ -138,6 +142,11 @@ impl Sema<'_, '_> {
             loc: at,
             inst_depth,
         });
+        if self.trait_computation_void() {
+            self.synth.pop();
+            return bail(self);
+        }
+        let step = self.begin_trait_step();
         // In an evaluation session's run: a unit of its own, under its
         // exception-specification context (spec/eval-session.md §5.1).
         let unit = self.sess_unit_begin_synth();
@@ -152,6 +161,9 @@ impl Sema<'_, '_> {
             self.synth_noted.set(0);
         }
         self.synth.pop();
+        if self.end_trait_step(step, None) {
+            return false;
+        }
         let spec = if nothrow {
             ExcSpec::BasicNoexcept
         } else {
@@ -161,7 +173,6 @@ impl Sema<'_, '_> {
         for d in redecls {
             let Some(ty) = self.ast.decls.get(d).ty() else { continue };
             let t = self.with_exc_spec(ty, spec);
-            self.note_held_step(HeldStep::Type { decl: d, ty });
             self.ast.decls.set_ty(d, t);
             // Computed, not written (spec/ast.md §4.2; WP-2505).
             if self.ast.decls.function(d).is_some() {

@@ -1016,7 +1016,7 @@ impl Sema<'_, '_> {
 
     /// The record of `q` (not looking through arrays), if it is a class
     /// or union with a definition.
-    fn defined_record(&self, q: QualType) -> Option<DeclId> {
+    pub(crate) fn defined_record(&self, q: QualType) -> Option<DeclId> {
         let r = self.ast.types.as_record(q)?;
         self.ast.definition(r).is_some().then_some(r)
     }

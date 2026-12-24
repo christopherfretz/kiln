@@ -25,7 +25,6 @@ use crate::templ::args::{ConvertedArgs, LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
 use crate::templ::written;
-use crate::trait_hold::HeldStep;
 
 /// The parse state set aside while an instantiation runs in the context
 /// of its template (§4.5): an instantiation can be triggered from deep
@@ -3287,6 +3286,9 @@ impl Sema<'_, '_> {
             // diagnoses the use, and a SFINAE use leaves the entry intact.
             return;
         };
+        if self.trait_computation_void() {
+            return;
+        }
         let _ = self.inst.deferred_nsdmis.remove(&f);
         if self.inst.fatal {
             self.invalidate(f);
@@ -3301,6 +3303,7 @@ impl Sema<'_, '_> {
         // one constructor may use it (spec/eval-session.md §5.1).
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
+        let step = self.begin_trait_step();
         self.in_inst_context(parent, |s| {
             let prev = s.act_on_start_delayed_class(spec);
             let mut sub = Substituter::new(s, &args);
@@ -3310,8 +3313,11 @@ impl Sema<'_, '_> {
             sub.nsdmi(f, init);
             s.act_on_finish_delayed_class(spec, prev);
         });
-        if self.ast.decls.get(f).has(DeclFlags::INVALID) {
-            self.note_held_step(HeldStep::Nsdmi { field: f, spec, init });
+        if self.end_trait_step(step, self.ast.decls.get(f).ctx()) {
+            // Failed, or valid with a value that rests on the failure.
+            self.clear_silent_failure(f, SubstFailedKind::OtherTrapped);
+            self.ast.decls.clear_field_init(f);
+            let _ = self.inst.deferred_nsdmis.insert(f, (spec, Some(init)));
         }
         self.sess_window_end(crate::session::Key::Nsdmi(f), unit);
         self.pop_inst_frame();
