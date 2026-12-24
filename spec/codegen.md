@@ -68,7 +68,10 @@ panic and never silently wrong IR.
   itself is folded with `Oven::fold_static_temporary`, by sema where it
   settles the variable as dynamic and else by the prepass (`Folds::temps`),
   and a value is the initial value of its `_ZGR` variable, which the
-  dynamic initializer then does not store (clang `GetAddrOfGlobalTemporary`). A
+  dynamic initializer then does not store (clang `GetAddrOfGlobalTemporary`).
+  So is the object of a tuple-like structured binding whose `get` returns a
+  value (CWG 3135), and the binding is no constant for that (spec/ast.md
+  §25.1). A
   cast to or from a function pointer continues in a fold (spec/oven.md
   "Pointers that point at nothing"), so `void (*p)() = (void (*)())&f;`
   is the global `ptr @f`.

@@ -622,7 +622,7 @@ impl Oven {
             && self
                 .let_pending
                 .iter()
-                .any(|&(t, _)| self.run.fold_outer || holding_object(b.ast(), t).is_none())
+                .any(|&(t, _)| !crate::k5(32) && self.run.fold_outer || crate::k5(4) || holding_object(b.ast(), t).is_none())
         {
             self.let_pending.clear();
             return Err(EvalFailure::silent(FailKind::NotConstant));
@@ -859,7 +859,7 @@ impl Oven {
             // its variable is constant-initialized (`refold_var_init` of
             // a `const int` binding whose `get` reads a non-constexpr
             // object, WP-1796).
-            if self.run.lax && holding_object(b.ast(), t).is_some() {
+            if !crate::k5(8) && self.run.lax && holding_object(b.ast(), t).is_some() {
                 continue;
             }
             b.set_temporary_value(t, v);
@@ -2209,12 +2209,14 @@ impl Oven {
         // when that variable is potentially-constant ([expr.const.init]/4:
         // `constexpr`, or of `const` integral or enumeration type), not
         // whenever it is `const`, as a temporary extended by a reference
-        // would be.
+        // would be. The value of one whose variable is initialized
+        // dynamically is its static data only (WP-5683).
         let is_const =
             ast.types.canonical(q).has_const_bit() || ast.types.effective_quals(q).is_const();
         let usable = l.is_some_and(|l| {
             var_info(ast, l.extending).usable
                 && match holding_object(ast, t) {
+                    Some(r) if !crate::k5(1) && ast.is_init_final(r) => false,
                     Some(r) => {
                         let c = ast.types.canonical(q);
                         let integral = ast.types.is_integral(c) || ast.types.as_enum(c).is_some();

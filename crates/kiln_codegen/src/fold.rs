@@ -337,8 +337,8 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         if b.ast
             .decls
             .lifetime_extended(t)
-            .is_some_and(|l| l.value.is_none() && !b.ast.is_init_final(l.extending))
-            && !b.ast.needs_destruction(b.ast.exprs.get(e).ty())
+            .is_some_and(|l| l.value.is_none() && (kiln_oven::k5(128) || !b.ast.is_init_final(l.extending)))
+            && (kiln_oven::k5(64) || !b.ast.needs_destruction(b.ast.exprs.get(e).ty()))
             && !folds.temps.contains_key(&t)
             && let Some(v) = oven.fold_static_temporary(&mut b, e)
         {

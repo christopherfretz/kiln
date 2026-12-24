@@ -29380,6 +29380,9 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     `VisitMaterializeTemporaryExpr`): `v` is *dynamic*; the temporary is
     folded by itself, where sema settles `v` or else at the end of the
     unit, and is static data where that succeeds (spec/codegen.md §3).
+    That value says nothing about `v`: when `v` is the holding variable of
+    a structured binding and the temporary its object (CWG 3135), an
+    evaluation does not read it, as `v` is not constant-initialized.
     The other constructs an array of class objects after the fold did
     anything a constant expression may not
     (`struct D { double v = 1.0 / 0.0; }; D a[2];`; clang

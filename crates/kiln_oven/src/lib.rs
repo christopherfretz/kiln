@@ -3126,3 +3126,7 @@ mod tests {
         assert_eq!(FoldFlags::from_bits(m.rejected_hit.get()), FoldFlags::LAX_READ);
     }
 }
+
+pub fn k5(bit: u32) -> bool {
+    std::env::var("K5").ok().and_then(|x| x.parse::<u32>().ok()).unwrap_or(0) & bit != 0
+}

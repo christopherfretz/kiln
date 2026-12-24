@@ -200,6 +200,81 @@ fn array_extents() {
     }
 }
 
+/// The object of a structured binding whose `get` returns a value
+/// (CWG 3135), in every kind of static storage: static data that a start-up
+/// function binds, and no constant, as clang at both levels.
+#[test]
+fn bindings() {
+    let src = source("bindings.cpp");
+    let dir = scratch::scratch("static_init_bindings");
+    for level in LEVELS {
+        for facts in [&[][..], &["-fkiln-static-init-facts"], &["-w"]] {
+            let args = [level, "-S", "-emit-llvm", "-o", "-", &src];
+            let ir = data(&stdout(command(&args).args(facts)));
+            for (name, value) in [("constant", 3), ("folded", 5000), ("dynamic", 0)] {
+                let objects: Vec<_> =
+                    ir.iter().filter(|l| l.starts_with("_ZGR") && l.contains(name)).collect();
+                assert_eq!(objects.len(), 7, "{level} {facts:?}: {ir:#?}");
+                let end = format!("_ = global i32 {value}");
+                assert!(objects.iter().all(|l| l.ends_with(&end)), "{level} {facts:?}: {ir:#?}");
+            }
+            for want in [
+                "g_constant = constant ptr @_ZGR10g_constant_",
+                "g_folded = global ptr null",
+                "copy = global i32 0",
+                "_ZGR6e_late_ = global i32 0",
+                "e_late = global ptr null",
+                "_ZGR9e_defined_ = global i32 1000",
+                "e_defined = constant ptr @_ZGR9e_defined_",
+                "init 10",
+                "guard 9",
+            ] {
+                assert!(ir.iter().any(|l| l == want), "{level} {facts:?} {want}: {ir:#?}");
+            }
+        }
+        for opt in ["-O0", "-O2"] {
+            let exe = dir.join(opt).to_str().unwrap().to_owned();
+            stdout(&mut command(&[level, opt, &src, "-o", &exe]));
+            let want = format!("{} 5000 1000 {}\n", repeat("3 5000 7", 7), repeat("5000", 4));
+            assert_eq!(stdout(&mut Command::new(&exe)), want, "{level} {opt}");
+        }
+        for (n, error) in [
+            (1, "static assertion expression is not an integral constant expression"),
+            (2, "constexpr variable 'k' must be initialized by a constant expression"),
+            (3, "static assertion expression is not an integral constant expression"),
+            (4, "static assertion failed"),
+        ] {
+            let define = format!("-DREJECT={n}");
+            let o = command(&[level, &define, "-fsyntax-only", &src]).output().unwrap();
+            let text = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(text.matches("error: ").count(), 1, "{level} {define}: {text}");
+            assert!(text.contains(error), "{level} {define}: {text}");
+        }
+    }
+}
+
+/// The temporary that a variable emitted at its use extends (a template's, an
+/// `inline` one, a static local): clang's static data and output.
+#[test]
+fn used_temporaries() {
+    let src = source("used_temporaries.cpp");
+    let dir = scratch::scratch("static_init_used_temporaries");
+    for level in LEVELS {
+        let ir = data(&stdout(&mut command(&[level, "-S", "-emit-llvm", "-o", "-", &src])));
+        let temporaries: Vec<_> = ir.iter().filter(|l| l.starts_with("_ZGR")).collect();
+        let count = |end: &str| temporaries.iter().filter(|l| l.ends_with(end)).count();
+        assert_eq!(temporaries.len(), 11, "{level}: {ir:#?}");
+        assert_eq!(count("%struct.N { i32 5000 }"), 5, "{level}: {ir:#?}");
+        assert_eq!(count("%struct.D zeroinitializer"), 6, "{level}: {ir:#?}");
+        for opt in ["-O0", "-O2"] {
+            let exe = dir.join(opt).to_str().unwrap().to_owned();
+            stdout(&mut command(&[level, opt, &src, "-o", &exe]));
+            let out = stdout(&mut Command::new(&exe));
+            assert_eq!(out.trim_end(), repeat("5000", 11), "{level} {opt}");
+        }
+    }
+}
+
 /// The section `name` of `forms.txt`.
 fn section(name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(source("forms.txt")).unwrap();

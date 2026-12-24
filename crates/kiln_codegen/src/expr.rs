@@ -6756,9 +6756,13 @@ impl Cg<'_> {
     /// reference to its lifetime-extended temporary `t`) whose initializer was
     /// constant-evaluated into `t`'s `LetData.value`, materializes that constant
     /// into a fresh automatic slot instead of re-evaluating `get<I>` at runtime
-    /// in ambient mode (WP-3795).
+    /// in ambient mode (WP-3795). An object of static or thread storage is
+    /// not on the stack: it is the global of its temporary (WP-5683).
     fn emit_const_holding_object(&mut self, d: DeclId, init: ExprId) -> R<Option<V>> {
         let ast = self.ast;
+        if !kiln_oven::k5(2) && (!is_local(ast, d) || is_static_local(ast, d)) {
+            return Ok(None);
+        }
         let mut e = init;
         loop {
             match ast.exprs.get(e).kind() {
