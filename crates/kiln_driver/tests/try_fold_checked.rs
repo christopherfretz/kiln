@@ -378,11 +378,6 @@ int f_read_bad_via() { return read_bad_via(); }
             );
             for round in 1..=2 {
                 let fv = oven.try_fold_checked(&mut bridge, e, FoldPolicy::Report).unwrap();
-                eprintln!(
-                    "DBG client impure {} hits {} entries",
-                    oven.impure_count(),
-                    oven.memo_hits()
-                );
                 assert_eq!(scalar_int(bridge.ast, fv.value), Some(5));
                 assert!(
                     fv.flags.contains(FoldFlags::ENUM_RANGE),
@@ -420,11 +415,6 @@ fn assert_global_cache_and_memo_cases(
             );
             for round in 1..=2 {
                 let fv = oven.try_fold_checked(&mut bridge, e, FoldPolicy::Report).unwrap();
-                eprintln!(
-                    "DBG client impure {} hits {} entries",
-                    oven.impure_count(),
-                    oven.memo_hits()
-                );
                 assert_eq!(scalar_int(bridge.ast, fv.value), Some(5));
                 assert!(
                     fv.flags.contains(FoldFlags::ENUM_RANGE),
