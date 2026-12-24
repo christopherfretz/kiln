@@ -1,7 +1,7 @@
 // The rows of a failed deduction stay inside the recorded region of its key
-// when the first name of a qualifier was found at the definition and again in
-// the class of the object. The dump runs the check that stopped the compiler
-// here ("row entry is outside its recorded region", WP-6380; cured by WP-6088).
+// when a qualifier found at the definition is found again in the class of the
+// object. The dump runs the check that stopped here ("row entry is outside its
+// recorded region", WP-6380): WP-6088 cured it, for `id` with WP-6189.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: failed-deduction-member-qualifier-relooked-region.refs
