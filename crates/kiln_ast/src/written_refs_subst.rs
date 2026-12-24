@@ -21,13 +21,13 @@ use super::{
     AdlSet, AttemptOwner, CallCandidates, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra,
     DeductionInput, DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep,
     DelegationRole, DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry,
-    PatternNode, PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE,
-    RefMark, RefRole, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN,
-    SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
-    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
-    WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
-    dump_udir,
+    PatternNode, PlaceIncomplete, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
+    ROUTES_COMPLETE, RefLookup, RefMark, RefRole, RegionPart, RegionSpan, RootSlot, RootTag, Route,
+    RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
+    SelectionPlace, SmallIds, SpecRef, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation,
+    SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
+    dump_names, dump_position, dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId, ExprId};
@@ -629,6 +629,183 @@ impl WrittenRefs {
             .filter(|s| s.part.belongs_to(kind))
             .chain(extra_defaults)
             .collect()
+    }
+
+    /// The spans of the region of committed key `id`, those that
+    /// redeclarations add included.
+    fn subst_key_spans(&self, ast: &crate::Ast, id: SubstKeyId) -> Vec<RegionSpan> {
+        self.subst_spans_of(ast, self.subst_region_decl(ast, id), self.subst_key(id).kind)
+    }
+
+    /// Whether `entry` is written in the region of committed key `id`,
+    /// dependent or not. [`Self::subst_region`] yields only the entries that
+    /// need an account (WP-6088).
+    pub fn subst_region_contains(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+        entry: WrittenRefId,
+    ) -> bool {
+        self.subst_key_spans(ast, id).iter().any(|s| s.contains(entry))
+    }
+
+    /// Whether key `id` can have `row` on a name that the definition
+    /// resolved, or its failure point at `entry` (`row` is `None`). Such an
+    /// entry is not dependent, needs no account, and is not in
+    /// [`Self::subst_region`], but a substitution that looks the name up again
+    /// in the object's class of a member access has a row for it (spec/ast.md
+    /// §18.9.1, §18.14.11; WP-6088). The verifier and the reader of a carried
+    /// table both ask this, so that a table one accepts is not refused by the
+    /// other.
+    ///
+    /// The entry is `A` of `t.A::m`, or `N` or a `B` of `t.N::B::~B()`, and
+    /// the member is written in the same part of the key's region. A row that
+    /// was reached through an alias template-id ([`SUBST_EXPANDED`]) stands in
+    /// the alias's pattern, and a key with foreign rows or without a recorded
+    /// region has nothing to compare the place with: there the form decides.
+    /// The row names what a lookup of the same name can find
+    /// ([`Self::is_relooked_binding`]).
+    pub fn subst_resolved_entry_ok(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+        entry: WrittenRefId,
+        row: Option<&SubstRef>,
+    ) -> bool {
+        if self.get(entry).flags & REF_DEPENDENT != 0 {
+            return false;
+        }
+        let expanded = |r: &SubstRef| r.flags & SUBST_EXPANDED != 0;
+        let elsewhere = match row {
+            Some(r) => expanded(r),
+            None => self.subst_rows(id).iter().any(|r| r.entry == entry && expanded(r)),
+        };
+        let placed = if elsewhere
+            || self.subst_foreign(id) != 0
+            || !self.has_subst_region_for(self.subst_region_decl(ast, id), self.subst_key(id).kind)
+        {
+            self.is_member_scope_name(entry, 0..self.entries.len())
+        } else {
+            self.subst_key_spans(ast, id).iter().any(|s| {
+                s.contains(entry) && self.is_member_scope_name(entry, s.lo as usize..s.hi as usize)
+            })
+        };
+        placed
+            && row.is_none_or(|r| {
+                self.is_relooked_binding(ast, r.entry, (r.entity, r.found), r.how, r.naming_class)
+            })
+    }
+
+    /// [`Self::subst_resolved_entry_ok`] for a row of a specialization, which
+    /// has no key and so no region: the form and what the row names decide.
+    pub fn spec_resolved_entry_ok(&self, ast: &crate::Ast, row: &SpecRef) -> bool {
+        self.get(row.entry).flags & REF_DEPENDENT == 0
+            && self.is_member_scope_name(row.entry, 0..self.entries.len())
+            && self.is_relooked_binding(
+                ast,
+                row.entry,
+                (row.entity, row.found),
+                row.how,
+                row.naming_class,
+            )
+    }
+
+    /// Whether `entry` is a component of the qualifier of a member access, or
+    /// belongs to a member's destructor name, of a member that is one of the
+    /// entries `within`.
+    pub(super) fn is_member_scope_name(
+        &self,
+        entry: WrittenRefId,
+        within: std::ops::Range<usize>,
+    ) -> bool {
+        let own_qualifier = self.get(entry).qualifier;
+        let of_member = |i: usize| {
+            let (m, member) = (WrittenRefId::from_index(i), &self.entries[i]);
+            let dtor = self.tilde(m).is_some();
+            if !dtor && member.flags & REF_MEMBER == 0 {
+                return false;
+            }
+            // The type-name before the `~` follows the same component as the
+            // one after it.
+            let after_component = matches!(member.qualifier.link(), QualLink::Entry(_));
+            if dtor && (m == entry || after_component && member.qualifier == own_qualifier) {
+                return true;
+            }
+            let mut link = member.qualifier;
+            // As deep as the recorder follows a qualifier.
+            (0..64).any(|_| match link.link() {
+                QualLink::Entry(q) => {
+                    link = self.get(q).qualifier;
+                    q == entry
+                }
+                _ => false,
+            })
+        };
+        let hi = within.end.min(self.entries.len());
+        let lo = within.start.min(hi);
+        // A name is written before the member it belongs to, close to it.
+        let at = entry.index().clamp(lo, hi);
+        (at..hi).chain(lo..at).any(of_member)
+    }
+
+    /// Whether a lookup of the name of `entry`, which the definition resolved,
+    /// can have found what a row says, `entity` through `found`: a declaration
+    /// of that name, and what the definition found only when the lookup was in
+    /// a class, because a name found again where the definition found it has no
+    /// row. The object's class is not in the row, so that the declaration is a
+    /// member of it is not checked.
+    fn is_relooked_binding(
+        &self,
+        ast: &crate::Ast,
+        entry: WrittenRefId,
+        (entity, found): (Option<DeclId>, Option<DeclId>),
+        how: RefLookup,
+        naming_class: Option<DeclId>,
+    ) -> bool {
+        let Some(entity) = entity else { return true };
+        let written = self.get(entry);
+        if written.entity == Some(entity) {
+            return how == RefLookup::Member || naming_class.is_some();
+        }
+        let name = |d: DeclId| ast.decls.get(d).name();
+        let same_name = |d: DeclId| {
+            [written.entity, written.found].into_iter().flatten().any(|w| name(w) == name(d))
+        };
+        same_name(entity) || found.is_some_and(same_name)
+    }
+
+    /// Whether every row and failure point of a key on an entry that the
+    /// definition resolved is on a name of a member access: what a table read
+    /// back can check by itself, before [`Self::check_resolved_rows`].
+    pub(super) fn resolved_rows_have_member_form(&self) -> bool {
+        let rows = self.subst.rows.iter().map(|r| r.entry);
+        let failures = self.subst.key_failures.values().filter_map(|f| f.entry);
+        rows.chain(failures).all(|e| {
+            self.get(e).flags & REF_DEPENDENT != 0
+                || self.is_member_scope_name(e, 0..self.entries.len())
+        })
+    }
+
+    /// Checks the rows and failure points on entries that the definition
+    /// resolved in a table read back beside `ast`, by the condition the
+    /// verifier uses ([`Self::subst_resolved_entry_ok`]).
+    pub(super) fn check_resolved_rows(&self, ast: &crate::Ast) -> Result<(), &'static str> {
+        let resolved = |e: WrittenRefId| self.get(e).flags & REF_DEPENDENT == 0;
+        for (id, _) in self.subst_keys() {
+            let mut rows = self.subst_rows(id).iter().filter(|r| resolved(r.entry));
+            if !rows.all(|r| self.subst_resolved_entry_ok(ast, id, r.entry, Some(r))) {
+                return Err("a keyed row of a resolved entry that its key cannot look up again");
+            }
+            if let Some(e) = self.subst_fail(id).and_then(|f| f.entry)
+                && resolved(e)
+                && !self.subst_resolved_entry_ok(ast, id, e, None)
+            {
+                return Err(
+                    "a failure point at a resolved entry that its key cannot look up again",
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Records the `outer_bound` entries (with their enclosing class

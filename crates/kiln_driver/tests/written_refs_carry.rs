@@ -2955,6 +2955,114 @@ inline int p0 = P<Der<n::S<int>>>::v;\n";
     );
 }
 
+/// WP-6088: a key of each kind, with a row on the first name of a member's
+/// qualifier, which the definition resolved and the object's class has as
+/// something else (spec/ast.md §18.14.5, §18.14.11), is restored from a PCH,
+/// and the dump is the one of the textual include. So is a row whose entity is
+/// the one the definition found, in another naming class.
+#[test]
+fn relooked_member_qualifiers_are_restored_from_a_pch() {
+    const COMMON: &str = "\
+template <class T> T dv() noexcept;\n\
+struct A { int size; };\n\
+struct Z { char size; };\n\
+struct S : A { using A = Z; };\n\
+struct SZ : Z { using A = Z; };\n\
+namespace N { struct B { int size; }; }\n\
+struct SN : N::B { struct N { using B = Z; }; };\n\
+struct Q { struct B {}; };\n\
+struct SQ : Q::B { struct Q : ::Q {}; };\n";
+    // The kind, the header's own lines, and the start of a line of the dump that
+    // the key must have.
+    let cases = [
+        (
+            "deduction",
+            "template <class T> auto fn(int) -> decltype(dv<T *>()->A::size);\n\
+             template <class T> char fn(...);\n\
+             inline unsigned long n = sizeof(fn<S>(0));\n",
+            "'A' -> S::A@h.h:4:22 key=deduce:fn(int)",
+        ),
+        (
+            "deduction, failed at the destructor name",
+            "template <class T> auto fn(int) -> decltype(dv<T *>()->N::B::~B());\n\
+             template <class T> char fn(...);\n\
+             inline unsigned long n = sizeof(fn<SN>(0));\n",
+            "'N' -> SN::N@h.h:7:27 key=deduce:fn(int)",
+        ),
+        (
+            "deduction, the same entity in a naming class",
+            "template <class T> auto fn(int) -> decltype(dv<T *>()->Q::B::~B(), T::nope);\n\
+             template <class T> char fn(...);\n\
+             inline unsigned long n = sizeof(fn<SQ>(0));\n",
+            "'B' -> Q::B@h.h:8:19 key=deduce:fn(int)",
+        ),
+        (
+            "concept",
+            "template <class T> concept C = sizeof(dv<T *>()->A::size) == 1;\n\
+             inline constexpr bool yes = C<SZ>, no = C<S>;\n",
+            "'A' -> SZ::A@h.h:5:23 key=sat:C@",
+        ),
+        (
+            "alias",
+            "template <class T> using X = decltype(dv<T *>()->A::size);\n\
+             inline X<SZ> x = 0;\n",
+            "'A' -> SZ::A@h.h:5:23 key=alias:X@",
+        ),
+        (
+            "default argument",
+            "template <class T, class U = decltype(dv<T *>()->A::size)> struct D { U u; };\n\
+             inline D<SZ> d{};\n",
+            "'A' -> SZ::A@h.h:5:23 key=default:D@",
+        ),
+        (
+            "partial specialization",
+            "template <class T, class U> struct P { static const int v = 0; };\n\
+             template <class T> struct P<T, decltype(dv<T *>()->A::size)> {\n\
+             static const int v = 1; };\n\
+             inline int p = P<SZ, char>::v + P<SZ, int>::v;\n",
+            "'A' -> SZ::A@h.h:5:23 key=partial:P@",
+        ),
+        (
+            "base clause",
+            "template <int N> struct B {};\n\
+             template <class T> struct D : B<sizeof(dv<T *>()->A::size)> {};\n\
+             inline D<SZ> d{};\n",
+            "'A' -> SZ::A@h.h:5:23 key=base-clause:D@",
+        ),
+        (
+            "constraint of a lambda, a key without a recorded region",
+            "inline constexpr auto l = []<class T>(T *)\n\
+             requires (sizeof(dv<T *>()->A::size) == 1) { return 0; };\n\
+             inline int v = l(static_cast<SZ *>(nullptr));\n",
+            "'A' -> SZ::A@h.h:5:23 key=sat:l::(lambda #1)::operator()@",
+        ),
+    ];
+    for (i, (kind, own, want)) in cases.iter().enumerate() {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let dir = scratch(&format!("relooked-pch-{i}{level}"));
+            std::fs::write(dir.join("h.h"), format!("{COMMON}{own}")).unwrap();
+            std::fs::write(dir.join("u.cpp"), "int u;\n").unwrap();
+            let common = ["-std=c++20", level, "-fkiln-written-ref-keys"];
+            let make = ["-x", "c++-header", "h.h", "-o", "h.pch"];
+            let written = kiln(&dir, &[&common[..], &make].concat());
+            assert_eq!(written.code, 0, "{kind} {level}: {}", written.stderr);
+            let dump = ["-fsyntax-only", "-fkiln-dump-written-refs", "u.cpp"];
+            let used = kiln(&dir, &[&common[..], &dump, &["-include-pch", "h.pch"]].concat());
+            assert_eq!(used.code, 0, "{kind} {level}: {}", used.stderr);
+            assert!(
+                used.stderr.contains("snapshot-timing: note: matches; restoring it")
+                    && !used.stderr.contains("not used"),
+                "{kind} {level}: {}",
+                used.stderr
+            );
+            let direct = kiln(&dir, &[&common[..], &dump, &["-include", "h.h"]].concat());
+            assert_eq!(direct.code, 0, "{kind} {level}: {}", direct.stderr);
+            assert_eq!(used.stdout, direct.stdout, "{kind} {level}");
+            assert!(used.stdout.contains(want), "{kind} {level}: {}", used.stdout);
+        }
+    }
+}
+
 /// spec/ast.md §18.9.1, §18.14.2 (WP-3695): `SpecRef::naming_class` and
 /// `SubstRef::naming_class` survive a module declaration image
 /// (`-fkiln-bmi-image`) round-trip.

@@ -3226,6 +3226,7 @@ impl Sema<'_, '_> {
                     for r in wr.subst_rows(id) {
                         if r.flags & SUBST_EXPANDED == 0
                             && region_entries.binary_search(&r.entry).is_err()
+                            && !wr.subst_resolved_entry_ok(&self.ast, id, r.entry, Some(r))
                         {
                             emit_err(
                                 at,
@@ -3241,6 +3242,7 @@ impl Sema<'_, '_> {
                     if let Some(failure) = wr.subst_fail(id)
                         && let Some(entry) = failure.entry
                         && region_entries.binary_search(&entry).is_err()
+                        && !wr.subst_resolved_entry_ok(&self.ast, id, entry, None)
                         && !wr
                             .subst_rows(id)
                             .iter()

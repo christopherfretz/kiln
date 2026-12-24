@@ -27285,6 +27285,180 @@ pub(crate) mod tests {
         });
     }
 
+    /// WP-6088: a `Deduction` key may have a row on a resolved name of a
+    /// member's qualifier or destructor name in its region, unless the row says
+    /// what the definition found, and on no other resolved name there, nor on
+    /// any name outside it. The same for its failure point.
+    #[test]
+    fn verifier_accepts_rows_on_relooked_member_qualifiers_only() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, FailReason, REF_MEMBER, REF_UNRESOLVED, RegionPart,
+            RegionSpan, SubstAccountCommit, SubstFail, SubstOutcome,
+        };
+
+        with_diagnostics(|s, sink| {
+            // `t.A::m`, a parameter of type `P`, `Q` after the region,
+            // `t.N::B::~B()`, and `t.C::x` after the region.
+            let text = "A m P Q N B ~B C x".to_owned();
+            let f = s.diags.sm().add_virtual("q.cpp", text).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let mut add = |off, role, qualifier, flags| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(lo(off), lo(off + 1)),
+                        entity: (flags & REF_DEPENDENT == 0).then_some(tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier,
+                        role,
+                        flags,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+            let none = RefQualifier::NONE;
+            let a = add(0, RefRole::Nns, none, 0);
+            let m = add(2, RefRole::Member, RefQualifier::entry(a), REF_DEPENDENT | REF_MEMBER);
+            let p = add(4, RefRole::Type, none, 0);
+            let q = add(6, RefRole::Type, none, 0);
+            let n = add(8, RefRole::Nns, none, 0);
+            let b = add(10, RefRole::Type, RefQualifier::entry(n), 0);
+            let d = add(13, RefRole::Type, RefQualifier::entry(n), 0);
+            let c = add(15, RefRole::Nns, none, 0);
+            let x = add(17, RefRole::Member, RefQualifier::entry(c), REF_DEPENDENT | REF_MEMBER);
+            s.ast.written_refs.set_tilde(d, lo(12));
+            let span = |x: WrittenRefId, y: WrittenRefId, part| RegionSpan {
+                lo: x.index() as u32,
+                hi: y.index() as u32 + 1,
+                part,
+                index: 0,
+            };
+            s.ast.written_refs.set_subst_region(
+                tu,
+                &[span(a, p, RegionPart::ParamType), span(n, d, RegionPart::ReturnType)],
+            );
+            let rows = [a, m, p, q, n, b, d, c, x].map(|entry| SubstRef {
+                entry,
+                entity: None,
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: REF_UNRESOLVED,
+                how: RefLookup::None,
+            });
+            // `A` found where the definition found it is no answer of a lookup in
+            // the object's class.
+            let own = SubstRef { entity: Some(tu), flags: 0, ..rows[0] };
+            let rows = [&rows[..], &[own]].concat();
+            s.set_verify_written_substitutions(true);
+            // The first key failed at the destructor name, the second one at the
+            // parameter's type.
+            for (arg, rows, failed_at) in [(QualType::INT, &rows[..], d), (QualType::ERROR, &[], p)]
+            {
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(arg)]);
+                let account = SubstAccountCommit {
+                    unaccounted: 0,
+                    failure: Some(SubstFail {
+                        entry: Some(failed_at),
+                        child: SubstFail::NO_CHILD,
+                        reason: FailReason::MISMATCH,
+                    }),
+                    ..SubstAccountCommit::default()
+                };
+                let _ = s.ast.written_refs.commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Failed,
+                    tu,
+                    args,
+                    DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
+                    rows,
+                    &[],
+                    account,
+                );
+            }
+            s.report_written_ref_faults();
+            let outside: Vec<String> = sink
+                .take()
+                .into_iter()
+                .map(|d| d.message)
+                .filter(|m| m.contains("outside its recorded region"))
+                .collect();
+            assert_eq!(outside.len(), 6, "{outside:?}");
+            for (w, m) in [p, q, c, x, a].into_iter().zip(&outside) {
+                assert!(m.contains(&format!("row entry {} is", w.index())), "{outside:?}");
+            }
+            let failure = format!("failure entry {} is", p.index());
+            assert!(outside[5].contains(&failure), "{outside:?}");
+        });
+    }
+
+    /// WP-6088: a snapshot's memo of an alias may have a row on a name that the
+    /// definition resolved only on a name of a member access, and not one that
+    /// the row says was found where the definition found it.
+    #[test]
+    fn restored_memos_check_rows_on_resolved_names() {
+        use crate::written_memos::WrittenMemoFact;
+        use kiln_ast::written_refs::{REF_MEMBER, SpecRef};
+
+        with_diagnostics(|s, _| {
+            let f = s.diags.sm().add_virtual("q.cpp", "A m P".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let mut add = |off, qualifier, flags| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(lo(off), lo(off + 1)),
+                        entity: (flags & REF_DEPENDENT == 0).then_some(tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier,
+                        role: RefRole::Type,
+                        flags,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+            let a = add(0, RefQualifier::NONE, 0);
+            let m = add(2, RefQualifier::entry(a), REF_DEPENDENT | REF_MEMBER);
+            let p = add(4, RefQualifier::NONE, 0);
+            let row = |entry, how| SpecRef {
+                entry,
+                spec: tu,
+                entity: Some(tu),
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how,
+                unkeyed: 0,
+            };
+            let args = s.ast.types.arg_list(&[]);
+            let cases = [
+                (m, RefLookup::Qualified, true),
+                (a, RefLookup::Member, true),
+                (a, RefLookup::Qualified, false),
+                (p, RefLookup::Member, false),
+            ];
+            for (entry, how, ok) in cases {
+                let fact = WrittenMemoFact::row(row(entry, how));
+                s.written_memos.rhs.clear();
+                s.written_memos.rhs.insert((tu, args), std::sync::Arc::from([fact]));
+                assert_eq!(s.written_memos.restore(&s.ast).is_ok(), ok, "{entry:?} {how:?}");
+            }
+        });
+    }
+
     /// WP-4670 PR 5: verifier checks failure-point presence/bounds,
     /// `after_failure` ordering, reached-occurrence coverage (keyed row or
     /// `SpecMiss`), and absence of spurious `SpecMiss` rows on covered
