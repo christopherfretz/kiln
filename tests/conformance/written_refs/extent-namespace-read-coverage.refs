@@ -1463,7 +1463,8 @@ keys  key=partial:Underlying@385:27<E9, true> root[1]=true
 keys  key=sat:C12@158:28<int> rows=1 unaccounted=2 unsatisfied cert=0
 keys  key=sat:C12@158:28<int> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:C12@158:28<int> skipped-reason=conjunct-after-unsatisfied:1
-keys  key=sat:C12@158:28<int> skipped-at=158:84 reason=conjunct-after-unsatisfied
+keys  key=sat:C12@158:28<int> skipped-after=158:34#1
+keys  key=sat:C12@158:28<int> skipped-at=158:84 reason=conjunct-after-unsatisfied after=158:34#1
 keys  key=sat:C12@158:28<int> place=subst:alias:XB12@159:26<int>
 keys  key=sat:C12@158:28<int> made=spec:158:78-158:79 operator '(' -> (lambda)::operator()@158:34 spec=C12@158:28 how=member routes=none search=operator():member+conversions
 keys  key=sat:C12@158:28<int> root[0]=...()
@@ -1473,7 +1474,8 @@ keys  key=sat:C12@158:28<int> miss-at=158:34 reason=miss-in-value
 keys  key=sat:C16@199:28<int> rows=1 unaccounted=2 unsatisfied cert=0
 keys  key=sat:C16@199:28<int> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:C16@199:28<int> skipped-reason=conjunct-after-unsatisfied:1
-keys  key=sat:C16@199:28<int> skipped-at=199:93 reason=conjunct-after-unsatisfied
+keys  key=sat:C16@199:28<int> skipped-after=199:34#1
+keys  key=sat:C16@199:28<int> skipped-at=199:93 reason=conjunct-after-unsatisfied after=199:34#1
 keys  key=sat:C16@199:28<int> place=subst:alias:XB16H@200:26<int>
 keys  key=sat:C16@199:28<int> made=spec:199:87-199:88 operator '(' -> (lambda)::operator()<>@199:35 found=(lambda)::operator()@199:35 spec=C16@199:28 how=member routes=none search=operator():member+conversions
 keys  key=sat:C16@199:28<int> root[0]=(...)()

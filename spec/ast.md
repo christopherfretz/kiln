@@ -25709,6 +25709,28 @@ arguments. The arguments of every specialization the template is a member
 of are arguments of the key too, and a template template argument stands
 for its template. `complete` is false when a list may lack something.
 
+**Which operand failed.** A `conjunct-after-unsatisfied` place has a
+`skipped-after=` line and an ` after=` of the same form (WP-6273): the first
+token of the operand that made the conjunction false, and its number among the
+operands of the constraint, from 1.
+```
+template<class T> requires A<T> && (B<T> || C<T>) && D<T> int f(T);
+```
+`D<T>` stands behind `C<T>`, number 3, when `A<T>` holds, and behind `A<T>`,
+number 1, when it does not.
+
+- The operands are numbered as written, through parentheses, `&&` and `||`.
+  A concept-id is one operand, whatever its concept is made of, and so are a
+  fold, a negation and a requires-expression.
+- For a template the constraints of its template parameters come first, then
+  the clause behind the template-head, then the trailing one. The number runs
+  on through all of them. A template with an invented parameter has no such
+  line: its key does not say what was skipped (`unaccounted=?`).
+- Of a disjunction in front of the `&&`, no operand held: the last one is named.
+- A place with another reason gets no ` after=` for this. When the operand that
+  failed is a requires-expression, the places inside it name its requirement,
+  and the operands behind it name the expression.
+
 **The dump** prints ` parameter-only=<n>` and ` behind-failure=<n>` on the
 key's first line, in front of ` cert=`, when the key left out such parts or
 has places behind a failure that do not count. Below that line, for a key

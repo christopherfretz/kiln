@@ -1049,7 +1049,8 @@ keys  key=partial:std::tuple_size@208:32<TB<Other>> root[0]=TB<Other>
 keys  key=sat:Cn@174:28<int> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Cn@174:28<int> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:Cn@174:28<int> skipped-reason=conjunct-after-unsatisfied:1
-keys  key=sat:Cn@174:28<int> skipped-at=174:78 reason=conjunct-after-unsatisfied
+keys  key=sat:Cn@174:28<int> skipped-after=174:33#1
+keys  key=sat:Cn@174:28<int> skipped-at=174:78 reason=conjunct-after-unsatisfied after=174:33#1
 keys  key=sat:Cn@174:28<int> place=subst:alias:CN@175:26<int>
 keys  key=sat:Cn@174:28<int> root[0]=__is_same(typename TrB<long>::type, Meta)
 keys  key=sat:Cn@174:28<int> root[1]=-

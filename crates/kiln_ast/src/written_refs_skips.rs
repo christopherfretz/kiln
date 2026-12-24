@@ -180,14 +180,17 @@ impl SkipReason {
     }
 }
 
-/// The failed requirement at which the check of a requires-expression ended,
-/// the first one when several evaluations of it did.
+/// What failed in front of a skipped place: the requirement at which the check
+/// of a requires-expression ended, the first one when several evaluations of
+/// it did, or for a [`SkipReason::Conjunct`] place the operand of the
+/// constraint that made the conjunction false.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SkipStop {
     /// Its first token, behind `requires` or `{`.
     pub at: Loc,
-    /// Its number among the requirements as written, from 1; 0 when a
-    /// parameter failed, with the start of the expression as `at`.
+    /// Its number among the requirements, or among the operands of the
+    /// constraint, as written, from 1; 0 when a parameter of the
+    /// requires-expression failed, with the start of the expression as `at`.
     pub ordinal: u32,
 }
 

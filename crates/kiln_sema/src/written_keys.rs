@@ -779,6 +779,9 @@ pub(crate) enum ScopeEvent {
     /// A requires-expression was substituted without stopping at a
     /// requirement.
     RequiresPassed(ExprId),
+    /// An operand of a constraint was skipped, and the last one checked in
+    /// front of it, with its number among the operands as written (from 1).
+    OperandBehind(ExprId, ExprId, u32),
     /// A place left out that has no operand of its own to name: the pattern
     /// of a pack expansion with elements left (§18.14.15).
     SkippedAt(Loc, SkipReason),
@@ -7226,6 +7229,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkipFrom(..)
                 | ScopeEvent::RequiresStop(..)
                 | ScopeEvent::RequiresPassed(..)
+                | ScopeEvent::OperandBehind(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
@@ -19975,6 +19979,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkipFrom(..)
                 | ScopeEvent::RequiresStop(..)
                 | ScopeEvent::RequiresPassed(..)
+                | ScopeEvent::OperandBehind(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
@@ -21715,6 +21720,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::SkipFrom(..)
             | ScopeEvent::RequiresStop(..)
             | ScopeEvent::RequiresPassed(..)
+            | ScopeEvent::OperandBehind(..)
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)

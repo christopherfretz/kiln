@@ -542,7 +542,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// skipped places stand behind (`WrittenRefsSection::subst_skip_stops`).
 /// Version 400 (WP-6254) carries where the counted misses of a substitution
 /// key stand, behind its skipped places (`SkipReason::is_miss`).
-pub(crate) const FORMAT_VERSION: u32 = 400;
+/// Version 402 (WP-6273) also carries the operand that made a conjunction
+/// false in `subst_skip_stops`, for the places skipped behind it.
+pub(crate) const FORMAT_VERSION: u32 = 402;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

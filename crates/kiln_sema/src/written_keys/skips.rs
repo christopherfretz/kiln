@@ -188,21 +188,26 @@ impl Sema<'_, '_> {
     /// `object`, one that begins with the object of a dependent member access
     /// begins at the member's name: a lookup there needed the object.
     fn requirement_begin(&self, e: ExprId, n: u32, object: bool) -> Option<Loc> {
-        let ast = &self.ast;
-        let mut e = match *self.requirement(e, n)? {
+        let e = match *self.requirement(e, n)? {
             Requirement::Simple(x) | Requirement::Nested(x) => x,
             Requirement::Compound { expr, .. } => expr,
             Requirement::Type(_, loc) => return Some(loc),
         };
+        Some(if object { self.first_token(e) } else { self.begin_loc(e) })
+    }
+
+    /// Where the first token of `e` stands, the object of a dependent member
+    /// access included.
+    fn first_token(&self, mut e: ExprId) -> Loc {
         let mut lo = self.begin_loc(e);
-        while object && let Some(first) = ast.exprs.first_child(e, &ast.lists) {
+        while let Some(first) = self.ast.exprs.first_child(e, &self.ast.lists) {
             e = first;
-            let at = ast.exprs.get(e).loc();
+            let at = self.ast.exprs.get(e).loc();
             if self.is_written_before(at, lo) {
                 lo = at;
             }
         }
-        Some(lo)
+        lo
     }
 
     /// Requirement `n` (from 1) of requires-expression `e`.
@@ -437,6 +442,17 @@ impl Sema<'_, '_> {
             SkipReason::Unknown
         };
         self.key_scopes.scopes[id.0 as usize].events.push(ScopeEvent::Skipped(e, reason, true));
+    }
+
+    /// Notes that operand `e` of the constraint of the open satisfaction key
+    /// was skipped, and that `last`, number `n` as written, is the last one
+    /// checked in front of it.
+    pub(crate) fn note_operand_behind(&mut self, e: ExprId, last: ExprId, n: u32) {
+        let Some(id) = self.written_key_scope() else { return };
+        let s = &mut self.key_scopes.scopes[id.0 as usize];
+        if s.kind == SubstKind::Satisfaction {
+            s.events.push(ScopeEvent::OperandBehind(e, last, n));
+        }
     }
 
     /// Whether argument `a` is a template type parameter and nothing more.
@@ -1049,6 +1065,7 @@ impl Sema<'_, '_> {
         out.names = names.into_iter().map(|(w, (r, _))| SkippedName::entry(w, r)).collect();
         out.names.append(&mut operands);
         self.attribute_to_stops(s, &mut out);
+        self.attribute_to_operands(s, &mut out);
         out.names.append(&mut self.miss_places(s));
 
         // The lookups without a row: the names above and the counted misses
@@ -1097,6 +1114,31 @@ impl Sema<'_, '_> {
                 }
                 n.stop = *numbers.entry(inner).or_insert_with(|| {
                     out.stops.push(SkipStop { at, ordinal: told });
+                    u16::try_from(out.stops.len()).unwrap_or(0)
+                });
+            }
+        }
+    }
+
+    /// Gives each `conjunct-after-unsatisfied` place of `out` the operand of
+    /// the constraint that made its conjunction false.
+    fn attribute_to_operands(&self, s: &KeyScope, out: &mut KeySkipAccount) {
+        let refs = &self.ast.written_refs;
+        let mut numbers: FxHashMap<u32, u16> = FxHashMap::default();
+        for ev in &s.events {
+            let ScopeEvent::OperandBehind(e, last, ordinal) = *ev else { continue };
+            let range = self.whole_range(e);
+            for n in out.names.iter_mut() {
+                let place = n.entry.map_or(n.at, |w| refs.get(w).range.lo);
+                if n.stop != 0
+                    || n.reason != SkipReason::Conjunct
+                    || self.is_written_before(place, range.lo)
+                    || self.is_written_before(range.hi, place)
+                {
+                    continue;
+                }
+                n.stop = *numbers.entry(ordinal).or_insert_with(|| {
+                    out.stops.push(SkipStop { at: self.first_token(last), ordinal });
                     u16::try_from(out.stops.len()).unwrap_or(0)
                 });
             }

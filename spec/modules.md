@@ -6308,7 +6308,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 265 (WP-6249) carries, with the
+**Versioning and the fingerprint.** Version 274 (WP-6273) keeps the layout:
+the stops of a key's skipped places also hold the operand that made a
+conjunction false (spec/ast.md §18.14.15), which an older image leaves out.
+Version 265 (WP-6249) carries, with the
 skipped places of a key, the failed requirements they stand behind
 (spec/ast.md §18.14.15).
 Version 260 (WP-5693) keeps the layout:

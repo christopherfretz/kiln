@@ -319,7 +319,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// skipped places stand behind (§18.14.15).
 /// Version 269 (WP-6254) carries where the counted misses of a key stand,
 /// behind its skipped places (§18.14.15): five more reason values.
-pub const IMAGE_VERSION: u32 = 269;
+/// Version 274 (WP-6273) has the layout of version 269 and carries the operand
+/// that made a conjunction false for the places skipped behind it (§18.14.15),
+/// which an older image leaves out.
+pub const IMAGE_VERSION: u32 = 274;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

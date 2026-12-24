@@ -13,7 +13,8 @@ use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeFlags};
 use kiln_ast::written_refs::SkipReason;
 use kiln_ast::written_refs::{
-    KeySpelling, RootSlot, SpellingRest, SubstDelegation, SubstKind, SubstOutcome as KeyOutcome,
+    KeySpelling, RootSlot, RootTag, SpellingRest, SubstDelegation, SubstKind,
+    SubstOutcome as KeyOutcome,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -531,6 +532,7 @@ impl Sema<'_, '_> {
             let completed = (ok || !records.is_empty()) && s.errors_so_far() == errors;
             if let Some(id) = key {
                 if let Some(roots) = roots {
+                    s.note_failed_operands(exprs, &roots);
                     s.key_scope_set_root(id, &roots);
                 }
                 let outcome = if ok { KeyOutcome::Substituted } else { KeyOutcome::Unsatisfied };
@@ -692,6 +694,38 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The atoms of constraint `e` in the order as written, each of which
+    /// takes one root slot in [`Self::sat_expr`].
+    fn written_operands(&self, e: ExprId, depth: u32, out: &mut Vec<ExprId>) {
+        if depth <= 256 {
+            let node = *self.ast.exprs.get(e);
+            match node.kind() {
+                ExprKind::ParenExpr => {
+                    return self.written_operands(self.ast.exprs.operand(e), depth + 1, out);
+                }
+                ExprKind::BinaryOperator
+                    if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
+                {
+                    for side in self.ast.exprs.operands(e) {
+                        self.written_operands(side, depth + 1, out);
+                    }
+                    return;
+                }
+                ExprKind::ImplicitCastExpr if node.ty() == QualType::BOOL => {
+                    let inner = self.ast.exprs.operand(e);
+                    if matches!(
+                        self.ast.exprs.get(self.ignore_parens(inner)).kind(),
+                        ExprKind::BinaryOperator | ExprKind::ParenExpr
+                    ) {
+                        return self.written_operands(inner, depth + 1, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(e);
+    }
+
     /// Reserve the same atom slots as `sat_expr` for a short-circuited arm:
     /// the right of an unsatisfied `&&` (`conjunct`) or of a satisfied `||`.
     fn skip_constraint_roots(
@@ -701,42 +735,35 @@ impl Sema<'_, '_> {
         depth: u32,
         conjunct: bool,
     ) {
-        if roots.is_none() {
+        let Some(saved) = roots else { return };
+        let mut operands = Vec::new();
+        self.written_operands(e, depth, &mut operands);
+        for e in operands {
+            self.note_skipped_arm(e, conjunct);
+            let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));
+            saved.push(RootSlot::short_circuited(lookups));
+        }
+    }
+
+    /// Notes for each skipped operand of the constraints `exprs`, checked in
+    /// that order with the slots `roots`, the last one checked in front of
+    /// it: where the operand was skipped for a false `&&`, the one that made
+    /// the conjunction false.
+    fn note_failed_operands(&mut self, exprs: &[ExprId], roots: &[RootSlot]) {
+        if !roots.iter().any(|r| r.tag == RootTag::NotReached) {
             return;
         }
-        if depth <= 256 {
-            let node = *self.ast.exprs.get(e);
-            match node.kind() {
-                ExprKind::ParenExpr => {
-                    let inner = self.ast.exprs.operand(e);
-                    self.skip_constraint_roots(inner, roots, depth + 1, conjunct);
-                    return;
-                }
-                ExprKind::BinaryOperator
-                    if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
-                {
-                    let [left, right] = self.ast.exprs.operands(e);
-                    self.skip_constraint_roots(left, roots, depth + 1, conjunct);
-                    self.skip_constraint_roots(right, roots, depth + 1, conjunct);
-                    return;
-                }
-                ExprKind::ImplicitCastExpr if node.ty() == QualType::BOOL => {
-                    let inner = self.ast.exprs.operand(e);
-                    if matches!(
-                        self.ast.exprs.get(self.ignore_parens(inner)).kind(),
-                        ExprKind::BinaryOperator | ExprKind::ParenExpr
-                    ) {
-                        self.skip_constraint_roots(inner, roots, depth + 1, conjunct);
-                        return;
-                    }
-                }
-                _ => {}
-            }
+        let mut operands = Vec::with_capacity(roots.len());
+        for &e in exprs {
+            self.written_operands(e, 0, &mut operands);
         }
-        self.note_skipped_arm(e, conjunct);
-        let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));
-        if let Some(saved) = roots {
-            saved.push(RootSlot::short_circuited(lookups));
+        let mut last = None;
+        for (n, (&e, slot)) in (1..).zip(operands.iter().zip(roots)) {
+            if slot.tag != RootTag::NotReached {
+                last = Some((e, n));
+            } else if let Some((failed, number)) = last {
+                self.note_operand_behind(e, failed, number);
+            }
         }
     }
 

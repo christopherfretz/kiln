@@ -431,17 +431,22 @@ fn a_key_says_where_the_check_stopped() {
             &[],
             &[("hit", None)],
         ),
-        // A place outside the requires-expression is behind no stop.
+        // A place outside the requires-expression is behind that operand.
         (
             "stop_outside",
             concept("requires (T t) { T::nope; hit(t); } && Yes<Inj<T>>"),
             "sat:C@",
-            &["T#1"],
-            &[("hit", Some("T#1")), ("Yes", None)],
+            &["requires#1", "T#1"],
+            &[("hit", Some("T#1")), ("Yes", Some("requires#1"))],
         ),
     ];
+    stops_are(&programs);
+}
+
+/// Checks the places of each program with their stops, and the stops.
+fn stops_are(programs: &[Stopped<'_>]) {
     let mut wrong = String::new();
-    for (tag, text, of, want_stops, want) in &programs {
+    for (tag, text, of, want_stops, want) in programs {
         for level in [19, 22] {
             let (found, stops) = places_and_stops(tag, &format!("{COMMON}{text}\n"), level, of);
             let found: Vec<(&str, Option<&str>)> =
@@ -452,6 +457,133 @@ fn a_key_says_where_the_check_stopped() {
         }
     }
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// A place behind a false `&&` names the operand that made the conjunction
+/// false, with its number among the operands of the constraint as written.
+#[test]
+fn a_key_names_the_operand_that_failed() {
+    let head = "template <class T> concept No = sizeof(T) == 99;\n\
+                template <class T> concept No2 = sizeof(T) == 98;\n\
+                template <class T> concept Both = No2<T> && Yes<T>;\n\
+                #define FAILS(T) No<T>\n";
+    let of = |text: &str| format!("{head}{}", concept(text));
+    let f = |text: &str| format!("{head}{text}\nint f(...);\nint x = f(1);");
+    let programs: Vec<Stopped<'_>> = vec![
+        (
+            "operand_first",
+            of("No<T> && Yes<T> && sizeof(T) == 4"),
+            "sat:C@",
+            &["No#1"],
+            &[("Yes", Some("No#1")), ("sizeof", Some("No#1"))],
+        ),
+        (
+            "operand_second",
+            of("Yes<T> && No<T> && sizeof(T) == 4"),
+            "sat:C@",
+            &["No#2"],
+            &[("sizeof", Some("No#2"))],
+        ),
+        // Through parentheses; a negation is one operand.
+        (
+            "operand_not",
+            of("(Yes<T> && (!Yes<T>)) && sizeof(T) == 4"),
+            "sat:C@",
+            &["!#2"],
+            &[("sizeof", Some("!#2"))],
+        ),
+        // The last operand of a disjunction that does not hold.
+        (
+            "operand_or",
+            of("(No<T> || No2<T>) && Yes<T>"),
+            "sat:C@",
+            &["No2#2"],
+            &[("Yes", Some("No2#2"))],
+        ),
+        // Two operands that failed, each with a place behind it.
+        (
+            "operand_two",
+            of("((No<T> && Yes<T>) || No2<T>) && sizeof(T) == 4"),
+            "sat:C@",
+            &["No#1", "No2#3"],
+            &[("Yes", Some("No#1")), ("sizeof", Some("No2#3"))],
+        ),
+        // A concept-id is one operand, and the key of its concept has a
+        // number of its own.
+        (
+            "operand_concept",
+            of("Yes<T> && Both<T> && sizeof(T) == 4"),
+            "sat:C@",
+            &["Both#2"],
+            &[("sizeof", Some("Both#2"))],
+        ),
+        (
+            "operand_in_concept",
+            of("Yes<T> && Both<T> && sizeof(T) == 4"),
+            "sat:Both@",
+            &["No2#1"],
+            &[("Yes", Some("No2#1"))],
+        ),
+        // A place behind a true `||` is behind no failure.
+        (
+            "operand_true_or",
+            of("(Yes<T> || sizeof(T) == 4) && No<T> && sizeof(T) == 1"),
+            "sat:C@",
+            &["No#3"],
+            &[("sizeof", None), ("sizeof", Some("No#3"))],
+        ),
+        // A requirement, and an operand behind its expression.
+        (
+            "operand_requires",
+            of("Yes<T> && requires (T t) { T::nope; hit(t); } && sizeof(T) == 4"),
+            "sat:C@",
+            &["requires#2", "T#1"],
+            &[("hit", Some("T#1")), ("sizeof", Some("requires#2"))],
+        ),
+        // A fold is one operand; its first token is the parenthesis.
+        (
+            "operand_fold",
+            format!(
+                "{head}template <class... T> concept C = (No<T> && ...) && (sizeof...(T) == 2);\n\
+                  bool x = C<int, int>;"
+            ),
+            "sat:C@",
+            &["#1"],
+            &[("sizeof", Some("#1"))],
+        ),
+        // The operand that failed is written by a macro: its place is there.
+        (
+            "operand_macro",
+            of("FAILS(T) && sizeof(T) == 4"),
+            "sat:C@",
+            &["No#1"],
+            &[("sizeof", Some("No#1"))],
+        ),
+        // The constraint of a parameter, the clause behind the head and the
+        // trailing one, in this order.
+        (
+            "operand_parameter",
+            f("template <No T> requires Yes<T> int f(T) requires (sizeof(T) == 4);"),
+            "sat:f@",
+            &["No#1"],
+            &[("Yes", Some("No#1")), ("sizeof", Some("No#1"))],
+        ),
+        (
+            "operand_clause",
+            f("template <Yes T> requires Yes<T> && No<T> int f(T) requires (sizeof(T) == 4);"),
+            "sat:f@",
+            &["No#3"],
+            &[("sizeof", Some("No#3"))],
+        ),
+        (
+            "operand_trailing",
+            f("template <Yes T> requires Yes<T> int f(T) requires No<T> && (sizeof(T) == 4);"),
+            "sat:f@",
+            &["No#3"],
+            &[("sizeof", Some("No#3"))],
+        ),
+    ];
+    stops_are(&programs);
 }
 
 /// The concepts of the cases below, in which `G` has what `E` lacks.
