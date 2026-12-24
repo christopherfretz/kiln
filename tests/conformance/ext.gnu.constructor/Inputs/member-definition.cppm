@@ -1,6 +1,5 @@
-module;
-extern "C" int printf(const char*, ...);
 export module m;
+extern "C" int printf(const char*, ...);
 export template <class T> struct K {
   static void f();
   __attribute__((constructor(300))) static void b();

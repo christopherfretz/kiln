@@ -134,3 +134,47 @@ fn image_attributes_behave_as_replayed() {
     assert_eq!(checks, 3, "{}", irs[0]);
     assert!(irs[0] == irs[1], "sanitized IR differs between the image and the replay");
 }
+
+/// WP-4505: the attributes of a member function's out-of-class definition
+/// come from the image: the importer's instantiations are start-up functions
+/// with the definition's priorities, as when the source is replayed. The
+/// module is the one member-definition-module-run.cpp runs.
+#[test]
+fn image_carries_member_definition_attributes() {
+    const M: &str = include_str!(
+        "../../../tests/conformance/ext.gnu.constructor/Inputs/member-definition.cppm"
+    );
+    let d = scratch("image-member-definition-attrs");
+    std::fs::write(d.join("m.cppm"), M).unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import m;\nvoid (*volatile p)() = &K<int>::f;\ntemplate struct K<char>;\n",
+    )
+    .unwrap();
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let args = [
+        "-v",
+        "--target=x86_64-unknown-linux-gnu",
+        "-fmodule-file=m=m.pcm",
+        "-S",
+        "-emit-llvm",
+        "u.cpp",
+        "-o",
+        "u.ll",
+    ];
+    let mut irs = Vec::new();
+    for (flag, image) in [("-fkiln-bmi-image", true), ("-fno-kiln-bmi-image", false)] {
+        let stderr = ok(&d, &[&[flag][..], &args].concat());
+        let used = stderr.lines().any(|l| l == "note: imported 'm' from its declaration image");
+        assert_eq!(used, image, "{flag}:\n{stderr}");
+        irs.push(std::fs::read_to_string(d.join("u.ll")).unwrap());
+    }
+    let ctors = irs[0].lines().find(|l| l.starts_with("@llvm.global_ctors")).unwrap_or_default();
+    for (priority, function) in
+        [(200, "_ZNW1m1KIcE1bEv"), (65535, "_ZNW1m1KIcE1fEv"), (65535, "_ZNW1m1KIiE1fEv")]
+    {
+        let entry = format!("i32 {priority}, ptr @{function}");
+        assert!(ctors.contains(&entry), "{entry}\n{ctors}");
+    }
+    assert!(irs[0] == irs[1], "IR differs between the image and the replay");
+}
