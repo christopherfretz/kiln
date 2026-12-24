@@ -286,6 +286,7 @@ These flags are the exceptions: they are accepted and have no effect.
 | `-fdiagnostics-show-template-tree` | accepted; diagnostics are printed without the tree | [WP-901](BACKLOG.md) (deferred) |
 | `-f[no-]merge-all-constants` | accepted; a `const` local array or class is still copied to the stack (clang makes it a static global), which only shares less constant data | WP-1417 |
 | `-F <dir>` | warning; framework directories do not exist on Linux | — |
+| `-fno-lifetime-dse`, `-flifetime-dse=0`, `=1` (read only when the command's program is a GCC driver) | read and ignored, like GCC's options that only choose how code is generated. At `-O2` and above, for a replaced global `operator new` or `operator delete`, kiln does not do what the option asks for; where the call of the replacement is inlined, the result happens to be right. What the replacement wrote before the constructor, or the destructor wrote for it, can be lost, and such a program can crash, with the option as without it. A class's own functions and placement new are right. `-O1` and `-fno-builtin` avoid it. Details: spec/driver.md, "Options of a GCC driver's command" | WP-6267 |
 | `-fstack-usage`, `-m64`, `-pipe` and a few more | accepted silently; listed in spec/driver.md, "Codegen flags" (`-f[no-]common` takes effect in C, for tentative definitions) | — |
 
 `-ffat-lto-objects` is rejected: fat objects are [WP-899](BACKLOG.md).

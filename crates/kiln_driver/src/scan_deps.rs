@@ -395,9 +395,8 @@ fn scan_command(
         Some((compiler, rest)) => (compiler.as_str(), rest),
         None => ("", &[][..]),
     };
-    let mut args = if let Ok(expanded) =
-        crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process())
-    {
+    let expanded = crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process()).ok();
+    let mut args = if let Some(expanded) = &expanded {
         Args::parse_as_with_fallback_compat(compiler, &expanded.words, true, scanner_compat)
     } else {
         let mut args = Args::parse_as_with_fallback_compat(compiler, cargs, false, scanner_compat);
@@ -454,7 +453,11 @@ fn scan_command(
         Format::Full => {
             let base = base.to_string_lossy();
             results.units.push(Some(FullCommand {
-                context_hash: command_hash(&args, cargs, s.program_gcc.as_deref()),
+                context_hash: command_hash(
+                    &args,
+                    expanded.as_ref().map_or(cargs, |e| &e.words),
+                    s.program_gcc.as_deref(),
+                ),
                 named_module: match &s.unit {
                     Some((n, Some(_))) => Some(n.clone()),
                     _ => None,
@@ -519,26 +522,14 @@ fn resolve_executable(prog: &str) -> String {
         .map_or_else(|| prog.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
-/// The [`context_hash`] of `args`, parsed from `words`.
+/// The [`context_hash`] of `args`, parsed from `words`, without the options
+/// that were ignored ([`Args::gcc_ignored_options`]).
 fn command_hash(args: &Args, words: &[String], program_gcc: Option<&str>) -> String {
     let inputs: Vec<&str> = args.inputs.iter().map(|i| i.path.as_str()).collect();
-    context_hash(&without_ignored(words, &args.gcc_ignored_options), &inputs, program_gcc)
-}
-
-/// The words of a command without the options in `ignored`
-/// ([`Args::gcc_ignored_options`]).
-fn without_ignored(words: &[String], ignored: &[String]) -> Vec<String> {
-    let mut kept = Vec::new();
-    let mut words = words.iter().peekable();
-    while let Some(word) = words.next() {
-        let next = words.peek().filter(|_| word == "--param");
-        if next.is_some_and(|next| ignored.contains(&format!("{word} {next}"))) {
-            words.next();
-        } else if !ignored.contains(word) {
-            kept.push(word.clone());
-        }
-    }
-    kept
+    let ignored = &args.gcc_ignored_words;
+    let words = words.iter().enumerate().filter(|(at, _)| ignored.binary_search(at).is_err());
+    let words: Vec<String> = words.map(|(_, word)| word.clone()).collect();
+    context_hash(&words, &inputs, program_gcc)
 }
 
 /// The `clang-context-hash` of a command: commands that differ only in

@@ -893,6 +893,10 @@ pub struct Args {
     /// [`Self::argv`] (spec/driver.md "Options of a GCC driver's command",
     /// WP-6144).
     pub gcc_ignored_options: Vec<String>,
+    /// Where those options are in the words that were parsed (a launcher's
+    /// included), in ascending order. A word that is spelled like one can be
+    /// the value of another option.
+    pub gcc_ignored_words: Vec<usize>,
     /// Whether Clang's installed directory needs facts outside the
     /// canonical executable and invocation paths.
     pub clang_install_dir_option: Option<crate::compiler_identity::ClangInstallDirOption>,
@@ -1892,9 +1896,12 @@ impl Args {
         env: &crate::env::Environment,
         directory: &kiln_source::WorkDir,
     ) -> Args {
+        let words = argv.len();
         let compiler = split_launcher(argv0, argv);
         let launcher = compiler.is_some().then(|| argv0.to_owned());
         let (argv0, argv) = compiler.unwrap_or((argv0, argv));
+        // The words before the compiler's own ones.
+        let skipped = words - argv.len();
         let unexpanded_response_file =
             !response_files_expanded && crate::rsp::has_response_file(argv);
         let clang_cl_error =
@@ -1916,7 +1923,7 @@ impl Args {
             .find(|arg| matches!(arg.as_str(), "-canonical-prefixes" | "-no-canonical-prefixes"))
             .is_some_and(|arg| arg == "-no-canonical-prefixes");
         let clang_config = crate::clang_config::ConfigOptions::from_driver_argv(argv);
-        let (spliced, forwarded) =
+        let (spliced, forwarded, origins) =
             crate::codegen_flags::splice_preprocessor_args_with_origins(argv);
         let argv = spliced.as_slice();
         let mut a = Args {
@@ -2174,6 +2181,7 @@ impl Args {
             }
         }
         // The rest of kiln sees the command without them.
+        a.gcc_ignored_words = ignored.iter().map(|&at| skipped + origins[at]).collect();
         for at in ignored.into_iter().rev() {
             a.argv.remove(at);
         }

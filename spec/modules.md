@@ -1849,7 +1849,8 @@ build tools pass (spec/driver.md "Dependency scanning"):
   LLVM's two-space JSON layout. `clang-context-hash` is kiln's: the
   FNV-1a 64-bit hash of the kiln version, the GCC installation when the
   compile's program chose it (spec/driver.md "GCC installation",
-  WP-5681), and the compile's arguments without its inputs, `-o`, the
+  WP-5681), and the compile's arguments (a response file's words in its
+  place) without its inputs, `-o`, the
   dependency-file options and their values, and the options of GCC's that
   were ignored (spec/driver.md "Options of a GCC driver's command",
   WP-6144), printed in uppercase base 36,

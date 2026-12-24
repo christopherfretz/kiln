@@ -13,6 +13,8 @@ Every name gets one verdict, by the first rule below that applies:
   1. EXCLUDED     a family that can change what a program means, what the
                   front end sees, what two objects must agree on, or that asks
                   for something more than an object file                 -> no
+     KEPT         some forms or values of a name are refused for the same
+                  reason; the rules below decide about the others
   2. --help=c++, --help=c, --help=warnings list it: a language or a
      warning option                                                     -> no
   3. measured     `g++ <option>` predefines other macros than `g++`, or
@@ -28,13 +30,15 @@ The measurement runs for every option that rules 1 and 2 leave and rule 4 or 5
 would take. An option no compiler accepts in any form tried cannot be
 measured, and is not taken ("unmeasured").
 
-Usage: scripts/gen-gcc-options.py [--check] <arch>:<major>=<g++>...
+Usage: scripts/gen-gcc-options.py [--check] [--file=<table>] <arch>:<major>=<g++>...
   <arch> is x86 or arm, <major> the major version. The checked-in file is made
   from both architectures of GCC 13, 14, 15 and 16. A cross compiler that does
   not run here can be given as a script that starts it in an emulator
   (`qemu-aarch64 g++ -wrapper qemu-aarch64 "$@"`).
   --check: write nothing; compare the names, verdicts and forms of these
   compilers with the file, and fail when they differ or a name is not in it.
+  A verdict that needs the listing of a compiler that is not given is left out.
+  --file: that table, not the checked-in one.
 """
 
 import collections
@@ -62,12 +66,13 @@ EXCLUDED = [
      r"|signaling-nans|signed-zeros|single-precision-constant|trapping-math"
      r"|unsafe-math-optimizations|permitted-flt-eval-methods=)"
      r"|-m(80387|daz-ftz|fancy-math-387|fp-ret-in-387|fpmath=|fused-madd|hard-float|ieee-fp"
-     r"|low-precision-.*|partial-vector-fp-math|pc32|pc64|pc80|recip=?|soft-float)"),
+     r"|low-precision-.*|partial-vector-fp-math|pc32|pc64|pc80|recip=?|soft-float)"
+     r"|--param=aarch64-(double|float)-recp-precision="),
     # What is undefined, what traps and what a constant expression may do.
     ("semantics",
      r"-f(delete-null-pointer-checks|strict-enums|strict-overflow|trapv|unreachable-traps"
      r"|wrapv|wrapv-pointer|strict-volatile-bitfields|fuse-ops-with-volatile-access"
-     r"|zero-init-padding-bits=|check-new)"),
+     r"|zero-init-padding-bits=|check-new|isolate-erroneous-paths-dereference)"),
     ("exceptions",
      r"-f(asynchronous-unwind-tables|delete-dead-exceptions|exceptions|handle-exceptions"
      r"|non-call-exceptions|unwind-tables)"),
@@ -76,7 +81,8 @@ EXCLUDED = [
      r"-f(abi-version=|call-saved-|call-used-|fixed-|leading-underscore|pack-struct=?"
      r"|pcc-struct-return|reg-struct-return|short-enums|short-wchar|common|gnu-unique"
      r"|pic|PIC|pie|PIE|plt|tls-model=|visibility=|stack-limit.*|split-stack|trampolines"
-     r"|trampoline-impl=|sync-libcalls|whole-program|zero-initialized-in-bss)"
+     r"|trampoline-impl=|sync-libcalls|whole-program|zero-initialized-in-bss"
+     r"|min-function-alignment=)"
      r"|-m(128bit-long-double|16|32|64|96bit-long-double|abi=|address-mode=|align-data="
      r"|align-double|android|big-endian|bionic|cld|cmodel=|direct-extern-access"
      r"|fix-cortex-.*|general-regs-only|glibc|iamcu|incoming-stack-boundary="
@@ -127,6 +133,22 @@ EXCLUDED = [
     ("lto", r"-f(fat-lto-objects|lto=?|lto-incremental.*|lto-toplevel-asm-heuristics"
             r"|use-linker-plugin|use-ld=|link-libatomic|multiflags)"),
 ]
+
+# Rule 1 for a part of a name: the forms, or the values, that the rules below
+# decide about. The others are refused: a program can tell that kiln does not
+# do what they ask for (spec/driver.md has a line for each).
+KEPT = {
+    "-fallocation-dce": ["plain"],
+    "-ffinite-loops": ["plain"],
+    "-fisolate-erroneous-paths-attribute": ["no"],
+    "-fkeep-gc-roots-live": ["no"],
+    "-fmalloc-dce": ["plain"],
+    "-fmalloc-dce=": ["value=2"],
+    "-fstack-reuse=": ["value=all"],
+    "-ftoplevel-reorder": ["plain"],
+    "-ftree-loop-distribute-patterns": ["plain"],
+    "-funit-at-a-time": ["plain"],
+}
 
 # Rule 5: the options that neither listing of rule 4 has and that only choose
 # between two ways to compile the same program.
@@ -325,8 +347,9 @@ class Compiler:
             tried = tried[:12]
         if name.startswith("--param=") or not tried:
             tried = [*tried, *(n for n in NUMBERS if n not in tried)]
+        # Of a name in KEPT, each value counts for itself.
         for v in tried:
-            yield "value", name + v
+            yield f"value={v}" if name in KEPT else "value", name + v
 
 
 def excluded(name):
@@ -409,6 +432,8 @@ def classify(compilers):
     separate = [n for n in wanted if has(n, "separate")]
     assert not separate, separate
     for n, (forms, why) in measure(compilers, set(wanted)).items():
+        if n in KEPT:
+            forms = forms & set(KEPT[n])
         if why or not forms:
             verdict[n] = (False, set(), why or "unmeasured")
         else:
@@ -427,42 +452,49 @@ HEADER = """\
 # Every option of the listing of GCC 13, 14, 15 and 16 (x86-64 and AArch64) and
 # whether kiln reads and ignores it in a GCC driver's command (spec/driver.md
 # "Options of a GCC driver's command"). Columns: `ignored` or `refused`; the
-# rule that decided; the forms (`plain`, `no` for -fno- / -mno-, `value` for a
-# joined value, `-` when refused); the versions that list it for x86-64 and for
-# AArch64; the name without -fno- / -mno- and without a value.
+# rule that decided; the forms that are ignored (`plain`, `no` for -fno- /
+# -mno-, `value` for any joined value, `value=<v>` for that one only, `-` when
+# refused); the versions that list it for x86-64 and for AArch64; the name
+# without -fno- / -mno- and without a value.
 """
 
 
 def main():
     args = sys.argv[1:]
     check = "--check" in args
-    specs = [a for a in args if a != "--check"]
+    out = next((a.split("=", 1)[1] for a in args if a.startswith("--file=")), OUT)
+    specs = [a for a in args if a != "--check" and not a.startswith("--file=")]
     if not specs or any(a.startswith("-") for a in specs):
         sys.exit(__doc__)
     compilers = [Compiler(a) for a in specs]
     verdict = classify(compilers)
     rows = {}
     for n, (taken, forms, rule) in verdict.items():
-        order = [f for f in ("plain", "no", "value") if f in forms]
-        rows[n] = ("ignored" if taken else "refused", rule, ",".join(order) or "-",
+        rows[n] = ("ignored" if taken else "refused", rule,
+                   ",".join(sorted(forms, key=lambda f: (f != "plain", f))) or "-",
                    versions(compilers, n, "x86"), versions(compilers, n, "arm"), n)
     if not check:
-        with open(OUT, "w", encoding="utf-8") as f:
+        with open(out, "w", encoding="utf-8") as f:
             f.write(HEADER)
             f.writelines(" ".join(rows[n]) + "\n" for n in sorted(rows))
         return
     old = {}
-    for line in open(OUT, encoding="utf-8"):
+    for line in open(out, encoding="utf-8"):
         if not line.startswith("#"):
             row = tuple(line.split())
             old[row[5]] = row
+    given = {(c.arch, c.major) for c in compilers}
     bad = 0
     for n in sorted(rows):
         new, was = rows[n], old.get(n)
-        # Some of the compilers accept some of the forms.
+        # A compiler that is not given may list the name under another class,
+        # or accept a form that these do not. (Of the forms, the given ones
+        # accept some.)
+        elsewhere = was and {(arch, v) for arch, column in (("x86", was[3]), ("arm", was[4]))
+                             for v in column.split(",") if v != "-"} - given
         if was is None:
             print(f"not in the file: {' '.join(new)}")
-        elif new[0] != was[0] and new[1] != "unmeasured" and was[0] == "ignored":
+        elif was[0] == "ignored" != new[0] and not (elsewhere and new[1] in ("other", "unmeasured")):
             print(f"no longer safe to ignore: {' '.join(was)}: now {new[1]}")
         elif new[0] == "ignored" == was[0] and not set(new[2].split(",")) <= set(was[2].split(",")):
             print(f"another form: {' '.join(was)}: now {new[2]}")

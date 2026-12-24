@@ -2,9 +2,10 @@
 # Every option of the listing of GCC 13, 14, 15 and 16 (x86-64 and AArch64) and
 # whether kiln reads and ignores it in a GCC driver's command (spec/driver.md
 # "Options of a GCC driver's command"). Columns: `ignored` or `refused`; the
-# rule that decided; the forms (`plain`, `no` for -fno- / -mno-, `value` for a
-# joined value, `-` when refused); the versions that list it for x86-64 and for
-# AArch64; the name without -fno- / -mno- and without a value.
+# rule that decided; the forms that are ignored (`plain`, `no` for -fno- /
+# -mno-, `value` for any joined value, `value=<v>` for that one only, `-` when
+# refused); the versions that list it for x86-64 and for AArch64; the name
+# without -fno- / -mno- and without a value.
 refused output - 13,14,15,16 13,14,15,16 --completion=
 refused debug-info - 13,14,15,16 13,14,15,16 --debug
 refused output - 13,14,15,16 13,14,15,16 --dumpbase
@@ -17,8 +18,8 @@ refused opt-level - 13,14,15,16 13,14,15,16 --optimize
 refused output - 13,14,15,16 13,14,15,16 --output
 refused output - 13,14,15,16 13,14,15,16 --output=
 ignored param value - 13,14,15,16 --param=aarch64-autovec-preference=
-ignored param value - 13,14,15,16 --param=aarch64-double-recp-precision=
-ignored param value - 13,14,15,16 --param=aarch64-float-recp-precision=
+refused floating-point - - 13,14,15,16 --param=aarch64-double-recp-precision=
+refused floating-point - - 13,14,15,16 --param=aarch64-float-recp-precision=
 ignored param value - 14,15,16 --param=aarch64-ldp-alias-check-limit=
 ignored param value - 14,15,16 --param=aarch64-ldp-policy=
 ignored param value - 14,15,16 --param=aarch64-ldp-writeback=
@@ -507,7 +508,7 @@ ignored optimizer plain,no 13,14,15,16 13,14,15,16 -falign-labels
 ignored optimizer value 13,14,15,16 13,14,15,16 -falign-labels=
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -falign-loops
 ignored optimizer value 13,14,15,16 13,14,15,16 -falign-loops=
-ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fallocation-dce
+ignored optimizer plain 13,14,15,16 13,14,15,16 -fallocation-dce
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fallow-store-data-races
 refused diagnostics - 13,14,15,16 13,14,15,16 -fanalyzer
 refused diagnostics - 16 16 -fanalyzer-assume-nothrow
@@ -657,7 +658,7 @@ ignored optimizer plain,no 15,16 15,16 -fext-dce
 refused floating-point - 13,14,15,16 13,14,15,16 -ffast-math
 refused lto - 13,14,15,16 13,14,15,16 -ffat-lto-objects
 refused debug-info - 13,14,15,16 13,14,15,16 -ffile-prefix-map=
-ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ffinite-loops
+ignored optimizer plain 13,14,15,16 13,14,15,16 -ffinite-loops
 refused floating-point - 13,14,15,16 13,14,15,16 -ffinite-math-only
 refused abi - 13,14,15,16 13,14,15,16 -ffixed-
 refused floating-point - 13,14,15,16 13,14,15,16 -ffloat-store
@@ -739,11 +740,11 @@ ignored optimizer value 13,14,15,16 13,14,15,16 -fira-region=
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fira-share-save-slots
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fira-share-spill-slots
 refused other - 13,14,15,16 13,14,15,16 -fira-verbose=
-ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fisolate-erroneous-paths-attribute
-ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fisolate-erroneous-paths-dereference
+ignored optimizer no 13,14,15,16 13,14,15,16 -fisolate-erroneous-paths-attribute
+refused semantics - 13,14,15,16 13,14,15,16 -fisolate-erroneous-paths-dereference
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fivopts
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fjump-tables
-ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fkeep-gc-roots-live
+ignored optimizer no 13,14,15,16 13,14,15,16 -fkeep-gc-roots-live
 refused other - 13,14,15,16 13,14,15,16 -fkeep-inline-functions
 refused other - 13,14,15,16 13,14,15,16 -fkeep-static-consts
 refused other - 13,14,15,16 13,14,15,16 -fkeep-static-functions
@@ -776,8 +777,8 @@ refused output - 13,14,15,16 13,14,15,16 -flto-report
 refused output - 13,14,15,16 13,14,15,16 -flto-report-wpa
 refused lto - 16 16 -flto-toplevel-asm-heuristics
 refused lto - 13,14,15,16 13,14,15,16 -flto=
-ignored optimizer plain,no 15,16 15,16 -fmalloc-dce
-ignored optimizer value 15,16 15,16 -fmalloc-dce=
+ignored optimizer plain 15,16 15,16 -fmalloc-dce
+ignored optimizer value=2 15,16 15,16 -fmalloc-dce=
 refused floating-point - 13,14,15,16 13,14,15,16 -fmath-errno
 refused diagnostics - 13,14,15,16 13,14,15,16 -fmax-errors=
 refused output - 13,14,15 13,14,15 -fmem-report
@@ -786,7 +787,7 @@ refused other - 13,14,15,16 13,14,15,16 -fmerge-all-constants
 ignored chosen plain,no 13,14,15,16 13,14,15,16 -fmerge-constants
 refused debug-info - 13,14,15,16 13,14,15,16 -fmerge-debug-strings
 refused diagnostics - 13,14,15,16 13,14,15,16 -fmessage-length=
-ignored optimizer value 14,15,16 14,15,16 -fmin-function-alignment=
+refused abi - 14,15,16 14,15,16 -fmin-function-alignment=
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fmodulo-sched
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fmodulo-sched-allow-regmoves
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fmove-loop-invariants
@@ -934,7 +935,7 @@ refused hardening - 13,14,15,16 13,14,15,16 -fstack-protector
 refused hardening - 13,14,15,16 13,14,15,16 -fstack-protector-all
 refused hardening - 13,14,15,16 13,14,15,16 -fstack-protector-explicit
 refused hardening - 13,14,15,16 13,14,15,16 -fstack-protector-strong
-ignored optimizer value 13,14,15,16 13,14,15,16 -fstack-reuse=
+ignored optimizer value=all 13,14,15,16 13,14,15,16 -fstack-reuse=
 refused output - 13,14,15,16 13,14,15,16 -fstack-usage
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fstdarg-opt
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fstore-merging
@@ -954,7 +955,7 @@ refused language - 13,14,15,16 13,14,15,16 -fthreadsafe-statics
 refused output - 13,14,15 13,14,15 -ftime-report
 refused output - 13,14,15,16 13,14,15,16 -ftime-report-details
 refused abi - 13,14,15,16 13,14,15,16 -ftls-model=
-ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftoplevel-reorder
+ignored optimizer plain 13,14,15,16 13,14,15,16 -ftoplevel-reorder
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftracer
 refused abi - 14,15,16 14,15,16 -ftrampoline-impl=
 refused abi - 13,14,15,16 13,14,15,16 -ftrampolines
@@ -974,7 +975,7 @@ ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftree-dominator-opts
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftree-dse
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftree-forwprop
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftree-fre
-ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftree-loop-distribute-patterns
+ignored optimizer plain 13,14,15,16 13,14,15,16 -ftree-loop-distribute-patterns
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftree-loop-distribution
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftree-loop-if-convert
 ignored does-nothing plain,no 13,14,15,16 13,14,15,16 -ftree-loop-if-convert-stores
@@ -1008,7 +1009,7 @@ ignored does-nothing value 13,14,15,16 13,14,15,16 -ftree-vectorizer-verbose=
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -ftree-vrp
 refused hardening - 13,14,15,16 13,14,15,16 -ftrivial-auto-var-init=
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -funconstrained-commons
-ignored chosen plain,no 13,14,15,16 13,14,15,16 -funit-at-a-time
+ignored chosen plain 13,14,15,16 13,14,15,16 -funit-at-a-time
 refused semantics - 13,14,15,16 13,14,15,16 -funreachable-traps
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -funroll-all-loops
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -funroll-completely-grow-size

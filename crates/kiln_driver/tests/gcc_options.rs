@@ -64,7 +64,37 @@ fn run(program: &str, words: &[&str]) -> (i32, String) {
     (code, err.contents())
 }
 
+const LINKER: &str = "clang++-19";
+
+fn have_linker() -> bool {
+    let have = std::process::Command::new(LINKER).arg("--version").output().is_ok();
+    if !have {
+        eprintln!("skipping: no {LINKER}");
+    }
+    have
+}
+
 impl Host {
+    /// Compiles `<name>.cpp` for this machine to an object file.
+    fn object(&self, name: &str, words: &[&str]) -> String {
+        let source = text(&self.root.join(format!("{name}.cpp")));
+        let object = text(&self.root.join(format!("{name}.o")));
+        let words = [words, &["-c", &source, "-o", &object]].concat();
+        assert_eq!(run(&self.gxx, &words), (0, String::new()), "{words:?}");
+        object
+    }
+
+    /// What the program made of `objects` prints.
+    fn link_and_run(&self, objects: &[String]) -> String {
+        let program = self.root.join("program");
+        let mut link = std::process::Command::new(LINKER);
+        let linked = link.args(objects).arg("-o").arg(&program).status().unwrap();
+        assert!(linked.success(), "{objects:?}");
+        let output = std::process::Command::new(&program).output().unwrap();
+        assert!(output.status.success(), "{objects:?}: {:?}", output.status);
+        String::from_utf8(output.stdout).unwrap()
+    }
+
     /// Compiles the empty program without output.
     fn check(&self, program: &str, words: &[&str]) -> (i32, String) {
         run(program, &[&[TARGET, "-fsyntax-only", &*self.main], words].concat())
@@ -103,6 +133,8 @@ fn forms() {
         &["-fipa-pta", "-fno-ipa-pta", "-fipa-pta"],
         &["-minline-all-stringops", "-mno-inline-all-stringops", "-mstringop-strategy=libcall"],
         &["--param=inline-unit-growth=40", "--param=max-inline-insns-auto=5"],
+        &["-ffinite-loops", "-fstack-reuse=all", "-fmalloc-dce=2", "-ftoplevel-reorder"],
+        &["-fno-isolate-erroneous-paths-attribute", "-fno-keep-gc-roots-live"],
     ] {
         assert_eq!(host.ignored(words), words);
     }
@@ -142,6 +174,25 @@ fn still_unknown() {
         "-fcx-method=stdc",
         "-fkeep-inline-functions",
         "--param=ssp-buffer-size=4",
+        // A program can tell that kiln does not do what these ask for,
+        // though another form or value of the name is ignored.
+        "-fno-finite-loops",
+        "-fstack-reuse=none",
+        "-fstack-reuse=named_vars",
+        "-fno-toplevel-reorder",
+        "-fno-unit-at-a-time",
+        "-fno-allocation-dce",
+        "-fno-malloc-dce",
+        "-fmalloc-dce=1",
+        "-fno-tree-loop-distribute-patterns",
+        "-fisolate-erroneous-paths-attribute",
+        "-fisolate-erroneous-paths-dereference",
+        "-fno-isolate-erroneous-paths-dereference",
+        "-fkeep-gc-roots-live",
+        "-fmin-function-alignment=16",
+        // GCC lists these, and no rule takes them.
+        "-mdefault",
+        "-fno-live-patching",
     ] {
         let error = |program: &str| format!("{program}: error: unknown argument: '{option}'\n");
         for level in ["-fclang-compat=22", "-fclang-compat=19"] {
@@ -155,6 +206,13 @@ fn still_unknown() {
         err,
         "g++: error: unknown argument: '--param'\n\
          g++: error: no such file or directory: 'not-a-parameter=1'\n"
+    );
+    // A word handed to the preprocessor is no value.
+    let (_, err) = host.check(&host.gxx, &["--param", "-Wp,inline-unit-growth=4"]);
+    assert_eq!(
+        err,
+        "g++: error: argument to '--param' is missing (expected 1 value)\n\
+         g++: error: no such file or directory: 'inline-unit-growth=4'\n"
     );
     // At the end of the command the value is missing.
     let (_, err) = host.check(&host.gxx, &["--param"]);
@@ -222,13 +280,19 @@ fn known_options_come_first() {
     }
 }
 
+/// What `-v` adds for the one option whose promise is not always kept.
+const LIMIT: &str = "; see the limit in docs/KNOWN_ISSUES.md, \"Flags and attributes\"";
+
 /// `-v`'s lines for the ignored options.
 fn lines(verbose: &str) -> Vec<&str> {
     verbose
         .lines()
         .filter_map(|line| {
-            line.strip_prefix("GCC option '")?
-                .strip_suffix("' of the command's program read and ignored")
+            let (option, rest) = line.strip_prefix("GCC option '")?.split_once('\'')?;
+            let limit = rest.strip_prefix(" of the command's program read and ignored")?;
+            let wanted = if option == "-fno-lifetime-dse" { LIMIT } else { "" };
+            assert_eq!(limit, wanted, "{option}");
+            Some(option)
         })
         .collect()
 }
@@ -246,6 +310,9 @@ fn record() {
     let (_, without) = host.check(&host.gxx, &["-O2", "-v"]);
     let rest: Vec<&str> = err.lines().filter(|l| !l.starts_with("GCC option '")).collect();
     assert_eq!(rest, without.lines().collect::<Vec<_>>());
+
+    // `--version` says nothing about them.
+    assert_eq!(run(&host.gxx, &["--version", "-fgcse"]), run(&host.gxx, &["--version"]));
 
     let command = |words: &[&str]| strings(&[&[TARGET, &*host.main], words].concat());
     let args = Args::parse_as(&host.gxx, &command(&words));
@@ -376,6 +443,134 @@ fn a_context_hash_does_not_depend_on_them() {
     assert_eq!(hash(&["-fgcse", "-O2", "-fno-lifetime-dse", "-fgcse"]), without);
     assert_eq!(hash(&["--param", "inline-unit-growth=40", "-O2", "-fweb"]), without);
     assert_ne!(hash(&["-O1", "-fweb"]), without);
+    // A response file counts by its words.
+    let file = host.root.join("options.rsp");
+    fs::write(&file, "-O2 -fgcse").unwrap();
+    assert_eq!(hash(&[&format!("@{}", file.display())]), without);
+
+    // The value of another option can be spelled like one.
+    for (name, value) in [("-fgcse", 1), ("-fweb", 2)] {
+        fs::write(host.root.join(name), format!("#define A {value}\n")).unwrap();
+    }
+    fs::write(&host.main, "int main() { return A; }\n").unwrap();
+    let include =
+        |file: &str| hash(&["-I", &text(&host.root), "-include", file, "-fgcse", "-fweb"]);
+    assert_ne!(include("-fgcse"), include("-fweb"));
+    let with = |file: &str| hash(&["-I", &text(&host.root), "-include", file]);
+    assert_eq!(include("-fgcse"), with("-fgcse"));
+    // The same behind a launcher, and with words that become more or fewer.
+    let moved = ["-Wp,-DB,-DC", "-Xpreprocessor", "-DD"];
+    assert_eq!(hash(&[&moved[..], &["-fgcse"]].concat()), hash(&moved));
+}
+
+/// `-fno-lifetime-dse` keeps the stores before an object's constructor and
+/// those of its destructor. kiln's code does, for a class's own allocation
+/// functions and for storage the program gives. (Not for a replaced global
+/// `operator new` or `operator delete`: docs/KNOWN_ISSUES.md.)
+#[test]
+fn stores_around_a_lifetime() {
+    const COMMON: &str = r#"
+        using size_t = decltype(sizeof 0);
+        inline void *operator new(size_t, void *p) noexcept { return p; }
+        extern "C" int printf(const char *, ...);
+        extern "C" void *malloc(size_t);
+        extern "C" void free(void *);
+        struct Node { int kind, cleared, more[6]; Node(int k) { kind = k; }
+                      static void *operator new(size_t n); };
+        struct Dead { int pad[4], mark; Dead() { mark = 1; } ~Dead() { mark = 77; }
+                      static void *operator new(size_t n);
+                      static void *operator new(size_t, void *p) { return p; }
+                      static void operator delete(void *p); };
+        inline void *filled(size_t n) {
+            int *p = (int *)malloc(n);
+            for (size_t i = 0; i < n / 4; i++) p[i] = 5;
+            return p;
+        }
+    "#;
+    const USES: &str = r#"
+        __attribute__((noinline)) void drop(Dead *d) { delete d; }
+        __attribute__((noinline)) void end(Dead *d) { d->~Dead(); }
+        struct Base { int flag, count; Base() { count++; } };
+        struct Derived : Base { int z; Derived() { z = flag == 9 ? 1 : 2; } };
+        template <class T> __attribute__((noinline)) T *make(int *p) {
+            p[0] = 9;
+            p[1] = 41;
+            return new (p) T;
+        }
+        alignas(Dead) unsigned char buffer[sizeof(Dead)];
+        int main() {
+            Node *n = new Node(1);
+            printf("%d %d %s\n", n->cleared, n->more[5], n->cleared == 5 ? "yes" : "no");
+            drop(new Dead);
+            int storage[16];
+            Derived *d = make<Derived>(storage);
+            printf("%d %d %d\n", d->flag, d->count, d->z);
+            end(new (buffer) Dead);
+            printf("%d\n", ((int *)buffer)[4]);
+        }
+    "#;
+    const FUNCTIONS: &str = r#"
+        void *Node::operator new(size_t n) { return filled(n); }
+        void *Dead::operator new(size_t n) { return malloc(n); }
+        void Dead::operator delete(void *p) { printf("%d\n", ((int *)p)[4]); free(p); }
+    "#;
+    if !have_linker() {
+        return;
+    }
+    let host = host("gcc-options-lifetime");
+    let file = |name: &str| text(&host.root.join(name));
+    // The allocation functions in the same file and in another one.
+    fs::write(file("one.cpp"), [COMMON, FUNCTIONS, USES].concat()).unwrap();
+    fs::write(file("two.cpp"), [COMMON, USES].concat()).unwrap();
+    fs::write(file("more.cpp"), [COMMON, FUNCTIONS].concat()).unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for optimize in ["-O1", "-O2", "-O3"] {
+            for option in ["-fno-lifetime-dse", "-flifetime-dse=0"] {
+                let words = [level, optimize, option];
+                let more = host.object("more", &words);
+                for objects in
+                    [vec![host.object("one", &words)], vec![host.object("two", &words), more]]
+                {
+                    let output = host.link_and_run(&objects);
+                    assert_eq!(output, "5 5 yes\n77\n9 42 1\n77\n", "{words:?} {objects:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The known limit of the option (docs/KNOWN_ISSUES.md "Flags and
+/// attributes"), pinned as it is: g++ prints 77 with the option. WP-6267 is
+/// to make it 77 here too; then this test joins the one above.
+#[test]
+fn a_replaced_global_delete_loses_the_destructors_stores() {
+    const PROGRAM: &str = r#"
+        using size_t = decltype(sizeof 0);
+        extern "C" int printf(const char *, ...);
+        extern "C" void free(void *);
+        __attribute__((noinline)) void operator delete(void *p) noexcept {
+            printf("%d\n", ((int *)p)[4]);
+            free(p);
+        }
+        __attribute__((noinline)) void operator delete(void *p, size_t) noexcept {
+            printf("%d\n", ((int *)p)[4]);
+            free(p);
+        }
+        struct Dead { int pad[4], mark; Dead() { mark = 1; } ~Dead() { mark = 77; } };
+        __attribute__((noinline)) void drop(Dead *d) { delete d; }
+        int main() { drop(new Dead); }
+    "#;
+    if !have_linker() {
+        return;
+    }
+    let host = host("gcc-options-lifetime-limit");
+    fs::write(host.root.join("limit.cpp"), PROGRAM).unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (optimize, printed) in [("-O1", "77\n"), ("-O2", "1\n")] {
+            let object = host.object("limit", &[level, optimize, "-fno-lifetime-dse"]);
+            assert_eq!(host.link_and_run(&[object]), printed, "{level} {optimize}");
+        }
+    }
 }
 
 /// A `-MJ` fragment names kiln as its program, which does not know them.
@@ -391,6 +586,99 @@ fn a_fragment_leaves_them_out() {
         });
     assert_eq!(fragments[0], fragments[1]);
     assert!(fragments[0].contains("-fsyntax-only"), "{}", fragments[0]);
+}
+
+/// `scripts/gen-gcc-options.py --check` compares a table with compilers. Of
+/// some of the table's compilers it says nothing that needs the listing of
+/// the others. The compilers here are scripts.
+#[test]
+fn the_check_with_some_compilers() {
+    let host = host("gcc-options-check");
+    let python = |script_and_words: &[&str]| {
+        std::process::Command::new("python3").args(script_and_words).output()
+    };
+    if python(&["--version"]).is_err() {
+        eprintln!("skipping: no python3");
+        return;
+    }
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/gen-gcc-options.py");
+    // It lists `optimizers` and `common`, and an option that matches `macros`
+    // predefines another macro. 13 does not take `-fpicky`.
+    let compiler = |major: &str, optimizers: &str, common: &str, macros: &str| {
+        let list = |names: &str| {
+            let lines = names.split_whitespace().map(|name| format!("  {name}   Do it.\\n"));
+            format!("printf 'The following options are listed:\\n{}'", lines.collect::<String>())
+        };
+        let rejected = if major == "13" { "*never*|*picky*" } else { "*never*" };
+        let program = format!(
+            "#!/bin/sh\n\
+             case \"$*\" in\n\
+             --help=optimizers) {};;\n\
+             --help=common) {};;\n\
+             --help=*) ;;\n\
+             {rejected}) exit 1;;\n\
+             *-dM*) echo '#define A 1'; case \"$*\" in {macros}) echo '#define B 1';; esac;;\n\
+             *) for i in 1 2 3 4 5 6; do\n\
+             for j in 1 2 3 4 5 6; do echo \"probe.cpp: incomplete type $i\" >&2; done; done;;\n\
+             esac\n",
+            list(optimizers),
+            list(common),
+        );
+        let path = host.root.join(format!("cxx-{major}"));
+        install(&path, program.as_bytes());
+        format!("x86:{major}={}", path.display())
+    };
+    let table = host.root.join("table.txt");
+    let file = format!("--file={}", table.display());
+    let check = |compilers: &[&str]| {
+        let output = python(&[&[script, "--check", &file], compilers].concat()).unwrap();
+        (output.status.code(), String::from_utf8(output.stdout).unwrap())
+    };
+
+    // 14 lists as an optimizer what 13 lists otherwise.
+    let both = "-fboth -ffinite-loops -fstack-reuse=[all|none] -fpicky";
+    let old = compiler("13", &format!("{both} -fgone -fnever"), "-fmoved", "none");
+    let new = compiler("14", &format!("{both} -fmoved"), "-funknown", "none");
+    let made = python(&[script, &file, &old, &new]).unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let text = fs::read_to_string(&table).unwrap();
+    let rows: Vec<&str> = text.lines().filter(|line| !line.starts_with('#')).collect();
+    let expected = [
+        "ignored optimizer plain,no 13,14 - -fboth",
+        "ignored optimizer plain 13,14 - -ffinite-loops",
+        "ignored optimizer plain,no 13 - -fgone",
+        "ignored optimizer plain,no 13,14 - -fmoved",
+        "refused unmeasured - 13 - -fnever",
+        "ignored optimizer plain,no 13,14 - -fpicky",
+        "ignored optimizer value=all 13,14 - -fstack-reuse=",
+        "refused other - 14 - -funknown",
+    ];
+    assert_eq!(rows, expected);
+    assert_eq!(check(&[&old, &new]).0, Some(0));
+    for (one, names) in [(&old, 7), (&new, 6)] {
+        let clean = format!("{names} names of 1 compilers compared, 0 differences\n");
+        assert_eq!(check(&[one]), (Some(0), clean));
+    }
+
+    // What the given compilers alone decide is still found.
+    let changed = |optimizers: &str, common: &str, macros: &str| {
+        let (code, text) = check(&[&compiler("13", optimizers, common, macros)]);
+        (code, text.lines().next().unwrap().to_owned())
+    };
+    let all = format!("{both} -fgone -fnever");
+    let found = |line: &str| (Some(1), line.to_owned());
+    assert_eq!(
+        changed(&all, "-fmoved", "*-fno-both*"),
+        found("no longer safe to ignore: ignored optimizer plain,no 13,14 - -fboth: now macros")
+    );
+    assert_eq!(
+        changed(&format!("{both} -fnever"), "-fmoved -fgone", "none"),
+        found("no longer safe to ignore: ignored optimizer plain,no 13 - -fgone: now other")
+    );
+    assert_eq!(
+        changed(&format!("{all} -fadded"), "-fmoved", "none"),
+        found("not in the file: ignored optimizer plain,no 13 - -fadded")
+    );
 }
 
 /// The name of a row, for a word as GCC's `--help=<class>` lists it: the

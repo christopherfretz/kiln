@@ -19,21 +19,36 @@ fn is_code_generation(option: &str) -> bool {
     // The name ends with the first `=`, for a parameter with the second.
     let start = if option.starts_with("--param=") { "--param=".len() } else { 0 };
     let positive;
+    let mut value = None;
     let (name, form) = match option[start..].find('=') {
         Some(at) if start + at + 1 == option.len() => return false,
-        Some(at) => (&option[..=start + at], "value"),
+        Some(at) => {
+            value = Some(&option[start + at + 1..]);
+            (&option[..=start + at], "value")
+        }
         None if option.starts_with("-fno-") || option.starts_with("-mno-") => {
             positive = format!("{}{}", &option[..2], &option["-fno-".len()..]);
             (positive.as_str(), "no")
         }
         None => (option, "plain"),
     };
+    // `value` is every value, `value=<v>` that one.
+    let taken = |f: &str| f == form || value.is_some_and(|v| f.strip_prefix("value=") == Some(v));
     TABLE.lines().filter(|line| !line.starts_with('#')).any(|line| {
         let mut columns = line.split(' ');
         columns.next() == Some("ignored")
-            && columns.nth(1).is_some_and(|forms| forms.split(',').any(|f| f == form))
+            && columns.nth(1).is_some_and(|forms| forms.split(',').any(taken))
             && columns.nth(2) == Some(name)
     })
+}
+
+/// Whether `option`, one that is ignored, is a spelling of GCC's promise to
+/// keep the stores around an object's lifetime. It is the exception to the
+/// rule that no program can tell: kiln does not keep the promise for a
+/// replaced global `operator new` or `operator delete` (docs/KNOWN_ISSUES.md
+/// "Flags and attributes").
+pub(crate) fn has_limit(option: &str) -> bool {
+    matches!(option, "-fno-lifetime-dse" | "-flifetime-dse=0" | "-flifetime-dse=1")
 }
 
 /// What a GCC driver's command means by an option kiln does not know.
@@ -108,7 +123,10 @@ mod tests {
                     "plain" | "no" => !name.ends_with('='),
                     "value" => name.ends_with('='),
                     "-" => verdict == "refused",
-                    _ => false,
+                    _ => {
+                        name.ends_with('=')
+                            && form.strip_prefix("value=").is_some_and(|value| !value.is_empty())
+                    }
                 };
                 assert!(known && (verdict == "ignored") == (form != "-"), "{row:?}");
             }
@@ -124,6 +142,8 @@ mod tests {
             "-flifetime-dse=1",
             "--param=inline-unit-growth=40",
             "-mbranch-cost=3",
+            "-ffinite-loops",
+            "-fstack-reuse=all",
         ] {
             assert!(is_code_generation(ignored), "{ignored}");
         }
@@ -146,6 +166,13 @@ mod tests {
             "--param=made-up=1",
             "inline-unit-growth=40",
             "-mno-branch-cost=3",
+            "-fno-finite-loops",
+            "-fstack-reuse",
+            "-fstack-reuse=",
+            "-fstack-reuse=al",
+            "-fstack-reuse=all,",
+            "-fstack-reuse=value=all",
+            "-fstack-reuse=none",
             "ignored",
         ] {
             assert!(!is_code_generation(unknown), "{unknown}");

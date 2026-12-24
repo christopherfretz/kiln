@@ -890,10 +890,14 @@ pub fn splice_preprocessor_args(argv: &[String]) -> Vec<String> {
 
 /// Also mark words forwarded to Clang's preprocessor. These can affect
 /// Kiln's preprocessing arguments, but Clang's driver never sees them as
-/// its own configuration options.
-pub(crate) fn splice_preprocessor_args_with_origins(argv: &[String]) -> (Vec<String>, Vec<bool>) {
+/// its own configuration options. The third list has the index in `argv`
+/// that each word comes from (of its last part, if of two).
+pub(crate) fn splice_preprocessor_args_with_origins(
+    argv: &[String],
+) -> (Vec<String>, Vec<bool>, Vec<usize>) {
     let mut out = Vec::with_capacity(argv.len());
     let mut forwarded = Vec::with_capacity(argv.len());
+    let mut origins = Vec::with_capacity(argv.len());
     let mut it = argv.iter().peekable();
     while let Some(a) = it.next() {
         if let Some(list) = a.strip_prefix("-Wp,") {
@@ -912,8 +916,9 @@ pub(crate) fn splice_preprocessor_args_with_origins(argv: &[String]) -> (Vec<Str
             out.push(a.clone());
             forwarded.push(false);
         }
+        origins.resize(out.len(), argv.len() - it.len() - 1);
     }
-    (out, forwarded)
+    (out, forwarded, origins)
 }
 
 #[cfg(test)]

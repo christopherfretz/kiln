@@ -512,7 +512,13 @@ pub(crate) fn print_version(w: &mut dyn Write, tc: &Toolchain, args: &Args, verb
         let _ = writeln!(w, "GCC of the command's program '{}' not used: {reason}", args.argv0);
     }
     for option in args.gcc_ignored_options.iter().filter(|_| verbose) {
-        let _ = writeln!(w, "GCC option '{option}' of the command's program read and ignored");
+        let limit = if gcc_options::has_limit(option) {
+            "; see the limit in docs/KNOWN_ISSUES.md, \"Flags and attributes\""
+        } else {
+            ""
+        };
+        let _ =
+            writeln!(w, "GCC option '{option}' of the command's program read and ignored{limit}");
     }
     if verbose && let Some(g) = &tc.gcc {
         for c in &tc.gcc_candidates {

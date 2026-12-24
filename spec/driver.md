@@ -1575,8 +1575,11 @@ Tests: `crates/kiln_driver/tests/gcc_selection.rs`, and
 A compilation database written for g++ 13 has options that only GCC knows,
 such as `-fno-lifetime-dse` on every unit. When the command's program is a
 GCC driver, kiln reads and ignores those that only choose how GCC generates
-code, and records them. Under any other program nothing changes: they are
-`unknown argument`, as in Clang, at both levels.
+code, and records them. Under any other program nothing changes: kiln
+refuses each as `unknown argument`, at both levels. clang does not refuse
+all of them: some it knows itself, for others it warns that the optimization
+flag is not supported or that the argument is unused, and some it takes
+silently (`-funroll-loops`, `-fno-finite-loops`, `-falign-functions=`).
 
 **When.** All of these hold:
 
@@ -1586,7 +1589,8 @@ code, and records them. Under any other program nothing changes: they are
 - The table `crates/kiln_driver/src/gcc_options.txt` has the option as
   `ignored`, in the form it is written in: `plain`, `no` (`-fno-<x>`,
   `-mno-<x>`) or `value` (`<name>=<value>`). The value has to be there and is
-  not checked. The versions and the target do not matter: an option of any
+  not checked. `value=<v>` in the table is that one value only
+  (`-fstack-reuse=all`, not `-fstack-reuse=none`). The versions and the target do not matter: an option of any
   of the GCCs below is taken with every GCC driver.
 - The program is a GCC driver: "Which programs" of "GCC installation" says
   so, whether its installation is then used or not. Its file is looked at
@@ -1604,7 +1608,8 @@ response file are.
 
 **Which options.** An option is ignored when it only chooses between ways to
 compile the same program, and never when it can change what the program means
-or what the front end sees. `scripts/gen-gcc-options.py` gives each name of
+or what the front end sees, except the one named under "The exception" below.
+`scripts/gen-gcc-options.py` gives each name of
 GCC's listing one verdict, by the first of these that applies:
 
 1. A family that is written down in the script is `refused`. The table names
@@ -1621,17 +1626,57 @@ GCC's listing one verdict, by the first of these that applies:
    values, exception specifications, feature tests). So is one that no GCC
    accepted when it was measured.
 4. An option that `--help=optimizers` or `--help=params` lists is `ignored`,
-   and so is one that every GCC with it says does nothing.
+   and so is one that every GCC with it says does nothing. Of ten names only
+   some forms or values are (`KEPT` in the script, "Forms that are refused").
 5. The options chosen by name in the script are `ignored`: 45 that GCC
    lists only under `common` or `target`, such as `-fvect-cost-model` and
    `-mbranch-cost=`.
 6. Every other one is `refused`.
 
 A refused option that kiln does not know stays an error with every program.
-An option that asks GCC to assume less (`-fno-lifetime-dse`,
-`-fno-aggressive-loop-optimizations`) is ignored like the others: kiln's
-optimizer has its own options for that, which kiln knows, such as
-`-fno-strict-aliasing`.
+**Forms that are refused.** An option is refused when it withdraws an
+assumption that kiln makes, or promises something that a program can observe,
+and kiln does not do it. A difference in size, speed or a dump does not count,
+nor does an option that only turns off a pass whose assumption has an option
+of its own that kiln knows (`-fno-tree-vrp`: signed overflow, `-fwrapv`).
+
+| Refused | What a program can observe |
+|---|---|
+| `-fno-finite-loops` | a loop without an effect does not end; kiln removes it |
+| `-fstack-reuse=` other than `all` | an object is read after its scope, or after the full-expression of a temporary; kiln reuses its storage |
+| `-fno-toplevel-reorder`, `-fno-unit-at-a-time` | variables and top-level `asm` keep the order they are written in; kiln emits the `asm` first |
+| `-fno-allocation-dce` | a replaced `operator new` counts a call whose result is not used; kiln removes the call |
+| `-fno-malloc-dce`, `-fmalloc-dce=0`, `=1` | the same for `malloc`, and its failure is seen |
+| `-fno-tree-loop-distribute-patterns` | a loop in the program's own `memset` stays a loop; kiln makes it a call of `memset` |
+| `-fisolate-erroneous-paths-attribute` | a null argument for a `nonnull` parameter traps; kiln goes on |
+| `-f[no-]isolate-erroneous-paths-dereference` | whether a null dereference or a division by zero traps, and what runs before; kiln does neither as GCC |
+| `-fkeep-gc-roots-live` | a garbage collector finds a pointer to the start of each object |
+| `-fmin-function-alignment=` | the address of a function |
+| `--param=aarch64-double-recp-precision=`, `--param=aarch64-float-recp-precision=` | how exact an approximated division is |
+
+An option that asks GCC to assume less stays `ignored` where kiln does not
+make the assumption: `-fno-aggressive-loop-optimizations` and
+`-fno-ipa-strict-aliasing`. An option that kiln implements is not
+looked up in the table (`-fno-strict-aliasing`).
+
+**The exception.** `-fno-lifetime-dse` (`-flifetime-dse=0`, and `=1` for the
+first half) is ignored, though kiln does not always do what it asks for. The
+option keeps the stores to an object's storage from before its constructor and those
+of its destructor, which are dead by the language. Whole builds have it on
+every unit, and refusing it would refuse all their commands. kiln keeps such
+stores for a class's own `operator new` and `operator delete`, in the same
+file or in another one, for placement new, and for a destructor whose storage
+is read afterwards.
+
+At `-O2` and above, for a replaced global `operator new` or
+`operator delete`, kiln does not do what the option asks for; where the call
+of the replacement is inlined, the result happens to be right.
+LLVM takes the storage from `operator new` as uninitialized, so a member that
+no constructor sets has no value though the replacement filled it, and such a
+program can crash. It takes stores before `operator delete` as dead. The
+language gives these programs no meaning, and kiln treats them the same with
+and without the option, as clang does. `-v` names the limit for this option,
+[KNOWN_ISSUES.md](../docs/KNOWN_ISSUES.md) has it, and WP-6267 is to remove it.
 
 **Where the table comes from.** The names are what these commands list, for
 GCC 13, 14, 15 and 16, each for x86-64 and for AArch64:
@@ -1652,6 +1697,10 @@ scripts/gen-gcc-options.py x86:13=g++-13 x86:14=g++-14 ... arm:16=<g++>
 scripts/gen-gcc-options.py --check x86:14=g++-14
 ```
 
+With some of them, `--check` leaves out a verdict that depends on the listing
+of one that is not given: another version can list as an optimizer option
+what this one lists only under `common`.
+
 The test `every_listed_option_is_classified` asks the installed GCCs and the
 one `KILN_GCC` names for their listings, and fails for a name that has no row.
 
@@ -1664,6 +1713,9 @@ for each
 ```
 GCC option '<option>' of the command's program read and ignored
 ```
+
+and adds `; see the limit in docs/KNOWN_ISSUES.md, "Flags and attributes"` for
+the exception above.
 
 There is no warning. `Args::argv` does not have these options, so nothing
 else depends on them: precompiled headers, modules and the exact path

@@ -560,6 +560,7 @@ fn excluded(args: &Args) -> Args {
         argv0: d.argv0,
         launcher: d.launcher,
         gcc_ignored_options: d.gcc_ignored_options,
+        gcc_ignored_words: d.gcc_ignored_words,
         program: d.program,
         version: d.version,
         verbose: d.verbose,
