@@ -1,0 +1,61 @@
+# Programs that use libstdc++ in the GNU dialect (WP-5911)
+
+Each file is a small program that uses one public header, or a few that belong
+together, and prints what it computed. The `instantiate-*.cpp` files hold
+explicit instantiations instead, which compile every member of a template. All
+of them compile with `-std=gnu++23 -stdlib=libstdc++ -fPIC`: the GNU dialect
+leaves out `__STRICT_ANSI__`, so libstdc++ takes its extension paths
+(`__int128` and `__float128` as arithmetic types, `<ext/...>`, `<tr1/...>`).
+The expected output is the output of g++ 13.
+
+A header can pass a sweep that only includes it (`cargo xtask libstdcxx`) and
+still fail in a program that uses it. These programs find that.
+
+## Running them
+
+```
+cargo build --release -p kiln_driver
+cargo xtask test --compiler <release kiln++> tests/header-use
+```
+
+`cargo xtask stress` runs them too, with the other stress suites. Use a
+release kiln: compiling them takes about 180 seconds of CPU time with one, and
+about 13 times as long with a debug build.
+
+**CI does not run this directory.** 15 more programs of the same set are in
+`tests/conformance/` as `<section>/gnu23-*.cpp`, and every CI run takes those.
+
+## What was measured, and what was not
+
+- Libraries: libstdc++ 13, 14 and 16.1 as installed, where every program is
+  compiled, linked and run; and libstdc++ 13 in a vendor toolset layout (a GCC
+  toolchain under a sysroot), where the programs are only compiled. CI's images
+  have libstdc++ 14 and 16.1, not 13.
+- A few outputs differ between these libraries, for example the values that a
+  distribution draws or the shortest digits of a `std::float16_t`. The programs
+  check a property there that holds for all of them, not the value.
+- **Everything was measured on x86-64. No program was run on aarch64.** These
+  19 programs of the set depend on the format of `long double`, on `__int128`
+  or on `__float128`, so their output on aarch64 is unknown. They carry
+  `requires: target-x86_64`: unmeasured there, not passing:
+  `bfloat16-limits`, `float128-cmath`, `float128-format`, `float128-limits`,
+  `float128-misc`, `float16-limits`, `float32-builtin-limits`,
+  `gnu-cstdlib128`, `gnu-extnumeric`, `gnu-format-ld`, `gnu-format128`,
+  `gnu-iota128`, `gnu-random-int128`, `gnu-stdfloattypes`, `gnu-traitsf128`,
+  `limits`, `numbers`, and in `tests/conformance/` `gnu23-float128-charconv`
+  and `gnu23-gnu-charconv128`.
+- `<experimental/simd>` has no program yet: kiln does not compile it. Its
+  programs are added after WP-5928.
+- `<experimental/contract>` has none either: GCC 16.1 no longer has the header.
+- Clang rejects 19 of the 161 programs of the set. Most need the extended
+  floating-point types (`std::float16_t` and the others), which it does not
+  have. Each says so in a `skip(clang)` line.
+
+## Adding a program
+
+Write the output of g++ 13 into `stdout:` lines, or into a file under `Inputs/`
+when it has blanks at the end of a line. Check that g++ 14 and 16.1 print the
+same. Print nothing that depends on the time, the address space or the host.
+A static library goes into `args:` as
+`-Wl,--whole-archive,-lstdc++exp,--no-whole-archive`, because `args:` comes
+before the source file on the command line.
