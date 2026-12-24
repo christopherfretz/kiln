@@ -18,6 +18,11 @@ const CONCEPT2: &str = "template<class T, class U> concept D = sizeof(T) == size
 const ADL: &str = "namespace n { struct A {}; int hit(A); }\n";
 
 fn dump(dir: &Path, std: &str, level: &str, extra: &[&str], file: &str) -> String {
+    run(dir, std, level, extra, file).0
+}
+
+/// The standard output and the standard error of a dump.
+fn run(dir: &Path, std: &str, level: &str, extra: &[&str], file: &str) -> (String, String) {
     let out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
         .current_dir(dir)
         .env("KILN_VERIFY_WRITTEN_REFS", "1")
@@ -30,7 +35,13 @@ fn dump(dir: &Path, std: &str, level: &str, extra: &[&str], file: &str) -> Strin
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{file} at {std}, level {level}:\n{stderr}");
-    String::from_utf8(out.stdout).unwrap()
+    (String::from_utf8(out.stdout).unwrap(), stderr.into_owned())
+}
+
+/// The dump of `file` at C++20, level 22, and what `-v` says of the files that
+/// the compiler read.
+fn noted(dir: &Path, extra: &[&str], file: &str) -> (String, String) {
+    run(dir, "c++20", "22", &[&["-v"], extra].concat(), file)
 }
 
 /// `text` without its `@line:column` and `@file:line:column` marks.
@@ -990,6 +1001,7 @@ fn a_constraint_that_selects_without_a_token_is_not_certified() {
         constexpr const int *end(const R &r) { return r.d + 2; } }\n\
         struct Y { constexpr operator bool() const { return true; } }; struct Z {};\n\
         struct I { constexpr I() {} constexpr I(int) {} }; struct G { int a, b; };\n\
+        struct N { constexpr operator int() const { return 3; } };\n\
         template<class T> struct X { char c; }; template<class T> struct X<T *> { char c[9]; };\n";
     // Clause, an argument that satisfies it, one that does not.
     let cases = [
@@ -1005,6 +1017,13 @@ fn a_constraint_that_selects_without_a_token_is_not_certified() {
         ("requires (int (*p)[sizeof(decltype(U(1)))]) { p; }", "I", "Z"),
         ("(__is_constructible(U, int))", "I", "Z"),
         ("(__is_convertible(U, bool))", "Y", "Z"),
+        // A bound that converts a class.
+        ("(sizeof(char[U{}]) == 3)", "N", "Z"),
+        ("(sizeof(char[int(U{})]) == 3)", "N", "Z"),
+        ("(sizeof(long[U{}]) == 24)", "N", "Z"),
+        ("(sizeof(int[2][U{}]) == 24)", "N", "Z"),
+        ("(sizeof(void (*)(char (&)[U{}])) == 8)", "N", "Z"),
+        ("(sizeof(char (G::*)[U{}]) == 8)", "N", "Z"),
         ("(sizeof(U) > 1)", "X<int *>", "X<int>"),
         ("(alignof(U) == 1 && sizeof(U[2]) > 2)", "X<int *>", "X<int>"),
     ];
@@ -1100,6 +1119,10 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
         "sizeof(T[2]) > 0 && alignof(T &) > 0",
         "__is_base_of(B, T)",
         "__is_empty(T) || true",
+        // An array whose bound depends on the parameter is one of its
+        // element: the bound is an expression, which is looked at by itself.
+        "sizeof(T[2][sizeof(T)]) > 0 && alignof(T[][sizeof(T)]) > 0",
+        "!__is_empty(T[sizeof(T)])",
     ];
     for (i, read) in reads.into_iter().enumerate() {
         let concept = format!("template<class T> concept C = ({read});");
@@ -1111,6 +1134,11 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
         ("template<class T> concept C = sizeof(T) == 8;", "X<int *> *", false),
         ("template<class T> concept C = !__is_empty(T);", "X<int *> *", false),
         ("template<class T> concept C = sizeof(T) > 8;", "X<int *> &", true),
+        ("template<class T> concept C = sizeof(T[2][sizeof(T)]) == 32;", "int", false),
+        ("template<class T> concept C = sizeof(void (*)(T (&)[sizeof(T)])) == 8;", "D", false),
+        ("template<class T> concept C = sizeof(void (*)(T (&)[sizeof(T)])) == 8;", "XA", true),
+        ("template<class T> concept C = sizeof(char (A::*)[sizeof(T)]) == 8;", "D", false),
+        ("template<class T> concept C = sizeof(char (A::*)[sizeof(T)]) == 8;", "XA", true),
         // A closure made in a function template: only its context says so.
         ("template<class T> concept C = sizeof(T) > 0;", "Z", true),
         // The second operand is the one that has to be complete.
@@ -1121,6 +1149,18 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
         ("template<class T, class U> concept C = sizeof(U) > 0;", "D, X<int *>", true),
         ("template<class... T> concept C = ((sizeof(T) > 0) && ...);", "D, D", false),
         ("template<class... T> concept C = ((sizeof(T) > 0) && ...);", "D, X<int *>", true),
+        ("template<class... T> concept C = ((sizeof(char[sizeof(T)]) > 0) && ...);", "D, A", false),
+        ("template<class... T> concept C = ((sizeof(char[sizeof(T)]) > 0) && ...);", "D, XA", true),
+        (
+            "template<class... T> concept C = sizeof(void (*)(char (&...p)[sizeof(T)])) == 8;",
+            "D, A",
+            false,
+        ),
+        (
+            "template<class... T> concept C = sizeof(void (*)(char (&...p)[sizeof(T)])) == 8;",
+            "D, XA",
+            true,
+        ),
     ];
     for (concept, args, selects) in cases {
         concept_selects("finished-one", types, concept, args, selects);
@@ -1476,6 +1516,111 @@ fn trait_cases(name: &str, types: &str, cases: &[(&str, &str, bool, bool)], part
     }
 }
 
+/// Each clause names nothing, or only the member that `typename T::type`
+/// finds, and what it selects depends on a definition that its key does not
+/// name: another one flips the answer, and the key counts a lookup on both
+/// sides (WP-5645). Before, each of these keys and every alias that asks for
+/// it was certified on both sides.
+#[test]
+fn a_selection_that_another_definition_flips_is_not_certified() {
+    let cases = [
+        ("noexcept(T())", "Plain", 0),
+        ("noexcept(T())", "Ctor<int>", 0),
+        ("requires { { T() } noexcept; }", "Plain", 0),
+        ("requires { { T() } noexcept; }", "Ctor<int>", 0),
+        ("__is_layout_compatible(T, Two<int>)", "Two<char>", 0),
+        ("requires { T{{1, 2}, 3}; }", "Init<int>", 0),
+        ("requires { false ? T() : C(); }", "int", 0),
+        ("requires (T a) { false ? a : C(); }", "int", 0),
+        ("__is_base_of(M, typename T::type)", "Member", 1),
+    ];
+    for (clause, arg, rows) in cases {
+        flips(clause, arg, |alias, concept, unsatisfied, text| {
+            assert_eq!(alias, "rows=0 unaccounted=0 cert=0", "{clause}: {text}");
+            let counted = format!("rows={rows} unaccounted=1{unsatisfied} cert=0");
+            assert_eq!(concept, Some(&counted[..]), "{clause}: {text}");
+            assert!(text.contains("key=alias:F delegation=sat:K\n"), "{clause}: {text}");
+        });
+    }
+}
+
+/// Known gap, WP-5834: a class written outside templates counts nothing as
+/// the argument itself, although a base of it is made from a template, whose
+/// specialization flips the answer. The alias is certified on both sides, as
+/// it was before WP-5645.
+#[test]
+fn a_base_made_from_a_template_is_not_counted_yet() {
+    flips("__is_base_of(M, T)", "Derived", |alias, concept, _, text| {
+        assert_eq!((alias, concept), ("rows=0 unaccounted=0 cert=1", None), "{text}");
+    });
+}
+
+/// Asks the concept `K = clause` of `arg` through the alias `F`, with two sets
+/// of definitions between which the answer flips (a static assertion checks
+/// it), at both levels. `check` is given the head lines of the two keys, the
+/// outcome that the concept's shows, and the dump without places and
+/// arguments.
+fn flips(clause: &str, arg: &str, check: impl Fn(&str, Option<&str>, &str, &str)) {
+    const TYPES: &str = "\
+template<class T, T V> struct IC { static constexpr T value = V; };
+struct M {}; struct O {};
+template<class T> struct Two { int i, j; };
+template<class T> struct Init { int a[2]; int b; };
+template<class T> struct Base : M {};
+#ifdef FLIP
+template<class T> struct Ctor { int i; Ctor() {} };
+template<> struct Two<char> { int i; char j; };
+template<> struct Init<int> { int b; };
+template<> struct Base<int> : O {};
+#else
+template<class T> struct Ctor { int i; };
+#endif
+struct Plain : Ctor<int> {}; struct Derived : Base<int> {}; struct Member { using type = Derived; };
+struct C {
+  template<class T, class = typename T::nope> C(T);
+#ifdef FLIP
+  C(int) = delete;
+#else
+  C(int);
+#endif
+  C() = default;
+};
+";
+    let dir = scratch("constraint-accounts-flips");
+    let source = format!(
+        "{TYPES}template<class T> concept K = {clause};\n\
+         template<class T> using F = IC<bool, K<T>>;\nstatic_assert(F<{arg}>::value == HOLDS);\n"
+    );
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    for level in ["22", "19"] {
+        for (defines, unsatisfied) in
+            [(&["-DHOLDS=true"][..], ""), (&["-DHOLDS=false", "-DFLIP"], " unsatisfied")]
+        {
+            let text = dump(&dir, "c++20", level, defines, "a.cpp");
+            // Without `<arguments>`: each of the two templates has one key.
+            let mut lines = String::new();
+            for line in unplaced(&text).lines().filter(|l| l.starts_with("keys  key=")) {
+                let mut depth = 0;
+                lines.extend(line.chars().filter(|&c| {
+                    depth += i32::from(c == '<');
+                    let kept = depth == 0;
+                    depth -= i32::from(c == '>');
+                    kept
+                }));
+                lines.push('\n');
+            }
+            let head = |key: &str| {
+                let start = format!("keys  key={key} rows=");
+                let mut found = lines.lines().filter(|l| l.starts_with(&start));
+                let head = found.next().map(|l| &l[start.len() - "rows=".len()..]);
+                assert_eq!(found.next(), None, "{clause}: {lines}");
+                head
+            };
+            check(head("alias:F").expect(&lines), head("sat:K"), unsatisfied, &lines);
+        }
+    }
+}
+
 /// The arguments of a key name a specialization, not what completing it looks
 /// up: another `Tr` gives `Y` another base and flips the answer, and the key
 /// reaches no record of that lookup.
@@ -1667,6 +1812,20 @@ fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
                 assert_eq!(written, (head, true), "`{clause}` with {arg}");
             }
         }
+    }
+}
+
+/// `operator new` has a row, which is a name beside the conversion of the
+/// bound. In a written template-head that conversion is not counted
+/// (WP-5788), as before WP-5645; in the other forms it is.
+#[test]
+fn a_converted_bound_in_a_new_expression_is_counted_beside_operator_new() {
+    let types = "struct N { constexpr operator int() const { return 3; } };\n";
+    let clause = "requires { new char[2][U{}]; }";
+    let [written, forms @ ..] = four_forms("new-bound", types, clause, "N");
+    assert_eq!(written, ("rows=1 unaccounted=0 cert=1".to_owned(), true));
+    for found in forms {
+        assert_eq!(found, ("rows=1 unaccounted=1 cert=0".to_owned(), false));
     }
 }
 
@@ -2342,13 +2501,18 @@ fn accounts_are_carried_by_a_pch_and_a_module() {
     );
     let on = "-fkiln-written-ref-keys";
     build(&dir, &[on, "-x", "c++-header", "h.h", "-o", "on.pch"]);
-    assert_eq!(carried_keys(&dump(&dir, "c++20", "22", &from_pch("on.pch"), "use.cpp")), text);
+    let (pch, notes) = noted(&dir, &from_pch("on.pch"), "use.cpp");
+    assert!(notes.contains("'on.pch': snapshot matches; restoring it"), "{notes}");
+    assert_eq!(carried_keys(&pch), text);
     build(&dir, &[on, "--precompile", "m.cppm", "-o", "m.pcm"]);
     build(&dir, &[on, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "image.pcm"]);
     for (file, image) in [("m.pcm", None), ("image.pcm", Some("-fkiln-bmi-image"))] {
         let file = format!("-fmodule-file=m={file}");
         let extra: Vec<&str> = std::iter::once(file.as_str()).chain(image).collect();
-        assert_eq!(carried_keys(&dump(&dir, "c++20", "22", &extra, "import.cpp")), text, "{file}");
+        let (imported, notes) = noted(&dir, &extra, "import.cpp");
+        let from_image = notes.contains("imported 'm' from its declaration image");
+        assert_eq!(from_image, image.is_some(), "{file}: {notes}");
+        assert_eq!(carried_keys(&imported), text, "{file}");
     }
 }
 
