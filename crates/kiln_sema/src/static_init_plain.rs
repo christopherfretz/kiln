@@ -18,7 +18,7 @@ use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::lambda::CaptureDefault;
 use kiln_ast::static_init::{NotPlain, StaticInit, StaticPlain};
 use kiln_ast::templates::{SpecKind, is_template_kind};
-use kiln_ast::types::{BuiltinType, TypeView};
+use kiln_ast::types::{BuiltinType, TypeOfOperand, TypeView};
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -159,6 +159,7 @@ impl Sema<'_, '_> {
         if invalid || tls != TlsKind::None {
             return OTHER;
         }
+        self.plain_bounds(ty, true, holder, 0, memo)?;
         let Some(e) = init else {
             // Zero-initialization only. A variable read back from a module
             // image can have a value and no initializer.
@@ -266,7 +267,7 @@ impl Sema<'_, '_> {
                 let v = value.and_then(|c| self.const_int(c));
                 v.map_or(OTHER, |v| self.plain_int(v, ty, OTHER))
             }
-            ExprKind::UnaryExprOrTypeTraitExpr => self.plain_trait(e, ty),
+            ExprKind::UnaryExprOrTypeTraitExpr => self.plain_trait(e, ty, reader, depth, memo),
             // The operands' reason comes first; the operation has none of
             // its own but its value.
             ExprKind::UnaryOperator if floating => {
@@ -306,14 +307,28 @@ impl Sema<'_, '_> {
     }
 
     /// `sizeof` of a type or expression, `alignof` of a type.
-    fn plain_trait(&mut self, e: ExprId, ty: QualType) -> Answer {
+    fn plain_trait(
+        &mut self,
+        e: ExprId,
+        ty: QualType,
+        reader: DeclId,
+        depth: u32,
+        memo: &mut PlainMemo,
+    ) -> Answer {
         let named = self.ast.exprs.trait_type_arg(e);
         let kind = self.ast.exprs.trait_kind(e);
         let operand = match (kind, named) {
-            (TraitKind::SizeOf | TraitKind::AlignOf, Some(t)) => t,
+            (TraitKind::SizeOf | TraitKind::AlignOf, Some(t)) => {
+                self.plain_bounds(t, false, reader, depth, memo)?;
+                t
+            }
             (TraitKind::SizeOf, None) => {
                 let Some(x) = self.ast.exprs.first_child(e, &self.ast.lists) else { return OTHER };
-                self.ast.exprs.get(x).ty()
+                let t = self.ast.exprs.get(x).ty();
+                if !self.has_constant_bounds(x) {
+                    self.plain_bounds(t, false, reader, depth, memo)?;
+                }
+                t
             }
             _ => return OTHER,
         };
@@ -323,12 +338,114 @@ impl Sema<'_, '_> {
         } else {
             operand
         };
-        if matches!(self.ast.types.canonical_view(operand), TypeView::VariableArray { .. }) {
-            return OTHER;
-        }
         let Some((size, align)) = self.query_type_size_align(operand) else { return OTHER };
         let v = if kind == TraitKind::SizeOf { size } else { align };
         self.plain_int(i128::from(v), ty, OTHER)
+    }
+
+    /// Whether glvalue `e` is an array that no compiler can take for one of
+    /// variable length: an object of static storage duration, a data member,
+    /// a string literal, or an element of one. The bound of each has to be a
+    /// constant expression.
+    fn has_constant_bounds(&self, e: ExprId) -> bool {
+        let mut e = e;
+        loop {
+            match self.ast.exprs.get(e).kind() {
+                ExprKind::ParenExpr => e = self.ast.exprs.operand(e),
+                ExprKind::ArraySubscriptExpr => {
+                    let [a, _] = self.ast.exprs.operands(e);
+                    if self.ast.exprs.get(a).kind() != ExprKind::ImplicitCastExpr
+                        || self.ast.exprs.cast_kind(a) != CastKind::ArrayToPointerDecay
+                    {
+                        return false;
+                    }
+                    e = self.ast.exprs.operand(a);
+                }
+                ExprKind::StringLiteral => return true,
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    let d = self.ast.exprs.decl(e);
+                    let n = self.ast.decls.get(d);
+                    let object = match n.kind() {
+                        DeclKind::Var | DeclKind::VarTemplateSpecialization => {
+                            self.has_static_storage(d)
+                        }
+                        k => k == DeclKind::Field,
+                    };
+                    return object && n.ty().is_some_and(|t| self.ast.types.is_array(t));
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether every array bound in type `q` is on the closed list, with
+    /// the value the type has. A compiler that does not take a bound for a
+    /// constant makes the array one of variable length, whose size is
+    /// computed at run time. With `object`, `q` is the type of an object of
+    /// static storage duration, whose own bounds have to be constant.
+    /// Classes, enumerations and template arguments are not entered: a
+    /// bound in one has to be constant too.
+    fn plain_bounds(
+        &mut self,
+        q: QualType,
+        object: bool,
+        reader: DeclId,
+        depth: u32,
+        memo: &mut PlainMemo,
+    ) -> Result<(), Why> {
+        const NO: Result<(), Why> = Err(Why::Not(NotPlain::Other));
+        let mut types = vec![(q, object)];
+        let mut steps = 0;
+        while let Some((t, object)) = types.pop() {
+            steps += 1;
+            if steps > MAX_DEPTH {
+                return NO;
+            }
+            match self.ast.types.view(t.ty()) {
+                TypeView::Builtin(_)
+                | TypeView::BitInt { .. }
+                | TypeView::Record(_)
+                | TypeView::Enum(_)
+                | TypeView::Complex(_)
+                | TypeView::Vector { .. }
+                | TypeView::SubstTemplateTypeParm { .. } => {}
+                TypeView::Pointer(x)
+                | TypeView::LValueRef(x)
+                | TypeView::RValueRef(x)
+                | TypeView::MemberPointer { pointee: x, .. } => types.push((x, false)),
+                TypeView::Atomic(x) => types.push((x, object)),
+                TypeView::IncompleteArray(x) => types.push((x, object)),
+                TypeView::ConstantArray(a) => {
+                    if !object {
+                        let Some(bound) = a.size_expr else { return NO };
+                        let v = if self.ast.exprs.get(bound).value_category().is_glvalue() {
+                            self.plain_read(bound, reader, memo)?
+                        } else {
+                            self.plain_walk(bound, reader, depth, memo)?
+                        };
+                        if v != Val::Int(i128::from(a.size)) {
+                            return NO;
+                        }
+                    }
+                    types.push((a.elem, object));
+                }
+                TypeView::Function(p) => {
+                    types.push((p.ret(), false));
+                    types.extend(self.ast.types.params(&p).iter().map(|&x| (x, false)));
+                }
+                TypeView::QualifiedArray { base, .. } => {
+                    types.push((QualType::unqual(base), object));
+                }
+                TypeView::Decltype { expr, .. }
+                | TypeView::TypeOf { operand: TypeOfOperand::Expr(expr), .. }
+                    if self.has_constant_bounds(expr) => {}
+                _ => match self.ast.types.desugar_once(t) {
+                    next if next != t => types.push((next, object)),
+                    _ => return NO,
+                },
+            }
+        }
+        Ok(())
     }
 
     /// A floating operation or conversion with operands `xs`: never on the
