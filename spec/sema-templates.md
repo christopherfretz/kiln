@@ -5880,10 +5880,14 @@ the definition stands (`Sema::merge_friend_attrs`), with these exceptions:
   the natural alignment.
 - A friend *template* declared in a templated class (a class template, a partial
   specialization, or a class nested in one) gives no `packed`, `aligned`,
-  `ms_struct`, `gcc_struct`, `may_alias`, `trivial_abi` or
+  `ms_struct`, `gcc_struct`, `may_alias`, `unused`, `trivial_abi` or
   `warn_unused_result`, as in clang and g++. An explicit specialization is
   not a templated class, and a befriended member class that is no template
   follows the rule.
+- The same attributes in a `[[...]]` between the class-key and the name give
+  nothing. clang rejects an attribute list there and g++ ignores it; kiln
+  accepts it (WP-5835). An `alignas` there is compared with the other
+  declarations' as in any redeclaration.
 - `trivial_abi` and `warn_unused_result`, which only clang has on a class, count
   as in clang: not on a friend declaration at namespace scope that is not the
   first one; on a friend of a member's own class for the next declaration in
@@ -5892,10 +5896,11 @@ the definition stands (`Sema::merge_friend_attrs`), with these exceptions:
   `trivial_abi` counts; `warn_unused_result` does in clang, and is still
   dropped here (WP-6008).
 
-No text decides. For the layout attributes and `may_alias` clang's answer
-depends on where the definition stands, with the same declarations and without
-a warning: a definition in the friend's class or block has them, one at namespace
-scope or out of the class has not. g++ has them in both cases, and kiln with it
+No text decides. For the layout attributes, `may_alias` and `unused` clang's
+answer depends on where the definition stands, with the same declarations and
+without a warning: a definition in the friend's class or block has them, one at
+namespace scope or out of the class has not. g++ has them in both cases, and
+kiln with it
 (docs/status/deviations.md). A friend declaration of an ordinary class or an
 enumeration is not covered by this rule; where its layout attributes differ
 from clang and g++ is WP-6007. The kinds not named here, and all but the layout

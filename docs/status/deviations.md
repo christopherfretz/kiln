@@ -101,7 +101,7 @@ and the test that pins kiln's.
 | **Non-`constexpr` out-of-line defaulted comparison operator calling a `consteval` comparison.** [expr.const]/19: a non-constant immediate invocation in the body of a non-`constexpr` comparison operator defaulted after its first declaration (member, friend, or class-template instantiation) is ill-formed because a comparison operator is not a special member ([special]/1); an external non-inline out-of-line defaulted constructor used before its escalating definition is likewise not tracked by `undefined_use_tracked` (WP-4977) | `EscClass::Tolerate`: accepts the non-constant immediate invocation in the synthesized body and records the reason (for tracked used-before-defined diagnostics), without promoting the operator to an immediate function so later calls remain ordinary calls; external non-inline constructors used before definition are accepted without a diagnostic. These programs are accepted like clang, and like clang and GCC they fail to link at `-O0` | clang 19 and 22 likewise accept them (emitting runtime calls to `consteval` or undefined escalated symbols); GCC 14 accepts the non-reading comparison form and the external non-inline constructor (failing to link at `-O0`) and rejects a later non-constant call of the reading comparison form | spec/sema.md "Escalation" | tests/conformance/expr.const/immediate-escalating-used-before-defined-tolerated.cpp |
 | **Defaulted comparison of a class template defaulted outside its class.** [class.compare.default]/1, [temp.dep.candidate]: the subobject comparisons of a class template's comparison operator defaulted outside its class use the operators unqualified lookup finds at that `= default`, as for one defaulted in its class (WP-5557) | `template<class T> bool L<T>::operator==(const L&) const = default;` finds a non-member `operator==` visible at the `= default`: it is selected when it is the better match, and the comparison is valid when it is the only one. So also for an explicit specialization of a member whose primary is not defaulted: with `namespace e { struct E { int v; }; template <class T> constexpr bool operator==(const T&, const T&) { return true; } }`, `constexpr bool operator==(const e::E&, const e::E&) { return false; }`, `template <class T> struct L { T m; constexpr bool operator==(const L&) const; };` and `template <> constexpr bool L<e::E>::operator==(const L&) const = default;`, `L<e::E>{{1}} == L<e::E>{{1}}` is false in kiln and GCC, true in clang 19 and 22 | clang 19 and 22 do only argument-dependent lookup for this form: they select the operator it finds, or reject ("call to function 'operator==' that is neither visible in the template definition nor found by argument-dependent lookup"); for the in-class form they do both. GCC 14 and 16 as kiln. When argument-dependent lookup finds no operator, clang rejects the explicit specialization ("defaulting this equality comparison operator would delete it after its first declaration") | spec/sema-class.md §4.12 (Templates) | `class.compare.default/template-ordinary-lookup-out-of-line.cpp` |
 
-## Kept with GCC against clang: a friend declaration's layout attributes
+## Kept with GCC against clang: a friend declaration's layout attributes and `unused`
 
 `packed`, `aligned`, `ms_struct`, `gcc_struct` and `may_alias` on a friend
 declaration that is not the first declaration of its class. No text decides. clang 22 and 19
@@ -129,6 +129,17 @@ Tests: `tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-*.cpp`
 | `aligned(64)` first, `aligned(128)` on the friend, a member class template defined in its class | 64 | 128 | 64 |
 | `aligned(64)` first, `aligned(128)` on the friend, an ordinary class at namespace scope | 64 | 64 | 128 |
 
+The same for `unused` on such a friend of a class template or of a class in a
+template, no layout attribute: it decides `-Wunused-variable` alone. clang 22
+and 19 (and kiln before WP-5800) report an unused variable of a specialization
+in these 8 forms, kiln and GCC 13, 14 and 16.1 do not, as kiln already did for
+an ordinary class: at namespace scope after a plain declaration, after another
+friend, and with a plain redeclaration before the definition; a member class
+template defined out of its class, the same of an explicitly specialized
+class, a member class of a class template defined out of it; the friend in
+another class, or in a class nested in the member's own. Test:
+`tests/conformance/dcl.attr.grammar/template-redecl-friend-unused-gxx.cpp`.
+
 ## Attributes of a redeclaration: known faults
 
 Where kiln is wrong against clang 22 and 19 (and GCC, where the line says so),
@@ -144,6 +155,14 @@ each with the work package that owns it.
   (`friend struct __attribute__((packed)) S<int>;`) packs it, both leave it;
   `aligned(16)` on a friend `enum E` after `enum E : int;` aligns it, both leave
   it.
+- `[[...]]` or `alignas` between the class-key and the name in a friend
+  declaration (`friend struct [[gnu::packed]] S;`) is accepted without a
+  diagnostic (WP-5835): clang rejects it ("an attribute list cannot appear
+  here"), GCC ignores it with a warning. On a friend of an ordinary class the
+  attribute counts (`{ char c; int i; }` with `[[gnu::packed]]`: 5, GCC 8); a
+  class template or a class in a template takes no layout attribute and no
+  `unused` from it (8)
+  (`dcl.attr.grammar/template-redecl-friend-brackets-gxx.cpp`).
 - The attributes of a friend declaration that are not about layout (`visibility`,
   `deprecated`, `trivial_abi` on an ordinary class, `internal_linkage`, ...): kiln
   has them wherever the definition stands, clang by where it stands (WP-6005).

@@ -111,7 +111,12 @@ impl Sema<'_, '_> {
     /// on a later declaration at namespace scope, and on a friend of a
     /// member's own class for the next declaration in that class. A friend
     /// template declared in a templated class gives none of these, nor
-    /// `may_alias`.
+    /// `may_alias` or `unused`.
+    ///
+    /// The same kinds in a `[[...]]` between the class-key and the name give
+    /// nothing either: clang rejects it there and g++ ignores it (kiln
+    /// accepts it, WP-5835). An `alignas` there, which clang rejects too,
+    /// stays: the checks of the redeclarations' `alignas` report it.
     ///
     /// `d` is the friend declaration itself, or the earlier declaration it
     /// names when kiln makes none for it. That one may have attributes
@@ -132,11 +137,15 @@ impl Sema<'_, '_> {
             return;
         }
         let kind = |s: &Self, a: AttrId| s.ast.attrs.get(a).kind;
-        if template && self.in_templated_class(Some(self.ctx)) {
-            own.retain(|&a| {
-                let k = kind(self, a);
-                !class_layout_attr(k) && !clang_class_attr(k) && k != AttrKind::MAY_ALIAS
-            });
+        let none = template && self.in_templated_class(Some(self.ctx));
+        own.retain(|&a| {
+            let AttrNode { kind: k, syntax, .. } = *self.ast.attrs.get(a);
+            let merged = class_layout_attr(k)
+                || clang_class_attr(k)
+                || matches!(attr_class(k), AttrKind::MAY_ALIAS | AttrKind::UNUSED);
+            !merged || syntax == AttrSyntax::Keyword || !none && syntax != AttrSyntax::Cxx11
+        });
+        if none {
             return;
         }
         let ctx = self.ast.decls.get(d).ctx();
@@ -152,7 +161,10 @@ impl Sema<'_, '_> {
             }
         }
         if self.ast.attr_redecls(d).any(|r| !self.own_aligned(r).is_empty()) {
-            own.retain(|&a| kind(self, a) != AttrKind::ALIGNED);
+            own.retain(|&a| {
+                let n = self.ast.attrs.get(a);
+                n.kind != AttrKind::ALIGNED || n.syntax == AttrSyntax::Keyword
+            });
         }
         if !defined && self.ast.attrs.of_decl(d) != ListId::EMPTY {
             let (moved, rest): (Vec<AttrId>, Vec<AttrId>) =
