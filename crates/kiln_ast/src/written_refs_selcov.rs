@@ -161,7 +161,8 @@ pub enum CoverageGap {
         /// Its index in `spec_misses()`.
         index: u32,
     },
-    /// A committed key over a part of the group has an open account.
+    /// A committed key over a part of the group has an open account, beyond
+    /// the charge of a bare missing place (§18.14.12).
     KeyAccount {
         /// The key.
         key: SubstKeyId,

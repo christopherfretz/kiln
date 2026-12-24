@@ -1,0 +1,51 @@
+export_block_scope_mod.cppm:8:12-8:13  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=S::f@export_block_scope_mod.cppm:8:14 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:9:31-9:32  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=P::f@export_block_scope_mod.cppm:9:33 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:9:35-9:36  type  'T' -> T@export_block_scope_mod.cppm:9:17 in=(anonymous)@export_block_scope_mod.cppm:9:36
+export_block_scope_mod.cppm:10:27-10:28  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=Q::q@export_block_scope_mod.cppm:10:29 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:11:41-11:43  type  'B2' -> in::B2@export_block_scope_mod.cppm:11:23 in=in::T::f@export_block_scope_mod.cppm:11:44 routes=ord(in@export_block_scope_mod.cppm:11:11->in::B2@export_block_scope_mod.cppm:11:23)
+export_block_scope_mod.cppm:11:49-11:50  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=in::T::g@export_block_scope_mod.cppm:11:51 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:13:17-13:18  using-directive  'M' -> M@export_block_scope_mod.cppm:4:11 in=using-directive@export_block_scope_mod.cppm:13:1 routes=ord(::->M@export_block_scope_mod.cppm:4:11)
+export_block_scope_mod.cppm:14:1-14:2  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=S::f@export_block_scope_mod.cppm:14:6 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:14:3-14:4  nns  'S' -> S@export_block_scope_mod.cppm:8:8 in=S::f@export_block_scope_mod.cppm:14:6 routes=ord(::->S@export_block_scope_mod.cppm:8:8)
+export_block_scope_mod.cppm:14:12-14:13  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=S::b@export_block_scope_mod.cppm:14:14 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:14:24-14:25  expr  'b' -> S::b@export_block_scope_mod.cppm:14:14 in=S::f@export_block_scope_mod.cppm:14:6
+export_block_scope_mod.cppm:14:6-14:7  redecl  'f' -> S::f@export_block_scope_mod.cppm:8:14 q=export_block_scope_mod.cppm:14:3 in=S::f@export_block_scope_mod.cppm:14:6
+export_block_scope_mod.cppm:15:5-15:6  nns  'S' -> S@export_block_scope_mod.cppm:8:8 in=S::h@export_block_scope_mod.cppm:15:8 routes=ord(::->S@export_block_scope_mod.cppm:8:8)
+export_block_scope_mod.cppm:15:14-15:15  type  'Z' -> M::Z@export_block_scope_mod.cppm:4:51 in=S::z@export_block_scope_mod.cppm:15:16 udir=M@export_block_scope_mod.cppm:13:1 routes=ord(::,udir=M@export_block_scope_mod.cppm:13:1->M::Z@export_block_scope_mod.cppm:4:51)
+export_block_scope_mod.cppm:15:26-15:27  expr  'g' -> M::g@export_block_scope_mod.cppm:4:26 in=S::h@export_block_scope_mod.cppm:15:8 udir=M@export_block_scope_mod.cppm:13:1 adl-ns= routes=ord(::,udir=M@export_block_scope_mod.cppm:13:1->M::g@export_block_scope_mod.cppm:4:26) cand=ord(M::g@export_block_scope_mod.cppm:4:26,g@export_block_scope_mod.cppm:7:5)+adl()
+export_block_scope_mod.cppm:15:35-15:36  expr  'g' -> g@export_block_scope_mod.cppm:7:5 in=S::h@export_block_scope_mod.cppm:15:8 adl-ns= routes=ord(::->g@export_block_scope_mod.cppm:7:5) cand=ord(M::g@export_block_scope_mod.cppm:4:26,g@export_block_scope_mod.cppm:7:5)+adl()
+export_block_scope_mod.cppm:15:8-15:9  redecl  'h' -> S::h@export_block_scope_mod.cppm:8:23 q=export_block_scope_mod.cppm:15:5 in=S::h@export_block_scope_mod.cppm:15:8
+export_block_scope_mod.cppm:16:20-16:21  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=P::f@export_block_scope_mod.cppm:16:28 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:16:24-16:25  type  'T' -> T@export_block_scope_mod.cppm:16:17 in=P::f@export_block_scope_mod.cppm:16:28
+export_block_scope_mod.cppm:16:22-16:23  nns  'P' -> P@export_block_scope_mod.cppm:9:27 in=P::f@export_block_scope_mod.cppm:16:28 routes=ord(::->P@export_block_scope_mod.cppm:9:27)
+export_block_scope_mod.cppm:16:30-16:31  type  'T' -> T@export_block_scope_mod.cppm:16:17 in=t@export_block_scope_mod.cppm:16:32
+export_block_scope_mod.cppm:16:37-16:38  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=P::b@export_block_scope_mod.cppm:16:39 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:16:42-16:43  expr  'g' -> (dependent) in=P::f@export_block_scope_mod.cppm:16:28 def=2+adl
+export_block_scope_mod.cppm:16:42-16:43  expr  'g' def=M::g@export_block_scope_mod.cppm:4:26 udir=M@export_block_scope_mod.cppm:13:1
+export_block_scope_mod.cppm:16:42-16:43  expr  'g' def=g@export_block_scope_mod.cppm:7:5
+export_block_scope_mod.cppm:16:42-16:43  expr  'g' -> g@export_block_scope_mod.cppm:7:5 spec=P<int>::f@export_block_scope_mod.cppm:16:28 adl-ns= routes=ord(::->g@export_block_scope_mod.cppm:7:5)
+export_block_scope_mod.cppm:16:44-16:45  expr  't' -> t@export_block_scope_mod.cppm:16:32 in=P::f@export_block_scope_mod.cppm:16:28
+export_block_scope_mod.cppm:16:55-16:56  expr  'b' -> P::b@export_block_scope_mod.cppm:16:39 in=P::f@export_block_scope_mod.cppm:16:28
+export_block_scope_mod.cppm:16:28-16:29  redecl  'f' -> P::f@export_block_scope_mod.cppm:9:33 q=export_block_scope_mod.cppm:16:22 in=P::f@export_block_scope_mod.cppm:16:28
+export_block_scope_mod.cppm:17:1-17:3  nns  'in' -> in@export_block_scope_mod.cppm:11:11 in=in::T::f@export_block_scope_mod.cppm:17:15 routes=ord(::->in@export_block_scope_mod.cppm:11:11)
+export_block_scope_mod.cppm:17:5-17:7  type  'B2' -> in::B2@export_block_scope_mod.cppm:11:23 q=export_block_scope_mod.cppm:17:1 in=in::T::f@export_block_scope_mod.cppm:17:15 routes=qual(in@export_block_scope_mod.cppm:11:11->in::B2@export_block_scope_mod.cppm:11:23)
+export_block_scope_mod.cppm:17:8-17:10  nns  'in' -> in@export_block_scope_mod.cppm:11:11 in=in::T::f@export_block_scope_mod.cppm:17:15 routes=ord(::->in@export_block_scope_mod.cppm:11:11)
+export_block_scope_mod.cppm:17:12-17:13  nns  'T' -> in::T@export_block_scope_mod.cppm:11:37 q=export_block_scope_mod.cppm:17:8 in=in::T::f@export_block_scope_mod.cppm:17:15 routes=qual(in@export_block_scope_mod.cppm:11:11->in::T@export_block_scope_mod.cppm:11:37)
+export_block_scope_mod.cppm:17:21-17:23  type  'B2' -> in::B2@export_block_scope_mod.cppm:11:23 in=in::T::b@export_block_scope_mod.cppm:17:24 routes=ord(in@export_block_scope_mod.cppm:11:11->in::B2@export_block_scope_mod.cppm:11:23)
+export_block_scope_mod.cppm:17:34-17:35  expr  'b' -> in::T::b@export_block_scope_mod.cppm:17:24 in=in::T::f@export_block_scope_mod.cppm:17:15
+export_block_scope_mod.cppm:17:15-17:16  redecl  'f' -> in::T::f@export_block_scope_mod.cppm:11:44 q=export_block_scope_mod.cppm:17:12 in=in::T::f@export_block_scope_mod.cppm:17:15
+export_block_scope_mod.cppm:18:1-18:2  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=in::T::g@export_block_scope_mod.cppm:18:10 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:18:3-18:5  nns  'in' -> in@export_block_scope_mod.cppm:11:11 in=in::T::g@export_block_scope_mod.cppm:18:10 routes=ord(::->in@export_block_scope_mod.cppm:11:11)
+export_block_scope_mod.cppm:18:7-18:8  nns  'T' -> in::T@export_block_scope_mod.cppm:11:37 q=export_block_scope_mod.cppm:18:3 in=in::T::g@export_block_scope_mod.cppm:18:10 routes=qual(in@export_block_scope_mod.cppm:11:11->in::T@export_block_scope_mod.cppm:11:37)
+export_block_scope_mod.cppm:18:16-18:17  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=in::T::b@export_block_scope_mod.cppm:18:18 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+export_block_scope_mod.cppm:18:28-18:29  expr  'b' -> in::T::b@export_block_scope_mod.cppm:18:18 in=in::T::g@export_block_scope_mod.cppm:18:10
+export_block_scope_mod.cppm:18:10-18:11  redecl  'g' -> in::T::g@export_block_scope_mod.cppm:11:51 q=export_block_scope_mod.cppm:18:7 in=in::T::g@export_block_scope_mod.cppm:18:10
+11:1-11:2  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=Q::q@11:6 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+11:3-11:4  nns  'Q' -> Q@export_block_scope_mod.cppm:10:23 in=Q::q@11:6 routes=ord(::->Q@export_block_scope_mod.cppm:10:23)
+11:12-11:13  type  'B' -> B@export_block_scope_mod.cppm:6:8 in=Q::b@11:14 routes=ord(::->B@export_block_scope_mod.cppm:6:8)
+11:24-11:25  expr  'b' -> Q::b@11:14 in=Q::q@11:6
+11:6-11:7  redecl  'q' -> Q::q@export_block_scope_mod.cppm:10:29 q=11:3 in=Q::q@11:6
+12:9-12:10  template  'P' -> P@export_block_scope_mod.cppm:9:27 in=p@12:16 routes=ord(::->P@export_block_scope_mod.cppm:9:27)
+12:21-12:22  expr  'p' -> p@12:16 in=use@12:5
+12:23-12:24  member  'f' -> P<int>::f@export_block_scope_mod.cppm:16:28 in=use@12:5
+12:36-12:37  expr  'g' -> g@export_block_scope_mod.cppm:7:5 in=use@12:5 adl-ns= routes=ord(::->g@export_block_scope_mod.cppm:7:5) cand=ord(M::g@export_block_scope_mod.cppm:4:26,g@export_block_scope_mod.cppm:7:5)+adl()

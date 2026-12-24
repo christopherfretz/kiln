@@ -28,6 +28,7 @@ mod asm;
 pub mod attr_args;
 mod attr_cond;
 mod attr_index;
+mod attr_merge;
 mod attr_subjects;
 pub mod attr_triage;
 mod availability;
@@ -104,6 +105,7 @@ mod jump_scope;
 mod kind_conflict;
 pub mod lambda;
 mod layout;
+pub mod lexical_owner;
 pub mod literal;
 mod literal_op;
 mod local_friend;
@@ -125,6 +127,13 @@ mod null_compare;
 mod null_deref;
 mod nullability;
 mod odr_uses;
+/// Whether this build has the mutation of the odr-use verifier's test,
+/// which changes what a program means: the driver names it in the identity
+/// of the build (spec/driver.md "Build identity", WP-5749).
+pub const ODR_VERIFY_MUTATION: bool = cfg!(feature = "odr-verify-mutation");
+/// The same for the mutation of the held-variable check's test, which
+/// leaves initializers in the tree that a stored file then holds.
+pub const HELD_VERIFY_MUTATION: bool = cfg!(feature = "held-verify-mutation");
 mod oven_bridge;
 pub mod overload;
 mod packed;
@@ -185,6 +194,7 @@ mod vexing;
 mod visibility;
 mod vla;
 mod weak_import;
+mod written_candidates;
 mod written_keys;
 mod written_marks;
 mod written_memos;
@@ -315,6 +325,10 @@ pub(crate) struct CandScratch {
     /// falls back to `set.loc`), cleared across nested operations so it never
     /// leaks to inner overload resolutions.
     pub(crate) enable_if_loc: Loc,
+    /// The class an implicit conversion sequence is completing without a
+    /// point of instantiation, and where its operand is: only the notes
+    /// name the place ([`templ::stack::InstFrame::noted_at`]).
+    pub(crate) completing: Option<(DeclId, Loc)>,
 }
 
 /// The semantic-analysis state of one translation unit (spec/sema.md §1).
@@ -404,8 +418,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) odr_pattern_vars: Vec<odr_uses::PatternVar>,
     /// The default member initializers being analysed while recording:
     /// (field, the function whose body was open, the instantiation
-    /// depth), innermost last ([`Sema::begin_odr_dmi`]).
-    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize)>,
+    /// depth, the marks made in such initializers before), innermost last
+    /// ([`Sema::begin_odr_dmi`]).
+    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize, usize)>,
     /// The consteval-only leaf of each default argument and default
     /// member initializer walked so far (`consteval_only.rs`).
     pub(crate) default_leaves: kiln_source::fx::FxHashMap<DeclId, Option<ExprId>>,
@@ -839,6 +854,18 @@ pub struct Sema<'a, 'sm> {
     /// one's scopes end at, the context to restore, and any prototype
     /// parameters created while the scope was active.
     pub(crate) declarator_records: Vec<decl::DeclaratorScope>,
+    /// The blocks, class bodies and statements open around the parse
+    /// position, innermost last; empty at the translation unit ([`lexical_owner`], WP-5596).
+    pub(crate) lexical_owners: Vec<lexical_owner::LexicalOwner>,
+    /// The classes and enumerations the open statements collected, in
+    /// creation order ([`lexical_owner`], WP-5596).
+    pub(crate) stmt_tags: Vec<DeclId>,
+    /// The bodies of the text, collected if the lexical lists are checked
+    /// ([`lexical_owner`], WP-5596).
+    pub(crate) lexical_text: Option<kiln_ast::lexical_text::LexicalText>,
+    /// The class the lexical lists misplace, a fault to find
+    /// ([`Sema::set_fault_lexical_lists`]).
+    pub(crate) lexical_fault: Option<kiln_source::symbol::Symbol>,
     /// Parameters created by [`Sema::act_on_prototype_param`] that no
     /// function has adopted yet ([`Sema::create_params`]).
     pub(crate) unowned_params: kiln_source::fx::FxHashSet<DeclId>,
@@ -1944,6 +1971,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             braced_args: Vec::new(),
             prototype_params: Vec::new(),
             declarator_records: Vec::new(),
+            lexical_owners: Vec::new(),
+            stmt_tags: Vec::new(),
+            lexical_text: None,
+            lexical_fault: None,
             unowned_params: kiln_source::fx::FxHashSet::default(),
             requires_param_scopes: 0,
             concept_uses: None,

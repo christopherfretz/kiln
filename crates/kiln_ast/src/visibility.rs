@@ -597,7 +597,7 @@ impl<'a> VisibilityQuery<'a> {
     /// Whether a redeclaration of `d` carries an attribute of kind `k`.
     fn has_attr(&self, d: DeclId, k: AttrKind) -> bool {
         let ast = self.ast;
-        ast.redecls_of(d).any(|r| {
+        ast.attr_redecls(d).any(|r| {
             ast.lists
                 .iter::<crate::ids::AttrId>(ast.attrs.of_decl(r))
                 .any(|a| ast.attrs.get(a).kind == k)
@@ -617,7 +617,7 @@ impl<'a> VisibilityQuery<'a> {
                 .map(|a| vis_of_attr(a.visibility()))
         };
         let find = |k: AttrKind| {
-            if redecls { ast.redecls_of(d).find_map(|r| on(r, k)) } else { on(d, k) }
+            if redecls { ast.attr_redecls(d).find_map(|r| on(r, k)) } else { on(d, k) }
         };
         if ty && let Some(v) = find(AttrKind::TYPE_VISIBILITY) {
             return Some(v);
