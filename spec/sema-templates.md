@@ -3773,8 +3773,11 @@ reports a dropped statement, part or declaration lookup.
   instantiated (WP-5674). A default template argument that is itself the name
   or the address of a function template specialization uses nothing, with every
   compiler. [temp.inst]/12 can be read either way; GCC instantiates nothing in
-  these places (docs/status/deviations.md). Test:
-  `temp.inst/var-template-uninstantiated-initializer-run.cpp`.
+  these places (docs/status/deviations.md). An error in a function used there is
+  reported: such a template is ill-formed, no diagnostic required
+  ([temp.res.general]/6). Tests:
+  `temp.inst/var-template-uninstantiated-initializer-run.cpp`,
+  `template-head-use-errors.cpp`, `template-head-use-dependent.cpp`.
   A requires-clause is no such place: every compiler instantiates what it names
   only where the constraint is checked ([temp.constr.atomic]/3; clang parses it
   as an unevaluated operand), except inside a constant expression in it, such
