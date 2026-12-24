@@ -1358,7 +1358,8 @@ written, not at instantiation); a later redeclaration of a function
 first declared by a friend declaration with a default argument is the
 first error at the later declaration's name. **Calls**:
 arity (§3.1) uses the called decl, i.e. the most recent visible
-redeclaration. `build_call_args` appends per missing argument a
+redeclaration, also when a using-declaration older than that
+redeclaration found the function (below). `build_call_args` appends per missing argument a
 `CXXDefaultArgExpr` (parameter type, prvalue, `<<invalid sloc>>` in the
 dump) with payload `(param: DeclId, used_ctx: DeclContextId)`; the dump
 shows the default expression as its child, which is shared, never cloned.
@@ -1376,6 +1377,31 @@ a dependent base) is a named callee exactly as `f()`/`S::f()` is: its
 omitted trailing parameters take their (lazily instantiated) defaults,
 and the format-attribute and immediate-invocation checks apply
 (`act_on_call`'s `named` callee; WP-555).
+
+**Through a using-declaration** ([namespace.udecl]/9 note 4,
+[over.match.viable]/2.3; WP-5941): a using-declaration names an entity,
+so what a later redeclaration adds is seen through it from there on: a
+default argument, an array bound ([dcl.array]/8), an alignment
+([dcl.align]/6). A `UsingShadow` keeps as its target the declaration
+found at the using-declaration (written once, spec/ast.md §4.2), and
+`Found::found` stays that shadow; `Found::decls` holds, for a function,
+member function or variable found through one, the entity's newest
+declaration (`Sema::newest_in_host_scope`, applied by `found_now` to
+every lookup result and by `adl_lookup_in`), as of the lookup: a call
+before the redeclaration does not see it. Not taken, so that the default
+arguments of another scope stay out ([dcl.fct.default]/4): a block-scope
+declaration, and an `extern "C"` function's declaration in another
+namespace; nor one a direct lookup would not see (a module's
+redeclaration that is not exported), a friend declaration, an explicit
+instantiation, or the explicit specialization of a class template's member
+function (it can add no default argument, [temp.expl.spec]/19, and keeps
+the template's). Function templates take none of this: no redeclaration
+can add a default function argument, and default template arguments and
+attributes are read from all declarations. An inherited constructor
+([class.inhctor.init]) keeps the parameters of the declaration the
+using-declaration found, as in clang and GCC. clang reads the
+declaration the using-declaration named (docs/status/deviations.md;
+tests/conformance/namespace.udecl/redeclared-after-using-*.cpp).
 
 ## 8. Resulting AST (dump goldens must match clang)
 | resolved call | shape |

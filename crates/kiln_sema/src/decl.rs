@@ -4744,6 +4744,18 @@ impl Sema<'_, '_> {
         (p, other)
     }
 
+    /// Whether `d` is a friend declaration, or was declared in a class it is
+    /// no member of.
+    pub(crate) fn is_friend_redecl(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        n.misc().friend() != FriendKind::None
+            || self
+                .ast
+                .decls
+                .lexical_ctx(d)
+                .is_some_and(|l| Some(l) != n.ctx() && is_tag_kind(self.kind_of(l)))
+    }
+
     /// The latest declaration of member function `p`'s entity that is not
     /// a friend declaration of another class: what redeclaration lookup in
     /// the member's class finds (clang `LookupQualifiedName`, friends not
@@ -4752,18 +4764,9 @@ impl Sema<'_, '_> {
     /// exception specification its diagnostics name. The new declaration
     /// still joins the chain after the latest one.
     pub(crate) fn skip_friend_redecls(&self, p: DeclId) -> DeclId {
-        let friend = |d: DeclId| {
-            let n = self.ast.decls.get(d);
-            n.misc().friend() != FriendKind::None
-                || self
-                    .ast
-                    .decls
-                    .lexical_ctx(d)
-                    .is_some_and(|l| Some(l) != n.ctx() && is_tag_kind(self.kind_of(l)))
-        };
         let mut x = p;
         for _ in 0..100_000 {
-            if !friend(x) {
+            if !self.is_friend_redecl(x) {
                 return x;
             }
             match self.ast.prev(x) {

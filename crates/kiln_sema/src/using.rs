@@ -1347,7 +1347,8 @@ impl Sema<'_, '_> {
     pub(crate) fn found_through_using_shadow(&self, name: DeclName, found: DeclId) -> bool {
         self.current_scope_raw_dn(name)
             .into_iter()
-            .any(|s| self.kind_of(s) == DeclKind::UsingShadow && self.ast.strip_shadow(s) == found)
+            .filter(|&s| self.kind_of(s) == DeclKind::UsingShadow)
+            .any(|s| self.ast.first(self.ast.strip_shadow(s)) == self.ast.first(found))
     }
 
     /// Checks a new declaration `d` named `name` against the using-shadows

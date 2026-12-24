@@ -13,6 +13,7 @@ use kiln_ast::lookup::ClassLookupOptions;
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
 pub use kiln_ast::lookup::{LookupFlags, LookupKind, MemberAmbiguity, is_tag_kind, is_type_kind};
 use kiln_ast::names::DeclName;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{RefUdirPath, RouteSetId};
 use kiln_ast::{DeclId, QualType};
 use kiln_source::fx::FxHashMap;
@@ -364,12 +365,78 @@ impl Sema<'_, '_> {
         self.ast.accept_lookup(d, kind, self.is_c())
     }
 
+    /// The result of a lookup, as of now: a declaration found through a
+    /// using-shadow gives way to the entity's newest one
+    /// ([`Sema::newest_in_host_scope`]). `found` keeps the shadow, whose
+    /// own target stays the declaration the using-declaration named.
+    #[inline]
+    fn found_now(&self, filtered: kiln_ast::lookup::FilteredLookup) -> Found {
+        let kiln_ast::lookup::FilteredLookup { mut decls, found } = filtered;
+        for (d, &raw) in decls.iter_mut().zip(&found) {
+            if *d != raw {
+                *d = self.newest_in_host_scope(*d);
+            }
+        }
+        Found { decls, found, ..Found::default() }
+    }
+
+    /// The newest visible declaration of `target`'s entity in the scope
+    /// `target` was declared in; `target` itself for anything but a
+    /// function or variable, and when there is none newer. What a
+    /// redeclaration adds (a default argument, an array bound, an
+    /// alignment) holds from there on through every using-declaration that
+    /// named an earlier declaration ([namespace.udecl]/9 note 4,
+    /// [over.match.viable]/2.3, spec/sema-overload.md §7; WP-5941).
+    ///
+    /// Passed over: a declaration of another scope, which has a set of
+    /// default arguments of its own ([dcl.fct.default]/4: one at block
+    /// scope, an `extern "C"` function's in another namespace); one the
+    /// current unit does not see, as for a name found directly; a friend
+    /// declaration, which can add no default argument
+    /// ([dcl.fct.default]/4) and is no member of the scope; an explicit
+    /// instantiation; a class template member function's explicit
+    /// specialization.
+    #[inline(never)]
+    pub(crate) fn newest_in_host_scope(&self, target: DeclId) -> DeclId {
+        if !matches!(self.kind_of(target), DeclKind::Function | DeclKind::CXXMethod | DeclKind::Var)
+            || self.ast.latest(target) == target
+        {
+            return target;
+        }
+        // Its written declaration may add no default argument
+        // ([temp.expl.spec]/19) and does not repeat the template's.
+        let first = self.ast.first(target);
+        if self.ast.decls.function(target).is_some()
+            && self
+                .ast
+                .member_spec_info(first)
+                .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+        {
+            return target;
+        }
+        let scope = |d: DeclId| {
+            let c = self.ast.decls.get(d).ctx()?;
+            Some(self.ast.primary_context(self.ast.redecl_context(c)))
+        };
+        let home = scope(target);
+        self.ast
+            .redecls_of(target)
+            .take_while(|&r| r != target)
+            .find(|&r| {
+                scope(r) == home
+                    && !self.is_friend_redecl(r)
+                    && !self.ast.decls.get(r).misc().expl_inst_directive()
+                    && self.module_visible(r)
+            })
+            .unwrap_or(target)
+    }
+
     /// Filters the results of one scope via [`kiln_ast::Ast::filter_lookup`].
     fn filter(&self, v: impl IntoIterator<Item = DeclId>, kind: LookupKind) -> Found {
         let filtered = self.ast.filter_lookup(v, kind, &mut |d| self.accept(d, kind), &mut |raw| {
             self.module_visible_redecl(raw)
         });
-        Found { decls: filtered.decls, found: filtered.found, ..Found::default() }
+        self.found_now(filtered)
     }
 
     /// The members of context `ctx` named `name` (its own table, inline
@@ -402,7 +469,7 @@ impl Sema<'_, '_> {
                     &mut |d| self.accept(d, kind),
                     &mut |raw| self.module_visible_redecl_in(ctx, raw),
                 );
-                Found { decls: filtered.decls, found: filtered.found, ..Found::default() }
+                self.found_now(filtered)
             }
             _ => self.filter(r.iter_ordinary(), kind),
         }
@@ -507,7 +574,7 @@ impl Sema<'_, '_> {
         if p.udirs.is_empty() {
             p.udir_graph.clear();
         }
-        let found = Found { decls: filtered.decls, found: filtered.found, ..Found::default() };
+        let found = self.found_now(filtered);
         if !prov && !found.decls.is_empty() {
             self.note_attempt_bound_lookup();
         }
@@ -689,7 +756,7 @@ impl Sema<'_, '_> {
             &mut |raw| self.module_visible_redecl_in(ctx, raw),
             Some(&mut origins),
         );
-        let found = Found { decls: filtered.decls, found: filtered.found, ..Found::default() };
+        let found = self.found_now(filtered);
         let mut p = WalkProvenance { scope: Some(ctx), ..Default::default() };
         self.keep_qualified_candidates(&mut p, name, kind, &found, origins);
         self.written_walk_prov.declarators.insert(loc, p);
@@ -1344,7 +1411,7 @@ impl Sema<'_, '_> {
                 &mut |d| self.accept(d, kind),
                 &mut Some,
             );
-            let found = Found { decls: filtered.decls, found: filtered.found, ..Found::default() };
+            let found = self.found_now(filtered);
             if !found.is_empty() {
                 if prov {
                     p.scope = Some(entity);
@@ -1736,7 +1803,8 @@ impl Sema<'_, '_> {
         // finds nothing read it too (a choice that brought the name in
         // would hide the outer declaration).
         self.note_base_choice_reads(&res.through);
-        Found { decls: res.decls, found: res.found, naming: res.naming, ambiguity: res.ambiguity }
+        let filtered = kiln_ast::lookup::FilteredLookup { decls: res.decls, found: res.found };
+        Found { naming: res.naming, ambiguity: res.ambiguity, ..self.found_now(filtered) }
     }
 
     /// The number of classes the class member search of `name` in `c`

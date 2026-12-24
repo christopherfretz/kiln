@@ -253,6 +253,8 @@ impl Sema<'_, '_> {
                 } else if !self.module_adl_visible(raw, assoc) {
                     continue;
                 }
+                // As ordinary lookup (`Sema::found_now`).
+                let d = if raw == d { d } else { self.newest_in_host_scope(d) };
                 let f = self.ast.first(d);
                 if let Some(all) = all.as_deref_mut()
                     && !all.iter().any(|&(o, _)| self.ast.first(o) == f)
