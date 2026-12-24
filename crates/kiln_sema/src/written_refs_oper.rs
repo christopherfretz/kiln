@@ -34,11 +34,12 @@ use kiln_ast::written_refs::{
     SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED, SPEC_BUILTIN, SpecRefId,
     WrittenRefId, search_names, search_reversible,
 };
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, Span};
 
 use crate::Sema;
+use crate::lookup::AppliedArrow;
 use crate::overload::adl::AdlFacts;
 use crate::written_keys::RowKeys;
 
@@ -579,6 +580,9 @@ impl Sema<'_, '_> {
                 ) {
                     self.ast.written_refs.set_how(id, RefLookup::Builtin);
                     if let Some((adl, search)) = self.written_coawait_builtin_adl(x) {
+                        if let Some(p) = self.ast.exprs.coawait_parts(x, &self.ast.lists) {
+                            self.note_oper_ordinary_of(id, OO::Coawait, &[p.common], tok.lo);
+                        }
                         self.ast.written_refs.set_adl(id, adl.0);
                         self.ast.written_refs.set_search(id, search);
                     }
@@ -597,9 +601,11 @@ impl Sema<'_, '_> {
                         && let Some(&op) = kids.first()
                         && self.overloadable_operand(op)
                     {
-                        let assoc = self.adl_associated_set_with_bringers(&[op], tok.lo);
-                        self.ast.written_refs.set_adl(id, AdlSet::from_assoc(&assoc));
-                        for rt in self.collect_all_adl_routes(dn, &assoc) {
+                        let l = self.oper_call_lookup(OO::Coawait, &[op], tok.lo);
+                        let set = self.adl_set_of_lookup(&l);
+                        self.ast.written_refs.set_adl(id, set);
+                        self.note_oper_ordinary(id, &l);
+                        for rt in self.collect_all_adl_routes(dn, &l.assoc) {
                             if !routes.contains(&rt) {
                                 routes.push(rt);
                             }
@@ -648,7 +654,7 @@ impl Sema<'_, '_> {
         let loc = self.ast.exprs.get(x).loc();
         let (search, facts) = self.written_oper_search(OO::Coawait, &[a], loc, None, None);
         let f = facts?;
-        Some(((AdlSet::from_assoc(&f.assoc), f.decls), search))
+        Some(((self.adl_set_of_facts(&f), f.decls), search))
     }
 
     /// The allocation or deallocation function of the new- or
@@ -953,13 +959,15 @@ impl Sema<'_, '_> {
     /// `pattern` is a dependent operator's node, what its token selected in
     /// the current specialization is that entry's row (spec/ast.md
     /// §18.13.6, §18.13.7, WP-3789). A fold-expression's rows are made per
-    /// application ([`Self::note_written_spec_fold`]). Callers test
+    /// application ([`Self::note_written_spec_fold`]). `applied` is what
+    /// the `->` of a member access was applied to. Callers test
     /// `WrittenRefs::has_pattern_nodes` first.
     pub(crate) fn note_written_spec_oper(
         &mut self,
         pattern: ExprId,
         rebuilt: ExprId,
         operands: Option<&[ExprId]>,
+        applied: AppliedArrow,
         carry_mark: crate::written_specs::CarryLookupMark,
     ) -> bool {
         if rebuilt == pattern {
@@ -990,7 +998,7 @@ impl Sema<'_, '_> {
         };
         let picks = if arrow {
             let at = self.ast.written_refs.get(w).range.lo;
-            self.written_arrow_sels(w, rebuilt, at)
+            self.written_arrow_sels(w, rebuilt, at, applied)
         } else {
             self.written_oper_sels(w, pattern, rebuilt, operands)
         };
@@ -1457,16 +1465,15 @@ impl Sema<'_, '_> {
             if let Some(ops) = operands {
                 if ops.iter().any(|&o| self.overloadable_operand(o)) {
                     let loc = self.ast.exprs.get(x).loc();
-                    let assoc = self.adl_associated_set_with_bringers(ops, loc);
-                    let decls = self.inst_oper_mark(loc).unwrap_or(self.ast.decls.len());
+                    let l = self.oper_call_lookup(op, ops, loc);
                     for &dn in &names {
-                        for rt in self.collect_all_adl_routes(dn, &assoc) {
+                        for rt in self.collect_all_adl_routes(dn, &l.assoc) {
                             if !routes.contains(&rt) {
                                 routes.push(rt);
                             }
                         }
                     }
-                    adl = Some((AdlSet::from_assoc(&assoc), decls));
+                    adl = Some((self.adl_set_of_lookup(&l), l.decls));
                 }
             } else {
                 adl_ok = false;
@@ -1562,13 +1569,14 @@ impl Sema<'_, '_> {
             }
             None => (None, None),
         };
-        let (a, decls) = if let Some(f) = facts {
-            (f.assoc, f.decls)
+        let adl = if let Some(f) = facts {
+            (self.adl_set_of_facts(&f), f.decls)
         } else {
             let decls = self.inst_oper_mark(n.loc()).unwrap_or(self.ast.decls.len());
-            (self.adl_associated_set_with_bringers(&ops, n.loc()), decls)
+            let a = self.adl_associated_set_with_bringers(&ops, n.loc());
+            (AdlSet::from_assoc(&a), decls)
         };
-        (Some((AdlSet::from_assoc(&a), decls)), rs, search)
+        (Some(adl), rs, search)
     }
 
     /// The selection of the resolved operator call `c`, with `flags`,
@@ -1610,7 +1618,7 @@ impl Sema<'_, '_> {
                 .next()
                 .and_then(|a| self.written_oper_object_class(a));
             let (search, facts) = self.written_oper_search(op, &args, n.loc(), None, Some(w));
-            let adl_set = facts.map(|f| (AdlSet::from_assoc(&f.assoc), f.decls));
+            let adl_set = facts.map(|f| (self.adl_set_of_facts(&f), f.decls));
             let rs = Some(self.intern_empty_complete_routes(&names));
             return OperSel::Fn(
                 t,
@@ -1657,7 +1665,7 @@ impl Sema<'_, '_> {
             };
             Some((fop, fns))
         };
-        let (search, facts) = self.written_oper_search(op, &args, n.loc(), sel, Some(w));
+        let (search, facts) = self.written_oper_search(op, &args, n.loc(), sel.as_ref(), Some(w));
         if let Some(f) = facts.as_ref()
             && let Some((refined, set)) = self.written_call_lookup(Some(t.0), t.1, f)
         {
@@ -1743,14 +1751,70 @@ impl Sema<'_, '_> {
         self.ast.types.as_record(self.base_element(ty))
     }
 
+    /// Notes, for the member access being rebuilt, that its `->` is applied
+    /// to `object`, which did not fail itself ([expr.ref]/2). The first call
+    /// counts: a builder can hand the converted object, or the recovered
+    /// call of a function named without one, to another builder. One object
+    /// has the error type here: a function named without a call whose
+    /// deduced return type failed (`bad<T>->m`, a rejected program). Its row
+    /// is `(unresolved)`, as that of the `*` in `(*bad<T>).m`, and the name
+    /// `bad` stays charged, so the key is not certified.
+    ///
+    /// Two of the conditions are guards that change no row today. Without
+    /// `arrow` there is no written `->` whose row would read the note. After
+    /// the note a dependent object leaves a dependent node, not an error:
+    /// `try_dependent_member_q_in` and the destructor builders return the
+    /// node, and the one error of the former (a directly ambiguous member of
+    /// the current instantiation) is diagnosed at the definition.
+    pub(crate) fn note_applied_arrow(&mut self, object: ExprId, arrow: bool) {
+        let t = self.ety(object);
+        if arrow
+            && matches!(self.written_walk_prov.applied_arrow, AppliedArrow::Unapplied)
+            && !self.ast.types.is_dependent(t)
+        {
+            self.written_walk_prov.applied_arrow = AppliedArrow::To { object: t, chain: None };
+        }
+    }
+
+    /// The `->` noted by [`Self::note_applied_arrow`] called `operator->` up
+    /// to the call `end`, which gave a non-class object ([over.ref]/1).
+    pub(crate) fn note_applied_arrow_chain(&mut self, end: ExprId) {
+        if let AppliedArrow::To { chain, .. } = &mut self.written_walk_prov.applied_arrow {
+            *chain = Some(end);
+        }
+    }
+
     /// What the `->` at `at` of the rebuilt member access `r` applied:
     /// each `operator->` in application order ([over.ref]/1); a built-in
     /// `->` (a pointer) nothing; a class object with no `operator->`
-    /// (diagnosed) a failure.
-    fn written_arrow_sels(&mut self, w: WrittenRefId, r: ExprId, at: Loc) -> Vec<OperSel> {
+    /// (diagnosed) a failure. For a member access that failed, `applied`
+    /// says it, not the operands of the error expression; with nothing
+    /// applied there is no row (WP-5603). Neither is there one for an access
+    /// that succeeded only on the recovered call of a function named without
+    /// one (`T::sf->size`, always an error): the rebuilt access shows the
+    /// `->` of that call, not the written one, so the entry stays charged
+    /// (WP-5897).
+    fn written_arrow_sels(
+        &mut self,
+        w: WrittenRefId,
+        r: ExprId,
+        at: Loc,
+        applied: AppliedArrow,
+    ) -> Vec<OperSel> {
         let x = self.written_oper_peel(r);
+        let (failed_object, mut cur) = if !self.is_err_expr(x) {
+            if let AppliedArrow::To { object, .. } = applied
+                && (object == QualType::BOUND_MEMBER || self.ast.types.is_function(object))
+            {
+                return Vec::new();
+            }
+            (None, self.written_arrow_outermost(x, at))
+        } else if let AppliedArrow::To { object, chain } = applied {
+            (Some(object), chain)
+        } else {
+            return Vec::new();
+        };
         let mut chain = Vec::new();
-        let mut cur = self.written_arrow_outermost(x, at);
         while let Some(c) = cur.map(|c| self.written_oper_peel(c))
             && self.ast.exprs.get(c).kind() == ExprKind::CXXOperatorCallExpr
             && self.ast.exprs.operator_call_op(c) == OO::Arrow
@@ -1766,10 +1830,13 @@ impl Sema<'_, '_> {
                 .map(|&c| self.written_call_sel(w, c, 0, OO::Arrow, None))
                 .collect();
         }
-        if self.is_err_expr(x) {
-            // The member access failed: whether its `->` was built in is
-            // not known.
-            return Vec::new();
+        if let Some(object) = failed_object {
+            let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]));
+            return vec![if self.ast.types.is_pointer(object) || self.ast.types.is_array(object) {
+                OperSel::Builtin(None, rs, None)
+            } else {
+                OperSel::Unresolved(None, rs)
+            }];
         }
         if self.ast.exprs.get(x).is_type_dependent()
             && match self.ast.exprs.get(x).kind() {
@@ -1984,11 +2051,15 @@ impl Sema<'_, '_> {
             };
             Some((fop, fns))
         };
-        let (search, facts) = self.written_oper_search(op, ops, n.loc(), sel, None);
+        let (search, facts) = self.written_oper_search(op, ops, n.loc(), sel.as_ref(), None);
         self.ast.written_refs.set_search(id, search);
+        if facts.is_some() {
+            self.note_oper_ordinary_of(id, op, ops, n.loc());
+        }
         if member {
             if let Some(f) = facts {
-                self.ast.written_refs.set_adl(id, AdlSet::from_assoc(&f.assoc));
+                let set = self.adl_set_of_facts(&f);
+                self.ast.written_refs.set_adl(id, set);
             }
             let rs = self.intern_empty_complete_routes(&names);
             self.ast.written_refs.set_routes(id, rs);
@@ -2127,11 +2198,16 @@ impl Sema<'_, '_> {
             None => None,
         };
         if !member_only {
-            let a = match facts {
-                Some(f) => f.assoc,
-                None => self.adl_associated_set_with_bringers(operands, at),
+            let set = match facts {
+                Some(f) => {
+                    if let Some(op) = op {
+                        self.note_oper_ordinary_of(id, op, operands, at);
+                    }
+                    self.adl_set_of_facts(&f)
+                }
+                None => AdlSet::from_assoc(&self.adl_associated_set_with_bringers(operands, at)),
             };
-            self.ast.written_refs.set_adl(id, AdlSet::from_assoc(&a));
+            self.ast.written_refs.set_adl(id, set);
         }
         if let Some(op) = op {
             let names = self.oper_lookup_names(op, is_binary);
@@ -2246,10 +2322,12 @@ impl Sema<'_, '_> {
                     }
                 }
                 if !self.is_c() {
-                    let assoc = self.adl_associated_set_with_bringers(operands, at);
-                    self.ast.written_refs.set_adl(id, AdlSet::from_assoc(&assoc));
+                    let l = self.oper_call_lookup(f.op, operands, at);
+                    let set = self.adl_set_of_lookup(&l);
+                    self.ast.written_refs.set_adl(id, set);
+                    self.note_oper_ordinary(id, &l);
                     for &dn in &names {
-                        for rt in self.collect_all_adl_routes(dn, &assoc) {
+                        for rt in self.collect_all_adl_routes(dn, &l.assoc) {
                             if !routes.contains(&rt) {
                                 routes.push(rt);
                             }
@@ -2357,29 +2435,25 @@ impl Sema<'_, '_> {
     /// form's member candidates when a name has reversed candidates and the
     /// second operand is a complete class (/3.4.2, /3.4.4), and unqualified
     /// and argument-dependent non-member lookup for every operator but `=`,
-    /// `[]`, `()` and `->` (/3.2). Argument-dependent lookup computes the
-    /// associated set once and searches it per name, keeping every
-    /// declaration found; for `sel`, the selected non-member function's
-    /// name and ordinary lookup's candidates of that name, its facts tell
-    /// `how` (§18.7.4). The facts are returned whenever ADL ran (their
-    /// `also` and `only` empty without `sel`). A call on a class object
-    /// also searched its conversion functions ([over.call.object]/2); a
-    /// `!=` or `==` from C++20 records the [over.match.oper]/4 searches
-    /// for `operator!=` ([`Sema::written_ne_searches`]; `def` is the
-    /// dependent entry whose definition-context found set holds the
-    /// unqualified candidates in an instantiation, `None` for a main
-    /// entry, looked up here).
+    /// `[]`, `()` and `->` (/3.2). What argument-dependent lookup found per
+    /// name is the resolution's own ([`Sema::oper_call_lookup`]); for
+    /// `sel`, the selected non-member function's name and ordinary lookup's
+    /// candidates of that name, its facts tell `how` (§18.7.4). The facts are
+    /// returned whenever ADL ran (their `also` and `only` empty without
+    /// `sel`). A call on a class object also searched its conversion
+    /// functions ([over.call.object]/2); a `!=` or `==` from C++20 records
+    /// the [over.match.oper]/4 searches for `operator!=`
+    /// ([`Sema::written_ne_searches`]; `def` is the dependent entry whose
+    /// definition-context found set holds the unqualified candidates in an
+    /// instantiation, `None` for a main entry, looked up here).
     pub(crate) fn written_oper_search(
         &mut self,
         op: OO,
         ops: &[ExprId],
         loc: Loc,
-        sel: Option<(OO, Vec<(DeclId, DeclId)>)>,
+        sel: Option<&(OO, Vec<(DeclId, DeclId)>)>,
         def: Option<WrittenRefId>,
     ) -> (OperSearch, Option<AdlFacts>) {
-        // The instantiation's operator lookup ran before this explaining
-        // search (spec/ast.md §18.17.1 case (b)).
-        let decls = self.inst_oper_mark(loc).unwrap_or(self.ast.decls.len());
         let binary = ops.len() == 2;
         let rewrites = binary && self.std >= kiln_lex::Std::Cxx20;
         let names = search_names(op, rewrites);
@@ -2407,53 +2481,21 @@ impl Sema<'_, '_> {
         if !nonmember {
             return (search, None);
         }
-        let assoc = self.adl_associated_set_with_bringers(ops, loc);
-        let (mut also, mut only) = (Vec::new(), Vec::new());
-        let mut sel = sel;
-        let mut adl_eq = Vec::new();
+        // The resolution's own lookups, by name (§18.13.11).
+        let l = self.oper_call_lookup(op, ops, loc);
         for (i, name) in names.iter().enumerate() {
             let Some(name) = *name else { continue };
-            let mut seed = match sel.take() {
-                Some((n, seed)) if n == name => {
-                    sel = None;
-                    Some(seed)
-                }
-                other => {
-                    sel = other;
-                    None
-                }
-            };
-            let explain = seed.is_some();
-            let mut out = seed.take().unwrap_or_default();
-            let mut all = Vec::new();
-            let (a, o) = self.adl_lookup_in(
-                DeclName::operator(name),
-                &assoc,
-                &mut out,
-                explain,
-                Some(&mut all),
-            );
-            if explain {
-                (also, only) = (a, o);
-            }
-            if name == OO::EqualEqual {
-                adl_eq.extend(all.iter().map(|&(d, _)| d));
-            }
-            let elems: Vec<FoundDecl> = all
-                .iter()
-                .map(|&(d, raw)| FoundDecl { decl: self.ast.first(d), found: raw })
-                .collect();
-            search.adl[i] = Some(self.ast.written_refs.intern_found(&elems, RefLookup::Adl, 0));
+            let found = l.adl_named(DeclName::operator(name));
+            search.adl[i] = Some(self.intern_cands(found, RefLookup::Adl, l.flags));
         }
-        // A selected function of a name the table does not list (not
-        // expected): its facts alone.
-        if let Some((n, mut out)) = sel {
-            (also, only) = self.adl_lookup_in(DeclName::operator(n), &assoc, &mut out, true, None);
-        }
+        let seed = sel.map(|(n, seed)| (DeclName::operator(*n), seed.as_slice()));
+        let facts = self.call_lookup_facts(&l, seed);
+        let eq = DeclName::operator(OO::EqualEqual);
+        let adl_eq: Vec<DeclId> = l.adl_named(eq).iter().map(|&(d, _)| d).collect();
         if rewrites {
             (search.ne_scopes, search.ne_found) = self.written_ne_searches(op, ops, def, &adl_eq);
         }
-        (search, Some(AdlFacts { assoc, also, only, decls }))
+        (search, Some(facts))
     }
 
     /// [over.match.oper]/4 (P2468): the searches for `operator!=` that

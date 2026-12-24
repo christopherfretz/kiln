@@ -20,6 +20,8 @@ mod declarator_ids;
 mod expr_ids;
 #[path = "written_refs/namespace_routes.rs"]
 mod namespace_routes;
+#[path = "written_refs/pseudo_dtor_links.rs"]
+mod pseudo_dtor_links;
 #[path = "written_refs/udir_paths.rs"]
 mod udir_paths;
 
@@ -68,7 +70,7 @@ fn on_records_each_name_once() {
     assert!(row);
     let want = "3:7-3:8  type  'S' -> S@2:8 in=s@3:9 routes=ord(::->S@2:8)\n\
                 3:21-3:22  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\
-                3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5 routes=qual(n@1:11->n::f@1:19),qual(n@1:11->n::f@1:31)\n\
+                3:24-3:25  expr  'f' -> n::f@1:19 q=3:21 in=g@3:5 routes=qual(n@1:11->n::f@1:19),qual(n@1:11->n::f@1:31) cand=ord(n::f@1:19,n::f@1:31)\n\
                 3:26-3:27  nns  'n' -> n@1:11 in=g@3:5 routes=ord(::->n@1:11)\n\
                 3:29-3:30  expr  'v' -> n::v@1:44 q=3:26 in=g@3:5 routes=qual(n@1:11->n::v@1:44)\n\
                 3:34-3:35  expr  's' -> s@3:9 in=g@3:5\n\
@@ -2464,6 +2466,13 @@ bool b = E<Y>{1} == E<Y>{1};
     assert_eq!(found, [(7, Some(0), None), (9, None, None)], "{dump}");
 }
 
+/// The places and reasons of the `skipped-at=` lines of key `key` in `dump`.
+/// Each of them counts once in the key's `unaccounted=`.
+fn skipped_at<'a>(dump: &'a str, key: &str) -> Vec<&'a str> {
+    let start = format!("keys  key={key} skipped-at=");
+    dump.lines().filter_map(|l| l.strip_prefix(&start)).collect()
+}
+
 #[test]
 fn non_template_constraints_have_satisfaction_regions() {
     use kiln_ast::written_refs::{RegionPart, SubstKind, SubstOutcome};
@@ -2500,8 +2509,11 @@ fn non_template_constraints_have_satisfaction_regions() {
             if ast.symbols().as_str(concept) == "Defaulted" {
                 // `T{}` chooses the constructor without a name: the concept
                 // counts it in a key of its own (WP-5645), and the key of the
-                // constructor's constraint is placed under that key.
-                assert_eq!(key.unaccounted(), Some(1), "{dump}");
+                // constructor's constraint is placed under that key. The
+                // operand of a failed requirement counts beside it.
+                let failed = u16::from(key.outcome == SubstOutcome::Unsatisfied);
+                assert_eq!(key.unaccounted(), Some(1 + failed), "{dump}");
+                assert_eq!(refs.subst_lookup_account(id), Some(1), "{dump}");
                 defaulted += 1;
                 continue;
             }
@@ -2514,6 +2526,13 @@ fn non_template_constraints_have_satisfaction_regions() {
     }
     assert_eq!(outcomes, [3, 3, 3], "{dump}");
     assert_eq!((callers, defaulted), (6, 3), "{dump}");
+    let operand = &["14:50 reason=unknown"][..];
+    for (class, left_out) in [("Has", &[][..]), ("Lacks", operand), ("Missing", operand)] {
+        let key = format!("sat:Defaulted@14:27<S<{class}>>");
+        assert_eq!(skipped_at(&dump, &key), left_out, "{key}\n{dump}");
+        let account = format!("keys  key={key} rows=0 unaccounted={} ", 1 + left_out.len());
+        assert!(dump.contains(&account), "{account}\n{dump}");
+    }
 }
 
 #[test]
@@ -2636,13 +2655,13 @@ fn rejected_substitutions_preserve_lookup_misses() {
                             .collect();
                         assert_eq!(accounts.len(), 2, "{dump}");
                         let failed = accounts.iter().find(|line| line.ends_with(" failed"));
+                        // `M<T, P>` leaves its argument `T` out (WP-5745).
+                        let own =
+                            format!(" unaccounted={} failed", u8::from(owner == "qualifier::M"));
                         if proof {
                             assert!(failed.is_none(), "{dump}");
                         } else {
-                            assert!(
-                                failed.is_some_and(|line| line.ends_with(" unaccounted=0 failed")),
-                                "{dump}"
-                            );
+                            assert!(failed.is_some_and(|line| line.ends_with(&own)), "{dump}");
                         }
                         assert!(
                             accounts
@@ -2690,7 +2709,7 @@ static_assert(!HasAfter<Empty>);
             let mut saw_by_default = false;
             let mut saw_after_fail = false;
             for (id, key) in refs.subst_keys() {
-                assert_eq!(key.unaccounted(), Some(0), "key {id:?} ({:?})", key.kind);
+                assert_eq!(refs.subst_lookup_account(id), Some(0), "key {id:?} ({:?})", key.kind);
                 let line = line_col(sm, ast.decls.get(key.template).loc()).0;
                 match (key.kind, key.outcome, line) {
                     (SubstKind::Alias, SubstOutcome::Failed, 4) => {
@@ -2767,7 +2786,7 @@ static_assert(!call_matches<X>);
             assert_eq!(keys.len(), 2);
             for (id, key) in keys {
                 assert_eq!(key.outcome, SubstOutcome::Failed);
-                assert_eq!(key.unaccounted(), Some(0));
+                assert_eq!(refs.subst_lookup_account(id), Some(0));
                 let [row] = refs.subst_rows(id) else { panic!("one negative lookup per match") };
                 assert_ne!(row.flags & REF_UNRESOLVED, 0);
                 assert_eq!(row.naming_class, Some(decl_at(ast, sm, (3, 8))));
@@ -3385,14 +3404,14 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                                 assert_eq!(ast.symbols().as_str(concept), "HasBar");
                                 assert_eq!(target.outcome, outcome, "{name}");
                                 assert_eq!(key.outcome, outcome, "{name}");
-                                assert_eq!(key.unaccounted(), Some(0), "{name}");
+                                assert_eq!(refs.subst_lookup_account(id), Some(0), "{name}");
                                 assert!(refs.is_delegation_linked(ast, *edge));
                                 linked += 1;
                             }
                             "Call" | "AnotherCall" | "Combine" | "ProjectedClass"
                             | "ProjectedVar" | "ProjectedDefault" | "ReadIsB" | "ReqIsB"
                             | "ProjectedPure" | "Unrelated" | "LocalDestructible" => {
-                                assert_eq!(key.unaccounted(), Some(1), "{name}");
+                                assert_eq!(refs.subst_lookup_account(id), Some(1), "{name}");
                                 assert_eq!(refs.subst_misses(id), 1, "{name}");
                                 if name == "LocalDestructible"
                                     && key.outcome == SubstOutcome::Unsatisfied
@@ -3416,7 +3435,7 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                                 missed += 1;
                             }
                             "Pure" => {
-                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(refs.subst_lookup_account(id), Some(0));
                                 assert!(refs.subst_delegations(id).is_empty());
                                 pure += 1;
                             }
@@ -3424,7 +3443,7 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                             // `__is_constructible(T)` of a non-template
                             // class, proved under its own VarInit key.
                             "Impure" => {
-                                assert_eq!(key.unaccounted(), Some(0), "{name}");
+                                assert_eq!(refs.subst_lookup_account(id), Some(0), "{name}");
                                 assert_eq!(refs.subst_misses(id), 0, "{name}");
                                 trait_closed += 1;
                             }
@@ -3521,8 +3540,13 @@ fn rejected_deductions_charge_the_key_that_used_the_result() {
                             k.kind == SubstKind::Satisfaction && name(k.template) == owner
                         })
                         .unwrap_or_else(|| panic!("no Satisfaction key for {owner}"));
-                    assert_eq!(key.unaccounted(), Some(0), "{owner}");
-                    assert_eq!(refs.subst_misses(id), 0, "{owner}");
+                    // The partial specializations of `Pointers` and `matched_value`
+                    // do not match and count their first argument `T` as left
+                    // out (WP-5745); what read them takes one miss for it.
+                    let reads = !proof && (owner.ends_with("Mismatch") || owner.ends_with("Value"));
+                    let reads = u16::from(reads);
+                    assert_eq!(refs.subst_lookup_account(id), Some(reads), "{owner}");
+                    assert_eq!(refs.subst_misses(id), reads, "{owner}");
                     if !proof {
                         assert_eq!(key.outcome, SubstOutcome::Unsatisfied, "{owner}");
                         if owner == "Constraints" {
@@ -3536,7 +3560,7 @@ fn rejected_deductions_charge_the_key_that_used_the_result() {
                                 .expect("caller delegates to the rejected attempt");
                             let failed = refs.subst_delegation_key(*edge).expect("linked attempt");
                             assert_eq!(refs.subst_key(failed).outcome, SubstOutcome::Failed);
-                            assert_eq!(refs.subst_key(failed).unaccounted(), Some(0));
+                            assert_eq!(refs.subst_lookup_account(failed), Some(0));
                         }
                     }
                 }
@@ -12224,7 +12248,7 @@ fn cwg1558_partial_spec_head_rows_from_substitution() {
                     assert!(!keyed.is_empty(), "line {line}: missing failure evidence");
                     for (key, row) in keyed {
                         assert_eq!(t.subst_key(key).outcome, SubstOutcome::Failed);
-                        assert_eq!(t.subst_key(key).unaccounted(), Some(0));
+                        assert_eq!(t.subst_lookup_account(key), Some(0));
                         assert_ne!(row.flags & REF_UNRESOLVED, 0);
                     }
                 }
@@ -12716,7 +12740,7 @@ static_assert(v_ok<n::S, &f_vp> == 2);
                     nope_entries += 1;
                     let [(key, row)] = keyed[..] else { panic!("expected one failure row") };
                     assert_eq!(t.subst_key(key).outcome, SubstOutcome::Failed);
-                    assert_eq!(t.subst_key(key).unaccounted(), Some(0));
+                    assert_eq!(t.subst_lookup_account(key), Some(0));
                     assert_ne!(row.flags & REF_UNRESOLVED, 0);
                 }
                 _ => {}
@@ -12824,11 +12848,11 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
 
     for (kid, k) in wr.subst_keys() {
         assert_eq!(
-            k.unaccounted(),
+            wr.subst_lookup_account(kid),
             Some(0),
             "key {kid:?} ({:?}) had unaccounted={:?}\n{dump}",
             k.kind,
-            k.unaccounted()
+            wr.subst_lookup_account(kid)
         );
         for &d in wr.subst_delegations(kid) {
             assert!(
@@ -13083,10 +13107,10 @@ fn partial_ttp_params_keyed_and_keys_parity() {
         assert_eq!(keys.len(), 10, "compat={compat}: expected 6 matches and 4 failures\n{dump_on}");
         for (kid, k) in keys {
             assert_eq!(
-                k.unaccounted(),
+                t.subst_lookup_account(kid),
                 Some(0),
                 "compat={compat}: key {kid:?} had unaccounted={:?}\n{dump_on}",
-                k.unaccounted()
+                t.subst_lookup_account(kid)
             );
             let tpl_line = line_col(&sm_on, ast_on.decls.get(k.template).loc()).0;
             let n_rows = t.subst_rows(kid).len();
@@ -15458,8 +15482,8 @@ long b = cf(n::X{});
             let sat_keys: Vec<_> =
                 refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Satisfaction).collect();
             assert_eq!(sat_keys.len(), 4, "compat={compat}: expected 4 Satisfaction keys\n{dump}");
-            for &(id, key) in &sat_keys {
-                assert_eq!(key.unaccounted(), Some(0), "compat={compat}\n{dump}");
+            for &(id, _) in &sat_keys {
+                assert_eq!(refs.subst_lookup_account(id), Some(0), "compat={compat}\n{dump}");
                 assert!(
                     refs.subst_delegations(id).iter().any(|d| d.kind == SubstKind::Deduction),
                     "compat={compat}: every concept must delegate to a Deduction key\n{dump}"
@@ -15468,7 +15492,7 @@ long b = cf(n::X{});
             for (id, key) in refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction) {
                 assert_eq!(key.outcome, SubstOutcome::Failed, "compat={compat}\n{dump}");
                 assert!(!refs.subst_diverged(id), "compat={compat}\n{dump}");
-                assert_eq!(key.unaccounted(), Some(0), "compat={compat}\n{dump}");
+                assert_eq!(refs.subst_lookup_account(id), Some(0), "compat={compat}\n{dump}");
             }
         });
 
@@ -15487,7 +15511,7 @@ long b = cf(n::X{});
             let (id, key) = post_keys[0];
             assert_eq!(key.outcome, SubstOutcome::Failed, "compat={compat}\n{dump}");
             assert!(!refs.subst_diverged(id), "compat={compat}\n{dump}");
-            assert_eq!(key.unaccounted(), Some(0), "compat={compat}\n{dump}");
+            assert_eq!(refs.subst_lookup_account(id), Some(0), "compat={compat}\n{dump}");
         });
     }
 
@@ -15495,12 +15519,12 @@ long b = cf(n::X{});
         let refs = &ast.written_refs;
         let dump = refs.dump(ast, sm, None);
         assert!(refs.spec_misses().is_empty(), "constraint benign compat=19\n{dump}");
-        for (id, key) in refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction) {
+        for (id, _) in refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction) {
             assert!(
                 !refs.subst_diverged(id),
                 "compat=19: benign constraint replay must not diverge\n{dump}"
             );
-            assert_eq!(key.unaccounted(), Some(0), "compat=19\n{dump}");
+            assert_eq!(refs.subst_lookup_account(id), Some(0), "compat=19\n{dump}");
         }
     });
 
@@ -15936,8 +15960,8 @@ static_assert(!CanAdd<legacy::WithAdl>);
 /// complete `Failed` key with an `(unresolved)` row for `Q` (WP-5030); a
 /// mismatched `~decltype(typename T::D{})()` resolved every name before its
 /// destructor check failed and commits a complete `Failed` key (WP-5029); and
-/// `->~X()` on a class without `operator->` commits a charged `Failed` key
-/// (`unaccounted > 0`, fail-closed, WP-5030).
+/// `->~X()` on a class without `operator->` commits a complete `Failed` key
+/// with an `(unresolved)` row for the `->` (WP-5603).
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -16054,7 +16078,7 @@ static_assert(!CReqLate<int> && !CReqArrow<NoArrow>);
     // check (`WrongD` is not `int`): a complete Failed key with its `D` row,
     // which its caller links (WP-5029).
     assert!(
-        dump.contains("keys  key=alias:ADtorDecltype@19:25<WrongD> rows=1 unaccounted=0 failed"),
+        dump.contains("keys  key=alias:ADtorDecltype@19:25<WrongD> rows=1 unaccounted=1 failed"),
         "ADtorDecltype<WrongD> must commit a complete Failed key:\n{dump}"
     );
     assert!(
@@ -16066,25 +16090,40 @@ static_assert(!CReqLate<int> && !CReqArrow<NoArrow>);
         "CADtorDecltype<WrongD> must not charge a committed key:\n{dump}"
     );
     // AArrowDtor<NoArrow> (`(*(T*)0)->~X()` on a class with no `operator->`)
-    // has no prior lookup row (only the unrecorded `operator '->'`), so it
-    // commits no key (§18.14.12) and its caller Satisfaction key stays charged
-    // via `unaccounted-delegation` (fail-closed, WP-5030).
+    // records its `->` as `(unresolved)` (WP-5603) and leaves out the `T`
+    // behind it (WP-5745): a failed key with one charge, which its caller
+    // Satisfaction key links (§18.14.12), so the caller is not certified.
     assert!(
-        dump.contains("keys  key=sat:CAArrowDtor@26:27<NoArrow> rows=0 unaccounted=1 unsatisfied"),
-        "CAArrowDtor<NoArrow> must stay charged:\n{dump}"
+        dump.contains(
+            "keys  key=alias:AArrowDtor@20:25<NoArrow> rows=1 unaccounted=1 failed cert=0"
+        ),
+        "AArrowDtor<NoArrow> must commit a charged Failed key:\n{dump}"
     );
     assert!(
-        dump.contains("unaccounted-delegation=alias:AArrowDtor@20:25<NoArrow>"),
-        "CAArrowDtor<NoArrow> must surface unaccounted-delegation:\n{dump}"
+        dump.contains(
+            "20:55-20:57  operator  '->' -> (unresolved) key=alias:AArrowDtor@20:25<NoArrow>"
+        ),
+        "AArrowDtor<NoArrow> must record its `->`:\n{dump}"
+    );
+    assert!(
+        dump.contains(
+            "keys  key=sat:CAArrowDtor@26:27<NoArrow> delegation=alias:AArrowDtor@20:25<NoArrow>"
+        ),
+        "CAArrowDtor<NoArrow> must link it:\n{dump}"
+    );
+    assert!(
+        !dump.contains("unaccounted-delegation=alias:AArrowDtor@20:25<NoArrow>"),
+        "CAArrowDtor<NoArrow> must link the committed key:\n{dump}"
     );
     // Inside a `requires`-expression requirement, both forms still poison their
-    // Satisfaction keys (fail-closed, WP-4254 / WP-5029 / WP-5030).
+    // Satisfaction keys (fail-closed, WP-4254 / WP-5029 / WP-5030); the `->`
+    // itself has its row (WP-5603).
     assert!(
-        dump.contains("keys  key=sat:CReqLate@27:27<int> rows=1 unaccounted=1 unsatisfied"),
+        dump.contains("keys  key=sat:CReqLate@27:27<int> rows=1 unaccounted=2 unsatisfied"),
         "CReqLate<int> must stay charged:\n{dump}"
     );
     assert!(
-        dump.contains("keys  key=sat:CReqArrow@28:27<NoArrow> rows=0 unaccounted=2 unsatisfied"),
+        dump.contains("keys  key=sat:CReqArrow@28:27<NoArrow> rows=1 unaccounted=2 unsatisfied"),
         "CReqArrow<NoArrow> must stay charged:\n{dump}"
     );
 }
@@ -16533,7 +16572,7 @@ void run_lam_local() {
     reason = "verifies P partial bases, K pack bases, transitive delegations, and soundness controls at compat 19 and 22"
 )]
 fn wp4994_base_clause_partials_packs_and_delegations() {
-    use kiln_ast::written_refs::{SelectionPlace, SubstKind};
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind, SubstOutcome};
 
     let source = include_str!(
         "../../../tests/conformance/written_refs/subst-base-clause-partials-and-packs.cpp"
@@ -16571,7 +16610,11 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                 let name = decl_name(key.template);
                 if key.kind == SubstKind::DefaultArg {
                     if name == Some("HStructPart") {
-                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        assert_eq!(
+                            refs.subst_lookup_account(id),
+                            Some(0),
+                            "compat {compat}:\n{dump}"
+                        );
                         assert!(
                             !refs
                                 .subst_delegations(id)
@@ -16583,7 +16626,11 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                         continue;
                     }
                     if name == Some("HNonPack") {
-                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        assert_eq!(
+                            refs.subst_lookup_account(id),
+                            Some(0),
+                            "compat {compat}:\n{dump}"
+                        );
                         assert!(
                             !refs
                                 .subst_delegations(id)
@@ -16595,13 +16642,21 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                         continue;
                     }
                     if name == Some("HBadDirect") {
-                        assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                        assert_eq!(
+                            refs.subst_lookup_account(id),
+                            Some(1),
+                            "compat {compat}:\n{dump}"
+                        );
                         assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
                         saw_bad_direct_miss = true;
                         continue;
                     }
                     if name == Some("HBadArg") {
-                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        assert_eq!(
+                            refs.subst_lookup_account(id),
+                            Some(0),
+                            "compat {compat}:\n{dump}"
+                        );
                         let d = refs
                             .subst_delegations(id)
                             .iter()
@@ -16613,7 +16668,7 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                             .expect("HBadArg must delegate to BaseClause(DBadArg)");
                         let target = refs.subst_delegation_key(d).unwrap();
                         assert_eq!(
-                            refs.subst_key(target).unaccounted(),
+                            refs.subst_lookup_account(target),
                             Some(1),
                             "DBadArg must surface impure BadP miss (compat {compat}):\n{dump}"
                         );
@@ -16621,7 +16676,11 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                         continue;
                     }
                     if name == Some("HBadAlias") {
-                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        assert_eq!(
+                            refs.subst_lookup_account(id),
+                            Some(0),
+                            "compat {compat}:\n{dump}"
+                        );
                         let d_base = refs
                             .subst_delegations(id)
                             .iter()
@@ -16653,7 +16712,7 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                             })
                             .expect("bad_p_t must link PartialMatch(BadP) via SelectionPlace");
                         assert_eq!(
-                            refs.subst_key(part_id).unaccounted(),
+                            refs.subst_lookup_account(part_id),
                             Some(1),
                             "BadP partial must surface impure miss (compat {compat}):\n{dump}"
                         );
@@ -16671,7 +16730,11 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                     if let Some((_, target_base, count, _)) =
                         clean_delegated.iter_mut().find(|(n, _, _, _)| Some(*n) == name)
                     {
-                        assert_eq!(key.unaccounted(), Some(0), "{name:?} compat {compat}:\n{dump}");
+                        assert_eq!(
+                            refs.subst_lookup_account(id),
+                            Some(0),
+                            "{name:?} compat {compat}:\n{dump}"
+                        );
                         assert_eq!(refs.subst_misses(id), 0, "{name:?} compat {compat}:\n{dump}");
                         let deleg = refs.subst_delegations(id).iter().copied().find(|&d| {
                             d.kind == SubstKind::BaseClause
@@ -16683,9 +16746,18 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                             "{name:?} must delegate to BaseClause({target_base}) (compat {compat}):\n{dump}"
                         );
                         let target_id = refs.subst_delegation_key(deleg.unwrap()).unwrap();
+                        // `AR<T, void_t<T &&>>` does not match `void` and leaves
+                        // its first argument out, which `DArDirect<void>` reads
+                        // (WP-5745); `HasM` leaves nothing out.
+                        let reads_skip = *target_base == "DArDirect"
+                            && refs.subst_delegations(target_id).iter().any(|&d| {
+                                refs.subst_delegation_key(d).is_some_and(|t| {
+                                    refs.subst_key(t).outcome == SubstOutcome::Failed
+                                })
+                            });
                         assert_eq!(
-                            refs.subst_key(target_id).unaccounted(),
-                            Some(0),
+                            refs.subst_lookup_account(target_id),
+                            Some(u16::from(reads_skip)),
                             "BaseClause({target_base}) must be clean (compat {compat}):\n{dump}"
                         );
                         *count += 1;
@@ -17747,6 +17819,12 @@ static_assert(__is_same(decltype(after_adl), long));
                 && l.contains(" diverged")),
             "Probe<ns::Tag> must be diverged after the ADL repeat (compat {clang_compat}):\n{dump_on}"
         );
+        // The repeat's lookup found one more candidate (WP-5763).
+        assert!(
+            dump_on.lines().any(|l| l.contains(" key=alias:Probe@9:25<ns::Tag> ")
+                && l.contains(" cand=adl(ns::first_fn@17:5) failed")),
+            "the failed key's row names it (compat {clang_compat}):\n{dump_on}"
+        );
         assert!(mm_off.is_empty());
         assert!(
             mm_on.is_empty(),
@@ -17914,11 +17992,11 @@ char* use_copy(char* a, char* b, char* out) { return copy_impl<false>(a, b, out)
             "compat {clang_compat} unexpected spec misses:\n{dump}"
         );
         let mut deduce_count = 0usize;
-        for (_, k) in tu.ast.written_refs.subst_keys() {
+        for (kid, k) in tu.ast.written_refs.subst_keys() {
             if k.kind == SubstKind::Deduction {
                 deduce_count += 1;
                 assert_eq!(
-                    k.unaccounted(),
+                    tu.ast.written_refs.subst_lookup_account(kid),
                     Some(0),
                     "compat {clang_compat} deduction key unaccounted != 0:\n{dump}"
                 );
@@ -18029,8 +18107,8 @@ int& fa(tup<int, long>& t) { return ha<0>(t); }
             .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
             .collect();
         assert_eq!(deduce_keys.len(), 1, "compat {clang_compat}:\n{dump_on}");
-        let (kid, key) = deduce_keys[0];
-        assert_eq!(key.unaccounted(), Some(0), "compat {clang_compat}:\n{dump_on}");
+        let (kid, _) = deduce_keys[0];
+        assert_eq!(refs.subst_lookup_account(kid), Some(0), "compat {clang_compat}:\n{dump_on}");
         let rows = refs.subst_rows(kid);
         assert!(
             rows.iter().any(|r| {
@@ -18052,8 +18130,12 @@ int& fa(tup<int, long>& t) { return ha<0>(t); }
             .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
             .collect();
         assert_eq!(deduce_keys.len(), 2, "compat {clang_compat}:\n{dump_on}");
-        for (kid, key) in deduce_keys {
-            assert_eq!(key.unaccounted(), Some(0), "compat {clang_compat}:\n{dump_on}");
+        for (kid, _) in deduce_keys {
+            assert_eq!(
+                refs.subst_lookup_account(kid),
+                Some(0),
+                "compat {clang_compat}:\n{dump_on}"
+            );
             let rows = refs.subst_rows(kid);
             for expected in ["Mem", "Tm"] {
                 assert!(
@@ -18160,9 +18242,9 @@ int f(tup<int, long>& t) { return h<0>(t); }
                 })
                 .collect();
             assert_eq!(deduce_keys.len(), 1, "{label} compat {clang_compat}:\n{dump_on}");
-            let (kid, key) = deduce_keys[0];
+            let (kid, _) = deduce_keys[0];
             assert_eq!(
-                key.unaccounted(),
+                refs.subst_lookup_account(kid),
                 Some(1),
                 "{label} must fail closed with unaccounted=1 (compat {clang_compat}):\n{dump_on}"
             );
@@ -18393,9 +18475,9 @@ int f(tup<int, long>& t) { return h<0>(t); }
                 })
                 .collect();
             assert_eq!(deduce.len(), 1, "{label} compat {clang_compat}:\n{on}");
-            let (kid, key) = deduce[0];
-            assert_eq!(key.unaccounted(), Some(1), "{label} compat {clang_compat}:\n{on}");
-            assert_eq!(refs.subst_misses(kid), 1, "{label} compat {clang_compat}:\n{on}");
+            let (kid, _) = deduce[0];
+            let account = (refs.subst_lookup_account(kid), refs.subst_misses(kid));
+            assert_eq!(account, (Some(1), 1), "{label} compat {clang_compat}:\n{on}");
             assert_eq!(
                 count_concrete_arrow_rows(&tu, &sm, kid),
                 expected_arrows.len(),
@@ -18527,8 +18609,12 @@ int f(tup<int, long>& t) { return h<0>(t); }
                 })
                 .collect();
             assert_eq!(deduce.len(), 1, "{label} compat {clang_compat}:\n{on}");
-            let (kid, key) = deduce[0];
-            assert_eq!(key.unaccounted(), Some(0), "{label} compat {clang_compat}:\n{on}");
+            let (kid, _) = deduce[0];
+            assert_eq!(
+                refs.subst_lookup_account(kid),
+                Some(0),
+                "{label} compat {clang_compat}:\n{on}"
+            );
             assert_eq!(count_concrete_arrow_rows(&tu, &sm, kid), expect_arrows, "{label}:\n{on}");
             assert!(refs.spec_misses().is_empty(), "{label} unexpected miss:\n{on}");
         }
@@ -18544,8 +18630,8 @@ int f(tup<int, long>& t) { return h<0>(t); }
             .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
             .collect();
         assert_eq!(failed.len(), 1, "arrowdtor_noop:\n{on}");
-        let (fk, fk_info) = failed[0];
-        assert_eq!(fk_info.unaccounted(), Some(0), "arrowdtor_noop:\n{on}");
+        let (fk, _) = failed[0];
+        assert_eq!(refs.subst_lookup_account(fk), Some(0), "arrowdtor_noop:\n{on}");
         let sf = refs.subst_fail(fk).expect("subst_fail");
         assert_eq!(
             sf.reason.diag(),
@@ -18625,8 +18711,8 @@ int f(tup<int, long>& t) { return h<0>(t); }
             .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
             .collect();
         assert_eq!(deduce.len(), 2, "arrowdtor_cache:\n{on}");
-        for (kid, key) in deduce {
-            assert_eq!(key.unaccounted(), Some(0), "arrowdtor_cache:\n{on}");
+        for (kid, _) in deduce {
+            assert_eq!(refs.subst_lookup_account(kid), Some(0), "arrowdtor_cache:\n{on}");
             assert_eq!(count_concrete_arrow_rows(&tu, &sm, kid), 1, "arrowdtor_cache:\n{on}");
         }
 
@@ -18739,7 +18825,7 @@ int use() {
             let mut coords = Vec::new();
             for (id, key) in ded {
                 assert_eq!(key.outcome, SubstOutcome::Failed, "{dump}");
-                assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                assert_eq!(refs.subst_lookup_account(id), Some(0), "{dump}");
                 assert!(!refs.subst_diverged(id), "repeated deductions must not diverge\n{dump}");
                 let rows = refs.subst_rows(id);
                 assert_eq!(rows.len(), 1, "{dump}");
@@ -18787,7 +18873,7 @@ long use() {
             let mut saw_param = false;
             let mut saw_fwd = false;
             for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
-                assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                assert_eq!(refs.subst_lookup_account(id), Some(0), "{dump}");
                 match name_of(ast, key.template).as_str() {
                     "trail_fail" => {
                         saw_trail = true;
@@ -18902,7 +18988,7 @@ long use() {
                 let extra = key.deduction().expect("DeductionExtra");
                 match tname.as_str() {
                     "def_direct" => {
-                        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                        assert_eq!(refs.subst_lookup_account(id), Some(0), "{dump}");
                         assert_eq!(extra.step, DeductionStep::Default, "{dump}");
                         assert_eq!(extra.index, 1, "{dump}");
                         assert_eq!(
@@ -18911,7 +18997,7 @@ long use() {
                         );
                     }
                     "def_redecl" => {
-                        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                        assert_eq!(refs.subst_lookup_account(id), Some(0), "{dump}");
                         assert_eq!(extra.step, DeductionStep::Default, "{dump}");
                         assert_eq!(extra.index, 1, "{dump}");
                         assert_eq!(
@@ -18920,7 +19006,7 @@ long use() {
                         );
                     }
                     "nttp_fail" => {
-                        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                        assert_eq!(refs.subst_lookup_account(id), Some(0), "{dump}");
                         assert_eq!(extra.step, DeductionStep::Explicit, "{dump}");
                         assert_eq!(extra.index, 1, "{dump}");
                         assert_eq!(
@@ -19002,7 +19088,7 @@ long use(const CtorBox<int> &box) {
             let mut saw_local_noex = false;
             let mut saw_explicit = false;
             for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
-                assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                assert_eq!(refs.subst_lookup_account(id), Some(0), "{dump}");
                 let tname = name_of(ast, key.template);
                 match tname.as_str() {
                     "call_lam" => {}
@@ -19162,7 +19248,7 @@ long use() {
                     "explicit_form" => {
                         explicit_sat += 1;
                         assert_eq!(
-                            key.unaccounted(),
+                            refs.subst_lookup_account(id),
                             Some(1),
                             "explicit spelling must keep unaccounted=1 (compat={compat})\n{dump}"
                         );
@@ -19171,8 +19257,23 @@ long use() {
                     _ => {}
                 }
             }
-            // One lookup more than the misses: the clause is not judged.
-            assert_eq!(mixed_sat, [Some(2), Some(1), Some(1)], "compat={compat}\n{dump}");
+            // One miss each: the clause is not judged. Beside it count the
+            // places left out behind the `C auto` and the `D<..> auto` that
+            // failed, each on a line of its own.
+            assert_eq!(mixed_sat, [Some(4), Some(1), Some(2)], "compat={compat}\n{dump}");
+            let clause = "t.cpp:6:28 reason=conjunct-after-unsatisfied";
+            let behind = [clause, "t.cpp:7:22 reason=unknown", "t.cpp:7:36 reason=unknown"];
+            for (args, left_out) in [
+                ("Y, char, long", &behind[..]),
+                ("Y, long, long", &[]),
+                ("Z, long, long", &[clause]),
+            ] {
+                let key = format!("sat:mixed@t.cpp:7:5<{args}>");
+                assert_eq!(skipped_at(&dump, &key), left_out, "compat={compat}\n{dump}");
+                let account = format!(" unaccounted={} ", 1 + left_out.len());
+                let own = dump.lines().find(|l| l.starts_with(&format!("keys  key={key} rows=")));
+                assert!(own.is_some_and(|l| l.contains(&account)), "compat={compat}\n{dump}");
+            }
             assert_eq!(explicit_sat, 1, "compat={compat}\n{dump}");
         });
     }
@@ -19602,7 +19703,7 @@ static_assert(HasSize<Incomplete>::value);
                         // operand, which a DefaultArg key charges (WP-5018,
                         // §18.14.11 default-deny); `sizeof` of the pointer is
                         // fixed-layout and stays proven.
-                        assert_eq!(key.unaccounted(), Some(2));
+                        assert_eq!(refs.subst_lookup_account(id), Some(2));
                         assert_eq!(refs.subst_misses(id), 1);
                     }
                 }
@@ -22946,16 +23047,16 @@ fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize, expect_d
             if k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed {
                 failed_deductions += 1;
                 assert_eq!(
-                    k.unaccounted(),
+                    refs.subst_lookup_account(kid),
                     Some(expect_deduce),
                     "{label} compat={clang_compat}: Deduction key account, got {:?}",
-                    k.unaccounted()
+                    refs.subst_lookup_account(kid)
                 );
             }
             if k.kind == SubstKind::Alias
                 && k.outcome == SubstOutcome::Substituted
                 && refs.subst_rows(kid).len() == expect_alias_rows
-                && k.unaccounted() == Some(0)
+                && refs.subst_lookup_account(kid) == Some(0)
             {
                 matched_alias = true;
             }
@@ -23543,9 +23644,9 @@ template struct Zip<double*, double*>;
         );
         let keys: Vec<_> = tu.ast.written_refs.subst_keys().collect();
         assert!(!keys.is_empty(), "compat={compat}: expected Satisfaction key\n{dump}");
-        for (kid, key) in keys {
+        for (kid, _) in keys {
             assert_eq!(
-                key.unaccounted(),
+                tu.ast.written_refs.subst_lookup_account(kid),
                 Some(0),
                 "compat={compat} key {kid:?} non-zero unaccounted:\n{dump}"
             );
@@ -35461,9 +35562,16 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
             // WP-5033 (§18.14.11): `__is_constructible` over these
             // non-template classes is proved by its holder, so every key,
             // `is_constructible_impl` included, is complete (WP-5018 charged
-            // the trait aliases one miss).
+            // the trait aliases one miss). For `AD` and `AU` it reads
+            // constructors whose failed default left text out: an edge to each,
+            // and at 19, where it reads three, one miss (WP-5745).
+            let noted: Vec<&str> = dump.lines().filter(|l| l.contains("unaccounted-")).collect();
             assert!(
-                !dump.lines().any(|l| l.contains("unaccounted-")),
+                noted.len() == if clang_compat == 19 { 2 } else { 0 }
+                    && noted.iter().all(|l| {
+                        l.starts_with("keys  key=alias:is_constructible_impl@")
+                            && l.ends_with(" unaccounted-misses=1")
+                    }),
                 "compat={clang_compat}: unexpected unaccounted note\n{dump}"
             );
             let decl_name = |d| {
@@ -35475,15 +35583,21 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
                     .unwrap_or_default()
             };
             for (id, k) in refs.subst_keys() {
+                let reads_skip = clang_compat == 19
+                    && decl_name(k.template) == "is_constructible_impl"
+                    && refs.subst_delegations(id).iter().any(|&d| {
+                        refs.subst_delegation_key(d)
+                            .is_some_and(|t| refs.subst_key(t).outcome == SubstOutcome::Failed)
+                    });
                 assert_eq!(
-                    k.unaccounted(),
-                    Some(0),
+                    refs.subst_lookup_account(id),
+                    Some(u16::from(reads_skip)),
                     "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
-                    k.unaccounted()
+                    refs.subst_lookup_account(id)
                 );
                 assert_eq!(
                     refs.subst_misses(id),
-                    0,
+                    u16::from(reads_skip),
                     "compat={clang_compat}: key {id:?} misses\n{dump}"
                 );
             }
@@ -35554,7 +35668,7 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
                         })
                         .expect("delegated Deduction key must be committed");
                     assert_eq!(ck.outcome, SubstOutcome::Failed);
-                    assert_eq!(ck.unaccounted(), Some(0));
+                    assert_eq!(refs.subst_lookup_account(cid), Some(0));
                     assert_eq!(refs.subst_rows(cid).len(), 1);
                 }
             }
@@ -35635,13 +35749,19 @@ namespace lib {{
                 for line in dump.lines() {
                     if line.starts_with("keys  ") {
                         // Normalize the column of `at=t.cpp:9:...` (differs only by qualifier width),
-                        // and of a discarded-only mark's `candidate:...@t.cpp:9:...` (§18.14.14).
+                        // of a discarded-only mark's `candidate:...@t.cpp:9:...` (§18.14.14), and
+                        // of a place left out (`skipped-at=t.cpp:9:...`, WP-5745).
                         let norm = match line.split_once(" at=t.cpp:9:") {
                             Some((pre, _)) => format!("{pre} at=t.cpp:9:<col>"),
                             None => match line.split_once("@t.cpp:9:") {
                                 Some((pre, rest)) if line.contains(" discarded-only=") => {
                                     let tail = rest.split_once(' ').map_or("", |(_, t)| t);
                                     format!("{pre}@t.cpp:9:<col> {tail}")
+                                }
+                                _ if line.contains(" skipped-at=t.cpp:9:") => {
+                                    let (pre, rest) = line.split_once("=t.cpp:9:").unwrap();
+                                    let reason = rest.split_once(' ').map_or("", |(_, r)| r);
+                                    format!("{pre}=t.cpp:9:<col> {reason}")
                                 }
                                 _ => line.to_owned(),
                             },
@@ -35650,6 +35770,8 @@ namespace lib {{
                     }
                 }
             });
+            // The dump orders two places by the text of their columns.
+            key_summary.sort();
             key_summary
         };
         assert_eq!(
@@ -35797,10 +35919,10 @@ fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
             for (id, k) in refs.subst_keys() {
                 let want = u16::from(decl_name(k.template) == "dep_splice");
                 assert_eq!(
-                    k.unaccounted(),
+                    refs.subst_lookup_account(id),
                     Some(want),
                     "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
-                    k.unaccounted()
+                    refs.subst_lookup_account(id)
                 );
             }
             let keys_for = |name: &str| -> Vec<(usize, SubstOutcome, usize, bool)> {
@@ -36631,9 +36753,15 @@ fn check_wp5022_case_chains(
 fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
+    // The primary template is defined here: `&U::format` with an incomplete
+    // `U` counts the `Sig` in front of it (WP-5745), and the initializer that
+    // reads it then has no key.
     let positive_src = include_str!(
         "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-keys.cpp"
     );
+    let positive_src =
+        &positive_src.replace("struct format_provider;", "struct format_provider {};");
+    assert_eq!(positive_src.matches("struct format_provider {};").count(), 1);
     for compat in [19, 22] {
         with_keys_in_compat(positive_src, compat, |ast, sm| {
             let refs = &ast.written_refs;
@@ -36650,7 +36778,7 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                 match (key.kind, decl_name(key.template)) {
                     (SubstKind::BaseClause, Some("uses_format_provider")) => {
                         assert_eq!(
-                            key.unaccounted(),
+                            refs.subst_lookup_account(id),
                             Some(0),
                             "uses_format_provider compat {compat}:\n{dump}"
                         );
@@ -36666,7 +36794,7 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                     }
                     (SubstKind::BaseClause, Some("uses_format_provider2")) => {
                         assert_eq!(
-                            key.unaccounted(),
+                            refs.subst_lookup_account(id),
                             Some(0),
                             "uses_format_provider2 compat {compat}:\n{dump}"
                         );
@@ -36681,7 +36809,11 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                         warm_fp_count += 1;
                     }
                     (SubstKind::VarInit, Some("value")) => {
-                        assert_eq!(key.unaccounted(), Some(0), "VarInit compat {compat}:\n{dump}");
+                        assert_eq!(
+                            refs.subst_lookup_account(id),
+                            Some(0),
+                            "VarInit compat {compat}:\n{dump}"
+                        );
                         assert!(
                             refs.subst_root(id).is_empty(),
                             "VarInit keeps empty root:\n{dump}"
@@ -36697,7 +36829,7 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                     }
                     (SubstKind::BaseClause, Some("call_is_nothrow")) => {
                         assert_eq!(
-                            key.unaccounted(),
+                            refs.subst_lookup_account(id),
                             Some(0),
                             "call_is_nothrow compat {compat}:\n{dump}"
                         );
@@ -36713,7 +36845,7 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                     }
                     (SubstKind::BaseClause, Some("call_is_nothrow2")) => {
                         assert_eq!(
-                            key.unaccounted(),
+                            refs.subst_lookup_account(id),
                             Some(0),
                             "call_is_nothrow2 compat {compat}:\n{dump}"
                         );
@@ -36729,7 +36861,7 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                     }
                     (SubstKind::ConstexprBody, Some("call_is_nt")) => {
                         assert_eq!(
-                            key.unaccounted(),
+                            refs.subst_lookup_account(id),
                             Some(0),
                             "ConstexprBody compat {compat}:\n{dump}"
                         );
@@ -36779,7 +36911,7 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                     SubstKind::BaseClause if name.is_some_and(|n| n.starts_with("Use")) => {
                         let expected = u16::from(name == Some("UseBoundaryTypedef"));
                         assert_eq!(
-                            key.unaccounted(),
+                            refs.subst_lookup_account(id),
                             Some(expected),
                             "controls-and-boundary compat {compat} {name:?}:\n{dump}"
                         );
@@ -36794,12 +36926,16 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                         use_ok += 1;
                     }
                     SubstKind::VarInit => {
-                        assert_eq!(key.unaccounted(), Some(0), "VarInit compat {compat}:\n{dump}");
+                        assert_eq!(
+                            refs.subst_lookup_account(id),
+                            Some(0),
+                            "VarInit compat {compat}:\n{dump}"
+                        );
                         var_init_ok += 1;
                     }
                     SubstKind::ConstexprBody => {
                         assert_eq!(
-                            key.unaccounted(),
+                            refs.subst_lookup_account(id),
                             Some(0),
                             "ConstexprBody compat {compat}:\n{dump}"
                         );
@@ -37386,7 +37522,9 @@ fn wr_no_cert(line: &str) -> &str {
 }
 
 /// The accounts of every key of `src`, labelled
-/// `kind:template<canonical args>` (WP-5033 helpers).
+/// `kind:template<canonical args>` (WP-5033 helpers): what the key looked up
+/// and could not account for. The text it left out counts too (WP-5745), but
+/// has `skipped-at=` lines of its own and is not in this number.
 fn key_accounts(
     name: &str,
     src: &str,
@@ -37396,7 +37534,7 @@ fn key_accounts(
     let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
     let ast = &tu.ast;
     let mut out = std::collections::BTreeMap::new();
-    for (_, key) in ast.written_refs.subst_keys() {
+    for (id, key) in ast.written_refs.subst_keys() {
         let tmpl = ast
             .decls
             .get(key.template)
@@ -37413,7 +37551,7 @@ fn key_accounts(
             })
             .collect();
         let label = format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "));
-        let _ = out.insert(label, key.unaccounted());
+        let _ = out.insert(label, ast.written_refs.subst_lookup_account(id));
     }
     (out, dump)
 }
@@ -37934,14 +38072,18 @@ static_assert(A<int>::value && !A<long>::value && D<int>::value && !D<long>::val
                     // WP-5068 rule K: the specialization's declaration extent
                     // takes the uncertified selection key, and the reader
                     // reads that extent's bit, so the alias is charged too.
-                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                    assert_eq!(refs.subst_lookup_account(id), Some(1), "compat {compat}:\n{dump}");
                     for &d in refs.subst_delegations(id) {
                         if d.kind != SubstKind::PartialMatch {
                             continue;
                         }
-                        let Some(other) = refs.subst_delegation_key(d) else { continue };
-                        let other = refs.subst_key(other);
-                        assert_eq!(other.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                        let Some(other_id) = refs.subst_delegation_key(d) else { continue };
+                        let other = refs.subst_key(other_id);
+                        assert_eq!(
+                            refs.subst_lookup_account(other_id),
+                            Some(1),
+                            "compat {compat}:\n{dump}"
+                        );
                         if other.outcome == SubstOutcome::Failed {
                             failed_edges += 1;
                         } else {
@@ -37951,7 +38093,7 @@ static_assert(A<int>::value && !A<long>::value && D<int>::value && !D<long>::val
                 }
                 (SubstKind::DefaultArg, "D") => {
                     defaults += 1;
-                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                    assert_eq!(refs.subst_lookup_account(id), Some(1), "compat {compat}:\n{dump}");
                 }
                 _ => {}
             }
@@ -39726,7 +39868,15 @@ fn wp5074_base_choice_completion_readers_value_flip_twins() {
                         l.starts_with("keys  key=sat:KAgg@")
                             && l.contains(&format!("<{class} rows="))
                     });
-                    assert!(own.is_some_and(|l| l.contains(" rows=0 unaccounted=1 ")), "{at}");
+                    let own = own.unwrap_or_else(|| panic!("{at}"));
+                    // A failed initialization leaves out its operand as well,
+                    // on a line of its own.
+                    let failed = own.contains(" unsatisfied ");
+                    let left_out: &[&str] = if failed { &["57:46 reason=unknown"] } else { &[] };
+                    let key = own.strip_prefix("keys  key=").unwrap().split(" rows=").next();
+                    assert_eq!(skipped_at(&dump, key.unwrap()), left_out, "{at}");
+                    let account = format!(" rows=0 unaccounted={} ", 1 + left_out.len());
+                    assert!(own.contains(&account), "{at}");
                     delegated += 1;
                     continue;
                 }
@@ -39962,12 +40112,16 @@ const WP5142_RULE_S_TWINS: [&str; 10] = [
 /// spec/ast.md §18.14.11 "Known limits"): an out-of-line member definition
 /// whose owner, a non-template class, a missed read chose charges only the
 /// class that receives the member in this world, so the reader of the other
-/// class through a partial specialization (`GI3p`) stays certified where
-/// `SN<long>::type` is `Other` while the value flips. The reader through a
-/// concept (`GI3s`) is counted in both worlds since WP-5645. Pinned as
-/// `(label, cert where Other, cert where Meta)`.
-const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 2] =
-    [("alias:GI3p<char>", true, false), ("alias:GI3s<char>", false, false)];
+/// class (`GI3b`) stays certified where `SN<long>::type` is `Other` while the
+/// value flips. Two readers are counted in both worlds for another reason: the
+/// one through a concept (`GI3s`) since WP-5645, the one through a partial
+/// specialization that fails (`GI3p`) since the operands it leaves out count
+/// (WP-5745). Pinned as `(label, cert where Other, cert where Meta)`.
+const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 3] = [
+    ("alias:GI3b<char>", true, false),
+    ("alias:GI3p<char>", false, false),
+    ("alias:GI3s<char>", false, false),
+];
 
 /// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
 /// keys stay certified in both worlds; every other `X`/`O` row charges
@@ -39975,9 +40129,9 @@ const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 2] =
 /// twins. `O5b` reads a specialization instantiated before the partial
 /// specialization that misses. `X8k1` and `X8k10` are the clean twins of
 /// the `X8` rows that choose a pattern with no definition (WP-5106 round 4).
-const WP5106_RULE_H_CERTIFIED: [&str; 24] = [
-    "O1a", "O5a", "O5b", "O9a", "O9c", "X8k1", "X8k10", "X13b", "X14", "X17", "X19a", "X19b",
-    "X19c", "X19d", "X20a", "X20b", "X20c", "X22a", "X22b", "X22c", "X22d", "X22e", "X22f", "X22g",
+const WP5106_RULE_H_CERTIFIED: [&str; 22] = [
+    "O1a", "O5a", "O5b", "O9a", "O9c", "X13b", "X14", "X17", "X19a", "X19b", "X19c", "X19d",
+    "X20a", "X20b", "X20c", "X22a", "X22b", "X22c", "X22d", "X22e", "X22f", "X22g",
 ];
 
 /// The values of the `X8` rows whose partial specialization head is read
@@ -40033,6 +40187,20 @@ fn wp5106_rule_h_matrix() {
                     "{name} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+            // The clean twins X8k1 and X8k10 lose their certificate only to the
+            // argument `T` that `IsC<T, decltype(...)>` left out when it did not
+            // match (WP-5745); the charged ones have a miss of their own there.
+            for l in dump
+                .lines()
+                .filter(|l| l.starts_with("keys  key=partial:IsC@") && l.contains(" text-only="))
+            {
+                let clean = l.contains("<P8k1<") || l.contains("<P8k10<");
+                let want = if clean { " text-only=1 " } else { " text-only=0 " };
+                assert!(l.contains(want), "{l} sizeof({size}) compat {compat}:\n{dump}");
+            }
+            for name in ["X8k1", "X8k10"] {
+                assert_eq!(rows.get(name), Some(&false), "{name}:\n{dump}");
+            }
             for name in WP5106_RULE_H_CERTIFIED {
                 assert!(rows.contains_key(name), "{name} sizeof({size}) compat {compat}:\n{dump}");
             }
@@ -40087,6 +40255,8 @@ template <class T, class = void> struct GHas { static constexpr bool value = fal
 template <class T> struct GHas<T, GVoid<IC<int, T::s>>> { static constexpr bool value = true; };
 template <class U> using GI3p = IC<bool, GHas<typename Pick<sizeof(U) == 1, GMB, int>::type>::value>;
 static_assert(GI3p<char>::value == {m});
+template <class U> using GI3b = IC<bool, __builtin_constant_p(Pick<sizeof(U) == 1, GMB, int>::type::s)>;
+static_assert(GI3b<char>::value == {m});
 static_assert(st1b::value == {m} && st4::value == {m});
 static_assert(st10::value == {m} && sf7::value == {m} && so3::value == {m});
 static_assert(sn2::value == {m} && sn3::value == {m} && sn4::value == {m});
@@ -43104,8 +43274,8 @@ fn wp5027_nttp_template_id_retarget_and_ast_join() {
             assert_ne!(refs.get(vary_m).flags & kiln_ast::written_refs::REF_DEPENDENT, 0);
             assert_eq!(refs.route_state(vary_m), RouteState::NotInScope);
             let mut vary_key_lines = Vec::new();
-            for (k, key) in refs.subst_keys() {
-                assert_eq!(key.unaccounted(), Some(0), "compat={clang_compat}");
+            for (k, _) in refs.subst_keys() {
+                assert_eq!(refs.subst_lookup_account(k), Some(0), "compat={clang_compat}");
                 for row in refs.subst_rows(k) {
                     if row.entry == vary_m {
                         assert_eq!(refs.subst_route_state(row), RouteState::Complete);
@@ -44303,7 +44473,9 @@ Opt<int> d = c;
         let keys: Vec<&str> =
             dump.lines().filter(|l| l.starts_with("keys  key=deduce:Base<int>::Base(")).collect();
         assert!(
-            keys.iter().any(|l| l.contains(" rows=0 unaccounted=0 rejected")),
+            // The types of the two parameters of the head that the rejection
+            // came before, `bool` among them, are left out (WP-5745).
+            keys.iter().any(|l| l.contains(" rows=0 unaccounted=1 rejected parameter-only=1")),
             "compat {compat}:\n{dump}"
         );
         assert!(keys.iter().all(|l| !l.contains("diverged")), "compat {compat}:\n{dump}");
@@ -44368,7 +44540,7 @@ fn key_closures_of(
             if !seen.insert(k) {
                 continue;
             }
-            if refs.subst_key(k).unaccounted() != Some(0) {
+            if refs.subst_lookup_account(k) != Some(0) {
                 charged = true;
                 break;
             }
@@ -44380,7 +44552,7 @@ fn key_closures_of(
                 }
             }
         }
-        let _ = out.insert(label, (key.unaccounted(), charged, certified[id.index()]));
+        let _ = out.insert(label, (refs.subst_lookup_account(id), charged, certified[id.index()]));
     }
     out
 }
@@ -44789,7 +44961,11 @@ fn holder_charges_late_settles() {
         // Labels print `ns::Tag` sugared as written (`Tag`).
         assert_eq!(keys.get("alias:A<Tag>"), Some(&(true, false)), "{}", at("alias:A"));
         assert_eq!(keys.get("deduce:probe<Tag>"), Some(&(true, false)), "{}", at("probe"));
-        assert!(dump.contains(" diverged failed cert=0"), "{}", at("probe diverged"));
+        assert!(
+            dump.contains(" diverged failed behind-failure=1 cert=0"),
+            "{}",
+            at("probe diverged")
+        );
         assert_eq!(late, 0, "{}", at("census-late-charges"));
         let (keys, dump, late) = key_verdicts("holder_charges_late_twin.cpp", &twin, compat);
         let at = |label: &str| format!("twin {label} compat {compat}: {keys:?}\n{dump}");
@@ -45061,7 +45237,10 @@ fn addr_deduced_return_twins() {
             for label in ADDR_WRITTEN_RETURN {
                 if world == "named" {
                     assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
-                    assert_eq!(certs.get(label), Some(&true), "{}", at(label));
+                    // The second overload rejects its explicit argument, and
+                    // its return type `IC<int, N>` is left out (WP-5745).
+                    let skips = label == "alias:x_addr_ovtp_A<int>";
+                    assert_eq!(certs.get(label), Some(&!skips), "{}", at(label));
                 } else {
                     assert!(keys.get(label).is_some_and(|&(_, c)| c), "{}", at(label));
                     assert_eq!(certs.get(label), Some(&false), "{}", at(label));
@@ -49162,5 +49341,90 @@ template int use_dep<S>(int);
             };
             assert_eq!(sr.found, None);
         }
+    }
+}
+
+/// The exact map compares a class's layout attributes on the declarations
+/// that give it some (`Ast::attr_self_and_prev`, `Ast::attr_redecls`): an
+/// explicit specialization has those of its definition alone, so moving
+/// `aligned(64)` or `packed` between its declaration and its definition
+/// changes its size, and a class that holds one is not mapped (WP-5800).
+#[test]
+fn wp5800_specialization_layout_attr_moved_off_the_definition() {
+    use kiln_ast::decl::{DeclFlags, DeclKind};
+    use kiln_ast::exact_map::{
+        DeclMap, ReferentReadKind, ResolvedFileEdit, TextReplacement, UnmappedReason,
+        file_identity_in_sm,
+    };
+
+    let parse_one = |src: String| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp5800.cpp", src).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(engine.error_count(), 0);
+        drop(engine);
+        (tu.ast, sm, file)
+    };
+    let holder = |ast: &kiln_ast::Ast| {
+        (1..=ast.decls.len())
+            .map(|i| kiln_ast::DeclId::new(i as u32))
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::CXXRecord
+                    && !n.has(DeclFlags::IMPLICIT)
+                    && n.name().as_ident().map(|s| ast.symbols().as_str(s)) == Some("U")
+            })
+            .expect("U")
+    };
+
+    // The attribute, and the sizes of `S<int>` without and with it.
+    for (attr, without, with) in [("aligned(64)", 8, 64), ("packed", 8, 5)] {
+        let src = format!(
+            "template<class T> struct S;
+#ifdef B
+template<> struct S<int>;
+template<> struct __attribute__(({attr})) S<int> {{ char c; int i; }};
+static_assert(sizeof(S<int>) == {with});
+#else
+template<> struct __attribute__(({attr})) S<int>;
+template<> struct S<int> {{ char c; int i; }};
+static_assert(sizeof(S<int>) == {without});
+#endif
+struct U {{ S<int> s; }};
+"
+        );
+        let (ast_a, sm_a, file_a) = parse_one(format!("//         \n{src}"));
+        let (ast_b, sm_b, _) = parse_one(format!("#define B 1\n{src}"));
+        let edits = vec![ResolvedFileEdit {
+            file: file_identity_in_sm(&sm_a, file_a).expect("file identity"),
+            replacements: vec![TextReplacement::new(0, 11, "#define B 1")],
+        }];
+        let map = DeclMap::build(&ast_a, &sm_a, &ast_b, &sm_b, &edits, &[]);
+        let u = holder(&ast_a);
+        assert_eq!(map.get(u), None, "{attr}: the size of U's member changed");
+        assert!(
+            matches!(
+                map.unmapped_reason(u),
+                Some(UnmappedReason::ReferentUnmapped { read: ReferentReadKind::Layout, .. })
+            ),
+            "{attr}: {:?}",
+            map.unmapped_reason(u)
+        );
+
+        // Control: the same text maps.
+        let (ast_a2, sm_a2, _) = parse_one(format!("//         \n{src}"));
+        let same = DeclMap::build(&ast_a, &sm_a, &ast_a2, &sm_a2, &[], &[]);
+        assert_eq!(same.get(u), Some(holder(&ast_a2)), "{attr}: unchanged");
     }
 }

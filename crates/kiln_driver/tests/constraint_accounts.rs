@@ -5,6 +5,7 @@
 
 mod scratch;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -17,8 +18,40 @@ const CONCEPT2: &str = "template<class T, class U> concept D = sizeof(T) == size
     struct Z {};\n";
 const ADL: &str = "namespace n { struct A {}; int hit(A); }\n";
 
+/// The dump of `file`, each key's account without the skipped places
+/// (spec/ast.md §18.14.15), which have tests of their own.
 fn dump(dir: &Path, std: &str, level: &str, extra: &[&str], file: &str) -> String {
-    run(dir, std, level, extra, file).0
+    without_skips(&run(dir, std, level, extra, file).0)
+}
+
+/// `text` with the skipped places taken out of each `unaccounted=<n>` that no
+/// `unaccounted-silent=` line stands for. `cert=` stays as printed.
+fn without_skips(text: &str) -> String {
+    let silent: Vec<(&str, &str)> = text
+        .lines()
+        .filter_map(|l| l.split_once(" unaccounted-silent="))
+        .map(|(key, at)| (key, at.split(' ').next().unwrap()))
+        .collect();
+    let mut skipped: BTreeMap<&str, u32> = BTreeMap::new();
+    for (key, at) in text.lines().filter_map(|l| l.split_once(" skipped-at=")) {
+        let (at, reason) = at.split_once(" reason=").unwrap();
+        if reason != "parameter-only" && !silent.contains(&(key, at)) {
+            *skipped.entry(key).or_default() += 1;
+        }
+    }
+    let mut out = String::new();
+    for line in text.lines() {
+        let split = line.split_once(" rows=").and_then(|(key, rest)| {
+            let n = *skipped.get(key)?;
+            let (rows, rest) = rest.split_once(" unaccounted=")?;
+            let end = rest.find(' ')?;
+            let all: u32 = rest[..end].parse().ok()?;
+            Some(format!("{key} rows={rows} unaccounted={}{}", all.checked_sub(n)?, &rest[end..]))
+        });
+        out.push_str(split.as_deref().unwrap_or(line));
+        out.push('\n');
+    }
+    out
 }
 
 /// The standard output and the standard error of a dump.
@@ -147,6 +180,46 @@ fn same_keys(name: &str, of: &str, before: &[&str], form: &str, control: &str, e
     let expected: Vec<String> = expected.iter().map(|k| not_judged(k)).collect();
     let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
     has_keys(name, of, &format!("{before}{form}"), &expected);
+}
+
+/// `unaccounted=` as printed: each skipped place counts once, also an operand
+/// without a name, and what is selected without a token counts beside them.
+/// The other tests read the account through `without_skips`.
+#[test]
+fn a_skipped_place_and_a_miss_count_once_each() {
+    let dir = scratch("constraint-accounts-full-count");
+    let forms = [
+        ("__is_empty(T)", 0, 1),
+        ("__is_empty(T) && sizeof(T) == 1", 1, 1),
+        ("__is_empty(T) && requires(T t) { hit(t); }", 1, 1),
+        ("!__is_empty(T) && __is_empty(T) && requires(T t) { hit(t); t.x; }", 2, 1),
+        ("!__is_empty(T) || sizeof(T) == 1", 1, 1),
+        // Nothing is asked of `int` that no token names.
+        ("sizeof(T) == 1 && requires(T t) { hit(t); }", 1, 0),
+    ];
+    for (clause, places, misses) in forms {
+        let arg = if misses > 0 { "D" } else { "int" };
+        let source = format!(
+            "template<class T> struct Z {{ char c, d; }};\nstruct D : Z<int> {{}};\nint hit(...);\n\
+             template<class T> concept K = {clause};\nbool b = K<{arg}>;\n"
+        );
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        for level in ["22", "19"] {
+            let text = run(&dir, "c++20", level, &[], "a.cpp").0;
+            let of = |field: &str| -> Vec<&str> {
+                let lines = text.lines().filter(|l| l.starts_with("keys  key=sat:K@"));
+                lines
+                    .filter_map(|l| l.split_once(field))
+                    .map(|(_, v)| v.split(' ').next().unwrap())
+                    .collect()
+            };
+            assert_eq!(of(" skipped-at=").len(), places, "`{clause}` at {level}\n{text}");
+            let missed = (misses > 0).then(|| misses.to_string());
+            assert_eq!(of(" unaccounted-misses="), Vec::from_iter(missed.as_deref()), "`{clause}`");
+            let all = (places + misses).to_string();
+            assert_eq!(of(" unaccounted="), [all], "`{clause}` at {level}\n{text}");
+        }
+    }
 }
 
 /// An invented parameter's type-constraint ([dcl.fct]/22) is accounted as the
@@ -728,6 +801,78 @@ fn an_unchecked_guide_leaves_its_reader_in_charge() {
         for place in places {
             assert!(place.contains(" place=subst:deduce:h("), "level {level}: {place}\n{text}");
         }
+    }
+}
+
+/// The constraints of such a guide are skipped by its own key at level 19 too,
+/// for no known reason, and not by the constraint that reads it.
+#[test]
+fn an_unchecked_guide_skips_its_constraints_itself() {
+    let dir = scratch("constraint-accounts-unchecked-skips");
+    std::fs::write(
+        dir.join("a.cpp"),
+        "struct Z { using x = int; static constexpr bool v = true, w = true; };\n\
+         template<class T> requires (T::v) struct G {\n\
+         G(T, typename T::x, typename T::q) requires (T::w && (T::w || T::v)) {} };\n\
+         template<class T> concept C = requires(T t) { G(t, 1, 1); };\n\
+         bool r = C<Z>;\n",
+    )
+    .unwrap();
+    for (level, guide) in
+        [("22", &["conjunct-after-unsatisfied:2", "unknown:2"][..]), ("19", &["unknown:4"])]
+    {
+        let text = dump(&dir, "c++20", level, &[], "a.cpp");
+        let reasons = |key: &str| {
+            let mut found: Vec<&str> = text
+                .lines()
+                .filter(|l| l.contains(key))
+                .filter_map(|l| l.split_once(" skipped-reason=").map(|x| x.1))
+                .collect();
+            found.sort_unstable();
+            found
+        };
+        assert_eq!(reasons("key=sat:<deduction guide for G>@"), guide, "level {level}\n{text}");
+        assert_eq!(reasons("key=sat:C@"), ["unknown:1"], "level {level}\n{text}");
+    }
+}
+
+/// The places of a guide whose signature failed, line by line: each counts once
+/// under the guide's key, beside the miss that an implicit guide always has.
+#[test]
+fn a_guide_whose_signature_failed_lists_its_places() {
+    let dir = scratch("constraint-accounts-unchecked-places");
+    std::fs::write(
+        dir.join("a.cpp"),
+        "struct Z { static constexpr bool v = true, w = false; };\n\
+         template<class T> struct G { G(T, typename T::q) requires\n\
+         (T::v && T::w && sizeof(T) == 1) {} };\n\
+         template<class T> concept C = requires(T t) { G(t, 1); };\n\
+         bool r = C<Z>;\n",
+    )
+    .unwrap();
+    // The second operand of the clause is the only one with a known reason, and
+    // the third has no name that a missing place would show as silent.
+    for (level, second) in
+        [("22", "3:13 reason=conjunct-after-unsatisfied"), ("19", "3:13 reason=unknown")]
+    {
+        let text = run(&dir, "c++20", level, &[], "a.cpp").0;
+        let of = |key: &str, field: &str| -> Vec<&str> {
+            let start = format!("keys  key=sat:{key}@");
+            let lines = text.lines().filter(|l| l.starts_with(&start));
+            lines.filter_map(|l| l.split_once(field)).map(|(_, v)| v).collect()
+        };
+        let guide = "<deduction guide for G>";
+        assert_eq!(
+            of(guide, " skipped-at="),
+            [second, "3:18 reason=unknown", "3:5 reason=unknown"],
+            "level {level}\n{text}"
+        );
+        assert_eq!(of(guide, " unaccounted-misses="), ["1"], "level {level}\n{text}");
+        for (key, account) in [(guide, "4 "), ("C", "1 ")] {
+            let found = of(key, " unaccounted=");
+            assert!(found.len() == 1 && found[0].starts_with(account), "{key} {level}\n{text}");
+        }
+        assert_eq!(of("C", " skipped-at="), ["4:47 reason=unknown"], "level {level}\n{text}");
     }
 }
 
@@ -2104,8 +2249,12 @@ fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
                 assert_eq!(found, (head, false), "`{clause}` with {arg}");
             }
             if !clause.contains("sizeof") {
-                let head = format!("rows={rows} unaccounted=0{unsatisfied} cert=1");
-                assert_eq!(written, (head, true), "`{clause}` with {arg}");
+                // `typename U::x` fails: the requirement behind it is a
+                // skipped place.
+                let cert = unsatisfied.is_empty();
+                let head =
+                    format!("rows={rows} unaccounted=0{unsatisfied} cert={}", u8::from(cert));
+                assert_eq!(written, (head, cert), "`{clause}` with {arg}");
             }
         }
     }
@@ -2272,8 +2421,10 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
             );
             // `T::q` fails the signature. Level 22 substitutes it for the
             // key of the constraints, which leaves both of their names
-            // silent; level 19 commits a failed deduction key instead.
-            let open = if level == "22" { "incomplete(key-account#0)" } else { "complete" };
+            // silent; level 19 commits a failed deduction key instead, in
+            // which they are skipped places.
+            let open = "incomplete(key-account#0)";
+            let failed = if level == "22" { "complete" } else { open };
             assert_eq!(
                 of(
                     "open",
@@ -2282,7 +2433,7 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
                 ),
                 [
                     format!("5:42  {open} part=Constraint[0] rows=0"),
-                    "5:63  complete part=ParamType[2] rows=1".to_owned(),
+                    format!("5:63  {failed} part=ParamType[2] rows=1"),
                     format!("5:83  {open} part=Constraint[0] rows=0"),
                 ]
             );
@@ -2657,7 +2808,7 @@ fn an_open_key_reaches_a_carried_clause() {
     assert_eq!(states, expected);
 }
 
-/// An image of version 225 or 231 can be from before WP-5645, when the
+/// An image of version 225, 231 or 264 can be from before WP-5645, when the
 /// clause of a lambda was part of the function around it and read complete
 /// while the lambda's key was open. It is not used: the module is replayed.
 #[test]
@@ -2665,7 +2816,7 @@ fn an_image_without_the_lambdas_clause_is_replayed() {
     use kiln_pp::bmi;
     let dir = scratch("constraint-coverage-older-image");
     open_keys_module(&dir);
-    for version in [225u32, 231] {
+    for version in [225u32, 231, 264] {
         let mut module = bmi::read_file(&dir.join("image.pcm")).unwrap();
         let image = module.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&version.to_le_bytes());

@@ -30,6 +30,22 @@ mod oracle_retry;
 mod pch_diff;
 pub use pch_diff::{ProducerShapes, SyntheticPchs};
 
+const VERIFY_HELD_VARS: &str = "KILN_VERIFY_HELD_VARS";
+
+/// Switches the held-variable check (spec/ast.md §5.1), whose faults are
+/// errors, on for `cmd`, a kiln++ the harness runs, unless its variable is
+/// `set` in the harness's own environment, which the compiler inherits.
+pub(super) fn verify_held_vars_unless(cmd: &mut Command, set: bool) {
+    if !set {
+        cmd.env(VERIFY_HELD_VARS, "1");
+    }
+}
+
+/// [`verify_held_vars_unless`], as the harness's environment has the variable.
+pub(super) fn verify_held_vars(cmd: &mut Command) {
+    verify_held_vars_unless(cmd, std::env::var_os(VERIFY_HELD_VARS).is_some());
+}
+
 /// Everything a worker needs; shared read-only between threads.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // independent command-line switches
@@ -661,7 +677,7 @@ impl Test<'_> {
         let mut c = Command::new(program);
         c.current_dir(&self.cfg.root);
         if self.is_kiln(program) {
-            c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+            self.kiln_env(&mut c);
         }
         c.arg(format!("-std={}", spec.std));
         c.args(self.no_crash_reports(program));
@@ -933,7 +949,7 @@ impl Test<'_> {
         crate::util::isolate_caches(&mut c);
         c.current_dir(&self.cfg.root);
         if self.is_kiln(program) {
-            c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+            self.kiln_env(&mut c);
         }
         // `as-header-unit`: the test file is built as a header unit in
         // place of `-fsyntax-only` (WP-1802).
@@ -1181,7 +1197,7 @@ impl Test<'_> {
             crate::util::isolate_caches(&mut c);
             c.current_dir(&self.cfg.root);
             if kiln {
-                c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                self.kiln_env(&mut c);
             }
             c.arg(format!("-std={}", spec.std));
             c.args(self.no_crash_reports(program));
@@ -1292,7 +1308,7 @@ impl Test<'_> {
             let base = |c: &mut Command| {
                 c.current_dir(&self.cfg.root);
                 if kiln {
-                    c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                    self.kiln_env(c);
                     self.verify_written_refs(c, spec);
                 }
                 c.arg(format!("-std={}", spec.std));
@@ -1399,7 +1415,7 @@ impl Test<'_> {
             crate::util::isolate_caches(&mut c);
             c.current_dir(&self.cfg.root);
             if kiln {
-                c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                self.kiln_env(&mut c);
             }
             // kiln++ compiles a `.c` file as C++ unless told otherwise.
             if lang == Lang::C {
@@ -1432,7 +1448,7 @@ impl Test<'_> {
         let mut link = Command::new(program);
         link.current_dir(&self.cfg.root);
         if self.is_kiln(program) {
-            link.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+            self.kiln_env(&mut link);
         }
         let gcc = self.gcc_under_test(program);
         if !gcc {
@@ -1616,6 +1632,13 @@ impl Test<'_> {
                 indent(&tail(&stderr, 20))
             ),
         })
+    }
+
+    /// [`set_kiln_env`] with the toolchain of this run, and
+    /// [`verify_held_vars`].
+    fn kiln_env(&self, cmd: &mut Command) {
+        set_kiln_env(cmd, self.cfg.llvm_dir.as_ref());
+        verify_held_vars(cmd);
     }
 
     /// Verify declarative rows in a written-reference test's source unit, or
@@ -2078,7 +2101,7 @@ impl Test<'_> {
             crate::util::isolate_caches(&mut c);
             c.current_dir(&self.cfg.root);
             if self.is_kiln(compiler) {
-                c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                self.kiln_env(&mut c);
                 self.verify_written_refs(&mut c, spec);
             }
             if lang == Lang::C {
@@ -3000,6 +3023,12 @@ impl Test<'_> {
             ))
         })
     }
+}
+
+/// What every compile with kiln++ runs under: the toolchain directory and the
+/// check of the lexical lists (spec/ast.md §6.1).
+pub(super) fn set_kiln_env(cmd: &mut Command, llvm_dir: &std::ffi::OsStr) {
+    cmd.env("KILN_LLVM_DIR", llvm_dir).env("KILN_VERIFY_LEXICAL_LISTS", "1");
 }
 
 /// clang's CFG dump (`debug.DumpCFG`, on stderr; warnings off so they do
