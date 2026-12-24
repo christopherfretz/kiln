@@ -5661,11 +5661,8 @@ impl Sema<'_, '_> {
             );
         let in_ns = self.in_namespace_scope(target);
         let may_udir = self.any_using_directive() && in_ns;
-        // A using-enum introducer has no declaration identity key.
-        let has_shadow = self
-            .ast
-            .shadow_using(target)
-            .is_some_and(|using| self.kind_of(using) == DeclKind::Using);
+        // The shadow of a using-declaration or of a `using enum` ([enum.udecl]/1).
+        let has_shadow = self.ast.shadow_using(target).is_some();
         let qual_ns = self.written_namespace_qualifier(id, r);
         let plain_ns_nonfn = self.is_plain_ns_nonfn_entry(r, in_ns, key, key_kind);
         if !may_inject && !may_udir && !has_shadow && qual_ns.is_none() && !plain_ns_nonfn {
