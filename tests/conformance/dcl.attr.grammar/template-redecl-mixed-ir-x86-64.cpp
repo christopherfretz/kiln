@@ -41,3 +41,17 @@ struct D { template <class T> static int m; };
 int *dp = &D::m<int>;
 template <class T> __attribute__((aligned(64), section("s_late"))) int D::m = 3;
 int use(int i) { return sizes[i] + more[i] + *np + *dp; }
+
+// `annotate`s with different strings are all kept, one with the same string
+// is replaced. (One line number for all: an annotation has its line.)
+struct N {
+#line 100
+  template <class T> __attribute__((annotate("a"))) static T both;
+#line 100
+  template <class T> __attribute__((annotate("same", 1))) static T one;
+};
+#line 100
+template <class T> __attribute__((annotate("b"))) T N::both = 1;
+#line 100
+template <class T> __attribute__((annotate("same", 2))) T N::one = 1;
+int annotated() { return N::both<int> + N::one<int>; }

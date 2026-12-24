@@ -25,7 +25,7 @@
 //!   clang ignores (`Sema::later_var_alignments`).
 
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
-use kiln_ast::ids::ListId;
+use kiln_ast::ids::{ExprId, ListId, RawId};
 use kiln_ast::{AttrId, DeclId};
 
 use crate::Sema;
@@ -77,9 +77,14 @@ impl Sema<'_, '_> {
     /// Whether the newer declaration's attributes `own` keep the older one's
     /// `n` out (clang `DeclHasAttr`): one of its kind, for `annotate` one
     /// with the same text.
-    fn replaces_attr(own: &[(AttrId, AttrNode)], n: &AttrNode) -> bool {
+    fn replaces_attr(&self, own: &[(AttrId, AttrNode)], n: &AttrNode) -> bool {
+        let text = |n: &AttrNode| {
+            let e = self.string_lit_of(ExprId::from_raw(n.a)?)?;
+            Some(self.ast.strings.bytes(self.ast.exprs.string_lit(e)))
+        };
         own.iter().any(|(_, o)| {
-            attr_class(o.kind) == attr_class(n.kind) && (n.kind != AttrKind::ANNOTATE || o.a == n.a)
+            attr_class(o.kind) == attr_class(n.kind)
+                && (n.kind != AttrKind::ANNOTATE || text(o) == text(n))
         })
     }
 
@@ -187,12 +192,12 @@ impl Substituter<'_, '_, '_> {
                     .map(|(a, n)| (pair[0], a, n)),
             );
             let own = self.sema.attr_nodes(pair[1]);
-            inherited.retain(|(_, _, n)| !Sema::replaces_attr(&own, n));
+            inherited.retain(|(_, _, n)| !self.sema.replaces_attr(&own, n));
         }
         // Those a use of the specialization instantiated already
         // (`deprecated`, `unavailable`).
         let have = self.sema.attr_nodes(spec);
-        inherited.retain(|(_, _, n)| !Sema::replaces_attr(&have, n));
+        inherited.retain(|(_, _, n)| !self.sema.replaces_attr(&have, n));
         let mut out = Vec::new();
         for (r, a, n) in inherited {
             out.extend(self.subst_attr_nodes(spec, r, &[(a, n)]));
@@ -233,7 +238,7 @@ impl Substituter<'_, '_, '_> {
         for (a, n) in self.sema.attr_nodes(spec) {
             if n.kind != AttrKind::ALIGNED
                 && n.kind != AttrKind::PRAGMA_CLANG_SECTION
-                && Sema::replaces_attr(&own, &n)
+                && self.sema.replaces_attr(&own, &n)
             {
                 self.sema.builder().remove_attr(spec, a);
             }
