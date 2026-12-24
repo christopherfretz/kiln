@@ -5303,6 +5303,15 @@ here because the GCC cases reaching them are template tests:
      one before it now names (`Substituter::relook_member_root`);
      ambiguity and access are diagnosed there. When it has none, the
      definition's `N` stands (clang's `FirstQualifierInScope`).
+     *Limit* (WP-6189): for `array->N::...` on an array whose element
+     class is not instantiated yet at this access, kiln does not look in
+     that class, and the definition's `N` stands. With
+     `struct M : T {}; static M s[2];` in a class template,
+     `s->N::B::m()` calls the definition's function until something else
+     has instantiated `M`, and the class's after that, so the same access
+     written twice can call two functions; clang 19 and 22 call the
+     class's both times. `s[0].N::`, `(*s).N::` and `(&s[0])->N::`
+     instantiate the class first and are not affected.
   3. The definition's answer is final when the class was not open.
 
   An object's class is open when an instantiation can find another
