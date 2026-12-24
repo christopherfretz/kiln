@@ -5815,7 +5815,7 @@ Specified in **`spec/reflection.md`** §3:
 - the purity classes and the per-op table (§3.3);
 - `MetaCtx` (§3.4) and materialized results (§3.5);
 - memoization (§3.6);
-- provisional class slots in the type table (§3.7);
+- provisional class, enumeration and array slots in the type table (§3.7);
 - accounting (§3.8).
 
 The VM half is `vm/meta.rs`; the op tables are in `meta/`.

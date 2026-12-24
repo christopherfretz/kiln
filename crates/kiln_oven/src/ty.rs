@@ -4,7 +4,7 @@
 //! whole translation unit; the VM never looks at the AST's type graph.
 
 use kiln_ast::consts::FloatKind;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, EnumData};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::types::{BuiltinType, FloatFormat, TypeView};
 use kiln_ast::{Ast, DeclId, ExprId, QualType};
@@ -176,9 +176,14 @@ pub(crate) struct Types {
     /// the class is complete ([`Types::refresh`]), so pointers already
     /// naming the slot stay valid and no layout of an incomplete class
     /// is computed or cached (WP-267). Keyed by the class's first
-    /// declaration, so a completion finds its slot in O(1).
+    /// declaration, so a completion finds its slot in O(1). Also the
+    /// enumerations interned before their definition was complete
+    /// ([`Types::unsettled_enum`]): no log names those, so they are
+    /// rebuilt when the type is interned again.
     provisional: FxHashMap<DeclId, OTy>,
-    /// The provisional slots, for [`Types::intern`]'s membership test.
+    /// The provisional slots, for [`Types::intern`]'s membership test:
+    /// those of `provisional`, and the arrays over one of them (their size
+    /// and alignment are the element's; [`Types::rebuild_arrays`]).
     provisional_slots: FxHashSet<OTy>,
     /// How many entries of `DeclArena::completed_records` (the AST's
     /// completion log: its length is the completion epoch) refresh has
@@ -686,16 +691,12 @@ impl Types {
 
     /// Whether `t` is a record with no layout (`provisional_slots`: incomplete
     /// or declined by a client bridge's `ensure_layout`) or an array thereof.
-    pub fn has_missing_layout(&self, mut t: OTy) -> bool {
-        loop {
-            if self.provisional_slots.contains(&t) {
-                return true;
-            }
-            match self.kind(t) {
-                TyKind::Array { elem, .. } => t = elem,
-                _ => return false,
-            }
+    pub fn has_missing_layout(&self, t: OTy) -> bool {
+        if self.provisional_slots.is_empty() {
+            return false;
         }
+        let base = self.array_base(t);
+        self.kind(base) == TyKind::Opaque && self.provisional_slots.contains(&base)
     }
 
     /// `(width, signed)` of a `WideInt` type.
@@ -730,8 +731,21 @@ impl Types {
         // walks compare it with glvalues of either.
         let c = bridge.ast().types.canonical_unspaced(q).without_quals();
         if let Some(&t) = self.map.get(&c) {
-            if !self.provisional_slots.is_empty() && self.provisional_slots.contains(&t) {
-                self.upgrade(bridge, t);
+            if !self.provisional_slots.is_empty() {
+                // A pointer's step is its pointee's size. A class is
+                // rebuilt by `refresh`; an enumeration (or an array of
+                // one) here.
+                let slot = match self.kind(t) {
+                    TyKind::Ptr(p)
+                        if matches!(self.kind(p), TyKind::Int { .. } | TyKind::Array { .. }) =>
+                    {
+                        p
+                    }
+                    _ => t,
+                };
+                if self.provisional_slots.contains(&slot) {
+                    self.upgrade(bridge, slot);
+                }
             }
             return t;
         }
@@ -817,6 +831,14 @@ impl Types {
         if let Some(&t) = self.arrays.get(&(elem, n)) {
             return t;
         }
+        let info = self.array_info(self.info(elem).q, elem, n);
+        let t = self.push(info);
+        self.arrays.insert((elem, n), t);
+        t
+    }
+
+    /// The entry of the array of `n` elements of `elem`, named `q`.
+    fn array_info(&mut self, q: QualType, elem: OTy, n: u64) -> TyInfo {
         let e = *self.info(elem);
         let start = self.union_pos.len() as u32;
         if e.has_union {
@@ -828,8 +850,8 @@ impl Types {
             }
         }
         let end = self.union_pos.len() as u32;
-        let t = self.push(TyInfo {
-            q: e.q,
+        TyInfo {
+            q,
             size: e.size.saturating_mul(n),
             align: e.align,
             kind: TyKind::Array { elem, n },
@@ -841,9 +863,7 @@ impl Types {
             has_const: e.has_const,
             upos: (start, end),
             uhull: self.union_hull(start, end),
-        });
-        self.arrays.insert((elem, n), t);
-        t
+        }
     }
 
     /// A synthetic `_BitInt(width)` (`signed`) wider than 128 bits, laid
@@ -972,59 +992,25 @@ impl Types {
                 self.simple(c, pbytes, pbytes as u32, TyKind::Ptr(pointee))
             }
             TypeView::Enum(d) => {
-                let def = ast.definition(d).unwrap_or(d);
-                let int =
-                    ast.decls.enumeration(def).and_then(|e| e.int_type).unwrap_or(QualType::INT);
-                // An `aligned` attribute on the enumeration raises its
-                // alignment, not its size (clang and GCC: `enum
-                // __attribute__((aligned(8))) E : char` is 1 byte aligned
-                // to 8), as `kiln_abi` lays it out.
-                let attrs = [ast.first(d), def]
-                    .iter()
-                    .any(|&x| ast.decls.get(x).has(kiln_ast::decl::DeclFlags::HAS_ATTRS));
-                let it = self.intern(bridge, int);
-                let info = *self.info(it);
-                let align = if attrs {
-                    match bridge.opaque_size_align(c) {
-                        (0, _) => info.align,
-                        (_, a) => a,
-                    }
-                } else {
-                    info.align
-                };
-                self.simple(c, info.size, align, info.kind)
+                let (size, align, kind) = self.enum_repr(bridge, c, d);
+                let t = self.simple(c, size, align, kind);
+                if Self::unsettled_enum(bridge, d) {
+                    self.provisional.insert(bridge.ast().first(d), t);
+                    self.provisional_slots.insert(t);
+                }
+                t
             }
             TypeView::ConstantArray(a) => {
                 let elem = self.intern(bridge, a.elem);
                 if let Some(&t) = self.const_arrays.get(&(elem, a.size)) {
                     return t;
                 }
-                let e = *self.info(elem);
-                let start = self.union_pos.len() as u32;
-                if e.has_union {
-                    for i in 0..a.size {
-                        for k in e.upos.0..e.upos.1 {
-                            let (o, u) = self.union_pos[k as usize];
-                            self.union_pos.push((i * e.size + o, u));
-                        }
-                    }
-                }
-                let end = self.union_pos.len() as u32;
-                let t = self.push(TyInfo {
-                    q: c,
-                    size: e.size.saturating_mul(a.size),
-                    align: e.align,
-                    kind: TyKind::Array { elem, n: a.size },
-                    has_union: e.has_union,
-                    has_ptr: e.has_ptr || matches!(e.kind, TyKind::Ptr(_) | TyKind::NullPtr),
-                    has_vptr: e.has_vptr,
-                    has_mutable: e.has_mutable,
-                    has_volatile: e.has_volatile,
-                    has_const: e.has_const,
-                    upos: (start, end),
-                    uhull: self.union_hull(start, end),
-                });
+                let info = self.array_info(c, elem, a.size);
+                let t = self.push(info);
                 let _ = self.const_arrays.insert((elem, a.size), t);
+                if self.provisional_slots.contains(&self.array_base(elem)) {
+                    self.provisional_slots.insert(t);
+                }
                 t
             }
             TypeView::Function(_) => self.simple(c, 1, 1, TyKind::Func),
@@ -1113,22 +1099,121 @@ impl Types {
         }
     }
 
-    /// Rebuilds provisional slot `t` in place if its class is complete
-    /// now; whether it did (it is then no longer provisional).
+    /// The innermost element type of `t`, itself when it is no array.
+    fn array_base(&self, mut t: OTy) -> OTy {
+        while let TyKind::Array { elem, .. } = self.kind(t) {
+            t = elem;
+        }
+        t
+    }
+
+    /// Rebuilds in place every provisional array over `base`, whose slot
+    /// was rebuilt. An array's slot is younger than its element's, so the
+    /// inner arrays come first.
+    fn rebuild_arrays(&mut self, base: OTy) {
+        // One slot per class or enumeration: with no more, none is an array.
+        if self.provisional_slots.len() <= self.provisional.len() {
+            return;
+        }
+        let mut arrays: Vec<OTy> = self
+            .provisional_slots
+            .iter()
+            .copied()
+            .filter(|&t| t.0 > base.0 && self.array_base(t) == base)
+            .collect();
+        arrays.sort_unstable_by_key(|t| t.0);
+        for &t in &arrays {
+            if let TyKind::Array { elem, n } = self.kind(t) {
+                self.infos[t.0 as usize] = self.array_info(self.info(t).q, elem, n);
+            }
+            self.provisional_slots.remove(&t);
+        }
+        if !arrays.is_empty() {
+            self.paths.clear();
+            self.rebuilt = self.rebuilt.wrapping_add(1);
+        }
+    }
+
+    /// Rebuilds provisional slot `t` in place if its class or enumeration
+    /// is complete now; whether it did (it is then no longer provisional).
+    /// Of an array, the slot of its innermost element type and with it
+    /// every array over that type.
     fn upgrade(&mut self, bridge: &mut dyn SemaBridge, t: OTy) -> bool {
-        let c = self.info(t).q;
         let ast = bridge.ast();
-        let Some(d) = ast.types.as_record(c) else { return false };
-        if Self::incomplete(ast, d) {
+        let t = self.array_base(t);
+        // Else it is being rebuilt just now, and its arrays follow.
+        if !self.provisional_slots.contains(&t) {
             return false;
         }
+        let c = self.info(t).q;
+        let (d, class) = match ast.types.canonical_view(c) {
+            TypeView::Record(d) if !Self::incomplete(ast, d) => (d, true),
+            TypeView::Enum(d) if !Self::unsettled_enum(bridge, d) => (d, false),
+            _ => return false,
+        };
         let first = ast.first(d);
         if self.provisional.get(&first) == Some(&t) {
             self.provisional.remove(&first);
         }
         self.provisional_slots.remove(&t);
-        self.record_into(bridge, c, d, Some(t));
+        if class {
+            self.record_into(bridge, c, d, Some(t));
+        } else {
+            let (size, align, kind) = self.enum_repr(bridge, c, d);
+            let i = &mut self.infos[t.0 as usize];
+            (i.size, i.align, i.kind) = (size, align, kind);
+            self.paths.clear();
+            self.rebuilt = self.rebuilt.wrapping_add(1);
+        }
+        self.rebuild_arrays(t);
         true
+    }
+
+    /// The size, alignment and kind of enumeration `c` (declaration `d`):
+    /// its underlying type's.
+    fn enum_repr(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        c: QualType,
+        d: DeclId,
+    ) -> (u64, u32, TyKind) {
+        let ast = bridge.ast();
+        let def = ast.definition(d).unwrap_or(d);
+        let int = ast.decls.enumeration(def).and_then(|e| e.int_type).unwrap_or(QualType::INT);
+        // An `aligned` attribute on the enumeration raises its
+        // alignment, not its size (clang and GCC: `enum
+        // __attribute__((aligned(8))) E : char` is 1 byte aligned
+        // to 8), as `kiln_abi` lays it out.
+        let attrs = [ast.first(d), def]
+            .iter()
+            .any(|&x| ast.decls.get(x).has(kiln_ast::decl::DeclFlags::HAS_ATTRS));
+        let it = self.intern(bridge, int);
+        let info = *self.info(it);
+        let align = if attrs {
+            match bridge.opaque_size_align(c) {
+                (0, _) => info.align,
+                (_, a) => a,
+            }
+        } else {
+            info.align
+        };
+        (info.size, align, info.kind)
+    }
+
+    /// Whether enumeration `d` may still change its representation: its
+    /// definition is not complete (`enum E { A, B = (E *)0 == nullptr,
+    /// C = 1LL << 40 };`: `}` sets the underlying type), or there is none,
+    /// only an opaque declaration, and the definition may carry an
+    /// `aligned` attribute. Clang 19 keeps the alignment first asked for
+    /// (`enum E : char; int a[alignof(E)]; enum __attribute__((aligned(8)))
+    /// E : char { X };`: 1, clang 22 8), so there a fixed underlying type
+    /// settles it.
+    fn unsettled_enum(bridge: &dyn SemaBridge, d: DeclId) -> bool {
+        let ast = bridge.ast();
+        let data = ast.decls.enumeration(ast.definition(d).unwrap_or(d));
+        data.is_none_or(|e| {
+            e.flags & EnumData::COMPLETE == 0 && !(e.is_fixed() && bridge.clang_compat() < 22)
+        })
     }
 
     /// Whether class `d` has no definition or is still being defined

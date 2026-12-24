@@ -158,6 +158,52 @@ static_assert(alignof(typename [: saved :]) == 16);
         assert_eq!(note(&loaded), USED, "{}", loaded.stderr);
     }
 
+    // [expr.sizeof], WP-5906: the evaluator's array types over a class that
+    // is incomplete at the end of the prefix are the complete class's in the
+    // consumer, as in the text; so are those completed inside the prefix.
+    #[test]
+    fn array_of_class_completed_after_restore() {
+        let d = scratch("array_completed_later");
+        std::fs::write(
+            d.join("h.h"),
+            r"#pragma once
+struct S;
+constexpr S (*rows)[2][3] = nullptr;
+static_assert(rows == nullptr);
+struct D;
+constexpr D (*later)[3] = nullptr;
+static_assert(later == nullptr);
+struct D { long a, b; };
+inline constexpr unsigned long size = sizeof(D[3]);
+enum E { A, B = ((E(*)[3])0 == nullptr), C = 1LL << 40 };
+inline constexpr E big = C;
+enum { bound = sizeof(E[3]) };
+",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            r"
+struct alignas(8) S { int a, b; };
+static_assert(sizeof(S[3]) == 24 && alignof(S[3]) == 8 && sizeof(S[2][3]) == 48);
+constexpr S k[2][3] = {{{1, 2}, {3, 4}, {5, 6}}, {{7, 8}, {9, 10}, {11, 12}}};
+constexpr const S (*p)[3] = k;
+static_assert(p[1][2].b == 12 && &p[1] - &p[0] == 1);
+static_assert(size == 48 && sizeof(D[3]) == 48);
+static_assert(sizeof(E[3]) == 24 && bound == 24 && big == C);
+int array[bound == 24 ? 1 : -1];
+",
+        )
+        .unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            ok(&d, &["-std=c++20", level, "-include", "h.h", "-fsyntax-only", "t.cpp"]);
+            ok(&d, &["-std=c++20", level, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let a = ["-std=c++20", level, "-include-pch", "h.pch", "-v", "-fsyntax-only", "t.cpp"];
+            let loaded = ok(&d, &a);
+            assert_eq!(note(&loaded), USED, "{}", loaded.stderr);
+        }
+    }
+
     /// The modes: the default and bare (both sides), `=write` and `=load`
     /// (one side each), `-fno-` (neither), the last one winning.
     #[test]

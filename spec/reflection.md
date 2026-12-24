@@ -738,6 +738,22 @@ before. Tested by
   forward-declared classes cost nothing per evaluation
   (`tests/stress/provisional-types-scale.cpp`; WP-471).
   `define_aggregate` refreshes its target's slot immediately (§6.2).
+- **Types derived from an incomplete type** (WP-5906). An entry's size and
+  alignment are read without asking whether they are current, so an entry
+  that copies them from a type that may still change is provisional too,
+  and is rebuilt in place right after that type's slot
+  (`Types::rebuild_arrays`): an array of any depth. No other entry copies
+  the layout of an incomplete type: a pointer, a reference and a pointer to
+  member have their own size, and `_Atomic`, vectors, `_Complex` and
+  members need a complete type.
+- **Enumerations** are provisional until their definition is complete: one
+  without a fixed underlying type gets it at `}` (`enum E { A, B = ((E *)0
+  == nullptr), C = 1LL << 40 };`), and an opaque one may be defined with an
+  `aligned` attribute, which changes its alignment with clang 22 (clang 19
+  keeps the alignment first asked for, so there a fixed underlying type
+  settles it; `SemaBridge::clang_compat`). The completion log names classes
+  only: an enumeration's slot is rebuilt by the `intern` hit on it, on an
+  array over it or on a pointer to either.
 
 ### 3.8 Accounting
 - A reflection call is ordinary Oven work: steps, calls and bytes of the

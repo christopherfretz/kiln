@@ -688,6 +688,62 @@ fn kind2_declaration_image() {
     assert_eq!(o.code, 1, "replaying a blank source fails: {}", o.stderr);
 }
 
+/// The evaluator's array types over a class completed later, in the
+/// module or (declared in its global module fragment) by the importer, have
+/// the complete class's size and alignment, whether the importer replays the
+/// unit, takes its constants or builds it from the image alone (WP-5906).
+#[test]
+fn array_of_class_completed_later_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("array-completed-later");
+    std::fs::write(
+        d.join("al.cppm"),
+        r"module;
+struct G;
+export module al;
+struct S;
+constexpr S (*early)[2][3] = nullptr;
+static_assert(early == nullptr);
+export struct S { long a, b; };
+export constexpr S rows[2][3] = {{{1, 2}, {3, 4}, {5, 6}}, {{7, 8}, {9, 10}, {11, 12}}};
+export constexpr unsigned long size = sizeof(S[3]);
+export constexpr int second(const S (*p)[3]) { return p[1][2].b; }
+export using GA = G[3];
+export constexpr GA *none = nullptr;
+export constexpr bool is_none = none == nullptr;
+export enum E { A, B = ((E(*)[3])0 == nullptr), C = 1LL << 40 };
+export constexpr E big = C;
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        r"struct G;
+import al;
+static_assert(is_none && none == nullptr);
+struct G { double x, y; };
+static_assert(sizeof(GA) == 48 && alignof(GA) == 8);
+static_assert(size == 48 && sizeof(S[3]) == 48 && second(rows) == 12);
+static_assert(big == C && sizeof(E[3]) == 24);
+int array[size == sizeof(rows[0]) ? 1 : -1];
+",
+    )
+    .unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2", "-fkiln-bmi-image"] {
+            ok(&d, &[level, kind, "--precompile", "al.cppm", "-o", "al.pcm"]);
+            ok(&d, &[level, kind, "-fsyntax-only", "-fmodule-file=al=al.pcm", "u.cpp"]);
+        }
+        // From the image alone: with the unit's source blanked.
+        let mut c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
+        assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+        let text = &mut c.files[0].text;
+        *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+        std::fs::write(d.join("al.pcm"), bmi::write(&c)).unwrap();
+        ok(&d, &[level, "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=al=al.pcm", "u.cpp"]);
+    }
+}
+
 /// A unit that reverts a trait keyword (`struct __is_void`, spec/parse.md
 /// §1 "Trait keywords") writes no declaration image, so its importers
 /// replay it and see the name as an identifier, as clang 22's do

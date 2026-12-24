@@ -280,6 +280,10 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     fn is_c(&self) -> bool {
         self.sema.is_c()
     }
+    fn clang_compat(&self) -> u32 {
+        self.sema.clang_compat
+    }
+
     fn cxx_year(&self) -> u32 {
         use kiln_lex::Std;
         match self.sema.std {
