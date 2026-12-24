@@ -213,6 +213,12 @@ pub struct ParseOptions {
     /// (`KILN_DECL_ORDER_VERIFY`, spec/ast.md §4.6); implies
     /// [`Self::decl_extents`].
     pub decl_order_verify: bool,
+    /// Check the lexical lists at the end of the unit
+    /// (`KILN_VERIFY_LEXICAL_LISTS`, spec/ast.md §6.1).
+    pub verify_lexical_lists: bool,
+    /// The class the overlay of the lexical lists leaves out
+    /// (`KILN_FAULT_LEXICAL_LISTS`; a test hook).
+    pub fault_lexical_lists: Option<String>,
     /// Check the held-variable contract at the end of a unit without
     /// errors (`KILN_VERIFY_HELD_VARS`, spec/ast.md §5.1).
     pub verify_held_vars: bool,
@@ -349,6 +355,8 @@ impl Default for ParseOptions {
             odr_uses: false,
             drain_inst_chains: false,
             decl_order_verify: false,
+            verify_lexical_lists: false,
+            fault_lexical_lists: None,
             verify_held_vars: false,
             decl_extents: false,
             ns_layout: true,
@@ -637,6 +645,8 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.ast.fn_names.set_on(opts.fn_names);
     s.ast.fn_names.set_verify(opts.fn_names_verify);
     s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
+    s.collect_lexical_text(opts.verify_lexical_lists);
+    s.set_fault_lexical_lists(opts.fault_lexical_lists.as_deref());
     s.ast.clause_extents.set_on(opts.clause_extents);
     s.cfg_stats = opts.cfg_stats;
     s.cfg_max_elems = opts.cfg_max_elems;
@@ -878,6 +888,9 @@ fn finish_tu<'a, 'sm>(
     if opts.decl_order_verify {
         s.report_decl_order_violations(src.source_manager());
     }
+    if opts.verify_lexical_lists {
+        s.report_lexical_list_faults(src.source_manager());
+    }
     if opts.verify_held_vars && !s.has_errors() {
         s.report_held_var_faults();
     }
@@ -1047,6 +1060,9 @@ pub fn parse_prefix<'a, 'sm>(
     p.s.end_prefix_keys();
     // A snapshot carries the marks, not the ledger (spec/ast.md §4.1).
     p.s.flush_subst_failed();
+    if opts.verify_lexical_lists {
+        p.s.report_lexical_list_faults(diags.sm());
+    }
     drop(phase);
     let ready = match refused {
         Some(why) => Err(why.to_owned()),
@@ -1136,6 +1152,8 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.ast.fn_names.set_verify(opts.fn_names_verify);
     // The consumer records from its own options (spec/ast.md §19.6).
     p.s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
+    p.s.collect_lexical_text(opts.verify_lexical_lists);
+    p.s.set_fault_lexical_lists(opts.fault_lexical_lists.as_deref());
     // The consumer records from its own options (spec/ast.md §27.4).
     p.s.ast.clause_extents.set_on(opts.clause_extents);
     if opts.header_unit {

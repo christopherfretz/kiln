@@ -522,6 +522,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
+/// Version 363 (WP-5596) carries the overlay of the lexical lists
+/// (`Ast::lexical_lists`).
 /// Version 377 (WP-5619) carries the diagnostic ID `drv_verify_held_vars`,
 /// the counting probes of an expansion statement
 /// (`ExpansionData::count`, `count_form`) and the loops of a body made to

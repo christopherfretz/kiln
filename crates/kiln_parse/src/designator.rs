@@ -175,6 +175,7 @@ pub fn with_designator_session<R>(
         decl_extents: false,
         clause_extents: false,
         decl_order_verify: false,
+        verify_lexical_lists: false,
         verify_held_vars: false,
         ..parse_options.clone()
     };

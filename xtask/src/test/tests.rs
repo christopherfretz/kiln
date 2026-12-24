@@ -609,7 +609,7 @@ fn every_kiln_compile_checks_held_variables() {
 fn a_set_held_variable_check_is_inherited() {
     let var = |set| {
         let mut c = Command::new("kiln++");
-        runner::kiln_env_with(&mut c, Path::new("llvm"), set);
+        runner::verify_held_vars_unless(&mut c, set);
         c.get_envs()
             .find(|(k, _)| *k == "KILN_VERIFY_HELD_VARS")
             .map(|(_, v)| v.map(ToOwned::to_owned))
@@ -618,14 +618,14 @@ fn a_set_held_variable_check_is_inherited() {
     assert_eq!(var(true), None);
 }
 
-/// [`runner::kiln_env`] asks the harness's own environment, seen in a
+/// [`runner::verify_held_vars`] asks the harness's own environment, seen in a
 /// child process of this test with the variable at `0`, and without it.
 #[test]
 fn a_switched_off_held_variable_check_stays_off() {
     const CHILD: &str = "XTASK_TEST_HELD_VARS_CHILD";
     if std::env::var_os(CHILD).is_some() {
         let mut c = Command::new("kiln++");
-        runner::kiln_env(&mut c, Path::new("llvm"));
+        runner::verify_held_vars(&mut c);
         let set = c.get_envs().find(|(k, _)| *k == "KILN_VERIFY_HELD_VARS");
         println!("child sets {:?}", set.map(|(_, v)| v));
         return;
@@ -2273,4 +2273,14 @@ fn work_queue_releases_slots_on_panic() {
         "all non-panicking tests must finish after normal and heavy panics"
     );
     assert_eq!(max_heavy.load(Ordering::SeqCst), 1, "heavy serialization must hold after panic");
+}
+
+/// Every compile of the suite checks the lexical lists (WP-5596).
+#[test]
+fn every_compile_checks_the_lexical_lists() {
+    let mut cmd = Command::new("kiln++");
+    runner::set_kiln_env(&mut cmd, "llvm".as_ref());
+    let env = |k: &str| cmd.get_envs().find(|e| e.0 == k).and_then(|e| e.1);
+    assert_eq!(env("KILN_VERIFY_LEXICAL_LISTS"), Some("1".as_ref()));
+    assert_eq!(env("KILN_LLVM_DIR"), Some("llvm".as_ref()));
 }

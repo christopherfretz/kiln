@@ -134,8 +134,8 @@ pub fn command(compiler: &Path, kind: CompilerKind, path: &Path, mode: &[&str]) 
         c.arg("-ferror-limit=0").args(args);
     }
     if kind == CompilerKind::Kiln {
-        let llvm = crate::oracle::Oracle::from_env().unwrap_or_default().llvm_dir();
-        super::runner::kiln_env(&mut c, &llvm);
+        c.env("KILN_LLVM_DIR", crate::oracle::Oracle::from_env().unwrap_or_default().llvm_dir());
+        super::runner::verify_held_vars(&mut c);
     }
     c.arg(path);
     c

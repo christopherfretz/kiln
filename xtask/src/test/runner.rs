@@ -32,20 +32,18 @@ pub use pch_diff::{ProducerShapes, SyntheticPchs};
 
 const VERIFY_HELD_VARS: &str = "KILN_VERIFY_HELD_VARS";
 
-/// The environment of every kiln++ the harness runs: the LLVM tools under
-/// test, and the held-variable check (spec/ast.md §5.1), whose faults are
-/// errors, unless its variable is `set` in the harness's own environment,
-/// which the compiler inherits.
-pub(super) fn kiln_env_with(c: &mut Command, llvm_dir: &Path, set: bool) {
-    c.env("KILN_LLVM_DIR", llvm_dir);
+/// Switches the held-variable check (spec/ast.md §5.1), whose faults are
+/// errors, on for `cmd`, a kiln++ the harness runs, unless its variable is
+/// `set` in the harness's own environment, which the compiler inherits.
+pub(super) fn verify_held_vars_unless(cmd: &mut Command, set: bool) {
     if !set {
-        c.env(VERIFY_HELD_VARS, "1");
+        cmd.env(VERIFY_HELD_VARS, "1");
     }
 }
 
-/// [`kiln_env_with`], as the harness's environment has the variable.
-pub(super) fn kiln_env(c: &mut Command, llvm_dir: &Path) {
-    kiln_env_with(c, llvm_dir, std::env::var_os(VERIFY_HELD_VARS).is_some());
+/// [`verify_held_vars_unless`], as the harness's environment has the variable.
+pub(super) fn verify_held_vars(cmd: &mut Command) {
+    verify_held_vars_unless(cmd, std::env::var_os(VERIFY_HELD_VARS).is_some());
 }
 
 /// Everything a worker needs; shared read-only between threads.
@@ -1636,9 +1634,11 @@ impl Test<'_> {
         })
     }
 
-    /// [`kiln_env`] with this run's LLVM tools.
-    fn kiln_env(&self, c: &mut Command) {
-        kiln_env(c, &self.cfg.llvm_dir);
+    /// [`set_kiln_env`] with the toolchain of this run, and
+    /// [`verify_held_vars`].
+    fn kiln_env(&self, cmd: &mut Command) {
+        set_kiln_env(cmd, self.cfg.llvm_dir.as_ref());
+        verify_held_vars(cmd);
     }
 
     /// Verify declarative rows in a written-reference test's source unit, or
@@ -3023,6 +3023,12 @@ impl Test<'_> {
             ))
         })
     }
+}
+
+/// What every compile with kiln++ runs under: the toolchain directory and the
+/// check of the lexical lists (spec/ast.md §6.1).
+pub(super) fn set_kiln_env(cmd: &mut Command, llvm_dir: &std::ffi::OsStr) {
+    cmd.env("KILN_LLVM_DIR", llvm_dir).env("KILN_VERIFY_LEXICAL_LISTS", "1");
 }
 
 /// clang's CFG dump (`debug.DumpCFG`, on stderr; warnings off so they do
