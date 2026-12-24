@@ -19,7 +19,7 @@ use crate::Sema;
 use crate::overload::{ArgInfo, CandidateKind, IcsOptions, OverloadCandidateSet, Rewrite};
 use crate::templ::args::ConvertedArgs;
 use crate::templ::deduce::{
-    ActiveDeduceSource, DeducedArgs, DeductionProvenance, NamedPacks, TdfFlags, Tdk,
+    ActiveDeduceSource, DeducedArgs, DeductionProvenance, NamedPacks, OuterLen, TdfFlags, Tdk,
 };
 use crate::templ::order::ObjectParam;
 use crate::templ::stack::FrameKind;
@@ -2866,9 +2866,18 @@ impl Sema<'_, '_> {
             && total == n
         {
             // Each pack takes as many arguments as it has elements, and is
-            // then like a trailing one.
+            // then like a trailing one. A pack before the last that also
+            // expands one substituted already (of the enclosing class
+            // template specialization) deduces nothing, as in clang: the
+            // conversions check its arguments.
             let mut at = 0;
-            for (p, len) in lens {
+            let trailing = lens.len() - 1;
+            for (i, (p, len)) in lens.into_iter().enumerate() {
+                let outer = self.pattern_packs_named(TemplateArg::ty(p), depth).1;
+                if i < trailing && matches!(outer, OuterLen::Fixed(_)) {
+                    at += len;
+                    continue;
+                }
                 let own = &rest[at..at + len];
                 let x = self.deduce_trailing_pack(p, &before[..k], explicit, own, d)?;
                 named.fixed.extend(x.fixed.iter().map(|&(k, p)| (at + k, p)));

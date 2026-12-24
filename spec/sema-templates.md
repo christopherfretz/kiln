@@ -6795,13 +6795,15 @@ type is kept.
      another number fails deduction with `Inconsistent`, also when the
      function has an ellipsis: as in clang, it takes no argument that is one
      too many for the packs. GCC gives it to the ellipsis
-     (docs/status/deviations.md). With the right
-     number each pack takes as many arguments as it has elements, and is
-     then treated like a trailing one, the CWG1391 conversions of step 2
-     included. The split is not known when one of the lengths is not, when
-     a parameter that is no pack stands between the packs, or when a pack
-     was given explicitly and not extended; then every argument left must
-     match the trailing pattern.
+     (docs/status/deviations.md). With the right number each pack takes
+     as many arguments as it has elements, and is then treated like a
+     trailing one, the CWG1391 conversions of step 2 included. Except: a
+     pack before the last whose pattern also names a pack substituted
+     already deduces nothing, as in clang, so its arguments are checked
+     by the conversions only. The split is not known when one of the
+     lengths is not, when a parameter that is no pack stands between the
+     packs, or when a pack was given explicitly and not extended; then
+     every argument left must match the trailing pattern.
      Known limit: with no argument left for a pattern the walk does not see
      into, no argument mismatches, and the function type is formed although
      the pack may have elements. In
@@ -6810,7 +6812,8 @@ type is kept.
      is then an error if `Hard<List<int>>` is one; clang takes another
      overload.
      Tests: `temp.deduct.call/p1-non-deduced-pack-*.cpp`,
-     `p1-empty-pack-of-function-type.cpp`, `p1-packs-before-ellipsis.cpp`.
+     `p1-empty-pack-of-function-type.cpp`, `p1-packs-before-ellipsis.cpp`,
+     `p1-outer-pack-before-last.cpp`.
    - **A P without template params.** It is not deduced. Its conversion
      is checked after deduction (CWG1391) and gives
      `NonDependentConversionFailure`. The same holds for a P whose
