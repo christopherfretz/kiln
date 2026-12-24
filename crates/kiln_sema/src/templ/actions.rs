@@ -457,8 +457,9 @@ impl Sema<'_, '_> {
     /// Starts the nested-name-specifier of a member access `base.N::m` /
     /// `base->N::m`: its first component is looked up in the object's
     /// class, then in the context ([basic.lookup.qual.general]/2). Ended
-    /// by [`Sema::end_member_qualifier`].
-    pub fn begin_member_qualifier(&mut self, base: ExprId, arrow: bool) {
+    /// by [`Sema::end_member_qualifier`]. `first` is `N`, `None` for `::`
+    /// and `decltype`.
+    pub fn begin_member_qualifier(&mut self, base: ExprId, arrow: bool, first: Option<Symbol>) {
         let bt = self.ety(base);
         let obj = if self.is_err_expr(base) {
             None
@@ -466,7 +467,7 @@ impl Sema<'_, '_> {
             if self.ast.types.is_pointer(bt) {
                 self.pointee_sugared(bt)
             } else if self.ast.types.is_array(bt) {
-                self.ast.types.element(bt)
+                self.array_object(bt, first)
             } else if self.ast.types.is_dependent(bt) {
                 Some(QualType::DEPENDENT)
             } else {
@@ -492,6 +493,22 @@ impl Sema<'_, '_> {
         // `MemberScope::Class(c)`) stay excluded.
         self.written_walk_prov.member_scope_dependent =
             matches!(self.templ.member_scope, Some(MemberScope::Dependent));
+    }
+
+    /// The object of `a->first::m` on an array `a` of type `bt`: an element.
+    /// A dependent array has no known class for clang, so a `first` that the
+    /// element's class and the context do not have is left to the
+    /// instantiation, also if the class has no dependent base.
+    fn array_object(&self, bt: QualType, first: Option<Symbol>) -> Option<QualType> {
+        let element = self.ast.types.element(bt)?;
+        let missing = self.ast.types.is_dependent(bt)
+            && first.is_some_and(|name| {
+                self.current_instantiation_record(element).is_some_and(|r| {
+                    let c = self.ast.definition(r).unwrap_or(r);
+                    self.lookup_in_class(c, name, LookupKind::Nested).decls.is_empty()
+                }) && self.lookup_name(name, LookupKind::Nested).decls.is_empty()
+            });
+        Some(if missing { QualType::DEPENDENT } else { element })
     }
 
     /// Why a specialization can look the first component of a member-access
