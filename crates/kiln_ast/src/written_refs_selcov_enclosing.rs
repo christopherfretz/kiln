@@ -347,9 +347,12 @@ impl WrittenRefs {
             let copy_kind = kind.repeated().expect("a part of a template head");
             let copies = head_parts(ix, d, copy_kind, Some(depth));
             let parts = base.map_or_else(Vec::new, |b| head_of_kind(b, kind));
-            // A member template of an instantiated class (`template <>
-            // template <C U> void G<int>::I<U>::m() {}`) repeats the
-            // written head too, but its class has no parts to pair with.
+            // The head of a specialized member template (`template <>
+            // template <class U, typename U::x V> struct G<int>::I`) has no
+            // parts, so a member that repeats it has nothing to pair with. A
+            // member of `G<int>::I` without that specialization is an error,
+            // and only error recovery gets here with a class that is not
+            // `written`.
             let same_class = written == class;
             if !same_class || copies.len() != parts.len() {
                 let lost = !self.subst_region_spans(d).iter().any(|s| s.part.is_enclosing());

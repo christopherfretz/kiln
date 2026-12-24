@@ -4208,6 +4208,62 @@ const REPEATED_HEADS: &[(&str, &str, &str, &[&str])] = &[
         "ok(T",
         &["incomplete(open-group(no-region))", "incomplete(open-group(no-region))"],
     ),
+    // An equivalent head that is not written with the same names has no pair.
+    (
+        "overload_added_before_the_copy",
+        "template<class T> requires (ok(T{})) struct G { void m(); };\n\
+         constexpr bool ok(long) { return true; }\n\
+         template<class T> requires (ok(T{})) void G<T>::m() {}\n\
+         void use() { G<n::X>{}.m(); }\n",
+        "ok(T",
+        &["incomplete(open-group(found@#1))", "incomplete(open-group(found@#1))"],
+    ),
+    (
+        "another_name_for_a_type",
+        "using I = int; using J = int;\n\
+         template<class T> requires (ok(T{}) && sizeof(I) > 1) struct G { void m(); };\n\
+         template<class T> requires (ok(T{}) && sizeof(J) > 1) void G<T>::m() {}\n\
+         void use() { G<n::X>{}.m(); }\n",
+        "ok(T",
+        &["incomplete(open-group(shape))", "incomplete(open-group(shape))"],
+    ),
+    (
+        "another_name_for_a_parameter",
+        "template<class T> using Id = T;\n\
+         template<class T> requires (ok(T{}) && sizeof(T) > 0) struct G { void m(); };\n\
+         template<class T> requires (ok(T{}) && sizeof(Id<T>) > 0) void G<T>::m() {}\n\
+         void use() { G<n::X>{}.m(); }\n",
+        "ok(T",
+        &["incomplete(open-group(not-equivalent))", "incomplete(open-group(not-equivalent))"],
+    ),
+    // The definition repeats the head of the specialized member template.
+    (
+        "specialized_member_template_nttp",
+        "template<class T> struct G { template<class U, typename U::x V> struct I { void m(); }; };\n\
+         template<> template<class U, typename U::x V> struct G<int>::I { void m(); };\n\
+         template<> template<class U, typename U::x V> void G<int>::I<U, V>::m() {}\n\
+         void use() { G<int>::I<n::X, 1>{}.m(); }\n",
+        "x V",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+        ],
+    ),
+    (
+        "specialized_member_template_ttp",
+        "template<int> struct W {};\n\
+         template<class T> struct G { template<class U, template<typename U::x> class Z> struct I { void m(); }; };\n\
+         template<> template<class U, template<typename U::x> class Z> struct G<int>::I { void m(); };\n\
+         template<> template<class U, template<typename U::x> class Z> void G<int>::I<U, Z>::m() {}\n\
+         void use() { G<int>::I<n::X, W>{}.m(); }\n",
+        "x> class",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+        ],
+    ),
 ];
 
 /// [temp.mem]/1, [temp.over.link]/6: a declaration outside its class repeats
@@ -4843,6 +4899,56 @@ const REPEATED_MEMBERS: &[(&str, &str, &str, &[&str])] = &[
             "incomplete(uncovered(friend-template-decl)) part=Members[0] rows=1",
         ],
     ),
+    (
+        "ok_friend_not_of_a_nested_class",
+        "template<class T> struct A { auto g(T) -> decltype(ok(T{})); };\n\
+         template<class T> struct A<T*> { struct N { auto g(T) -> decltype(ok(T{})); }; };\n\
+         class B { template<class T> friend auto A<T>::g(T) -> decltype(ok(T{})); };\n\
+         B b;\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "complete part=ReturnType[0] rows=0",
+            "incomplete(uncovered(friend-template-decl)) rows=0",
+        ],
+    ),
+    // Two friends of one name: the second one alone reaches the nested class of
+    // the partial specialization.
+    (
+        "friend_of_nested_class_in_a_partial",
+        "template<class T> struct A { auto g(T) -> decltype(ok(T{})); struct N { auto g(T) -> decltype(ok(T{})); }; };\n\
+         template<class T> struct A<T*> { struct N { auto g(T) -> decltype(ok(T{})); }; };\n\
+         class B {\n\
+         template<class T> friend auto A<T>::g(T) -> decltype(ok(T{}));\n\
+         template<class T> friend auto A<T>::N::g(T) -> decltype(ok(T{}));\n\
+         };\n\
+         B b;\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "incomplete(uncovered(friend-template-decl)) rows=0",
+            "incomplete(uncovered(friend-template-decl)) rows=0",
+        ],
+    ),
+    // clang 19 rejects this friend and the one of `friend_constructor` as a
+    // constraint that depends on an enclosing template parameter, a defect
+    // clang 22 does not have (spec/landed/sema/WP-1130.md); kiln accepts them
+    // at both levels.
+    (
+        "friend_constructor_and_a_partial",
+        "template<class T> struct A { template<class U> requires (ok(U{})) A(U); };\n\
+         template<class T> struct A<T*> { template<class U> requires (ok(U{})) A(U); };\n\
+         class B { template<class T> template<class U> requires (ok(U{})) friend A<T>::A(U); };\n\
+         B b;\n",
+        "ok(U",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "incomplete(uncovered(friend-template-decl)) rows=0",
+        ],
+    ),
 ];
 
 /// [temp.friend]/5, [temp.expl.spec]/15, [temp.over.link]/6: a member whose
@@ -4971,6 +5077,58 @@ fn prefix_and_module_open_repeated_members() {
                 "  complete part=ReturnType[0]"
             };
             check(module, &dump, line, open, complete);
+        }
+    }
+}
+
+/// A declaration image does not carry the form of the friend `A<W>::M`, so
+/// the friend may repeat any member template of `A`: those are open, and the
+/// members of another class or of a class inside `A` are not.
+#[test]
+fn an_image_opens_the_members_a_friend_may_have_repeated() {
+    let dir = scratch("selection-coverage-friend-not-carried");
+    let decls = |export: &str| {
+        format!(
+            "{export}struct X {{ using x = int; }};\n\
+             {export}template<class T> struct A {{\n\
+             template<class U> static typename U::x g(U);\n\
+             struct M {{\n\
+             template<class U> static typename U::x h(U);\n\
+             }}; }};\n\
+             {export}template<class T> struct O {{ struct M {{}};\n\
+             template<class U> static typename U::x g(U);\n\
+             }};\n\
+             {export}template<class W> class B {{ friend struct A<W>::M; }};\n"
+        )
+    };
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\n{}", decls("export "))).unwrap();
+    std::fs::write(dir.join("import.cpp"), "import m;\n").unwrap();
+    std::fs::write(dir.join("text.cpp"), format!("\n{}", decls(""))).unwrap();
+    let image = "incomplete(uncovered(module-image-pattern)) part=ReturnType[0] rows=0";
+    let text = "complete part=ReturnType[0] rows=0";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let options =
+            [compat, "-v", "-fkiln-written-ref-keys", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm"];
+        let run = |args: &[&str]| {
+            let out = kiln(&dir, &[&options[..], args].concat());
+            let diagnostic = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{compat} {args:?}: {diagnostic}");
+            (String::from_utf8(out.stdout).unwrap(), diagnostic)
+        };
+        run(&["--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"]);
+        let dump = ["-fsyntax-only", "-fkiln-dump-selection-coverage"];
+        let (imported, why) = run(&[&dump[..], &["import.cpp"]].concat());
+        assert!(why.contains("from its declaration image"), "{why}");
+        let (textual, _) = run(&[&dump[..], &["text.cpp"]].concat());
+        for (site, want) in
+            [("4:38", "incomplete(open-group(no-region))"), ("6:38", image), ("9:38", image)]
+        {
+            assert_eq!(
+                section(&imported, &format!("m.cppm:{site}")),
+                [want],
+                "{compat} {imported}"
+            );
+            assert_eq!(section(&textual, site), [text], "{compat} {textual}");
         }
     }
 }
