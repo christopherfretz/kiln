@@ -7,6 +7,7 @@ use kiln_ast::consts::FloatKind;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::decl::builtin as id;
 use kiln_ast::expr::{BinaryOp, ExprKind};
+use kiln_ast::side_effects::has_possible_side_effects_clang;
 use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, DeclId, ExprId, QualType};
 use kiln_source::Loc;
@@ -825,15 +826,24 @@ impl Compiler<'_> {
                         self.kind(k),
                         TyKind::Bool | TyKind::Int { .. } | TyKind::Float(_) | TyKind::NullPtr
                     );
-                if !scalar || has_side_effects(self.b.ast(), x) {
-                    // clang `EvaluateBuiltinConstantP`: any other type, or
-                    // an argument with side effects, is not a constant.
+                // clang `EvaluateBuiltinConstantP`: 0 for an argument with
+                // side effects that is not constant; outside a constant
+                // context the fold fails for one without (aux 4).
+                let effects = has_possible_side_effects_clang(self.b.ast(), x);
+                if effects && !scalar || has_side_effects(self.b.ast(), x) {
                     self.konst(dst, 0);
+                } else if !scalar {
+                    // Any other type is not a constant.
+                    let pc = self.emit(Op::Speculate, 2, &[dst, dst, 0]);
+                    self.trap(x, "");
+                    let end = self.here();
+                    self.patch(pc + 3, end);
                 } else {
                     // The argument is evaluated speculatively in this
                     // frame's registers: the region ends in a `Ret` of
                     // its value, after which `Speculate` resumes at `end`.
-                    let pc = self.emit(Op::Speculate, u32::from(ptr) | 2, &[dst, 0, 0]);
+                    let aux = u32::from(ptr) | 2 | u32::from(effects) << 2;
+                    let pc = self.emit(Op::Speculate, aux, &[dst, 0, 0]);
                     // A wide `_BitInt` (memory-class): its value read whole.
                     let v = if wide {
                         let p = self.wide_place(x);

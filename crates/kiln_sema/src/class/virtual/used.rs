@@ -47,6 +47,7 @@ impl Sema<'_, '_> {
         if !dynamic || self.ast.decls.get(def).flags().contains(DeclFlags::DEPENDENT_CTX) {
             return;
         }
+        self.note_need(def, loc);
         let first = self.ast.first(def);
         if !self.vtables_used.insert(first) {
             // Order-independence (WP-4263 hook 4): even if another unit
@@ -151,7 +152,9 @@ impl Sema<'_, '_> {
                 continue;
             }
             any = true;
+            let need = self.enter_need(class, loc);
             self.mark_virtual_members_referenced(loc, class, reqs.as_deref().unwrap_or(&[]));
+            self.leave_need(need);
         }
         self.inst.stack.leave_drained(outer);
         any

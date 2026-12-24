@@ -229,6 +229,10 @@ pub enum StaticInitEval {
     /// Not a constant initializer; the fallback fold's value
     /// ([basic.start.static]/3).
     Folded(ConstValueId),
+    /// Not a constant initializer only because the evaluation, which has a
+    /// value, relied on a behaviour clang notes ([`Oven::static_init`]); the
+    /// fallback fold, whatever the type, was not asked for.
+    Noted,
     /// Neither: why the constant initialization failed.
     NotConstant(FailKind),
 }
@@ -970,6 +974,10 @@ pub struct Oven {
     /// A fold may leave allocations undeallocated
     /// ([`Oven::set_fold_leaks`]).
     pub(crate) fold_leaks: bool,
+    /// An array whose elements a constructor initializes has no value once
+    /// the fold relied on a rejected behaviour ([`Oven::fold_static_fallback`],
+    /// [`Oven::ctor_array_noted`]).
+    pub(crate) fold_notes: bool,
     /// The fold is a C static initializer's, which clang evaluates in a
     /// constant context ([`Oven::set_fold_c_static`]).
     pub(crate) fold_c_static: bool,
@@ -1125,6 +1133,7 @@ impl Oven {
             fold_float_ub: false,
             addr_int: false,
             fold_leaks: false,
+            fold_notes: false,
             fold_c_static: false,
             addr_int_disps: FxHashMap::default(),
             synth: std::cell::RefCell::default(),
@@ -2136,14 +2145,14 @@ impl Oven {
     /// storage duration, initializes it, as code generation decides
     /// (spec/ast.md §25, `kiln_codegen` `fold::prepass`):
     /// [`Oven::fold_constant_init`]; a value that holds the address of an
-    /// automatic variable is no constant form. When `refolds` (a scalar or
-    /// initializer-list initializer, which codegen folds again), one clang
-    /// notes something about is not constant (`VarDecl::evaluateValueImpl`):
-    /// a floating operation that divides by zero or gives a NaN and, at
-    /// compat >= 22, an out-of-range unscoped enumeration value. Any other
-    /// initializer, and any in C, keeps such a value. When the evaluation
-    /// fails and `fallback`, [`Oven::fold_static_fallback`]. Silent; not
-    /// recorded.
+    /// automatic variable is no constant form. Outside C, one clang notes
+    /// something about is not constant (`VarDecl::evaluateValueImpl`): a
+    /// floating operation that divides by zero or gives a NaN and, at
+    /// compat >= 22, an out-of-range unscoped enumeration value. With
+    /// `fallback`, [`Oven::fold_static_fallback`] then folds the initializer
+    /// again; one that failed for another reason only when `refolds` (a
+    /// scalar or initializer-list initializer: spec/ast.md §25.1 "Known
+    /// differences"). Silent; not recorded.
     pub fn static_init(
         &mut self,
         bridge: &mut dyn SemaBridge,
@@ -2172,18 +2181,19 @@ impl Oven {
             self.checking_next = prev;
         }
         self.last_rejected = c.rejected;
-        let enum_range = c.rejected.contains(FoldFlags::ENUM_RANGE);
-        let r = if strict && self.clang_compat >= 22 && enum_range {
-            r.and_then(|_| Err(EvalFailure::silent(FailKind::NotConstant)))
-        } else {
-            r
-        };
+        let noted = !bridge.ast().lang_c
+            && r.is_ok()
+            && (c.rejected.contains(FoldFlags::FOLD_EXTENSION)
+                || self.clang_compat >= 22 && c.rejected.contains(FoldFlags::ENUM_RANGE));
+        let r = if noted { Err(EvalFailure::silent(FailKind::NotConstant)) } else { r };
+        let folds = fallback && (refolds || noted);
         let r = match r {
             Ok(v) if automatic_referent(bridge.ast(), v).is_none() => StaticInitEval::Constant(v),
             // Constant, but with no constant form: dynamic, as codegen
             // (no fallback fold).
             Ok(_) => StaticInitEval::NotConstant(FailKind::NotConstant),
-            Err(f) => match fallback.then(|| self.fold_static_fallback(bridge, e)).flatten() {
+            Err(_) if noted && !fallback => StaticInitEval::Noted,
+            Err(f) => match folds.then(|| self.fold_static_fallback(bridge, e)).flatten() {
                 Some(v) => StaticInitEval::Folded(v),
                 None => StaticInitEval::NotConstant(f.kind),
             },
@@ -2199,16 +2209,20 @@ impl Oven {
     /// false): [`Oven::fold_rvalue`] with an address cast to an integer
     /// kept as one, floating results that are NaN or infinite kept and
     /// leaks allowed; a value that holds the address of an automatic
-    /// variable is no constant form. Silent; not recorded.
+    /// variable is no constant form. An array whose elements a constructor
+    /// initializes fails once the fold relied on a rejected behaviour
+    /// (clang `ArrayExprEvaluator::VisitCXXConstructExpr`: "any diagnostic
+    /// is considered an error"). Silent; not recorded.
     pub fn fold_static_fallback(
         &mut self,
         bridge: &mut dyn SemaBridge,
         e: ExprId,
     ) -> Option<ConstValueId> {
-        let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int);
+        let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes);
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
+        self.fold_notes = !bridge.ast().lang_c;
         let v = self.fold_rvalue(bridge, e);
-        (self.fold_float_ub, self.fold_leaks, self.addr_int) = modes;
+        (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes) = modes;
         v.filter(|&v| automatic_referent(bridge.ast(), v).is_none())
     }
 
@@ -2605,6 +2619,16 @@ impl Oven {
     #[inline]
     pub(crate) fn current_rejected(&self) -> FoldFlags {
         self.run.rejected | FoldFlags::from_bits(self.mem.rejected_hit.get())
+    }
+
+    /// Whether an array whose elements a constructor initialized fails the
+    /// fold: a rejected behaviour was relied on before its end.
+    pub(crate) fn ctor_array_noted(&self) -> bool {
+        let mut r = self.current_rejected();
+        if self.clang_compat < 22 {
+            r = FoldFlags(r.0 & !FoldFlags::ENUM_RANGE.0);
+        }
+        self.fold_notes && r != FoldFlags::NONE
     }
 
     /// Runs one evaluation context: the outermost one, or one nested in a

@@ -2589,10 +2589,11 @@ impl Oven {
     ) -> u64 {
         let lax = (self.run.lax, self.mem.lax);
         (self.run.lax, self.mem.lax) = (true, true);
-        let float_ub = self.fold_float_ub;
-        self.fold_float_ub |= !b.ast().lang_c;
+        let modes = (self.fold_float_ub, self.fold_notes);
+        let cxx = !b.ast().lang_c;
+        (self.fold_float_ub, self.fold_notes) = (modes.0 | cxx, cxx);
         let r = self.eval_var_init(b, g, d, ty, init, top, hu, true, false);
-        self.fold_float_ub = float_ub;
+        (self.fold_float_ub, self.fold_notes) = modes;
         (self.run.lax, self.mem.lax) = lax;
         match r {
             Ok(p) | Err(p) => p,

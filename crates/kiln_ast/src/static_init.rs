@@ -101,6 +101,15 @@ pub enum StaticDestruction {
 pub struct StaticInitFact {
     /// How it is initialized.
     pub init: StaticInit,
+    /// A mark beside [`StaticInit::Constant`] (false with every other
+    /// word): the variable is an instantiation decided at the end of the
+    /// unit, and its initializer can reach something declared or defined
+    /// after its first point of instantiation ([temp.point]/7), where
+    /// another compiler may decide it otherwise. **A reader that asks what
+    /// every compiler does takes the variable as undecided**, whatever the
+    /// word says; Kiln and clang emit it as the word says. In doubt it is
+    /// set (spec/ast.md §25.1, "The limit").
+    pub late: bool,
     /// How it is destroyed; `None` when that needs the initializer's value
     /// and its initialization was not decided.
     pub destruction: Option<StaticDestruction>,
@@ -108,7 +117,8 @@ pub struct StaticInitFact {
 
 /// The [`crate::decl::VarSpec`] bits holding the fact: bits 16 to 18 the
 /// initialization (0 none recorded, 1 constant, 2 early static, 3
-/// dynamic, 4 not evaluated), 19 to 21 the reason it was not evaluated,
+/// dynamic, 4 not evaluated), 19 to 21 the reason it was not evaluated
+/// (with *constant*, bit 19 is [`StaticInitFact::late`]),
 /// 22 and 23 the destruction (0 undecided, 1 trivial, 2 constant, 3
 /// registered).
 pub(crate) const FACT_SHIFT: u32 = 16;
@@ -169,7 +179,7 @@ impl StaticInitFact {
     /// The fact's bits, in place ([`FACT_MASK`]).
     pub(crate) fn encode(self) -> u32 {
         let (init, why) = match self.init {
-            StaticInit::Constant => (1, 0),
+            StaticInit::Constant => (1, u32::from(self.late)),
             StaticInit::EarlyStatic => (2, 0),
             StaticInit::Dynamic => (3, 0),
             StaticInit::NotEvaluated(w) => (4, w as u32),
@@ -200,7 +210,8 @@ impl StaticInitFact {
             3 => Some(StaticDestruction::Registered),
             _ => None,
         };
-        Some(StaticInitFact { init, destruction })
+        let late = init == StaticInit::Constant && (f >> 3) & 1 != 0;
+        Some(StaticInitFact { init, late, destruction })
     }
 }
 
@@ -220,10 +231,14 @@ mod tests {
                 Some(StaticDestruction::Constant),
                 Some(StaticDestruction::Registered),
             ] {
-                let f = StaticInitFact { init, destruction };
-                let bits = f.encode();
-                assert_eq!(bits & !FACT_MASK, 0);
-                assert_eq!(StaticInitFact::decode(bits | 0xffff), Some(f));
+                for late in [false, true] {
+                    let f = StaticInitFact { init, late, destruction };
+                    let bits = f.encode();
+                    assert_eq!(bits & !FACT_MASK, 0);
+                    let late = late && init == StaticInit::Constant;
+                    let f = StaticInitFact { late, ..f };
+                    assert_eq!(StaticInitFact::decode(bits | 0xffff), Some(f));
+                }
             }
         }
         assert_eq!(StaticInitFact::decode(0xffff), None);

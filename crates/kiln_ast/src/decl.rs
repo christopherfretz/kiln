@@ -1112,8 +1112,8 @@ pub enum VarPlaceholder {
 /// `VarData.spec`: `storage(3) tls(2) init_style(2) constexpr(1)
 /// constinit(1) inline(1) nrvo(1) exception_var(1) cxx_for_range(1)
 /// inline_implied(1) placeholder(2) static_init_fact(8)
-/// init_final(1) dtor_final(1)` (the fact recorded by sema at the end of
-/// the unit when asked to, the last two bits at the variable's declaration,
+/// init_final(1) dtor_final(1) init_noted(1)` (the fact recorded by sema at the end of
+/// the unit when asked to, the last three bits at the variable's declaration,
 /// spec/ast.md §25).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarSpec(u32);
@@ -1214,13 +1214,14 @@ impl VarSpec {
     }
 
     /// The specifiers without a static-initialization fact,
-    /// [`Self::is_init_final`] and [`Self::is_dtor_final`]: what a module
-    /// image carries (the importer records its own).
+    /// [`Self::is_init_final`], [`Self::is_dtor_final`] and
+    /// [`Self::is_init_noted`]: what a module image carries (the importer records its own).
     #[must_use]
     pub const fn without_static_init_fact(self) -> Self {
         VarSpec(self.0 & !crate::static_init::FACT_MASK)
             .with_init_final(false)
             .with_dtor_final(false)
+            .with_init_noted(false)
     }
 }
 
@@ -1255,6 +1256,13 @@ bit_accessors!(VarSpec:
     /// seen later (spec/ast.md §25.1; set by sema,
     /// [`DeclArena::set_dtor_final`]).
     is_dtor_final / with_dtor_final = 25;
+    /// The variable's initializer has a value at its declaration but relied
+    /// on a behaviour that is not constant (a floating division by zero, an
+    /// enumeration value out of range at compat >= 22): it is not constant
+    /// ([`VarEvalState::NotConstant`]), and code generation folds it again
+    /// whatever its type (spec/ast.md §25.1; set by sema,
+    /// [`DeclArena::set_init_noted`]).
+    is_init_noted / with_init_noted = 26;
 );
 
 /// The state of a variable's constant evaluation (spec/ast.md §9.2), 4
@@ -3433,6 +3441,13 @@ impl DeclArena {
     pub fn set_init_final(&mut self, v: DeclId) {
         let d = self.var_mut(v);
         d.spec = d.spec.with_init_final(true);
+    }
+
+    /// Notes that variable `v`'s initializer has a value that is not a
+    /// constant one ([`VarSpec::is_init_noted`]).
+    pub fn set_init_noted(&mut self, v: DeclId) {
+        let d = self.var_mut(v);
+        d.spec = d.spec.with_init_noted(true);
     }
 
     /// Settles variable `v`'s destruction as registered

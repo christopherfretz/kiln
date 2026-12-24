@@ -51,6 +51,8 @@ pub(crate) struct OpenNamespaces {
     /// The variables declared in them whose initialization is settled at
     /// the end of the outermost one (spec/ast.md §25.1, WP-5584).
     unemitted: Vec<DeclId>,
+    /// Where the instantiated definitions are first needed.
+    pub(crate) needs: crate::static_init_mark::Needs,
 }
 
 impl Sema<'_, '_> {
@@ -149,6 +151,7 @@ impl Sema<'_, '_> {
         if self.ast.lang_c {
             return;
         }
+        self.note_settled(v);
         let Some(d) = self.ast.decls.var(v) else { return };
         let Some(e) = d.init else { return };
         let state = d.eval.state();
@@ -169,31 +172,17 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let mut unrecorded = None;
         if state == VarEvalState::NotEvaluated {
             if self.is_literal_initializer(e)
                 || self.ast.is_trivial_default_construction(e) && !self.ast.needs_destruction(ty)
-                || self.has_flexible_array_elements(ty, e)
                 || !self.static_init_stack_ok(e)
             {
                 return;
             }
             let eval = self.static_init_eval(e, v, self.folds_again(ty, e), false);
-            // A value that relied on a rejected behaviour, constant only
-            // because code generation does not fold the initializer again:
-            // at compat >= 22 nothing holds the flags of a stored value, so
-            // it is left to the end of the unit, and a checked fold that
-            // reads the variable before reports them.
-            match eval {
-                StaticInitEval::Constant(c)
-                    if self.clang_compat >= 22 && self.last_eval_rejected() != 0 =>
-                {
-                    unrecorded = Some(c);
-                }
-                _ => self.keep_static_init_eval(v, eval),
-            }
+            self.keep_static_init_eval(v, eval);
         }
-        self.settle_static_destruction(v, ty, unrecorded);
+        self.settle_static_destruction(v, ty);
         if !self.ast.decls.var(v).is_some_and(|x| x.eval.state() == VarEvalState::NotConstant) {
             return;
         }
@@ -255,7 +244,9 @@ impl Sema<'_, '_> {
     fn settle_dynamic_init(&mut self, v: DeclId, e: ExprId, ty: QualType) {
         // A `const` object of any type is read by later folds
         // (spec/oven.md "Lax folds"), so it is final only without a value.
-        let foldable = self.folds_again(ty, e) || self.ast.types.effective_quals(ty).is_const();
+        let foldable = self.folds_again(ty, e)
+            || self.ast.types.effective_quals(ty).is_const()
+            || self.folds_noted(v, ty);
         if !foldable || self.fold_static_fallback(e).is_none() {
             self.ast.decls.set_init_final(v);
         }
@@ -265,19 +256,13 @@ impl Sema<'_, '_> {
     /// type `ty`, whose initialization is decided, at its declaration
     /// (clang `Sema::FinalizeVarWithDestructor`): a destructor defined
     /// later does not make it constant destruction.
-    fn settle_static_destruction(
-        &mut self,
-        v: DeclId,
-        ty: QualType,
-        unrecorded: Option<ConstValueId>,
-    ) {
+    fn settle_static_destruction(&mut self, v: DeclId, ty: QualType) {
         if self.ast.types.is_reference(ty) || !self.ast.needs_destruction(ty) {
             return;
         }
         let value = match self.ast.decls.var(v).map(|x| x.eval.state()) {
             Some(VarEvalState::Value(c)) => Some(c),
             Some(VarEvalState::NotConstant) => None,
-            _ if unrecorded.is_some() => unrecorded,
             _ => return,
         };
         if !self.has_constant_destruction(v, value, value.is_some()) {
@@ -286,7 +271,9 @@ impl Sema<'_, '_> {
     }
 
     /// Records `eval`, the constant-initialization result of variable `v`,
-    /// as its evaluated value; a resource limit gives no verdict.
+    /// as its evaluated value; a resource limit gives no verdict. One that
+    /// is not constant only because of what clang notes is marked
+    /// ([`kiln_ast::decl::VarSpec::is_init_noted`]).
     fn keep_static_init_eval(&mut self, v: DeclId, eval: StaticInitEval) {
         let rej = self.last_eval_rejected();
         if self.ast.decls.begin_eval(v).is_err() {
@@ -300,8 +287,22 @@ impl Sema<'_, '_> {
             StaticInitEval::NotConstant(
                 FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit,
             ) => self.ast.decls.abort_eval(v),
-            _ => self.ast.decls.finish_eval(v, None),
+            _ => {
+                self.ast.decls.finish_eval(v, None);
+                if eval == StaticInitEval::Noted {
+                    self.ast.decls.set_init_noted(v);
+                }
+            }
         }
+    }
+
+    /// Whether code generation folds the initializer of variable `v` of
+    /// type `ty` again although it is not a scalar's or an initializer list:
+    /// its evaluation had a value and is not constant only because of what
+    /// clang notes. A reference is initialized dynamically.
+    fn folds_noted(&self, v: DeclId, ty: QualType) -> bool {
+        self.ast.decls.var(v).is_some_and(|x| x.spec.is_init_noted())
+            && !self.ast.types.is_reference(ty)
     }
 
     /// Where clang emits static or thread storage variable `v`, whose
@@ -398,6 +399,7 @@ impl Sema<'_, '_> {
         let fact = if invalid {
             StaticInitFact {
                 init: StaticInit::NotEvaluated(NotEvaluatedWhy::Invalid),
+                late: false,
                 destruction: None,
             }
         } else {
@@ -407,11 +409,14 @@ impl Sema<'_, '_> {
                 // Zero-initialization only ([basic.start.static]/2).
                 None => StaticInitFact {
                     init: StaticInit::Constant,
+                    late: false,
                     destruction: Some(self.static_destruction(holder, ty, None, true)),
                 },
             }
         };
-        self.ast.decls.set_static_init_fact(holder, fact);
+        let late = fact.init == StaticInit::Constant
+            && init.is_some_and(|e| self.decided_late(holder, e));
+        self.ast.decls.set_static_init_fact(holder, StaticInitFact { late, ..fact });
     }
 
     /// The fact of variable `d` (definition) whose initializer `e` is held
@@ -425,7 +430,7 @@ impl Sema<'_, '_> {
         fp_env: bool,
     ) -> StaticInitFact {
         let not_evaluated =
-            |why| StaticInitFact { init: StaticInit::NotEvaluated(why), destruction: None };
+            |why| StaticInitFact { init: StaticInit::NotEvaluated(why), late: false, destruction: None };
         if self.has_errors_in(e) {
             return not_evaluated(NotEvaluatedWhy::InitErrors);
         }
@@ -433,8 +438,8 @@ impl Sema<'_, '_> {
             return not_evaluated(NotEvaluatedWhy::FlexibleArrayMember);
         }
         // Code generation's fallback fold (spec/ast.md §25.1): a scalar
-        // or initializer-list initializer, not in a static local under a
-        // dynamic FP environment.
+        // or initializer-list initializer, or one that had a value clang
+        // notes, not in a static local under a dynamic FP environment.
         let static_local = self.is_local_var(d);
         let refolds = self.folds_again(ty, e);
         let eval = match self.ast.decls.var(holder).map(|v| v.eval.state()) {
@@ -450,8 +455,9 @@ impl Sema<'_, '_> {
             // A variable settled as dynamic at its declaration has no
             // fallback fold here ([`Self::settle_static_init`]).
             Some(VarEvalState::NotConstant) => {
-                let fallback =
-                    refolds && !(static_local && fp_env) && !self.ast.is_init_final(holder);
+                let fallback = (refolds || self.folds_noted(holder, ty))
+                    && !(static_local && fp_env)
+                    && !self.ast.is_init_final(holder);
                 match fallback.then(|| self.fold_static_fallback(e)).flatten() {
                     Some(v) => StaticInitEval::Folded(v),
                     None => StaticInitEval::NotConstant(FailKind::NotConstant),
@@ -464,7 +470,8 @@ impl Sema<'_, '_> {
                 if !self.static_init_stack_ok(e) {
                     return not_evaluated(NotEvaluatedWhy::Stack);
                 }
-                let fallback = refolds && !(static_local && fp_env);
+                let fallback =
+                    !self.ast.types.is_reference(ty) && !(static_local && fp_env);
                 let eval = self.static_init_eval(e, holder, refolds, fallback);
                 self.keep_static_init_eval(holder, eval);
                 eval
@@ -477,6 +484,7 @@ impl Sema<'_, '_> {
             // zero-initialized ([basic.start.static]/2).
             _ if trivial => (StaticInit::Constant, None),
             StaticInitEval::Folded(_) => (StaticInit::EarlyStatic, None),
+            StaticInitEval::Noted => (StaticInit::Dynamic, None),
             StaticInitEval::NotConstant(k) => match k {
                 FailKind::StepLimit => return not_evaluated(NotEvaluatedWhy::StepLimit),
                 FailKind::DepthLimit => return not_evaluated(NotEvaluatedWhy::DepthLimit),
@@ -498,7 +506,7 @@ impl Sema<'_, '_> {
             // when the variable is constant-initialized.
             self.static_destruction(holder, ty, value, value.is_some())
         };
-        StaticInitFact { init, destruction: Some(destruction) }
+        StaticInitFact { init, late: false, destruction: Some(destruction) }
     }
 
     /// The destruction kind of variable `v` of type `ty` whose initializer

@@ -26,6 +26,7 @@ pub struct PendingInst {
 impl Sema<'_, '_> {
     /// Queues `decl`'s definition for instantiation at end of TU.
     pub(crate) fn queue_instantiation(&mut self, decl: DeclId, poi: Loc) {
+        self.note_need(decl, poi);
         if self.inst.queued.insert(decl) {
             let first = self.ast.first(decl);
             if let Some((i, _)) = self.ast.member_spec_info(first) {
@@ -115,6 +116,7 @@ impl Sema<'_, '_> {
     /// implicit use queued it already: clang reports an undefined static
     /// data member at each (§4.5).
     pub(crate) fn queue_explicit_instantiation(&mut self, decl: DeclId, poi: Loc) {
+        self.note_need(decl, poi);
         if !self.inst.queued.insert(decl)
             && self.inst.pending.iter().any(|p| p.decl == decl && p.poi == poi)
         {
@@ -252,7 +254,9 @@ impl Sema<'_, '_> {
         // (spec/diag.md §10.6); so does the definition's frame kept for
         // what it requires, after this returns, until its scope is left.
         let _ = self.inst.stack.enter_drained(p.origin);
+        let need = self.enter_need(p.decl, p.poi);
         let res = self.instantiate_pending_inner(p);
+        self.leave_need(need);
         self.inst.anon_window.pending_drain_target = saved_target;
         res
     }
