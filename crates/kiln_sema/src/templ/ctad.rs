@@ -770,13 +770,18 @@ impl Sema<'_, '_> {
             // clang's `buildSimpleDeductionGuide` sits at the template
             // whose definition this is, like the copy guide.
             let loc = self.ast.decls.get(owner).loc();
-            out.extend(self.implicit_guide(ctx, name, injected, info.params, None, loc));
+            let g = self.implicit_guide(ctx, name, injected, info.params, None, loc);
+            if let Some(g) = g {
+                self.member_guide_constraints(g, tmpl);
+            }
+            out.extend(g);
         }
         // [over.match.class.deduct]/1.3: `C(C<T...>) -> C<T...>`.
         let loc = self.ast.decls.get(owner).loc();
         let g = self.copy_guide(ctx, name, injected, info.params, loc);
         let _ = self.templ.ctad_origin.insert(g, GuideOrigin::Copy);
         self.note_class_params(g, None);
+        self.member_guide_constraints(g, tmpl);
         out.push(g);
         self.ast.templates.dependent_depth = saved;
         if def.is_some() || member_def.is_some() {
@@ -844,16 +849,67 @@ impl Sema<'_, '_> {
                         .is_some_and(|p| self.kind_of(p) == DeclKind::CXXConstructor) =>
                 {
                     any_ctor = true;
-                    out.extend(self.ctor_template_guide(ctx, name, ret, params, m, Some(&levels)));
+                    let g = self.ctor_template_guide(ctx, name, ret, params, m, Some(&levels));
+                    if let Some(g) = g {
+                        self.member_guide_constraints(g, tmpl);
+                    }
+                    out.extend(g);
                     continue;
                 }
                 _ => continue,
             }
             any_ctor = true;
-            out.extend(self.ctor_guide(ctx, name, ret, params, Some(m), &levels, n.loc()));
+            let g = self.ctor_guide(ctx, name, ret, params, Some(m), &levels, n.loc());
+            if let Some(g) = g {
+                self.member_guide_constraints(g, tmpl);
+            }
+            out.extend(g);
         }
         self.ast.templates.dependent_depth = saved;
         (out, any_ctor)
+    }
+
+    /// Checks the class template's constraints of implicit guide `g` of
+    /// `tmpl`, a member template of a class template specialization, as
+    /// those of `tmpl` itself ([over.match.class.deduct]/1,
+    /// [temp.constr.decl]/3): the original member template's, with the
+    /// enclosing specialization's levels outside the guide's own
+    /// (`ConceptState::member_constraints`). `tmpl`'s head keeps the
+    /// original's expressions, whose parameters are one level deeper than
+    /// `g`'s. Only where the class template's constraints are all `g` can
+    /// have ([`Sema::only_class_constraints`]); else, and for a `tmpl`
+    /// with a definition of its own, `g` keeps the constraints of its head.
+    fn member_guide_constraints(&mut self, g: DeclId, tmpl: DeclId) {
+        let orig = self.inst_template(tmpl);
+        if orig != tmpl
+            && self.pattern_of(tmpl).is_some_and(|p| self.ast.definition(p).is_none())
+            && self.only_class_constraints(orig)
+        {
+            let levels = self.base_levels(tmpl);
+            self.inst.concepts.member_constraints.insert(g, (orig, levels));
+        }
+    }
+
+    /// Whether class template `orig` is constrained, no constructor or
+    /// constructor template of its definition is (WP-6258), and no
+    /// lambda-expression stands in its constraints (its call operator's
+    /// clause keeps the levels it was formed with; WP-6258).
+    fn only_class_constraints(&self, orig: DeclId) -> bool {
+        let class = self.associated_constraints(orig);
+        if class.is_empty() || class.iter().any(|&c| self.may_hold_lambda(c)) {
+            return false;
+        }
+        let def = self.pattern_of(orig).and_then(|p| self.ast.definition(p));
+        def.is_none_or(|def| {
+            !self.ast.members(def).any(|m| match self.kind_of(m) {
+                DeclKind::CXXConstructor => self.ast.templates.trailing_requires.contains(m),
+                DeclKind::FunctionTemplate => {
+                    self.pattern_of(m).is_some_and(|p| self.kind_of(p) == DeclKind::CXXConstructor)
+                        && !self.associated_constraints(m).is_empty()
+                }
+                _ => false,
+            })
+        })
     }
 
     /// The guide `template<P...> [explicit] C(params of ctor) -> C<P...>`
@@ -1302,6 +1358,9 @@ impl Sema<'_, '_> {
         let g = self.builder().detached_template_decl(DeclKind::FunctionTemplate, f, info.params);
         let _ = self.templ.ctad_origin.insert(g, GuideOrigin::Aggregate);
         self.note_class_params(g, None);
+        if member {
+            self.member_guide_constraints(g, tmpl);
+        }
         Some(g)
     }
 
@@ -1970,8 +2029,14 @@ impl Sema<'_, '_> {
             // instantiated with it keeps the pattern's constraints, with
             // the enclosing specialization's levels (`member_constraints`,
             // [temp.constr.decl]/3; `requires C<Z>` naming the outer
-            // class's parameter): those levels, then the new arguments.
-            let member = s.sema.inst.concepts.member_constraints.get(&g).cloned();
+            // class's parameter): those levels, then the new arguments. An
+            // implicit guide's entry holds its class template's constraints
+            // ([`Sema::member_guide_constraints`]) and is not used here
+            // (WP-6259).
+            let member = match s.sema.templ.ctad_origin.contains_key(&g) {
+                true => None,
+                false => s.sema.inst.concepts.member_constraints.get(&g).cloned(),
+            };
             let req = match member {
                 Some((pat, outer)) if pat != g => {
                     let cs = s.sema.associated_constraints(pat);

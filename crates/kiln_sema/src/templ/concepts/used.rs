@@ -79,6 +79,13 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Whether a dependent lambda-expression stands in `e`, or the walk
+    /// cannot tell.
+    pub(crate) fn may_hold_lambda(&self, e: ExprId) -> bool {
+        let mut u = Used { level: Some(u32::MAX), ..Used::default() };
+        self.used_in_expr(e, &mut u, 0).is_none() || !u.lambdas.is_empty()
+    }
+
     /// The parameters of depth `level` template argument `a` names
     /// (uncached); `None` when the walk cannot tell.
     pub(crate) fn used_template_params_in_arg(&self, a: TemplateArg, level: u16) -> Option<u64> {

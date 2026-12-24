@@ -7703,6 +7703,36 @@ clause; the guide's own constraint is printed in its signature before the
 `tests/conformance/over.match.class.deduct/alias-ctor-template-members.cpp`,
 `.../alias-aggregate.cpp`.
 
+**Constraints of a member class template (WP-6256).** An implicit guide
+of a member class template of a class template specialization (from a
+constructor or constructor template, the one without parameters, the copy
+deduction candidate, the aggregate deduction candidate) is constrained by
+the class template's constraints, with the enclosing specialization's
+arguments at their own levels ([over.match.class.deduct]/1,
+[temp.constr.decl]/3). The guide's own template parameters start at depth
+0, while the constraint's expressions are those of the original member
+template, whose parameters are deeper: read with the guide's arguments
+alone, `sizeof(O)` of `M<O>::G<T>` was that of `T`, and a constraint
+naming `T` stayed dependent (an internal error).
+`Sema::member_guide_constraints` gives the guide the
+`member_constraints` entry that the written specialization `M<Y>::G<Z>`
+has: the original member template and `base_levels` of the enclosing
+specialization. So deduction and a written argument list have one answer.
+No constraint is rebuilt, and the atoms are the original's, those of a
+written guide of the same template, which [over.match.best.general]/2.5
+and /2.6 compare.
+The entry replaces all associated constraints of the guide, so it is made
+only where the class template's are all there are
+(`Sema::only_class_constraints`). The guide keeps the constraints it is
+formed with, and so the wrong level, where any constructor or constructor
+template of the class template has a constraint of its own, or where a
+lambda-expression stands in the class template's constraint (WP-6258); a
+guide of an alias template made from such a guide does not use the entry
+either (WP-6259). A constraint of the written specialization that kiln
+evaluates wrongly is now wrong in the guide too.
+Tests: `over.match.class.deduct/p1-member-template-guide-class-constraint*.cpp`;
+`-waiting.cpp` pins the answers that are to change.
+
 **Aggregate candidate with packs (WP-1506).** In the aggregate
 deduction candidate ([over.match.class.deduct]/1.5) an element whose
 type is a pack expansion that is not the last element corresponds to no
