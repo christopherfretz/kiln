@@ -82,6 +82,10 @@ pub(crate) struct ImmPending {
     /// template-argument being parsed, 0 outside one (clang's
     /// `EK_TemplateArgument` context; [`Sema::in_template_argument`]).
     template_arg: u32,
+    /// The expression is a default argument or default member initializer
+    /// instantiated for a use in a discarded statement
+    /// ([`Sema::in_discarded_default`]).
+    discarded_default: bool,
     /// The variable whose initializer the next full-expression is.
     var_init: Option<DeclId>,
     /// Its failed invocations are reported after its constant
@@ -432,6 +436,23 @@ impl Sema<'_, '_> {
         self.imm.pending.template_arg = saved;
     }
 
+    /// Whether the expression being built is directly in a default argument
+    /// or default member initializer that is instantiated for a use in a
+    /// discarded statement ([`Sema::instantiating_default`]): not in a
+    /// function, nor in what is instantiated or implicitly defined for it
+    /// (the variable template that the default member initializer of an
+    /// implicit constructor names is initialized in no function either,
+    /// but it belongs to that constructor).
+    pub(crate) fn in_discarded_default(&self) -> bool {
+        self.imm.pending.discarded_default && self.func.is_none()
+    }
+
+    /// Sets what [`Sema::in_discarded_default`] reads; returns the state
+    /// before.
+    pub(crate) fn set_discarded_default(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.imm.pending.discarded_default, on)
+    }
+
     /// Whether the expression being built is directly in a
     /// template-argument: not in a constant-expression, lambda body or
     /// other nested context inside it.
@@ -498,6 +519,7 @@ impl Sema<'_, '_> {
         if !reset_context {
             self.imm.pending.const_eval = pending.const_eval;
             self.imm.pending.template_arg = pending.template_arg;
+            self.imm.pending.discarded_default = pending.discarded_default;
             pending.const_eval = 0;
             pending.template_arg = 0;
         }

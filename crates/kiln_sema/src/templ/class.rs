@@ -3570,8 +3570,7 @@ impl Sema<'_, '_> {
         discarded: bool,
         instantiate: impl FnOnce(&mut Self),
     ) {
-        let depth = discarded.then_some(self.synth.len());
-        let outer = std::mem::replace(&mut self.discarded_default, depth);
+        let outer = self.set_discarded_default(discarded);
         if discarded {
             let saved = self.begin_default_arg_uses();
             instantiate(self);
@@ -3582,7 +3581,7 @@ impl Sema<'_, '_> {
             instantiate(self);
             self.inst.default_arg_uses = saved;
         }
-        self.discarded_default = outer;
+        let _ = self.set_discarded_default(outer);
     }
 
     /// Whether a use here of a default argument or default member
@@ -3598,18 +3597,6 @@ impl Sema<'_, '_> {
             && self.unevaluated == 0
             && (self.func.as_ref().is_some_and(|f| f.discarded > 0 || f.in_discarded_class)
                 || self.in_discarded_default())
-    }
-
-    /// Whether the expression built here is directly in a default argument
-    /// or default member initializer being instantiated for a use in a
-    /// discarded statement ([`Sema::instantiating_default`]).
-    ///
-    /// The depth of `synth` tells it from an initializer that an implicit
-    /// member defined for it needs: the variable template that the default
-    /// member initializer of an implicit constructor names is initialized
-    /// in no function either, but it belongs to that constructor.
-    fn in_discarded_default(&self) -> bool {
-        self.func.is_none() && self.discarded_default == Some(self.synth.len())
     }
 
     /// A call uses parameter `p`'s default argument. Outside a dependent
