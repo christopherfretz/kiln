@@ -2,7 +2,9 @@
 //! [class.compare.default] and the implicit `operator==` of a defaulted
 //! `operator<=>` ([class.compare.default]/4; spec/sema-class.md §4.12).
 
-use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, FnSpec, FriendKind};
+use kiln_ast::decl::{
+    ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, DefinitionBits, FnSpec, FriendKind,
+};
 use kiln_ast::friend_form::FriendBindingRule;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator as OO};
 use kiln_ast::types::{ExcSpec, FuncProto, Quals, RefQual, TypeView};
@@ -91,6 +93,63 @@ impl Sema<'_, '_> {
         let t = self.ast.decls.get(p).ty()?;
         let t = self.non_reference(t);
         self.ast.types.as_record(t).map(|r| self.class_def(r))
+    }
+
+    /// Whether an evaluation of `f`, a defaulted comparison, may run a body
+    /// that is not built-in (WP-5824): a comparison of a base, or of a member
+    /// (or array element) of class or enumeration type. A secondary operator
+    /// (`!=`, `<`, ...) runs the class's own `==` or `<=>`: a built-in one
+    /// when the class declares one that is defaulted over built-in members.
+    /// The functions of `std`'s comparison category types are taken as
+    /// built-in. Read from the class alone, not from the synthesized body:
+    /// that one exists only after a use in an evaluated operand outside a
+    /// template, so an account of it would follow what other code precedes
+    /// the reader.
+    pub(crate) fn defaulted_cmp_may_run_bodies(&self, f: DeclId) -> bool {
+        if !self.is_defaulted_cmp(f) {
+            return false;
+        }
+        let Some(class) = self.cmp_class(f) else { return true };
+        let called = match self.cmp_kind(f) {
+            Some(CmpKind::Equal | CmpKind::ThreeWay) => None,
+            Some(CmpKind::NotEqual) => Some(OO::EqualEqual),
+            Some(CmpKind::Relational) => Some(OO::Spaceship),
+            None => return true,
+        };
+        if called.is_some() {
+            let own = self.ast.decls.members(class).chain(self.friends_of(class));
+            let mut own = own.filter(|&d| self.fn_operator(d) == called);
+            return match (own.next(), own.next()) {
+                // Primary: no further step.
+                (Some(g), None) => !self.is_defaulted_cmp(g) || self.defaulted_cmp_may_run_bodies(g),
+                _ => true,
+            };
+        }
+        let ast = &self.ast;
+        let mut records = vec![class];
+        while let Some(r) = records.pop() {
+            if ast.decls.bases(r, &ast.lists).next().is_some() {
+                return true;
+            }
+            for m in ast.decls.members(r).filter(|&m| self.kind_of(m) == DeclKind::Field) {
+                let Some(mut ty) = ast.decls.get(m).ty() else { return true };
+                while let Some(e) = ast.types.element(ty) {
+                    ty = e;
+                }
+                match ast.types.as_record(ty) {
+                    // An anonymous struct's members are compared in place.
+                    Some(c) if self.defn_bits(c).contains(DefinitionBits::ANONYMOUS) => {
+                        records.push(self.class_def(c));
+                    }
+                    Some(_) => return true,
+                    None if ast.types.as_enum(ty).is_some() || ast.types.is_dependent(ty) => {
+                        return true;
+                    }
+                    None => {}
+                }
+            }
+        }
+        false
     }
 
     /// `= default` on comparison operator `f` (clang `SetDeclDefaulted`

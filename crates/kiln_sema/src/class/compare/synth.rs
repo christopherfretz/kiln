@@ -154,7 +154,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether some declaration of `f` has a body.
-    fn cmp_has_body(&self, f: DeclId) -> bool {
+    pub(crate) fn cmp_has_body(&self, f: DeclId) -> bool {
         self.ast.redecls_of(f).any(|r| self.ast.decls.function(r).is_some_and(|x| x.body.is_some()))
     }
 

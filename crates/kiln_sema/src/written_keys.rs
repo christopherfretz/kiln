@@ -9638,6 +9638,11 @@ impl Sema<'_, '_> {
         dependent: bool,
         callees: &mut VarInitCallees,
     ) -> bool {
+        // Four of the pushes to `callees` repeat what the walk below reaches
+        // (a call's callee is also its `DeclRefExpr` child, and
+        // `push_var_init_run` walks constructors, destructors and default
+        // member initializers); they are kept so that each form names the
+        // body it runs.
         let ast = &self.ast;
         let ex = &ast.exprs;
         let missed = |d: DeclId| self.extent_bit(ast.first(d));
@@ -9839,8 +9844,10 @@ impl Sema<'_, '_> {
             // What the key path's body closure charges a function it names
             // for: a body extent that missed, and a definition that is
             // dependent with no complete `ConstexprBody` key over its body.
+            // A defaulted comparison charges as in that closure.
             if self.body_missed(g)
                 || (self.has_dependent_constexpr_definition(g) && self.var_init_body_charges(g))
+                || self.defaulted_cmp_may_run_bodies(g)
             {
                 return false;
             }
@@ -14503,6 +14510,18 @@ impl Sema<'_, '_> {
             };
             if self.body_missed(f) {
                 return Some(ExtentChargeEvent::FunctionBody);
+            }
+            if self.defaulted_cmp_may_run_bodies(f) {
+                // Its body exists only once a use outside a template has
+                // defined it. A variable's initializer in a template is
+                // walked before that, so it charges from the class alone,
+                // body or not: the answer must not follow the order of the
+                // uses. A key's own evaluation defined the body.
+                if !matches!(holder, ExtentHolder::Key(_)) || !self.cmp_has_body(f) {
+                    return Some(ExtentChargeEvent::FunctionBody);
+                }
+                // Proved for this holder only.
+                whole_root = None;
             }
             // A body not instantiated yet (the walk runs before the
             // evaluation does) is its pattern's: not dependent, it names the

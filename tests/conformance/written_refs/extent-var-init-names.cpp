@@ -882,7 +882,9 @@ static_assert(q55::n == 1 && r61::n == 2 && r62::n == 2);
 // which no row or key names. The values differ (2 and 1), and every reader is
 // `cert=1` in both: through a concept (`R1`, `Q1`), a compound requirement
 // (`R2`, `Q2`), a trait (`R3`, `Q3`), and read directly by a variable of type
-// `int` (`Q4`). The direct read by a variable of type `T` is charged (`R4`).
+// `int` (`Q4`). The direct read by a variable of type `T` is charged (`R4`),
+// but not one inside a template argument (`R5`) or an array bound under
+// `sizeof` (`R6`), nor a variable of type `int` it names (`R7`).
 namespace s1 {
 template <class V> struct Cl { Cl() noexcept(sizeof(V) == 8); };
 template <> struct Cl<long> { Cl(); };
@@ -912,7 +914,20 @@ using r4 = R4<int>;
 template <class T> constexpr int i4 = noexcept(Cl<long>()) ? 1 : 2;
 template <class T> using Q4 = I<i4<T>>;
 using q4 = Q4<int>;
+template <bool B> struct Pk { static constexpr int n = 2; };
+template <> struct Pk<true> { static constexpr int n = 1; };
+template <class T> constexpr T v5 = Pk<noexcept(Cl<long>())>::n;
+template <class T> using R5 = I<v5<T>>;
+using r5 = R5<int>;
+template <class T> constexpr T v6 = (int)sizeof(char[noexcept(Cl<long>()) ? 1 : 2]);
+template <class T> using R6 = I<v6<T>>;
+using r6 = R6<int>;
+constexpr int j7 = noexcept(Cl<long>()) ? 1 : 2;
+template <class T> constexpr T v7 = j7;
+template <class T> using R7 = I<v7<T>>;
+using r7 = R7<int>;
 static_assert(r1::n == 2 && r2::n == 2 && r3::n == 2 && r4::n == 2);
+static_assert(r5::n == 2 && r6::n == 2 && r7::n == 2);
 static_assert(q1::n == 2 && q2::n == 2 && q3::n == 2 && q4::n == 2);
 }
 namespace s2 {
@@ -944,6 +959,19 @@ using r4 = R4<int>;
 template <class T> constexpr int i4 = noexcept(Cl<long>()) ? 1 : 2;
 template <class T> using Q4 = I<i4<T>>;
 using q4 = Q4<int>;
+template <bool B> struct Pk { static constexpr int n = 2; };
+template <> struct Pk<true> { static constexpr int n = 1; };
+template <class T> constexpr T v5 = Pk<noexcept(Cl<long>())>::n;
+template <class T> using R5 = I<v5<T>>;
+using r5 = R5<int>;
+template <class T> constexpr T v6 = (int)sizeof(char[noexcept(Cl<long>()) ? 1 : 2]);
+template <class T> using R6 = I<v6<T>>;
+using r6 = R6<int>;
+constexpr int j7 = noexcept(Cl<long>()) ? 1 : 2;
+template <class T> constexpr T v7 = j7;
+template <class T> using R7 = I<v7<T>>;
+using r7 = R7<int>;
 static_assert(r1::n == 1 && r2::n == 1 && r3::n == 1 && r4::n == 1);
+static_assert(r5::n == 1 && r6::n == 1 && r7::n == 1);
 static_assert(q1::n == 1 && q2::n == 1 && q3::n == 1 && q4::n == 1);
 }

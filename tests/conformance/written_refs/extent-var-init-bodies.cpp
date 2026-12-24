@@ -10,6 +10,7 @@
 // `int` twin is. Section 4: a concept-id with nothing to charge commits no
 // key, and its reader stays complete; one with something to charge is
 // either a key's own miss (`NW<long>`) or the reader's (`NC<W<long>>`).
+// Section 5: a function named without a call, and a default argument.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-bodies.refs
@@ -153,3 +154,55 @@ using nn2 = N2<int>;
 template <class T> constexpr T n3 = NC<W<long>> ? 1 : 2;
 template <class T> using N3 = IC<int, n3<T>>;
 using nn3 = N3<int>;
+
+// 5. A function the initializer names without calling it, and a default
+// argument it uses. Two versions each: the second adds an explicit
+// specialization that no row or key of the reader names, and the value
+// changes, so the readers of both are charged.
+template <int N> struct I { static constexpr int n = N; };
+namespace fna {
+template <class V> struct Z { Z() noexcept(sizeof(V) == 8 && noexcept(X())); };
+constexpr int fx() { return noexcept(Z<long>()) ? 1 : 2; }
+constexpr int call(int (*f)()) { return f(); }
+constexpr int callr(int (&f)()) { return f(); }
+template <class T> constexpr T v = call(fx);
+template <class T> using R = I<v<T>>;
+using r = R<int>;
+template <class T> constexpr T w = callr(fx);
+template <class T> using Q = I<w<T>>;
+using q = Q<int>;
+static_assert(r::n == 2 && q::n == 2);
+}
+namespace fnb {
+template <class V> struct Z { Z() noexcept(sizeof(V) == 8 && noexcept(X())); };
+template <> struct Z<long> { Z() noexcept; };
+constexpr int fx() { return noexcept(Z<long>()) ? 1 : 2; }
+constexpr int call(int (*f)()) { return f(); }
+constexpr int callr(int (&f)()) { return f(); }
+template <class T> constexpr T v = call(fx);
+template <class T> using R = I<v<T>>;
+using r = R<int>;
+template <class T> constexpr T w = callr(fx);
+template <class T> using Q = I<w<T>>;
+using q = Q<int>;
+static_assert(r::n == 1 && q::n == 1);
+}
+namespace dfa {
+template <class A> struct Yt { char c[2]; Yt(...); };
+template <class A> Yt(A) -> Yt<A>;
+constexpr int f(int i = (int)sizeof(Yt('a'))) { return i; }
+template <class T> constexpr T v = f();
+template <class T> using R = I<v<T>>;
+using r = R<int>;
+static_assert(r::n == 2);
+}
+namespace dfb {
+template <class A> struct Yt { char c[2]; Yt(...); };
+template <class A> Yt(A) -> Yt<A>;
+template <> struct Yt<char> { char c; Yt(char); };
+constexpr int f(int i = (int)sizeof(Yt('a'))) { return i; }
+template <class T> constexpr T v = f();
+template <class T> using R = I<v<T>>;
+using r = R<int>;
+static_assert(r::n == 1);
+}

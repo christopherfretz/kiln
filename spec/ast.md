@@ -21520,7 +21520,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   initializer charges too, for a reader of either type: over-reporting. The walk takes a key (`ConstexprBody`, `VarInit` or
   `PartialMatch`) as the account of a part when the key is certified, and reads a pending body bit as
   clear; the variable's bit is then pending on them (`LateNode::Extent`, below), so a late charge
-  reaches its readers. A pattern's value-dependent
+  reaches its readers. A defaulted comparison has a body only once a use outside a template has defined
+  it, so a variable's walk charges for the comparison from its class alone, whatever the variable's type
+  and whatever uses the unit has: when it compares a base, or a member (or array element) of class or
+  enumeration type, whose own operator can run a body. A defaulted `!=`, `<`, `>`, `<=` or `>=` is read
+  through the class's own `==` or `<=>`: charged unless that is one defaulted operator over built-in
+  members. A comparison of built-in members only runs no body and stays complete (`struct Op { int m;
+  bool operator==(const Op &) const = default; };`). This over-reports: `Op{} == Op{}` over a member
+  whose `operator==` returns `true` charges the variable. A key that evaluates the comparison itself
+  walks its body, which that evaluation defined. The functions of the comparison category types of
+  `std` are taken as built-in here. A pattern's value-dependent
   initializer is not walked this way: its `VarInit` key accounts it. The walk runs whether or not the
   unit has recorded a miss yet, so a reader's verdict does not follow what unrelated code precedes it.
   Whatever the variable's type, the walk also follows each
@@ -21568,8 +21577,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   (`template <> struct Cs<long> { Cs(); };`) is not covered either (WP-5834) when it is read through a
   concept (`concept NC = noexcept(U());` or `requires { { U() } noexcept; }`, read as `NC<Cs<long>>`),
   through `__is_nothrow_constructible(Cs<long>)`, whatever the variable's type, or by
-  `noexcept(Cs<long>())` written directly in the initializer of a variable of type `int`; the direct
-  form in a variable of dependent type is charged.
+  `noexcept(Cs<long>())` in the initializer of a variable of type `int`, and so for a variable of
+  any type that names that one (`constexpr int iv = noexcept(Cs<long>()) ? 1 : 2;`). In the
+  initializer of a variable of dependent type `noexcept(Cs<long>())` is charged when it is an operand
+  of the expression, and not covered inside a template argument (`Pk<noexcept(Cs<long>())>::n`) or
+  another unevaluated operand (`(int)sizeof(char[noexcept(Cs<long>()) ? 1 : 2])`).
   A non-dependent member initializer of a class template's constructor (or of a
   constructor template) that is not instantiated yet when a key evaluates it is not covered either
   (WP-5866: `template <class V> struct Z { V i; constexpr Z() : i(wv<W>) {} };` read as `Z<int>().i` by an
