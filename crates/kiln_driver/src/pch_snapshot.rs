@@ -519,9 +519,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
-/// Version 356 (WP-5579) carries the written qualifiers of
+/// Version 362 (WP-5764) carries the definition-only routes of
+/// member-access qualifier components (`WrittenRefsSection::def_only`) and
+/// their site form in the transient walk provenance.
+/// Version 376 (WP-5579) carries the written qualifiers of
 /// pseudo-destructors (`WrittenRefsSection::pseudo_dtors`).
-pub(crate) const FORMAT_VERSION: u32 = 356;
+pub(crate) const FORMAT_VERSION: u32 = 376;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
