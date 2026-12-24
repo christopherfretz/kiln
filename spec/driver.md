@@ -4674,9 +4674,9 @@ built is in the next build.
 repository has set. So a checkout of kiln whose git directory only these
 variables name has no commit of its own: such a build sets `KILN_GIT_SHA`.
 Not seen until something else runs the script: a source tree that becomes a
-git repository (or in which git starts to work) after the build, and a
-symbolic ref between `HEAD` and the branch that is pointed at another
-branch.
+git repository (or in which git starts to work) after the build, a linked
+work tree whose `.git` file is taken away after the build, and a symbolic
+ref between `HEAD` and the branch that is pointed at another branch.
 
 ### Build identity
 
