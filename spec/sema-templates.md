@@ -9440,7 +9440,10 @@ goes through the check that a function's parameters go through (§7.1,
   requires-expression is `false`. A written `requires(void)` is the empty
   list and is not checked, as in GCC (clang makes the expression `false`
   when it is substituted). Its parameter stays in the expression, because
-  the mangled name has it (`rQv_`), as in clang.
+  the mangled name has it (`rQv_`), as in clang. Any other written `void`
+  parameter (`(void v)`, `(int, void)`, `(const void)`) is ill-formed; it
+  is not diagnosed yet (WP-6313) and makes the expression `false`, as in
+  clang 19.
 - An array or function type becomes a pointer, so for `requires(T t)`
   with `T = int[3]`, `decltype(t)` is `int *` and `++t` is valid.
 - The parameter keeps its type as declared beside the adjusted one, and
