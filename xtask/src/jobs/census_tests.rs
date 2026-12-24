@@ -165,7 +165,7 @@ const HELD: &str = "held.append(js.acquire())\nwait_in_read()\n";
 /// One worker has read the third token and is slow to say so. The others are
 /// asleep. One that asks for a token after the end has begun gets none, though
 /// the implicit one is free.
-const JUST_READ: &str = r#"
+const JUST_READ: &str = r"
 js.ASLEEP = 0.05
 last = js.acquire()
 taken = threading.Event()
@@ -184,10 +184,10 @@ def start():
     wait_until(lambda: js.ending)
     work()
 threading.Thread(target=start, daemon=True).start()
-"#;
+";
 
 /// One worker is about to write the third token back.
-const ON_ITS_WAY_BACK: &str = r#"
+const ON_ITS_WAY_BACK: &str = r"
 last = js.acquire()
 writes = threading.Event()
 def slow_write(fd, token):
@@ -199,17 +199,17 @@ os.write = slow_write
 releases = threading.Thread(target=js.release, args=(last,), daemon=True)
 releases.start()
 writes.wait()
-"#;
+";
 
 /// The compiler of a worker ends while the script does.
-const RELEASED_LATE: &str = r#"
+const RELEASED_LATE: &str = r"
 held.append(js.acquire())
 wait_in_read()
 def release():
     wait_until(lambda: js.ending)
     js.release(held[0])
 threading.Thread(target=release, daemon=True).start()
-"#;
+";
 
 /// Kills the script in `state` with `signals` on `pool`. It ends by itself,
 /// with status 1, and no worker starts a compiler meanwhile.

@@ -134,6 +134,8 @@ pub(super) fn stub(dir: &Path, name: &str, pre: &str, body: &str) -> Command {
 }
 
 /// How one probe run is set up and what is done to it.
+// Independent switches of one test run.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
 struct Case {
     phase: &'static str,
