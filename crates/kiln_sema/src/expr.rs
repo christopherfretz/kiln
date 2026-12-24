@@ -7242,7 +7242,8 @@ impl Sema<'_, '_> {
             && let Some(id) = self.ast.decls.builtin_id(b)
             && kiln_ast::decl::builtin::is_custom(id)
         {
-            let place = self.expr_row_performer(callee);
+            // The row is the name's, also under parentheses.
+            let place = self.expr_row_performer(self.ignore_parens(callee));
             return self.with_selection_place(place, |s| {
                 s.builtin_custom_call(callee, b, id, args, &braced, loc, rparen)
             });

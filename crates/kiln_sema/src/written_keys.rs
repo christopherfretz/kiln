@@ -5479,8 +5479,9 @@ impl Sema<'_, '_> {
 
     /// [`Self::attach_selection_attempts`] for a `performer` that may be a
     /// token-less conversion row (`ConvertingCtor`, `ConversionFunction`,
-    /// `BuiltinConversion` or `ConditionalArm`) held apart from the
-    /// attempts' home (spec/ast.md §18.14.12): such a row built while
+    /// `BuiltinConversion` or `ConditionalArm`) or a `TypeQuery` row (`++p`,
+    /// `sizeof(*p)`; WP-5819) held apart from the attempts' home
+    /// (spec/ast.md §18.14.12): such a row built while
     /// substituting an alias template, a default template argument or a
     /// constraint whose delegation opened no key scope is held by that
     /// template (`spec`), while the attempts are stamped with the enclosing
@@ -5521,9 +5522,9 @@ impl Sema<'_, '_> {
         self.recycle_attempt_vec(attempts);
     }
 
-    /// The place of `performer` when it is a live token-less conversion row
-    /// held by a specialization (`spec`) and a substitution is open: the
-    /// only rows [`Self::refuses_held`] refuses attempts at.
+    /// The place of `performer` when it is a live token-less conversion or
+    /// `TypeQuery` row held by a specialization (`spec`) and a substitution
+    /// is open: the only rows [`Self::refuses_held`] refuses attempts at.
     fn held_conversion_place(&self, performer: Performer) -> Option<SelectionPlace> {
         use kiln_ast::written_refs::TokenLessRole as R;
         let p @ SelectionPlace::TokenLess(tl) = performer.place()? else {
@@ -5533,18 +5534,19 @@ impl Sema<'_, '_> {
             return None;
         }
         let row = self.ast.written_refs.token_less(tl);
-        let conversion = matches!(
+        let holds = matches!(
             row.role,
             R::ConvertingCtor
                 | R::ConversionFunction
                 | R::BuiltinConversion
                 | R::ConditionalArm
                 | R::SelectedCtor
+                | R::TypeQuery
         );
-        (conversion && row.spec.is_some() && self.in_template_substitution()).then_some(p)
+        (holds && row.spec.is_some() && self.in_template_substitution()).then_some(p)
     }
 
-    /// True when the sink would reject `a` at the `held` conversion row
+    /// True when the sink would reject `a` at the `held` row
     /// because `a`'s `Unit`/`Entity` home cannot own it (the sink's own owner
     /// check). Key-homed attempts are never refused here.
     fn refuses_held(&self, held: Option<SelectionPlace>, a: NotedAttempt) -> bool {

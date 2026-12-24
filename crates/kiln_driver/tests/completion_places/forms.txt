@@ -123,6 +123,9 @@ int x;		C *p	auto l = [](auto q) { ++q; }; l(p);	spec-entry:operator[++], unplac
 int x;		C &r	(void)__builtin_bit_cast(int, r);	unplaced reason=unswept:type-head	unplaced reason=unswept:type-head
 int x;		C **p	(void)__atomic_fetch_add(p, 1, 0);		
 int x;		C *p	(void)__builtin_launder(p);	written:expr[__builtin_launder]	spec-entry:expr[__builtin_launder], unplaced reason=unrecorded-selection
+int x;		C *p	(void)(__builtin_launder)(p);	written:expr[__builtin_launder]	spec-entry:expr[__builtin_launder], unplaced reason=unrecorded-selection
+int x;		C *p	(void)((__builtin_launder))(p);	written:expr[__builtin_launder]	spec-entry:expr[__builtin_launder], unplaced reason=unrecorded-selection
+int x;	#define LAUNDER (__builtin_launder)	C *p	(void)LAUNDER(p);	written:expr[__builtin_launder]	spec-entry:expr[__builtin_launder], unplaced reason=unrecorded-selection
 int x;		__builtin_va_list v	(void)__builtin_va_arg(v, C);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
 int x;		C *p	constexpr C *z = nullptr; (void)(z + 0);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
 int x;		volatile C *p	*p;	tokenless:type-query[*], unplaced reason=unrecorded-selection	tokenless:type-query[*], unplaced reason=unrecorded-selection
@@ -136,6 +139,9 @@ int x;		C &r	auto c = r; (void)c;	tokenless:decl-init[c], unplaced reason=unreco
 int x; bool operator==(const uf &) const = default;		C &r	(void)(r == r);	written:operator[==]	spec:operator[==]
 int x;		int C::*m	(void)!m;		
 int x;		int C::*m, int C::*n	(void)(m == n);		
+		C *p, int Bs2::*m	(void)(p->*m);	unplaced reason=unswept:hook	unplaced reason=unswept:hook
+		C &r, int Bs2::*m	(void)(r.*m);	unplaced reason=unswept:hook	spec-entry:operator[.], unplaced reason=unrecorded-selection
+		int C::*m, int Bs2::*n	m = n;	unplaced reason=unswept:hook	unplaced reason=unswept:hook
 int x;		C *p	(void)reinterpret_cast<char *>(p);		
 int x;		C *p	(void)p--;	tokenless:type-query[--], unplaced reason=unrecorded-selection	tokenless:type-query[--], unplaced reason=unrecorded-selection
 int x;		C *p	(void)*p++;	tokenless:type-query[++], unplaced reason=unrecorded-selection	tokenless:type-query[++], unplaced reason=unrecorded-selection
@@ -144,15 +150,19 @@ int x;		C *p	(void)sizeof(++p);	tokenless:type-query[++], unplaced reason=unreco
 int x;		C *p, int i	(void)__builtin_bit_cast(C, i);	unplaced reason=unrecorded-selection, written:type[C]	spec-entry:template[uf], unplaced reason=unrecorded-selection
 int x;		C *p	(void)__builtin_assume_aligned(p, 8);		
 int x;		C *p	__builtin_clear_padding(p);	written:expr[__builtin_clear_padding]	spec-entry:expr[__builtin_clear_padding], unplaced reason=unrecorded-selection
+int x;		C *p	(__builtin_clear_padding)(p);	written:expr[__builtin_clear_padding]	spec-entry:expr[__builtin_clear_padding], unplaced reason=unrecorded-selection
 int x;		C *p	__builtin_memset((void *)p, 0, 4);		
 int x;		C *p, C *q	__builtin_memcpy(p, q, 4);		
 int x;		C &r	(void)__builtin_addressof(r);		
 int x;		int C::*m	(void)__builtin_is_pointer_interconvertible_with_class(m);	written:expr[__builtin_is_pointer_interconvertible_with_class]	spec-entry:expr[__builtin_is_pointer_interconvertible_with_class], unplaced reason=unrecorded-selection
+int x;		int C::*m	(void)(__builtin_is_pointer_interconvertible_with_class)(m);	written:expr[__builtin_is_pointer_interconvertible_with_class]	spec-entry:expr[__builtin_is_pointer_interconvertible_with_class], unplaced reason=unrecorded-selection
 int x;		int C::*m, int C::*n	(void)__builtin_is_corresponding_member(m, n);	written:expr[__builtin_is_corresponding_member]	spec-entry:expr[__builtin_is_corresponding_member], unplaced reason=unrecorded-selection
 int x;		C *p	(void)__builtin_object_size(p, 0);		
 int x;		C *p, C *q	__atomic_load(p, q, 0);	written:expr[__atomic_load]	spec-entry:expr[__atomic_load], unplaced reason=unrecorded-selection
+int x;		C *p, C *q	(__atomic_load)(p, q, 0);	written:expr[__atomic_load]	spec-entry:expr[__atomic_load], unplaced reason=unrecorded-selection
 int x;		C **p	(void)__atomic_exchange_n(p, nullptr, 0);		
 int x;		_Atomic(C *) *p	(void)__c11_atomic_fetch_add(p, 1, 0);	written:expr[__c11_atomic_fetch_add]	spec-entry:expr[__c11_atomic_fetch_add], unplaced reason=unrecorded-selection
+int x;		_Atomic(C *) *p	(void)(__c11_atomic_fetch_add)(p, 1, 0);	written:expr[__c11_atomic_fetch_add]	spec-entry:expr[__c11_atomic_fetch_add], unplaced reason=unrecorded-selection
 int x;		C &r	_Atomic(C) *a = 0; (void)a;		
 int x;		C **p	(void)__atomic_add_fetch(p, 1, 0);		
 int x;		C *p	(void)__builtin_choose_expr(1, p, 0);		

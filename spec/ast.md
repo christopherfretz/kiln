@@ -23345,7 +23345,8 @@ special-member, type-trait, and partial-specialization match attempts:
      reason, since it is a replayed pattern node no site gave a performer; outside
      a substitution the same attempt is still `Unplaced` and fails verification.
      A token-less conversion row (`converting-ctor`, `conversion-function`,
-     `builtin-conversion`, `conditional-arm`, or `selected-ctor`) built while substituting an
+     `builtin-conversion`, `conditional-arm`, or `selected-ctor`), or a
+     `type-query` row (`++p`, `sizeof(*p)`; WP-5819), built while substituting an
      alias template, a default template argument or a constraint whose
      delegation opened no key scope (such as a `?:` arm or condition, a
      constructor argument, an explicit cast, the built-in `?:` candidates of
@@ -23567,8 +23568,14 @@ special-member, type-trait, and partial-specialization match attempts:
   - else an on-demand `type-query` row at the token, as `sizeof(*p)` has.
   Keys of other kinds make no row there and keep the place of the enclosing
   construct. In an instantiation the row is the specialization's, so each
-  specialization has its own. Pointer `+`, `-`, `+=`, `-=` and a comparison
-  of pointers still refuse the choice as `unswept:hook`. A PCH snapshot or a
+  specialization has its own. A constraint that opens no key scope (a
+  requires-expression whose only requirement is such an operation) has a row
+  held by the template, which cannot own the choice: it is refused as
+  `unswept:spec-replay`, as at a conversion row (reason 3 above). Pointer
+  `+`, `-`, `+=`, `-=`, and a base conversion for a comparison of or an
+  assignment between pointers or pointers to members, or for the object of
+  `r.*m` or `p->*m`, still refuse the choice as `unswept:hook` (a dependent
+  `r.*m` that is instantiated has its operator row). A PCH snapshot or a
   module image from before WP-5819 can hold the key without its place: the
   snapshot is processed again (spec/pch.md "Identity"), and the source of a
   module whose image is older than version 251 is replayed (spec/modules.md
@@ -23612,7 +23619,7 @@ special-member, type-trait, and partial-specialization match attempts:
   - *Reasons:* a key of these kinds without a complete place list carries
     one of eight reasons, from these paths only: `class-definition`
     (the class-definition backstop); `unswept:spec-replay` (the substitution
-    backstop, a refused held conversion row, or a `SpecReplay` performer with
+    backstop, a refused held conversion or `type-query` row, or a `SpecReplay` performer with
     no row or a misheaded one); `unswept:hook` (outside a substitution, a
     shed on-demand site, or a `Hook`, `Conversion` or `ExprRow` performer with
     no row or a misheaded one); `unswept:ambient` (a collector of another

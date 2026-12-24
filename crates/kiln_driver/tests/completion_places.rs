@@ -165,7 +165,8 @@ fn places(text: &str, dump: &str) -> Vec<String> {
             // A key inside another one's substitution.
             _ if place.starts_with("subst:") => "subst".to_owned(),
             Some((row, at)) => {
-                let at = at.split(' ').next().unwrap();
+                // `2:12(exp=4:30)`: a token of a macro's body.
+                let at = at.split([' ', '(']).next().unwrap();
                 format!("{row}[{}]", token_at(text, at).unwrap_or("?"))
             }
             None => place.to_owned(),
@@ -457,6 +458,204 @@ fn the_testing_option_only_takes_places_away() {
         workers.into_iter().map(|w| w.join().unwrap()).sum()
     });
     assert!(taken > 0);
+}
+
+/// The operations of [`constraints`]: `p` is a `T *` and `T` is `uf<int *>`.
+const OPERATIONS: [&str; 13] = [
+    "++p",
+    "p++",
+    "--p",
+    "p--",
+    "(++p)",
+    "p[0]",
+    "0[p]",
+    "true ? p : b",
+    "noexcept(++p)",
+    "sizeof(++p)",
+    "sizeof(*p)",
+    "sizeof(p[0])",
+    "requires requires { ++p; }",
+];
+
+/// What a constraint `@` is written on.
+const CONSTRAINED: [(&str, &str); 14] = [
+    ("function", "template <class T> void k(T *) requires (@); void f(C *p) { k(p); }"),
+    ("function head", "template <class T> requires (@) void k(T *); void f(C *p) { k(p); }"),
+    (
+        "member",
+        "struct S { template <class T> void k(T *) requires (@); }; void f(S s, C *p) { s.k(p); }",
+    ),
+    (
+        "member of a class template",
+        "template <class T> struct M { void m() requires (@); }; void f(M<C> &m) { m.m(); }",
+    ),
+    (
+        "constructor",
+        "struct S { template <class T> S(T *) requires (@); }; void f(C *p) { S s(p); }",
+    ),
+    (
+        "conversion",
+        "struct S { template <class T> requires (@) operator T *(); }; void f(S s) { C *p = s; }",
+    ),
+    (
+        "friend",
+        "struct S { template <class T> requires (@) friend void k(S, T *) {} };\n\
+         void f(S s, C *p) { k(s, p); }",
+    ),
+    (
+        "operator",
+        "struct S {}; template <class T> requires (@) void operator+(S, T *);\n\
+         void f(S s, C *p) { s + p; }",
+    ),
+    ("class", "template <class T> requires (@) struct K {}; K<C> k;"),
+    ("variable", "template <class T> requires (@) int K = 0; int f() { return K<C>; }"),
+    ("alias", "template <class T> requires (@) using K = int; K<C> k;"),
+    (
+        "partial specialization",
+        "template <class T> struct K; template <class T> requires (@) struct K<T *> {}; K<C *> k;",
+    ),
+    ("concept", "template <class T> concept K = @; static_assert(K<C>);"),
+    (
+        "concept over a function",
+        "template <class T> concept K = @; template <K T> void k(T *); void f(C *p) { k(p); }",
+    ),
+];
+
+/// In a constraint that opens no key scope the row at the token is the
+/// template's (`spec`) and the choice is not, so no row can own the choice:
+/// it is refused as `unswept:spec-replay` (spec/ast.md §18.14.12) with its
+/// certificate, and the self-check passes. The testing option gives the same
+/// account: it raises no certificate here either.
+#[test]
+fn a_completion_in_a_constraint_is_refused_with_its_reason() {
+    let dir = scratch("completion_places_constraints");
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut wrong = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some((what, on)) = CONSTRAINED.get(i / OPERATIONS.len()) else { return wrong };
+            let operation = OPERATIONS[i % OPERATIONS.len()];
+            let constraint = format!("requires(T *p, Bs *b) {{ {operation}; }}");
+            let text = format!(
+                "struct Bs {{}}; template <class F> struct uf;\n\
+                 template <class A> struct uf<A *> : Bs {{ int x; }};\n\
+                 using C = uf<int *>;\n{}\n",
+                on.replace('@', &constraint)
+            );
+            let file = dir.join(format!("c{i}.cpp"));
+            std::fs::write(&file, &text).unwrap();
+            for level in LEVELS {
+                let compat = format!("-fclang-compat={level}");
+                let args = [&compat, DUMP[0], DUMP[1], DUMP[2], file.to_str().unwrap()];
+                for omit in [false, true] {
+                    let omit_arg: &[&str] = if omit { &[OMIT] } else { &[] };
+                    let o = kiln(&[&args[..], omit_arg].concat());
+                    let account: Vec<(u64, u64)> = accounts(&o.stdout)
+                        .into_iter()
+                        .filter(|a| a.0.contains("partial:uf@"))
+                        .map(|a| (a.1, a.2))
+                        .collect();
+                    // A second check of the constraint can add the place of
+                    // the construct that needed it.
+                    let got = places(&text, &o.stdout);
+                    let reason = got.iter().any(|p| p == "unplaced reason=unswept:spec-replay");
+                    if !o.ok || account != [(0, 1)] || !(reason || omit) {
+                        let e = o.stderr.lines().find(|l| l.contains("error")).unwrap_or("");
+                        wrong.push(format!(
+                            "{level} {what}, {operation}, omit={omit}: {account:?} {got:?}\n  {e}"
+                        ));
+                    }
+                }
+            }
+        }
+    };
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..8).map(|_| s.spawn(work)).collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{} failed:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Rejected programs: the members of `uf<A *>`, the rest of the program, the
+/// one error, and the places of the choice.
+const REJECTED: [(&str, &str, &str, &[&str]); 8] = [
+    (
+        "bool await_ready(); void await_suspend(std::coroutine_handle<>);",
+        "Co f(C &r) { co_await r; }",
+        "no member named 'await_resume'",
+        &["tokenless:type-query[co_await]", "tokenless:type-query[r]"],
+    ),
+    (
+        "bool await_ready(); void await_suspend(std::coroutine_handle<>);",
+        "template <class Q> Co f(uf<Q *> &r) { co_await r; }\ntemplate Co f<int>(C &);",
+        "no member named 'await_resume'",
+        &["tokenless:type-query[co_await]", "tokenless:type-query[r]"],
+    ),
+    (
+        "int x;",
+        "Co f(C &r) { co_await r; }",
+        "no member named 'await_ready'",
+        &["tokenless:type-query[co_await]", "tokenless:type-query[r]"],
+    ),
+    (
+        "bool await_ready(); void await_suspend(std::coroutine_handle<>); int await_resume(int);",
+        "Co f(C &r) { co_await r; }",
+        "too few arguments to function call, expected 1, have 0",
+        &["tokenless:type-query[co_await]", "tokenless:type-query[r]"],
+    ),
+    (
+        "bool await_ready(); void await_suspend(std::coroutine_handle<>);",
+        "struct W { C &operator co_await(); };\nCo f(W &r) { co_await r; }",
+        "no member named 'await_resume'",
+        &["tokenless:type-query[co_await]"],
+    ),
+    (
+        "int x;",
+        "void f(C &r) { asm(\"\" : \"=m\"(r)); }",
+        "invalid lvalue in asm output",
+        &["tokenless:type-query[asm]"],
+    ),
+    (
+        "int x;",
+        "void f(C &r) { asm(\"\" : \"=r\"(r)); }",
+        "invalid lvalue in asm output",
+        &["tokenless:type-query[asm]"],
+    ),
+    (
+        "int x;",
+        "template <class Q> void f(uf<Q *> &r) { asm(\"\" : \"=m\"(r)); }\n\
+         template void f<int>(C &);",
+        "invalid lvalue in asm output",
+        &["tokenless:type-query[asm]"],
+    ),
+];
+
+/// A program that is rejected after such a completion has the user's error
+/// and no internal check beside it, and the choice has its places.
+#[test]
+fn a_rejected_program_has_one_error_and_its_places() {
+    let dir = scratch("completion_places_rejected");
+    for (i, (members, rest, error, want)) in REJECTED.into_iter().enumerate() {
+        let coroutines = if rest.contains("co_await") { COROUTINES } else { "" };
+        let text = format!(
+            "{coroutines}template <class F> struct uf;\n\
+             template <class A> struct uf<A *> {{ {members} }};\nusing C = uf<int *>;\n{rest}\n"
+        );
+        let file = dir.join(format!("r{i}.cpp"));
+        std::fs::write(&file, &text).unwrap();
+        for level in LEVELS {
+            let compat = format!("-fclang-compat={level}");
+            let o = kiln(&[&compat, DUMP[0], DUMP[1], DUMP[2], file.to_str().unwrap()]);
+            let errors: Vec<&str> = o.stderr.lines().filter(|l| l.contains(" error: ")).collect();
+            assert!(!o.ok && errors.len() == 1, "{level}: {text}{}", o.stderr);
+            assert!(errors[0].contains(error), "{level}: {text}{}", o.stderr);
+            assert!(bare(&o.stdout).is_none(), "{level}: {text}{}", o.stdout);
+            let mut got = places(&text, &o.stdout);
+            got.retain(|p| p != "unplaced reason=unrecorded-selection");
+            assert_eq!(got, want, "{level}: {text}");
+        }
+    }
 }
 
 /// A program without such a completion has the same dump with the option.
