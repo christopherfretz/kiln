@@ -542,6 +542,7 @@ fn excluded(args: &Args) -> Args {
         // Inputs, outputs, the action and its reports.
         inputs: d.inputs,
         output: d.output,
+        input_files: d.input_files,
         action: d.action,
         compile: d.compile,
         precompile: d.precompile,

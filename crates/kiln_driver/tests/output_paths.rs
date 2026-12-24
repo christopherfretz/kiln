@@ -462,7 +462,7 @@ fn every_way_to_name_an_input_as_an_output_is_an_error() {
         sources(&d);
         std::fs::create_dir(d.join("inc")).unwrap();
         // A header unit defines no function that is not inline.
-        let text = if file.ends_with(".h") { "int f(int x);\n" } else { CXX };
+        let text = if file.contains(".h") { "int f(int x);\n" } else { CXX };
         std::fs::write(d.join(file), text).unwrap();
         // The notes file is absolute.
         let abs = d.join(file).display().to_string();
@@ -649,6 +649,15 @@ fn linked(what: &str, links: &[(&str, &str)]) -> scratch::ScratchDir {
     d
 }
 
+/// A link and the file it names.
+type Link = (&'static str, &'static str);
+/// Whether the command runs LLVM's tools, the links, the command.
+type Unwritten = (bool, &'static [Link], &'static str);
+/// Whether the command runs LLVM's tools, the links, the output and the
+/// input as reported, the command, the new files.
+type Written =
+    (bool, &'static [Link], &'static str, &'static str, &'static str, &'static [&'static str]);
+
 /// The names between spaces.
 fn words(line: &str) -> Vec<&str> {
     line.split_whitespace().collect()
@@ -660,9 +669,8 @@ fn words(line: &str) -> Vec<&str> {
 /// beforehand could refuse it).
 #[test]
 fn an_input_at_a_name_nothing_writes_is_no_error() {
-    // (what runs LLVM's tools, the link and the file it names, the command)
     #[rustfmt::skip]
-    let forms: &[(bool, &[(&str, &str)], &str)] = &[
+    let forms: &[Unwritten] = &[
         // No module file for a unit that is no interface.
         (true, &[], "-std=c++20 -fmodule-output -fmodule-file=m=m.pcm m.cpp m.pcm -o app"),
         (true, &[], "-std=c++20 -c -fmodule-output -fmodule-file=m=m.pcm m.cpp m.pcm"),
@@ -710,7 +718,8 @@ fn an_input_at_a_name_nothing_writes_is_no_error() {
         kiln("-std=c++20 --precompile m.cppm -o m.pcm");
         let mut before = tree(&d);
         // The one output named is the header that is no input.
-        before.retain(|(name, _)| !line.ends_with(&format!("-o {name}")) || !name.ends_with(".h"));
+        before
+            .retain(|(name, _)| !line.ends_with(&format!("-o {name}")) || !name.ends_with("/i.h"));
         kiln(line);
         kept(&d, &before, line);
     }
@@ -731,10 +740,8 @@ fn an_input_at_a_name_nothing_writes_is_no_error() {
 /// command is whole.
 #[test]
 fn an_input_at_the_name_a_job_writes_is_an_error() {
-    // (runs LLVM's tools, the links, the output and the input as reported,
-    // the command, the new files)
     #[rustfmt::skip]
-    let forms: &[(bool, &[(&str, &str)], &str, &str, &str, &[&str])] = &[
+    let forms: &[Written] = &[
         // The object of an assembly input under -emit-llvm.
         (true, &[], "q.o", "q.o", "-c -emit-llvm -x assembler q.o", &[]),
         (true, &[], "q.o", "q.o", "-c -emit-llvm -x assembler-with-cpp q.o", &[]),
