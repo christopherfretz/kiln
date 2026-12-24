@@ -1830,7 +1830,9 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
   Where they agree against the wording, kiln follows them: a `const std::pair`
   member (no; `std::pair` has a user-provided assignment operator), a class of
   trivially copyable members whose own copy and move members are all deleted,
-  or whose destructor is (yes).
+  or whose destructor is (yes). One exception: a C++26 union has a trivial
+  destructor whatever its members are, which clang 22 and g++ 16.1 do not
+  implement, so such a union can be trivially copyable for kiln alone.
 - All readers take this one answer: `__is_trivially_copyable`,
   `std::meta::is_trivially_copyable_type`, `__builtin_bit_cast`, the atomic
   builtins, `__builtin_clear_padding`, the constant evaluator's `memcpy`,
