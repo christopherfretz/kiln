@@ -2207,6 +2207,101 @@ fn module_file_of_another_build_is_refused() {
     }
 }
 
+/// WP-5824 over WP-5749: a reader takes no written-reference certificate over
+/// a module file of another build. Six aliases over variables whose
+/// initializers run a body that reads an exception specification, three of
+/// them the module's own where the file has no declaration image: charged
+/// with this build's file, from its image and from its text; with another
+/// build's file the import is refused, and no key is printed.
+#[test]
+fn certificates_over_a_module_file_of_another_build() {
+    let d = scratch("another-build-certificates");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    let module = "export module m;
+export struct X { X(); };
+export template <class V> struct Cl { Cl() noexcept(sizeof(V) == 8 && noexcept(X())); };
+export template <int N> struct I { static constexpr int n = N; };
+export constexpr int fx() { return noexcept(Cl<long>()) ? 1 : 2; }
+export template <class U> constexpr int wv = noexcept(U()) ? 1 : 2;
+export struct A { constexpr operator int() const { return fx(); } };
+export struct B { constexpr operator int() const { return wv<Cl<long>>; } };
+export template <class T> constexpr T va = A();
+export template <class T> constexpr T vb = B();
+export inline constexpr int sum = va<int> + vb<int>;
+";
+    // An alias naming such a variable keeps a module out of an image.
+    let aliases = |export: &str, names: [&str; 3]| -> String {
+        ["va<T>", "vb<T>", "vc<T>"]
+            .iter()
+            .zip(names)
+            .map(|(v, n)| {
+                format!(
+                    "{export}template <class T> using {n} = I<{v}>;\n{export}using {n}i = {n}<int>;\n"
+                )
+            })
+            .collect()
+    };
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(["-std=c++20", "-fkiln-written-ref-keys"])
+            .args(args)
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (o.status.code(), text(&o.stdout), text(&o.stderr))
+    };
+    let vc = "template <class T> constexpr int vc = va<int>;\n";
+    let array = "int a[sum];\nstatic_assert(sizeof(a) == 4 * sizeof(int));\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [true, false] {
+            let own = aliases("export ", ["RA", "RB", "RC"]);
+            let new = aliases("", ["UA", "UB", "UC"]);
+            let again = "using r1 = RA<int>;\nusing r2 = RB<int>;\nusing r3 = RC<int>;\n";
+            if image {
+                let own = aliases("", ["RA", "RB", "RC"]);
+                write("m.cppm", module);
+                write("u.cpp", &format!("import m;\n{vc}{own}{new}{array}"));
+            } else {
+                write("m.cppm", &format!("{module}export {vc}{own}"));
+                write("u.cpp", &format!("import m;\n{again}{new}{array}"));
+            }
+            let mut flags = vec![level, "-v"];
+            flags.extend(image.then_some("-fkiln-bmi-image"));
+            let with = |rest: &[&'static str]| [&flags[..], rest].concat();
+            let (code, _, err) = run(&with(&["--precompile", "m.cppm", "-o", "m.pcm"]));
+            assert_eq!(code, Some(0), "{level}: {err}");
+            let read = with(&[
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=m=m.pcm",
+                "u.cpp",
+            ]);
+            let (code, out, err) = run(&read);
+            assert_eq!(code, Some(0), "{level}: {err}");
+            let used = err.contains("imported 'm' from its declaration image");
+            assert_eq!(used, image, "{level}: {err}");
+            for name in ["RA", "RB", "RC", "UA", "UB", "UC"] {
+                let key = format!("keys  key=alias:{name}@");
+                let certs: Vec<&str> = out
+                    .lines()
+                    .filter(|l| l.starts_with(&key))
+                    .filter_map(|l| Some(l.split_once(" cert=")?.1))
+                    .collect();
+                assert_eq!(certs, ["0"], "{level} image={image} {name}: {out}");
+            }
+
+            as_another_build(&d, "m.pcm", "m.pcm");
+            let (code, out, err) = run(&read);
+            assert_eq!(code, Some(1), "{level}: {err}");
+            let refusal = "fatal error: module file 'm.pcm' was written by another build of kiln";
+            assert!(err.contains(refusal), "{level}: {err}");
+            assert!(!out.contains("cert="), "{level}: {out}");
+        }
+    }
+}
+
 /// WP-5749: the data kiln reads when it runs can be another at every run
 /// (`KILN_RESOURCE_DIR`, `-resource-dir`). A module file's text is read with
 /// its writer's predefined macros, so a kiln whose data gives others
