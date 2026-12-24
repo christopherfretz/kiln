@@ -384,9 +384,12 @@ impl Sema<'_, '_> {
             return false;
         }
         let found = self.lookup_elaborated(name, qualifier);
+        if found.decls.len() > 1 && self.diagnose_ambiguous_tag(name, qualifier, loc) {
+            return true;
+        }
         let first = self.ast.first(tag);
         if found.decls.iter().any(|&d| self.ast.first(d) == first) {
-            return found.decls.len() > 1 && self.diagnose_ambiguous_tag(name, qualifier, loc);
+            return false;
         }
         if found.decls.iter().any(|&d| self.ast.typedef_names_own_tag(d)) {
             return false;
@@ -407,6 +410,34 @@ impl Sema<'_, '_> {
         found
     }
 
+    /// Reports the reference `keyword name`, unqualified or a name of
+    /// `qualifier`, whose tag lookup found the several entities `tags`. A
+    /// typedef-name or type template of a nearer scope hides them all
+    /// ([`LookupKind::Elaborated`] finds it alone) and is reported instead.
+    pub(crate) fn diagnose_ambiguous_tag_reference(
+        &mut self,
+        keyword: TagKeyword,
+        (name, loc): (Symbol, Loc),
+        qualifier: Option<DeclId>,
+        tags: &[DeclId],
+    ) {
+        if self.diagnose_ambiguous_tag(name, qualifier, loc) {
+            return;
+        }
+        let found = self.lookup_elaborated(name, qualifier).decls;
+        if !found.iter().any(|&d| is_tag_kind(self.kind_of(d)))
+            && !found.iter().any(|&d| self.ast.typedef_names_own_tag(d))
+            && self.diagnose_tag_reference_non_tag(keyword, name, &found, loc)
+        {
+            return;
+        }
+        let mut tags = tags.to_vec();
+        if qualifier.is_some() {
+            tags.reverse();
+        }
+        self.diagnose_ambiguous_reference(DeclName::ident(name), &tags, qualifier.is_none(), loc);
+    }
+
     /// Reports the reference to the tag `name`, unqualified or a name of
     /// `qualifier`, whose lookup finds several entities. Through the
     /// using-directives of a qualifying namespace, a tag of one namespace
@@ -414,7 +445,7 @@ impl Sema<'_, '_> {
     /// when a typedef-name designates that tag; otherwise two names for one
     /// type are no ambiguity ([basic.lookup.general]/4). True when
     /// diagnosed.
-    pub(crate) fn diagnose_ambiguous_tag(
+    fn diagnose_ambiguous_tag(
         &mut self,
         name: Symbol,
         qualifier: Option<DeclId>,

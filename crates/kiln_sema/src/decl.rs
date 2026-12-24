@@ -12542,7 +12542,7 @@ impl Sema<'_, '_> {
     /// ([temp.class]: it redeclares the template's latest pattern).
     fn tag_redecl_lookup(
         &mut self,
-        n: Symbol,
+        (keyword, n): (TagKeyword, Symbol),
         qualifier: Option<DeclId>,
         use_: TagUse,
         templ: bool,
@@ -12588,7 +12588,12 @@ impl Sema<'_, '_> {
                 let found =
                     self.lookup_qualified_written(q, DeclName::ident(n), LookupKind::Tag, nloc);
                 if self.is_ambiguous_lookup(&found) {
-                    self.diagnose_ambiguous_tag(n, Some(q), nloc);
+                    self.diagnose_ambiguous_tag_reference(
+                        keyword,
+                        (n, nloc),
+                        Some(q),
+                        &found.decls,
+                    );
                 }
                 if let Some(via) = friend_via {
                     *via = found.found.last().and_then(|&d| self.ast.shadow_using(d));
@@ -12628,7 +12633,7 @@ impl Sema<'_, '_> {
                     self.lookup_name(n, LookupKind::Tag)
                 };
                 if self.is_ambiguous_lookup(&found) {
-                    self.diagnose_ambiguous_tag(n, None, nloc);
+                    self.diagnose_ambiguous_tag_reference(keyword, (n, nloc), None, &found.decls);
                 }
                 found.decls
             }
@@ -13191,7 +13196,7 @@ impl Sema<'_, '_> {
                 Vec::new()
             } else {
                 self.tag_redecl_lookup(
-                    n,
+                    (keyword, n),
                     qualifier,
                     use_,
                     head.is_some(),

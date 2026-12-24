@@ -2908,7 +2908,7 @@ argument deduction not allowed in function prototype"); the ids
     (`struct T::S`) is checked at the instantiation, a substitution
     failure in the immediate context. `friend struct S;` keeps its own
     check (`diagnose_friend_tag_non_tag`). Tests:
-    `dcl.type.elab/tag-beside-type-name{,-ok,-friend,-moved,-moved-run}.cpp`,
+    `dcl.type.elab/tag-beside-type-name{,-ok,-friend,-hides-two,-moved,-moved-run}.cpp`,
     `.c` (WP-6279).
   - `struct N::X;` (or an opaque `enum N::E : int;`) outside an
     explicit specialization or instantiation is "forward declaration

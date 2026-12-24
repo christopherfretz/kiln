@@ -65,6 +65,17 @@ const LOUD: &[Case] = &[
         text: "namespace b { typedef int S; }\nusing namespace a; using namespace b;\n@ *p;\n",
         targets: &["", "::"],
     },
+    // The nearer typedef hides two tags, which alone would be ambiguous.
+    Case {
+        text: "namespace b { struct S {}; }\nusing namespace a; using namespace b;\n\
+               namespace m { typedef int S; @ *p; }\n",
+        targets: &["", "m", "::m"],
+    },
+    Case {
+        text: "namespace b { struct S {}; }\nusing namespace a; using namespace b;\n\
+               int f() { typedef int S; @ *p = nullptr; return !p; }\n",
+        targets: &["", "::"],
+    },
     Case { text: "namespace a { namespace n { typedef a::S S; @ *p; } }\n", targets: &[""] },
     Case {
         text: "namespace a { int f() { using S = int; @ *p = nullptr; return !p; } }\n",
