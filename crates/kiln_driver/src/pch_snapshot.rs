@@ -3043,16 +3043,16 @@ long trigger_consumer() {
                 .as_ident()
                 .map(|s| ast.symbols().as_str(s).to_owned())
                 .unwrap_or_default();
-            // `req_fn` skipped the requires-clause, which names `T::req_ok`;
-            // what the others skipped is the plain `T t`, which does not
-            // count (WP-5745). Nothing else is missing in any of them.
+            // What is skipped is the plain `T t`, which does not count, and
+            // nothing else is missing (WP-5745): the requires-clause of
+            // `req_fn` has a key of its own.
             let skips = refs.subst_skips(ast, id);
             let count = |f: &dyn Fn(&KeySkips) -> u32| skips.as_ref().map_or(0, f);
             let skipped = count(&|s| s.skipped.unwrap());
             let plain = count(&|s| s.parameter_only);
-            assert_eq!(skipped, u32::from(tname == "req_fn"), "{tname}");
+            assert_eq!(skipped, 0, "{tname}");
             assert_eq!(plain, u32::from(!matches!(&*tname, "param_fn" | "trail_fn")), "{tname}");
-            assert_eq!(k.unaccounted(), Some(skipped as u16), "{tname}");
+            assert_eq!(k.unaccounted(), Some(0), "{tname}");
             assert_eq!(refs.subst_lookup_account(id), Some(0), "{tname}");
             let region: Vec<_> = refs
                 .subst_region(ast, id)
