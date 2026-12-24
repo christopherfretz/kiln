@@ -28506,7 +28506,9 @@ This section is the promise kiln makes, and where it makes none.
   begins at a direct-list-initialized variable's name or, for a
   copy-list-initialization and an argument, at the `{`, and ends at
   the `}`; in a `T{x}` temporary the copy begins at `T`, as clang's
-  `CXXTemporaryObjectExpr`. A `T{...}` keeps its own end. Not yet
+  `CXXTemporaryObjectExpr`, and for a non-aggregate class it is one
+  (WP-5987, at `-fclang-compat<22` too; an aggregate's is a
+  `CXXConstructExpr` under a functional cast). A `T{...}` keeps its own end. Not yet
   clang's: a reference bound directly to a list's single element
   (`f({x})` for `const O&`) and a prvalue element of the class
   (`g({O{x}})`), where clang keeps a transparent `InitListExpr` around

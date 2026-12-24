@@ -3699,12 +3699,20 @@ impl ExprArena {
     /// ([dcl.init.list]/3.2) the list-initialization it is: list-flagged,
     /// at `begin` (the `{`, or the initialized variable's name for a
     /// direct-list-initialization), ending at the `}` `rbrace`, as clang's
-    /// `CXXConstructExpr ... list` (spec/ast.md §21.2, WP-2723). A
-    /// construction that already keeps a closing token is left alone.
+    /// `CXXConstructExpr ... list` (spec/ast.md §21.2, WP-2723). With
+    /// `temporary` the list is a written `T{x}` and the construction a
+    /// `CXXTemporaryObjectExpr ... list` (WP-5987). A construction that
+    /// already keeps a closing token is left alone.
     ///
     /// # Panics
     /// If `e` is not a `CXXConstructExpr`.
-    pub fn set_construct_list_braces(&mut self, e: ExprId, begin: Loc, rbrace: Loc) {
+    pub fn set_construct_list_braces(
+        &mut self,
+        e: ExprId,
+        begin: Loc,
+        rbrace: Loc,
+        temporary: bool,
+    ) {
         if self.end_loc(e).is_some() {
             return;
         }
@@ -3716,6 +3724,10 @@ impl ExprArena {
         );
         n.aux |= 1 << 2;
         n.loc = begin;
+        if temporary {
+            // Both kinds have the same fields (`Builder::construct_like`).
+            n.kind = ExprKind::CXXTemporaryObjectExpr;
+        }
         let _ = self.cold.end_loc.insert(e, rbrace);
     }
 
