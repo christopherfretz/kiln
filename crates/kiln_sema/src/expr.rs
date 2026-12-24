@@ -956,14 +956,27 @@ impl Sema<'_, '_> {
             };
             self.resolve_potential_captures(e, &constant, deferred_l2r.as_ref(), &mut by_call);
         }
+        self.decide_pending_odr(e, &constant, &mut by_call);
+        e
+    }
+
+    /// Decides the names of `pending_odr` at the end of the full-expression
+    /// `e`: one that `constant` holds is a constant, any other is odr-used.
+    fn decide_pending_odr(
+        &mut self,
+        e: ExprId,
+        constant: &ConstantCandidates,
+        by_call: &mut CallOperands,
+    ) {
         let pending = std::mem::take(&mut self.pending_odr);
+        let mut not_requested = Vec::new();
         for r in pending {
             let d = self.ast.exprs.decl(r);
             let kind = self.pending_odr_kind(r);
             // A structured binding named through a by-copy capture
             // (pushed by `build_decl_ref`; already odr-used).
             if self.ast.decls.get(d).kind() == DeclKind::Binding {
-                if !self.closure_copy_reads_variable(e, r, &constant, &mut by_call) {
+                if !self.closure_copy_reads_variable(e, r, constant, by_call) {
                     self.ast.exprs.mark_names_closure_copy(r);
                 }
                 continue;
@@ -980,6 +993,9 @@ impl Sema<'_, '_> {
             let at = self.eloc(r);
             if !self.in_discarded_statement() {
                 if !self.defer_default_use(d, at) {
+                    if self.var_definition_not_requested(d) {
+                        not_requested.push((at, d));
+                    }
                     self.mark_used_as(d, Some(at), kind);
                 } else if self.ast.odr_uses.is_on() && self.odr_dmi_field().is_some() {
                     self.note_odr_use(self.ast.first(d), Some(at), kind);
@@ -991,12 +1007,18 @@ impl Sema<'_, '_> {
             if self.ast.exprs.get(r).has(ExprFlags::REFERS_TO_ENCLOSING)
                 && !self.capture_reads_variable
                 && self.odr_use_names_closure_copy(d)
-                && !self.closure_copy_reads_variable(e, r, &constant, &mut by_call)
+                && !self.closure_copy_reads_variable(e, r, constant, by_call)
             {
                 self.ast.exprs.mark_names_closure_copy(r);
             }
         }
-        e
+        // In the order of the text, which is the order their initializers
+        // run in: the walk that made the operand of a `typeid` evaluated
+        // ([`Sema::mark_shared_expr_referenced`]) meets the last name first.
+        not_requested.sort_by_key(|&(at, _)| at);
+        for (at, d) in not_requested {
+            self.note_var_referenced(d, at);
+        }
     }
 
     /// Whether `r`, an odr-use of a by-copy capture in full-expression

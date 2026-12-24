@@ -233,10 +233,15 @@ impl Sema<'_, '_> {
     /// ([`Sema::mark_shared_expr_referenced`],
     /// [`Sema::note_shared_temporaries`]): the functions it calls are
     /// defined or instantiated, and its variables decided at the end of
-    /// the full-expression (WP-1322: a member `operator*` used in
-    /// `typeid(*p)` was never instantiated). A `typeid` that is itself in
-    /// an unevaluated operand evaluates nothing, and its names keep the
-    /// flag: a constraint's are needed when its satisfaction is decided
+    /// the full-expression, where an odr-used one that no other name
+    /// requested is instantiated
+    /// ([`Sema::var_definition_not_requested`]; WP-1322: a member
+    /// `operator*` used in `typeid(*p)` was never instantiated). In a
+    /// template definition both wait for the instantiation (clang
+    /// instantiates the variable already in the initializer of a variable
+    /// template that is never used, docs/status/deviations.md). A `typeid`
+    /// that is itself in an unevaluated operand evaluates nothing, and its
+    /// names keep the flag: a constraint's are needed when its satisfaction is decided
     /// ([`Sema::mark_shared_expr_referenced`]), and those of a `typeid`
     /// around it when that one turns out to be evaluated.
     fn mark_typeid_operand_evaluated(&mut self, e: ExprId) {
@@ -250,7 +255,14 @@ impl Sema<'_, '_> {
     /// The variables of the operand `e` of a `typeid` that may be usable in
     /// constant expressions are named again, in the context of the `typeid`
     /// ([`Sema::mark_typeid_operand_evaluated`]). If that is evaluated, the
-    /// operand's names lose `non_odr_use_unevaluated`.
+    /// operand's names lose `non_odr_use_unevaluated`. Only these: the value
+    /// of a constant can be needed before the full-expression ends (a
+    /// reference that names another variable, an index), so it is
+    /// instantiated here, also in a template definition. Any other variable
+    /// is needed only if it is odr-used, which the end of the
+    /// full-expression decides: a name in a default argument or a default
+    /// member initializer then waits for its use, as clang has it, and
+    /// instantiating it here would reject those programs.
     pub(crate) fn name_typeid_operand_again(&mut self, e: ExprId) {
         let unevaluated = self.in_unevaluated();
         let mut stack = self.take_walk_stack(e);

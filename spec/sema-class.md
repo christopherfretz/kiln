@@ -2784,6 +2784,22 @@ conversion functions, lambda call operators, implicit special members,
 temporaries' destructors) are odr-used, so defined or instantiated
 ([basic.def.odr]/4, [temp.inst]/5), and its temporaries belong to the
 enclosing full-expression (`mark_typeid_operand_evaluated`, WP-1322). A
+variable template specialization or static data member of a class template
+specialization that the operand names was named while the operand still was
+unevaluated, which needs only its declaration, so its definition is
+requested later (WP-5599). One that may be usable in constant expressions is
+instantiated where the `typeid` is built (`name_typeid_operand_again`),
+because its value can be needed there. Any other is instantiated at the end
+of the full-expression, if that odr-uses it, in the order of the text
+(`var_definition_not_requested`; [basic.start.dynamic]/1 leaves the order of
+the initializations open, this is clang's): its initializer runs at start-up,
+and is an error if it is ill-formed. A default argument or default member initializer
+that is not used and a template that is not instantiated do not instantiate
+it. clang agrees except in the initializer of a variable template, where it
+instantiates the variable at the definition
+(`template <class T> int v = (typeid(bn<1>) == typeid(P));`, `v` never used;
+GCC does not; docs/status/deviations.md;
+`tests/conformance/expr.typeid/polymorphic-operand-variable-run.cpp`). A
 non-polymorphic operand stays unevaluated: nothing in it is odr-used. Its
 immediate invocations ([expr.const]/16) are wrapped in a `ConstantExpr` as
 it is built, as in an evaluated context, whenever the `typeid` operand is

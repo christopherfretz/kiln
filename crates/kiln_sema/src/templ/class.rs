@@ -2859,6 +2859,21 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether variable `v`, which the full-expression that ends here
+    /// odr-uses, was named only where its definition is not needed. Naming a
+    /// variable in an evaluated operand requests its definition at once
+    /// ([`Self::note_var_referenced`]), so this is the operand of a `typeid`:
+    /// it is named as an unevaluated operand, before its type shows that it
+    /// is evaluated ([`Sema::mark_typeid_operand_evaluated`]).
+    pub(crate) fn var_definition_not_requested(&self, v: DeclId) -> bool {
+        if self.inst.undefined_var_uses.get(&v).is_some_and(|&(_, used)| !used) {
+            return true;
+        }
+        (self.inst.member_defs.contains(&v) || self.inst.deferred_inits.contains(&v))
+            && !self.inst.queued.contains(&v)
+            && !self.might_be_constant_var(v)
+    }
+
     /// clang `InstantiateVariableDefinition`'s `PassToConsumerRAII`: the
     /// definition of variable `v`, just instantiated at a reference, is
     /// handed to codegen at once. While the TU is parsed that is before
