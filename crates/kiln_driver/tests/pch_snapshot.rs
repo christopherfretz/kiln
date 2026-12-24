@@ -387,7 +387,7 @@ static_assert(alignof(typename [: saved :]) == 16);
     }
 
     /// WP-5997: the snapshot of a kiln whose lookup in `S::f` stopped at the
-    /// linkage specification (format 362 is the last one) holds the call of
+    /// linkage specification (format 363 is the last one) holds the call of
     /// `g(int)`: refused, and the header, where `g(1.5)` means `M::g`, is read.
     #[test]
     #[ignore = "needs the format step of the landing merge"]
@@ -406,10 +406,10 @@ static_assert(alignof(typename [: saved :]) == 16);
             ok(&d, &[&build[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
             assert_eq!(note(&ok(&d, &consume(&[compat]))), USED);
             let pch = std::fs::read(d.join("h.pch")).unwrap();
-            let older = |b: &[u8]| [&b[..8], &362_u32.to_le_bytes()[..], &b[12..]].concat();
+            let older = |b: &[u8]| [&b[..8], &363_u32.to_le_bytes()[..], &b[12..]].concat();
             std::fs::write(d.join("h.pch"), with_section(&pch, older)).unwrap();
             let version = format_version();
-            let why = format!("not used: its section has format version 362, expected {version}");
+            let why = format!("not used: its section has format version 363, expected {version}");
             assert_eq!(note(&ok(&d, &consume(&[compat]))), why);
         }
     }
