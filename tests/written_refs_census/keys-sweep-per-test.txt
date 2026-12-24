@@ -175,6 +175,7 @@ tests/conformance/expr.const/register-locals/cases-oven.cpp unrecorded-selection
 tests/conformance/expr.const/register-locals/cases.cpp unrecorded-selection=399
 tests/conformance/expr.const/register-locals/move-compound-operands.cpp unrecorded-selection=31
 tests/conformance/expr.delete/type-aware-operator-delete-redecl-dedup-run.cpp unrecorded-selection=29
+tests/conformance/expr.new/array-list-bound-as-written-asan-run.cpp unrecorded-selection=60
 tests/conformance/expr.new/class-operator-new-template-run.cpp unrecorded-selection=31
 tests/conformance/expr.new/constexpr-placement-ok.cpp unswept:spec-replay=1 unrecorded-selection=23
 tests/conformance/expr.new/libcxx-constexpr-containers.cpp unswept:spec-replay=7 unrecorded-selection=237
