@@ -519,6 +519,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
+/// Version 362 (WP-5764) carries the definition-only routes of
+/// member-access qualifier components (`WrittenRefsSection::def_only`) and
+/// their site form in the transient walk provenance.
 /// Version 363 (WP-5763) carries the candidates each resolved call and
 /// operator had (`AdlSet::found`, `WrittenRefsSection::candidate_rows` and
 /// its token-less twin).

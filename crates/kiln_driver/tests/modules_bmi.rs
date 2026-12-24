@@ -2114,9 +2114,10 @@ fn kind2_declaration_image_fallback() {
 }
 
 /// The source capsule remains usable when its declaration image is older:
-/// also version 231, the last without the candidates of a call (WP-5763),
-/// and the version 225 of a kiln that had the same layout and another
-/// lookup for a template's defaulted comparison (WP-5557).
+/// also the version 225 of a kiln that had the same layout and another
+/// lookup for a template's defaulted comparison (WP-5557), 231, the last
+/// version without definition-only routes (WP-5764), and 238, the last
+/// without the candidates of a call (WP-5763).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
