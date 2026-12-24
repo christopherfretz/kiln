@@ -365,13 +365,19 @@ static_assert(alignof(typename [: saved :]) == 16);
         std::fs::write(d.join("h.pch"), with_section(&pch, <[u8]>::to_vec)).unwrap();
         assert_eq!(note(&ok(&d, &consume(&["-fkiln-pch-snapshot"]))), USED);
         let old = format!("its section has format version 0, expected {}", format_version());
-        let cases: [(&str, Box<Edit>); 3] = [
+        // The last version without definition-only routes (WP-5764).
+        let without = format!("its section has format version 353, expected {}", format_version());
+        let cases: [(&str, Box<Edit>); 4] = [
             ("its section is truncated (no header)", Box::new(|b: &[u8]| b[..5].to_vec())),
             (
                 "its section is not a kiln snapshot (bad magic)",
                 Box::new(|b: &[u8]| [b"FOREIGN!".as_slice(), &b[8..]].concat()),
             ),
             (&old, Box::new(|b: &[u8]| [&b[..8], &[0, 0, 0, 0][..], &b[12..]].concat())),
+            (
+                &without,
+                Box::new(|b: &[u8]| [&b[..8], &353_u32.to_le_bytes()[..], &b[12..]].concat()),
+            ),
         ];
         for (why, edit) in cases {
             std::fs::write(d.join("h.pch"), with_section(&pch, edit)).unwrap();
@@ -477,6 +483,71 @@ static_assert(alignof(typename [: saved :]) == 16);
             assert_eq!(note(&ok(&d, &args)), USED);
             std::fs::write(&path, &old).unwrap();
             assert_eq!(note(&ok(&d, &args)), "not used: defaulted comparison lookup differs");
+        }
+    }
+
+    /// [basic.link]/8, WP-5751. A prefix can carry a friend without the
+    /// earlier block-scope declaration of its function: the consumer replays,
+    /// so the assembler name and the attributes of that declaration are kept.
+    /// The old snapshot is the one of a header of the same length without the
+    /// declaration, in the header's PCH. With the current policy it is used
+    /// and gives the old answer, which shows that the policy alone refuses it.
+    #[test]
+    fn old_redeclaration_chain_policy_replays() {
+        for (name, block, has) in [
+            ("label", "int h(A) __asm__(\"lab\");", "@lab("),
+            ("const", "__attribute__((const)) int h(A);", "memory(none)"),
+            ("noreturn", "__attribute__((noreturn)) int h(A);", "noreturn"),
+        ] {
+            let d = scratch(&format!("old-chains-{name}"));
+            std::fs::write(d.join("t.cpp"), "int g() { return h(S()); }\n").unwrap();
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                let build = |body: &str| {
+                    std::fs::write(
+                        d.join("h.h"),
+                        format!(
+                            "struct A {{}};\ninline void f() {{ {body} }}\n\
+                             struct S : A {{ friend int h(A); }};\n"
+                        ),
+                    )
+                    .unwrap();
+                    let o = ok(
+                        &d,
+                        &["-std=c++20", compat, "-v", "-x", "c++-header", "h.h", "-o", "h.pch"],
+                    );
+                    assert_eq!(note(&o), "written", "{}", o.stderr);
+                    std::fs::read(d.join("h.pch")).unwrap()
+                };
+                let without = build(&" ".repeat(block.len()));
+                let pch = build(block);
+                let snapshot = std::cell::RefCell::new(Vec::new());
+                with_section(&without, |bytes| {
+                    *snapshot.borrow_mut() = bytes.to_vec();
+                    bytes.to_vec()
+                });
+                let linked_policy = with_section(&pch, |_| snapshot.borrow().clone());
+                let old = with_identity_component(&linked_policy, "redeclaration chains", None);
+                for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+                    for (file, why, kept) in [
+                        (&pch, USED, true),
+                        (&linked_policy, USED, false),
+                        (&old, "not used: redeclaration chains differ", true),
+                    ] {
+                        std::fs::write(d.join("h.pch"), file).unwrap();
+                        let mut args = vec!["-std=c++20", compat, "-v", "-include-pch", "h.pch"];
+                        args.extend_from_slice(flags);
+                        args.extend_from_slice(&["-S", "-emit-llvm", "t.cpp", "-o", "-"]);
+                        let o = ok(&d, &args);
+                        assert_eq!(note(&o), why, "{name} {compat} {flags:?}");
+                        assert_eq!(
+                            o.stdout.contains(has),
+                            kept,
+                            "{name} {compat} {flags:?} {why}:\n{}",
+                            o.stdout
+                        );
+                    }
+                }
+            }
         }
     }
 

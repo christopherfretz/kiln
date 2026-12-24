@@ -6276,7 +6276,13 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 231 (WP-5557) requires a template's defaulted comparisons to use
+**Versioning and the fingerprint.** Version 246 (WP-5751) has the layout of
+version 238 and requires a friend declaration to redeclare the function an
+earlier block-scope declaration declared (spec/sema.md, block-scope `extern`
+declarations): an older image can hold the friend without the attributes of
+that declaration (`tests/modules_bmi.rs`
+`kind2_image_with_older_redeclaration_chains_replays_capsule`).
+Version 231 (WP-5557) requires a template's defaulted comparisons to use
 the operators unqualified lookup finds at the `= default`, with the layout
 of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after

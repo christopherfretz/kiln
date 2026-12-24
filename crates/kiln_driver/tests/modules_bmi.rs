@@ -2115,7 +2115,9 @@ fn kind2_declaration_image_fallback() {
 
 /// The source capsule remains usable when its declaration image is older:
 /// also the version 225 of a kiln that had the same layout and another
-/// lookup for a template's defaulted comparison (WP-5557).
+/// lookup for a template's defaulted comparison (WP-5557), 231, the last
+/// version without definition-only routes (WP-5764), and 238, the last one
+/// without the links of WP-5751.
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2123,7 +2125,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, version - 1] {
+    for older in [225, 231, 238, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
@@ -2139,6 +2141,83 @@ fn kind2_older_image_replays_capsule() {
             "{}",
             o.stderr
         );
+    }
+}
+
+/// [basic.link]/8, WP-5751. An image of version 238 can hold a friend without
+/// the earlier block-scope declaration of its function: the importer replays
+/// the source, so the attributes of that declaration are kept. The old image
+/// is the one of a module of the same length without the declaration, in the
+/// module file of the program. Under the current version it is used and gives
+/// the old answer, which shows that the version alone refuses it.
+#[test]
+fn kind2_image_with_older_redeclaration_chains_replays_capsule() {
+    use kiln_pp::bmi;
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    for (name, block, has) in [
+        ("label", "int h(A) __asm__(\"lab\");", "@lab("),
+        ("const", "__attribute__((const)) int h(A);", "memory(none)"),
+        ("noreturn", "__attribute__((noreturn)) int h(A);", "noreturn"),
+    ] {
+        let d = scratch(&format!("image-old-chains-{name}"));
+        std::fs::write(d.join("u.cpp"), "import m;\nint g() { return h(S()); }\n").unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let build = |body: &str, pcm: &str| {
+                std::fs::write(
+                    d.join("m.cppm"),
+                    format!(
+                        "export module m;\nexport struct A {{}};\nexport void f() {{ {body} }}\n\
+                         export struct S : A {{ friend int h(A); }};\n"
+                    ),
+                )
+                .unwrap();
+                ok(&d, &[compat, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", pcm]);
+                bmi::read(&std::fs::read(d.join(pcm)).unwrap()).unwrap()
+            };
+            let without = build(&" ".repeat(block.len()), "without.pcm");
+            let image = without.section(bmi::SECTION_IMAGE).expect("an image").to_vec();
+            let program = build(block, "m.pcm");
+            // This kiln writes no image that could lose the link.
+            assert!(program.section(bmi::SECTION_IMAGE).is_none(), "{name} {compat}");
+            for written in [238, version] {
+                let mut c = program.clone();
+                let mut bytes = image.clone();
+                bytes[..4].copy_from_slice(&written.to_le_bytes());
+                c.sections.push(bmi::Section { tag: bmi::SECTION_IMAGE, bytes });
+                c.sections.sort_by_key(|s| s.tag);
+                std::fs::write(d.join("old.pcm"), bmi::write(&c)).unwrap();
+                let args = [
+                    compat,
+                    "-v",
+                    "-fkiln-bmi-image",
+                    "-fmodule-file=m=old.pcm",
+                    "-S",
+                    "-emit-llvm",
+                    "u.cpp",
+                    "-o",
+                    "u.ll",
+                ];
+                let o = kiln(&d, &args);
+                assert_eq!(o.code, 0, "{}", o.stderr);
+                let ir = std::fs::read_to_string(d.join("u.ll")).unwrap();
+                let current = written == version;
+                assert_eq!(
+                    o.stderr.contains("imported 'm' from its declaration image"),
+                    current,
+                    "{name} {compat} {written}: {}",
+                    o.stderr
+                );
+                assert_eq!(
+                    o.stderr.contains(&format!(
+                        "replayed 'm': its declaration image version is 238, expected {version}"
+                    )),
+                    !current,
+                    "{name} {compat} {written}: {}",
+                    o.stderr
+                );
+                assert_eq!(ir.contains(has), !current, "{name} {compat} {written}:\n{ir}");
+            }
+        }
     }
 }
 
