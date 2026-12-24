@@ -579,11 +579,17 @@ impl Sema<'_, '_> {
         let Some(first) = roots.first_mut() else { return };
         *first = RootSlot::FAILED;
         self.key_scope_delegate(kind, template, args, 0);
+        let owner = self.inst.stack.frames.last().map_or(0, |f| f.key_scope);
         if self.ast.written_refs.subst_delegation_key(d).is_some() {
             self.note_subst_key_use(d);
         } else if let Some(id) =
             self.key_scope_open_with_region(kind, template, guide, args, 0, None)
         {
+            // The guide's own frame is gone: the innermost one is the
+            // reader's and stays with the reader's key.
+            if let Some(f) = self.inst.stack.frames.last_mut() {
+                f.key_scope = owner;
+            }
             self.key_scope_set_root(id, &roots);
             let _ = self.key_scope_close_as(id, true, KeyOutcome::Unsatisfied);
             self.note_completed_written_substitution(Some(d));

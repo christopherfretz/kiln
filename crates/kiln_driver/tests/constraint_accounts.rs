@@ -672,6 +672,37 @@ fn a_guide_whose_class_clause_fails_at_level_19_has_a_key() {
     }
 }
 
+/// The key that level 19 makes for such a guide leaves the reader's own key in
+/// charge of what follows: here the signature of `h` reads the guide, then
+/// the written guide (its `Deduction` key at level 19). Both are placed under
+/// the key of `h`.
+#[test]
+fn an_unchecked_guide_leaves_its_reader_in_charge() {
+    let dir = scratch("constraint-accounts-reader-in-charge");
+    std::fs::write(
+        dir.join("a.cpp"),
+        "struct X { static constexpr bool v = false; };\n\
+         template<class T> requires (T::v) struct G { G(T, int) {} };\n\
+         template<class T> requires (T::v) G(T, int, ...) -> G<T>;\n\
+         template<class T> auto h(T t) -> decltype(G(t, 1));\n\
+         int h(...);\n\
+         int x = h(X());\n",
+    )
+    .unwrap();
+    for level in ["22", "19"] {
+        let text = dump(&dir, "c++20", level, &[], "a.cpp");
+        let places: Vec<&str> = text
+            .lines()
+            .filter(|l| l.split(" place=").next().unwrap().contains("<deduction guide for G>"))
+            .filter(|l| l.contains(" place="))
+            .collect();
+        assert_eq!(places.len(), 2, "level {level}\n{text}");
+        for place in places {
+            assert!(place.contains(" place=subst:deduce:h("), "level {level}: {place}\n{text}");
+        }
+    }
+}
+
 /// A guide has a key where its constraint has no lookup in substitution, and a
 /// name in a parameter type of the constructor keeps its row, which says what
 /// the guide selects: twins that differ in the class of `g`, or in its overload,
