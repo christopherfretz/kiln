@@ -3084,6 +3084,31 @@ impl Substituter<'_, '_, '_> {
         Ok(())
     }
 
+    /// The pattern's friend `d` whose type deduced the function template
+    /// specialization `f` where it was written, matched and compared for
+    /// this specialization of the class.
+    fn deduced_spec_friend(&mut self, d: DeclId, f: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
+        let r = self.sema.instantiate_deduced_spec_friend(record, d, f, loc);
+        let r = r.ok_or(SubstFail)?;
+        match self.sema.ast.decls.friend_target(r) {
+            // Another function than the pattern was compared with.
+            FriendTarget::Decl(target) if target != f => {
+                let ty = self
+                    .sema
+                    .ast
+                    .decls
+                    .written_decl_type(d)
+                    .or_else(|| self.sema.declared_fn_type(f))
+                    .ok_or(SubstFail)?;
+                let ty = self.ty(ty, loc)?;
+                self.sema.compare_rematched_friend_exc(target, ty, loc);
+            }
+            _ => self.recheck_bound_friend(d, f, loc)?,
+        }
+        Ok(r)
+    }
+
     /// A friend declaration of the pattern ([temp.friend]).
     pub(crate) fn friend_decl(&mut self, d: DeclId) -> SubstResult<Option<DeclId>> {
         let loc = self.sema.ast.decls.get(d).loc();
@@ -3159,25 +3184,7 @@ impl Substituter<'_, '_, '_> {
             // argument list (`friend int N::f<A>(A &);`) has a
             // `Specialization` row and was handled above.
             FriendTarget::Decl(f) if self.sema.is_function_spec(f) => {
-                let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
-                let r = self.sema.instantiate_deduced_spec_friend(record, d, f, loc);
-                let r = r.ok_or(SubstFail)?;
-                match self.sema.ast.decls.friend_target(r) {
-                    // Another function than the pattern was compared with.
-                    FriendTarget::Decl(target) if target != f => {
-                        let ty = self
-                            .sema
-                            .ast
-                            .decls
-                            .written_decl_type(d)
-                            .or_else(|| self.sema.declared_fn_type(f))
-                            .ok_or(SubstFail)?;
-                        let ty = self.ty(ty, loc)?;
-                        self.sema.compare_rematched_friend_exc(target, ty, loc);
-                    }
-                    _ => self.recheck_bound_friend(d, f, loc)?,
-                }
-                Ok(Some(r))
+                self.deduced_spec_friend(d, f, loc).map(Some)
             }
             FriendTarget::Decl(f)
                 if matches!(self.sema.kind_of(f), DeclKind::Function | DeclKind::CXXMethod) =>
