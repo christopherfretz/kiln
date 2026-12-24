@@ -2207,6 +2207,43 @@ fn module_file_of_another_build_is_refused() {
     }
 }
 
+/// [temp.deduct.call]/1, WP-5816. An older kiln dropped the template for an
+/// argument that its trailing pack converts, so a constant it stored can be
+/// the value another overload gives. Its file is refused (WP-5749); read by
+/// the build that wrote it, the stored value is used as it is.
+#[test]
+fn old_non_deduced_pack_constant_is_refused() {
+    use kiln_pp::bmi;
+
+    let d = scratch("old-non-deduced-pack-constant");
+    let now = "export module m;
+export template <class...> struct List {};
+export template <class T> struct Box { using type = int; };
+export template <class... P>
+constexpr int pick(List<P...>, typename Box<P>::type *...) { return 1; }
+export constexpr int pick(...) { return 2; }
+constexpr int not_ptr = 1;
+export inline constexpr int k = pick(List<char>(), nullptr);
+";
+    // The same length, and the fallback is right.
+    let fallback = now.replace("nullptr", "not_ptr");
+    std::fs::write(d.join("m.cppm"), &fallback).unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(k == 2);\n").unwrap();
+    ok(&d, &["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read(&std::fs::read(d.join("m.pcm")).unwrap()).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    assert_eq!(source.text.len(), now.len());
+    source.text = source.text.replace("(), not_ptr", "(), nullptr");
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    let args = &["-std=c++20", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"];
+    ok(&d, args);
+    as_another_build(&d, "m.pcm", "m.pcm");
+    let o = kiln(&d, args);
+    assert_eq!(o.code, 1, "{}", o.stderr);
+    assert!(o.stderr.contains("was written by another build of kiln"), "{}", o.stderr);
+    assert_eq!(o.stderr.matches("error: ").count(), 1, "{}", o.stderr);
+}
+
 /// WP-5749: the data kiln reads when it runs can be another at every run
 /// (`KILN_RESOURCE_DIR`, `-resource-dir`). A module file's text is read with
 /// its writer's predefined macros, so a kiln whose data gives others
