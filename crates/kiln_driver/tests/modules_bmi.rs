@@ -2207,6 +2207,77 @@ fn module_file_of_another_build_is_refused() {
     }
 }
 
+/// WP-5697: a build before that package chose the wrong overload in `size`
+/// (the inner lambda's constraint read `Q` where it names `X`) and stored
+/// `k` as 20, `k3` as 10 and `e` as 20. A module file of such a build is
+/// refused, so no importer takes the wrong values. `OLD` stands for that
+/// build: the values alone, because a module that declares `size` has no
+/// declaration image (a lambda in a type), and the refusal is wanted for a
+/// file with an image and for one without. The control is the same file under
+/// this build's identity, whose stored values the importer does take.
+#[test]
+fn rebuilt_lambda_constants_of_another_build_are_refused() {
+    let d = scratch("another-build-lambda");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    let module = "export module m;
+#ifdef OLD
+export inline constexpr int k = 20, k3 = 10;
+export enum E { e = 20 };
+#else
+export template <int N> struct S { char c[N]; using next = S<N + 1>; };
+export struct R1 { char c[10]; };
+export struct R2 { char c[20]; };
+export template <class... L> struct Over : L... { using L::operator()...; };
+export template <class... L> Over(L...) -> Over<L...>;
+export template <int N, int M> concept Same = N == M;
+export template <class T, int N> constexpr int size() {
+  return sizeof([]<class X>(X *) -> decltype(Over{
+      []<class Q>(Q *) requires Same<sizeof(X), N> { return R1(); },
+      [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+}
+export inline constexpr int k = size<S<1>, 2>(), k3 = size<S<1>, 3>();
+export enum E { e = size<S<1>, 2>() };
+#endif
+";
+    write("m.cppm", module);
+    write("old.cpp", "import m;\nstatic_assert(k == 20 && k3 == 10 && e == 20);\n");
+    write(
+        "new.cpp",
+        "import m;\nstatic_assert(k == 10 && k3 == 20 && e == 10);\n\
+         static_assert(size<S<1>, 2>() == 10 && size<S<1>, 3>() == 20);\n",
+    );
+    let mine = kiln_driver::version::build_id().expect("a test build knows its sources");
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [&["-fkiln-bmi-image"][..], &[]] {
+            let flags = [&[level], image].concat();
+            let run = |rest: &[&str]| kiln(&d, &[&flags[..], rest].concat());
+            let good = |rest: &[&str]| {
+                let o = run(rest);
+                assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{flags:?} {rest:?}");
+            };
+            good(&["-DOLD", "--precompile", "m.cppm", "-o", "m.pcm"]);
+            let c = kiln_pp::bmi::read(&std::fs::read(d.join("m.pcm")).unwrap()).unwrap();
+            let held = c.sections.iter().any(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE);
+            assert_eq!(held, !image.is_empty(), "{flags:?}");
+            good(&["-fsyntax-only", "-fmodule-file=m=m.pcm", "old.cpp"]);
+            as_another_build(&d, "m.pcm", "m.pcm");
+            for main in ["old.cpp", "new.cpp"] {
+                let o = run(&["-fsyntax-only", "-fmodule-file=m=m.pcm", main]);
+                assert_eq!(o.code, 1, "{flags:?} {main}: {}", o.stderr);
+                let want = format!(
+                    "fatal error: module file 'm.pcm' was written by another build of kiln ({}); \
+                     this is build {mine}: build the module file again\n",
+                    "0".repeat(32)
+                );
+                assert!(o.stderr.contains(&want), "{flags:?} {main}: {}", o.stderr);
+                assert_eq!(o.stderr.matches("error: ").count(), 1, "{main}: {}", o.stderr);
+            }
+            good(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+            good(&["-fsyntax-only", "-fmodule-file=m=m.pcm", "new.cpp"]);
+        }
+    }
+}
+
 /// WP-5749: the data kiln reads when it runs can be another at every run
 /// (`KILN_RESOURCE_DIR`, `-resource-dir`). A module file's text is read with
 /// its writer's predefined macros, so a kiln whose data gives others
