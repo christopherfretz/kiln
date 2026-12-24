@@ -216,7 +216,7 @@ impl Sema<'_, '_> {
         let Some(&p) = self.param_decls(callee).first() else { return false };
         let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         let by_ref = self.ast.types.is_reference(pty);
-        if !by_ref && !self.bits_of(d).contains(DefinitionBits::TRIVIALLY_COPYABLE) {
+        if !by_ref && !self.ast.copies_like_clang(self.class_def(d)) {
             return false;
         }
         let pointee = match self.ast.types.canonical_view(pty) {

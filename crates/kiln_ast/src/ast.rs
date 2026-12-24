@@ -2455,14 +2455,16 @@ impl Ast {
         self.members(class).filter(|&d| self.is_own_member(d))
     }
 
-    /// The part of clang's `isPODType` about copies, for class definition
-    /// `class`: trivially copyable, and clang counts a copy or move member
-    /// that its constraints rule out as not trivial. By the wording such a
-    /// member does not matter, so `TRIVIALLY_COPYABLE` alone would change
-    /// `__has_trivial_*`, `__has_nothrow_*`, the `va_arg` warning and the
-    /// form of the generated code away from clang (spec/sema-class.md
-    /// §4.7.3).
-    pub fn copies_as_pod(&self, class: DeclId) -> bool {
+    /// Whether class definition `class` is trivially copyable for the places
+    /// that copy clang's `isTriviallyCopyableType` or `isPODType` and that no
+    /// program can ask directly: `TRIVIALLY_COPYABLE`, but clang counts a
+    /// copy or move member that its constraints rule out as not trivial. By
+    /// the wording such a member does not matter, so the bit alone would
+    /// move `__has_trivial_*`, `__has_nothrow_*`, the `va_arg` warning and
+    /// the form of the generated code away from clang. `struct { const E e; }`
+    /// stays trivially copyable here (spec/sema-class.md §4.7.3 lists the
+    /// readers of both).
+    pub fn copies_like_clang(&self, class: DeclId) -> bool {
         let Some(bits) = self.decls.record(class).map(|r| r.defn) else { return false };
         bits.contains(crate::decl::DefinitionBits::TRIVIALLY_COPYABLE)
             && (bits.copies_trivially_in_clang()

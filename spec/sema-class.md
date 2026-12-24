@@ -1833,16 +1833,23 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
   or whose destructor is (yes). One exception: a C++26 union has a trivial
   destructor whatever its members are, which clang 22 and g++ 16.1 do not
   implement, so such a union can be trivially copyable for kiln alone.
-- All readers take this one answer: `__is_trivially_copyable`,
+- What a program can ask takes this one answer (`is_trivially_copyable_class`,
+  the class bit): `__is_trivially_copyable`,
   `std::meta::is_trivially_copyable_type`, `__builtin_bit_cast`, the atomic
-  builtins, `__builtin_clear_padding`, the constant evaluator's `memcpy`,
-  code generation and the note that explains a failed
-  `is_trivially_copyable` requirement. Debug info (`DIFlagNonTrivial`) reads
-  clang's answer. What follows clang's `isPODType` (`Ast::copies_as_pod`: the
-  "is a POD" shortcut of `__has_trivial_*` and `__has_nothrow_*`, the `va_arg`
-  and `extern "C"` warnings, the constant initializer of a local array) also
-  wants no copy or move member that its constraints rule out, unless clang
-  calls the class trivially copyable all the same. Where a byte copy
+  builtins, `__builtin_clear_padding`,
+  `__has_unique_object_representations`, the constant evaluator's `memcpy`,
+  the check of the comparison category types and the note that explains a
+  failed `is_trivially_copyable` requirement.
+- What copies a query of clang asks `Ast::copies_like_clang`: the same bit,
+  and no copy or move member that its constraints rule out, unless clang calls
+  the class trivially copyable all the same. Its readers are the "is a POD"
+  shortcut of `__has_trivial_*` and `__has_nothrow_*`, `__is_pod` before
+  C++11, `__is_trivially_equality_comparable` of a by-value operand, the
+  `va_arg`, `extern "C"` and uninitialized-member warnings, and code
+  generation: a member initializer or an array member copied by `memcpy`, and
+  the constant initializer of a local array.
+- Debug info (`DIFlagNonTrivial`) reads clang's own answer
+  (`copies_trivially_in_clang`). Where a byte copy
   replaces a call (a defaulted copy or assignment), the called member's own
   triviality decides.
 - **Trivial** (`is_trivial_class`, `__is_trivial`): trivially copyable and

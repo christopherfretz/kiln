@@ -1355,7 +1355,7 @@ impl Cg<'_> {
             q = e;
         }
         match ast.types.as_record(q) {
-            Some(r) => self.class_bits(r).contains(DefinitionBits::TRIVIALLY_COPYABLE),
+            Some(r) => self.class_def(r).is_some_and(|d| ast.copies_like_clang(d)),
             None => true,
         }
     }
@@ -2787,7 +2787,7 @@ pub(crate) fn is_pod(ast: &kiln_ast::Ast, q: QualType) -> bool {
         Some(r) => {
             let Some(d) = ast.definition(r) else { return false };
             let b = ast.decls.record(d).map_or(DefinitionBits::empty(), |r| r.defn);
-            ast.copies_as_pod(d)
+            ast.copies_like_clang(d)
                 && b.contains(DefinitionBits::TRIVIAL_DEFAULT_CTOR)
                 && b.contains(DefinitionBits::STANDARD_LAYOUT)
         }
@@ -2807,10 +2807,7 @@ pub(crate) fn is_trivially_copyable(ast: &kiln_ast::Ast, q: QualType) -> bool {
         };
     }
     match ast.types.as_record(q) {
-        Some(r) => ast
-            .definition(r)
-            .and_then(|d| ast.decls.record(d))
-            .is_some_and(|r| r.defn.contains(DefinitionBits::TRIVIALLY_COPYABLE)),
+        Some(r) => ast.definition(r).is_some_and(|d| ast.copies_like_clang(d)),
         None => !ast.types.is_reference(q),
     }
 }

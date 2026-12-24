@@ -1925,7 +1925,7 @@ impl Sema<'_, '_> {
     pub(crate) fn is_trivially_copyable(&self, ty: QualType) -> bool {
         let elem = self.base_element(ty);
         match self.ast.types.as_record(elem) {
-            Some(r) => self.defn_bits(r).contains(DefinitionBits::TRIVIALLY_COPYABLE),
+            Some(r) => self.ast.copies_like_clang(self.class_def(r)),
             None => !self.ast.types.is_reference(elem),
         }
     }
