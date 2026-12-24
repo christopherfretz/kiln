@@ -514,9 +514,9 @@ fn precompiled_prefix() {
             std::fs::write(&header, head).unwrap();
             std::fs::write(&main, lines[n..].concat()).unwrap();
             // No unit of its own: what is instantiated at its end needs a
-            // class that only the rest completes.
+            // class or a function that only the rest defines.
             let unit = kiln(&[TRIPLE, "-fsyntax-only", "-x", "c++", &header]).output().unwrap();
-            if String::from_utf8_lossy(&unit.stderr).contains("incomplete type") {
+            if !unit.status.success() {
                 continue;
             }
             output(&[TRIPLE, "-x", "c++-header", &header, "-o", &pch]);
