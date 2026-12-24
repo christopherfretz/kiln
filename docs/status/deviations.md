@@ -158,7 +158,12 @@ Tests: `template-redecl-friend-aligned-{order,reverse}-diag.cpp`,
 `template-redecl-friend-after-instantiation-{diag,gxx-diag}.cpp`,
 `template-redecl-friend-two-units-run.cpp`. A specialization that one unit
 instantiates before the friend and the other after it has two layouts, as with
-GCC; the warning is in the first unit.
+GCC; the warning is in the first unit. What instantiates is as in GCC but for a
+pointer to member: after `extern int S<int>::*p;` before the friend GCC keeps
+`S<int>` as it was (8), while kiln (also before WP-5800) and clang do not
+instantiate it there, so that in kiln the friend's attribute counts (5; 64);
+[temp.inst]/2 does not ask for the instantiation. The same for a member class
+of a class template (WP-6197).
 
 **Neither compiler's answer.** A friend's attributes merge as in GCC and those
 of the other declarations as in clang, so a chain where both rules decide can
@@ -169,7 +174,7 @@ line says otherwise; `sizeof`, and the offset of `i` where it differs.
 |---|---|---|---|
 | plain, `ms_struct` friend, `packed` definition of `{ char a : 4; int b : 4; char z; }`; the same with `packed` on an earlier declaration or on another friend, for an ordinary class (also before WP-5800), and with an `aligned` on any of them, where the offset of `z` is 8, 1 and 5 (kiln and clang: `ms_struct` ignores `packed`, so clang has 12 too for a definition in the friend's class) | 12 | 2; 4 with `packed` on another friend | 6 |
 | `aligned(16)`, `ms_struct` friend, `aligned(32)` definition, the same struct: offset of `z` | 32, 8 | 32, 1 | 16, 8 |
-| plain, `packed` or `ms_struct` friend, dependent `aligned(sizeof(T) * 8)`, plain definition; also with `aligned(sizeof(T))`, and with `packed` or `aligned(32)` on the definition. (With the dependent one *before* the friend kiln is as clang.) `packed`: | 5, 1 | 8, 4 | 32, 1 |
+| plain, `packed` or `ms_struct` friend, dependent `aligned(sizeof(T) * 8)`, plain definition; also with `aligned(sizeof(T))`, and with `packed` or `aligned(32)` on the definition. (With the dependent one *before* the friend kiln is as clang, and so it is when the friend stands after the plain definition: 8, 4 with a warning, where kiln before WP-5800 had 5, 1; WP-6275.) `packed`: | 5, 1 | 8, 4 | 32, 1 |
 | `aligned(16)`, `packed` friend, `aligned(32)` definition; also the friend after that definition, for each specialization instantiated after the friend, with or without another one instantiated before it (WP-6197; GCC takes the first `aligned`, clang the strictest): `template<class T> struct __attribute__((aligned(16))) S; template<class T> struct __attribute__((aligned(32))) S { char c; T i; }; int k = sizeof(S<int>); struct F { template<class T> friend struct __attribute__((packed)) S; };` and then `S<short>`: kiln 32, 1, clang 32, 2, GCC 16, 1. Test: `template-redecl-friend-ruled-align-run.cpp` | 32, 1 | 32, 4 | 16, 1 |
 | `aligned(16)`, `aligned(64)` friend, `aligned(32)` definition in the friend's class or block | 32 | 64 | 16 |
 | dependent `aligned(sizeof(T) * 8)`, `aligned(64)` friend, plain definition of a class in the block of a function template; also with `aligned(16)` before the dependent one (GCC 16), and with `packed` or `aligned(32)` on the definition | 8 | 64 | 32 |
