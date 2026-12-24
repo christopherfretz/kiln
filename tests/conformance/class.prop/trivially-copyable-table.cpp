@@ -1,5 +1,5 @@
 // WP-6272: which classes are trivially copyable, as clang 22 and 19 decide it
-// and, but for the letter c below, as `__is_trivially_copyable` answers. The
+// and, but for the letters c and d below, as `__is_trivially_copyable` answers. The
 // rule, from the forms below: the destructor is trivial, and no copy or move
 // constructor or assignment operator is non-trivial, DELETED ONES INCLUDED. An
 // implicit member is non-trivial when a member or base gives it a non-trivial
@@ -15,6 +15,9 @@
 //  - c: clang alone says no. The wording and g++ say yes, and so does kiln: a
 //    `const` member (or array) of class type, and a class that holds such a
 //    class as `const` (trivially-copyable-const-member-cxx20.cpp);
+//  - d: clang alone says yes: a class that holds a class with a user-provided
+//    move member and has no eligible copy or move member itself, or a deleted
+//    destructor (trivially-copyable-const-member-controls.cpp);
 //  - y and n: clang's yes and no where g++ says the opposite, and kiln answers
 //    as clang. n: every copy and move member is deleted (a `volatile` member,
 //    a `const` one of a class that is not copyable), so the wording says no.
@@ -61,12 +64,12 @@ static_assert(around<Tc, X_moveonly_d>("11n1n1011nn111111"));
 static_assert(around<Tc, X_only_MC_d>("11n1n1011nn111111"));
 static_assert(around<Tc, X_MC_n>("000000000000100y0"));
 static_assert(around<Tc, X_MC_MA_n>("000000000000100y0"));
-static_assert(around<Tc, X_moveonly_n>("000000000000100y0"));
-static_assert(around<Tc, X_only_MC_n>("000000000000100y0"));
 static_assert(around<Tc, X_MC_p>("000000000000100yy"));
 static_assert(around<Tc, X_MA_n>("000000000000100yy"));
 static_assert(around<Tc, X_MA_p>("000000000000100yy"));
 static_assert(around<Tc, X_only_MA_n>("000000000000100yy"));
+static_assert(around<Tc, X_moveonly_n>("000000000000100d0"));
+static_assert(around<Tc, X_only_MC_n>("000000000000100d0"));
 
 // A class with declared members of its own: d is defaulted, x deleted.
 template <class X> struct U_CCd_CAx { X m; U_CCd_CAx(const U_CCd_CAx &) = default; U_CCd_CAx
@@ -121,14 +124,14 @@ const char got[] = {Tc<U_CCd_CAx<X>>::v, Tc<U_CCd_MCd_CAx_MAx<X>>::v,
 static_assert(declared<X_triv>("11111111111111"));
 static_assert(declared<X_pair>("00000000000000"));
 static_assert(declared<X_CC_n>("00000000000000"));
-static_assert(declared<X_MC_n>("y00y000000y0yy"));
+static_assert(declared<X_MC_n>("y00y000000d0yd"));
 static_assert(declared<X_CA_n>("00000000000000"));
-static_assert(declared<X_MA_n>("y00y000000y0yy"));
+static_assert(declared<X_MA_n>("y00y000000d0yd"));
 static_assert(declared<X_DC_n>("11111111111111"));
 static_assert(declared<X_DT_n>("00000000000000"));
 static_assert(declared<X_all4_n>("00000000000000"));
 static_assert(declared<X_moveonly_d>("11111111111111"));
-static_assert(declared<X_moveonly_n>("y00y000000y0yy"));
+static_assert(declared<X_moveonly_n>("d00d000000d0dd"));
 static_assert(declared<X_CA_x>("11111111111111"));
 static_assert(declared<X_CC_x>("11111111111111"));
 

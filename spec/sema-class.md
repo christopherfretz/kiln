@@ -1783,7 +1783,7 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
   ABI: libstdc++'s `std::function` stores a trivially copyable callable in
   place and any other on the heap, in inline functions that object files of
   different compilers share. So kiln answers as clang, except where clang
-  alone says no. The bit `TRIVIALLY_COPYABLE` holds the answer; the bits
+  alone departs from the wording. The bit `TRIVIALLY_COPYABLE` holds the answer; the bits
   `TRIVIAL_*` and `NONTRIVIAL_*` of the members are clang's
   (`DefinitionBits::copies_trivially_in_clang`). clang's answer is:
   1. The destructor is trivial (deleted or not).
@@ -1807,17 +1807,26 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
      like any other, by its class.
 
   **Where the wording decides** (`wording_decides_copyable`, asked at the `}`
-  when clang's answer is no): the classes of all bases and members are
-  trivially copyable, and the class has no user-provided copy or move member
-  that could be selected (deleted, or §4.7.2). Then nothing but a deleted or
-  unselected member makes the class non-trivial for clang, and the class is
-  trivially copyable if [class.prop]/1 says so. Examples: `struct C { const E
-  e; };` with a trivially copyable `E` (no function to call for the implicit
-  move assignment), a deleted `T(const T &, ...)` or `operator=(T)`, a copy
-  member whose constraints are not satisfied, and a class with such a base or
-  member. g++ 13, 14 and 16.1 agree. A `const std::pair` member is not such a
-  case: `std::pair` has a user-provided assignment operator, is not trivially
-  copyable, and clang and g++ both say no, against the wording.
+  when clang's answer is at odds with the classes of the bases and members):
+  - clang says no although the classes of all bases and members are trivially
+    copyable. The class is then trivially copyable if [class.prop]/1 says so:
+    every eligible copy or move member is trivial, there is one, and the
+    destructor is trivial and not deleted. Examples: `struct C { const E e; };`
+    with a trivially copyable `E` (no function to call for the implicit move
+    assignment), a deleted `T(const T &, ...)` or `operator=(T)`, a copy member
+    whose constraints are not satisfied, and a class with such a base or
+    member. g++ 13, 14 and 16.1 agree.
+  - clang says yes although a base or member class is not trivially copyable.
+    Again [class.prop]/1 decides. Example: `struct X { X(X &&); X &operator=(X
+    &&); }; struct T { X m; T(const T &) = default; };`. `T` has no eligible
+    copy or move member, and clang alone calls it trivially copyable and
+    accepts a `__builtin_bit_cast` of it. With an eligible trivial member
+    (`struct { const Y m; }` where `Y` has a trivial copy constructor beside a
+    user-provided move constructor) the wording says yes, as clang.
+
+  A `const std::pair` member is neither case: `std::pair` has a user-provided
+  assignment operator, is not trivially copyable, and clang and g++ both say
+  no, against the wording.
 - All readers take this one answer: `__is_trivially_copyable`,
   `std::meta::is_trivially_copyable_type`, `__builtin_bit_cast`, the atomic
   builtins, `__builtin_clear_padding`, the constant evaluator's `memcpy`,
@@ -1856,7 +1865,8 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
 Where kiln and the wording, clang or GCC differ: docs/status/deviations.md. Tests:
 `class.prop/trivially-copyable-table.cpp` (all forms),
 `class.prop/trivially-copyable-const-member-cxx*.cpp`, `-controls.cpp` (holders
-that must not be) and
+that must not be), `class.prop/trivially-copyable-user-move-member.cpp`,
+`-bit-cast.cpp` and
 `class.prop/const-class-member-trivially-copyable.cpp` (where the wording
 decides and clang says no), `class.prop/trivially-copyable-const-capture-cxx*.cpp`,
 `class.prop/trivially-copyable-const-member-function-run.cpp`,

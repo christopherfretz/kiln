@@ -11,8 +11,10 @@ constexpr bool same(const char *want, const char *got) {
 #endif
 #if defined(__clang__) && !defined(__KILN__)
     if (w == 'c') w = '0';
+    if (w == 'd') w = '1';
 #else
     if (w == 'c') w = '1';
+    if (w == 'd') w = '0';
 #endif
     if (w != *got) return false;
   }

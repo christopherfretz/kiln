@@ -6,8 +6,10 @@
 //! deleted copy or move member or destructor counts by its triviality,
 //! although it is not eligible. The answer decides layouts (libstdc++'s
 //! `std::function` stores a trivially copyable callable in place), so it is
-//! part of the ABI that object files of kiln, clang and g++ share. It follows
-//! the wording where clang alone says no: [`Sema::wording_decides_copyable`].
+//! part of the ABI that object files of kiln, clang and g++ share. Where
+//! clang's answer is at odds with the classes of the bases and members, and
+//! clang alone gives it, the wording decides:
+//! [`Sema::wording_decides_copyable`].
 //! One class bit (`TRIVIALLY_COPYABLE`) holds the answer, and every reader
 //! takes it from there: the traits, the checks of `std::bit_cast` and the
 //! atomic builtins, the constant evaluator and code generation (WP-6272).
@@ -115,21 +117,26 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether finishing class `d`, which clang does not count as trivially
-    /// copyable, is so all the same, by the wording. An example is
-    /// `struct { const E e; }` for a trivially copyable `E`: its move
-    /// assignment operator finds nothing to call and is deleted. clang
-    /// counts it as non-trivial; by [special]/6 it is not eligible, so
-    /// [class.prop]/1 does not ask about it.
+    /// Whether finishing class `d` is trivially copyable by the wording
+    /// ([class.prop]/1). Asked only where clang's answer is at odds with the
+    /// classes of the bases and members:
     ///
-    /// The wording decides when the classes of all bases and members are
-    /// trivially copyable and `d` has no user-provided copy or move member
-    /// of its own that could be selected. Elsewhere clang and g++ agree
-    /// against the wording (a `const std::pair` member), and kiln follows
-    /// them. This function is the only place of that choice; without its one
-    /// call the answer is clang's. Tests:
-    /// class.prop/trivially-copyable-const-member-cxx20.cpp and
-    /// -controls.cpp (WP-6272, docs/status/deviations.md).
+    /// - clang says no although all of them are trivially copyable. An
+    ///   example is `struct { const E e; }`: its move assignment operator
+    ///   finds nothing to call and is deleted. clang counts it as
+    ///   non-trivial; by [special]/6 it is not eligible, so [class.prop]/1
+    ///   does not ask about it.
+    /// - clang says yes although one of them is not. An example is a class
+    ///   with a move-only member (a user-provided move constructor) and
+    ///   deleted copy members: no member is eligible.
+    ///
+    /// Elsewhere clang and g++ agree, also against the wording (a `const
+    /// std::pair` member), and kiln follows them. The one call in
+    /// [`Sema::finish_special_members`] is the only place of that choice;
+    /// without it the answer is clang's. Tests:
+    /// class.prop/trivially-copyable-const-member-cxx20.cpp, -controls.cpp
+    /// and trivially-copyable-user-move-member.cpp (WP-6272,
+    /// docs/status/deviations.md).
     pub(super) fn wording_decides_copyable(&mut self, d: DeclId) -> bool {
         use SpecialKind as K;
         const KINDS: [K; 4] = [K::CopyCtor, K::MoveCtor, K::CopyAssign, K::MoveAssign];
@@ -137,7 +144,6 @@ impl Sema<'_, '_> {
         if bits.contains(DefinitionBits::POLYMORPHIC)
             || bits.contains(DefinitionBits::HAS_VIRTUAL_BASES)
             || !self.has_trivial_nondeleted_dtor(d)
-            || !self.subobjects_trivially_copyable(d)
         {
             return false;
         }
@@ -179,7 +185,7 @@ impl Sema<'_, '_> {
 
     /// Whether the class of every base and class-type member of `d` is
     /// trivially copyable.
-    fn subobjects_trivially_copyable(&self, d: DeclId) -> bool {
+    pub(super) fn subobjects_trivially_copyable(&self, d: DeclId) -> bool {
         let copyable = |c: DeclId| self.is_trivially_copyable_class(c);
         self.ast.decls.bases(d, &self.ast.lists).filter_map(|b| self.base_class(b)).all(copyable)
             && self
@@ -191,8 +197,8 @@ impl Sema<'_, '_> {
     }
 
     /// Whether complete class `r` is trivially copyable ([class.prop]/1):
-    /// as clang decides it, or by the wording where
-    /// [`Sema::wording_decides_copyable`].
+    /// as clang decides it, or by the wording
+    /// ([`Sema::wording_decides_copyable`]).
     pub(crate) fn is_trivially_copyable_class(&self, r: DeclId) -> bool {
         self.defn_bits(r).contains(DefinitionBits::TRIVIALLY_COPYABLE)
     }
