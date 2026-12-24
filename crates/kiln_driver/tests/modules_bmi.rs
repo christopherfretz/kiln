@@ -2117,7 +2117,8 @@ fn kind2_declaration_image_fallback() {
 
 /// The source capsule remains usable when its declaration image is older:
 /// also the version 225 of a kiln that had the same layout and another
-/// lookup for a template's defaulted comparison (WP-5557).
+/// lookup for a template's defaulted comparison (WP-5557), and 231, the last
+/// version without definition-only routes (WP-5764).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2125,7 +2126,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, version - 1] {
+    for older in [225, 231, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
@@ -2144,7 +2145,7 @@ fn kind2_older_image_replays_capsule() {
     }
 }
 
-/// WP-5560: an image of version 231 or before says nothing of the operands
+/// WP-5560: an image of version 238 or before says nothing of the operands
 /// of `^^`. It is refused, and the replayed unit has their entries.
 #[test]
 fn kind2_image_without_reflection_operands_is_refused() {
@@ -2172,7 +2173,7 @@ fn kind2_image_without_reflection_operands_is_refused() {
     assert!(current.stderr.contains("imported 'm' from its declaration image"));
     assert!(current.stdout.contains(row), "{}", current.stdout);
     let c = bmi::read(&std::fs::read(d.join("m.pcm")).unwrap()).unwrap();
-    for older in [225u32, 228, 231] {
+    for older in [225u32, 231, 238] {
         let mut c = c.clone();
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
