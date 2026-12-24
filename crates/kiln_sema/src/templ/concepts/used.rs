@@ -854,6 +854,7 @@ impl Sema<'_, '_> {
     /// function's type, parameters, requires-clause, ctor-initializers
     /// and body), a using-declaration's qualifier, a using-enum's
     /// enumeration, a friend's type. A kind not listed answers `None`.
+    #[allow(clippy::too_many_lines, reason = "one arm per declaration kind")]
     fn used_in_local_decl(&self, v: DeclId, u: &mut Used, depth: u32) -> Option<()> {
         if depth > MAX_DEPTH {
             return None;

@@ -2278,6 +2278,52 @@ export enum E { e = size<S<1>, 2>() };
     }
 }
 
+/// WP-5697 through a declaration image: a lambda in the body of a generic
+/// lambda has one, and at level 19 a build before that package chose the
+/// wrong overload there and stored `k` as 20 in it. This build writes and
+/// reads 10 through the image, for `k` and for `f` instantiated by the
+/// importer, and refuses the image of another build.
+#[test]
+fn rebuilt_lambda_constant_through_the_image() {
+    let d = scratch("rebuilt-lambda-image");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    write(
+        "m.cppm",
+        "export module m;
+export template <int N> struct S { char c[N]; using next = S<N + 1>; };
+export struct R1 { char c[10]; };
+export struct R2 { char c[20]; };
+export template <class... L> struct Over : L... { using L::operator()...; };
+export template <class... L> Over(L...) -> Over<L...>;
+export template <int N, int M> concept Same = N == M;
+export template <class T> constexpr int f() {
+  return []<class X>(X *) {
+    return (int)sizeof(Over{
+        []<class Q>(Q *) requires Same<sizeof(X), 2> { return R1(); },
+        [](const void *) { return R2(); }}((typename X::next *)nullptr));
+  }((typename T::next *)nullptr);
+}
+export inline constexpr int k = f<S<1>>();
+",
+    );
+    write("u.cpp", "import m;\nstatic_assert(k == 10 && f<S<1>>() == 10 && f<S<2>>() == 20);\n");
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let run = |rest: &[&str]| kiln(&d, &[&[level, "-fkiln-bmi-image"], rest].concat());
+        let o = run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{level}");
+        let import = ["-v", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"];
+        let o = run(&import);
+        assert_eq!(o.code, 0, "{level}: {}", o.stderr);
+        let used = "note: imported 'm' from its declaration image";
+        assert!(o.stderr.contains(used), "{level}: {}", o.stderr);
+        as_another_build(&d, "m.pcm", "m.pcm");
+        let o = run(&import);
+        assert_eq!(o.code, 1, "{level}: {}", o.stderr);
+        let refused = "fatal error: module file 'm.pcm' was written by another build of kiln";
+        assert!(o.stderr.contains(refused), "{level}: {}", o.stderr);
+    }
+}
+
 /// WP-5749: the data kiln reads when it runs can be another at every run
 /// (`KILN_RESOURCE_DIR`, `-resource-dir`). A module file's text is read with
 /// its writer's predefined macros, so a kiln whose data gives others
