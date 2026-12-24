@@ -430,6 +430,110 @@ int main() { return c0.x == 601 && c100.x == 501 ? k : 99; }
     }
 }
 
+/// Open (WP-5946): a variable that is not usable in constant expressions but
+/// whose initializer folds has that value from its declaration on, and an
+/// image holds only integers, enumerators, `bool`, floating and null values.
+/// With any other value the module file has no image at all, and an importer
+/// replays the source, with the same result. Here is one module for each kind
+/// of value, `(refused at 22, at 19)`, and some that keep the image: a row
+/// that changes in either direction belongs in WP-5946.
+#[test]
+fn a_folded_value_that_an_image_does_not_hold() {
+    const KINDS: [(&str, &str, (bool, bool)); 20] = [
+        ("class", "inline int r() { const S c = {7}; return c.x; }", (true, true)),
+        ("union", "inline int r() { const U c = {7}; return c.a; }", (true, true)),
+        ("array", "inline int r() { const int c[2] = {1, 7}; return c[1]; }", (true, true)),
+        ("lambda", "inline int r() { const auto c = [] { return 7; }; return c(); }", (true, true)),
+        ("vector", "inline int r() { const V c = {1, 7}; return c[1]; }", (true, true)),
+        ("binding", "inline int r() { const auto [a, b] = T{1, 7}; return b; }", (true, true)),
+        ("object_address", "inline int r() { int *const c = &g; return *c; }", (true, true)),
+        ("function_address", "inline int r() { int (*const c)() = h; return c(); }", (true, true)),
+        (
+            "data_member",
+            "inline int r() { int S::*const c = &S::x; return S{7}.*c; }",
+            (true, true),
+        ),
+        (
+            "member_function",
+            "inline int r() { int (S::*const c)() const = &S::f; return (S{7}.*c)(); }",
+            (true, true),
+        ),
+        (
+            "integer_from_address",
+            "inline int r() { const long c = (long)&g; return *(int *)c; }",
+            (true, true),
+        ),
+        (
+            "static_local",
+            "inline int r() { static char *c = (char *)&g; return *(int *)c; }",
+            (true, true),
+        ),
+        (
+            "cast",
+            "inline char *c = (char *)&g;\ninline int r() { return *(int *)c; }",
+            (true, true),
+        ),
+        (
+            "pointer_from_integer",
+            "inline int *c = (int *)7;\ninline int r() { return (int)(long)c; }",
+            (true, true),
+        ),
+        // A constant at level 19, as in clang 19.
+        (
+            "function_cast",
+            "inline void *c = (void *)h;\ninline int r() { return ((int (*)())c)(); }",
+            (true, false),
+        ),
+        (
+            "vector_copy",
+            "const V a = {1, 7};\nV c = a;\ninline int r() { return 7; }",
+            (true, true),
+        ),
+        ("constexpr", "inline int r() { constexpr S c = {7}; return c.x; }", (false, false)),
+        ("not_const", "inline int r() { S c = {7}; return c.x; }", (false, false)),
+        ("integer", "inline int r() { const int c = 7; return c; }", (false, false)),
+        ("no_cast", "inline int *c = &g;\ninline int r() { return *c; }", (false, false)),
+    ];
+    const REASON: &str = "no declaration image: a folded initializer whose value the image does not \
+                          carry)";
+    let row = |name: &str, text: &str, refused: (bool, bool)| {
+        let dir = scratch::scratch(&format!("final_verdict_no_image_{name}"));
+        let module = format!(
+            "export module m;\nexport {{\n\
+             struct S {{ int x; constexpr int f() const {{ return x; }} }};\n\
+             struct T {{ int x, y; }};\nunion U {{ int a; float b; }};\n\
+             typedef int V __attribute__((vector_size(8)));\n\
+             inline int g = 7;\ninline int h() {{ return 7; }}\n{text}\n}}\n"
+        );
+        std::fs::write(dir.join("m.cppm"), module).unwrap();
+        std::fs::write(dir.join("i.cpp"), "import m;\nint main() { return r(); }\n").unwrap();
+        for (level, refused) in LEVELS.into_iter().zip([refused.0, refused.1]) {
+            let run =
+                |args: &[&str]| ok(&dir, &[&["-std=c++20", "-w", "-v", level], args].concat());
+            let image = "-fkiln-bmi-image";
+            let write = ["-fkiln-bmi-kind=2", image, "--precompile", "m.cppm", "-o", "m.pcm"];
+            let (_, err) = run(&write);
+            assert_eq!(err.contains(REASON), refused, "{name} {level}: {err}");
+            assert_eq!(err.contains("with a declaration image"), !refused, "{name} {level}: {err}");
+            run(&["-c", "m.pcm", "-o", "m.o"]);
+            let (_, err) = run(&[image, "-fmodule-file=m=m.pcm", "i.cpp", "m.o", "-o", "a.exe"]);
+            let read = err.contains("imported 'm' from its declaration image");
+            assert_eq!(read, !refused, "{name} {level}: {err}");
+            let got = Command::new(dir.join("a.exe")).status().unwrap().code();
+            assert_eq!(got, Some(7), "{name} {level}");
+        }
+    };
+    std::thread::scope(|s| {
+        for kinds in KINDS.chunks(5) {
+            s.spawn(move || {
+                for &(name, text, refused) in kinds {
+                    row(name, text, refused);
+                }
+            });
+        }
+    });
+}
+
 /// Open (WP-5896): a variable that the importer defines before the import is
 /// the module's too, and the initializers of the module, whose source is
 /// replayed, see that definition. In the module `v` has none, so 3 is right
