@@ -14138,9 +14138,11 @@ impl Sema<'_, '_> {
     /// variable template specialization that `e` names as written, without
     /// a substitution that would pass them (WP-5599): a delegation to the
     /// key of each that depends on the arguments before it. Whether the read
-    /// has to charge instead: such a default has neither a key nor a trivial
-    /// pattern (its specialization comes from a part compiled without keys),
-    /// or one that depends on nothing, and so has no key, names something.
+    /// has to charge instead: a default that depends on nothing, and so has
+    /// no key, names something, or one that depends on the arguments has
+    /// neither a key nor a trivial pattern. The latter is a fail-closed
+    /// guard: where the variable comes from a part compiled without keys, the
+    /// key is opened here, uncertified, and the delegation charges.
     fn default_args_read_charges(&mut self, e: ExprId, holder: ExtentHolder) -> bool {
         let Some((_, info)) = self.ast.spec_info(self.ast.exprs.decl(e)) else { return false };
         let extra = self.ast.exprs.decl_ref_extra(e);
