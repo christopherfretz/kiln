@@ -1270,7 +1270,11 @@ translation unit that fails costs about what it costs clang:
   Neither changes the other: the namespace's own entity and the inline
   namespace's stay two, whichever block-scope declaration comes first
   (`drop_other_block_entities`, WP-6270), and a later declaration at
-  namespace scope is the namespace's own.
+  namespace scope is the namespace's own. In a template the inline
+  namespace's function with C language linkage is found also where the
+  namespace itself has declared its own at namespace scope, as in clang: in
+  the instantiation, and if both functions have the declared type. The
+  definition of the template is checked against the namespace's own.
   An entity first declared in a block of any other namespace is not meant, nor
   one that the enclosing namespace itself has declared at namespace scope: the
   `extern "C"` declarations of one name declare one entity, whatever
