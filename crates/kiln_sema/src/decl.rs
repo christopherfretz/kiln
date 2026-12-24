@@ -4460,7 +4460,8 @@ impl Sema<'_, '_> {
         }
         let plain = !self.in_template_or_instantiation();
         self.local_externs_named(ns, name).rev().find(|&d| {
-            !self.is_invalid_decl(d) && !(plain && self.is_block_entity_of_inline_ns(ns, d))
+            let other = plain && self.is_block_entity_of_inline_ns(ns, d);
+            !other && !self.is_invalid_decl(d)
         })
     }
 
@@ -4829,10 +4830,14 @@ impl Sema<'_, '_> {
     /// block-scope declaration also redeclares an `extern "C"` one of the
     /// inline namespace itself, as in clang.
     fn is_block_entity_of_inline_ns(&self, ns: DeclId, d: DeclId) -> bool {
-        self.is_first_in_block_of_inline_ns(ns, d)
-            && (self.ast.is_block_scope_extern(d)
-                || !self.is_declared_in(ns, d)
-                    && !(self.ast.is_extern_c(d) && self.in_template_or_instantiation()))
+        if !self.is_first_in_block_of_inline_ns(ns, d) {
+            return false;
+        }
+        if self.ast.is_block_scope_extern(d) {
+            return true;
+        }
+        let redeclared = self.ast.is_extern_c(d) && self.in_template_or_instantiation();
+        !redeclared && !self.is_declared_in(ns, d)
     }
 
     /// Whether the first declaration of `d`'s entity is in a block of an
