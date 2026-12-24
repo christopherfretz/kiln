@@ -10,7 +10,6 @@ use kiln_ast::expr::{ExprDeps, ValueCategory};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{TemplateArg, TypeFlags};
-use kiln_ast::written_refs::SkipReason;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -203,6 +202,8 @@ impl Substituter<'_, '_, '_> {
         let mut new_reqs = Vec::with_capacity(items.len());
         // Whether a requirement stands behind the place that failed.
         let mut left = !ok && !items.is_empty();
+        // Where the failed requirement begins.
+        let mut from = None;
         if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
@@ -212,6 +213,11 @@ impl Substituter<'_, '_, '_> {
                 } else {
                     ok = false;
                     left = i + 1 < n;
+                    from = Some(match r {
+                        Requirement::Simple(x) | Requirement::Nested(x) => self.sema.begin_loc(x),
+                        Requirement::Compound { expr, .. } => self.sema.begin_loc(expr),
+                        Requirement::Type(_, loc) => loc,
+                    });
                     break;
                 }
                 // The first requirement left dependent decides nothing
@@ -263,7 +269,7 @@ impl Substituter<'_, '_, '_> {
         }
         if !ok {
             // The requirements behind the failed one are left out.
-            self.sema.note_skipped_operand(e, SkipReason::Unknown, left);
+            self.sema.note_skipped_requirements(e, from, left);
         }
         // An unsatisfied requirement settles the value even when a local
         // parameter's type still names a retained level

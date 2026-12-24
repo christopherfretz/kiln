@@ -60,11 +60,15 @@ pub enum SkipReason {
     /// `const`, `volatile`, pointers and references around it. It names no
     /// entity and instantiates nothing, so it is listed and not counted.
     ParameterOnly = 14,
+    /// The lookup of an operator, or of the unqualified name of a call, with
+    /// the recorded failure inside one of its operands or arguments: without
+    /// that operand there is nothing to look up for.
+    NeedsFailedOperand = 15,
 }
 
 impl SkipReason {
     /// Every reason, by discriminant.
-    pub const ALL: [SkipReason; 15] = [
+    pub const ALL: [SkipReason; 16] = [
         Self::Unknown,
         Self::PackElement,
         Self::Conjunct,
@@ -80,6 +84,7 @@ impl SkipReason {
         Self::RestOfDeduction,
         Self::RestOfDeclaration,
         Self::ParameterOnly,
+        Self::NeedsFailedOperand,
     ];
 
     /// The reason of discriminant `b`.
@@ -88,9 +93,18 @@ impl SkipReason {
     }
 
     /// Whether a place skipped for this reason counts as skipped: not when
-    /// nothing in it could be looked up or instantiated.
+    /// nothing in it could be looked up or instantiated, nor when it stands
+    /// behind a recorded failure that ends the substitution for every
+    /// supported compiler ([`Self::is_behind_failure`]).
     pub const fn counts(self) -> bool {
-        !matches!(self, Self::ParameterOnly)
+        !matches!(self, Self::ParameterOnly) && !self.is_behind_failure()
+    }
+
+    /// Whether the word says that the place stands behind a failure the key
+    /// records and that no lookup in it takes place then (spec/ast.md
+    /// §18.14.15, "Behind a failure").
+    pub const fn is_behind_failure(self) -> bool {
+        matches!(self, Self::PackElement | Self::RestOfDeclaration | Self::NeedsFailedOperand)
     }
 
     /// The word the dump prints.
@@ -111,6 +125,7 @@ impl SkipReason {
             Self::RestOfDeduction => "rest-of-deduction",
             Self::RestOfDeclaration => "rest-of-declaration",
             Self::ParameterOnly => "parameter-only",
+            Self::NeedsFailedOperand => "needs-failed-operand",
         }
     }
 }
@@ -224,6 +239,21 @@ pub struct KeySkips {
     /// ([`SkipReason::ParameterOnly`]). They are not in `skipped` and do not
     /// keep a key from being certified.
     pub parameter_only: u32,
+    /// The places left out behind a failure the key records
+    /// ([`SkipReason::is_behind_failure`]). They are not in `skipped` and do
+    /// not keep a key from being certified.
+    pub behind_failure: u32,
+}
+
+/// THROWAWAY: how a skipped place lies to the failure.
+pub static W745_KINDS: std::sync::Mutex<
+    std::collections::BTreeMap<u32, std::collections::BTreeSet<&'static str>>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// THROWAWAY: which mutant is on.
+pub fn mutant(n: u32) -> bool {
+    static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *M.get_or_init(|| std::env::var("KILN_MUT").ok().and_then(|s| s.parse().ok()).unwrap_or(0)) == n
 }
 
 impl WrittenRefs {
@@ -271,7 +301,7 @@ impl WrittenRefs {
         let reached = self.subst_exempt_reaches(id);
         let open = |d: SubstDelegation| match self.subst_delegation_key(d) {
             Some(k) => !certified[k.index()],
-            None => !self.is_delegation_trivial(ast, d),
+            None => !mutant(12) && !self.is_delegation_trivial(ast, d),
         };
         ExemptReason::ALL
             .into_iter()
@@ -289,6 +319,9 @@ impl WrittenRefs {
 
     /// The names key `id` looked up without leaving a row.
     pub fn subst_unrecorded(&self, id: SubstKeyId) -> u32 {
+        if mutant(8) {
+            return 0;
+        }
         self.subst.key_skips.get(&id).map_or(0, |r| r.unrecorded)
     }
 
@@ -314,13 +347,24 @@ impl WrittenRefs {
         let absent = |&&d: &&SubstDelegation| {
             self.subst_delegation_key(d).is_none() && !self.is_delegation_trivial(ast, d)
         };
+        if mutant(7) {
+            return 0;
+        }
         self.subst_delegations(id).iter().filter(absent).count() as u32
     }
 
     /// The places key `id` itself left out that are nothing but a template
     /// parameter ([`SkipReason::ParameterOnly`]).
     pub fn subst_parameter_only(&self, id: SubstKeyId) -> u32 {
-        self.subst_skipped_names(id).len() as u32 - self.subst_counted_skips(id)
+        let plain = |n: &&SkippedName| n.reason == SkipReason::ParameterOnly;
+        self.subst_skipped_names(id).iter().filter(plain).count() as u32
+    }
+
+    /// The places key `id` itself left out behind a failure it records
+    /// ([`SkipReason::is_behind_failure`]).
+    pub fn subst_behind_failure(&self, id: SubstKeyId) -> u32 {
+        let behind = |n: &&SkippedName| n.reason.is_behind_failure();
+        self.subst_skipped_names(id).iter().filter(behind).count() as u32
     }
 
     /// How many of the places key `id` itself skipped count.
@@ -342,6 +386,7 @@ impl WrittenRefs {
                 unrecorded: None,
                 reasons: Vec::new(),
                 parameter_only: 0,
+                behind_failure: 0,
             });
         }
         let names = self.subst_skipped_names(id);
@@ -353,8 +398,9 @@ impl WrittenRefs {
         counts[SkipReason::Unknown as usize] += absent;
         let skipped = self.subst_counted_skips(id) + absent;
         let parameter_only = self.subst_parameter_only(id);
+        let behind_failure = self.subst_behind_failure(id);
         let unrecorded = self.subst_unrecorded(id);
-        (skipped != 0 || unrecorded != 0 || parameter_only != 0).then(|| KeySkips {
+        (skipped + unrecorded + parameter_only + behind_failure != 0).then(|| KeySkips {
             skipped: Some(skipped),
             unrecorded: Some(unrecorded),
             reasons: SkipReason::ALL
@@ -363,6 +409,7 @@ impl WrittenRefs {
                 .map(|r| (r, counts[r as usize]))
                 .collect(),
             parameter_only,
+            behind_failure,
         })
     }
 
@@ -458,7 +505,10 @@ impl WrittenRefs {
             .iter()
             .map(|s| {
                 let loc = s.entry.map_or(s.at, |e| self.get(e).range.lo);
-                format!("keys  {key} skipped-at={} reason={}", pos(loc), s.reason.spelling())
+                let k = W745_KINDS.lock().unwrap();
+                let k = k.get(&loc.to_raw()).map(|k| k.iter().copied().collect::<Vec<_>>().join("|"));
+                let k = k.map(|k| format!(" kind={k}")).unwrap_or_default();
+                format!("keys  {key} skipped-at={} reason={}{k}", pos(loc), s.reason.spelling())
             })
             .collect();
         at.sort();

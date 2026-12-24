@@ -6143,7 +6143,7 @@ impl Sema<'_, '_> {
                     });
                 }
                 let (mut skipped_names, mut skips) = (Vec::new(), SkipCommit::default());
-                if let Some(s) = &k.skips {
+                if let Some(s) = k.skips.as_ref().filter(|_| !kiln_ast::written_refs::mutant(1)) {
                     for n in &s.names {
                         let reason = SkipReason::from_u8(n.reason)?;
                         skipped_names.push(if n.entry != NONE {
@@ -6154,11 +6154,11 @@ impl Sema<'_, '_> {
                             SkippedName::operand(Loc::INVALID, reason)
                         });
                     }
-                    (skips.unrecorded, skips.charged) = (s.unrecorded, s.charged);
+                    (skips.unrecorded, skips.charged) = (s.unrecorded, if kiln_ast::written_refs::mutant(5) { 0 } else { s.charged });
                 }
                 skips.names = &skipped_names;
                 let mut exempt = Vec::with_capacity(k.exempt.len());
-                for (d, reason) in &k.exempt {
+                for (d, reason) in k.exempt.iter().filter(|_| !kiln_ast::written_refs::mutant(2)) {
                     let reason = *ExemptReason::ALL.get(usize::from(*reason))?;
                     exempt.push(ExemptReach {
                         target: self.image_deleg(img, tys, cx.ids, dec, d)?,

@@ -75,7 +75,7 @@ pub use search::{
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
 };
-pub use skips::{ExemptReach, ExemptReason, KeySkips, SkipCommit, SkipReason, SkippedName};
+pub use skips::{W745_KINDS, mutant, ExemptReach, ExemptReason, KeySkips, SkipCommit, SkipReason, SkippedName};
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };

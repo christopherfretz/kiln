@@ -768,6 +768,9 @@ pub(crate) enum ScopeEvent {
     /// An operand left out, wholly (`true`) or behind the place in it that
     /// failed (§18.14.15).
     Skipped(ExprId, SkipReason, bool),
+    /// Where the requirement begins that failed in the requires-expression
+    /// of the next `Skipped`: what stands in front of it was substituted.
+    SkipFrom(Loc),
     /// A place left out that has no operand of its own to name: the pattern
     /// of a pack expansion with elements left (§18.14.15).
     SkippedAt(Loc, SkipReason),
@@ -1169,6 +1172,10 @@ pub(crate) struct KeyScope {
     /// The keys reached at a place the certificate leaves out (§18.14.11,
     /// WP-5745), once each.
     exempt: Vec<ExemptReach>,
+    /// What scopes that closed without a key inside this one relied on,
+    /// below a place a certificate leaves out: said there if this scope
+    /// closes without a key as well.
+    keyless: Vec<SubstDelegation>,
     /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
     pub(crate) delegations: Vec<SubstDelegation>,
     /// Role tag parallel to `delegations` (§18.14.12, WP-5479).
@@ -2894,6 +2901,7 @@ impl Sema<'_, '_> {
             root,
             events,
             exempt: Vec::new(),
+            keyless: Vec::new(),
             delegations,
             delegation_roles,
             delegation_set: FxHashMap::default(),
@@ -3000,6 +3008,7 @@ impl Sema<'_, '_> {
             root,
             events,
             exempt: Vec::new(),
+            keyless: Vec::new(),
             delegations,
             delegation_roles,
             delegation_set: FxHashMap::default(),
@@ -7101,7 +7110,12 @@ impl Sema<'_, '_> {
             return Some(existing);
         }
 
-        if !has_evidence || shadow_replay {
+        // Without evidence only an error can have left text out: see below.
+        let ended_by_error = failure.is_some_and(|f| f.reason.diag().is_some());
+        if !has_evidence && !shadow_replay && std::env::var_os("KILN_W745K").is_some() {
+            eprintln!("W745N kind=Deduction diag={ended_by_error} template={}", self.ast.decls.get(s.template).loc().to_raw());
+        }
+        if shadow_replay || !(has_evidence || ended_by_error) {
             return None;
         }
         if s.poisoned
@@ -7110,7 +7124,9 @@ impl Sema<'_, '_> {
             || self.inst.fatal
             || self.diags.error_count() != s.errors
         {
-            self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+            if has_evidence {
+                self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+            }
             return None;
         }
         if self.ast.written_refs.subst_attempt_limit_reached() {
@@ -7121,6 +7137,13 @@ impl Sema<'_, '_> {
 
         self.add_default_arg_delegation_miss(s);
         let account = self.compute_deduction_account(s, reached, pending_left);
+        // As in `finish_failed_key`.
+        if !has_evidence
+            && account.unaccounted == 0
+            && self.compute_key_skips(s, outcome, &account, failure).charged == 0
+        {
+            return None;
+        }
         self.commit_recorded_key(s, outcome, &account, failure)
     }
 
@@ -7192,6 +7215,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::Carried(_)
                 | ScopeEvent::Unrecorded
                 | ScopeEvent::Skipped(..)
+                | ScopeEvent::SkipFrom(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
@@ -19274,6 +19298,12 @@ impl Sema<'_, '_> {
         // Only a nested key queues instantiations lazily (WP-5039), and a
         // nested key closes completed or aborted, never failed.
         debug_assert_eq!(s.inst_materialized, s.inst_given.len(), "a failed key has no queue");
+        // Nothing on record: an attempt that did not match stays without a
+        // key, one that an error ended is looked at below.
+        let bare = s.rows.is_empty() && s.delegations.is_empty() && s.misses == 0;
+        if std::env::var_os("KILN_W745K").is_some() && bare && !s.poisoned {
+            eprintln!("W745N kind={:?} reason={} template={}", s.kind, reason.spelling(), self.ast.decls.get(s.template).loc().to_raw());
+        }
         if s.poisoned
             || self.inst.fatal
             || self.diags.error_count() != s.errors
@@ -19283,7 +19313,7 @@ impl Sema<'_, '_> {
                 .arg_list_flags(s.args)
                 .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
             || self.written_key_pattern_region(s.region_decl, s.kind).is_none()
-            || (s.rows.is_empty() && s.delegations.is_empty() && s.misses == 0)
+            || (bare && reason.diag().is_none())
         {
             self.ast.written_refs.note_subst_not_completed(s.kind);
             return None;
@@ -19334,6 +19364,16 @@ impl Sema<'_, '_> {
             return None;
         }
         let failure = SubstFail { entry, child, reason };
+        // A failure without a record (`static_cast<int *>(T())`) follows from
+        // the arguments alone only when no text was left out: otherwise the
+        // key says so, or its readers would show nothing (WP-5745).
+        if bare
+            && account.unaccounted == 0
+            && self.compute_key_skips(s, SubstOutcome::Failed, &account, Some(failure)).charged == 0
+        {
+            self.ast.written_refs.note_subst_not_completed(s.kind);
+            return None;
+        }
         self.commit_recorded_key(s, SubstOutcome::Failed, &account, Some(failure))
     }
 
@@ -19903,6 +19943,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::Carried(_)
                 | ScopeEvent::Unrecorded
                 | ScopeEvent::Skipped(..)
+                | ScopeEvent::SkipFrom(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
@@ -21639,6 +21680,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::Carried(_)
             | ScopeEvent::Unrecorded
             | ScopeEvent::Skipped(..)
+            | ScopeEvent::SkipFrom(..)
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)

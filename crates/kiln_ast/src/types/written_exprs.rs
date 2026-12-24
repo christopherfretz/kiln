@@ -21,11 +21,14 @@ const MAX_DEPTH: u32 = 512;
 struct ExprRoots<'a> {
     exprs: &'a mut Vec<ExprId>,
     signature_types: Option<&'a mut FxHashSet<TypeId>>,
+    /// Whether a type walked is one that [`crate::Ast::pattern_reorders`]
+    /// asks for.
+    reorders: bool,
 }
 
 impl<'a> ExprRoots<'a> {
     fn written(exprs: &'a mut Vec<ExprId>) -> Self {
-        Self { exprs, signature_types: None }
+        Self { exprs, signature_types: None, reorders: false }
     }
 }
 
@@ -62,7 +65,9 @@ impl TypeContext {
         out: &mut Vec<ExprId>,
         seen: &mut FxHashSet<TypeId>,
     ) {
-        self.written_exprs_in(q, &mut ExprRoots { exprs: out, signature_types: Some(seen) }, 0);
+        let signature_types = Some(seen);
+        let mut out = ExprRoots { exprs: out, signature_types, reorders: false };
+        self.written_exprs_in(q, &mut out, 0);
     }
 
     /// True if [`Self::written_exprs`] appends at least one expression for
@@ -208,7 +213,6 @@ impl TypeContext {
             TypeView::Pointer(x)
             | TypeView::LValueRef(x)
             | TypeView::RValueRef(x)
-            | TypeView::IncompleteArray(x)
             | TypeView::Paren(x)
             | TypeView::Complex(x)
             | TypeView::Atomic(x)
@@ -217,6 +221,10 @@ impl TypeContext {
             | TypeView::Decayed { original: x, .. }
             | TypeView::PackExpansion { pattern: x, .. }
             | TypeView::UnaryTransform { base: x, .. } => self.written_exprs_in(x, out, d),
+            TypeView::IncompleteArray(x) => {
+                out.reorders |= self.is_written_array(x);
+                self.written_exprs_in(x, out, d);
+            }
             TypeView::BitInt { width_expr, .. } => {
                 out.exprs.extend(width_expr);
             }
@@ -233,6 +241,7 @@ impl TypeContext {
             }
             TypeView::ConstantArray(a) => {
                 out.exprs.extend(a.size_expr);
+                out.reorders |= self.is_written_array(a.elem);
                 self.written_exprs_in(a.elem, out, d);
             }
             TypeView::VariableArray { elem, size } => {
@@ -240,6 +249,7 @@ impl TypeContext {
                 if self.vla_star_bound != Some(size) {
                     out.exprs.push(size);
                 }
+                out.reorders |= self.is_written_array(elem);
                 self.written_exprs_in(elem, out, d);
             }
             TypeView::DependentBitInt { width, .. } => operand(width, out),
@@ -247,9 +257,11 @@ impl TypeContext {
             | TypeView::DependentVector { elem, size, .. }
             | TypeView::DependentAddrSpace { pointee: elem, space: size } => {
                 operand(size, out);
+                out.reorders |= self.is_written_array(elem);
                 self.written_exprs_in(elem, out, d);
             }
             TypeView::Function(p) => {
+                out.reorders |= p.info().trailing_return();
                 self.written_exprs_in(p.ret(), out, d);
                 self.written_fn_params_exc(&p, out, d);
             }
@@ -290,6 +302,23 @@ impl TypeContext {
             }
             TypeView::Splice { operand: o, .. } => operand(o, out),
             _ => {}
+        }
+    }
+
+    /// Whether `q`, the element of an array type as written, is an array.
+    fn is_written_array(&self, mut q: QualType) -> bool {
+        loop {
+            match self.view(q.ty()) {
+                TypeView::Paren(x)
+                | TypeView::ExtQual { base: x, .. }
+                | TypeView::Attributed { modified: x, .. } => q = x,
+                TypeView::ConstantArray(_)
+                | TypeView::VariableArray { .. }
+                | TypeView::IncompleteArray(_)
+                | TypeView::DependentSizedArray { .. }
+                | TypeView::QualifiedArray { .. } => return true,
+                _ => return false,
+            }
         }
     }
 
@@ -780,8 +809,12 @@ impl crate::Ast {
     /// operands, qualifiers, explicit template arguments, and cold written-type
     /// slots (spec/ast.md §5.11, WP-3784), excluding `e`'s direct expression
     /// children ([`crate::expr::ExprArena::children_into`]).
-    #[allow(clippy::too_many_lines, reason = "one arm per expression kind with type operands")]
     pub fn expr_written_exprs(&self, e: ExprId, out: &mut Vec<ExprId>) {
+        self.expr_written_exprs_in(e, &mut ExprRoots::written(out));
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one arm per expression kind with type operands")]
+    fn expr_written_exprs_in(&self, e: ExprId, out: &mut ExprRoots<'_>) {
         use crate::expr::{ExprKind, GenericControl, OffsetofComponent, TypeidOperand};
         use crate::templates::Requirement;
 
@@ -789,37 +822,37 @@ impl crate::Ast {
         let k = x.kind();
         match k {
             ExprKind::CXXNewExpr => {
-                self.types.written_exprs(self.exprs.new_extra(e).allocated_ty, out);
+                self.types.written_exprs_in(self.exprs.new_extra(e).allocated_ty, out, 0);
                 if let Some(t) = self.exprs.cast_written_type(e) {
-                    self.types.written_exprs(t, out);
+                    self.types.written_exprs_in(t, out, 0);
                 }
             }
             ExprKind::UnaryExprOrTypeTraitExpr => {
                 if let Some(t) = self.exprs.trait_type_arg(e) {
-                    self.types.written_exprs(t, out);
+                    self.types.written_exprs_in(t, out, 0);
                 }
             }
             ExprKind::CXXTypeidExpr => {
                 if let TypeidOperand::Type(t) = self.exprs.typeid_operand(e) {
-                    self.types.written_exprs(t, out);
+                    self.types.written_exprs_in(t, out, 0);
                 }
             }
             ExprKind::TypeTraitExpr => {
                 for t in self.lists.iter::<QualType>(self.exprs.type_trait_args(e)) {
-                    self.types.written_exprs(t, out);
+                    self.types.written_exprs_in(t, out, 0);
                 }
             }
             ExprKind::ArrayTypeTraitExpr => {
-                self.types.written_exprs(self.exprs.array_trait_type(e), out);
+                self.types.written_exprs_in(self.exprs.array_trait_type(e), out, 0);
                 if let Some(dim) = self.exprs.array_trait(e).dim {
-                    out.push(dim);
+                    out.exprs.push(dim);
                 }
             }
             ExprKind::CompoundLiteralExpr => {
-                self.types.written_exprs(self.exprs.compound_literal_written_type(e), out);
+                self.types.written_exprs_in(self.exprs.compound_literal_written_type(e), out, 0);
             }
             ExprKind::CXXUnresolvedConstructExpr => {
-                self.types.written_exprs(self.exprs.unresolved_construct_type(e), out);
+                self.types.written_exprs_in(self.exprs.unresolved_construct_type(e), out, 0);
             }
             ExprKind::CStyleCastExpr
             | ExprKind::CXXTemporaryObjectExpr
@@ -827,81 +860,81 @@ impl crate::Ast {
             | ExprKind::VAArgExpr
             | ExprKind::ConvertVectorExpr
             | ExprKind::BuiltinBitCastExpr => {
-                self.types.written_exprs(self.exprs.cast_written_type(e).unwrap_or(x.ty()), out);
+                self.types.written_exprs_in(self.exprs.cast_written_type(e).unwrap_or(x.ty()), out, 0);
             }
             ExprKind::OffsetOfExpr => {
                 if let Some((ty, _)) = self.exprs.offsetof_designator(e) {
-                    self.types.written_exprs(ty, out);
+                    self.types.written_exprs_in(ty, out, 0);
                 }
                 if let Some((ty, comps)) = self.exprs.cold.offsetof_pattern.get(e) {
-                    self.types.written_exprs(*ty, out);
+                    self.types.written_exprs_in(*ty, out, 0);
                     for c in comps {
                         if let OffsetofComponent::Index { index, .. } = *c {
-                            out.push(index);
+                            out.exprs.push(index);
                         }
                     }
                 }
                 if let Some(steps) = self.exprs.offsetof_layout(e) {
                     for s in steps {
                         if let crate::expr::OffsetofStep::Index { index, .. } = *s {
-                            out.push(index);
+                            out.exprs.push(index);
                         }
                     }
                 }
             }
             ExprKind::PackIndexingExpr => {
                 if let Some(a) = ExprId::try_new(x.a()) {
-                    out.push(a);
+                    out.exprs.push(a);
                 }
                 if let Some(b) = ExprId::try_new(x.b()) {
-                    out.push(b);
+                    out.exprs.push(b);
                 }
             }
             ExprKind::CXXRewrittenBinaryOperator => {
                 let (_, written) = self.exprs.rewritten_written(e);
-                out.extend(self.lists.iter::<ExprId>(written));
+                out.exprs.extend(self.lists.iter::<ExprId>(written));
             }
             ExprKind::OpaqueValueExpr => {
                 if let Some(src) = self.exprs.opaque_source(e) {
-                    out.push(src);
+                    out.exprs.push(src);
                 }
             }
             ExprKind::CXXReflectExpr
                 if x.aux() != crate::reflect::Reflectee::DEPENDENT_NAME_TAG =>
             {
                 if let crate::reflect::Reflectee::Type(t) = self.reflect_operand(e) {
-                    self.types.written_exprs(t, out);
+                    self.types.written_exprs_in(t, out, 0);
                 }
             }
             ExprKind::GenericSelectionExpr => {
                 if let GenericControl::Type(t, _) = self.exprs.generic_control(e, &self.lists) {
-                    self.types.written_exprs(t, out);
+                    self.types.written_exprs_in(t, out, 0);
                 }
                 for a in self.exprs.generic_assocs(e, &self.lists) {
                     if let Some(t) = a.ty {
-                        self.types.written_exprs(t, out);
+                        self.types.written_exprs_in(t, out, 0);
                     }
-                    out.push(a.expr);
+                    out.exprs.push(a.expr);
                 }
             }
             ExprKind::CXXPseudoDestructorExpr => {
                 let (_, _, dty) = self.exprs.pseudo_destructor(e);
-                self.types.written_exprs(dty, out);
+                self.types.written_exprs_in(dty, out, 0);
                 if let Some(&(first_ty, _)) = self.templates.pseudo_dtor_first.get(e) {
-                    self.types.written_exprs(first_ty, out);
+                    self.types.written_exprs_in(first_ty, out, 0);
                 }
             }
             ExprKind::RequiresExpr => {
                 if let Some(req) = self.requires_of(e) {
                     for r in self.templates.requirements(req) {
                         match *r {
-                            Requirement::Type(ty, _) => self.types.written_exprs(ty, out),
+                            Requirement::Type(ty, _) => self.types.written_exprs_in(ty, out, 0),
                             Requirement::Simple(expr) | Requirement::Nested(expr) => {
-                                out.push(expr);
+                                out.exprs.push(expr);
                             }
                             Requirement::Compound { expr, constraint, .. } => {
-                                out.push(expr);
-                                out.extend(constraint);
+                                out.exprs.push(expr);
+                                out.exprs.extend(constraint);
                             }
                         }
                     }
@@ -909,20 +942,20 @@ impl crate::Ast {
             }
             ExprKind::MemberExpr => {
                 if let Some(t) = self.exprs.dtor_written_type(e) {
-                    self.types.written_exprs(t, out);
+                    self.types.written_exprs_in(t, out, 0);
                 }
             }
             ExprKind::InitListExpr => {
                 if let Some(syn) = self.exprs.syntactic_list(e) {
-                    out.push(syn);
+                    out.exprs.push(syn);
                 }
             }
             k if k.is_cast() && k != ExprKind::ImplicitCastExpr => {
-                self.types.written_exprs(self.exprs.cast_written_type(e).unwrap_or(x.ty()), out);
+                self.types.written_exprs_in(self.exprs.cast_written_type(e).unwrap_or(x.ty()), out, 0);
             }
             _ => {
                 if let Some(t) = self.exprs.cast_written_type(e) {
-                    self.types.written_exprs(t, out);
+                    self.types.written_exprs_in(t, out, 0);
                 }
             }
         }
@@ -934,22 +967,22 @@ impl crate::Ast {
                 .or_else(|| self.exprs.decl_ref_extra(e).and_then(|x| x.template_args)),
             _ => self.templates.expr_targs.get(e).copied(),
         } {
-            self.types.written_arg_exprs(l, out);
+            self.types.written_args_in(l, out, 0);
         }
         if let Some(&l) = self.exprs.cold.splice_args.get(e) {
-            self.types.written_arg_exprs(l, out);
+            self.types.written_args_in(l, out, 0);
         }
         if let Some(t) = self.exprs.conv_written_type(e) {
-            self.types.written_exprs(t, out);
+            self.types.written_exprs_in(t, out, 0);
         }
         if let Some(&l) = self.templates.size_of_pack_partial.get(e) {
-            self.types.written_arg_exprs(l, out);
+            self.types.written_args_in(l, out, 0);
         }
         if let Some(&orig) = self.templates.pack_index_origin.get(e) {
-            out.push(orig);
+            out.exprs.push(orig);
         }
         if let Some(&w) = self.templates.pack_index_written.get(e) {
-            out.push(w);
+            out.exprs.push(w);
         }
         if let Some(q) = match k {
             ExprKind::DeclRefExpr | ExprKind::MemberExpr => self
@@ -959,7 +992,98 @@ impl crate::Ast {
             ExprKind::DependentScopeDeclRefExpr => NnsId::try_new(x.a()),
             _ => self.templates.expr_nns.get(e).copied(),
         } {
-            self.types.written_nns_exprs(q, out);
+            self.types.written_nns_exprs_in(q, out, 0);
         }
+    }
+
+    /// Whether the pattern of template, partial specialization or template
+    /// parameter `d` holds, anywhere in its parameters' types and default
+    /// arguments, its parameter and return types, its specifiers, its
+    /// aliased type, its arguments or its bases, a form whose parts are
+    /// not substituted in the order they are written in (spec/ast.md
+    /// §18.14.15): a function type with a trailing return type, an array
+    /// of arrays, a fold with an initial value, `__builtin_convertvector`.
+    /// A lambda is taken for one, since its own types are not walked, and
+    /// so is a pattern whose kind is not known here. The trailing return
+    /// type of `d` itself is none.
+    pub fn pattern_reorders(&self, d: DeclId) -> bool {
+        use crate::decl::DeclKind;
+        let mut work: Vec<ExprId> = Vec::new();
+        let mut out = ExprRoots::written(&mut work);
+        let info = self.template_info(d);
+        // A default argument can stand on any redeclaration.
+        let heads = self.redecls_of(d).filter_map(|r| self.template_info(r)).map(|i| i.params);
+        let own = |h| self.lists.iter::<DeclId>(self.templates.param_list(h).params);
+        let mut params: Vec<DeclId> = heads.flat_map(own).collect();
+        let is_param = self.template_parm(d).is_some();
+        params.extend(is_param.then_some(d));
+        while let Some(p) = params.pop() {
+            params.extend(self.template_parm(p).and_then(|i| i.params).into_iter().flat_map(own));
+            if self.decls.get(p).kind() == DeclKind::NonTypeTemplateParm
+                && let Some(ty) = self.decls.get(p).ty()
+            {
+                self.types.written_exprs_in(ty, &mut out, 0);
+            }
+            if let Some(&arg) = self.templates.defaults.get(p) {
+                self.types.written_arg_in(arg, &mut out, 0);
+            }
+        }
+        let pattern = info.and_then(|i| i.pattern).unwrap_or(d);
+        if let Some(f) = self.decls.function(pattern) {
+            for p in self.lists.iter::<DeclId>(f.params) {
+                if let Some(ty) = self.decls.get(p).ty() {
+                    self.types.written_exprs_in(ty, &mut out, 0);
+                }
+            }
+            let own = self.decls.written_decl_type(pattern).into_iter().chain(self.decls.get(pattern).ty());
+            for proto in own.filter_map(|t| self.types.proto_of(self.types.desugar_top(t).ty())) {
+                self.types.written_exprs_in(proto.ret(), &mut out, 0);
+                self.types.written_fn_params_exc(proto, &mut out, 0);
+            }
+            out.exprs.extend(self.decls.cold.explicit_expr.get(pattern).copied());
+        } else if let Some(alias) = self.decls.typedef(pattern) {
+            self.types.written_exprs_in(alias.underlying, &mut out, 0);
+        } else if self.decls.record(pattern).is_some() {
+            for r in [d, pattern] {
+                if let Some(args) = self.templates.args_as_written(r) {
+                    self.types.written_args_in(args, &mut out, 0);
+                }
+            }
+            for b in self.decls.bases(pattern, &self.lists) {
+                self.types.written_exprs_in(b.ty, &mut out, 0);
+            }
+        } else if !is_param {
+            return true;
+        }
+        if out.reorders {
+            return true;
+        }
+        self.exprs_reorder(work)
+    }
+    pub fn exprs_reorder(&self, mut work: Vec<ExprId>) -> bool {
+        use crate::expr::ExprKind;
+        let mut seen: FxHashSet<ExprId> = FxHashSet::default();
+        while let Some(e) = work.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            let x = self.exprs.get(e);
+            match x.kind() {
+                ExprKind::LambdaExpr | ExprKind::StmtExpr | ExprKind::ConvertVectorExpr => return true,
+                ExprKind::CXXFoldExpr
+                    if ExprId::try_new(x.a()).is_some() && ExprId::try_new(x.b()).is_some() =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            self.exprs.children_into(e, &self.lists, &mut work);
+            let mut out = ExprRoots::written(&mut work);
+            self.expr_written_exprs_in(e, &mut out);
+            if out.reorders {
+                return true;
+            }
+        }
+        false
     }
 }
