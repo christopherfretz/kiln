@@ -1,7 +1,8 @@
 // [class.copy.assign]/2,4, [class.friend]/1: a class of a module keeps its
 // implicit copy assignment operator when the module (M, L) or the importer
 // (N, G) befriends its member template `operator=` or the implicit operator
-// (WP-6009).
+// (WP-6009). `N` is attached to the global module: kiln rejects the importer's
+// friend template for a class attached to the module, which clang accepts.
 //@ expect: run
 //@ std: c++20
 //@ module: bta=Inputs/befriended-template-assignment.cppm
