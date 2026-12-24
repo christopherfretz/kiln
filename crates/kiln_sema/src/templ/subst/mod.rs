@@ -13,6 +13,7 @@ mod anon;
 mod contracts;
 mod decls;
 mod exprs;
+mod friend_defaults;
 mod lambda;
 mod local;
 mod shared;
@@ -26,6 +27,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, EnumData};
 use kiln_ast::ids::{ArgListId, ListId, NnsId, QualType, TemplateNameId};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TemplateName, TypeFlags};
 use kiln_ast::written_refs::PatternNode;
+use kiln_ast::written_refs::SkipReason;
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -204,6 +206,8 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// substitution failed, set only when it fails (§18.14.12 of
     /// spec/ast.md, WP-5001: the region a failed `Deduce` step records).
     pub(crate) own_fn_failed: Option<OwnFnPart>,
+    /// The function parameter [`Self::param_infos`] is at (its position).
+    pub(crate) at_param: Option<u16>,
     /// The Swift parameter ABIs of substituted function types are not
     /// checked (`checkExtParameterInfos`): clang 22 compares a
     /// declaration's or an address's deduced function type with the
@@ -370,6 +374,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             own_fn_type: false,
             own_fn_decl: None,
             own_fn_failed: None,
+            at_param: None,
             skip_param_abis: false,
             as_callee: false,
             callee_noted: None,
@@ -1851,6 +1856,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let r = match a.view() {
             ArgView::Type(q) => {
                 let Some(p) = type_pattern(self.sema, q) else { return Ok(None) };
+                self.pack.cut_reason = SkipReason::PackElement;
                 match self.expand_type_pattern(p, loc, None, true, |s| s.element_ty(p, loc))? {
                     Expansion::Elements(v) => {
                         let rw = self.take_rewrap();
@@ -1879,6 +1885,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 // Each element is a constant-expression, as in
                 // `template_arg`.
                 let context = self.sema.enter_template_argument();
+                self.pack.cut_reason = SkipReason::PackElement;
                 let r = self.expand_expr_pattern(p, None, true, |s| s.element_expr(p));
                 self.sema.exit_constant_expression(None, context);
                 match r? {
@@ -2947,6 +2954,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let flags = pd.flags & !kiln_ast::decl::ParamData::DEFAULT_ARG_PENDING;
         let pack = pd.flags & kiln_ast::decl::ParamData::PACK != 0;
         if pack && let Some(pat) = crate::templ::pack::type_pattern(self.sema, t) {
+            self.pack.cut_reason = SkipReason::PackElement;
             let tys = match self
                 .expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))?
             {

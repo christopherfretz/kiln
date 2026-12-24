@@ -8274,6 +8274,9 @@ impl Sema<'_, '_> {
             return self.recover_err(&[base], loc);
         }
         let base = self.resolve_single_overload_candidate(base);
+        // Before either recovery below, which calls a function named without a
+        // call: the written `->` is applied to the function, not to the call.
+        self.note_applied_arrow(base, arrow);
         if let Some(call) = self.member_base_needs_call(base, arrow) {
             return self.act_on_member_in_kw(
                 call,
@@ -8388,7 +8391,10 @@ impl Sema<'_, '_> {
     ) -> Result<(ExprId, bool), ExprId> {
         if arrow && self.ast.types.as_record(self.ety(base)).is_some() {
             match self.arrow_base(base, op_loc) {
-                crate::overload::arrow::ArrowBase::Arrow(e) => Ok((e, true)),
+                crate::overload::arrow::ArrowBase::Arrow(e) => {
+                    self.note_applied_arrow_chain(e);
+                    Ok((e, true))
+                }
                 crate::overload::arrow::ArrowBase::Dot => Ok((base, false)),
                 crate::overload::arrow::ArrowBase::Err => Err(self.recover_err(&[base], loc)),
             }

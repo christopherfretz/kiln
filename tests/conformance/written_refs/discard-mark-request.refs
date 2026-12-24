@@ -65,7 +65,8 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> ro
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@20:25
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@20:14
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Str)>
-keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 skipped-at=15:7 reason=parameter-only
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 delegation=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)>
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>

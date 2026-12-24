@@ -303,6 +303,7 @@ impl Substituter<'_, '_, '_> {
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let saved_callee_noted = self.callee_noted.take();
+        let saved_arrow = std::mem::take(&mut self.sema.written_walk_prov.applied_arrow);
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -319,6 +320,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             None
         };
+        let arrow = std::mem::replace(&mut self.sema.written_walk_prov.applied_arrow, saved_arrow);
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
             self.inherit_written_extent(e, r);
@@ -407,7 +409,8 @@ impl Substituter<'_, '_, '_> {
                 let kept_expr =
                     !dup && self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
                 let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
-                let kept_oper = !dup && self.sema.note_written_spec_oper(e, r, ops, carry_mark);
+                let kept_oper =
+                    !dup && self.sema.note_written_spec_oper(e, r, ops, arrow, carry_mark);
                 let mut leftover = self.sema.take_expr_attempts(r);
                 // A `->` chain re-formed for a non-dependent access (no
                 // operator pattern node took it above).
@@ -1104,6 +1107,13 @@ impl Substituter<'_, '_, '_> {
                 };
                 let before = self.sema.active_attempt_evidence_mark();
                 let r = self.pseudo_destructor_expr(e, base, loc);
+                if let Ok(x) = r
+                    && self.sema.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
+                {
+                    // On a scalar, or still dependent: written as `e` was
+                    // (spec/ast.md §18.11.1). On a class `x` is a `MemberExpr`.
+                    self.sema.ast.written_refs.copy_pseudo_dtor_link(e, x);
+                }
                 match r {
                     Err(_) => {
                         if self.sema.active_attempt_has_new_evidence(before) {
@@ -3536,6 +3546,8 @@ impl Substituter<'_, '_, '_> {
             Some(s) => Some(self.find_instantiated_decl(s, loc)?),
             None => None,
         };
+        // No `note_applied_arrow`: `implicit_inherited_base_owner` admits only
+        // an implicit `this`, so no `->` is written here.
         self.sema.pattern_member_access = true;
         let obj = self.sema.member_object(base, loc, op_loc, arrow);
         self.sema.pattern_member_access = false;
@@ -3703,14 +3715,14 @@ impl Substituter<'_, '_, '_> {
     ///   type-names were bound at the definition or substituted, so with `.`
     ///   the failure is a type/destructor check and the `Failed` key is
     ///   complete; with `->` on a class object (`arrow_base` searched
-    ///   `operator->`), committing requires `PatternNode::Oper(e, 0)` so
-    ///   `written_arrow_sels` leaving `->` unrecorded on the error expression
-    ///   charges the `Failed` key (`unaccounted > 0`, fail-closed).
+    ///   `operator->`), committing requires `PatternNode::Oper(e, 0)`, the
+    ///   entry `written_arrow_sels` records the `->` of the error expression
+    ///   on (WP-5603).
     /// - Late `~Q` / `.T::~Q` / `.~C<args>` (`pseudo_dtor_name`): on a
     ///   non-class object with `.`, no class exists or is read and
     ///   `note_written_spec_expr` records `(unresolved)` for `Q` (complete
     ///   `Failed` key); with `->`, committing requires `PatternNode::Oper(e, 0)`
-    ///   so `->` stays charged. A late `~Q` on a class object with `.` stays
+    ///   so `->` has its row. A late `~Q` on a class object with `.` stays
     ///   gated on `has_unresolved_expr_evidence` (`naming=<class>`).
     fn pseudo_destructor_failed_attempt_accounted(
         &self,
@@ -4778,7 +4790,13 @@ impl Substituter<'_, '_, '_> {
         if let Some(errors) = written {
             if let Ok(r) = r {
                 let kept_expr = self.sema.note_written_spec_expr(c, r, None, carry_mark);
-                let kept_oper = self.sema.note_written_spec_oper(c, r, None, carry_mark);
+                let kept_oper = self.sema.note_written_spec_oper(
+                    c,
+                    r,
+                    None,
+                    crate::lookup::AppliedArrow::Unapplied,
+                    carry_mark,
+                );
                 self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
                 self.callee_noted = Some((c, r));
             } else {

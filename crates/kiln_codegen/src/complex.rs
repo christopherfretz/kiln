@@ -429,7 +429,7 @@ impl Cg<'_> {
         let sq = ast.exprs.get(s).ty();
         match ast.exprs.cast_kind(e) {
             CastKind::LValueToRValue => {
-                if let Some(c) = self.folds.get(e) {
+                if let Some(c) = self.folded(e) {
                     return self.cx_const(c, q).map(|(r, i)| (Some(r), Some(i)));
                 }
                 self.emit_cx(s, ign)

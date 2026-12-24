@@ -1460,6 +1460,42 @@ fn module_cache_is_read_only() {
     assert_eq!(tree(&cache), stored, "a hit changes nothing");
 }
 
+/// A library user's front end (`run_front_end`) has the build identity of
+/// the `kiln++` built from the same sources (WP-5749, spec/driver.md "Build
+/// identity"): it reads that program's module file, and refuses one another
+/// build wrote.
+#[test]
+fn module_files_of_this_and_another_build() {
+    let s = Scratch::new("module-build");
+    let m = s.write("m.cppm", b"export module m;\nexport inline constexpr int k = 7;\n");
+    let main = s.write("main.cpp", b"import m;\nstatic_assert(k == 7);\n");
+    let pcm = s.path("m.pcm");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let o = Command::new(kilnpp)
+        .args(["-std=c++26", "-fkiln-bmi-image", "--precompile"])
+        .args([&m, "-o", &pcm])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let named = format!("-fmodule-file=m={pcm}");
+    let cl = argv(&["-std=c++26", "-fsyntax-only", &named, &main]);
+    let r = run_front_end("kiln++", &cl, quiet(), |fe| has_decl(fe.ast, "k")).unwrap();
+    assert_eq!((r.errors, r.value), (0, Some(true)), "{:?}", r.first_error);
+    let mut capsule = kiln_pp::bmi::read(&std::fs::read(&pcm).unwrap()).unwrap();
+    let mine = kiln_driver::version::build_id().unwrap();
+    assert_eq!(capsule.build, mine);
+    capsule.build = "0123456789ab".to_owned();
+    std::fs::write(&pcm, kiln_pp::bmi::write(&capsule)).unwrap();
+    let r = run_front_end("kiln++", &cl, quiet(), |_| ()).unwrap();
+    assert_eq!(r.errors, 1);
+    let what = format!("{:?}", r.first_error);
+    let want = format!(
+        "was written by another build of kiln (0123456789ab); this is build {mine}: \
+         build the module file again"
+    );
+    assert!(what.contains(&want), "{what}");
+}
+
 /// `FrontEndOptions::pp_record` (WP-2110, spec/pp.md "Preprocessing
 /// record"): off, the preprocessor keeps no record; on, the closure reads
 /// it, with one expansion per macro use, each naming its definition.

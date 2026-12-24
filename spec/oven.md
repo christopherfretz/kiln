@@ -2495,7 +2495,11 @@ literal is one instruction and one step, not an interpreted loop.
   the use's pretty function (`SemaBridge::srcloc_object_at`); entering a
   default argument from there (`current()`'s) clears `own_pos`, so
   `std::source_location::current()` in the invocation is the use's
-  whole location, as clang 19 and 22 give. A `ConstantExpr` of the
+  whole location, as clang 19 and 22 give. A fold of any other part of
+  the initializer for a use (`Oven::fold_rvalue_in`, codegen's
+  `Folds::uses`; WP-5556) starts in the same scope without `own_pos`, as
+  the evaluation of the use itself would reach that part, and its thunk
+  is not cached (each part is folded once per use). A `ConstantExpr` of the
   default argument reads the value sema kept for the use in scope
   (`use_immediate`, else outside every such use `default_immediate_value`;
   spec/ast.md §5.8.2) instead of being evaluated again.

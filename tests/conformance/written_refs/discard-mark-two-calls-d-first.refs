@@ -37,7 +37,8 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> rows=0 un
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> place=subst:deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> place=written:expr@13:17
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> root[0]=integral_constant<bool, __is_convertible(int, long)>
-keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 rows=1 unaccounted=0 rejected cert=1
+keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 rows=1 unaccounted=0 rejected parameter-only=1 cert=1
+keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 skipped-at=10:80 reason=parameter-only
 keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<true, void>
 keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 place=written:expr@12:20
 keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 discarded-only=candidate:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1>@10:78 for=written:expr@12:20@12:20

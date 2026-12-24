@@ -11,6 +11,7 @@
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeFlags};
+use kiln_ast::written_refs::SkipReason;
 use kiln_ast::written_refs::{
     KeySpelling, RootSlot, SpellingRest, SubstDelegation, SubstKind, SubstOutcome as KeyOutcome,
 };
@@ -530,7 +531,7 @@ impl Sema<'_, '_> {
             let mut ok = true;
             for &e in exprs {
                 if !ok {
-                    s.skip_constraint_roots(e, &mut roots, 0);
+                    s.skip_constraint_roots(e, &mut roots, 0, true);
                 } else if !s.sat_expr(entity, e, levels, &mut records, &mut roots, 0) {
                     ok = false;
                     if roots.is_none() {
@@ -666,7 +667,7 @@ impl Sema<'_, '_> {
             }
             ConstraintStep::Operator(BinaryOp::LAnd, l, r) => {
                 if !self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                    self.skip_constraint_roots(r, roots, depth + 1);
+                    self.skip_constraint_roots(r, roots, depth + 1, true);
                     return false;
                 }
                 self.sat_expr(entity, r, levels, recs, roots, depth + 1)
@@ -674,7 +675,7 @@ impl Sema<'_, '_> {
             ConstraintStep::Operator(_, l, r) => {
                 let mark = recs.len();
                 if self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                    self.skip_constraint_roots(r, roots, depth + 1);
+                    self.skip_constraint_roots(r, roots, depth + 1, false);
                     return true;
                 }
                 if self.sat_expr(entity, r, levels, recs, roots, depth + 1) {
@@ -715,25 +716,37 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Reserve the same atom slots as `sat_expr` for a short-circuited arm.
-    fn skip_constraint_roots(&self, e: ExprId, roots: &mut Option<Vec<RootSlot>>, depth: u32) {
-        let Some(saved) = roots.as_mut() else { return };
+    /// Reserve the same atom slots as `sat_expr` for a short-circuited arm:
+    /// the right of an unsatisfied `&&` (`conjunct`) or of a satisfied `||`.
+    fn skip_constraint_roots(
+        &mut self,
+        e: ExprId,
+        roots: &mut Option<Vec<RootSlot>>,
+        depth: u32,
+        conjunct: bool,
+    ) {
+        if roots.is_none() {
+            return;
+        }
         if depth <= 256 {
             match self.constraint_step(e) {
                 ConstraintStep::Paren(o) | ConstraintStep::Cast(o) => {
-                    self.skip_constraint_roots(o, roots, depth + 1);
+                    self.skip_constraint_roots(o, roots, depth + 1, conjunct);
                     return;
                 }
                 ConstraintStep::Operator(_, left, right) => {
-                    self.skip_constraint_roots(left, roots, depth + 1);
-                    self.skip_constraint_roots(right, roots, depth + 1);
+                    self.skip_constraint_roots(left, roots, depth + 1, conjunct);
+                    self.skip_constraint_roots(right, roots, depth + 1, conjunct);
                     return;
                 }
                 ConstraintStep::Atom => {}
             }
         }
+        self.note_skipped_arm(e, conjunct);
         let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));
-        saved.push(RootSlot::short_circuited(lookups));
+        if let Some(saved) = roots {
+            saved.push(RootSlot::short_circuited(lookups));
+        }
     }
 
     /// Whether atomic constraint `e` is satisfied
@@ -955,7 +968,9 @@ impl Sema<'_, '_> {
         }
         // A lambda's conversion function shares the call operator's
         // trailing requires-clause ([expr.prim.lambda.closure]/9); the
-        // parameters that clause may name are the call operator's.
+        // parameters that clause may name are the call operator's. The
+        // implicit `operator==` of a defaulted `operator<=>` shares that
+        // function's ([class.compare.default]/4).
         let param_fn = if self.kind_of(f) == kiln_ast::decl::DeclKind::CXXConversion
             && let Some(c) = self.ast.decls.get(f).ctx()
             && let Some(l) = self.ast.closure_lambda(c)
@@ -963,7 +978,7 @@ impl Sema<'_, '_> {
         {
             op
         } else {
-            f
+            self.implicit_equality_source(f).unwrap_or(f)
         };
         let params = self.ast.decls.function(param_fn).map_or(0, |x| self.ast.lists.len(x.params));
         let this_ty = function_of(self, entity).and_then(|g| {
@@ -1132,6 +1147,7 @@ impl Sema<'_, '_> {
                 {
                     return ok;
                 }
+                self.note_skipped_operand(e, SkipReason::Unknown, false);
                 let at = first.as_ref().map_or(loc, Diag::loc);
                 let level = self.diags.clang_compat();
                 let msg = first.map(|d| format!(": {}", d.message_at(level))).unwrap_or_default();

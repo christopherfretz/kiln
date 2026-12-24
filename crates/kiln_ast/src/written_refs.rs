@@ -27,6 +27,8 @@ use crate::types::TypeNames;
 mod carry;
 #[path = "written_refs_def_only.rs"]
 mod def_only;
+#[path = "written_refs_entities.rs"]
+mod entities;
 #[path = "written_refs_formed.rs"]
 mod formed;
 #[path = "written_refs_made_by.rs"]
@@ -37,6 +39,8 @@ mod marks;
 mod ns_layout;
 #[path = "written_refs_outcome.rs"]
 mod outcome;
+#[path = "written_refs_pseudo_dtor.rs"]
+mod pseudo_dtor;
 #[path = "written_refs_search.rs"]
 mod search;
 #[path = "written_refs_selcov.rs"]
@@ -46,6 +50,10 @@ pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,
 };
+#[path = "written_refs_named.rs"]
+mod named;
+#[path = "written_refs_skips.rs"]
+mod skips;
 #[path = "written_refs_spelling.rs"]
 mod spelling;
 #[path = "written_refs_subst.rs"]
@@ -57,6 +65,7 @@ pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
 pub use def_only::{
     DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, RoutePathMark,
 };
+pub use entities::KeyEntities;
 pub use formed::FormedType;
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
@@ -71,11 +80,13 @@ pub use outcome::{
     OutcomeRouteStep, OutcomeRoutes, OutcomeRow, OutcomeRowRef, SubstKeyIdentity, SubstKeyOutcome,
     SubstKeyOutcomeHandles, SubstKeyOwner, SubstOutcomeContext, SubstOutcomeIndex,
 };
+pub use pseudo_dtor::PseudoDtorLink;
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
 };
+pub use skips::{ExemptReach, ExemptReason, KeySkips, SkipCommit, SkipReason, SkippedName};
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };
@@ -96,7 +107,7 @@ impl WrittenRefId {
         (self.0.get() - 1) as usize
     }
 
-    pub(crate) fn from_index(i: usize) -> Self {
+    pub fn from_index(i: usize) -> Self {
         // Below the qualifier's global bit (`RefQualifier`).
         let n = u32::try_from(i + 1)
             .ok()
@@ -1888,6 +1899,10 @@ pub struct WrittenRefs {
     /// (spec/ast.md §18.4, WP-4721). Empty (0 bytes) when recording is off or
     /// no class destructor call has a companion type row.
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The written qualifier and destroyed type's name of each qualified
+    /// `CXXPseudoDestructorExpr`, strictly sorted by expression (§18.11.1,
+    /// WP-5579): empty, and never allocated, when off.
+    pseudo_dtors: pseudo_dtor::PseudoDtorTable,
     /// The location of every leading `::` handed out as a link
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
@@ -2107,6 +2122,8 @@ struct SubstTable {
     /// The dump prints each key's spelling lines (§18.14.13,
     /// `-fkiln-dump-written-ref-spellings`). Never carried.
     spelling_dump: bool,
+    /// Print each skipping key's files and namespaces.
+    entity_dump: bool,
     /// Bumped whenever a committed key's account grows or a key gains an
     /// attempt edge: a memo of certification verdicts
     /// ([`WrittenRefs::subst_certified`]) taken at another epoch is stale.
@@ -2169,6 +2186,14 @@ struct SubstTable {
     key_reach_short_spans: HashMap<SubstKeyId, (u32, u32)>,
     /// Entry pool for `key_reach_short_spans`.
     key_reach_short: Vec<WrittenRefId>,
+    /// What each key skipped or could not record (§18.14.15, WP-5745), stored
+    /// only when there is something to say.
+    key_skips: FxHashMap<SubstKeyId, skips::KeySkipRec>,
+    /// The skipped places, one contiguous run per key of `key_skips`.
+    skipped_names: Vec<SkippedName>,
+    /// The keys each key reached at a place its certificate leaves out
+    /// (§18.14.11, WP-5745), stored only when there are any.
+    key_exempt: FxHashMap<SubstKeyId, Box<[ExemptReach]>>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
@@ -3996,6 +4021,9 @@ pub struct SubstAccountCommit<'a> {
     pub diverged: bool,
     /// Multi-reach region entries whose qualifying rows fell short of reaches.
     pub reach_short: &'a [WrittenRefId],
+    /// What the substitution skipped; its `charged` count is already part of
+    /// `unaccounted`.
+    pub skips: SkipCommit<'a>,
 }
 
 impl Default for SubstAccountCommit<'_> {
@@ -4012,6 +4040,7 @@ impl Default for SubstAccountCommit<'_> {
             failure: None,
             diverged: false,
             reach_short: &[],
+            skips: SkipCommit::default(),
         }
     }
 }
@@ -4340,6 +4369,12 @@ impl WrittenRefs {
     /// (§18.14.13, `-fkiln-dump-written-ref-spellings`).
     pub fn set_spelling_dump(&mut self, on: bool) {
         self.subst.spelling_dump = on;
+    }
+
+    /// Makes [`Self::dump`] print the files and namespaces of each key with
+    /// skipped places (`-fkiln-dump-key-entities`, spec/ast.md §18.14.15).
+    pub fn set_entity_dump(&mut self, on: bool) {
+        self.subst.entity_dump = on;
     }
 
     /// The sources this table has no entries for although it is on
@@ -7408,6 +7443,7 @@ impl WrittenRefs {
             let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
             self.dtor_companions.truncate(k);
         }
+        self.truncate_pseudo_dtors(n);
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);

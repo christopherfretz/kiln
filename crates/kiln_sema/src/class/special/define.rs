@@ -483,8 +483,7 @@ impl Sema<'_, '_> {
         };
         let Some(op) = self
             .ast
-            .decls
-            .members(class)
+            .own_members(class)
             .find(|&m| self.is_user_declared(m) && self.special_kind_of(m) == Some(want))
         else {
             return;

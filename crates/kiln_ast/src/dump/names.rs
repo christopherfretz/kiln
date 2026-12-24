@@ -95,6 +95,9 @@ pub struct AstNames<'a> {
     /// Print template parameters inside a canonical expression profile
     /// by position while keeping the spellings of other names.
     pub positional_template_parms: bool,
+    /// Print every template parameter by position ([`write_param_position`]):
+    /// text to compare, not to show (spec/ast.md §18.14.13).
+    pub param_positions: bool,
     /// The function-name span recorder (spec/ast.md §24.3): with one,
     /// every declaration name and template argument list is written with
     /// in-band markers. Set only by the function-name funnel.
@@ -154,6 +157,7 @@ impl<'a> AstNames<'a> {
             subst_names: None,
             subst_function_frame: None,
             positional_template_parms: false,
+            param_positions: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -181,6 +185,7 @@ impl<'a> AstNames<'a> {
             subst_names: None,
             subst_function_frame: None,
             positional_template_parms: false,
+            param_positions: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -832,6 +837,9 @@ impl<'a> AstNames<'a> {
     /// append nothing.
     pub fn write_name(&self, d: DeclId, out: &mut String) {
         let n = self.ast.decls.get(d);
+        if self.param_positions && write_param_position(self.ast, d, out) {
+            return;
+        }
         if self.subst_key_args {
             if n.kind() == DeclKind::ParmVar {
                 self.write_key_param_position(d, out);
@@ -2975,6 +2983,9 @@ impl TypeNames for AstNames<'_> {
     }
 
     fn invented_parm(&self, decl: DeclId) -> Option<Option<(DeclId, crate::ids::ArgListId)>> {
+        if self.param_positions {
+            return None;
+        }
         self.invented_parm_of(decl)
     }
 
@@ -3102,7 +3113,14 @@ impl TypeNames for AstNames<'_> {
         out.push_str(self.ast.symbols().as_str(sym));
     }
 
+    fn param_positions(&self) -> bool {
+        self.param_positions
+    }
+
     fn write_template_param(&self, associated: DeclId, index: u32, out: &mut String) {
+        if self.param_positions && write_replaced_param_position(self.ast, associated, index, out) {
+            return;
+        }
         if self.spans.is_none() {
             return self.ast.write_replaced_param(associated, index, out);
         }
@@ -3441,6 +3459,49 @@ impl PrintEnv for Ast {
 /// True if `f` is a decl that carries `DeclFlags::IMPLICIT`.
 pub(super) fn is_implicit(ast: &Ast, d: DeclId) -> bool {
     ast.decls.get(d).has(DeclFlags::IMPLICIT)
+}
+
+/// Writes template parameter `d` by position (spec/ast.md §18.14.13): its
+/// kind, depth, index and pack-ness, a constant parameter also its canonical
+/// type, then its declaration; a template template parameter also its own
+/// list in the same way. False for any other declaration, which has no
+/// position and keeps its name.
+pub(crate) fn write_param_position(ast: &Ast, d: DeclId, out: &mut String) -> bool {
+    let Some(p) = ast.template_parm(d) else { return false };
+    let n = ast.decls.get(d);
+    let kind = match n.kind() {
+        DeclKind::NonTypeTemplateParm => 'N',
+        DeclKind::TemplateTemplateParm => 'X',
+        _ => 'T',
+    };
+    let ty = n.ty().filter(|_| kind == 'N').map(|q| ast.types.canonical(q));
+    let at = (kind, u32::from(p.depth), u32::from(p.index), p.pack);
+    crate::types::write_parm_position(at, ty, Some(d), out);
+    if kind == 'X' {
+        out.push('{');
+        if let Some(l) = p.params {
+            let l = *ast.templates.param_list(l);
+            for q in ast.lists.iter::<DeclId>(l.params) {
+                write_param_position(ast, q, out);
+                out.push(',');
+            }
+        }
+        out.push('}');
+    }
+    true
+}
+
+/// [`write_param_position`] of parameter `index` of template `associated`.
+pub(crate) fn write_replaced_param_position(
+    ast: &Ast,
+    associated: DeclId,
+    index: u32,
+    out: &mut String,
+) -> bool {
+    ast.template_info(associated)
+        .map(|i| *ast.templates.param_list(i.params))
+        .and_then(|l| ast.lists.iter::<DeclId>(l.params).nth(index as usize))
+        .is_some_and(|p| write_param_position(ast, p, out))
 }
 
 #[cfg(test)]
