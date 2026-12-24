@@ -1,9 +1,10 @@
 //! Variable linkage decisions shared with object generation.
+use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclFlags, DeclKind, TemplLinkKind, TlsKind};
-use kiln_ast::expr::{CastKind, ExprKind, ValueCategory};
+use kiln_ast::expr::{CastKind, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
-use kiln_ast::{DeclId, ExprId, StmtId};
+use kiln_ast::{AttrId, DeclId, ExprId, StmtId};
 use kiln_source::fx::FxHashSet;
 
 use super::Emit;
@@ -189,8 +190,11 @@ impl Emit<'_> {
         self.side_effects(e, None)
     }
 
-    /// [`Emit::may_have_side_effects`] for a caller that looks at the bodies
-    /// of statement expressions itself: they are added to `bodies`.
+    /// [`Emit::may_have_side_effects`] of the operand of
+    /// `__builtin_constant_p`: a call to a `const` or `pure` function is no
+    /// effect by itself, its arguments may be (clang `Expr::HasSideEffects`),
+    /// and the caller looks at the bodies of statement expressions, which
+    /// are added to `bodies`.
     pub fn may_have_side_effects_outside_bodies(
         &self,
         e: ExprId,
@@ -199,7 +203,39 @@ impl Emit<'_> {
         self.side_effects(e, Some(bodies))
     }
 
-    /// Without `bodies` a statement expression is an effect.
+    /// Whether call `x` names a function that is `const` or `pure` by a
+    /// declaration visible there, or by clang's table for a builtin (sema
+    /// gives a builtin's declaration the attributes).
+    fn calls_const_or_pure(&self, x: ExprId) -> bool {
+        let ast = self.ast;
+        let exprs = &ast.exprs;
+        // clang `Expr::getReferencedDeclOfCallee`.
+        let mut c = exprs.callee(x);
+        let f = loop {
+            c = match exprs.get(c).kind() {
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => exprs.operand(c),
+                ExprKind::SubstNonTypeTemplateParmExpr => exprs.subst_replacement(c),
+                ExprKind::UnaryOperator
+                    if matches!(
+                        exprs.unary_op(c),
+                        UnaryOp::Deref | UnaryOp::AddrOf | UnaryOp::Plus
+                    ) =>
+                {
+                    exprs.operand(c)
+                }
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => break exprs.decl(c),
+                _ => return false,
+            }
+        };
+        ast.self_and_prev(f).any(|d| {
+            ast.lists
+                .iter::<AttrId>(ast.attrs.of_decl(d))
+                .any(|a| matches!(ast.attrs.get(a).kind, AttrKind::CONST | AttrKind::PURE))
+        })
+    }
+
+    /// Without `bodies` a statement expression is an effect, and so is a
+    /// call to a `const` or `pure` function.
     fn side_effects(&self, e: ExprId, mut bodies: Option<&mut Vec<StmtId>>) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
@@ -247,10 +283,18 @@ impl Emit<'_> {
                     Some(b) => b.push(exprs.stmt_expr_body(x)),
                     None => return true,
                 },
-                // Every call, also one to a `const` or `pure` function: clang
-                // drops a variable initialized by one, but which declaration
-                // the attribute is from is not decided well enough here to
-                // lose an initialization over it.
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::UserDefinedLiteral
+                    if bodies.is_some() && self.calls_const_or_pure(x) =>
+                {
+                    exprs.children_into(x, &ast.lists, &mut stack);
+                }
+                // Without `bodies` every call, also one to a `const` or
+                // `pure` function: clang drops a variable initialized by
+                // one, but which declaration the attribute is from is not
+                // decided well enough here to lose an initialization over it.
                 // The destructor of a temporary bound here is one too.
                 ExprKind::CXXBindTemporaryExpr
                 | ExprKind::VAArgExpr

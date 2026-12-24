@@ -388,18 +388,29 @@ impl Cg<'_> {
         bounds
     }
 
-    /// Whether `d` defines a variable whose destructor runs.
+    /// Whether `d` defines a variable whose destructor runs. That of a
+    /// variable length array always does: how many elements it has is not
+    /// known where constant destruction is decided.
     fn declares_destroyed_object(&self, d: DeclId) -> bool {
-        self.ast.decls.var(d).is_some()
-            && self.ast.is_var_definition(d)
-            && self.ast.decls.get(d).ty().is_some_and(|q| self.var_destructed_class(d, q).is_some())
+        if self.ast.decls.var(d).is_none() || !self.ast.is_var_definition(d) {
+            return false;
+        }
+        let Some(q) = self.ast.decls.get(d).ty() else { return false };
+        let class =
+            if self.ast.types.qflags(q).contains(kiln_ast::types::TypeFlags::VARIABLY_MODIFIED) {
+                self.destructed_class(q)
+            } else {
+                self.var_destructed_class(d, q)
+            };
+        class.is_some()
     }
 
     /// Whether the operand of `__builtin_constant_p` may have side effects:
     /// unlike [`Cg::may_have_side_effects`], a statement expression has those
     /// of the expressions in its body (clang `SideEffectFinder`), so the
-    /// optimizer still answers for one that only computes. A statement whose
-    /// parts are not looked at here counts as an effect.
+    /// optimizer still answers for one that only computes, and a call to a
+    /// `const` or `pure` function has those of its arguments only. A
+    /// statement whose parts are not looked at here counts as an effect.
     pub(crate) fn operand_may_have_side_effects(&self, e: ExprId) -> bool {
         let mut stmts = Vec::new();
         if self.em().may_have_side_effects_outside_bodies(e, &mut stmts) {

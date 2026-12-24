@@ -772,9 +772,14 @@ them, the aggregate path included (a reversed `<=>` with a class result).
       bounds of a variable length array declared in it included; a
       temporary's destructor and `__builtin_va_arg` are side effects
       (`Cg::operand_may_have_side_effects`, clang `SideEffectFinder`;
-      WP-5909). Every call is one: clang exempts `const` and `pure`
-      functions. A bound counts also with parentheses round the declared
-      name, where clang evaluates it (docs/status/deviations.md).
+      WP-5909). So is the destruction of a variable declared in the body, of
+      a variable length array always. A call is one unless the function is
+      `const` or `pure` by a declaration visible at the call, or a builtin
+      with either attribute (clang `Expr::HasSideEffects`); its arguments
+      are looked at all the same. This holds for the operand only: an unused
+      variable initialized by such a call is kept (§2a). A bound counts also
+      with parentheses round the declared name, where clang evaluates it
+      (docs/status/deviations.md).
       The unwinder builtins (WP-1428, clang `EmitBuiltinExpr`):
       `__builtin_dwarf_cfa()` is `call ptr @llvm.eh.dwarf.cfa(i32 0)`,
       `__builtin_sponentry()` (AArch64) `call ptr @llvm.sponentry.p0()`,
