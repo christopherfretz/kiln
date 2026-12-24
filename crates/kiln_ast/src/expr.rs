@@ -2195,6 +2195,35 @@ impl ExprArena {
         self.cond_arms[self.expect_kind(e, ExprKind::ConditionalOperator).b as usize]
     }
 
+    /// Replaces arm `i` (0: then, 1: else) of the `ConditionalOperator` or
+    /// `BinaryConditionalOperator` `e` by `arm`, a node of the same type and
+    /// value category over the old arm (sema binds an arm's temporary once
+    /// it is known that the whole expression is not bound,
+    /// spec/sema-class.md §5.3).
+    ///
+    /// # Panics
+    /// If `e` is of another kind or `arm` differs in type or category.
+    pub fn set_cond_arm(&mut self, lists: &mut IdLists, e: ExprId, i: usize, arm: ExprId) {
+        let (kind, b) = (self.get(e).kind, self.get(e).b);
+        let old = match kind {
+            ExprKind::ConditionalOperator => {
+                std::mem::replace(&mut self.cond_arms[b as usize][i], arm)
+            }
+            ExprKind::BinaryConditionalOperator => {
+                let mut ops = self.binary_conditional_operands(e, lists);
+                let old = std::mem::replace(&mut ops[2 + i], arm);
+                self.nodes[e.index() as usize].a = lists.push(&ops).raw();
+                old
+            }
+            k => panic!("expected a conditional operator, found {k:?}"),
+        };
+        let (o, n) = (self.get(old), self.get(arm));
+        assert!(
+            o.ty == n.ty && o.value_category() == n.value_category(),
+            "a conditional arm keeps its type and value category"
+        );
+    }
+
     /// The condition and the two operands of a `ChooseExpr`.
     pub fn choose_operands(&self, e: ExprId) -> [ExprId; 3] {
         let n = self.expect_kind(e, ExprKind::ChooseExpr);

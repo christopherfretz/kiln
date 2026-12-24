@@ -2297,8 +2297,8 @@ an error (§3.4).
   the object twice. The operand is followed through parentheses, casts that
   are `NoOp`, `ConstructorConversion` or `UserDefinedConversion`,
   `__extension__`, the right operand of a comma, the arms of `?:` and
-  `a ?: b` (one bound arm is enough: each arm is bound where it is built),
-  the selected operand of `_Generic` and `__builtin_choose_expr`, a compound
+  `a ?: b`, the selected operand of `_Generic` and
+  `__builtin_choose_expr`, a compound
   literal's initializer, a rewritten comparison and the result of
   `co_await` / `co_yield`: the forms codegen emits into the slot of the
   whole expression. So `Y{Y{}}`, `T{(mk())}`, `T{c ? T{} : mk()}`, `T{T(y)}`
@@ -2312,10 +2312,16 @@ an error (§3.4).
   `tests/conformance/class.temporary/compound-literal-private-destructor-once.cpp`).
   A `ConstantExpr` is not followed: the value of an immediate invocation is
   stored without running its operand, so the bind inside it destroys nothing
-  and one around it is needed. When one arm of `?:` is an immediate
-  invocation and the other arm is bound, a by-value parameter initialized
-  from that arm is not destroyed, as in clang; by-value parameters
-  initialized by an immediate invocation are WP-6013.
+  and one around it is needed. When no arm of a conditional operator makes
+  a bound temporary, the whole expression is bound; when one does, a bind
+  around the whole would destroy that arm's object twice and none would leave
+  the other's alive, so each arm whose object is not bound is bound itself
+  (`bind_unbound_arms`, `ExprArena::set_cond_arm`): `Y{c ? ce() : mk()}` with
+  a `consteval` `ce` is `Y{c ? <bind ce()> : <bind mk()>}` and destroys one
+  object whichever arm is evaluated, also discarded and as a by-value
+  argument. Clang binds neither the arm nor the whole and never destroys the
+  value of `ce()` there (docs/status/deviations.md,
+  `tests/conformance/class.temporary/result-object-passed-on-one-arm-run.cpp`).
 - A by-value class parameter is a temporary the caller destroys at the end of
   the full-expression ([expr.call]/7; clang `shouldBindAsTemporary` is true
   for a parameter entity). This holds however the parameter is initialized:

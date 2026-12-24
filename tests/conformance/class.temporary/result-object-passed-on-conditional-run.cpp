@@ -18,7 +18,7 @@
 //@ stdout: constructor 2/2/0
 //@ stdout: nested 2/2/0
 //@ stdout: lvalue arm 3/3/0
-//@ stdout: throw arm 0/0/0
+//@ stdout: throw arm 1/1/0
 //@ stdout: condition 2/2/0
 //@ stdout: variable 2/2/0
 extern "C" int printf(const char*, ...);
@@ -52,7 +52,7 @@ void both(bool k) {
   T("constructor", fc(C{k ? C{(C{})} : C{}}); vc({k ? C{} : C()}))
   T("nested", f(Y{k ? (k ? Y{Y{}} : mk()) : (Y{}, Y{(mk())})}))
   T("lvalue arm", Y y; f(Y{k ? y : Y{}}); v({k ? Y{} : y}))
-  T("throw arm", try { f(Y{k ? Y{} : throw 1}); v({k ? throw 2 : mk()}); } catch (int) {})
+  T("throw arm", try { f(Y{k ? Y{} : throw 1}); } catch (int) {} try { v({k ? throw 2 : mk()}); } catch (int) {})
   T("condition", Y y = Y{f(Y{Y{}}) && k ? Y{mk()} : Y{Y{}}})
   T("variable", Y y = k ? Y{Y{}} : mk(); const Y& r = Y{k ? mk() : Y{}})
 }

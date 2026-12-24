@@ -28,6 +28,18 @@ use crate::Sema;
 mod gsl;
 mod lifetime;
 
+/// The source of a class prvalue's result object ([`Sema::result_object`]).
+enum ResultObject {
+    /// A temporary that is bound.
+    Bound,
+    /// The object of the operand.
+    Of(ExprId),
+    /// The object of the arm that is evaluated.
+    Arms([ExprId; 2]),
+    /// The expression creates it.
+    Own,
+}
+
 impl Sema<'_, '_> {
     /// Temporary materialization ([conv.rval]) of the prvalue `e` as a
     /// glvalue of type `ty` (an lvalue if `lvalue_ref`): the
@@ -127,6 +139,7 @@ impl Sema<'_, '_> {
         // twice (`S{tl}` with `TL::operator S()`, CWG2327, WP-811;
         // `Y{Y{}}`, WP-5995).
         if self.result_object_bound(e) {
+            self.bind_unbound_arms(e);
             return e;
         }
         // [dcl.type.decltype]/2: a call operand of `decltype` makes no
@@ -156,62 +169,97 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the result object of the class prvalue `e` is a temporary
-    /// that is bound already. A prvalue that only passes its result object
-    /// on ([basic.lval]/2, [dcl.init.general]/16.6.1: from C++17 on a
-    /// prvalue of the class initializes the object itself) is followed to
-    /// the operand that creates the object; these are the forms codegen
-    /// emits into the same slot (`agg_visit`). For a conditional operator
-    /// one bound operand is enough: each operand's temporary is bound where
-    /// it is built.
-    ///
-    /// A `ConstantExpr` is not followed: the value of an immediate
-    /// invocation is stored without running its operand, so the binding
-    /// inside it destroys nothing.
+    /// that is bound already, at the operand that creates it
+    /// ([`Sema::result_object`]); of a conditional operator, whether one
+    /// arm's object is.
     fn result_object_bound(&self, e: ExprId) -> bool {
-        let ex = &self.ast.exprs;
         let mut stack = self.take_walk_stack(e);
         let mut bound = false;
         while let Some(x) = stack.pop() {
-            match ex.get(x).kind() {
-                ExprKind::CXXBindTemporaryExpr => {
+            match self.result_object(x) {
+                ResultObject::Bound => {
                     bound = true;
                     break;
                 }
-                ExprKind::ParenExpr => stack.push(ex.operand(x)),
-                k if k.is_cast()
-                    && matches!(
-                        ex.cast_kind(x),
-                        CastKind::NoOp
-                            | CastKind::ConstructorConversion
-                            | CastKind::UserDefinedConversion
-                    ) =>
-                {
-                    stack.push(ex.operand(x));
-                }
-                ExprKind::UnaryOperator if ex.unary_op(x) == UnaryOp::Extension => {
-                    stack.push(ex.operand(x));
-                }
-                ExprKind::BinaryOperator if ex.binary_op(x) == BinaryOp::Comma => {
-                    stack.push(ex.operands(x)[1]);
-                }
-                ExprKind::ConditionalOperator => stack.extend(ex.cond_arms(x)),
-                ExprKind::BinaryConditionalOperator => {
-                    let [_, _, a, b] = ex.binary_conditional_operands(x, &self.ast.lists);
-                    stack.extend([a, b]);
-                }
-                ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
-                    stack.extend(ex.selected_operand(x));
-                }
-                ExprKind::CompoundLiteralExpr => stack.push(ex.compound_literal_init(x)),
-                ExprKind::CXXRewrittenBinaryOperator => stack.push(ex.rewritten_semantic(x)),
-                ExprKind::CoawaitExpr | ExprKind::CoyieldExpr => {
-                    stack.extend(ex.coawait_parts(x, &self.ast.lists).map(|p| p.resume));
-                }
-                _ => {}
+                ResultObject::Of(y) => stack.push(y),
+                ResultObject::Arms(arms) => stack.extend(arms),
+                ResultObject::Own => {}
             }
         }
         self.put_walk_stack(stack);
         bound
+    }
+
+    /// Binds each arm of the conditional operators that `e` passes the
+    /// result object of on whose object is not bound while another arm's
+    /// is (`Y{c ? ce() : mk()}` with a `consteval` `ce`): no node around
+    /// `e` can destroy the object of one arm only (WP-5995).
+    fn bind_unbound_arms(&mut self, e: ExprId) {
+        let mut stack = vec![(e, None)];
+        while let Some((x, arm)) = stack.pop() {
+            match self.result_object(x) {
+                ResultObject::Bound => {}
+                ResultObject::Of(y) => stack.push((y, arm)),
+                ResultObject::Arms(arms) => {
+                    stack.extend([1, 0].map(|i| (arms[i], Some((x, i, arms[i])))));
+                }
+                ResultObject::Own => {
+                    let Some((cond, i, old)) = arm else { continue };
+                    let new = self.maybe_bind_temporary(old);
+                    if new != old {
+                        self.ast.exprs.set_cond_arm(&mut self.ast.lists, cond, i, new);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where the result object of the class prvalue `x` comes from. A
+    /// prvalue that only passes its result object on ([basic.lval]/2,
+    /// [dcl.init.general]/16.6.1: from C++17 on a prvalue of the class
+    /// initializes the object itself) names the operand that creates the
+    /// object; these are the forms codegen emits into the same slot
+    /// (`agg_visit`).
+    ///
+    /// A `ConstantExpr` does not: the value of an immediate invocation is
+    /// stored without running its operand, so the binding inside it
+    /// destroys nothing.
+    fn result_object(&self, x: ExprId) -> ResultObject {
+        let ex = &self.ast.exprs;
+        match ex.get(x).kind() {
+            ExprKind::CXXBindTemporaryExpr => ResultObject::Bound,
+            ExprKind::ParenExpr => ResultObject::Of(ex.operand(x)),
+            k if k.is_cast()
+                && matches!(
+                    ex.cast_kind(x),
+                    CastKind::NoOp
+                        | CastKind::ConstructorConversion
+                        | CastKind::UserDefinedConversion
+                ) =>
+            {
+                ResultObject::Of(ex.operand(x))
+            }
+            ExprKind::UnaryOperator if ex.unary_op(x) == UnaryOp::Extension => {
+                ResultObject::Of(ex.operand(x))
+            }
+            ExprKind::BinaryOperator if ex.binary_op(x) == BinaryOp::Comma => {
+                ResultObject::Of(ex.operands(x)[1])
+            }
+            ExprKind::ConditionalOperator => ResultObject::Arms(ex.cond_arms(x)),
+            ExprKind::BinaryConditionalOperator => {
+                let [_, _, a, b] = ex.binary_conditional_operands(x, &self.ast.lists);
+                ResultObject::Arms([a, b])
+            }
+            ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
+                ex.selected_operand(x).map_or(ResultObject::Own, ResultObject::Of)
+            }
+            ExprKind::CompoundLiteralExpr => ResultObject::Of(ex.compound_literal_init(x)),
+            ExprKind::CXXRewrittenBinaryOperator => ResultObject::Of(ex.rewritten_semantic(x)),
+            ExprKind::CoawaitExpr | ExprKind::CoyieldExpr => ex
+                .coawait_parts(x, &self.ast.lists)
+                .map_or(ResultObject::Own, |p| ResultObject::Of(p.resume)),
+            _ => ResultObject::Own,
+        }
     }
 
     /// The destructor checks of a temporary of class `class` (type `ty`)
