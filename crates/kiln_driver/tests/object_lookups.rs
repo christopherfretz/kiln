@@ -615,6 +615,7 @@ fn respelled(
 #[test]
 fn a_new_first_name_is_looked_up_in_the_rows() {
     use RequalReason::{DependentMemberQualifier, NoEvidence, ObjectClassLookup};
+    type Edit<'a> = (&'a str, u8, &'a [&'a str], bool);
     let ok: Result<(), RequalReason> = Ok(());
     let program = |class: &str, object: &str, calls: &str| {
         first_names(&format!(
@@ -633,7 +634,6 @@ int main() { return S<char>().f(); }",
         "template <class T> int g(T t) { return t.::acme::In::IB::m(); }
 int main() { return g(Der()); }",
     );
-    type Edit<'a> = (&'a str, u8, &'a [&'a str], bool);
     let to_acme: Edit<'_> = ("In", 1, &["acme", "In"], false);
     let unroot: Edit<'_> = ("In", 2, &["acme", "In"], false);
     let hides = Err(ObjectClassLookup);

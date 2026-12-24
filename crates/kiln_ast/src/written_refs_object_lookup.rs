@@ -527,6 +527,7 @@ impl Ast {
     /// under the same spelling (a closure, an unnamed or internal type), or
     /// two specializations of the site print alike. A row without a key
     /// still counts: it can only not be compared between units.
+    #[expect(clippy::disallowed_methods, reason = "position: object-lookup row key")]
     pub fn object_lookup_keys(
         &self,
         sm: &SourceManager,
@@ -550,13 +551,13 @@ impl Ast {
         let mut users: FxHashMap<String, u32> = FxHashMap::default();
         for r in &site.rows {
             let spec = self.first(r.spec);
-            if !specs.contains_key(&spec) {
+            specs.entry(spec).or_insert_with(|| {
                 let args = self.stable_spec_args(r.spec);
                 if let Some(args) = &args {
                     *users.entry(args.clone()).or_default() += 1;
                 }
-                specs.insert(spec, args);
-            }
+                args
+            });
         }
         let unique = |args: &String| users.get(args) == Some(&1);
         site.rows.iter().map(|r| specs[&self.first(r.spec)].clone().filter(unique)).collect()
