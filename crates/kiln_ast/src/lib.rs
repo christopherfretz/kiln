@@ -40,6 +40,8 @@ pub mod ids;
 pub mod journal;
 pub mod lambda;
 mod layout_sugar;
+pub mod lexical_lists;
+pub mod lexical_text;
 pub mod linkage;
 pub mod lists;
 pub mod lookup;
