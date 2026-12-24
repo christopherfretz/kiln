@@ -154,16 +154,7 @@ fn image_carries_member_definition_attributes() {
     // One target for the module and its importer: another is refused.
     let target = "--target=x86_64-unknown-linux-gnu";
     ok(&d, &[target, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
-    let args = [
-        "-v",
-        target,
-        "-fmodule-file=m=m.pcm",
-        "-S",
-        "-emit-llvm",
-        "u.cpp",
-        "-o",
-        "u.ll",
-    ];
+    let args = ["-v", target, "-fmodule-file=m=m.pcm", "-S", "-emit-llvm", "u.cpp", "-o", "u.ll"];
     let mut irs = Vec::new();
     for (flag, image) in [("-fkiln-bmi-image", true), ("-fno-kiln-bmi-image", false)] {
         let stderr = ok(&d, &[&[flag][..], &args].concat());
