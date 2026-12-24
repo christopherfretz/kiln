@@ -2795,8 +2795,9 @@ lookup on the edited program `P'`:
   recorded `R-value` (`Sema::with_oven<R: EvalAnswer>`, sealed via private
   `sealed::Sealed` supertrait; `()` and stub answers `PreparedStub`/`FrameObject`
   record only that a call happened, while `Scalar::Reflection` values project
-  under `R` with only unpopulated Oven-only `DataMemberSpec` and
-  base-specifier/unattached `Annotation` failing closed as `ReferentUnmapped`),
+  under `R`, a base-specifier or unattached `Annotation` and a
+  `DataMemberSpec` without a description (none after a finished parse)
+  failing closed as `ReferentUnmapped`),
   `R-layout` (sealed `SealedLayoutCache` + type traits + `offsetof`, enforced
   with zero bypasses by `xtask/src/layout_lint.rs`), and `R-sat` (sealed
   `SealedSatCache`), stored-value equality (`Var` constant init, `EnumConstant`
