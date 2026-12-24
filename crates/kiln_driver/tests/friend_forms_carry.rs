@@ -1535,6 +1535,119 @@ fn friend_after_block_declaration_chain_survives_pch_and_module() {
     }
 }
 
+/// [basic.link]/8 (WP-6014): the friend `Holder<int>` instantiates redeclares
+/// the block-scope declaration of a body that was instantiated before the class
+/// was complete, for each way to declare the function around the block; where
+/// nothing completes the class, nothing is joined. Direct, through a
+/// precompiled header and through a module; the answer of the builtin and the
+/// warning that the function is not defined, which follow the chain, also for a
+/// target with another `char`.
+#[test]
+fn friend_instantiated_after_the_body_joins_its_block_declaration() {
+    let dir = scratch("friend-after-early-body");
+    // Each row: the declarer of `run`, the call, and the chain with the class
+    // completed and without. The declarations are, in dump order, the pattern's
+    // block-scope one, the instantiated body's, the friend in the template and
+    // the instantiated friend. The dump does not print a lambda's instantiated
+    // call operator, so the friend there names an id without a line (`?`); a
+    // plain function has one body only; a template with a written return type is
+    // instantiated last, and its block-scope declaration redeclares the friend.
+    let template = (&["-", "-", "-", "1"][..], &["-", "-", "-"][..]);
+    let declarers = [
+        (
+            "inline constexpr auto run = [](auto) { BODY };",
+            "run(1)",
+            (&["-", "-", "?"][..], &["-", "-"][..]),
+        ),
+        ("template <class U> constexpr auto run(U) { BODY }", "run(1)", template),
+        ("constexpr auto run(auto) { BODY }", "run(1)", template),
+        (
+            "template <class U> struct Runner { constexpr auto go(U) const { BODY } };",
+            "Runner<int>{}.go(1)",
+            template,
+        ),
+        (
+            "template <class U> constexpr auto run(U u) {\n\
+             struct Local { constexpr auto go(U) const { BODY } };\nreturn Local{}.go(u); }",
+            "run(1)",
+            template,
+        ),
+        (
+            "inline constexpr auto run(int) { BODY }",
+            "run(1)",
+            (&["-", "-", "0"][..], &["-", "-"][..]),
+        ),
+        (
+            "template <class U> constexpr int run(U) { BODY }",
+            "run(1)",
+            (&["-", "3", "-", "-"][..], template.1),
+        ),
+    ];
+    let body = "constexpr int ready(Token);\n\
+                return __builtin_constant_p(ready(Token{})) ? 50 : 7;";
+    for (declarer, call, (joined, apart)) in declarers {
+        let header = format!(
+            "struct Token {{}};\n{}\nconstexpr int size = sizeof({call});\n\
+             template <class T> struct Holder {{\n\
+             friend constexpr int ready(Token) {{ return 1; }} }};\n\
+             int accept(...);\nnamespace shop {{ int accept(const Holder<int> &); }}\n",
+            declarer.replace("BODY", body)
+        );
+        std::fs::write(dir.join("p.h"), &header).unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport extern \"C++\" {{\n{header}}}\n"),
+        )
+        .unwrap();
+        let layouts = [("shop", joined, "ret i32 50\n"), ("depot", apart, "ret i32 7\n")];
+        for (space, ..) in layouts {
+            let user = format!(
+                "namespace {space} {{ struct Item {{ int v; }}; }}\n\
+                 constexpr int pick = sizeof(accept({space}::Item{{}}));\n\
+                 int main() {{ return {call}; }}\n"
+            );
+            std::fs::write(dir.join(format!("{space}.cpp")), &user).unwrap();
+            std::fs::write(dir.join(format!("m-{space}.cpp")), format!("import m;\n{user}"))
+                .unwrap();
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let run = |args: &[&str]| {
+                let (code, out, err) = kiln(&dir, &[&["-std=c++20", compat], args].concat());
+                assert_eq!(code, 0, "{err}");
+                (out, err)
+            };
+            run(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+            run(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+            for (space, want, answer) in layouts {
+                let user = format!("{space}.cpp");
+                let importer = format!("m-{space}.cpp");
+                for args in [
+                    ["-include", "p.h", &user],
+                    ["-include-pch", "p.pch", &user],
+                    ["-fmodule-file=m=m.pcm", "-fkiln-bmi-image", &importer],
+                    ["-fmodule-file=m=m.cppm", "-fkiln-bmi-image", &importer],
+                ] {
+                    let dump = ["-fsyntax-only", "-fdump-ast=ids,all-files"];
+                    let (out, err) = run(&[&dump[..], &args[..]].concat());
+                    assert_eq!(
+                        err.contains("snapshot-timing: restore"),
+                        args[0] == "-include-pch",
+                        "{err}"
+                    );
+                    let what = format!("{declarer} {compat} {args:?}");
+                    assert_eq!(function_chains(&out, &["ready"]), want, "{what}\n{out}");
+                }
+                for target in [&[][..], &["--target=aarch64-linux-gnu", "-funsigned-char"][..]] {
+                    let emit = ["-S", "-emit-llvm", "-o", "-", "-include", "p.h", &user];
+                    let (out, err) = run(&[target, &emit[..]].concat());
+                    assert!(out.contains(answer), "{declarer} {compat} {target:?}\n{out}");
+                    assert_eq!(err.contains("is not defined"), space == "depot", "{err}");
+                }
+            }
+        }
+    }
+}
+
 /// The same with the friends in a module read from its declaration image and
 /// the block-scope declaration in the importer, and the reverse: a block-scope
 /// declaration attached to the module is another entity ([module.unit]/7,
