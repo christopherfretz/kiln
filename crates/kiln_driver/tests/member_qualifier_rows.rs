@@ -144,7 +144,7 @@ fn rows_equal_the_entries_of_a_concrete_object() {
         (
             "member_class_without_base",
             format!(
-                "template <class T> struct A {{ struct N : D {{}}; int g(N &n) {{ return n.{q}; }} }}; int u(A<D> a, A<D>::N n) {{ return a.g(n); }}"
+                "template <class T> struct A {{ struct N : D {{}} n; int g() {{ return n.{q}; }} }}; int u = A<D>{{}}.g();"
             ),
         ),
         (
