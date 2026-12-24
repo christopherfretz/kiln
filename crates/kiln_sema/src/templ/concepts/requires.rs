@@ -7,7 +7,7 @@
 
 use kiln_ast::decl::ParamData;
 use kiln_ast::expr::{ExprDeps, ValueCategory};
-use kiln_ast::ids::{ArgListId, RawId};
+use kiln_ast::ids::{ArgListId, LambdaId, RawId};
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
@@ -293,9 +293,13 @@ impl Substituter<'_, '_, '_> {
     /// new parameters: no retained level of theirs is the guide's
     /// ([`Substituter::for_guide`]). A requires-expression a guide's
     /// deduced argument names is left there too when it stands for a copy
-    /// ([`Self::is_copied_requires`]).
+    /// ([`Self::is_copied_requires`]), and so is one with a
+    /// lambda-expression ([`Self::requires_holds_lambda`]), which a guide
+    /// cannot substitute whole yet (WP-6139).
     fn can_defer_requires(&self, e: ExprId) -> bool {
-        (!self.whole_requires || (self.deduced_arg && self.is_copied_requires(e)))
+        (!self.whole_requires
+            || (self.deduced_arg && self.is_copied_requires(e))
+            || self.requires_holds_lambda(e))
             && (self.pack_index.is_some()
                 || !self.sema.ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK))
     }
@@ -314,6 +318,20 @@ impl Substituter<'_, '_, '_> {
             .deferred_requires
             .values()
             .any(|d| ast.exprs_equivalent(e, d.pattern))
+    }
+
+    /// Whether a lambda-expression stands anywhere in requires-expression
+    /// `e`: one whose closure type is declared in the body, directly or in
+    /// a nested requires-expression or lambda-expression.
+    fn requires_holds_lambda(&self, e: ExprId) -> bool {
+        let ast = &self.sema.ast;
+        let Some(body) = ast.requires_of(e).map(|r| r.body) else { return false };
+        let lambdas = &ast.exprs.lambdas;
+        (1..=u32::try_from(lambdas.len()).unwrap_or(u32::MAX)).any(|i| {
+            let closure = lambdas.get(LambdaId::new(i)).closure;
+            std::iter::successors(ast.decls.get(closure).ctx(), |&c| ast.decls.get(c).ctx())
+                .any(|c| c == body)
+        })
     }
 
     /// A copy of pattern `e` (requirements `rq`), value-dependent, recorded

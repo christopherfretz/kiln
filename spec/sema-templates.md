@@ -7734,6 +7734,63 @@ keeps it at every level. Tests:
 `.../{p1-guide,p3-alias-guide}-constructor-unsatisfied-atom-run.cpp`,
 `.../p3-alias-guide-concept-normal-form-run.cpp`. WP-5676.
 
+The clause of a constructor may name the constructor's parameters. In an
+alias guide formed from that constructor's guide they become the alias
+guide's own, position by position; a parameter pack the alias's arguments
+expand (`G(T... a)` through `using A = G<Q, char>`) becomes the list of its
+elements (`Sema::map_guide_params`). A constructor's guide is formed in the
+scope of its class and not at the use (`in_inst_context`), and the clause
+of an alias guide is substituted as a pattern
+(`Sema::substituted_lambda_always_dependent`): a lambda-expression in the
+clause stays dependent also when the deduction is an unevaluated operand
+(spec/sema-lambda.md §9). Tests:
+`over.match.class.deduct/p3-alias-guide-constructor-parameter-{clause,requirement}-run.cpp`,
+`.../p1-guide-constructor-clause-lambda-unevaluated-run.cpp`. WP-5676.
+
+A requires-expression that an instantiation left waiting (§8.5) can reach
+an alias template's guide in two ways: `M<Y>` leaves `requires { requires
+sizeof(T) == 2; requires sizeof(O) == 1; }` of `template <class T> using A =
+G<T, ...>` waiting for `T`, with the levels of `M<Y>` saved beside the copy.
+
+- With its levels, where the guide substitutes the expression that holds the
+  copy: the type of a constant template parameter, a constraint. The guide
+  substitutes the copy whole.
+- As a deduced argument. Those are canonical, and the canonical form of the
+  copy is its pattern's: the levels are lost, and `O` would read `T`'s
+  argument. So an expression equivalent to the pattern of a copy
+  (`Substituter::is_copied_requires`; not the copy alone, as the expression
+  profiled first stands for all equivalent ones) is left as its pattern
+  again, as outside a guide, and what it holds with it.
+
+When the type of the chosen guide is still dependent, though neither the
+placeholder nor an argument is, kiln reports `sema_ctad_copied_requires`
+("kiln: internal error: class template argument deduction through 'M<Y>::A'
+meets a requires-expression that waits for template arguments (not
+implemented)"). It prints in a SFINAE context too (`is_sfinae_report`), so
+no other overload is chosen for it; in a template the type stays dependent
+and the error comes with the instantiation. A deduction whose type does not
+need the enclosing argument is right: the first requirement fails for `T`,
+or a written guide is chosen. Tests:
+`over.match.class.deduct/p3-alias-guide-waiting-copy{-run,-wp5676b,-equivalent-wp5676b}.cpp`,
+`.../p3-alias-guide-requires-expression-levels-run.cpp`. WP-5676.
+
+**Not covered:**
+
+- The type `M<Y>::A` deduces when it needs the enclosing argument of such a
+  copy: the internal error above, for a valid program. WP-6138.
+- A copy in the class's constraint, where the type does not show it:
+  `template <class T, class F> requires F::v struct G` through `template
+  <class T> using A = G<T, Yes<requires { requires sizeof(T) == 2; requires
+  sizeof(O) == 1; }>>`, or the same as the default argument of a `bool`
+  parameter that is the constraint. The guide is never viable, so another
+  overload is chosen without a diagnostic. WP-6138, pinned by
+  `.../p3-alias-guide-waiting-copy-constraint-wp6138.cpp`.
+- A constructor's clause that names a parameter pack which the alias's
+  arguments expand to several parameters with a pack among them (`G(T... a)
+  requires (sizeof...(a) == 3)` through `template <class... Q> using A =
+  G<char, Q...>`): "atomic constraint is still value-dependent after
+  substitution"; in a SFINAE context the guide is not viable. WP-6138.
+
 **Aggregate candidate with packs (WP-1506).** In the aggregate
 deduction candidate ([over.match.class.deduct]/1.5) an element whose
 type is a pack expansion that is not the last element corresponds to no
@@ -9531,7 +9588,17 @@ default argument of a constructor template of a member class template (an
 error in the requirement is one of the guide, as in both clangs; GCC 16.1
 accepts) and in an alias template's guide (`using A = G<int, U>`: as both
 clangs do for a clause in the template head; they keep a trailing clause
-unsubstituted, which WP-5702 is to follow). clang 19/22 substitute the later requirements early
+unsubstituted, which WP-5702 is to follow). Two requires-expressions are
+left waiting in a guide too: one equivalent to the pattern of a copy, in a
+deduced argument (§6.6), and one with a lambda-expression anywhere in it,
+whose closure type is declared in the requires-expression's body
+(`Substituter::requires_holds_lambda`), because a guide cannot substitute a
+lambda-expression whole. For a guide of a class template
+its check then has every argument
+(`.../p1-guide-requirement-lambda-run.cpp`); the type an alias template's
+guide deduces keeps it, the internal error of §6.6 (WP-6139,
+`.../p3-alias-guide-requirement-lambda-wp5676c.cpp`).
+clang 19/22 substitute the later requirements early
 and reject; GCC 16.1 agrees with the text (and rejects these lambdas in
 a pack expansion). Tests:
 `expr.prim.req.general/p5-generic-lambda-requirement-order{,-reject}.cpp`,
