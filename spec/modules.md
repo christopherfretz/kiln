@@ -6310,9 +6310,18 @@ verdicts of the declarations: bits 24, 25 and 26 of a variable's specifiers
 §25.1, §25.5 for what an importer does with each), and in its
 evaluation word bit 31 with a constant's index for an initializer that is not
 constant and folded to that value there (`VarEval::folded`). An importer does
-not take a verdict again, with one exception. The image holds no value of a
-class object or an array. A module whose variable is not constant and folded to
-one has no image. A variable that is constant with such a value is written as
+not take a verdict again where that could change it, with one exception. The
+image holds the values of arithmetic and enumeration types and null, no other,
+and not the verdict on a variable template specialization or static data member
+that the module instantiated. A module whose variable is not constant and folded
+to another value has no image. Nor has one with a constant of `_Complex` or
+vector type, or an instantiated variable, whose initializer reaches something
+defined after the variable or not at all in the unit: an evaluation in the
+importer could give another answer ("a complex or vector constant whose
+initializer reaches something defined after it or not at all", "an instantiated
+variable whose ..."). Where it cannot, the importer evaluates again. The
+exception is any other constant without a form in the image: of class or array
+type, a reference, a pointer or a pointer to member. It is written as
 not evaluated, and the importer evaluates its initializer again on use, with
 what the importer has declared by then. So with `extern "C++" extern const int
 v;` and `inline const S s = {__builtin_constant_p(v) ? 1 : 3};` in the module,

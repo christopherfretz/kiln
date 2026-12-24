@@ -3487,7 +3487,13 @@ impl Writer<'_, '_, '_> {
                 }
             }
             // An aggregate value is recomputed by the importer on use.
-            VarEvalState::Value(c) => self.cnst(c)?.unwrap_or(NONE),
+            VarEvalState::Value(c) => match self.cnst(c)? {
+                Some(c) => c,
+                None if self.complex_or_vector(d) && self.verdict_can_change(d) => {
+                    return Err(super::specinit::LATE_COMPLEX);
+                }
+                None => NONE,
+            },
             VarEvalState::Evaluating => return Err("a variable under evaluation"),
         };
         let local_index = vd.local_index;

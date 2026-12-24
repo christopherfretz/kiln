@@ -221,7 +221,7 @@ fn a_read_has_no_value() {
 /// is defined; whether g++ 13 and 16.1 accept it too. clang 19 and 22 accept
 /// each form, and reject it after a read of `n` that comes before the
 /// definition of `v` (docs/status/deviations.md).
-const REJECTED: [(&str, &str, &str, bool); 21] = [
+const REJECTED: [(&str, &str, &str, bool); 23] = [
     ("array", "int a[n];", FILE_VLA, false),
     ("typedef", "typedef int A[n];", FILE_VLA, false),
     ("alias", "using A = int[n];", FILE_VLA, false),
@@ -248,6 +248,8 @@ const REJECTED: [(&str, &str, &str, bool); 21] = [
     ),
     ("designator", "int a[9] = {[n] = 1};", NOT_ICE, false),
     ("local_designator", "int f() { int l[9] = {[n] = 1}; return l[5]; }", NOT_ICE, false),
+    ("bit_int", "_BitInt(n) x;", NOT_ICE, false),
+    ("local_bit_int", "int f() { _BitInt(n) l = 3; return (int)l; }", NOT_ICE, false),
     // Accepted by g++ too (WP-6105).
     ("empty_list", "int f() { int l[n] = {}; return l[0]; }", INITIALIZED_VLA, true),
     ("list", "int f() { int l[n] = {1, 2}; return l[1]; }", INITIALIZED_VLA, true),

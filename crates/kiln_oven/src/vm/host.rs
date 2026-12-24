@@ -49,6 +49,7 @@ impl Oven {
         let speculative = match self.host.mode {
             HostMode::Silent => {
                 self.host.refused = true;
+                self.host.stopped = true;
                 return Err(Fault::Quiet);
             }
             HostMode::Speculative => true,

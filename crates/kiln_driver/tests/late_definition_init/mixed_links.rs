@@ -1,0 +1,257 @@
+//! Two object files that define the same variable, one by kiln and one by the
+//! clang of the level (spec/ast.md §25.1, WP-5804): whichever the linker
+//! keeps, both read the value. The initializer needs something defined only
+//! after the variable, and `v` is each unit's own, so nothing else tells the
+//! two objects apart.
+
+use std::path::Path;
+use std::process::Command;
+
+use super::final_verdict::{LEVELS, kiln, ok};
+use super::scratch;
+
+const LEVEL_CLANG: [(&str, &str); 2] = [(LEVELS[0], "clang++-22"), (LEVELS[1], "clang++-19")];
+const V: &str = "namespace { extern const int v; }\n";
+const V4: &str = "\nnamespace { extern const int v = 4; }\n";
+
+/// The name, the declarations between those of `v`, and the expression that
+/// both units read. It is 5.
+const FORMS: [(&str, &str, &str); 25] = [
+    // An element of an array completed later: started, as in clang.
+    ("element_local", "inline int &g() { static int m = w[1]; return m; }", "g()"),
+    ("element_inline", "inline int m = w[1];", "m"),
+    ("element_thread_local", "inline thread_local int m = w[1];", "m"),
+    // A read before the definition of `v` makes clang start the variable, and
+    // where it does not clang has data. Which reads do depends on much.
+    ("thread_read", "inline thread_local const int m = v + 1; static int q = m;", "m"),
+    ("thread_condition", "inline thread_local const int m = v + 1; static int q = m ? 1 : 2;", "m"),
+    ("thread_in_function", "inline thread_local const int m = v + 1; int Q() { return m; }", "m"),
+    (
+        "thread_in_inline",
+        "inline thread_local const int m = v + 1; inline int q() { return m; }",
+        "m",
+    ),
+    (
+        "thread_address",
+        "inline thread_local const int m = v + 1; inline const int *q() { return &m; }",
+        "m",
+    ),
+    ("thread_size", "inline thread_local const int m = v + 1; static int q = sizeof(m);", "m"),
+    (
+        "thread_discarded",
+        "inline thread_local const int m = v + 1; inline void q() { (void)m; }",
+        "m",
+    ),
+    ("thread_unread", "inline thread_local const int m = v + 1;", "m"),
+    ("thread_variable", "inline thread_local int m = v + 1;", "m"),
+    (
+        "thread_pointer",
+        "inline int a[9]; inline thread_local int *const m = a + v; static int *q = m;",
+        "int(m - a) + 1",
+    ),
+    (
+        "thread_member",
+        "struct C { static inline thread_local const int m = v + 1; }; static int q = C::m + 1;",
+        "C::m",
+    ),
+    (
+        "thread_template_member",
+        "template <class T> struct C { static thread_local const int m; };\n\
+         template <class T> thread_local const int C<T>::m = v + 1; static int q = C<int>::m;",
+        "C<int>::m",
+    ),
+    (
+        "thread_template",
+        "template <class T> thread_local const int m = v + 1; static int q = m<int>;",
+        "m<int>",
+    ),
+    (
+        "thread_class",
+        "struct P { int n; constexpr P(int x) : n(x) {} };\n\
+         inline thread_local const P m = P(v + 1); static int q = m.n;",
+        "m.n",
+    ),
+    // A call without side effects is data in clang, one with them starts.
+    ("call_builtin", "inline thread_local int m = v + __builtin_constant_p(v);", "m"),
+    ("call_expect", "inline thread_local int m = __builtin_expect(v, 4) + 1;", "m"),
+    (
+        "call_const",
+        "__attribute__((const)) constexpr int c(int x) { return x + 1; }\n\
+         inline thread_local int m = c(v);",
+        "m",
+    ),
+    (
+        "call_pure",
+        "__attribute__((pure)) constexpr int c(int x) { return x + 1; }\n\
+         inline thread_local int m = c(v);",
+        "m",
+    ),
+    (
+        "call_pure_argument",
+        "static int n; __attribute__((pure)) constexpr int c(int x) { return x + 1; }\n\
+         inline thread_local int m = c(v + n++);",
+        "m",
+    ),
+    ("call", "constexpr int c(int x) { return x + 1; }\ninline thread_local int m = c(v);", "m"),
+    // A reference is folded where clang emits it too.
+    (
+        "reference",
+        "inline int a[2] = {5, 6};\n__attribute__((always_inline)) inline int &g() {\n\
+         static int &m = a[v - 4]; return m; }",
+        "g()",
+    ),
+    ("reference_thread", "inline int a[2] = {5, 6}; inline thread_local int &m = a[v - 4];", "m"),
+];
+
+/// Runs `compiler` in `dir`; `None` where there is no such compiler.
+fn run(dir: &Path, compiler: &str, args: &[&str]) -> Option<()> {
+    let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let exe = if compiler == "kiln++" { &kiln } else { Path::new(compiler) };
+    let o = Command::new(exe).current_dir(dir).args(args).output().ok()?;
+    assert!(o.status.success(), "{compiler} {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    Some(())
+}
+
+const MAIN: &str = "extern \"C\" int printf(const char *, ...);\nint one();\nint two();\n\
+    int main() { int a = one(); printf(\"%d %d\\n\", a, two()); }\n";
+
+fn write_units(dir: &Path, header: &str, read: &str) {
+    let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    w("h.h", header);
+    w("one.cpp", &format!("#define Q q1\n#include \"h.h\"\nint one() {{ return {read}; }}\n"));
+    w("two.cpp", &format!("#define Q q2\n#include \"h.h\"\nint two() {{ return {read}; }}\n"));
+}
+
+/// What the program of `objects` prints, linked in this order; a crash is
+/// text too.
+fn printed(dir: &Path, objects: &[&str]) -> String {
+    run(dir, "kiln++", &[objects, &["-o", "a.exe"]].concat()).unwrap();
+    let o = Command::new(dir.join("a.exe")).output().unwrap();
+    if o.status.success() {
+        String::from_utf8(o.stdout).unwrap().trim_end().to_owned()
+    } else {
+        format!("{}", o.status)
+    }
+}
+
+/// `one` by kiln and `two` by clang, in both link orders.
+#[test]
+fn both_objects_read_the_value() {
+    let mut wrong = Vec::new();
+    for (name, form, read) in FORMS {
+        let dir = scratch::scratch(&format!("mixed_links_{name}"));
+        let w = if name.starts_with("element") {
+            (
+                "namespace { extern const int w[]; }\n",
+                "\nnamespace { extern const int w[] = {4, 5}; }\n",
+            )
+        } else {
+            (V, V4)
+        };
+        write_units(&dir, &format!("{}{form}{}", w.0, w.1), read);
+        std::fs::write(dir.join("main.cpp"), MAIN).unwrap();
+        run(&dir, "kiln++", &["-c", "main.cpp", "-o", "main.o"]).unwrap();
+        for (level, clang) in LEVEL_CLANG {
+            for o in ["-O0", "-O2"] {
+                let flags = ["-std=c++20", "-w", o, "-c"];
+                run(&dir, "kiln++", &[&flags[..], &[level, "one.cpp", "-o", "k.o"]].concat());
+                let c = run(&dir, clang, &[&flags[..], &["two.cpp", "-o", "c.o"]].concat());
+                if c.is_none() {
+                    eprintln!("skipping: {clang} not found");
+                    continue;
+                }
+                for order in [["main.o", "k.o", "c.o"], ["main.o", "c.o", "k.o"]] {
+                    let got = printed(&dir, &order);
+                    if got != "5 5" {
+                        wrong.push(format!("{name} {level} {o} {order:?}: {got}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The destructor of an object that a thread made runs once, whichever
+/// object file the linker keeps.
+#[test]
+fn a_destructor_runs_once() {
+    let header = format!(
+        "extern int dead;\nstruct D {{ int n; constexpr D(int x) : n(x) {{}} ~D() {{ ++dead; }} }};\n\
+         {V}inline thread_local const D m = D(v + 1); static int q = m.n;{V4}"
+    );
+    let main = "extern \"C\" int printf(const char *, ...);\n\
+        extern \"C\" int pthread_create(unsigned long *, const void *, void *(*)(void *), void *);\n\
+        extern \"C\" int pthread_join(unsigned long, void **);\n\
+        int one(); int two(); int dead, sum;\n\
+        void *run(void *) { sum = one() * 10 + two(); return nullptr; }\n\
+        int main() { unsigned long t; pthread_create(&t, nullptr, run, nullptr);\n\
+        pthread_join(t, nullptr); printf(\"%d %d\\n\", sum, dead); }\n";
+    let dir = scratch::scratch("mixed_links_destructor");
+    write_units(&dir, &header, "m.n");
+    std::fs::write(dir.join("main.cpp"), main).unwrap();
+    run(&dir, "kiln++", &["-c", "main.cpp", "-o", "main.o"]).unwrap();
+    for (level, clang) in LEVEL_CLANG {
+        for o in ["-O0", "-O2"] {
+            let flags = ["-std=c++20", "-w", o, "-c"];
+            run(&dir, "kiln++", &[&flags[..], &[level, "one.cpp", "-o", "k.o"]].concat());
+            if run(&dir, clang, &[&flags[..], &["two.cpp", "-o", "c.o"]].concat()).is_none() {
+                eprintln!("skipping: {clang} not found");
+                continue;
+            }
+            for order in [["main.o", "k.o", "c.o"], ["main.o", "c.o", "k.o"]] {
+                let args = [&order[..], &["-pthread"]].concat();
+                assert_eq!(printed(&dir, &args), "55 1", "{level} {o} {order:?}");
+            }
+        }
+    }
+}
+
+/// The form of such a `thread_local` variable, for both targets: data, a
+/// guard that says "started" in the variable's comdat, and a wrapper that
+/// runs a start another object file has. One whose value is known at its
+/// declaration keeps clang's form.
+#[test]
+fn a_thread_local_known_late_is_guarded() {
+    let dir = scratch::scratch("mixed_links_form");
+    let text = format!(
+        "{V}inline thread_local const int m = v + 1;{V4}int u() {{ return m; }}\n\
+         const int *p() {{ return &m; }}\n\
+         inline thread_local const int k = 7;\nint w() {{ return *&k; }}\n"
+    );
+    std::fs::write(dir.join("a.cpp"), text).unwrap();
+    for level in LEVELS {
+        for target in ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-unknown-linux-gnu"] {
+            let args = ["-std=c++20", "-w", level, "-S", "-emit-llvm", "-o", "-", "a.cpp", target];
+            let (ir, _) = ok(&dir, &args);
+            let line = |start: &str| {
+                let mut all = ir.lines().filter(|l| l.starts_with(start));
+                let l = all.next().unwrap_or_else(|| panic!("{level} {target} {start}: {ir}"));
+                assert!(all.next().is_none(), "{level} {target} {start}: twice");
+                l
+            };
+            let of = format!("{level} {target}");
+            assert!(line("@m = ").contains("thread_local constant i32 5, comdat, align 4"), "{of}");
+            let guard = line("@_ZGV1m = ");
+            assert!(
+                guard.contains("thread_local global i64 1, comdat($m), align 8"),
+                "{of}: {guard}"
+            );
+            assert!(line("@llvm.used = ").contains("@_ZGV1m"), "{of}");
+            assert!(line("declare extern_weak void @_ZTH1m()").len() > 1, "{of}");
+            assert_eq!(ir.matches("call ptr @_ZTW1m()").count(), 2, "{of}");
+            assert!(!ir.contains("_ZGV1k") && !ir.contains("_ZTH1k"), "{of}");
+            assert!(!ir.contains("call ptr @_ZTW1k()"), "{of}");
+        }
+    }
+    // The facts say what the code does: data, and no start.
+    for level in LEVELS {
+        let o = kiln(
+            &dir,
+            &["-std=c++20", "-w", level, super::FACTS, "-fdump-ast", "-fsyntax-only", "a.cpp"],
+        );
+        let ast = String::from_utf8(o.stdout).unwrap();
+        let m = ast.lines().find(|l| l.contains(" m 'const int'")).unwrap();
+        assert!(m.contains(" static-init=early-static"), "{level}: {m}");
+    }
+}

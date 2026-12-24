@@ -143,6 +143,9 @@ pub(crate) struct Host {
     /// A call was refused silently ([`HostMode::Silent`]) since the flag
     /// was last cleared: the evaluation has no answer.
     pub(crate) refused: bool,
+    /// As `refused`, but only where the refusal ended the evaluation: one in a
+    /// trial (`__builtin_constant_p`) ends the trial alone.
+    pub(crate) stopped: bool,
     /// The arguments read and the results written, reused across calls.
     pub(crate) ints_in: Vec<u64>,
     pub(crate) bytes_in: Vec<u8>,
@@ -158,6 +161,7 @@ impl Default for Host {
             calls: 0,
             failed: false,
             refused: false,
+            stopped: false,
             ints_in: Vec::new(),
             bytes_in: Vec::new(),
             ints_out: Vec::new(),

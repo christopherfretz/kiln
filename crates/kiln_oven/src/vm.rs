@@ -1319,7 +1319,11 @@ impl Oven {
         }
         self.run.cev_warn = false;
         self.mem.checkpoint(mode);
+        let stopped = self.host.stopped;
         let r = self.run_loop_gated(b, func, pc0, fb as u32);
+        // A host call refused in the trial ends the trial, not the evaluation
+        // around it.
+        self.host.stopped = stopped;
         if self.hooks.calls {
             self.hook_call_unwind(b, entry);
         }

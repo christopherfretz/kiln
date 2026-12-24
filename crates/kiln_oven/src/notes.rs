@@ -71,10 +71,22 @@ impl Late for CameLate<'_> {
     }
 }
 
-/// Why variable `d` is not constant though its initializer would be now: an
-/// entity the initializer reaches was defined only after it, and the verdict
-/// at its declaration is final (spec/ast.md §25.1). None for an imported
-/// declaration, whose order is not that of the text.
+/// What the note of [`came_late`] says between the two names.
+const CAME_LATE: &str = "' was defined only after '";
+
+impl Note {
+    /// Whether this is the note that something a constant's initializer
+    /// reaches was defined too late: it explains the failure of a read that
+    /// another note reports, and names no limitation of kiln.
+    pub fn is_late_definition(&self) -> bool {
+        self.msg.starts_with("kiln: '") && self.msg.contains(CAME_LATE)
+    }
+}
+
+/// An entity that the initializer of variable `d`, which is not constant,
+/// reaches and that was defined only after it: the verdict at the declaration
+/// is final (spec/ast.md §25.1), and this may be the reason for it. None for
+/// an imported declaration, whose order is not that of the text.
 fn came_late(ast: &Ast, d: DeclId) -> Option<Note> {
     if ast.lang_c || ast.modules.active && ast.modules.owner(ast.first(d)).unit != 0 {
         return None;
@@ -86,11 +98,7 @@ fn came_late(ast: &Ast, d: DeclId) -> Option<Note> {
     let mut late = CameLate { ast, at, found: None };
     reaches_late(ast, at, init, LATE_BUDGET, &mut late);
     let x = late.found?;
-    let text = format!(
-        "kiln: '{}' was defined only after '{}' was initialized",
-        name_of(ast, x),
-        name_of(ast, d)
-    );
+    let text = format!("kiln: '{}{CAME_LATE}{}' was initialized", name_of(ast, x), name_of(ast, d));
     Some(Note::new(ast.decls.get(x).loc(), text))
 }
 

@@ -2340,8 +2340,8 @@ impl Oven {
 
     /// The verdict on automatic variable `var` at its declaration, whose
     /// initializer is `e`: what a later read finds. `None` without one: a
-    /// host call was refused (a definition never calls the handler,
-    /// spec/host-calls.md §4) or the evaluations were nested too deeply for
+    /// refused host call stopped the evaluation (a definition never calls the
+    /// handler, spec/host-calls.md §4) or the evaluations were nested too deeply for
     /// the native stack, so a read evaluates `e`. A step, depth or memory
     /// limit is a verdict: not constant. Records the reliance flags of a
     /// constant in [`Oven::last_rejected`]. Silent; not recorded.
@@ -2352,7 +2352,7 @@ impl Oven {
         var: DeclId,
         reference: bool,
     ) -> Option<AutomaticInit> {
-        let refused = std::mem::replace(&mut self.host.refused, false);
+        let stopped = std::mem::replace(&mut self.host.stopped, false);
         let hits0 = if self.ctx_depth == 0 { 0 } else { self.run.nesting_hits };
         // Only a variable usable in constant expressions is constant-
         // initialized (clang evaluates another automatic one outside a
@@ -2380,17 +2380,17 @@ impl Oven {
         self.checking_next = checking;
         let verdict = match value.flatten() {
             Some(c) => Some(AutomaticInit::Constant(c)),
-            None if self.host.refused || self.run.nesting_hits != hits0 => None,
+            None if self.host.stopped || self.run.nesting_hits != hits0 => None,
             None => {
                 let folds = if reference {
                     self.folds_reference(bridge, e, var).then_some(AutomaticInit::FoldsReference)
                 } else {
                     self.fold_static_fallback(bridge, e, var).map(AutomaticInit::Folds)
                 };
-                folds.or_else(|| (!self.host.refused).then_some(AutomaticInit::NotConstant))
+                folds.or_else(|| (!self.host.stopped).then_some(AutomaticInit::NotConstant))
             }
         };
-        self.host.refused |= refused;
+        self.host.stopped |= stopped;
         verdict
     }
 

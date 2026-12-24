@@ -6107,6 +6107,15 @@ guarantees it a constant initializer and a trivial destructor
   (loaded through for a reference). Importers of a named module declare
   its variables and use the `linkonce_odr` form (spec/modules.md §10
   deviation 9).
+- **Data that another object may start (WP-5804, not clang's form).** A
+  `thread_local` inline variable, static data member or variable template specialization
+  whose initializer has no value at the declaration but folds where the
+  variable is emitted is data. clang's object can have a start for it, so the
+  unit also defines `_ZGV<name>` as `i64 1` in the variable's comdat, listed in
+  `@llvm.used` (`Cg::started_guard`), uses the wrapper for every access, and the
+  wrapper tests `extern_weak` `_ZTH<name>` as for a variable that is not
+  defined here. Reasons: spec/ast.md §25.1 "What is final and what is folded
+  again".
 - Tests: `tests/codegen/thread_local.cpp`,
   `tests/codegen/module_thread_local.cpp` (oracle 22),
   `tests/conformance/basic.stc.thread/module-tls-run.cpp`.

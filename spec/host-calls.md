@@ -164,8 +164,10 @@ and is evaluated once where the program says. Kiln's entry points
   `has_constant_destruction`, `automatic_init_folds`). Such a fold is "not
   constant", as for any other effect it cannot have. It is no verdict on a
   variable, though (WP-5804): when it stopped because a host call was refused
-  (`Host::refused`), nothing is recorded, and the evaluation that must be
-  constant runs the initializer and the call. Every other reason a trial
+  (`Host::stopped`), nothing is recorded, and the evaluation that must be
+  constant runs the initializer and the call. A call refused in a
+  `__builtin_constant_p` ends only that one's trial, and the evaluation goes on:
+  what it then stops at, or its value, is a verdict. Every other reason a trial
   stops for, a step, depth or memory limit included, is a verdict and final
   (spec/ast.md §25.1).
 - **Speculative: an error.** An evaluation that asks whether something

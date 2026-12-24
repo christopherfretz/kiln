@@ -75,6 +75,8 @@ pub(crate) struct GlobalInits {
     pub tls_vars: Vec<DeclId>,
     /// clang `CXXThreadLocalInits` / `CXXThreadLocalInitVars`.
     pub tls_inits: Vec<(FuncId, DeclId)>,
+    /// The variables that [`Cg::started_guard`] gave a guard.
+    pub started_data: kiln_source::fx::FxHashSet<DeclId>,
     /// clang `ThreadWrappers`: (first declaration, `_ZTW` wrapper) in
     /// creation order.
     pub tls_wrappers: Vec<(DeclId, FuncId)>,
@@ -718,6 +720,26 @@ impl Cg<'_> {
         gm.thread_local = tls;
         self.gi.guards.insert(first, guard);
         guard
+    }
+
+    /// `thread_local` variable `first` has data in `g` here and needs no code:
+    /// where another object file may start it all the same
+    /// ([`Cg::late_shared_tls`]), its guard says that it is started. The guard
+    /// is in the variable's comdat, so it comes and goes with the data.
+    pub(crate) fn started_guard(&mut self, first: DeclId, g: GlobalId) -> R<()> {
+        if self.m.global(g).comdat.is_none() || !self.late_shared_tls(first) {
+            return Ok(());
+        }
+        let guard = self.guard_var(first, g, false, LTy::I64, 8);
+        let one = self.m.const_int(LTy::I64, 1);
+        if let Err(e) = self.m.set_initializer(guard, Some(one)) {
+            let loc = Some(self.ast.decls.get(first).loc());
+            return err(loc, format!("bad guard variable: {e:?}"));
+        }
+        // Nothing here reads it.
+        self.gi_add_used(gval(guard));
+        self.gi.started_data.insert(first);
+        Ok(())
     }
 
     /// clang `ItaniumCXXABI::EmitGuardedInit`: initializes `g` of variable

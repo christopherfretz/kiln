@@ -2633,7 +2633,9 @@ int m() { return local(); }
         (19, "f", FoldFlags::ENUM_RANGE),
         (19, "g", FoldFlags::ENUM_RANGE),
         (22, "h", lax),
-        (19, "h", lax | FoldFlags::ENUM_RANGE),
+        // `w` is not constant: read is the value its declaration folded (WP-5804),
+        // which is a lax read whatever that fold relied on.
+        (19, "h", lax),
         (19, "k", FoldFlags::NONE),
         (19, "l", FoldFlags::NON_CONSTANT_OP),
         (19, "m", FoldFlags::NONE),

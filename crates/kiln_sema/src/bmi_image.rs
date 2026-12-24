@@ -5923,6 +5923,7 @@ impl Writer<'_, '_, '_> {
         self.spec_implicit_members()?;
         // WP-5041: every record exists now (the implicit members' too).
         self.spec_static_inits()?;
+        self.spec_verdicts()?;
         for (i, k, f) in std::mem::take(&mut self.bs.init_fields) {
             let Some(&r) = self.recs.get(&f) else {
                 self.miss(i, "a ctor-initializer of a field outside the image")?;

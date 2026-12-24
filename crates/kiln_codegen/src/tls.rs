@@ -17,6 +17,9 @@
 //! address with `@llvm.threadlocal.address`. A function-local
 //! `thread_local` is guarded in place by its own thread-local `_ZGV`
 //! byte, without `__cxa_guard_*` ([stmt.dcl]/3).
+//!
+//! One form is not clang's ([`Cg::late_shared_tls`], WP-5804): data that
+//! another object file may start.
 
 use kiln_abi::mangle;
 use kiln_ast::DeclId;
@@ -138,6 +141,9 @@ impl Cg<'_> {
         if self.held.contains(&first) {
             return true;
         }
+        if self.late_shared_tls(first) {
+            return true;
+        }
         let init = ast.redecls_of(first).find_map(|r| ast.decls.var(r).and_then(|v| v.init));
         if self.is_explicit_inst_declaration(first) {
             // Under `extern template`, only a variable whose initializer was
@@ -157,6 +163,22 @@ impl Cg<'_> {
         }
         init.filter(|&i| !ast.is_trivial_default_construction(i))
             .is_some_and(|i| self.folds.get_var(ast, first, i).is_none())
+    }
+
+    /// Whether `first` is a namespace-scope or member `thread_local` variable
+    /// that has no value at its declaration and that other object files can
+    /// define too (spec/ast.md §25.1 "What is final and what is folded again",
+    /// WP-5804). Where its storage folds, clang has data in one object file
+    /// and a start in another: that depends on the reads before the definition
+    /// its initializer waits for. Only one object file's storage is linked, and
+    /// clang's objects reach it in the way their own needs. kiln's form is
+    /// right with either: the data has a guard that says "started"
+    /// ([`Self::started_guard`]), and every access goes through the wrapper,
+    /// which runs the start of another object file where there is one.
+    pub(crate) fn late_shared_tls(&self, first: DeclId) -> bool {
+        self.is_dynamic_tls(first)
+            && self.ast.is_init_final(first)
+            && !mangle::is_internal_symbol(self.ast, first)
     }
 
     /// `Builder.CreateThreadLocalAddress(g)` in the current function:
@@ -359,7 +381,7 @@ impl Cg<'_> {
         // Some(false): call it if the weak declaration resolved.
         let call: Option<(Value, bool)> = if !self.uses_thread_wrapper(first) {
             None
-        } else if defined {
+        } else if defined && !self.gi.started_data.contains(&first) {
             match init {
                 Some(f) => {
                     let a = match self.m.add_alias(&name, void_fn, Value::func(f)) {

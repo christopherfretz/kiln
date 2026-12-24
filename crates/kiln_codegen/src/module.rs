@@ -4533,6 +4533,8 @@ impl<'a> Cg<'a> {
             } else {
                 self.emit_var_init_fn(d, g, needs_init)?;
             }
+        } else if any_init.is_some() {
+            self.started_guard(first, g)?;
         }
         self.di_global_var(d, g);
         Ok(())

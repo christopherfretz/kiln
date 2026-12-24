@@ -506,7 +506,7 @@ impl Sema<'_, '_> {
                     || n.msg.starts_with("undefined ")
                     || n.msg.starts_with("unhandled exception")
                     // A kiln limitation, not a clang failure (WP-962).
-                    || n.msg.starts_with("kiln:")
+                    || n.msg.starts_with("kiln:") && !n.is_late_definition()
             })
     }
 

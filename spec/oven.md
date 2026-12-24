@@ -1119,7 +1119,9 @@ pays nothing for it.
   computed once, at the declaration (`Sema::settle_static_init`, spec/ast.md
   §25.1), and thawed from `VarEval::folded` (`Oven::folded_var`): a later read
   evaluates no initializer of a variable that has a verdict, so what is
-  defined in between changes nothing (WP-5804). An
+  defined in between changes nothing (WP-5804), except a reference's, whose
+  value is not kept: each read that can have it (below) evaluates it again and
+  sees what is defined by then (spec/ast.md §25.1). An
   initializer that does not fold either (`const int cy = x;`) leaves an
   external object. A reference is read through that value only when
   its initializer is not constant because of what clang notes and nothing else
@@ -1148,7 +1150,8 @@ pays nothing for it.
   evaluation only.
   An automatic variable has the same verdict (`Oven::automatic_init_folds`,
   WP-5804): constant, not constant with a folded value, or neither. A trial
-  that ended because a host call was refused, or because evaluations were
+  that ended because a host call was refused (`Host::stopped`; not one refused
+  inside a `__builtin_constant_p`, which ends that alone), or because evaluations were
   nested too deeply for the native stack, has none, and the variable is
   resolved for that evaluation only.
   A genuinely non-constant bound (a pointer to a non-`const` variable, or

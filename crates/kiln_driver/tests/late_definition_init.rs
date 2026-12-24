@@ -63,8 +63,12 @@
 
 #[path = "late_definition_init/final_verdict.rs"]
 mod final_verdict;
+#[path = "late_definition_init/mixed_links.rs"]
+mod mixed_links;
 #[path = "late_definition_init/never_constant.rs"]
 mod never_constant;
+#[path = "late_definition_init/record.rs"]
+mod record;
 mod scratch;
 #[path = "late_definition_init/shared_storage.rs"]
 mod shared_storage;
@@ -180,7 +184,8 @@ fn output(args: &[&str]) -> String {
 }
 
 /// The static data of `ir`: each variable's initial value, sorted, then the
-/// numbers of dynamic initializer functions and of guard variables.
+/// numbers of dynamic initializer functions and of guard variables that this
+/// unit checks (`mixed_links.rs` tests the others).
 fn data(ir: &str) -> String {
     let mut out = Vec::new();
     let (mut dynamic, mut guards) = (0, 0);
@@ -191,7 +196,8 @@ fn data(ir: &str) -> String {
         let Some((name, rest)) = l.strip_prefix('@').and_then(|l| l.split_once(" = ")) else {
             continue;
         };
-        if name.starts_with("_ZGV") {
+        // One that says "started" from the beginning guards no code here.
+        if name.starts_with("_ZGV") && !rest.contains(" i64 1,") {
             guards += 1;
         }
         if [".str", "_ZT", "_ZGV", "__", "llvm."].iter().any(|p| name.starts_with(p)) {

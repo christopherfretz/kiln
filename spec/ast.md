@@ -29723,7 +29723,9 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   instantiation, where its initializer is instantiated) and written to
   `VarData.eval` (§9.2), for every variable of static or thread storage,
   `const` or not, and for every automatic `const` object and reference, whose
-  value a later evaluation can ask for. An entity defined after `v` (a
+  value a later evaluation can ask for. So each of these costs one evaluation at
+  its declaration, also when nothing reads it, as in clang; a read costs none.
+  An entity defined after `v` (a
   `constexpr` function, a `const` object, a friend defined by a later
   instantiation) does not make `e` constant.
   A variable that is not constant there is never usable in constant
@@ -29957,7 +29959,48 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     false, and `static_assert(n == 5)` is an error. The second fold reads other
     variables the same way: `inline const int b = n + 1;` is *dynamic*.
   - *A value that was folded at the declaration* (`VarEval::folded`) is the
-    storage's and that of every read. It is not folded again.
+    storage's and that of every read. It is not folded again. A reference is
+    the exception: its value is not kept, and a read that can have it
+    (spec/oven.md) evaluates the initializer again, with what is defined by
+    then. With `extern const int v; constexpr int arr[2] = {10, 20}; static
+    const int &c = (1.0 / 0.0 > 0 && __builtin_constant_p(v)) ? arr[0] :
+    arr[1]; extern const int v = 4; int q = c;` the storage of `c` names
+    `arr[1]`'s object at the declaration, and `q` is 10, as in clang; g++
+    has 20.
+  - *Where clang starts the variable.* clang folds the storage again only if
+    nothing evaluated the variable between its declaration and the definition
+    it needs; else it keeps the failure and starts it. What evaluates it
+    depends on the form of each read (`mm` is an `inline const int`; the same at
+    22 and 19, with every warning option):
+
+    | before the definition of `v` | clang |
+    |---|---|
+    | nothing; `&mm`, a reference bound to it, `sizeof`, `noexcept`, `(void)mm`, `mm;` | data |
+    | an initializer (`static int q = mm;`), a condition, an operand, an argument, the operand of `__builtin_constant_p` | started |
+    | `return mm;`, in a function that is neither inline nor static | started |
+    | `return mm;`, in an inline or static function; a dependent use in a template that is not instantiated | data |
+    | `return mm + 1;`, `return *&mm;`, in any of these | started |
+
+    A read of a `const double` starts it in each of these functions; a
+    `const` pointer is always started; a variable that is not `const`, a class
+    object, an array and a static local are not affected by reads. Two units can
+    differ in these reads and share the variable, so no rule of this kind
+    makes all objects of a program agree, clang's own included.
+  - *The form that is right with either* (`kiln_codegen` `Cg::late_shared_tls`).
+    In one link the
+    linker keeps the start with the storage it belongs to, and nothing more is
+    needed, except for a `thread_local` variable: there each object reaches the
+    storage in the way its own needs. So every access, taking the address
+    included, goes through the wrapper `_ZTW<name>`, which calls `_ZTH<name>`
+    if some object defines it, and the data has a guard that says "started":
+    `_ZGV<name>`, an `i64` 1 in the variable's comdat and in `@llvm.used`
+    (spec/codegen.md §7p). With clang's object first
+    the storage is started before it is read; with kiln's first clang's start
+    finds the guard set. The price is a call for each access at -O0 (at -O1 and
+    more the wrapper is inlined, and a test of `_ZTH<name>` remains), and an IR
+    that is not clang's. Nothing here applies to a variable whose
+    initializer has a value at its declaration, to one of this unit only, or to
+    a static local.
   - *The fact* (§25.2) is that of the storage: *early static* where the
     second fold gave a value, else *dynamic*; never *constant*.
   - *The bits.* `is_init_final` (24) says that every read fails;
@@ -29983,7 +30026,7 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   - a read after that definition has a value in clang and none here, unless
     something, a warning included, read the variable before;
   - a shared `const` variable that is read before that definition is data here
-    and started in clang, with the same value, so a tool that needs every
+    and can be started in clang (the table above), so a tool that needs every
     start-up initializer clang runs must not trust *early static*;
   - code that needs the value (`int a[n];`, `enum { e = n };`) is accepted by
     clang and is an error here (docs/status/deviations.md).
@@ -30000,11 +30043,7 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   run() : 5};` at file scope is *dynamic* in kiln (WP-5683). (4) An index before
   the start of an array of unknown bound (`&a[-1] - a`) does not fold in kiln,
   nor does one past the bound of a completed array, which clang folds too:
-  *dynamic* (WP-4443). In a function template, or a member of a class
-  template, instantiated after an array is completed kiln reads the element
-  (`template <class T> int g() { static int v = a[1]; return v; }` is *early
-  static*), where clang keeps the type without a bound and starts `v`, with
-  the same value. (5) A class object initialized through a constructor whose
+  *dynamic* (WP-4443). (5) A class object initialized through a constructor whose
   initializer fails as a constant expression for another reason than those
   above (it reads a `const` object that is not usable in constant
   expressions, or `__builtin_is_constant_evaluated()` chose a call there)
@@ -30127,8 +30166,16 @@ variable that is not constant, so it is refused by its version
 (`IMAGE_VERSION` 305) and the module's source is replayed
 (spec/modules.md §11.11). So text, snapshot and module file give one answer
 when the importer defines what the initializer reads after the import. Not
-corrected in the declaration image is a constant of class or array type: the
-image does not hold the value, and its importer evaluates it again (WP-5857).
+corrected in the declaration image is a constant of class or array type, and a
+reference, a pointer or a pointer to member that is not null: the image does
+not hold the value, and its importer evaluates it again (WP-5857). It does not
+hold a `_Complex` or vector value either, nor the verdict on a variable
+template specialization or a static data member that the unit instantiated: the
+importer evaluates the one again and instantiates the other again. So the
+writer refuses the image (`Writer::verdict_can_change`) when that could give
+another answer: when the initializer reaches a declaration that was defined
+after the variable, or a `constexpr` function, a `const` object or a reference
+that has no definition in the unit. The importers replay the source.
 Nor is, in any module file, an importer that defines it before the import: the
 replayed source sees that definition (WP-5896).
 All three depend on the evaluation limits the verdicts were taken under, which
@@ -30149,9 +30196,9 @@ An image sets bit 26 also for such a variable that the writing unit started at
 its declaration (`export inline int v = f();`): an importer emits it at the end
 of its own unit, as after reading the module's text, and has it as data.
 
-The image has no form for a value of class or array type. A variable that only
-the storage holds such a value for is written with bit 26 and no value, so the
-importer folds it again.
+The image has a form for arithmetic, enumeration and null values only. A
+variable that only the storage holds another value for is written with bit 26
+and no value, so the importer folds it again.
 
 ### 25.6 Self-check
 
