@@ -978,19 +978,21 @@ fn without_key_lines(dump: &str) -> String {
 fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     let plain_on = without_key_lines(on);
     // A trait's `type-query` row for the non-member operator lookups it ran
-    // is made with keys off too (spec/ast.md §18.16.7, WP-5437), and the
-    // same row stays with keys on.
+    // is made with keys off too (spec/ast.md §18.16.7, WP-5437), as is the
+    // `decl-init` row of a comparison found deleted (same section, the implicit
+    // `==` of a class with only a `<=>`), and the same row stays with keys on.
     let mut trait_off = String::with_capacity(off.len());
     for line in off.lines() {
-        let type_query = line
-            .strip_prefix("token-less  ")
-            .and_then(|r| r.split_once("  "))
-            .is_some_and(|(_, r)| r.starts_with("type-query "));
-        if !type_query {
+        let row = line.strip_prefix("token-less  ").and_then(|r| r.split_once("  "));
+        let either = row.is_some_and(|(_, r)| {
+            r.starts_with("type-query ")
+                || (r.starts_with("decl-init ") && r.contains("::operator==@"))
+        });
+        if !either {
             trait_off.push_str(line);
             trait_off.push('\n');
         } else if !on.lines().any(|l| l == line) {
-            return Err(format!("a keys-off type-query row is gone with keys on: {line}"));
+            return Err(format!("a keys-off row is gone with keys on: {line}"));
         }
     }
     let off = trait_off.as_str();
