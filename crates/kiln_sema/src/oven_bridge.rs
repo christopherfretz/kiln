@@ -292,6 +292,9 @@ pub(crate) struct Bridge<'s, 'a, 'sm> {
     pub(crate) sema: &'s mut Sema<'a, 'sm>,
     pub(crate) run: Option<&'s mut crate::session::RunCtx<'s>>,
     pub(crate) required_eval: bool,
+    /// The evaluation decides how a variable is initialized or destroyed
+    /// ([`EvalRoot::Verdict`]).
+    pub(crate) verdict: bool,
 }
 
 impl SemaBridge for Bridge<'_, '_, '_> {
@@ -397,7 +400,7 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         if let Some(b) = self.sema.lend_oven(oven, |s| s.meta_intrinsic_thunk(f)) {
             return Some(b);
         }
-        self.sema.instantiate_for_oven(f, oven)
+        self.sema.instantiate_for_oven(f, oven, self.verdict)
     }
 
     fn observe_indirect_call(&mut self, f: DeclId) {
@@ -644,7 +647,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// Runs `f` with a bridge over `self`, for an Oven call a reflection
     /// intrinsic makes on the running Oven (WP-479's freezes).
     pub(crate) fn bridge<R>(&mut self, f: impl FnOnce(&mut dyn SemaBridge) -> R) -> R {
-        f(&mut Bridge { sema: self, run: None, required_eval: false })
+        f(&mut Bridge { sema: self, run: None, required_eval: false, verdict: false })
     }
 
     /// Runs `f` with the running Oven (`oven`, from a bridge callback)
@@ -702,17 +705,18 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         oven.set_clang_compat(self.clang_compat);
         // As is the language mode, for codegen's folds (WP-407).
         let required_eval = matches!(root, EvalRoot::RequiredNoted);
-        let year = Bridge { sema: self, run: None, required_eval }.cxx_year();
+        let verdict = matches!(root, EvalRoot::Verdict);
+        let year = Bridge { sema: self, run: None, required_eval, verdict }.cxx_year();
         oven.set_cxx_year(year);
         let observation = oven.set_indirect_call_observation(self.observe_indirect_lambda_calls());
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
         let r = self.with_sub_engine_frame(|s| {
-            f(&mut oven, &mut Bridge { sema: s, run: None, required_eval })
+            f(&mut oven, &mut Bridge { sema: s, run: None, required_eval, verdict })
         });
         self.inst.eval_loc = saved;
         let _ = oven.set_indirect_call_observation(observation);
         self.oven = Some(oven);
-        if !matches!(root, EvalRoot::Verdict) {
+        if !verdict {
             self.record_eval_answer(&r);
         }
         r
@@ -758,9 +762,18 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// undefined). A pattern still undefined here keeps "undefined
     /// function 'f' cannot be used in a constant expression"; a queued
     /// non-constexpr function stays queued; nothing is instantiated
-    /// during a speculative fold.
-    fn instantiate_for_oven(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId> {
-        let poi = self.inst.eval_loc?;
+    /// during a speculative fold. The evaluation of a static variable's
+    /// initializer (`verdict`) is one, but it instantiates what clang has
+    /// by then: [`Sema::instantiate_for_verdict`].
+    fn instantiate_for_oven(
+        &mut self,
+        f: DeclId,
+        oven: &mut Oven,
+        verdict: bool,
+    ) -> Option<StmtId> {
+        let Some(poi) = self.inst.eval_loc else {
+            return if verdict { self.instantiate_for_verdict(f, oven) } else { None };
+        };
         let pattern = self.ast.instantiated_from(f)?;
         if self.inst.fatal {
             return None;
@@ -780,6 +793,21 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             s.note_part_key_use(f, kiln_ast::written_refs::SubstKind::ConstexprBody);
         });
         self.key_scopes.constexpr_eval_instantiations -= 1;
+        self.defined_body(f)
+    }
+
+    /// A `constexpr` virtual member of a class template specialization that
+    /// a static variable's initializer calls: clang instantiates it where
+    /// the vtable that holds it is first used, kiln with the vtables at the
+    /// end of the unit, or here. The point of instantiation is that use, and
+    /// no key is charged, as at the end of the unit (spec/ast.md §25.1).
+    fn instantiate_for_verdict(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId> {
+        let pattern = self.ast.instantiated_from(f)?;
+        if self.inst.fatal || self.inst.queued.contains(&f) {
+            return None;
+        }
+        let poi = self.vtable_use_after(pattern, f)?;
+        self.lend_oven(oven, |s| s.instantiate_function_definition(f, poi));
         self.defined_body(f)
     }
 

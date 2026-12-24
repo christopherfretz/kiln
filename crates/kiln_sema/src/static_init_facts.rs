@@ -218,20 +218,20 @@ impl Sema<'_, '_> {
             || emission == Emission::BlockEnd && self.vis_namespaces.blocks == 0;
         if self.ast.types.is_reference(ty) {
             // A read evaluates the initializer again: the value is not kept.
-            if !self.folds_reference(e, v) {
+            let folds = self.folds_reference(e, v);
+            if !folds {
                 self.ast.decls.set_init_final(v);
             }
-            if noted
-                && (self.fold_static_fallback(e, v).is_some() || !here && self.shared_storage(v))
-            {
+            if noted && self.fold_static_fallback(e, v).is_some() {
                 self.ast.decls.set_init_noted(v);
+            } else if !folds && !here {
+                self.wait_for_emission(v, emission);
             }
             return;
         }
         // clang folds any initializer again where it emits the variable; at
         // the declaration kiln does so only for some (WP-5683).
-        let record = !here && self.ast.types.as_record(ty).is_some();
-        let folds = noted || record || self.folds_again(ty, e);
+        let folds = noted || !here || self.folds_again(ty, e);
         // Later folds read a `const` object of any type (spec/oven.md "Lax
         // folds").
         let value = (folds || self.ast.types.effective_quals(ty).is_const())
@@ -242,7 +242,16 @@ impl Sema<'_, '_> {
             return;
         }
         self.ast.decls.set_init_final(v);
-        if here || !(record || self.folds_again(ty, e)) || !self.shared_storage(v) {
+        if !here {
+            self.wait_for_emission(v, emission);
+        }
+    }
+
+    /// Notes that the storage of variable `v`, which has no value at its
+    /// declaration, is folded where clang emits it, whatever its type, when
+    /// other object files can define it too.
+    fn wait_for_emission(&mut self, v: DeclId, emission: Emission) {
+        if !self.shared_storage(v) {
             return;
         }
         self.ast.decls.set_init_noted(v);
@@ -265,14 +274,8 @@ impl Sema<'_, '_> {
     /// object files can define it, and its declaration gave it no value. This
     /// unit may have emitted it at the declaration instead.
     pub(crate) fn importer_folds(&self, v: DeclId) -> bool {
-        let Some((e, ty)) =
-            self.ast.decls.var(v).and_then(|x| x.init).zip(self.ast.decls.get(v).ty())
-        else {
-            return false;
-        };
-        self.ast.is_init_final(v)
-            && !self.ast.types.is_reference(ty)
-            && (self.ast.types.as_record(ty).is_some() || self.folds_again(ty, e))
+        self.ast.decls.var(v).is_some_and(|x| x.init.is_some())
+            && self.ast.is_init_final(v)
             && self.shared_storage(v)
     }
 
@@ -466,7 +469,7 @@ impl Sema<'_, '_> {
             let em = Emit::new(&self.ast, EmissionOpts { clang_compat, ..EmissionOpts::default() });
             // With a value it has no side effects and waits for its use
             // (`VarDecl::hasInitWithSideEffects`).
-            if !em.may_have_side_effects(e)
+            if !em.may_have_side_effects_in_clang(e)
                 || by_element && self.fold_static_fallback(e, v).is_some()
             {
                 return Emission::UnitEnd;
@@ -487,11 +490,8 @@ impl Sema<'_, '_> {
 
     /// Whether `e` is the initializer list of an array or a class object of
     /// type `ty`, written with the class name or without.
-    fn is_aggregate_list(&self, mut e: ExprId, ty: QualType) -> bool {
-        while self.ast.exprs.get(e).kind() == ExprKind::CXXFunctionalCastExpr {
-            e = self.ast.exprs.operand(e);
-        }
-        self.ast.exprs.get(e).kind() == ExprKind::InitListExpr
+    fn is_aggregate_list(&self, e: ExprId, ty: QualType) -> bool {
+        self.ast.is_emitted_by_element(e)
             && (self.ast.types.as_record(ty).is_some() || self.ast.types.is_array(ty))
     }
 

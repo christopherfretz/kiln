@@ -560,6 +560,11 @@ impl InstantiationStack {
         (out, FrameChain::Partial)
     }
 
+    /// Where the outermost instantiation being done was required from.
+    pub(crate) fn outermost_poi(&self) -> Option<Loc> {
+        self.frames.first().map(|f| f.poi).filter(|l| l.is_valid())
+    }
+
     /// Number of frames.
     pub fn len(&self) -> usize {
         self.frames.len()

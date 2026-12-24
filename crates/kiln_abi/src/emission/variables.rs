@@ -1,7 +1,8 @@
 //! Variable linkage decisions shared with object generation.
 use kiln_ast::decl::{DeclKind, TemplLinkKind, TlsKind};
-use kiln_ast::expr::{CastKind, ExprKind};
+use kiln_ast::expr::{CastKind, ExprKind, ValueCategory};
 use kiln_ast::modules::UnitKind;
+use kiln_ast::side_effects;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{DeclId, ExprId};
 
@@ -190,8 +191,26 @@ impl Emit<'_> {
         }
     }
 
-    /// Whether the initializer has a possible side effect before constant folding.
+    /// Whether evaluating initializer `e` may have a side effect, before any
+    /// constant folding: whether the variable is emitted though nothing uses
+    /// it. Calls of `const` and `pure` functions count, unlike in
+    /// [`Self::may_have_side_effects_in_clang`].
     pub fn may_have_side_effects(&self, e: ExprId) -> bool {
+        self.side_effects(e, false)
+    }
+
+    /// clang's `Expr::HasSideEffects` with its possible effects, which
+    /// decides where clang emits the variable (spec/ast.md §25.1). It differs
+    /// from [`Self::may_have_side_effects`] where clang sees no effect: a call
+    /// of a function declared `const` or `pure`, whose arguments count all
+    /// the same, an operand that `_Generic` or `__builtin_choose_expr` does
+    /// not select, and the index of an `offsetof`. Neither looks at a
+    /// default member initializer, where clang does (WP-5909).
+    pub fn may_have_side_effects_in_clang(&self, e: ExprId) -> bool {
+        self.side_effects(e, true)
+    }
+
+    fn side_effects(&self, e: ExprId, clang: bool) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let mut stack = vec![e];
@@ -206,8 +225,13 @@ impl Emit<'_> {
                 ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral
-                | ExprKind::CXXNewExpr
+                | ExprKind::UserDefinedLiteral => {
+                    if !clang || !side_effects::calls_const_or_pure(ast, x) {
+                        return true;
+                    }
+                    exprs.children_into(x, &ast.lists, &mut stack);
+                }
+                ExprKind::CXXNewExpr
                 | ExprKind::CXXDeleteExpr
                 | ExprKind::AtomicExpr
                 | ExprKind::CXXThrowExpr
@@ -222,6 +246,16 @@ impl Emit<'_> {
                 }
                 ExprKind::ExprWithCleanups if exprs.cleanups_have_side_effects(x) => return true,
                 ExprKind::CXXTypeidExpr if exprs.typeid_potentially_evaluated(x) => return true,
+                // A `dynamic_cast` to a reference can throw.
+                ExprKind::CXXDynamicCastExpr
+                    if exprs.cast_kind(x) == CastKind::Dynamic
+                        && exprs.get(x).value_category() != ValueCategory::PRValue =>
+                {
+                    return true;
+                }
+                ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr if clang => {
+                    stack.extend(exprs.selected_operand(x));
+                }
                 // A volatile read is a side effect ([intro.execution]/7):
                 // `static int d = src;` with `extern volatile int src;`
                 // is emitted (LLVM's anchor idiom pulls in an archive
@@ -240,9 +274,11 @@ impl Emit<'_> {
                 {
                     return true;
                 }
+                ExprKind::OffsetOfExpr if clang => {}
+                // Operands that are not evaluated. The captures of a lambda
+                // are: they are its children.
                 ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
-                | ExprKind::LambdaExpr
                 | ExprKind::RequiresExpr => {}
                 _ => exprs.children_into(x, &ast.lists, &mut stack),
             }

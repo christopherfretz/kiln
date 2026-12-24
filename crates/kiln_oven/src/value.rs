@@ -355,6 +355,7 @@ impl Oven {
             self.globals[g as usize].state = GState::Unresolved;
         }
         self.run.provisional_set.clear();
+        self.run.lax_refs.clear();
         self.run.has_provisional_const = false;
     }
 
@@ -2244,6 +2245,14 @@ impl Oven {
         p
     }
 
+    /// Forgets the references that a fold read through their noted value
+    /// ([`Oven::bind_unknown`]), so that the next use notes it again.
+    pub(crate) fn forget_lax_refs(&mut self) {
+        while let Some(g) = self.run.lax_refs.pop() {
+            self.globals[g as usize].state = GState::Unresolved;
+        }
+    }
+
     /// P2280 (C++23 [expr.const]/10): a variable of reference type not
     /// usable in constant expressions (a parameter outside its call, an
     /// `extern` reference, one whose initializer is not constant) is
@@ -2263,19 +2272,36 @@ impl Oven {
         }
         let slot_ty = a.ty;
         let rejected = (a.flags & flags::REJECTED_MASK) >> flags::REJECTED_SHIFT;
-        let noted = self.is_noted(crate::FoldFlags::from_bits(rejected as u8));
+        let mut noted = self.is_noted(crate::FoldFlags::from_bits(rejected as u8));
         let ast = b.ast();
+        // The bound of an array that the initializer indexes came after the
+        // verdict: it was noted there and is not here. A reference without a
+        // value at its declaration has none (WP-5804).
+        if !noted && a.frame == crate::mem::LAX_READ {
+            noted = ast.redecls_of(d).filter_map(|r| ast.decls.var(r)).any(|v| {
+                v.spec.is_init_noted()
+                    && !v.spec.is_init_final()
+                    && v.init.is_some_and(|e| names_unsized_array(ast, e))
+            });
+        }
         let Some(q) = ast.decls.get(d).ty() else { return p };
         if !ast.types.is_reference(q) {
             return p;
         }
         // Not constant only because of what clang notes: a lax fold reads the
         // value, as clang's code generation does. The two modes see two
-        // objects, so neither resolution outlives its evaluation.
+        // objects, so neither resolution outlives its evaluation, nor a lax
+        // one the operand of `__builtin_constant_p` it was made in.
         if noted {
             self.mark_provisional(g);
             self.note_thaw_ephemeral(false);
-            if self.run.fold_outer && self.run.lax {
+            if self.run.lax || self.fold_leaks {
+                // The value is that of a fold, also for how a static
+                // variable is initialized ([`Oven::is_noted`]).
+                self.run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
+                self.run.impure += 1;
+                self.run.noted_ref |= !self.run.lax;
+                self.run.lax_refs.push(g);
                 return p;
             }
         }
@@ -2704,6 +2730,7 @@ impl Oven {
             self.run.contracts_off,
             self.run.depth_base,
             self.run.maxd,
+            self.run.keep_notes,
             self.run.rejected,
         );
         let saved_lax = (self.run.lax, self.mem.lax);
@@ -2737,6 +2764,7 @@ impl Oven {
         // Its own initialization: its contract assertions are evaluated
         // ([expr.const.init]/4.1 ignores only the variable's own).
         self.run.contracts_off = false;
+        self.run.keep_notes = false;
         self.run.rejected = crate::FoldFlags::NONE;
         self.mem.clear_rejected();
         // Computing a variable's value for a read is a hidden, second
@@ -2762,7 +2790,9 @@ impl Oven {
             std::mem::take(&mut self.run.thaw_consts),
         );
         let host = self.host_enter(mode);
+        self.forget_lax_refs();
         let r = self.unbound(|o| o.eval_at(b, init, Some(d), top));
+        self.forget_lax_refs();
         self.host_leave(host);
         (
             self.run.thaw_depth,
@@ -2796,6 +2826,7 @@ impl Oven {
             self.run.contracts_off,
             self.run.depth_base,
             self.run.maxd,
+            self.run.keep_notes,
             self.run.rejected,
         ) = saved;
         (self.run.lax, self.mem.lax) = saved_lax;
@@ -2966,6 +2997,7 @@ impl Oven {
                 oven.run.ub_check,
                 oven.run.contracts_off,
                 oven.run.checking,
+                oven.run.keep_notes,
                 oven.mem.check_mask,
                 oven.run.rejected,
                 oven.run.lax,
@@ -2996,6 +3028,7 @@ impl Oven {
             oven.run.charge_var_init = false;
             oven.run.var_limit = None;
             oven.run.checking = true;
+            oven.run.keep_notes = false;
             oven.mem.set_checking(true);
             oven.run.rejected = crate::FoldFlags::NONE;
             // Derive lax mode solely from the variable's own evaluation mode
@@ -3025,6 +3058,7 @@ impl Oven {
                 oven.run.ub_check,
                 oven.run.contracts_off,
                 oven.run.checking,
+                oven.run.keep_notes,
                 oven.mem.check_mask,
                 oven.run.rejected,
                 oven.run.lax,
@@ -3427,16 +3461,32 @@ impl Oven {
         let Some(a) = self.alloc_any(rp).copied() else { return root };
         // A stored past-the-end bit (`Scalar::Pointer` `past`), else one
         // inferred: at the end of the complete object, or where no
-        // subobject of the pointee type starts.
+        // subobject of the pointee type starts. An array of unknown bound
+        // has no end.
         let past = past
-            || match pointee {
-                Some(pt) if !matches!(self.types.kind(pt), TyKind::Void | TyKind::Opaque) => {
-                    offset >= u64::from(a.size) || !self.types.has_subobject(a.ty, offset, pt)
-                }
-                _ => offset >= u64::from(a.size),
-            };
+            || !(self.types.kind(a.ty) == TyKind::Opaque && self.is_unsized_array(b.ast(), root))
+                && match pointee {
+                    Some(pt) if !matches!(self.types.kind(pt), TyKind::Void | TyKind::Opaque) => {
+                        offset >= u64::from(a.size) || !self.types.has_subobject(a.ty, offset, pt)
+                    }
+                    _ => offset >= u64::from(a.size),
+                };
         Ptr::with_off(root, offset, past)
     }
+}
+
+/// Whether an array whose bound was unknown where initializer `e` was
+/// written is named in it, whatever completed the array since.
+fn names_unsized_array(ast: &Ast, e: ExprId) -> bool {
+    let mut stack = vec![e];
+    while let Some(x) = stack.pop() {
+        let ty = ast.exprs.get(x).ty();
+        if matches!(ast.types.canonical_view(ty), kiln_ast::types::TypeView::IncompleteArray(_)) {
+            return true;
+        }
+        ast.exprs.children_into(x, &ast.lists, &mut stack);
+    }
+    false
 }
 
 fn ast_first(b: &dyn SemaBridge, d: DeclId) -> DeclId {

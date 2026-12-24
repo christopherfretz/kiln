@@ -637,7 +637,12 @@ pays nothing for it.
         unverified memo hits, isolate per-call reliance via
         `RunState::pending_rej`, upgrade the memo entry in-place to
         `MEMO_VERIFIED | own_flags`, and OR `v.flags()` into `run.rejected`
-        on verified memo hits. For cached static globals (`globals` /
+        on verified memo hits. A checked silent fold's own calls have memo
+        entries of their own (`RunState::keep_notes`, bit 29 of
+        `MemoKey::func_ctx`, beside the constant context, bit 31, and the
+        plain bit, 30), since the compiler's evaluations count what a
+        `__builtin_constant_p` conditional relied on differently (WP-5584).
+        For cached static globals (`globals` /
         `Memory::statics`), the 4-bit `FoldFlags` mask rides in unused bits
         12..15 of `Alloc::flags` (`flags::REJECTED_SHIFT` /
         `flags::REJECTED_MASK`); `Memory::check_plain` tests `Memory::check_mask`
@@ -770,7 +775,7 @@ pays nothing for it.
       | Dynamic FP environment dependence in non-manifest folds (`fp_env`, WP-3742, when `fold_c_static` is off), mutating reflection ops, host calls | `vm.rs`, `vm/meta.rs:138`, `vm/host.rs:53` | **Already a failure in silent mode** (more restrictive than manifest `evaluate`) |
       | Terminating contract violations; observe-semantic contract violations in non-manifest folds (`try_fold`/`fold_rvalue`) | `vm.rs:973` (`contract_violation`) | **Already a failure in silent mode** (observe-semantic violations in `fold_manifest` are also accepted with a warning by `evaluate`) |
       | Constant destruction check on a `constexpr` variable's `object` | `value.rs:405` (`compile_destroy`) | **Out of scope**: only applies to `EvalContext::init(var)` (`object.is_some()`), not expression folds; checked via `has_constant_destruction` |
-      | `Op::Fold` inside `__builtin_constant_p(c) ? a : b` | `vm.rs` (`Op::Fold`, `RunState::fold == 2`), `compile/builtins.rs:481` | **Out of scope** for `NON_CONSTANT_OP`: `Oven::evaluate` itself enters `Op::Fold` and accepts `Op::Cce` there (`Op::EnumCheck` is still reported) |
+      | `Op::Fold` inside `__builtin_constant_p(c) ? a : b` | `vm.rs` (`Op::Fold`, `RunState::fold == 2`), `compile/builtins.rs:481` | **Out of scope** for `NON_CONSTANT_OP`: `Oven::evaluate` itself enters `Op::Fold` and accepts `Op::Cce` there (`Op::EnumCheck` is still reported, also where the compiler's evaluations forget it: `RunState::keep_notes`, WP-5584) |
       | `Op::ContractSkip` (`contracts_off`) | `vm.rs:2457`, `lib.rs` `check_contract_init` | **Out of scope**: private to `check_contract_init`, never set in silent folds |
       | `-Wconstant-evaluated` warning suppression (`always_true_diag`) | `vm.rs:626,2355` | **Out of scope**: warning only, never causes `Oven::evaluate` to reject |
       | Compat-22 acceptances rejected by compat 19 (vector lanes, elementwise/reduction/x86 builtins, C++23 P2448R2 relaxed literal check, P2280 declared dynamic type, non-overlapping literal compare) | `compile.rs:6256,6271`, `compile/class.rs:63`, `compile/builtins.rs:1637,1678,1795`, `compile/vector.rs:174`, `compile/wide.rs:915,947`, `vm.rs:734,3571` | **Out of scope**: accepted by compat-22 `Oven::evaluate` |
@@ -1119,10 +1124,16 @@ pays nothing for it.
   external object. A reference is read through that value only when
   its initializer is not constant because of what clang notes and nothing else
   (spec/ast.md §25.1; `const int &r = a[1.0 / 0.0 > 0];`: code generation
-  folds `return r;`, as clang does) and only by an evaluation that is a lax
-  fold as a whole; any other names the unknown object ("Unknown references").
+  folds `return r;`, as clang does) and only by a lax fold, the operand of
+  `__builtin_constant_p` included, and by the evaluation that decides how a
+  static variable is initialized; any other evaluation names the unknown
+  object ("Unknown references"). Whoever reads it relied on what clang notes
+  (`FoldFlags::FOLD_EXTENSION`). Where that decision is strict and fails, a
+  second, lax evaluation tells whether the initializer has a value
+  (`Oven::static_init`, `RunState::noted_ref`).
   The two see different objects, so such a reference is resolved for one
-  evaluation at a time (`Oven::bind_unknown`). `__builtin_constant_p`'s speculation is itself a lax
+  evaluation at a time, and again around the initializer of another
+  variable (`Oven::bind_unknown`, `Oven::forget_lax_refs`). `__builtin_constant_p`'s speculation is itself a lax
   fold (`RunState::lax` and `Memory::lax` set for its region, as clang's
   `EvaluateBuiltinConstantP` folds): `__builtin_constant_p(d)` of
   `const double d = 2.5;` is true. Validation:
@@ -3286,7 +3297,12 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `unsized_add`, `unsized_sub`; clang `CheckArraySize`, which only notes
   `note_constexpr_unsized_array_indexed` and goes on). The fold is impure
   (never memoized: the bound can come later), and a strict evaluation
-  still fails on an index. A negative index fails in both. The difference
+  still fails on an index, except the one that decides how a static
+  variable is initialized: it goes on and records that it relied on the
+  index (`FoldFlags::FOLD_EXTENSION`), so that the variable is noted and
+  folded again (spec/ast.md §25.1). The second evaluation of a
+  reference's initializer records it too, so a fold reads such a
+  reference's address (`const int &r = a[1]; const int *p = &r;`). A negative index fails in both. The difference
   of two equal addresses needs no bound and is accepted strictly
   (`a - a`). An order comparison within such an object fails if an offset
   is not 0, as clang's `LValue` has no known size to compare in.
@@ -3294,6 +3310,12 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   fail in both (`Fault::PtrZeroCmp`; the array could have no elements,
   clang `isZeroSized`). `__builtin_object_size` of type 1 or 3 of a
   subobject of an element does not need the bound (`unsized_object_size`).
+  A read whose lvalue indexes an array that has no bound where the
+  expression is written (`compile.rs` `unsized_read`: `a[1]`, `*a`,
+  `*(a + 1)`, not a member of such an element) fails in a fold also after the
+  array is completed (`Op::Cce` with `cce::UNSIZED`), as clang's designator
+  has no extent to check the read against; a strict evaluation does not
+  look at it.
   `crates/kiln_driver/tests/late_definition_init`
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
@@ -3393,7 +3415,10 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   the restore forgets what was relied on inside (`Oven::drop_fold_notes`;
   `FoldConstant` drops the notes it made), so that
   `__builtin_constant_p(1) ? 1.0 / 0.0 : 0` is a constant initializer
-  and a constant expression (WP-5584). So
+  and a constant expression (WP-5584). A checked silent fold, which
+  reports to a client, forgets nothing: its own evaluation runs with
+  `RunState::keep_notes`, except in the initializer of a variable it
+  reads, whose value and flags are kept once for every reader. So
   `__builtin_constant_p(E) ? E : E` is a constant expression where `E`
   is a glvalue `reinterpret_cast` (which outside a fold is
   `Cce`'s "reinterpret_cast is not allowed in a constant expression":

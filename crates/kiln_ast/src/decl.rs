@@ -1258,9 +1258,9 @@ bit_accessors!(VarSpec:
     /// variable's initializer where clang emits the variable, for its
     /// storage only. Beside [`Self::is_init_final`] no read has a value: a
     /// variable that other object files can define too (inline, templated or
-    /// weak), which does not fold at its declaration and is emitted later.
-    /// Without it, a reference that relied on a behaviour that is not
-    /// constant (spec/ast.md §25.1; set by sema,
+    /// weak), which does not fold at its declaration and is emitted later,
+    /// whatever its type. Without it, a reference that relied on a behaviour
+    /// that is not constant (spec/ast.md §25.1; set by sema,
     /// [`DeclArena::set_init_noted`]).
     is_init_noted / with_init_noted = 26;
 );
