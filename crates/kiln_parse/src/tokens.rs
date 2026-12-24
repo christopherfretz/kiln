@@ -400,6 +400,26 @@ pub struct TokenSource<'a, 'sm> {
     /// each offset is popped once [`Event::EndPchPrefix`] has been queued
     /// for it.
     pch_replay_end_offsets: VecDeque<u32>,
+    /// THROWAWAY (WP-5893): prefix hashes, parallel to `toks` when on.
+    sums: Vec<u64>,
+    sum: u64,
+    pub(crate) sums_on: bool,
+    /// THROWAWAY: every identifier token so far; its length before each token.
+    pub(crate) ids: Vec<Symbol>,
+    idpos: Vec<u32>,
+    ids_on: bool,
+    /// THROWAWAY: tokens from here on are kept (the declaration being parsed).
+    pub(crate) hold: usize,
+}
+
+pub(crate) const MULT: u64 = 0xff51_afd7_ed55_8ccd;
+pub(crate) fn digest(a: u64, b: u64, n: u32) -> u64 {
+    b.wrapping_sub(a.wrapping_mul(MULT.wrapping_pow(n)))
+}
+/// THROWAWAY: 1 digest, 2 purview and linkage, 4 bindings, 128 counts.
+pub(crate) fn mode() -> u32 {
+    static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *M.get_or_init(|| std::env::var("KILN_P").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
 impl std::fmt::Debug for TokenSource<'_, '_> {
@@ -426,6 +446,13 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         };
         let pch_replay_end_offsets = pp.options().pch_replay_end_offsets.iter().copied().collect();
         TokenSource {
+            sums: Vec::new(),
+            sum: 0,
+            sums_on: mode() & 1 != 0,
+            ids: Vec::new(),
+            idpos: Vec::new(),
+            ids_on: mode() & 1024 != 0 && mode() & 4096 == 0,
+            hold: usize::MAX,
             pp,
             diags,
             toks: Vec::with_capacity(RELEASE_BATCH + 64),
@@ -621,10 +648,16 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         if self.keep_all {
             return;
         }
-        let keep_from = pos.saturating_sub(KEEP_BEHIND);
+        let keep_from = pos.saturating_sub(KEEP_BEHIND).min(self.hold);
         let n = keep_from.saturating_sub(self.base);
         if n >= RELEASE_BATCH && n < self.toks.len() {
             self.toks.drain(..n);
+            if self.sums_on {
+                self.sums.drain(..n);
+            }
+            if self.ids_on {
+                self.idpos.drain(..n);
+            }
             self.base += n;
         }
     }
@@ -716,7 +749,72 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         {
             rows.push(TokenRow::of(&t));
         }
+        if self.sums_on {
+            self.push_sum(&t);
+        }
+        if self.ids_on {
+            self.push_id(&t);
+        }
         self.toks.push(t);
+    }
+
+    fn push_id(&mut self, t: &Token) {
+        self.idpos.push(self.ids.len() as u32);
+        if let TokKind::Identifier(s) = t.kind {
+            self.ids.push(s);
+        }
+    }
+
+    /// The number of identifiers before token `i`.
+    pub(crate) fn ids_at(&mut self, i: usize) -> u32 {
+        if !self.ids_on {
+            return 0;
+        }
+        let _ = self.get(i);
+        self.idpos.get(i.wrapping_sub(self.base)).copied().unwrap_or(self.ids.len() as u32)
+    }
+
+    /// THROWAWAY: the hash of the kept tokens `a..b`; `None`: not kept.
+    pub(crate) fn hash_of(&self, a: usize, b: usize) -> Option<u64> {
+        let v = self.toks.get(a.checked_sub(self.base)?..b.checked_sub(self.base)?)?;
+        Some(v.iter().fold(0u64, |h, t| {
+            let v = self.value_of(t);
+            h.wrapping_mul(MULT).wrapping_add(v.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (v >> 7))
+        }))
+    }
+
+    /// THROWAWAY: appends the identifiers of the kept tokens `a..b`; false: not kept.
+    pub(crate) fn idents_of(&self, a: usize, b: usize, out: &mut Vec<Symbol>) -> bool {
+        let (Some(a), Some(b)) = (a.checked_sub(self.base), b.checked_sub(self.base)) else { return false };
+        let Some(v) = self.toks.get(a..b) else { return false };
+        out.extend(v.iter().filter_map(|t| if let TokKind::Identifier(s) = t.kind { Some(s) } else { None }));
+        true
+    }
+
+    fn push_sum(&mut self, t: &Token) {
+        let v = self.value_of(t);
+        self.sums.push(self.sum);
+        self.sum = self.sum.wrapping_mul(MULT).wrapping_add(v.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (v >> 7));
+    }
+
+    fn value_of(&self, t: &Token) -> u64 {
+        match t.kind {
+            TokKind::Identifier(s) => 0x1_0000_0000 | u64::from(s.index() as u32),
+            TokKind::Punct(p) => 0x2_0000_0000 | p as u64,
+            _ => {
+                use std::hash::{Hash, Hasher};
+                let mut h = kiln_source::fx::FxHasher::default();
+                std::mem::discriminant(&t.kind).hash(&mut h);
+                self.pp.source_manager().span_text(t.span).unwrap_or("").hash(&mut h);
+                h.finish()
+            }
+        }
+    }
+
+    /// The hash of the tokens before `i`.
+    pub(crate) fn sum_at(&mut self, i: usize) -> u64 {
+        let _ = self.get(i);
+        self.sums.get(i.wrapping_sub(self.base)).copied().unwrap_or(self.sum)
     }
 
     /// Cold path for [`crate::ParseOptions::ns_token_rewrites`] (spec/parse.md
@@ -898,6 +996,12 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         let mut t = self.toks.last().copied().unwrap_or_else(|| self.pp.next());
         t.kind = TokKind::Eof;
         t.span = span;
+        if self.sums_on {
+            self.push_sum(&t);
+        }
+        if self.ids_on {
+            self.push_id(&t);
+        }
         self.toks.push(t);
         self.eof = Some(next);
     }

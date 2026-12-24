@@ -88,7 +88,7 @@ pub struct Parser<'a, 'sm> {
     /// The sources (for literal spellings and diagnostics).
     pub(crate) sm: &'sm SourceManager,
     /// The token stream; lookahead (`&self`) fills its window lazily.
-    src: RefCell<TokenSource<'a, 'sm>>,
+    pub(crate) src: RefCell<TokenSource<'a, 'sm>>,
     /// The token at `pos`.
     cur: Token,
     /// The end of the token before `pos`.

@@ -236,6 +236,8 @@ pub struct PrefixKey {
     pub ntoks: u32,
     pub lo: u32,
     pub hi: u32,
+    /// THROWAWAY (WP-5893): the tokens' digest.
+    pub digest: u64,
 }
 
 /// True for a function or variable declared `static` at namespace scope,
@@ -259,7 +261,298 @@ fn internal(s: &Sema<'_, '_>, d: DeclId) -> bool {
         }
         _ => false,
     };
-    by_storage || anon_ns_of(s, first).is_some()
+    by_storage
+        || anon_ns_of(s, first).is_some()
+        || (matches!(n.kind(), DeclKind::Var)
+            && ast.described_template(first).is_none()
+            && ast.formal_linkage(first) == kiln_ast::linkage::Linkage::Internal)
+}
+
+/// THROWAWAY (WP-5893): the name index and the measuring counters.
+#[derive(Default, Debug)]
+pub struct NameIndex {
+    at: u32,
+    by: FxHashMap<kiln_source::symbol::Symbol, Vec<DeclId>>,
+    sees: FxHashMap<u16, (usize, Vec<bool>, Vec<bool>)>,
+    pub n: [u64; 16],
+}
+
+impl Sema<'_, '_> {
+    fn p5893_ns_scope(&self, d: DeclId) -> bool {
+        let mut c = self.ast.decls.get(d).ctx();
+        while let Some(x) = c {
+            match self.kind_of(x) {
+                DeclKind::LinkageSpec | DeclKind::Export => c = self.ast.decls.get(x).ctx(),
+                DeclKind::Enum => return !self.ast.is_scoped_enum(x) && self.kind_of(d) == DeclKind::EnumConstant && self.p5893_ns_scope(x),
+                DeclKind::Namespace | DeclKind::TranslationUnit => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Condition a): a purview declaration of a named module.
+    pub fn p5893_purview(&self, lo: u32) -> bool {
+        let mt = &self.ast.modules;
+        let o = mt.owner(DeclId::new(lo));
+        let ma = &self.ambient().module_ambient;
+        (o.purview && mt.units.get(usize::from(o.unit)).is_some_and(|u| u.kind.is_named()))
+            || (ma.phase() == ModulePhase::Purview && mt.units.get(usize::from(ma.cur())).is_some_and(|u| u.kind.is_named()))
+    }
+
+    /// Condition b): a declaration of `[lo, hi)` has internal linkage.
+    pub fn p5893_internal(&self, lo: u32, hi: u32) -> bool {
+        (lo..hi).map(DeclId::new).any(|d| {
+            self.p5893_ns_scope(d) && self.ast.formal_linkage(d) == kiln_ast::linkage::Linkage::Internal
+        })
+    }
+
+    /// Rule B: every namespace-scope declaration of `[lo, hi)` is the
+    /// definition of an entity with external linkage; for `signature`,
+    /// none is a function (whose signature may differ).
+    /// 0: no; 1: yes, each named by its name alone; 2: yes, some by a
+    /// signature or template arguments.
+    pub fn p5893_definitions(&self, lo: u32, hi: u32) -> u8 {
+        let mut any = false;
+        let mut sig = false;
+        let ok = (lo..hi).map(DeclId::new).all(|d| {
+            if !self.p5893_ns_scope(d) {
+                return true;
+            }
+            let n = self.ast.decls.get(d);
+            let k = n.kind();
+            if matches!(k, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export | DeclKind::EnumConstant | DeclKind::Empty | DeclKind::ImplicitParam | DeclKind::ParmVar) || n.has(DeclFlags::IMPLICIT) {
+                return true;
+            }
+            if self.ast.described_template(d).is_some() {
+                return true;
+            }
+            let p = self.ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+            any = true;
+            sig |= matches!(self.kind_of(p), DeclKind::Function | DeclKind::ClassTemplateSpecialization | DeclKind::ClassTemplatePartialSpecialization | DeclKind::VarTemplateSpecialization | DeclKind::VarTemplatePartialSpecialization);
+            match self.kind_of(p) {
+                DeclKind::CXXRecord | DeclKind::Enum | DeclKind::Function | DeclKind::Var
+                | DeclKind::ClassTemplateSpecialization | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::VarTemplateSpecialization | DeclKind::VarTemplatePartialSpecialization => {
+                    self.ast.definition(p) == Some(p)
+                }
+                DeclKind::Concept => true,
+                _ => false,
+            }
+        });
+        if !(ok && any) { 0 } else if sig { 2 } else { 1 }
+    }
+
+    /// Column "body": the definition of `f`'s entity in another unit's
+    /// global module, for an entity with external linkage.
+    pub fn p5893_other_def(&self, f: DeclId) -> Option<DeclId> {
+        if !self.ast.modules.active {
+            return None;
+        }
+        let def = self.ast.definition(f).filter(|&d| d != f)?;
+        let s = self.ast.described_template(def).unwrap_or(def);
+        let o = self.ast.modules.owner(s);
+        (o.unit != self.module_current_unit()
+            && !(o.purview && self.ast.modules.units.get(usize::from(o.unit)).is_some_and(|u| u.kind.is_named()))
+            && self.ast.formal_linkage(f) == kiln_ast::linkage::Linkage::External)
+            .then_some(def)
+    }
+
+    /// Makes it visible here.
+    pub fn p5893_take_def(&mut self, def: DeclId) {
+        self.module_merge_one(def);
+        if let Some(t) = self.ast.described_template(def) {
+            self.module_merge_one(t);
+        }
+    }
+
+    /// THROWAWAY: what of the ambient state a declaration depends on.
+    pub fn p5893_ambient(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let s = self.ambient_snapshot(&std::collections::HashMap::new());
+        let mut h = kiln_source::fx::FxHasher::default();
+        format!("{:?}{:?}{:?}{:?}{:?}{:?}", s.pack, s.ms_struct, s.fp, s.clang_attrs, s.clang_sections, s.optimize_off).hash(&mut h);
+        h.finish()
+    }
+
+    /// `lo` was passed over in the current unit.
+    pub fn p5893_passed(&self, lo: u32) -> bool {
+        self.ast.modules.units.get(usize::from(self.ambient().module_ambient.cur())).is_some_and(|u| {
+            let k = u.merged.partition_point(|&(a, _)| a <= lo);
+            k > 0 && u.merged[k - 1].1 > lo
+        })
+    }
+
+    /// The declarations of `[lo, hi)` that are not inside another one of it.
+    fn p5893_tops(&self, lo: u32, hi: u32) -> Vec<DeclId> {
+        (lo..hi)
+            .map(DeclId::new)
+            .filter(|&d| {
+                let n = self.ast.decls.get(d);
+                if n.has(DeclFlags::IMPLICIT) || matches!(n.kind(), DeclKind::ImplicitParam | DeclKind::ParmVar | DeclKind::Empty | DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm | DeclKind::TemplateTemplateParm) {
+                    return false;
+                }
+                if self.ast.described_template(d).is_some_and(|t| t.index() >= lo && t.index() < hi) {
+                    return false;
+                }
+                let mut c = n.ctx();
+                while let Some(x) = c {
+                    if x.index() >= lo && x.index() < hi && !matches!(self.kind_of(x), DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export) {
+                        return false;
+                    }
+                    c = self.ast.decls.get(x).ctx();
+                }
+                true
+            })
+            .collect()
+    }
+
+    fn p5893_is_internal(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        if internal(self, d) {
+            return !self.ast.extern_c_escapes_unnamed_namespace(self.ast.first(d));
+        }
+        // An external variable template's `const` pattern is no internal one.
+        matches!(n.kind(), DeclKind::Var | DeclKind::Function | DeclKind::EnumConstant)
+            && self.ast.described_template(d).is_none()
+            && self.ast.formal_linkage(d) == kiln_ast::linkage::Linkage::Internal
+    }
+
+    /// THROWAWAY: `lo` is a block of declarations.
+    pub fn p5893_block(&self, lo: u32) -> bool {
+        matches!(self.kind_of(DeclId::new(lo)), DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export)
+    }
+
+    /// 0: nothing internal; 1: a block that holds something internal; 2: one
+    /// declaration whose entities are all internal; 3: names nothing.
+    pub fn p5893_shape(&self, lo: u32, hi: u32) -> u8 {
+        let block = (lo..hi).map(DeclId::new).any(|d| matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export));
+        let tops = self.p5893_tops(lo, hi);
+        if block {
+            return u8::from(tops.iter().any(|&d| self.p5893_is_internal(d)));
+        }
+        let own: Vec<_> = tops.iter().filter(|&&d| self.kind_of(d) != DeclKind::StaticAssert).collect();
+        if own.is_empty() {
+            return 3;
+        }
+        if own.iter().all(|&&d| self.p5893_is_internal(d)) { 2 } else { 0 }
+    }
+
+    /// The names users of `[lo, hi)` can name it by; `None`: not certain.
+    pub fn p5893_names(&self, lo: u32, hi: u32) -> Option<Vec<kiln_source::symbol::Symbol>> {
+        let mut v = Vec::new();
+        for d in self.p5893_tops(lo, hi) {
+            if self.kind_of(d) == DeclKind::StaticAssert {
+                continue;
+            }
+            // An out-of-class member is part of its class.
+            let mut e = d;
+            while let Some(c) = self.ast.decls.get(e).ctx() {
+                if matches!(self.kind_of(c), DeclKind::Namespace | DeclKind::TranslationUnit | DeclKind::LinkageSpec | DeclKind::Export) {
+                    break;
+                }
+                e = c;
+            }
+            match self.ast.decls.get(e).name().as_ident() {
+                Some(s) => v.push(s),
+                None if self.kind_of(e) == DeclKind::Enum => {}
+                None => return None,
+            }
+        }
+        for d in (lo..hi).map(DeclId::new) {
+            if self.kind_of(d) == DeclKind::EnumConstant
+                && let Some(s) = self.ast.decls.get(d).name().as_ident()
+            {
+                v.push(s);
+            }
+        }
+        Some(v)
+    }
+
+    fn p5893_sees(&self, ix: &mut NameIndex, u: u16) {
+        let units = &self.ast.modules.units;
+        let size = units.len() * 1000 + units.iter().map(|x| x.imports.len()).sum::<usize>();
+        if ix.sees.get(&u).is_some_and(|x| x.0 == size) {
+            return;
+        }
+        let m = units.get(usize::from(u)).filter(|x| x.kind.is_named()).and_then(|x| x.module.clone());
+        let same: Vec<bool> = units.iter().map(|x| x.kind.is_named() && m.is_some() && x.module == m).collect();
+        let mut vis = vec![false; units.len()];
+        if let Some(v) = vis.get_mut(usize::from(u)) {
+            *v = true;
+        }
+        let mut st = vec![usize::from(u)];
+        while let Some(c) = st.pop() {
+            let Some(i) = units.get(c) else { continue };
+            for (k, e) in &i.imports {
+                if c != usize::from(u) && !e && !same[c] {
+                    continue;
+                }
+                if let Some(&v) = self.modules.keys.get(k)
+                    && !vis[usize::from(v)]
+                {
+                    vis[usize::from(v)] = true;
+                    st.push(usize::from(v));
+                }
+            }
+        }
+        ix.sees.insert(u, (size, vis, same));
+    }
+
+    /// Condition d): every name of `names` means the same entities to the
+    /// unit `unit` (before `lo`) and to the current one. `fns`: functions too.
+    pub fn p5893_agree(&self, ix: &mut NameIndex, names: &[kiln_source::symbol::Symbol], unit: u16, lo: u32, hi: u32, fns: bool) -> bool {
+        let end = self.ast.decls.next_id().index();
+        for i in ix.at.max(1)..end {
+            let d = DeclId::new(i);
+            let n = self.ast.decls.get(d);
+            if n.name().as_ident().is_some()
+                && n.kind() != DeclKind::Namespace
+                && self.p5893_ns_scope(d)
+                && let Some(s) = n.name().as_ident()
+            {
+                ix.by.entry(s).or_default().push(d);
+            }
+        }
+        ix.at = end;
+        let cur = self.module_current_unit();
+        self.p5893_sees(ix, unit);
+        self.p5893_sees(ix, cur);
+        let mut a: Vec<DeclId> = Vec::new();
+        let mut b: Vec<DeclId> = Vec::new();
+        for s in names {
+            let Some(v) = ix.by.get(s) else { continue };
+            a.clear();
+            b.clear();
+            for &d in v {
+                let t = self.ast.strip_shadow(d);
+                if !fns && matches!(self.kind_of(t), DeclKind::Function | DeclKind::FunctionTemplate) {
+                    continue;
+                }
+                ix.n[8] += 1;
+                let o = self.ast.modules.owner(d);
+                let see = |u: u16| {
+                    let (_, vis, same) = &ix.sees[&u];
+                    self.ast.module_visible_owner(d, o, u, vis, same)
+                };
+                let e = if self.kind_of(t) == DeclKind::NamespaceAlias { self.ast.first(self.ast.resolve_alias(t)) } else { self.ast.first(t) };
+                if (d.index() < lo || d.index() >= hi && o.unit != unit) && see(unit) {
+                    a.push(e);
+                }
+                if see(cur) {
+                    b.push(e);
+                }
+            }
+            a.sort_unstable();
+            a.dedup();
+            b.sort_unstable();
+            b.dedup();
+            if a != b {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 /// The innermost unnamed namespace enclosing `d`.

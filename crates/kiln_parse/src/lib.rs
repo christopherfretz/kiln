@@ -847,6 +847,7 @@ fn finish_tu<'a, 'sm>(
     opts: &ParseOptions,
     keep_state: Option<&mut Option<kiln_sema::FinishedSema<'a, 'sm>>>,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
+    p.p5893_report();
     let unit_stop = p.unit_stop;
     let (mut s, mut src, ambient_log, ordered_pragmas) = p.finish_with_exact_logs();
     let ambient_in_inst_reads = s.ambient_in_inst_reads();
