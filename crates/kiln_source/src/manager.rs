@@ -3966,50 +3966,60 @@ mod tests {
         }
     }
 
-    /// WP-5627: readers of either half on other threads see every entry
-    /// added before they ask, in a sorted list.
+    /// WP-5627: readers on other threads see every entry added before they
+    /// ask, in a sorted list. After each entry all of them ask at once, so
+    /// one refreshes a half while the others test its cursors, and further
+    /// entries are added meanwhile.
     #[test]
     fn boundary_halves_agree_across_threads() {
-        const N: u32 = 2000;
+        const ROUNDS: u32 = 1000;
+        const READERS: usize = 4;
         let sm = SourceManager::new();
-        let main = sm.add_virtual("main.cpp", "m".repeat(4 * N as usize + 4)).unwrap();
+        let main = sm.add_virtual("main.cpp", "m".repeat(8 * ROUNDS as usize)).unwrap();
         let hdr = sm.add_virtual("hdr.h", "hello".to_owned()).unwrap();
-        // Entry `i` sits at an offset that jumps back and forth.
-        let at = |i: u32| (i * 7919 % N) * 4;
-        let added = AtomicU32::new(0);
+        // Round `i` sits at an offset that jumps back and forth.
+        let at = |i: u32| (i * 7919 % ROUNDS) * 8;
+        let together = std::sync::Barrier::new(READERS + 1);
+        // A reader reports a panic too: unwinding would leave the others
+        // waiting at the barrier.
+        let wrong = Mutex::new(Vec::new());
         std::thread::scope(|s| {
-            for reader in 0..4 {
-                let (sm, added) = (&sm, &added);
-                s.spawn(move || {
-                    loop {
-                        let n = added.load(Ordering::Acquire);
-                        for i in (0..n).rev().take(50).chain((0..n).step_by(97)) {
-                            let off = at(i);
-                            let hit = |lo: u32| {
-                                let (lo, hi) = (sm.loc(main, lo), sm.loc(main, lo + 1));
-                                if reader % 2 == 0 {
-                                    sm.has_cross_file_macro_in(lo, hi)
-                                } else {
-                                    sm.has_inclusion_or_embed_in(lo, hi)
-                                }
-                            };
-                            // The macro is at `off`, the `#embed` at `off + 2`.
-                            let (mine, other) = if reader % 2 == 0 { (0, 2) } else { (2, 0) };
-                            assert!(hit(off + mine), "reader {reader}: entry {i} of {n}");
-                            assert!(!hit(off + other), "reader {reader}: entry {i} of {n}");
+            for _ in 0..READERS {
+                s.spawn(|| {
+                    for i in 0..ROUNDS {
+                        together.wait();
+                        // The macro is at `at(i)`, the `#embed` 2 further.
+                        let ask = |i: u32, off: u32| {
+                            let (lo, hi) = (at(i) + off, at(i) + off + 1);
+                            let (lo, hi) = (sm.loc(main, lo), sm.loc(main, hi));
+                            (
+                                sm.has_cross_file_macro_in(lo, hi),
+                                sm.has_inclusion_or_embed_in(lo, hi),
+                            )
+                        };
+                        let hits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            [i, i / 2].map(|i| (ask(i, 0), ask(i, 2)))
+                        }));
+                        if !hits.as_ref().is_ok_and(|h| *h == [((true, false), (false, true)); 2]) {
+                            lock(&wrong).push((i, hits.ok()));
                         }
-                        if n == N {
-                            break;
-                        }
+                        together.wait();
                     }
                 });
             }
-            for i in 0..N {
+            for i in 0..ROUNDS {
                 add_cross_macro(&sm, main, hdr, at(i));
                 add_embed(&sm, main, hdr, at(i) + 2);
-                added.store(i + 1, Ordering::Release);
+                together.wait();
+                if i % 2 == 1 {
+                    add_cross_macro(&sm, main, hdr, at(i) + 4);
+                    add_embed(&sm, main, hdr, at(i) + 6);
+                }
+                together.wait();
             }
         });
+        let wrong = wrong.into_inner().unwrap();
+        assert!(wrong.is_empty(), "(round, answers): {:?}", wrong.first());
     }
 
     #[test]
