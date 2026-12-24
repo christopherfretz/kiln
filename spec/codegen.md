@@ -773,7 +773,8 @@ them, the aggregate path included (a reversed `<=>` with a class result).
       temporary's destructor and `__builtin_va_arg` are side effects
       (`Cg::operand_may_have_side_effects`, clang `SideEffectFinder`;
       WP-5909). Every call is one: clang exempts `const` and `pure`
-      functions.
+      functions. A bound counts also with parentheses round the declared
+      name, where clang evaluates it (docs/status/deviations.md).
       The unwinder builtins (WP-1428, clang `EmitBuiltinExpr`):
       `__builtin_dwarf_cfa()` is `call ptr @llvm.eh.dwarf.cfa(i32 0)`,
       `__builtin_sponentry()` (AArch64) `call ptr @llvm.sponentry.p0()`,
