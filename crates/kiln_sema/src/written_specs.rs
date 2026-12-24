@@ -3552,8 +3552,13 @@ impl Sema<'_, '_> {
 
     /// Records the row of the template-id `F<A>` of `p->S::F<A>::~Q()` (type
     /// `was` at `at` in the pattern) in this instantiation, as component `n`
-    /// names it in the `S` of the object's class (WP-5792).
+    /// names it in the `S` of the object's class (WP-5792). Nothing in a quiet
+    /// window ([`Self::replay_alias_key_root`]): no deduction gives its row to a
+    /// specialization there (WP-6274).
     pub(crate) fn note_written_spec_dtor_template_id(&mut self, was: QualType, at: Loc, n: NnsId) {
+        if !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
         let node = PatternNode::Type(was.without_quals(), at);
         let Some(w) = self.ast.written_refs.pattern_entry(node) else { return };
         let Some((entity, found)) = self.written_nns_entity(n) else { return };
