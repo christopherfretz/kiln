@@ -1314,30 +1314,36 @@ struct Printer<'a> {
 /// Writes a template parameter for [`same_but_parm_names`]: its position,
 /// as in `T0-1[pack]` (`T` a type parameter, `N` a constant one, `X` a
 /// template template one), then `ty` (a constant parameter's canonical
-/// type, with `*` when it is dependent) and which written parameter it is
-/// (empty: a canonical one, which is written nowhere).
+/// type) and its declaration (`None`: a canonical one).
 pub(crate) fn write_parm_position(
     (kind, depth, index, pack): (char, u32, u32, bool),
-    ty: &str,
-    written: &str,
+    ty: Option<QualType>,
+    decl: Option<DeclId>,
     out: &mut String,
 ) {
     let pack = if pack { "[pack]" } else { "" };
-    let _ = write!(out, "\u{2}{kind}{depth}-{index}{pack}\u{3}{ty}\u{3}{written}\u{4}");
+    let (ty, d) = (ty.map_or(0, QualType::to_raw), DeclId::raw_opt(decl));
+    let _ = write!(out, "\u{2}{kind}{depth}-{index}{pack}\u{3}{ty}\u{3}{d}\u{4}");
 }
 
 /// Whether two texts written with [`TypeNames::param_positions`] on differ
 /// in nothing but the names of template parameters (spec/ast.md §18.14.13).
-/// Two parameters are the same when they have one position, or when they
-/// are one written parameter: a member template's parameter has another
-/// depth in its pattern than in a specialization of the enclosing class,
-/// and another index in a deduction guide made from a constructor.
-pub(crate) fn same_but_parm_names(a: &str, b: &str) -> bool {
+/// Two parameters are the same when they have one type (a constant one) and
+/// either one position or, by `same_written`, one written parameter: a member
+/// template's parameter has another depth in its pattern than in a
+/// specialization of the enclosing class, and another index in a deduction
+/// guide made from a constructor.
+pub(crate) fn same_but_parm_names(
+    a: &str,
+    b: &str,
+    same_written: impl Fn(DeclId, DeclId) -> bool,
+) -> bool {
     fn parm(s: &str) -> Option<([&str; 3], &str)> {
         let (p, rest) = s.split_once('\u{4}')?;
         let mut f = p.split('\u{3}');
         Some(([f.next()?, f.next()?, f.next()?], rest))
     }
+    let decl = |s: &str| s.parse().ok().and_then(DeclId::from_raw);
     if a == b {
         return true;
     }
@@ -1351,12 +1357,13 @@ pub(crate) fn same_but_parm_names(a: &str, b: &str) -> bool {
             (Some(p), Some(q)) => (p, q),
             _ => return false,
         };
-        let (Some(([at, ty, w], p)), Some(([at2, ty2, w2], q))) = (parm(p), parm(q)) else {
+        let (Some(([at, ty, d], p)), Some(([at2, ty2, d2], q))) = (parm(p), parm(q)) else {
             return false;
         };
-        let same = at == at2 && ty == ty2
-            || !w.is_empty() && w == w2 && (ty == ty2 || ty.ends_with('*') || ty2.ends_with('*'));
-        if !same || p != q {
+        if p != q || ty != ty2 {
+            return false;
+        }
+        if at != at2 && !decl(d).zip(decl(d2)).is_some_and(|(d, d2)| same_written(d, d2)) {
             return false;
         }
     }
@@ -1937,7 +1944,7 @@ impl Printer<'_> {
             }
             TypeView::CanonTemplateTypeParm { depth, index, pack } => {
                 if self.names.param_positions() {
-                    write_parm_position(('T', depth, index, pack), "", "", &mut self.out);
+                    write_parm_position(('T', depth, index, pack), None, None, &mut self.out);
                 } else {
                     self.parm_name(depth, index);
                     if pack && self.names.key_arguments() {
@@ -2542,7 +2549,7 @@ impl Printer<'_> {
                 if self.names.param_positions() {
                     // The canonical form does not hold the parameter's own
                     // list, so it never prints as a named one does.
-                    write_parm_position(('X', depth, index, pack), "", "", &mut self.out);
+                    write_parm_position(('X', depth, index, pack), None, None, &mut self.out);
                     self.push("{?}");
                     return;
                 }

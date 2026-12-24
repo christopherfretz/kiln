@@ -1443,6 +1443,37 @@ impl Ast {
             || self.member_spec_info(self.first(v)).is_some_and(|(_, i)| i.kind == explicit)
     }
 
+    /// Whether `p` and `q` are one written template parameter: written at
+    /// one place, or the parameters at one index of two declarations of one
+    /// template ([temp.decls]), of which the first counts. An instantiated
+    /// member template's parameter is written where its pattern's is.
+    pub(crate) fn same_written_parm(&self, p: DeclId, q: DeclId) -> bool {
+        // No two parameters are written at one place: a token of a macro's
+        // expansion or of a header read again has a location of its own.
+        let place = |d: DeclId| self.decls.get(d).loc();
+        let (a, b) = (place(p), place(q));
+        if !a.is_valid() || !b.is_valid() {
+            return false;
+        }
+        a == b || place(self.first_parm(p)) == place(self.first_parm(q))
+    }
+
+    /// The parameter at `p`'s index in the first declaration of its
+    /// template. Walks every template: only for two spellings that differ
+    /// in nothing but a parameter.
+    fn first_parm(&self, p: DeclId) -> DeclId {
+        let params = |l| self.lists.iter::<DeclId>(self.templates.param_list(l).params);
+        let Some((t, i)) = self
+            .templates
+            .infos
+            .iter()
+            .find_map(|t| params(t.params).position(|x| x == p).map(|i| (t.decl, i)))
+        else {
+            return p;
+        };
+        self.template_info(self.first(t)).and_then(|t| params(t.params).nth(i)).unwrap_or(p)
+    }
+
     /// The pattern `d` was instantiated from (spec/ast.md §8.2): a
     /// specialization's `from`, a member's `instantiated_from`, or the
     /// sparse map. A redeclaration sharing its member's link that was

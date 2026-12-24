@@ -19419,6 +19419,14 @@ under the table: `-fkiln-written-ref-keys` (driver),
 `ParseOptions::written_ref_keys`, `FrontEndOptions::written_ref_keys`;
 it implies `-fkiln-written-refs`.
 
+A row names its target; a change inside the target is not visible in the
+row; this holds for a key with `cert=1` too. With `typedef int t; t f(int);`,
+writing `long` for `int` in place changes the type of `f` and no line of the
+dump, with keys or without. The same edit of the `x` that
+`template <class R> using ax = typename R::x;` finds changes no line of the
+key `alias:ax`. Equal dumps do not say that nothing changed, only that every
+name still finds the same declaration.
+
 The keyed table preserves the resolutions, row identities and dump lines
 of `specs()`. With keys on, `SpecRef::was_unkeyed(kind)` marks an
 alias, default-argument, constraint or non-type template parameter type
@@ -23979,21 +23987,89 @@ algorithms share under different parameter names, is not flagged.
 A position alone is not enough for a member template's parameter, whose
 depth in the class template is another than in a specialization of the
 class, and whose index is another in a deduction guide made from a
-constructor: two parameters also count as one when they have one source
-location and one name (a `Loc`, so two expansions of one macro, or two
-inclusions of one header, write two parameters; unnamed ones need one index
-too), a constant parameter with the same or a dependent type. The
-location stands in for the parameter's own pattern declaration, which no
-parameter records.
+constructor: two parameters of one canonical type also count as one when
+they are one written parameter, that is when they have one source location
+(a `Loc`, so two expansions of one macro, or two inclusions of one header,
+write two parameters), or when the first declarations of their
+templates have such parameters at their indices (a member template defined
+outside its class). The types compare strictly: a constant parameter
+`T... N` of a member template has the type `T` in the class template and
+`int` in `S<int>`, so a key that both runs form (`sizeof...(N)`) is flagged
+without need. A dependent type that equalled every type would leave the flag
+to the order of the runs: `S<int>`'s and `S<long>`'s parameters differ, and
+the class template's equals both.
 The record itself, and so every printed item, keeps the first run's names.
-Everything else compares as printed, and so stays flagged when it differs:
-a parameter at another position, even one of the same name (an argument
-that an alias drops shows it), another type or expression, another name of
-the same type (a typedef, an alias, a qualified name), the name of a
-declaration without a template position (a function parameter), and a
-`decltype` operand at another source position, whose names can find other
-declarations. A canonical template template parameter does not hold its own
-list and so never equals a named one, which can flag a key at compat 19.
+Everything else compares as printed: a parameter at another position, even
+one of the same name (an argument that an alias drops shows it), another
+type or expression, another name of the same type (a typedef, an alias, a
+qualified name; the same name of the same type does not, see below), the
+name of a declaration without a template position (a function parameter), and
+a `decltype` operand at another source position flag the record. A canonical template template parameter does not hold its
+own list and so never equals a named one, which can flag a key at compat 19.
+
+Two texts that print alike can name different declarations, so the
+comparison also reads which declarations each one names
+(`written_refs_named.rs`): with `namespace p { typedef int t; }` and
+`namespace q { typedef long t; }`, `bs<first<A, t>>` in a template of `p` and
+in one of `q` spell one key and print one text, and the record is flagged. It
+lists, in one order, every type name, class, enumeration, template, concept,
+function, variable, constant, enumerator, member and namespace alias that the
+text of the arguments and the root names, inside expressions too. Only what
+the printer writes counts: a substituted argument that is not dependent prints
+its canonical type (`char *`, not `remove_cvref_t<char *&>`), a deduced type
+the type it was deduced to, an array its size as a number, and a name behind
+such a text is no difference:
+
+- a declaration is its first declaration, so a redeclaration is the same;
+- a typedef or alias counts by its name and the canonical type it denotes,
+  wherever it is declared; functions, variables, classes and templates count
+  strictly. Two typedefs of one name and one type, or a member typedef of two
+  specializations, do not flag the key (libstdc++'s classes hold many:
+  `iterator`, `value_type`);
+- a function parameter is where it is written and its type, a class
+  specialization its template and its arguments. Like all of these it is a
+  property of one spelling, so whether a key is flagged does not depend on
+  which of its runs made the record;
+- a name whose lookup found a set (`h(A())`) is that set, by first
+  declarations, without order or repetition: a function declared between two
+  uses makes two sets, since another one can be chosen;
+- a name that came through a using-declaration is its target and the scope
+  of the using-declaration (a type name is its type, however it was found);
+- a template template parameter also counts the default arguments of its own
+  list, which `X<>` names;
+- a name that is looked up only at instantiation (`typename T::x`, a member
+  of a dependent object) has no declaration in a template's own run and
+  counts as printed there; its qualifier and object are read. A run for an
+  instantiation names what was found: with a member template `b` in each of
+  two namespaces, `bs<first<int, typename b<T>::m::x>>` prints one text in
+  both and is flagged, since `b` is two declarations;
+- `__builtin_offsetof` prints `...` (WP-5738) and counts by its type and
+  members;
+- an expression kind without a rule (a lambda, a statement expression, a
+  generic selection) is equal only to one written at the same place. The walk
+  names every kind of expression, type, qualifier, template name and argument,
+  so a kind added later does not compile until it has a rule.
+
+The flag says that two runs of one parse spelled the key differently. It is no
+part of the key's account and does not enter `cert=`: a flagged key can read
+`cert=1`. It says nothing about an edit, and a flag on one of two dumps is no
+statement that something changed. When an edit gives one of two such typedefs
+another type, the flag can be the only thing in the dump that changes, and at
+compat 19, through a PCH, not even that (WP-5709: a parse with keys only
+substitutes an alias once per canonical argument list, so nothing compares
+the second use). Known gap (WP-5889): with
+`template <class T, class U> requires (sizeof(U) == 4) using firstc = T;`, a
+member template `static bs<firstc<A, t>> f(A &&);` of `S<T>` and
+`typedef typename tr<T>::type t;` there, writing `long` for `int` in
+`tr<long>` makes a call of `S<long>::f` choose another function, and a header
+that holds no such call dumps the same rows, roots, edges and outcomes.
+
+Nothing of this is stored or printed: a record from a snapshot or an image
+holds declarations of the reading unit, and only the flag is carried. One
+entity that two images hold and the importer does not merge would count as
+two, which can flag a key too many, never too few; no program with two such
+images is known (a module with a global module fragment, or with a
+specialization of another module's template, has no image).
 
 | kind | recorded by | `args`, `written`, `rest` |
 |---|---|---|
@@ -24174,7 +24250,10 @@ constant and template template parameter, a pack, an enclosing template's
 parameter, libstdc++'s `<algorithm>`), runs that really differ (index,
 depth, two parameters swapped, type, expression, a `decltype` operand that
 finds another declaration, one name at two positions, as the packs of two
-constructor templates), one parameter at two depths, two expansions of one
+constructor templates), one text that names two declarations, by kind and in
+both orders, a name that the text does not hold, one declaration declared
+again, an edit that only the flag shows (WP-5889), one parameter at two
+depths, a member template defined outside its class, two expansions of one
 macro, a header included twice, a PCH's and a module image's record against
 a later run, and the compat 19 answer that WP-5709 changes.
 
