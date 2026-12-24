@@ -289,6 +289,8 @@ fn retired_in_a_unit_that_reads_a_pch() {
         for ast in [fe.ast, &read] {
             assert_eq!(count(ast, THUNK), THUNK_VARS);
             assert_eq!(count(ast, EXPANSION), STATEMENT_VARS);
+            assert!(!retired(ast).is_empty());
+            assert_eq!(retired(ast), retired(fe.ast));
             assert_eq!(loops(ast), [Some(vec![user_loop()]), None]);
         }
     });
@@ -476,14 +478,15 @@ fn the_loops_of_an_iterated_range_argument_are_kept() {
     assert_eq!(of("d.cpp"), [None]);
 }
 
-/// The variables sema retired in functions of the unit.
+/// The variables sema retired in the unit, none of which has an
+/// initializer.
 fn retired(ast: &Ast) -> Vec<DeclId> {
-    let is = |&d: &DeclId| {
-        ast.decls.var_is_synthesized(d)
-            && ast.decls.var(d).is_some_and(|v| v.init.is_none())
-            && ast.decls.get(d).ctx().is_some_and(|c| ast.decls.function(c).is_some())
-    };
-    ast.decls.ids().filter(is).collect()
+    let all: Vec<_> = ast.decls.ids().filter(|&d| ast.decls.var_is_retired(d)).collect();
+    for &d in &all {
+        assert!(ast.decls.var_is_synthesized(d), "{}", var_name(ast, d));
+        assert!(ast.decls.var(d).is_some_and(|v| v.init.is_none()), "{}", var_name(ast, d));
+    }
+    all
 }
 
 fn var_name(ast: &Ast, d: DeclId) -> &str {
@@ -675,6 +678,42 @@ fn both_commands_report_an_unheld_variable() {
     }
 }
 
+/// The check reports what is not retired in every context: a variable of a
+/// statement expression in a local class or enumeration (its context is
+/// the class or enumeration), and those of a comparison's body that was
+/// built for its exception specification, which statements declare that
+/// nothing reaches.
+#[test]
+fn the_check_reports_a_variable_of_every_context() {
+    let dir = scratch::scratch("retired-planted-contexts");
+    let range = "struct R { int d[2]; constexpr const int *begin() const { return d; }
+      constexpr const int *end() const { return d + 2; } }; constexpr R r{{1, 2}};\n";
+    let n = "({ template for (constexpr int v : r) (void)v; 4; })";
+    for (name, body, variable) in [
+        ("dmi", "struct S { int x = N; }; return S().x;", "'__end' of 'S'"),
+        ("da", "struct S { int h(int k = N) { return k; } }; return S().h();", "'__end' of 'S'"),
+        ("bound", "struct S { int a[N]; }; return sizeof(S);", "'__end' of 'S'"),
+        ("enum", "enum E { e = N }; return e;", "'__end' of 'E'"),
+    ] {
+        let source = format!("{range}int held_verify_kept() {{ {} }}\n", body.replace('N', n));
+        let file = format!("{name}.cpp");
+        std::fs::write(dir.join(&file), source).unwrap();
+        let args: Vec<&str> = BASE.iter().copied().chain(["-fsyntax-only", &file]).collect();
+        let (ok, err) = run_checked(&dir, &args, "1");
+        let want =
+            format!("variable {variable} has an initializer and is declared by no statement");
+        assert!(!ok && err.contains(&want), "{name}: {err}");
+    }
+    let source = "struct held_verify_kept { int a[2];
+      bool operator==(const held_verify_kept &) const = default; };
+    static_assert(noexcept(held_verify_kept{} == held_verify_kept{}));\n";
+    std::fs::write(dir.join("cmp.cpp"), source).unwrap();
+    let args: Vec<&str> = BASE.iter().copied().chain(["-fsyntax-only", "cmp.cpp"]).collect();
+    let (ok, err) = run_checked(&dir, &args, "1");
+    let want = "of 'operator==' has an initializer and is declared by no statement";
+    assert!(!ok && err.contains(want), "{err}");
+}
+
 /// `Ast::reachable_exprs` reaches the expressions of `Ast::eval_loops`.
 #[test]
 fn the_kept_loops_are_reachable() {
@@ -757,6 +796,77 @@ fn removing_a_default_argument_of_a_counted_end_is_refused() {
             assert_eq!(ok, last.is_empty(), "{file}");
             let session = RequalSession::new(ast, fe.sm, record, &NsCounterfactual::NONE);
             assert!(respell_admissible(&session, g, 1, ns, false).is_ok(), "{file}");
+        });
+    }
+}
+
+/// Retired variables whose context is a local class or enumeration
+/// (spec/ast.md §5.1), in a default member initializer, a member default
+/// argument used by two calls, an array bound and an enumerator: the
+/// inventory of used entities without a definition does not list them, no
+/// command warns, and a PCH and a module importer have them as they are.
+#[test]
+fn a_retired_variable_of_a_local_class_is_not_used() {
+    const LOCAL: &str = r"
+struct In { int d[2]; constexpr user::It<int> begin() const { return {d}; }
+  constexpr user::It<int> end() const { return {d + 2}; } };
+inline constexpr In in{{3, 4}};
+template <class T> int local() {
+#define N ({ template for (constexpr int v : in) (void)v; 4; })
+  struct S { int x = N; int a[N]; int h(int k = N) { return k; } };
+  enum { e = N };
+  S s;
+  return s.x + s.h() + s.h() + e + (int)sizeof(s.a);
+}
+";
+    let dir = scratch::scratch("retired-local-class");
+    let text = [LIB, RANGES, STATEMENTS, LOCAL].concat();
+    std::fs::write(dir.join("h.h"), &text).unwrap();
+    std::fs::write(dir.join("m.cpp"), "int n = local<int>();\n").unwrap();
+    let module = ["export module m;\nexport extern \"C++\" {\n", &text, "}\n"].concat();
+    std::fs::write(dir.join("m.cppm"), module).unwrap();
+    std::fs::write(dir.join("u.cpp"), "import m;\nint n = local<int>();\n").unwrap();
+    let with = |more: &[&str]| {
+        let args: Vec<&str> = BASE.iter().chain(more).copied().collect();
+        run_cli(&dir, &args)
+    };
+    let quiet = |more: &[&str]| {
+        let err = with(more);
+        assert!(!err.contains("warning:") && !err.contains("'__end'"), "{more:?}: {err}");
+    };
+    quiet(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+    quiet(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+    let read = ["-include-pch", "h.pch", "m.cpp"];
+    let import = ["-fmodule-file=m=m.pcm", "u.cpp"];
+    let header = dir.join("h.h");
+    let text = ["-include", header.to_str().unwrap(), "m.cpp"];
+    for unit in [&text[..], &read, &import] {
+        quiet(&[&["-fsyntax-only"], unit].concat());
+        quiet(&[&["-c", "-o", "a.o"], unit].concat());
+    }
+    for unit in [&text[..], &import] {
+        let mut o = FrontEndOptions::default();
+        o.odr_uses = true;
+        o.static_init_facts = true;
+        front_end_with(o, &dir, &[&["-fsyntax-only"], unit].concat(), |fe| {
+            let ast = fe.ast;
+            let local = |&d: &DeclId| {
+                ast.decls.get(d).ctx().is_some_and(|c| ast.decls.function(c).is_none())
+            };
+            let gone: Vec<DeclId> = retired(ast).into_iter().filter(local).collect();
+            assert!(gone.iter().filter(|&&d| var_name(ast, d) == "__end").count() >= 4);
+            let undefined: Vec<DeclId> = kiln_driver::used_but_undefined(ast).collect();
+            for d in gone {
+                let name = var_name(ast, d);
+                assert!(!undefined.contains(&d), "{name}");
+                assert_eq!(ast.static_init_fact(d), None, "{name}");
+                assert_ne!(
+                    ast.odr_use(d).expect("a variable").state,
+                    kiln_ast::odr_uses::OdrUseState::Used,
+                    "{name}"
+                );
+            }
+            assert_eq!(ast.held_var_faults(), []);
         });
     }
 }

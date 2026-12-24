@@ -404,8 +404,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) odr_pattern_vars: Vec<odr_uses::PatternVar>,
     /// The default member initializers being analysed while recording:
     /// (field, the function whose body was open, the instantiation
-    /// depth), innermost last ([`Sema::begin_odr_dmi`]).
-    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize)>,
+    /// depth, the marks made in such initializers before), innermost last
+    /// ([`Sema::begin_odr_dmi`]).
+    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize, usize)>,
     /// The consteval-only leaf of each default argument and default
     /// member initializer walked so far (`consteval_only.rs`).
     pub(crate) default_leaves: kiln_source::fx::FxHashMap<DeclId, Option<ExprId>>,

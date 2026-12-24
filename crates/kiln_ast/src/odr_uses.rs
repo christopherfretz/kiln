@@ -479,10 +479,21 @@ impl OdrUses {
     /// Forgets every record of `first`, a variable that sema made for a
     /// computation of its own and retires
     /// ([`crate::decl::DeclArena::retire_init`]): the query answers for it
-    /// as for a variable nothing names. Such a variable is a local of a
-    /// function and no declaration of a template declares it, so it has no
-    /// mark in a default member initializer and no declared-from edge.
-    pub fn forget(&mut self, first: DeclId) {
+    /// as for a variable nothing names, and sema marks it no more. While
+    /// default member initializers are being analysed, `dmi` is the number
+    /// of marks made in one before the outermost of them
+    /// ([`OdrUses::dmi_marks`]); the later ones are searched too, for
+    /// `first` may be a local of a statement expression in it. No
+    /// declaration of a template declares such a variable, so it has no
+    /// declared-from edge.
+    pub fn forget(&mut self, first: DeclId, dmi: Option<usize>) {
+        if let Some(from) = dmi
+            && self.dmi[from..].iter().any(|m| m.entity == first)
+        {
+            let marks = self.dmi.split_off(from);
+            self.dmi.extend(marks.into_iter().filter(|m| m.entity != first));
+            self.forget_derived();
+        }
         let Some(row) = self.rows.remove(&first) else { return };
         self.forget_derived();
         if row.pattern.is_some() {
@@ -490,6 +501,12 @@ impl OdrUses {
             self.pattern_seen.retain(|&(e, _)| e != first);
             self.implicit_sites.retain(|&(e, _)| e != first);
         }
+    }
+
+    /// The number of marks made in default member initializers
+    /// ([`OdrUses::note_dmi`]).
+    pub fn dmi_marks(&self) -> usize {
+        self.dmi.len()
     }
 
     /// The entities the records name, some more than once, in no fixed

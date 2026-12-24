@@ -66,6 +66,20 @@ impl<'a> Reach<'a> {
         r
     }
 
+    /// The finished walk from every statement expression of the arena,
+    /// reachable from a root or not.
+    pub(crate) fn from_stmt_exprs(ast: &'a Ast) -> Self {
+        let mut r = Reach::new(ast);
+        for i in 1..=ast.exprs.len() {
+            let e = ExprId::new(i as u32);
+            if ast.exprs.get(e).kind() == ExprKind::StmtExpr {
+                r.mark_expr(e);
+            }
+        }
+        r.drain();
+        r
+    }
+
     fn reached<I: RawId>(seen: &[bool]) -> impl Iterator<Item = I> + '_ {
         let ids = seen.iter().enumerate().skip(1).filter(|&(_, &s)| s);
         ids.filter_map(|(i, _)| I::from_raw(u32::try_from(i).ok()?))

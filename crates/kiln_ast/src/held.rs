@@ -2,13 +2,13 @@
 //! errors every block-scope variable that has an initializer is declared
 //! by a statement, and a variable that no statement declares is named by
 //! nothing. A walk of the statements that finds a function's variables
-//! therefore finds them all.
+//! therefore finds them all, but those of an expression that sema dropped.
 
 use std::collections::HashSet;
 
 use crate::ast::Ast;
 use crate::consts::{ConstValue, PtrBase, Scalar};
-use crate::decl::DeclKind;
+use crate::decl::{DeclKind, Defaulted};
 use crate::expr::ExprKind;
 use crate::ids::{ConstValueId, DeclId, ExprId, RawId, StmtId};
 use crate::reach::Reach;
@@ -143,10 +143,17 @@ impl Held<'_> {
 impl Ast {
     /// The violations of the held-variable contract (spec/ast.md §5.1), in
     /// declaration order: a block-scope variable with an initializer that
-    /// no reachable statement or lambda declares; and a use of a variable
-    /// that sema made and none declares, by an expression, a capture, a
-    /// constant, a written reference or an odr-use record. Meaningful for a unit without
-    /// errors: a failed declaration can leave both.
+    /// no statement or lambda declares, not counting a statement of a body
+    /// sema made ([`Ast::in_made_body`]) that no walk from the roots
+    /// reaches; and a use of a variable
+    /// that is retired, or that sema made and none declares, by an
+    /// expression, a capture, a constant, a written reference or an odr-use
+    /// record. A variable is a block-scope one if it is local to a
+    /// function, whatever its context: that of a statement expression in a
+    /// local class or enumeration has the class or enumeration as its
+    /// context (a local class has no static data members,
+    /// [class.local]/4). Meaningful for a unit without errors: a failed
+    /// declaration can leave both.
     pub fn held_var_faults(&self) -> Vec<HeldVarFault> {
         let walk = Reach::over(self, None);
         let mut held = Held { ast: self, vars: HashSet::new() };
@@ -156,19 +163,28 @@ impl Ast {
         for e in walk.exprs_reached() {
             held.expr(e);
         }
+        // What the walk does not reach but a statement declares.
+        let mut dropped = Held { ast: self, vars: HashSet::new() };
+        for i in 1..=self.stmts.len() {
+            dropped.stmt(StmtId::new(i as u32));
+        }
+        for s in Reach::from_stmt_exprs(self).stmts_reached() {
+            held.stmt(s);
+        }
+        let is_held = |d: DeclId| {
+            held.vars.contains(&d) || dropped.vars.contains(&d) && !self.in_made_body(d)
+        };
         let mut faults = Vec::new();
         let mut loose = HashSet::new();
         for d in self.decls.ids() {
             let n = self.decls.get(d);
-            if n.kind() != DeclKind::Var
-                || held.vars.contains(&d)
-                || !n.ctx().is_some_and(|c| self.decls.get(c).kind().is_function())
-            {
+            let retired = self.decls.var_is_retired(d);
+            if n.kind() != DeclKind::Var || !retired && (is_held(d) || !self.is_function_local(d)) {
                 continue;
             }
             if self.decls.var(d).is_some_and(|v| v.init.is_some()) {
                 faults.push(HeldVarFault::Unheld(d));
-            } else if self.decls.var_is_synthesized(d) {
+            } else if retired || self.decls.var_is_synthesized(d) {
                 loose.insert(d);
             }
         }
@@ -179,8 +195,8 @@ impl Ast {
         faults
     }
 
-    /// The uses of `loose`, variables that sema made and no statement
-    /// declares.
+    /// The uses of `loose`, variables that are retired, or that sema made
+    /// and no statement declares.
     fn named_loose_vars(&self, loose: &HashSet<DeclId>, faults: &mut Vec<HeldVarFault>) {
         // The bindings of a retired structured binding declaration are as
         // loose as it is.
@@ -221,6 +237,24 @@ impl Ast {
         }
         let used: HashSet<DeclId> = self.odr_uses.named().filter(|&d| apart(d)).collect();
         faults.extend(used.into_iter().map(HeldVarFault::Recorded));
+    }
+
+    /// Whether the nearest function around local variable `d` is one whose
+    /// body sema makes and can discard: a defaulted function, or a library
+    /// function it runs ([`Ast::eval_loops`]). A statement of another
+    /// function that nothing reaches is in an expression that sema
+    /// substituted into and dropped (a constraint, a `requires`-expression,
+    /// a pack element that failed), with its variables.
+    fn in_made_body(&self, d: DeclId) -> bool {
+        let mut c = self.decls.get(d).ctx();
+        while let Some(x) = c {
+            if let Some(f) = self.decls.function(x) {
+                return f.spec.defaulted() != Defaulted::No
+                    || self.decls.cold.eval_loops.contains(x);
+            }
+            c = self.decls.get(x).ctx();
+        }
+        false
     }
 
     /// The object constant `c` points at or refers to, if it is a

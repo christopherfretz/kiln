@@ -14759,13 +14759,20 @@ template-declaration or explicit instantiation and gets clang's errors
   abandoned `expansion_fallback` attempt with the variables holding its
   `__u` ([dcl.struct.bind]/7), and, when the statement fails, every
   variable that sema made for it (the for-range-declaration, which the
-  source wrote, keeps its initializer). Its odr-use records go too
-  (`Sema::forget_odr_uses`), with the uses that wait for the end of a
+  source wrote, keeps its initializer). `__b`, the variable of `++b`,
+  never has one and is retired too. Its odr-use records go too
+  (`Sema::forget_odr_uses`; those made in the default member initializers
+  being analysed included), with the uses that wait for the end of a
   full-expression (`Sema::forget_queued_odr_uses`; a discarded body's are
-  gone with the body's own queue). What the count called stays with the
+  gone with the body's own queue), and none is made later: a member's
+  default argument marks what it names again at each call that uses it
+  (`Sema::queue_default_arg_uses`), and `Sema::mark_used_on` refuses a
+  retired variable. Nor is one diagnosed as used without a definition
+  (`Sema::entity_defined`): in a local class it would pass for a static
+  data member. What the count called stays with the
   statement (`ExpansionData::count`, spec/ast.md §5.1 "Counting probes").
   So in a unit without errors a function's initialized variables are all
-  declared by its statements. Nothing reads the initializer afterwards: N
+  declared by its statements (spec/ast.md §5.1 "Held variables"). Nothing reads the initializer afterwards: N
   is a number by then, the evaluator's compiled constants hold values, and
   of the statement only the `count` list names the variable. Test:
   `crates/kiln_parse/tests/expansion_held.rs`.

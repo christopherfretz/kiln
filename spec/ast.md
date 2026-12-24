@@ -98,7 +98,7 @@ After a node is created its header and side record are immutable, except:
 |---|---|---|
 | `FunctionData.body` | once (definition parsed or instantiated) | sema |
 | `VarData.init`, `VarData.eval` | init once; eval state machine §9.2 | sema / Oven via bridge |
-| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state and its static-initialization fact (none is recorded for it later, §25.2): a variable sema made for a computation of its own, which no statement, binding, capture or record names, its odr-use records going with it (§5.1; WP-5619). It stays as a variable without an initializer; `DeclArena::var_is_synthesized` says that sema made it (not every one is implicit) | sema |
+| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state, its static-initialization fact (none is recorded for it later, §25.2) and its `USED` / `REFERENCED` flags: a variable sema made for a computation of its own, which no statement, binding, capture or record names, its odr-use records going with it (§5.1; WP-5619). It stays as a variable without an initializer, marked (`DeclArena::var_is_retired`); `DeclArena::var_is_synthesized` says that sema made it (not every one is implicit) | sema |
 | `RecordData` definition data, `members` | while the class is being defined; frozen at `}` (except `define_aggregate`, §10, and the row below) | sema |
 | `DeclArena::completed_records` | append-only: each class definition at its `}` (`complete_definition`; instantiations included), read as the layout dump's order (spec/abi.md §8.4; WP-324) | sema via builder |
 | `DeclArena::top_level_ends` | append-only: (last member of the TU's member list, class-completion epoch) at the end of each top-level declaration of the TU (`end_top_level_decl`, called by the parser); a TU member belongs to the first end at or after it in the list, the classes complete to codegen there (spec/codegen.md §7z; WP-492) | parser |
@@ -756,6 +756,7 @@ struct VarData {                    // 28 bytes
                                     //   inline(1) nrvo(1) exception_var(1) cxx_for_range(1) inline_implied(1)
                                     //   placeholder(2: none/auto/decltype(auto)/__auto_type, bits 14-15)
                                     //   static_init_fact(8, bits 16-23, §25.3; not in module images)
+                                    //   retired(1, bit 24, §5.1; not in module images)
     eval: VarEval,                  // u32, §9.2: 0 NotEvaluated | MAX Evaluating | MAX-1 NotConstant | else ConstValueId
     templ: TemplLink,
     local_index: u32,               // 0-based local object index (WP-4833), or VarData::NO_LOCAL_INDEX (u32::MAX)
@@ -10856,12 +10857,23 @@ struct ExprNode {        // 20 bytes
      (`DeclArena::retire_init`, §2.4). It stays in the arena without an
      initializer, through every accessor, also when read back from a PCH
      and in a module importer; `DeclArena::var_is_synthesized` says that
-     sema made it. It has no odr-use record (`Ast::odr_use` answers as for
-     a variable nothing names, §29.6) and no static-initialization fact
-     (§25.2). Retired are, of an expansion statement
+     sema made it, and `DeclArena::var_is_retired`, a mark in its
+     specifier word, that it is retired. The mark decides, not the
+     context: a statement expression of a function can stand in a default
+     member initializer, a member's default argument, `noexcept`, array
+     bound, bit-field width or alignment of a local class, in its base
+     clause, or in an enumerator, and its variables then have the class or
+     enumeration as their context, not the function. A retired variable is
+     not `USED`, has no odr-use record (`Ast::odr_use` answers as for a
+     variable nothing names, §29.6), also where a later use of the default
+     argument it was made for marks what that argument names, has no
+     static-initialization fact (§25.2), and needs no definition
+     (`-Wundefined-internal`). No declaration image holds one: the
+     writer refuses a variable with the mark (`Sema`'s `var_payload`), and
+     a carried body names none. Retired are, of an expansion statement
      (`spec/sema.md` §7.6a): `__end`, whose `end-expr` is therefore not
      reachable from a declaration but from the statement's `count` list
-     (below); each `__iter` that is no element's;
+     (below); each `__iter` that is no element's; the `__b` of its `++b`;
      and an abandoned structured binding declaration with the `__u`
      variables that held its bindings; and every variable that sema made
      for a statement that failed (the for-range-declaration, which the
@@ -10910,14 +10922,19 @@ struct ExprNode {        // 20 bytes
      every other variable an entry names has no initializer, and the list
      is the only place that names it.
      **Held variables.** So in a unit without errors every block-scope
-     variable that has an initializer is declared by a statement that a
-     walk from the roots reaches (a `DeclStmt`, a condition, a
+     variable that has an initializer, whatever its context (above), is
+     declared by a statement (a `DeclStmt`, a condition, a
      range-based `for`, a handler, an init-capture, a coroutine body, a
-     structured binding declaration for the variables of its bindings),
-     and no expression, capture, constant or written reference that such a
-     walk reaches and no odr-use record names a variable that sema made and
-     no statement declares, the entries of a `count` list and of the
-     `Ast::eval_loops` table excepted. `Ast::held_var_faults`
+     structured binding declaration for the variables of its bindings).
+     A walk from the roots reaches that statement, unless it is in an
+     expression that sema substituted into and did not keep: the
+     requires-clause of a member of a local class or of a lambda, a
+     `requires`-expression, a pack element whose first attempt failed.
+     The statements of a body that sema made and discarded do not count.
+     And no expression, capture, constant or written reference that such a
+     walk reaches and no odr-use record names a retired variable, or
+     another that sema made and no statement declares, the entries of a
+     `count` list and of the `Ast::eval_loops` table excepted. `Ast::held_var_faults`
      (`crates/kiln_ast/src/held.rs`) lists the violations;
      `KILN_VERIFY_HELD_VARS=1` in a kiln++'s environment makes each an
      error (`drv_verify_held_vars`), and the conformance harness sets it
@@ -29764,9 +29781,9 @@ and no template pattern among its contexts: namespace-scope and static
 member variables, instantiated static data members of class templates,
 variable template specializations, static and `thread_local` locals
 (including those of instantiated function templates). Not for a retired
-variable (§5.1), which stays as a reference without an initializer and
-is never emitted; an object has its fact, with or without an
-initializer and whoever made it. Not in C (no
+variable (§5.1; its mark is what is asked, not its type or context),
+which has no initializer and is never emitted; every other variable has
+its fact, with or without an initializer and whoever made it. Not in C (no
 dynamic initialization) and not in a prefix (a precompiled header: the
 unit that includes it records its own). Each entity is decided once,
 on the declaration that holds its initializer (else its definition);
@@ -30685,7 +30702,8 @@ variable template specializations and block-scope variables. Every other
 declaration answers `None`: types, templates as such, non-static data
 members, enumerators, parameters, labels and structured bindings (the
 variable a structured binding is bound to is answered). A retired
-variable (§5.1) has no record of any use. A templated
+variable (§5.1) has no record of any use, whatever its context, and
+`Sema::mark_used_on` makes none later. A templated
 entity is answered through its specializations (§29.6.5).
 
 #### 29.6.2 The answer

@@ -346,39 +346,38 @@ impl Sema<'_, '_> {
         self.retire_body_vars(vars);
     }
 
-    /// Retires `vars`, variables sema made that no statement names: those
-    /// that still have an initializer lose it
+    /// Retires `vars`, variables sema made that no statement names
     /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/ast.md §5.1), and
-    /// the odr-use records of all of them go. Called by itself for the
+    /// their odr-use records go. Called by itself for the
     /// variables of a body that was built and discarded: its uses waited in
     /// a queue of its own ([`Sema::push_synth`], [`Sema::in_inst_context`]),
     /// which is gone, and the queue of the full-expression around it, which
     /// can hold a use per body discarded in it, need not be searched.
     pub(crate) fn retire_body_vars(&mut self, vars: &[DeclId]) {
+        #[cfg(feature = "held-verify-mutation")]
+        if vars.first().is_some_and(|&v| self.held_mutation_keeps(v)) {
+            return;
+        }
         debug_assert!(
             !self.pending_odr.iter().any(|&r| vars.contains(&self.ast.exprs.decl(r))),
             "a use of a retired variable waits in the queue"
         );
         self.forget_odr_uses(vars);
         for &v in vars {
-            if self.ast.decls.var(v).is_some_and(|x| x.init.is_some()) {
-                self.ast.decls.retire_init(v);
-            }
+            self.ast.decls.retire_init(v);
         }
     }
 
     /// The mutation of the held-variable check's test (feature
     /// `held-verify-mutation`, which only `kiln_driver`'s tests enable):
-    /// the variables of a function named `held_verify_kept` are not
+    /// the variables of a function named `held_verify_kept`, or of a
+    /// function or class in one or in a class of that name, are not
     /// retired, and `KILN_VERIFY_HELD_VARS` must report them.
     #[cfg(feature = "held-verify-mutation")]
     fn held_mutation_keeps(&self, v: DeclId) -> bool {
-        self.ast
-            .decls
-            .get(v)
-            .ctx()
-            .and_then(|f| self.ast.decls.get(f).name().as_ident())
-            .is_some_and(|s| self.ast.symbols().as_str(s) == "held_verify_kept")
+        std::iter::successors(self.ast.decls.get(v).ctx(), |&c| self.ast.decls.get(c).ctx())
+            .filter_map(|c| self.ast.decls.get(c).name().as_ident())
+            .any(|s| self.ast.symbols().as_str(s) == "held_verify_kept")
     }
 
     /// The variables of function `f` declared since `first` (a
@@ -694,7 +693,7 @@ impl Sema<'_, '_> {
     /// begin-expr; b != e; ++b)`, so the iterator must be incrementable
     /// as a non-const lvalue of `begin`'s type even though kiln counts
     /// with `begin + i` (GCC 16.1 checks it too). Built unevaluated on an
-    /// implicit variable that is never declared; `Err` after "cannot
+    /// implicit variable that is never declared, and retired; `Err` after "cannot
     /// increment value of type" (or the overload error) is diagnosed,
     /// else `++b` and the `operator++` it calls when that is not
     /// `constexpr` ([`Sema::expansion_increment_constant`]).
@@ -710,6 +709,7 @@ impl Sema<'_, '_> {
         let r = self.build_decl_ref(b, colon);
         let inc = self.act_on_unary(UnaryOp::PreInc, r, colon);
         self.exit_unevaluated();
+        self.retire_vars(&[b]);
         if self.is_err_expr(inc) {
             return Err(());
         }

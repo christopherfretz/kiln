@@ -364,7 +364,8 @@ impl DeclFlags {
     pub const DEPENDENT_CTX: DeclFlags = DeclFlags(64);
     /// Injected by `define_aggregate` (§10).
     pub const INJECTED: DeclFlags = DeclFlags(128);
-    /// The flags sema may set after creation (§2.4).
+    /// The flags sema may set after creation (§2.4); only retiring a
+    /// variable clears any ([`DeclArena::retire_init`]).
     pub const MONOTONE: DeclFlags = DeclFlags(1 | 4 | 8);
 
     /// No flags.
@@ -1111,8 +1112,9 @@ pub enum VarPlaceholder {
 
 /// `VarData.spec`: `storage(3) tls(2) init_style(2) constexpr(1)
 /// constinit(1) inline(1) nrvo(1) exception_var(1) cxx_for_range(1)
-/// inline_implied(1) placeholder(2) static_init_fact(8)` (the last
-/// recorded by sema at the end of the unit when asked to, spec/ast.md §25).
+/// inline_implied(1) placeholder(2) static_init_fact(8) retired(1)` (the
+/// fact recorded by sema at the end of the unit when asked to, spec/ast.md
+/// §25).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarSpec(u32);
 
@@ -1239,6 +1241,10 @@ bit_accessors!(VarSpec:
     /// `!isInlineSpecified()`; codegen's `weak_odr` rule for a redundant
     /// out-of-class redeclaration, spec/codegen.md "Static data members").
     is_inline_implied / with_inline_implied = 13;
+    /// The variable is retired (spec/ast.md §5.1): set by
+    /// [`DeclArena::retire_init`] only, never cleared, and in no module
+    /// image (its writer refuses a variable that has it).
+    is_retired / with_retired = 24;
 );
 
 /// The state of a variable's constant evaluation (spec/ast.md §9.2), 4
@@ -3380,27 +3386,42 @@ impl DeclArena {
         r
     }
 
-    /// Retires variable `v`: its initializer, `constexpr`, evaluation
-    /// state and static-initialization fact are gone, so every accessor
+    /// Retires variable `v`, one sema made for a computation of its own and
+    /// that no statement, binding, capture or record names (spec/ast.md
+    /// §2.4, §5.1; WP-5619): it loses its initializer, if it has one, its
+    /// `constexpr`, evaluation state, static-initialization fact and
+    /// `USED` / `REFERENCED` flags, and is marked, so that every accessor
     /// answers for it as for a variable declared without an initializer
-    /// (spec/ast.md §2.4, §5.1; WP-5619). The only way an initializer is
-    /// ever cleared. It is for a variable sema made for a computation of
-    /// its own and that no statement, binding, capture or record names; its
-    /// odr-use records go apart ([`crate::odr_uses::OdrUses::forget`]).
-    /// The variable stays, and [`DeclArena::var_is_synthesized`] says that
-    /// sema made it.
+    /// that nothing names, whatever its context
+    /// ([`DeclArena::var_is_retired`]). The only way an initializer is ever
+    /// cleared; the odr-use records go apart
+    /// ([`crate::odr_uses::OdrUses::forget`]). The variable stays, and
+    /// [`DeclArena::var_is_synthesized`] says that sema made it.
     ///
     /// # Panics
     /// If `v` is not a variable; in debug builds also if it is not
-    /// [`DeclArena::var_is_synthesized`] or has no initializer.
+    /// [`DeclArena::var_is_synthesized`].
     pub fn retire_init(&mut self, v: DeclId) {
         debug_assert!(self.var_is_synthesized(v), "{v:?} is written in the source");
         let d = self.var_mut(v);
-        debug_assert!(d.init.is_some(), "{v:?} has no initializer to retire");
-        d.init = None;
-        d.spec = d.spec.with_constexpr(false).without_static_init_fact();
+        let had_init = d.init.take().is_some();
+        d.spec = d.spec.with_constexpr(false).without_static_init_fact().with_retired(true);
         d.eval = VarEval::default();
-        self.bump_decl_gen();
+        let n = &mut self.nodes[v.index() as usize];
+        n.flags = n.flags.without(DeclFlags::MONOTONE.without(DeclFlags::INVALID));
+        if had_init {
+            self.bump_decl_gen();
+        }
+    }
+
+    /// Whether variable `d` is retired ([`DeclArena::retire_init`]): sema
+    /// made it for a computation that is over, it has no initializer, and
+    /// nothing uses it. What decides is this mark, not the context: a
+    /// variable of a statement expression in a local class or enumeration
+    /// has that class or enumeration as its context, not a function. False
+    /// for a declaration that is not a variable.
+    pub fn var_is_retired(&self, d: DeclId) -> bool {
+        self.var(d).is_some_and(|v| v.spec.is_retired())
     }
 
     /// Whether sema made variable `v`, retired ([`DeclArena::retire_init`])

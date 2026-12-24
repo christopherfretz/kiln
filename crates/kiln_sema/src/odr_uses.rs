@@ -24,8 +24,13 @@ impl Sema<'_, '_> {
     /// The only writer of `DeclFlags::USED` (lint V3, `xtask` `odr_use_lint`):
     /// sets it on `target` itself. [`Sema::mark_used_as`] passes the first
     /// declaration; an image's replay of the flags it carries passes the
-    /// declaration the image marked (`bmi_image::image_flags`).
+    /// declaration the image marked (`bmi_image::image_flags`). Nothing uses
+    /// a retired variable (spec/ast.md §5.1): a use of the default argument
+    /// or default member initializer it was made for marks it again.
     pub(crate) fn mark_used_on(&mut self, target: DeclId, loc: Option<Loc>, kind: OdrUseKind) {
+        if self.ast.decls.var_is_retired(target) {
+            return;
+        }
         self.ast.decls.set_flags(target, DeclFlags::USED);
         if self.ast.odr_uses.is_on() {
             let f = self.ast.first(target);
@@ -174,7 +179,7 @@ impl Sema<'_, '_> {
     /// when a mark made now is made directly in it: not in the body of a
     /// lambda written there and not in an instantiation it triggers.
     pub(crate) fn odr_dmi_field(&self) -> Option<DeclId> {
-        let &(field, func, depth) = self.odr_dmi.last()?;
+        let &(field, func, depth, _) = self.odr_dmi.last()?;
         (self.func.as_ref().map(|s| s.decl) == func && self.inst.stack.len() == depth)
             .then_some(field)
     }
@@ -185,14 +190,15 @@ impl Sema<'_, '_> {
         if self.ast.odr_uses.is_on() {
             let f = self.ast.first(field);
             let func = self.func.as_ref().map(|s| s.decl);
-            self.odr_dmi.push((f, func, self.inst.stack.len()));
+            let marks = self.ast.odr_uses.dmi_marks();
+            self.odr_dmi.push((f, func, self.inst.stack.len(), marks));
         }
     }
 
     /// Ends the default member initializer of `field`.
     pub(crate) fn end_odr_dmi(&mut self, field: DeclId) {
         let f = self.ast.first(field);
-        if self.odr_dmi.last().is_some_and(|&(x, _, _)| x == f) {
+        if self.odr_dmi.last().is_some_and(|&(x, ..)| x == f) {
             self.odr_dmi.pop();
         }
     }
@@ -410,8 +416,9 @@ impl Sema<'_, '_> {
     /// template definition expands no statement and builds no such body.
     pub(crate) fn forget_odr_uses(&mut self, vars: &[DeclId]) {
         if self.ast.odr_uses.is_on() {
+            let dmi = self.odr_dmi.first().map(|&(.., marks)| marks);
             for &v in vars {
-                self.ast.odr_uses.forget(v);
+                self.ast.odr_uses.forget(v, dmi);
             }
         }
     }

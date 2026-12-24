@@ -9,12 +9,12 @@ use std::sync::Arc;
 use kiln_ast::Ast;
 use kiln_ast::builder::AstBuilder;
 use kiln_ast::consts::{PtrBase, Scalar, UnionPath};
-use kiln_ast::decl::{DeclKind, VarEvalState};
+use kiln_ast::decl::{DeclFlags, DeclKind, VarEvalState};
 use kiln_ast::expr::{ExprFlags, ExprKind, NonOdrUse};
 use kiln_ast::expr_extent::WrittenExtents;
 use kiln_ast::held::HeldVarFault;
 use kiln_ast::ids::{DeclId, ExprId, StmtId};
-use kiln_ast::odr_uses::{OdrUseKind, OdrUses};
+use kiln_ast::odr_uses::{OdrUseKind, OdrUseKinds, OdrUseState, OdrUses};
 use kiln_ast::static_init::{StaticDestruction, StaticInit, StaticInitFact};
 use kiln_ast::stmt::{ExpansionCount, StmtKind};
 use kiln_ast::written_refs::WrittenRef;
@@ -40,6 +40,13 @@ fn parse(src: &str, level: u32) -> (Ast, Vec<String>) {
 
 /// [`parse`] with `opts`, in C++26.
 fn parse_with(src: &str, opts: ParseOptions) -> (Ast, Vec<String>) {
+    let (ast, diags) = parse_all(src, opts);
+    let error = |&(l, _): &(Level, String)| matches!(l, Level::Error | Level::Fatal);
+    (ast, diags.into_iter().filter(error).map(|(_, m)| m).collect())
+}
+
+/// [`parse_with`], and every diagnostic.
+fn parse_all(src: &str, opts: ParseOptions) -> (Ast, Vec<(Level, String)>) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -50,13 +57,8 @@ fn parse_with(src: &str, opts: ParseOptions) -> (Ast, Vec<String>) {
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
     drop(engine);
-    let errors = sink
-        .take()
-        .into_iter()
-        .filter(|d| matches!(d.level, Level::Error | Level::Fatal))
-        .map(|d| d.message)
-        .collect();
-    (tu.ast, errors)
+    let diags = sink.take().into_iter().map(|d| (d.level, d.message)).collect();
+    (tu.ast, diags)
 }
 
 /// `NAME I+N` for every variable sema made in a function, and a check that
@@ -239,6 +241,25 @@ fn the_held_variable_check_reports_both_sides() {
     let begin = ast.decls.var(named(&ast, "__begin")).and_then(|v| v.init).expect("declared");
     ast.decls.set_init(end, begin).expect("retired");
     assert_eq!(ast.held_var_faults(), [HeldVarFault::Unheld(end)]);
+}
+
+/// A binding of a retired structured binding declaration is as loose as
+/// the declaration.
+#[test]
+fn the_check_reports_a_binding_of_a_retired_declaration() {
+    let shape = SHAPES.iter().find(|s| s.name == "local constexpr tuple").expect("the shape");
+    let (mut ast, errors) =
+        parse(&format!("{}extern const int an_int;\nextern const int &to_int;", shape.src), 22);
+    assert_eq!(errors, [""; 0]);
+    let of_retired =
+        |&d: &DeclId| ast.decls.binding_decomp(d).is_some_and(|v| ast.decls.var_is_retired(v));
+    let binding = ast.decls.ids().find(of_retired).expect("an abandoned attempt");
+    let g = named(&ast, "to_int");
+    let ty = ast.decls.get(named(&ast, "an_int")).ty().expect("a type");
+    let mut b = AstBuilder::new(&mut ast);
+    let r = b.decl_ref(binding, ty, Loc::INVALID, None, NonOdrUse::None, ExprFlags::NONE);
+    ast.decls.set_init(g, r).expect("no initializer yet");
+    assert_eq!(ast.held_var_faults(), [HeldVarFault::NamedBy(binding, r)]);
 }
 
 /// A unit with two retired variables, `__end` before `__iter`, a lambda
@@ -477,6 +498,198 @@ fn the_count_list_names_what_the_count_selected() {
     assert_eq!(f("auto", "f<a::R<2>>() + f<b::R<2>>()"), [two.clone(), two]);
 }
 
+/// Where a statement expression `X` of a function can stand outside its
+/// body: the context of its variables is then the local class or
+/// enumeration (spec/ast.md §5.1).
+const POSITIONS: &[(&str, &str)] = &[
+    ("default member initializer", "struct S { int x = X; }; S s; return s.x;"),
+    ("unused default member initializer", "struct S { int x = X; }; return sizeof(S);"),
+    ("of a union", "union U { int a = X; char c; }; U u; return u.a;"),
+    ("of a nested class", "struct S { struct N { int x = X; } n; }; S s; return s.n.x;"),
+    (
+        "member default argument",
+        "struct S { int h(int k = X) { return k; } }; S s; return s.h() + s.h();",
+    ),
+    ("unused member default argument", "struct S { int h(int k = X); }; return sizeof(S);"),
+    ("array bound", "struct S { int a[X]; }; return sizeof(S);"),
+    ("bit-field width", "struct S { int b : X; }; S s{1}; return s.b;"),
+    ("alignas", "struct S { alignas(X) int a; }; return alignof(S);"),
+    ("aligned attribute", "struct S { int a __attribute__((aligned(X))); }; return alignof(S);"),
+    ("noexcept", "struct S { int h() noexcept(X == 4) { return 1; } }; S s; return s.h();"),
+    ("explicit", "struct S { int a; explicit(X == 4) S(int k) : a(k) {} }; S s(1); return s.a;"),
+    ("static_assert", "struct S { static_assert(X == 4); int a = 1; }; S s; return s.a;"),
+    ("template argument", "struct S { B<X> b; }; return sizeof(S);"),
+    ("base clause", "struct S : B<X> {}; return sizeof(S);"),
+    ("member alias", "struct S { using A = int[X]; }; return sizeof(S);"),
+    ("member enumerator", "struct S { enum { e = X }; }; return S::e;"),
+    ("enumerator", "enum { e = X }; return e;"),
+    ("scoped enumerator", "enum class E { a, e = X }; return int(E::e);"),
+    ("class in a lambda", "return [] { struct S { int x = X; }; S s; return s.x; }();"),
+];
+
+/// Wherever the statement expression stands, a variable that is retired in
+/// it is one: it has no initializer, fact, use or record, nothing warns
+/// about it, and the check reports it if it is given one of them
+/// (WP-5619).
+#[test]
+fn a_retired_variable_is_one_in_every_context() {
+    const HEAD: &str = "template <int N> struct B {};
+        struct It { const int *p; constexpr int operator*() const { return *p; }
+          constexpr It &operator++() { ++p; return *this; }
+          constexpr It operator+(long n) const { return {p + n}; }
+          constexpr long operator-(It o) const { return p - o.p; }
+          constexpr bool operator!=(It o) const { return p != o.p; } };
+        struct R { int d[2]; constexpr It begin() const { return {d}; }
+          constexpr It end() const { return {d + 2}; } };
+        constexpr R r{{3, 4}}; template <class T> constexpr T tv{{3, 4}};\n";
+    let expr =
+        |range: &str| format!("({{ template for (constexpr int v : {range}) (void)v; 4; }})");
+    let mut wrong = Vec::new();
+    for &(name, body) in POSITIONS {
+        for (kind, head, range, tail) in [
+            ("plain", "", "r", ""),
+            ("in a template", "template <class T> ", "r", "template int f<int>();"),
+            ("dependent", "template <class T> ", "tv<T>", "template int f<R>();"),
+        ] {
+            let src =
+                format!("{HEAD}{head}int f() {{ {} }} {tail}", body.replace('X', &expr(range)));
+            for level in [22, 19] {
+                let at = format!("{name}, {kind}, {level}");
+                let (mut ast, diags) = parse_all(
+                    &src,
+                    ParseOptions {
+                        clang_compat: level,
+                        gnu: true,
+                        odr_uses: true,
+                        static_init_facts: true,
+                        ..ParseOptions::default()
+                    },
+                );
+                if !diags.is_empty() {
+                    wrong.push(format!("{at}: {diags:?}"));
+                }
+                let faults = ast.held_var_faults();
+                if !faults.is_empty() {
+                    wrong.push(format!("{at}: {faults:?}"));
+                }
+                let gone: Vec<DeclId> =
+                    ast.decls.ids().filter(|&d| ast.decls.var_is_retired(d)).collect();
+                let names: Vec<&str> = gone
+                    .iter()
+                    .filter_map(|&d| ast.decls.get(d).name().as_ident())
+                    .map(|s| ast.symbols().as_str(s))
+                    .collect();
+                if !names.contains(&"__end") {
+                    wrong.push(format!("{at}: retired {names:?}"));
+                }
+                for &d in &gone {
+                    let n = ast.decls.get(d);
+                    let u = ast.odr_use(d).expect("a variable");
+                    let got = (
+                        n.has(DeclFlags::USED) || n.has(DeclFlags::REFERENCED),
+                        ast.static_init_fact(d),
+                        u.state == OdrUseState::Used,
+                        u.kinds,
+                    );
+                    if got != (false, None, false, OdrUseKinds::EMPTY) {
+                        wrong.push(format!("{at}: {got:?}"));
+                    }
+                }
+                let Some(&end) = gone.first() else { continue };
+                let begin = ast.decls.var(named(&ast, "__begin")).and_then(|v| v.init);
+                ast.odr_uses.note(end, Loc::INVALID, None, None, OdrUseKind::Named);
+                if ast.held_var_faults() != [HeldVarFault::Recorded(end)] {
+                    wrong.push(format!("{at}: a planted record is not reported"));
+                }
+                ast.decls.set_init(end, begin.expect("declared")).expect("retired");
+                if ast.held_var_faults() != [HeldVarFault::Unheld(end)] {
+                    wrong.push(format!("{at}: a planted initializer is not reported"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Where sema substitutes into an expression with a statement expression
+/// `X` and keeps nothing of the result, or fails in it.
+const DROPPED: &[(&str, &str)] = &[
+    (
+        "member requires-clause",
+        "template <class T> int f() { struct S { int h() requires (X == 4) { return 1; } };
+           return S().h(); } template int f<int>();",
+    ),
+    (
+        "defaulted member requires-clause",
+        "template <class T> int f() { struct S { int a = 1;
+           bool operator==(const S &) const requires (X == 4) = default; };
+           return S() == S(); } template int f<int>();",
+    ),
+    (
+        "lambda requires-clause",
+        "int f() { return []<class T>(T x) requires (X == 4) { return x; }(1); }",
+    ),
+    ("lambda head", "int f() { return []<class T> requires (X == 4) (T x) { return x; }(1); }"),
+    (
+        "requires-expression",
+        "template <class T> int f() { return requires (T t) { t; requires X == 4; }; }
+         template int f<int>();",
+    ),
+    (
+        "failed requires-expression",
+        "template <class T> int f() { return requires { ({ X; T::none; 4; }); }; }
+         template int f<int>();",
+    ),
+    (
+        "pack element",
+        "template <class... T> int f() { int a[] = {(X + (int)sizeof(T))...}; return a[0]; }
+         template int f<int, long>();",
+    ),
+];
+
+/// A variable of an expression that sema dropped is declared by a
+/// statement of it: no fault, for one the source wrote or one of an
+/// expansion statement.
+#[test]
+fn a_variable_of_a_dropped_expression_is_no_fault() {
+    let mut wrong = Vec::new();
+    for &(name, body) in DROPPED {
+        for x in ["({ int y = 4; y; })", "({ template for (constexpr int v : r) (void)v; 4; })"] {
+            let src = format!(
+                "struct R {{ int d[2]; constexpr const int *begin() const {{ return d; }}
+                   constexpr const int *end() const {{ return d + 2; }} }}; constexpr R r{{{{3, 4}}}};
+                 {}",
+                body.replace('X', x)
+            );
+            let (ast, errors) =
+                parse_with(&src, ParseOptions { gnu: true, ..ParseOptions::default() });
+            if !errors.is_empty() || !ast.held_var_faults().is_empty() {
+                wrong.push(format!("{name}: {errors:?} {:?}", ast.held_var_faults()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The variables a user writes in a statement expression of a local class
+/// are declared by it: no fault.
+#[test]
+fn a_written_variable_is_held_in_every_context() {
+    let mut wrong = Vec::new();
+    for &(name, body) in POSITIONS {
+        for (head, tail) in [("", ""), ("template <class T> ", "template int f<int>();")] {
+            let body = body.replace('X', "({ const int y = 4; int z; y; })");
+            let src = format!("template <int N> struct B {{}}; {head}int f() {{ {body} }} {tail}");
+            let (ast, errors) =
+                parse_with(&src, ParseOptions { gnu: true, ..ParseOptions::default() });
+            if !errors.is_empty() || !ast.held_var_faults().is_empty() {
+                wrong.push(format!("{name}: {errors:?} {:?}", ast.held_var_faults()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Whether each variable that an entry of a `count` list names has an
 /// initializer: `NAME+` or `NAME-`, by entry.
 fn count_vars(ast: &Ast) -> Vec<Vec<String>> {
@@ -501,6 +714,28 @@ fn count_vars(ast: &Ast) -> Vec<Vec<String>> {
         }
         vars.sort();
         vars
+    };
+    ast.lists.iter(ast.stmts.expansion_data(s).count).map(entry).collect()
+}
+
+/// The integer literals in each entry of the `count` list of the first
+/// expanded statement.
+fn count_literals(ast: &Ast) -> Vec<Vec<u64>> {
+    let s = (1..=ast.stmts.len())
+        .map(|i| StmtId::new(u32::try_from(i).expect("few statements")))
+        .find(|&s| {
+            ast.stmts.get(s).kind() == StmtKind::CXXExpansionStmt && ast.stmts.expansion_expanded(s)
+        })
+        .expect("an expanded statement");
+    let entry = |e: ExprId| {
+        let (mut ints, mut stack) = (Vec::new(), vec![e]);
+        while let Some(e) = stack.pop() {
+            if ast.exprs.get(e).kind() == ExprKind::IntegerLiteral {
+                ints.extend(ast.exprs.int_value(e));
+            }
+            ast.exprs.children_into(e, &ast.lists, &mut stack);
+        }
+        ints
     };
     ast.lists.iter(ast.stmts.expansion_data(s).count).map(entry).collect()
 }
@@ -549,9 +784,13 @@ fn the_second_test_is_kept_when_the_index_is_a_literal() {
     };
     let five = ["Compared[R::end, It::Minus, It::PlusPlus, It::ExclaimEqual, It::ExclaimEqual]"];
     let five = five.map(|s| s.replace("It::Minus", "::Minus"));
-    let (ast, errors) = count("Diff", 2);
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(counts(&ast), five);
+    // One element too: the index of the second test is 1, not N.
+    for n in [1, 2] {
+        let (ast, errors) = count("Diff", n);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(counts(&ast), five, "{n}");
+        assert_eq!(count_literals(&ast)[3..], [vec![], vec![1]], "{n}");
+    }
     let (ast, errors) = count("signed char", 128);
     assert!(!errors.is_empty());
     assert_eq!(counts(&ast), five);
