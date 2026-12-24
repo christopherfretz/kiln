@@ -391,6 +391,30 @@ fn a_new_first_name_on_the_current_instantiation() {
             "template <class T> struct C : IB, $B { int f(C<T> &r) { return r.In::IB::m(); } }; int g() { C<int> c; return c.f(c); }",
         ),
         (
+            "reference",
+            "template <class T> struct C : IB, $B { int f(C &r) { return r.In::IB::m(); } }; int g() { C<int> c; return c.f(c); }",
+        ),
+        (
+            "pointer_written_out",
+            "template <class T> struct C : IB, $B { int f(C<T> *p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }",
+        ),
+        (
+            "pointer_member",
+            "template <class T> struct C : IB, $B { C *n = this; int f() { return n->In::IB::m(); } }; int g() { C<int> c; return c.f(); }",
+        ),
+        (
+            "typedef",
+            "template <class T> struct C : IB, $B { typedef C Self; int f(Self *p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }",
+        ),
+        (
+            "typedef_pointer",
+            "template <class T> struct C : IB, $B { typedef C *Ptr; int f(Ptr p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }",
+        ),
+        (
+            "pointer_to_const",
+            "namespace acme::In { struct CB { int m() const { return 1; } }; } template <class T> struct C : acme::In::CB, $B { int f(const C *p) { return p->In::CB::m(); } }; int g() { C<int> c; return c.f(&c); }",
+        ),
+        (
             "temporary",
             "template <class T> struct C : IB, $B { int f() { return C().In::IB::m(); } }; int g() { return C<int>().f(); }",
         ),
