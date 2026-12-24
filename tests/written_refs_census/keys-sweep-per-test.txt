@@ -102,6 +102,7 @@ tests/conformance/dcl.attr.noreturn/gnu-noreturn-function-type.cpp unrecorded-se
 tests/conformance/dcl.attr.unknown/clang-coro-attributes-are-known.cpp unrecorded-selection=33
 tests/conformance/dcl.attr/no-unique-address-overlap-constexpr.cpp unrecorded-selection=1
 tests/conformance/dcl.constinit/libcxx-constinit-string-run.cpp unswept:spec-replay=5 unrecorded-selection=88
+tests/conformance/dcl.enum/block-enum-names-itself-in-template.cpp unrecorded-selection=6
 tests/conformance/dcl.enum/fixed-pre-brace-type.cpp unrecorded-selection=4
 tests/conformance/dcl.enum/pre-brace-type.cpp unrecorded-selection=4
 tests/conformance/dcl.fct.def.coroutine/param-copy-dtor-throws-run.cpp unrecorded-selection=33
@@ -315,7 +316,9 @@ tests/conformance/meta.reflection.queries/constant-of-explicit-object-run.cpp un
 tests/conformance/meta.reflection.queries/constant-of-explicit-object.cpp unswept:spec-replay=1 unrecorded-selection=205
 tests/conformance/meta.reflection.queries/constant-of-objects.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/meta.reflection.queries/local-enum-enumerators-in-template.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.queries/local-enum-in-template-names-itself.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/meta.reflection.queries/local-enum-in-template.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.queries/member-enum-in-template-names-itself.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/meta.reflection.queries/nested-evaluation-parameter.cpp unswept:spec-replay=1 unrecorded-selection=194
 tests/conformance/meta.reflection.queries/type-of-binding-enumerator-final.cpp unswept:spec-replay=1 unrecorded-selection=200
 tests/conformance/meta.reflection.queries/type-of-static-member-unknown-bound.cpp unswept:spec-replay=1 unrecorded-selection=193
@@ -503,6 +506,7 @@ tests/conformance/temp.func.order/p4004-probe.cpp unrecorded-selection=3
 tests/conformance/temp.inst/layout-specialization-names.cpp unrecorded-selection=1
 tests/conformance/temp.inst/member-elaborated-qualifier-nested-run.cpp unswept:spec-replay=1
 tests/conformance/temp.inst/member-elaborated-qualifier-specialization-run.cpp unrecorded-selection=2
+tests/conformance/temp.inst/member-enum-names-itself.cpp unrecorded-selection=1
 tests/conformance/temp.inst/partial-match-recursive-request-incomplete.cpp unrecorded-selection=1
 tests/conformance/temp.inst/static-member-def-from-template-variant-storage.cpp unswept:spec-replay=1 unrecorded-selection=8
 tests/conformance/temp.local/injected-name-pack-expansion-args.cpp unrecorded-selection=2
