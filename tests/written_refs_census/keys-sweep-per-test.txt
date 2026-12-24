@@ -70,6 +70,11 @@ tests/conformance/class.ctor/constexpr-structor-volatile-subobject-ok.cpp unreco
 tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx17.cpp unrecorded-selection=1
 tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx20.cpp unrecorded-selection=1
 tests/conformance/class.local/member-body-after-tuple-binding-run.cpp unrecorded-selection=3
+tests/conformance/class.prop/trivially-copyable-const-capture-cxx17.cpp unrecorded-selection=27
+tests/conformance/class.prop/trivially-copyable-const-capture-cxx20.cpp unrecorded-selection=32
+tests/conformance/class.prop/trivially-copyable-const-capture-cxx23.cpp unrecorded-selection=33
+tests/conformance/class.prop/trivially-copyable-const-member-function-run.cpp unswept:spec-replay=5 unrecorded-selection=92
+tests/conformance/class.prop/trivially-copyable-const-member.cpp unrecorded-selection=105
 tests/conformance/class.spaceship/deduce.cpp unrecorded-selection=3
 tests/conformance/class.static.data/run-static-member-def-default-init-access.cpp unrecorded-selection=1
 tests/conformance/class.temporary/run-template-argument-keeps-full-expression-cleanups.cpp unrecorded-selection=1
