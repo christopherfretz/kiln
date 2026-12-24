@@ -20464,7 +20464,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   that is complete without selecting anything. That is a built-in type, an
   enumeration, a class written outside templates, a pointer to any type, a
   reference to or array of these, and a parameter whose argument is, or for a
-  constant template parameter has, one of these types. It is not a
+  constant template parameter has, one of these types. The bound of an array
+  is an expression, which is looked at by itself (`char[U{}]` counts,
+  `U[2][sizeof(U)]` is an array of `U`). It is not a
   specialization of a class template,
   complete or not, a class written in a template, or a dependent type other
   than a parameter. The traits that read the definition of a class and none of
@@ -20507,7 +20509,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   that specializes `iterator_traits<I>` flips the answer. It is counted, with
   the keys that reach it (`__iter_traits`, `__iter_concept`), until such a key
   reaches the records of the class that it completes (WP-5834).
-  Three limits remain. Of the constructs that complete a class made from a
+  Four limits remain. Of the constructs that complete a class made from a
   template, only the built-in type traits, `sizeof` and `alignof` written in
   the constraint itself count beside a name. The others read `cert=1` although another definition of a template
   that the class uses changes the answer: `noexcept` of a constructor, a
@@ -20517,7 +20519,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   other clause that selects without a token is accounted for its names and
   operators alone, and such a selection that failed is not shown (WP-5788). The substitution of an alias template or of a
   default template argument, and the operand of `^^`, are not checked for
-  selections without a token (WP-5786).
+  selections without a token (WP-5786). In every form, a class written
+  outside templates counts nothing as the argument itself, although a base or
+  a member of it can be made from a template: `__is_base_of(M, T)` with
+  `struct D : Y<int> {}` gives no key, and a specialization `Y<int>` flips
+  the answer (WP-5834). Named by a member (`typename T::type`), the same
+  class counts.
 - **Forms with and without a region.**
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).

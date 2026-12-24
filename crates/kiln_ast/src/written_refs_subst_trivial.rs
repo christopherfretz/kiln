@@ -414,6 +414,11 @@ impl Behind {
                 self.array |= !self.pointer;
                 Some(a.elem)
             }
+            // The bound is an expression of its own, which the walk reads.
+            TypeView::DependentSizedArray { elem, .. } => {
+                self.array |= !self.pointer;
+                Some(elem)
+            }
             TypeView::Pointer(x) => {
                 self.pointer = true;
                 Some(x)

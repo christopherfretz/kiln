@@ -18596,6 +18596,119 @@ template <class T> IC<int, PFC<T>::value> fdc(T);
 template <class T> IC<int, PFK<T>::value> fdk(T);
 ";
 
+/// Asserts what a `-v` run that was told to read a precompiled header, or a
+/// module `m`, did with it: it restored the snapshot of the header; it
+/// imported the declaration image of the module (`image`) or replayed its
+/// source.
+fn read_as_told(args: &[&str], stderr: &str, image: bool) {
+    if args.contains(&"-include-pch") {
+        assert!(stderr.contains("snapshot matches; restoring it"), "{args:?}:\n{stderr}");
+    }
+    if args.iter().any(|a| a.starts_with("-fmodule-file=m=")) {
+        let imported = stderr.contains("imported 'm' from its declaration image");
+        assert_eq!(imported, image, "{args:?}:\n{stderr}");
+    }
+}
+
+/// A charge of a concept (its trait completes the class that a member names)
+/// reaches the aliases that link the concept through a declaration image, as
+/// in one unit: through a partial specialization, a default argument, another
+/// concept, an abbreviated function template, and directly. The image carries
+/// the regions of the templates, not the satisfactions, which the importer
+/// forms: a module without the regions gives `?`. All the uses are in the
+/// importer, as the image does not carry a selection that the interface
+/// already made, so
+/// `subst_child_charges_carry_through_pch_and_bmi` and
+/// `holder_charges_warm_forms_carry_through_pch_and_bmi` replay their
+/// modules.
+#[test]
+fn concept_charges_carry_through_a_declaration_image() {
+    const DECLS: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+struct D6 : Pick<noexcept(W<long>()), Meta, Other>::type {};
+using Hold = D6;
+template <class U> struct Wrap { using type = Hold; };
+template <class U> concept Cw = __is_base_of(Meta, typename U::type);
+constexpr int want = __is_base_of(Meta, Hold) ? 1 : 2;
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, int V = PS<T>::value> struct Df { static constexpr int value = V; };
+template <class T> concept Cn = PS<T>::value == 1;
+char f(Cw auto);
+long f(...);
+";
+    let consumer = "\
+template <class T> using AP = IC<int, PS<T>::value>;
+template <class T> using AD = IC<int, Df<T>::value>;
+template <class T> using AC = IC<int, Cn<T> ? 1 : 2>;
+template <class T> using AW = IC<int, Cw<Wrap<T>> ? 1 : 2>;
+template <class T> using AF = IC<int, sizeof(f(Wrap<T>())) == 1 ? 1 : 2>;
+static_assert(AF<int>::value == want);
+static_assert(AP<int>::value == want && AD<int>::value == want);
+static_assert(AC<int>::value == want && AW<int>::value == want);
+";
+    let worlds = [
+        ("int", DECLS.to_owned(), "0"),
+        ("long", DECLS.replace("== sizeof(int)", "== sizeof(long)"), "0"),
+        ("clean", DECLS.replace("__is_base_of(Meta, ty", "__is_class(ty"), "1"),
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (world, decls, cert) in &worlds {
+            assert!(world == &"int" || decls != DECLS, "{world}");
+            // `want` is about the base: in `clean` the class is asked instead.
+            let decls = match *world {
+                "clean" => decls.replace("= __is_base_of(Meta, Hold) ? 1 : 2", "= 1"),
+                _ => decls.clone(),
+            };
+            let dir = scratch(&format!("concept-charge-image-{world}{}", &compat[15..]));
+            std::fs::write(dir.join("one.cpp"), format!("{decls}{consumer}")).unwrap();
+            std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{decls}}}\n"))
+                .unwrap();
+            std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+            let run = |args: &[&str], image: bool| {
+                let o = Command::new(kilnpp())
+                    .args(args)
+                    .current_dir(&dir)
+                    .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&o.stderr);
+                assert!(o.status.success(), "{world} {args:?}:\n{stderr}");
+                assert!(!stderr.contains("internal check failed"), "{world} {args:?}:\n{stderr}");
+                read_as_told(args, &stderr, image);
+                let mut lines = subst_child_lines(&String::from_utf8_lossy(&o.stdout));
+                lines.retain(|l| l.starts_with("keys  key=alias:A"));
+                lines
+            };
+            let flags = ["-std=c++20", "-fkiln-written-ref-keys", compat, "-v"];
+            let dump = [&flags[..], &["-fsyntax-only", "-fkiln-dump-written-refs"]].concat();
+            let one = run(&[&dump[..], &["one.cpp"]].concat(), false);
+            for alias in ["AP", "AD", "AC", "AW", "AF"] {
+                let head = format!("keys  key=alias:{alias}<int> rows=");
+                let line = one.iter().find(|l| l.starts_with(&head));
+                let found = line.is_some_and(|l| l.ends_with(&format!(" cert={cert}")));
+                assert!(found, "{world} {compat} {alias}: {one:#?}");
+            }
+            let image = "-fkiln-bmi-image";
+            let make = ["--precompile", "m.cppm", "-o", "m.pcm"];
+            let _ = run(&[&flags[..], &[image], &make].concat(), true);
+            let import = ["-fmodule-file=m=m.pcm", "import.cpp"];
+            let through = run(&[&dump[..], &[image], &import].concat(), true);
+            assert_eq!(through, one, "{world} {compat}: through the image");
+            let replayed = run(&[&dump[..], &import].concat(), false);
+            assert_eq!(replayed, one, "{world} {compat}: replayed");
+        }
+    }
+}
+
 /// spec/ast.md §18.14.11: an alias template that selects a partial
 /// specialization whose closure is charged (its own account, or through
 /// the concept-id it delegates to) delegates to that `PartialMatch` key, whether the selection happens in the consumer or was
@@ -18646,11 +18759,12 @@ static_assert(AP2K<int>::value == 1 && AFK<int>::value == 1);
         let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
         assert_eq!(code, 0, "{args:?}:\n{stderr}");
         assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        read_as_told(args, &stderr, false);
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
     let std = "-std=c++20";
     let keys = "-fkiln-written-ref-keys";
-    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let dump = [std, keys, "-v", "-fsyntax-only", "-fkiln-dump-written-refs"];
     let one = subst_child_lines(&run(&[&dump[..], &["one.cpp"]].concat()));
     for want in [
         "keys  key=alias:AA<long> delegation=partial:HA<long, void>",
@@ -18690,7 +18804,7 @@ static_assert(AP2K<int>::value == 1 && AFK<int>::value == 1);
         subst_child_lines(&run(
             &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
         ));
-    assert_eq!(consumer_lines(via_image), want, "module consumer (image)");
+    assert_eq!(consumer_lines(via_image), want, "module consumer (replay, image asked for)");
     let via_replay =
         subst_child_lines(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
     assert_eq!(consumer_lines(via_replay), want, "module consumer (replay)");
@@ -18936,11 +19050,15 @@ static_assert(hw_chain_h_A<int>::value == want);
 /// consumer in the importing unit finds each in a memo and reads the
 /// carried bit: every consumer key is charged in both size twins and
 /// certified in the clean twin, at compat 19 and 22, the same verdict as
-/// one whole unit, through a PCH, a module image and a module replay.
+/// one whole unit, through a PCH and a module replay, with and without
+/// `-fkiln-bmi-image`: no image carries this module, as it holds made
+/// selections (`concept_charges_carry_through_a_declaration_image` has the
+/// forms that an image carries).
 ///
-/// `plain` is over-charged: the trait of `Cw` completes `D6C`, which no
-/// template makes, but the rule for a trait in a constraint does not look at
-/// the type that a member names. In `clean` the trait completes nothing.
+/// `plain` is charged too: the trait of `Cw` completes `D6C`, whose base a
+/// template chooses, and another specialization of `Pick` flips the answer
+/// (`holder_charges_*` in crates/kiln_parse/tests/written_refs.rs run that
+/// twin). In `clean` the trait completes nothing.
 #[test]
 fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
     let twins = [
@@ -19001,11 +19119,12 @@ fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
                     (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
                 assert_eq!(code, 0, "{world} {args:?}:\n{stderr}");
                 assert!(!stderr.contains("internal check failed"), "{world} {args:?}:\n{stderr}");
+                read_as_told(args, &stderr, false);
                 String::from_utf8_lossy(&o.stdout).into_owned()
             };
             let std = "-std=c++20";
             let keys = "-fkiln-written-ref-keys";
-            let dump = [std, keys, compat, "-fsyntax-only", "-fkiln-dump-written-refs"];
+            let dump = [std, keys, compat, "-v", "-fsyntax-only", "-fkiln-dump-written-refs"];
             let one = verdicts(&run(&[&dump[..], &["one.cpp"]].concat()));
             let cert = if *world == "clean" { "1" } else { "0" };
             assert_eq!(one.len(), 11, "{world} {compat}: {one:#?}");
@@ -19021,7 +19140,10 @@ fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
                 verdicts(&run(
                     &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
                 ));
-            assert_eq!(via_image, one, "{world} {compat}: module consumer (image)");
+            assert_eq!(
+                via_image, one,
+                "{world} {compat}: module consumer (replay, image asked for)"
+            );
             let via_replay =
                 verdicts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
             assert_eq!(via_replay, one, "{world} {compat}: module consumer (replay)");
