@@ -380,7 +380,7 @@ impl Sema<'_, '_> {
 
     /// Where a template argument with no recorded location starts: an
     /// expression argument's begin location, else `loc`.
-    fn substituted_arg_loc(&self, a: TemplateArg, loc: Loc) -> Loc {
+    pub(crate) fn substituted_arg_loc(&self, a: TemplateArg, loc: Loc) -> Loc {
         match a.view() {
             ArgView::Expr { expr, .. } => {
                 let b = self.begin_loc(expr);
@@ -805,7 +805,7 @@ impl Sema<'_, '_> {
     /// One argument of [`Self::check_dependent_template_args`], with the
     /// argument it converts to: `Ok((true, a))` after the recoverable
     /// missing-`typename` error, `Err` after any other.
-    fn check_dependent_arg(
+    pub(crate) fn check_dependent_arg(
         &mut self,
         tmpl: DeclId,
         depth: u16,
@@ -936,6 +936,9 @@ impl Sema<'_, '_> {
     /// otherwise (a variable's or a return type's placeholder) only the
     /// missing list is checked here and the rest when the placeholder is
     /// deduced ([`Sema::check_placeholder_constraint`]), as clang does.
+    /// Here only their number is checked: each argument is checked against
+    /// its parameter once the constrained type is declared
+    /// ([`Sema::immediately_declared_constraint`]).
     /// `loc`: the concept's name; the arguments' locations are the parsed
     /// list's. False after a diagnostic: the constraint is dropped
     /// (WP-1610).

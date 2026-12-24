@@ -2750,6 +2750,15 @@ patterns (S4, below); other templates still fall back.
   spec/parse.md §1 "Trait keywords"): the image does not carry the
   revert, which an importer must see as in clang 22, so such a unit is
   replayed ("a trait keyword reverted to an identifier"; WP-1721);
+- it instantiated no class with a friend template constrained on the
+  class's own parameters ([temp.friend]/9): an importer completes a class
+  before the constraints are in and would take the friend for the
+  namespace's template, so such a unit is replayed ("a friend template
+  constrained on its class template's parameters", reported when there is
+  no other reason; WP-6030). libc++'s `std` and `std.compat` have such
+  friends, so the mark that tells them apart
+  (`TemplateTables::member_like_friend`) has to be carried before those
+  two can have an image;
 - every purview declaration that is not a local or a parameter is one
   of the following:
   - a named, non-inline namespace;
@@ -3717,11 +3726,15 @@ template parameter.
   element of a pack. The importer puts both back
   (`TypeContext::converted_expr_arg`), so that a definition or
   redeclaration in the importing unit matches; from an image of an older
-  version, which has the expression alone, it would not. A
+  version, which has the expression alone, it would not. A pointer,
+  reference or function constant (`requires P<T, &x>`) has no kind 5
+  form, so a module that gives a concept one is written without a
+  declaration image and its importer replays (WP-6229). A
   placeholder type (`C<1> auto`) has no value: its arguments are
   expressions with their profile, as dependent ones are. Tests:
   `temp.over.link/constant-concept-argument-module-run.cpp`,
-  `a_converted_argument_needs_its_value`.
+  `a_converted_argument_needs_its_value`,
+  `a_converted_argument_names_an_earlier_expression`.
 - *Constrained templates* ([temp.constr.decl]). A class or variable
   template whose parameters are constrained or whose head has a
   requires-clause, and every partial specialization with either, is

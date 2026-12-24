@@ -2521,20 +2521,22 @@ impl Sema<'_, '_> {
 
     /// `{ e } -> C<args>` ([expr.prim.req.compound]/1): the immediately
     /// declared constraint `C<decltype((e)), args...>` written with an
-    /// invented parameter, as clang builds it.
+    /// invented parameter, as clang builds it. `None` after a diagnostic
+    /// about its arguments (written at `arg_locs`).
     pub fn act_on_return_type_requirement(
         &mut self,
         concept: DeclId,
         args: &[TemplateArg],
+        arg_locs: &[Loc],
         loc: Loc,
-    ) -> ExprId {
+    ) -> Option<ExprId> {
         let depth = self.template_depth();
         // clang names the invented parameter `expr-type` (not implicit).
         let name = self.intern("expr-type");
         let h = DeclHead::new(self.ctx, DeclName::ident(name), loc);
         let p = self.builder().template_type_parm(h, depth, 0, false, false);
         let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        self.immediately_declared_constraint(concept, ty, args, loc)
+        self.immediately_declared_constraint(concept, ty, args, arg_locs, loc)
     }
 
     // -- packs and folds ----------------------------------------------------------------

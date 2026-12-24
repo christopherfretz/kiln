@@ -1990,7 +1990,8 @@ impl Sema<'_, '_> {
             // Checked against the parameters even so (clang
             // `CheckTemplateArgumentList`; spec/sema-templates.md §3.2).
             let conv = self.check_dependent_template_args_at(c, &args, arg_locs, loc)?;
-            let args = self.note_converted_concept_args(c, &[], &args, conv.as_deref());
+            let conv = conv.as_deref().unwrap_or(&args);
+            let args = self.convert_concept_args(c, &[], &args, Some(conv), arg_locs, loc)?;
             written = self.ast.types.arg_list(&args);
             None
         } else {

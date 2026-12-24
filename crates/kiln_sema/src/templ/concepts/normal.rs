@@ -104,12 +104,12 @@ impl NormTable {
     }
 }
 
-use kiln_ast::DeclId;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::ids::RawId;
 use kiln_ast::templates::TtpKind;
 use kiln_ast::types::{ArgView, TemplateArg};
+use kiln_ast::{DeclId, QualType};
 
 use kiln_source::Loc;
 
@@ -291,72 +291,161 @@ impl Sema<'_, '_> {
     }
 
     /// The arguments `args` written for concept `c`'s parameters after the
-    /// ones `before` gives, each non-dependent expression for a non-type
-    /// parameter with the constant it converts to
+    /// ones `before` gives, checked against them, each non-dependent
+    /// expression for a non-type parameter with the constant it converts to
     /// ([`kiln_ast::types::TypeContext::converted_expr_arg`]), so that
     /// `C<T, 1>` in two template-heads, or `C<T, 2 - 1>`, is one
     /// constraint. By the letter of [temp.over.link]/6 `2 - 1` and `1`
     /// are functionally equivalent but not equivalent; clang and GCC
     /// compare the converted arguments (WP-6030). One that cannot be
     /// converted yet (its parameter's type depends on a dependent argument
-    /// before it) or at all compares as its expression does
-    /// ([temp.over.link]/5), and a dependent argument stays as it is.
-    /// `converted` holds the arguments the caller converted; any other is
-    /// converted here, quietly.
-    pub(crate) fn note_converted_concept_args(
+    /// before it) compares as its expression does ([temp.over.link]/5),
+    /// and a dependent argument stays as it is.
+    ///
+    /// `converted` holds the arguments of a concept-id, which its own check
+    /// converted. Those of a type-constraint (`None`) are checked here,
+    /// where they are written, as a concept-id's are: `Err` after the
+    /// diagnostic. So their access checks wait for the declaration
+    /// ([class.access.general]/6: the template-head of a member defined
+    /// outside its class), and what the conversion selects is held where it
+    /// is written (spec/ast.md §18.15.1). `locs`: the arguments' locations;
+    /// `loc`: the concept's name.
+    pub(crate) fn convert_concept_args(
         &mut self,
         c: DeclId,
         before: &[TemplateArg],
         args: &[TemplateArg],
         converted: Option<&[TemplateArg]>,
-    ) -> Vec<TemplateArg> {
-        use kiln_ast::types::ArgView;
+        locs: &[Loc],
+        loc: Loc,
+    ) -> Result<Vec<TemplateArg>, ()> {
+        let known = self.kind_of(c) == DeclKind::Concept && !self.concept_definition_pending(c);
+        if args.is_empty() || converted.is_some() && !args.iter().any(|&a| self.constant_arg(a)) {
+            return Ok(args.to_vec());
+        }
+        let c = self.ast.first(c);
+        let head = self.head_template(c);
+        let params = if known { self.template_params(head) } else { Vec::new() };
+        let depth = self.template_param_depth(head);
+        let pack = params.iter().position(|&p| self.ast.template_parm(p).is_some_and(|x| x.pack));
         let mut out = args.to_vec();
-        let constant = |s: &Self, a: &TemplateArg| match a.view() {
+        // A type-constraint's injected-class-name for a template template
+        // parameter is checked as the template it names ([temp.local]/1).
+        let injected =
+            if converted.is_none() { self.injected_type_constraint_args(c, args) } else { None };
+        let mut prior = before.to_vec();
+        // The arguments after a pack expansion for a parameter that is no
+        // pack have no known parameter yet (as in the check of a
+        // template-id, [`Self::check_dependent_template_args_converted`]).
+        let mut open = false;
+        for (i, &a) in injected.as_deref().unwrap_or(args).iter().enumerate() {
+            let at = before.len() + i;
+            open |= self.is_pack_expansion_arg(a) && pack.is_none_or(|k| at < k);
+            let constant = self.constant_arg(a);
+            let done = converted.map(|done| done.get(i).copied().unwrap_or(a));
+            let fixed = pack.map_or(prior.len(), |k| k.min(prior.len()));
+            let value = match params.get(pack.map_or(at, |k| k.min(at))) {
+                _ if done
+                    .is_some_and(|v| !constant || matches!(v.view(), ArgView::Value { .. })) =>
+                {
+                    done.unwrap_or(a)
+                }
+                Some(&p) if !open && !self.is_pack_expansion_arg(a) => {
+                    let at = locs.get(i).copied();
+                    let at = at.unwrap_or_else(|| self.substituted_arg_loc(a, loc));
+                    self.check_concept_arg(c, depth, p, a, at, &prior[..fixed])?
+                }
+                _ => a,
+            };
+            if constant && let ArgView::Expr { expr, .. } = a.view() {
+                out[i] = match value.view() {
+                    ArgView::Value { ty, value } => {
+                        self.ast.types.converted_expr_arg(expr, ty, value)
+                    }
+                    _ => TemplateArg::expr(expr, Some(self.ast.profile_expr(expr))),
+                };
+            }
+            prior.push(match value.view() {
+                ArgView::Value { .. } => value,
+                _ if constant => out[i],
+                _ => a,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Whether template argument `a` is an expression that depends on no
+    /// template parameter.
+    fn constant_arg(&self, a: TemplateArg) -> bool {
+        match a.view() {
             ArgView::Expr { expr, .. } => {
-                s.ast.exprs.get(expr).deps().is_none() && !s.is_err_expr(expr)
+                self.ast.exprs.get(expr).deps().is_none() && !self.is_err_expr(expr)
             }
             _ => false,
-        };
-        if !args.iter().any(|a| constant(self, a)) {
-            return out;
         }
-        let known = self.kind_of(c) == DeclKind::Concept && !self.concept_definition_pending(c);
-        let params = if known { self.template_params(c) } else { Vec::new() };
-        let pack = params.iter().position(|&p| self.ast.template_parm(p).is_some_and(|x| x.pack));
-        let mut prior = before.to_vec();
-        for (i, a) in args.iter().enumerate() {
-            let at = before.len() + i;
-            let ArgView::Expr { expr, .. } = a.view() else {
-                prior.push(*a);
-                continue;
-            };
-            if !constant(self, a) {
-                prior.push(*a);
-                continue;
-            }
-            let fixed = pack.map_or(prior.len(), |k| k.min(prior.len()));
-            // The caller's check leaves the argument of a parameter whose
-            // type names an earlier one (`class U, U V`) as it is written.
-            let value = converted
-                .and_then(|done| done.get(i).copied())
-                .filter(|v| matches!(v.view(), ArgView::Value { .. }))
-                .or_else(|| {
-                    params
-                        .get(pack.map_or(at, |k| k.min(at)))
-                        .copied()
-                        .filter(|&p| self.kind_of(p) == DeclKind::NonTypeTemplateParm)
-                        .and_then(|p| self.converted_mapping_arg(c, p, expr, &prior[..fixed]))
-                });
-            out[i] = match value.map(|v| v.view()) {
-                Some(ArgView::Value { ty, value }) => {
-                    self.ast.types.converted_expr_arg(expr, ty, value)
+    }
+
+    /// Checks argument `a`, written at `at`, for parameter `p` of concept
+    /// `c` (`prior`: the arguments before it) and converts it if it is a
+    /// constant ([temp.arg.nontype]/2). A parameter whose type names only
+    /// known arguments takes a constant even beside a dependent one: the
+    /// constrained type always is (`C<int, 1> T` with `class T, class U,
+    /// U V`).
+    fn check_concept_arg(
+        &mut self,
+        c: DeclId,
+        depth: u16,
+        p: DeclId,
+        a: TemplateArg,
+        at: Loc,
+        prior: &[TemplateArg],
+    ) -> Result<TemplateArg, ()> {
+        // A dependent braced list (`C<{N}> T`) has no type to check yet: the
+        // substituted argument is checked.
+        if let ArgView::Expr { expr, .. } = a.view()
+            && (self.is_err_expr(expr)
+                || !self.constant_arg(a) && self.braced_template_arg(expr).is_some())
+        {
+            return Ok(a);
+        }
+        // The constrained type is no written argument of the list (spec/ast.md
+        // §18.14.13).
+        self.with_conv_spelling(c, true, |s| {
+            let r = if s.kind_of(p) == DeclKind::NonTypeTemplateParm && s.constant_arg(a) {
+                if s.concept_param_type_pending(p, depth, prior) {
+                    Ok(a)
+                } else {
+                    s.check_template_arg(c, depth, p, a, at, prior).map(|checked| checked.arg)
                 }
-                _ => TemplateArg::expr(expr, Some(self.ast.profile_expr(expr))),
+            } else {
+                match s.check_dependent_arg(c, depth, p, a, at, prior) {
+                    Ok((false, a)) => Ok(a),
+                    _ => Err(()),
+                }
             };
-            prior.push(value.unwrap_or(out[i]));
+            s.discard_resolved_nttp_exprs(&[a]);
+            r
+        })
+    }
+
+    /// Whether the type of a concept's non-type parameter `p` names a
+    /// parameter that `prior` gives a dependent argument.
+    fn concept_param_type_pending(&self, p: DeclId, depth: u16, prior: &[TemplateArg]) -> bool {
+        use kiln_ast::types::TypeFlags;
+        let declared = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+        if !self.is_instantiation_dependent_type(declared) {
+            return false;
         }
-        out
+        let named = self.used_template_params_in_arg(TemplateArg::ty(declared), depth);
+        self.ast.types.qflags(declared).contains(TypeFlags::UNEXPANDED_PACK)
+            || prior.iter().enumerate().any(|(i, &a)| {
+                named.is_none_or(|m| i >= 64 || m & (1 << i) != 0)
+                    && self
+                        .ast
+                        .types
+                        .arg_flags(a)
+                        .intersects(TypeFlags::DEPENDENT | TypeFlags::UNEXPANDED_PACK)
+            })
     }
 
     /// [temp.constr.normal]/1.4: the normal form of concept-id `e` is the
@@ -680,7 +769,7 @@ impl Sema<'_, '_> {
     /// whose type parameters are `CanonTemplateTypeParm`s): the packs a
     /// nested `PackExpansion` or pack index expands are not its own.
     /// `None` for a type kind holding a pack the walk does not look into.
-    fn canon_type_packs(&self, q: kiln_ast::QualType, out: &mut Vec<u32>, lvl: u32) -> Option<()> {
+    fn canon_type_packs(&self, q: QualType, out: &mut Vec<u32>, lvl: u32) -> Option<()> {
         use kiln_ast::types::{ConstArray, ExprOperand, TypeView};
         if !self.has_unexpanded_pack(q) {
             return Some(());
@@ -735,7 +824,7 @@ impl Sema<'_, '_> {
                 self.expr_pack_ids(expr_op(size)?, out)?;
             }
             TypeView::MemberPointer { pointee, class } => {
-                self.canon_type_packs(kiln_ast::QualType::unqual(class), out, lvl)?;
+                self.canon_type_packs(QualType::unqual(class), out, lvl)?;
                 self.canon_type_packs(pointee, out, lvl)?;
             }
             TypeView::Function(p) => {

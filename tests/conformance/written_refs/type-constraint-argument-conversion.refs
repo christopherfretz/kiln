@@ -1,0 +1,69 @@
+11:46-11:47  type  'T' -> T@11:17 in=S@11:35
+11:52-11:53  expr  'N' -> N@11:24 in=S@11:35
+12:43-12:44  expr  'B' -> B@12:25 in=Flag@12:36
+13:59-13:60  type  'T' -> T@13:17 in=Size@13:45
+13:65-13:66  expr  'N' -> N@13:34 in=Size@13:45
+20:31-20:32  type  'T' -> T@20:17 in=clause@20:44
+20:34-20:36  type  'Cv' -> Cv@14:8 in=clause@20:44 routes=ord(::->Cv@14:8)
+20:29-20:30  concept  'S' -> S@11:35 in=clause@20:44 routes=ord(::->S@11:35)
+20:51-20:52  type  'T' -> T@20:17 in=(anonymous)@20:52
+21:13-21:15  type  'Cv' -> Cv@14:8 in=head@21:26 routes=ord(::->Cv@14:8)
+21:11-21:12  concept  'S' -> S@11:35 in=head@21:26 routes=ord(::->S@11:35)
+21:31-21:32  type  'T' -> T@21:19 in=(anonymous)@21:32
+22:13-22:15  type  'Cv' -> Cv@14:8 in=value@22:31 routes=ord(::->Cv@14:8)
+22:11-22:12  concept  'S' -> S@11:35 in=value@22:31 routes=ord(::->S@11:35)
+23:19-23:21  type  'Cv' -> Cv@14:8 in=x@23:30 routes=ord(::->Cv@14:8)
+23:17-23:18  concept  'S' -> S@11:35 in=x@23:30 routes=ord(::->S@11:35)
+24:15-24:17  type  'Cv' -> Cv@14:8 in=(anonymous)@24:25 routes=ord(::->Cv@14:8)
+24:13-24:14  concept  'S' -> S@11:35 in=(anonymous)@24:25 routes=ord(::->S@11:35)
+26:13-26:15  type  'Cv' -> Cv@14:8 in=Class@26:29 routes=ord(::->Cv@14:8)
+26:11-26:12  concept  'S' -> S@11:35 in=Class@26:29 routes=ord(::->S@11:35)
+27:15-27:17  type  'Cv' -> Cv@14:8 in=Class::member@27:29 routes=ord(::->Cv@14:8)
+27:13-27:14  concept  'S' -> S@11:35 in=Class::member@27:29 routes=ord(::->S@11:35)
+30:13-30:15  type  'Cv' -> Cv@14:8 in=Partial@30:29 routes=ord(::->Cv@14:8)
+30:11-30:12  concept  'S' -> S@11:35 in=Partial@30:29 routes=ord(::->S@11:35)
+30:37-30:38  type  'T' -> T@30:19 in=Partial@30:29
+30:29-30:36  spec-target  'Partial' -> Partial@29:36 in=Partial@30:29
+31:13-31:15  type  'Cv' -> Cv@14:8 in=variable@31:26 routes=ord(::->Cv@14:8)
+31:11-31:12  concept  'S' -> S@11:35 in=variable@31:26 routes=ord(::->S@11:35)
+32:13-32:15  type  'Cv' -> Cv@14:8 in=Alias@32:28 routes=ord(::->Cv@14:8)
+32:11-32:12  concept  'S' -> S@11:35 in=Alias@32:28 routes=ord(::->S@11:35)
+32:36-32:37  type  'T' -> T@32:19 in=Alias@32:28
+33:48-33:49  type  'T' -> T@33:17 in=Compound@33:28
+34:5-34:6  expr  't' -> t@33:50 in=Compound@33:28
+34:14-34:16  type  'Cv' -> Cv@14:8 in=Compound@33:28 routes=ord(::->Cv@14:8)
+34:12-34:13  concept  'S' -> S@11:35 in=Compound@33:28 routes=ord(::->S@11:35)
+36:20-36:22  type  'Cv' -> Cv@14:8 in=(lambda)::operator()@36:15 routes=ord(::->Cv@14:8)
+36:18-36:19  concept  'S' -> S@11:35 in=(lambda)::operator()@36:15 routes=ord(::->S@11:35)
+36:29-36:30  type  'T' -> T@36:26 in=x@36:31
+39:13-39:16  expr  'one' -> one@17:10 in=from_enum@39:25 routes=ord(::->one@17:10)
+39:11-39:12  concept  'S' -> S@11:35 in=from_enum@39:25 routes=ord(::->S@11:35)
+39:35-39:36  type  'T' -> T@39:18 in=(anonymous)@39:36
+40:11-40:15  concept  'Flag' -> Flag@12:36 in=from_bool@40:29 routes=ord(::->Flag@12:36)
+40:39-40:40  type  'T' -> T@40:22 in=(anonymous)@40:40
+41:16-41:17  expr  'n' -> n@18:15 in=from_int@41:26 routes=ord(::->n@18:15)
+41:11-41:15  concept  'Size' -> Size@13:45 in=from_int@41:26 routes=ord(::->Size@13:45)
+41:35-41:36  type  'T' -> T@41:19 in=(anonymous)@41:36
+42:29-42:30  type  'U' -> U@42:17 in=dependent@42:40
+42:20-42:21  concept  'S' -> S@11:35 in=dependent@42:40 routes=ord(::->S@11:35)
+42:50-42:51  type  'T' -> T@42:33 in=(anonymous)@42:51
+44:11-44:15  expr  'head' -> head<int>@21:26 found=head@21:26 in=use@44:5 adl-ns= routes=ord(::->head@21:26)
+44:21-44:30  expr  'from_enum' -> from_enum<int>@39:25 found=from_enum@39:25 in=use@44:5 adl-ns= routes=ord(::->from_enum@39:25)
+44:36-44:44  expr  'from_int' -> from_int<int>@41:26 found=from_int@41:26 in=use@44:5 adl-ns= routes=ord(::->from_int@41:26)
+44:50-44:61  expr  'abbreviated' -> abbreviated<int>@23:5 found=abbreviated@23:5 in=use@44:5 adl-ns= routes=ord(::->abbreviated@23:5)
+token-less  11:52  builtin-conversion -> (builtin) in=S@11:35 how=builtin
+token-less  17:16  builtin-conversion -> (builtin) in=(tu) how=builtin
+token-less  20:34  conversion-function -> Cv::operator int@15:13 in=clause@20:44 how=member
+token-less  21:13  conversion-function -> Cv::operator int@15:13 in=head@21:26 how=member
+token-less  22:13  conversion-function -> Cv::operator int@15:13 in=value@22:31 how=member
+token-less  23:19  conversion-function -> Cv::operator int@15:13 in=x@23:30 how=member
+token-less  24:15  conversion-function -> Cv::operator int@15:13 in=(anonymous)@24:25 how=member
+token-less  26:13  conversion-function -> Cv::operator int@15:13 in=Class@26:29 how=member
+token-less  27:15  conversion-function -> Cv::operator int@15:13 in=Class::member@27:29 how=member
+token-less  30:13  conversion-function -> Cv::operator int@15:13 in=Partial@30:29 how=member
+token-less  31:13  conversion-function -> Cv::operator int@15:13 in=variable@31:26 how=member
+token-less  32:13  conversion-function -> Cv::operator int@15:13 in=Alias@32:28 how=member
+token-less  34:14  conversion-function -> Cv::operator int@15:13 in=Compound@33:28 how=member
+token-less  36:20  conversion-function -> Cv::operator int@15:13 in=(lambda)::operator()@36:15 how=member
+token-less  39:13  builtin-conversion -> (builtin) in=from_enum@39:25 how=builtin
+token-less  41:16  builtin-conversion -> (builtin) in=from_int@41:26 how=builtin

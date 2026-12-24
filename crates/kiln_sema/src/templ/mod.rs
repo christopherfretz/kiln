@@ -1256,14 +1256,17 @@ impl Sema<'_, '_> {
     pub fn act_on_constrained_template_param(
         &mut self,
         concept: DeclId,
-        cargs: &[TemplateArg],
+        (cargs, arg_locs): (&[TemplateArg], &[Loc]),
         loc: Loc,
         pack: bool,
         (name, at): (Option<(Symbol, Loc)>, Loc),
     ) -> DeclId {
         let p = self.act_on_type_template_param(false, loc, pack, name, at);
         let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        let mut c = self.immediately_declared_constraint(concept, ty, cargs, loc);
+        let Some(mut c) = self.immediately_declared_constraint(concept, ty, cargs, arg_locs, loc)
+        else {
+            return p;
+        };
         if pack {
             c = self.pack_constraint(c, loc);
         }
@@ -1279,15 +1282,23 @@ impl Sema<'_, '_> {
     }
 
     /// `concept<ty, extra...>` as a `ConceptSpecializationExpr`
-    /// ([temp.param]/4, [dcl.type.auto.deduct]).
+    /// ([temp.param]/4, [dcl.type.auto.deduct]). Its arguments, written at
+    /// `arg_locs` (empty when unknown), are checked against the concept's
+    /// parameters now that the constrained type is known, as clang's
+    /// `AttachTypeConstraint` does: `None` after a diagnostic, and the
+    /// entity stays unconstrained, so its uses are not reported again
+    /// (WP-6030).
     pub(crate) fn immediately_declared_constraint(
         &mut self,
         concept: DeclId,
         ty: QualType,
         extra: &[TemplateArg],
+        arg_locs: &[Loc],
         loc: Loc,
-    ) -> ExprId {
-        let extra = &self.note_converted_concept_args(concept, &[TemplateArg::ty(ty)], extra, None);
+    ) -> Option<ExprId> {
+        let before = [TemplateArg::ty(ty)];
+        let extra =
+            &self.convert_concept_args(concept, &before, extra, None, arg_locs, loc).ok()?;
         let mut args = Vec::with_capacity(extra.len() + 1);
         args.push(TemplateArg::ty(ty));
         args.extend_from_slice(extra);
@@ -1303,12 +1314,18 @@ impl Sema<'_, '_> {
         if converted.is_some() {
             let _ = self.ast.templates.expr_targs.insert(e, written);
         }
-        e
+        Some(e)
     }
 
     /// A non-type template parameter ([temp.param]/2) declared like a
-    /// function parameter `p`; `pack` for `T... N`.
-    pub fn act_on_non_type_template_param(&mut self, p: &ParamInfo, pack: bool) -> DeclId {
+    /// function parameter `p`; `pack` for `T... N`. `arg_locs`: the
+    /// locations of the arguments of its placeholder's type-constraint.
+    pub fn act_on_non_type_template_param(
+        &mut self,
+        p: &ParamInfo,
+        arg_locs: &[Loc],
+        pack: bool,
+    ) -> DeclId {
         // [dcl.attr.annotation]/1: not on a template parameter.
         self.reject_annotations_in(&p.attrs, Some("a template parameter"));
         let h = self.param_head(p.name, p.loc);
@@ -1340,7 +1357,7 @@ impl Sema<'_, '_> {
         if unexpanded || !self.check_nttp_type(p.ty, p.loc) {
             self.invalidate(d);
         } else {
-            self.attach_nttp_type_constraint(d, adj_ty, p.type_loc, pack);
+            self.attach_nttp_type_constraint(d, adj_ty, (p.type_loc, arg_locs), pack);
         }
         self.push_template_param(d);
         d
@@ -1357,7 +1374,13 @@ impl Sema<'_, '_> {
     /// `C decltype(auto)`) is checked when the argument deduces it
     /// ([dcl.type.auto.deduct]/4), as clang does (it rejects the first
     /// two "not supported yet").
-    fn attach_nttp_type_constraint(&mut self, d: DeclId, ty: QualType, at: Loc, pack: bool) {
+    fn attach_nttp_type_constraint(
+        &mut self,
+        d: DeclId,
+        ty: QualType,
+        (at, arg_locs): (Loc, &[Loc]),
+        pack: bool,
+    ) {
         let base = self.ast.types.desugar_top(ty);
         let TypeView::Auto {
             keyword: kiln_ast::types::AutoKeyword::Auto,
@@ -1373,7 +1396,9 @@ impl Sema<'_, '_> {
         let r = self.build_decl_ref(d, loc);
         let Some(t) = self.act_on_decltype(r, loc, loc) else { return };
         let extra = args.map(|a| self.ast.types.args(a).to_vec()).unwrap_or_default();
-        let mut e = self.immediately_declared_constraint(c, t, &extra, at);
+        let Some(mut e) = self.immediately_declared_constraint(c, t, &extra, arg_locs, at) else {
+            return;
+        };
         if pack {
             e = self.pack_constraint(e, at);
         }
@@ -2686,7 +2711,8 @@ impl Sema<'_, '_> {
     /// contains `auto` ([dcl.fct]/22): added to the innermost open head,
     /// or to a new invented head one level deeper when the function has
     /// none. Returns its type; `constraint` is the type-constraint `C` of
-    /// `C auto` with its extra arguments. `qualifier` is the function
+    /// `C auto` with its extra arguments, their locations (empty when
+    /// unknown) and its own. `qualifier` is the function
     /// declarator's: the heads its class templates account for
     /// (`template<class T> void A<T>::f(C auto)`, [temp.mem]/1) are not
     /// the function's own, which is then invented ([dcl.fct]/22).
@@ -2694,7 +2720,7 @@ impl Sema<'_, '_> {
         &mut self,
         loc: Loc,
         pack: bool,
-        constraint: Option<(DeclId, Vec<TemplateArg>, Loc)>,
+        constraint: Option<(DeclId, Vec<TemplateArg>, Vec<Loc>, Loc)>,
         param_name: Option<Symbol>,
         qualifier: Option<DeclId>,
     ) -> QualType {
@@ -2761,13 +2787,16 @@ impl Sema<'_, '_> {
             head.params.push(p);
         }
         let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        if let Some((c, extra, cloc)) = constraint {
+        if let Some((c, extra, arg_locs, cloc)) = constraint {
             let cloc = if cloc.is_valid() { cloc } else { loc };
-            let mut e = self.immediately_declared_constraint(c, ty, &extra, cloc);
-            if pack {
-                e = self.pack_constraint(e, loc);
+            if let Some(mut e) =
+                self.immediately_declared_constraint(c, ty, &extra, &arg_locs, cloc)
+            {
+                if pack {
+                    e = self.pack_constraint(e, loc);
+                }
+                self.builder().set_parm_constraint(p, e);
             }
-            self.builder().set_parm_constraint(p, e);
         }
         ty
     }

@@ -483,7 +483,26 @@ there, the rest when the placeholder is deduced
 substituted list in an instantiation: clang 22 does that, GCC 16.1 also
 rejects `G<Us...> auto f()` at the definition. After the error the
 parameter or placeholder is unconstrained and the requirement has no
-type-constraint, so nothing is reported twice. A variable's placeholder
+type-constraint, so nothing is reported twice. *Each written argument* of
+the first group is checked against its parameter as soon as the
+constrained parameter or requirement is declared (WP-6030;
+`Sema::immediately_declared_constraint` → `convert_concept_args`; clang's
+`AttachTypeConstraint`): its kind, and the conversion of a constant, with
+the errors of a concept-id at the argument (`template <C<300> T>` for a
+`char` parameter, `C<int>` for a constant, `C<n>` with a run-time `n`).
+An argument that depends on a template parameter, or whose parameter's
+type names a dependent argument before it (`U V` with a dependent `U`),
+waits until that is known, and a failure is then one of substitution. The
+constrained type is always dependent, but a parameter whose type does not
+name it is not held back by it. The check is an ordinary one, in no
+instantiation frame: so its access checks wait for the declarator like
+those of the other names of the template-head (`template <S<Q{}> T> int
+Host::m(T) {...}` may use what `Host` may, [class.access.general]/6), and
+the conversion function it selects is recorded where it is written
+(spec/ast.md §18.15.1). A constant for such a parameter in a concept-id
+(`requires C<T, int *, 1>`) goes the same way. Tests
+`temp.param/p4-type-constraint-argument-{kinds,places,access,once}.cpp`,
+`temp.param/p4-type-constraint-argument-{access,dependent,injected-name}-run.cpp`. A variable's placeholder
 in a template whose constraint is dependent but whose initializer is not
 (`G<Us...> auto y = 1;`, `G<T, T> auto v = 0;`, a static local, a lambda
 body, a member template) has its written list checked at the definition,
@@ -3932,6 +3951,15 @@ reports a dropped statement, part or declaration lookup.
   WP-726, WP-4386,
   `temp.friend/p9-constraint-on-enclosing-distinct.cpp`,
   `temp.friend/hidden-friend-requires-sizeof-enclosing-run.cpp`). The
+  same holds when the declaration in the other scope comes second: a
+  namespace-scope template, a qualified definition or a friend of another
+  class that is declared after the instantiation skips such a friend in
+  its redeclaration lookup (`Sema::is_member_like_friend_template`, by
+  `TemplateTables::member_like_friend`, which a PCH carries; a module with
+  one is written without a declaration image, spec/modules.md §11.11),
+  so with an equal head it is a second template, and a call that
+  finds both is ambiguous (WP-6030,
+  `temp.friend/p9-member-like-friend-own-template*.cpp`). The
   constraint may be a template parameter's type-constraint
   (`template<std::convertible_to<T> U>`) or name a level further out
   (a member class template of a class template), or name a member class

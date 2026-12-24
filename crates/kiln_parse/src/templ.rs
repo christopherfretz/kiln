@@ -1224,6 +1224,7 @@ impl Parser<'_, '_> {
         let loc = self.loc();
         let c_lo = self.s.written_ref_len();
         let Some((_, args, valid)) = self.parse_type_constraint(true) else { return false };
+        let arg_locs = self.s.template_arg_locs_of(args.len());
         if valid {
             self.s.note_head_constraint_span(c_lo);
         }
@@ -1232,7 +1233,13 @@ impl Parser<'_, '_> {
         // unconstrained, so its uses are not reported again.
         self.parse_type_param_default(|s| {
             if valid {
-                s.s.act_on_constrained_template_param(concept, &args, loc, pack, (name, at))
+                s.s.act_on_constrained_template_param(
+                    concept,
+                    (&args, &arg_locs),
+                    loc,
+                    pack,
+                    (name, at),
+                )
             } else {
                 s.s.act_on_type_template_param(false, loc, pack, name, at)
             }
@@ -1611,7 +1618,7 @@ impl Parser<'_, '_> {
                 None => ok = false,
             }
         }
-        let p = self.s.act_on_non_type_template_param(&info, pack);
+        let p = self.s.act_on_non_type_template_param(&info, &ds.constraint_arg_locs, pack);
         self.s.note_head_nttp_span(nttp_lo, nttp_hi, p);
         if let Some((e, eq, at, def_lo, def_hi)) = default {
             let a = self.s.builder().template_arg_expr(e);
@@ -3184,7 +3191,8 @@ impl Parser<'_, '_> {
                 }
                 let (c, args, valid) = self.parse_type_constraint_or(missing, true)?;
                 if valid {
-                    constraint = Some(self.s.act_on_return_type_requirement(c, &args, loc));
+                    let locs = self.s.template_arg_locs_of(args.len());
+                    constraint = self.s.act_on_return_type_requirement(c, &args, &locs, loc);
                 }
             }
             Requirement::Compound { expr, noexcept, constraint }

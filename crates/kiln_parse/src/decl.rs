@@ -5918,7 +5918,9 @@ impl Parser<'_, '_> {
                 // An abbreviated function template's invented
                 // parameter ([dcl.fct]/22).
                 self.s.reject_placeholder_restrict(ds);
-                let constraint = ds.auto_constraint.take().map(|(c, a)| (c, a, ds.constraint_loc));
+                let locs = std::mem::take(&mut ds.constraint_arg_locs);
+                let constraint =
+                    ds.auto_constraint.take().map(|(c, a)| (c, a, locs, ds.constraint_loc));
                 let pname = pd.name.map(|(n, _)| n);
                 let ty = self.s.act_on_invented_template_param(
                     at,
@@ -5965,7 +5967,7 @@ impl Parser<'_, '_> {
                 let kw = if decltype_auto { AutoKeyword::DecltypeAuto } else { AutoKeyword::Auto };
                 self.s.act_on_misplaced_param_placeholder(at, kw, why)
             } else {
-                let constraint = constraint.map(|(c, a)| (c, a, cloc));
+                let constraint = constraint.map(|(c, a)| (c, a, Vec::new(), cloc));
                 let loc = if tloc.is_valid() { *tloc } else { at };
                 self.s.act_on_invented_template_param(loc, pack, constraint, pname, qualifier)
             };

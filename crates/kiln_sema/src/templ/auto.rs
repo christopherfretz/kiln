@@ -822,7 +822,7 @@ impl Sema<'_, '_> {
     /// Clang mangles and compares a placeholder type by the expression:
     /// `C<1> auto f(T)` and `C<2 - 1> auto f(T)` are two templates, though
     /// one constraint in a template-head
-    /// ([`Sema::note_converted_concept_args`]; spec/types.md §7.2,
+    /// ([`Sema::convert_concept_args`]; spec/types.md §7.2,
     /// WP-6030).
     pub(crate) fn placeholder_args_as_written(
         &mut self,
