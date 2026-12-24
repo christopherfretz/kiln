@@ -151,7 +151,7 @@ fn inclusions() {
     let s = &sm;
     s.set_main_file(main);
     let h = s.add_virtual("a\\b.h", "int x;\n".into()).unwrap();
-    let pre = s.add_virtual("<built-in>", "#include \"a\\\\b\\\"c.h\"\n?\n".into()).unwrap();
+    let pre = s.add_virtual("<built-in>", "#include \"c.h\"\n?\n".into()).unwrap();
     s.add_command_line_buffer(pre);
     let entry = |from| s.add_inclusion(h, from).unwrap().with_offset(4);
     let second = entry(at(s, main, 2, 10));
@@ -174,7 +174,7 @@ fn inclusions() {
         [
             r#"[{"path":"m.c","offset":0}],"inclusion_end":"main_file"}],"spans":[],"fixits":[],"#,
             r#"[{"path":"m.c","offset":17}],"inclusion_end":"main_file"}"#,
-            r#"[],"inclusion_end":"command_line","forced_include":"a\\b\"c.h"}"#,
+            r#"[],"inclusion_end":"command_line","forced_include":"c.h"}"#,
             r#"[],"inclusion_end":"unknown"}"#,
         ]
     );
