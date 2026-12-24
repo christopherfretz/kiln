@@ -1240,8 +1240,9 @@ fn bind_reference(
                 }
                 // [class.abstract]/3: the /5.4.1 temporary is an object
                 // of an abstract class (clang's `checkAbstractType`). From
-                // a class, only a converting constructor creates one, not a
-                // conversion function.
+                // a class, a converting constructor creates it here; a
+                // conversion function's result was checked when it was
+                // called (`conversion_function_call`).
                 if let Ok(x) = r
                     && !s.is_err_expr(x)
                     && (!class_src

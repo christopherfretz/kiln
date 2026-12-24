@@ -2,7 +2,6 @@
 // an abstract class cannot be called, so a trait that asks about the
 // conversion is false (2), in a template and outside one.
 //@ std: c++20
-//@ skip(kiln): WP-5869, kiln accepts the call and answers 1 (nothrow-trait-abstract-class-kiln.cpp)
 namespace assignable {
 #define TRAIT __is_nothrow_assignable(Z &, W)
 #include "Inputs/nothrow-trait-abstract-class.h"

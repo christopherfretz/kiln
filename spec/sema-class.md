@@ -1144,6 +1144,16 @@ virtual base 'A'`).
   - a variable of a class template specialization that is found abstract
     once instantiated (`variable type 'S<int>' is an abstract class`).
   Test: `tests/conformance/class.abstract/abstract-temporary-for-param.cpp`.
+  WP-5869: a call of a conversion function whose result is a prvalue of an
+  abstract class ([basic.lval]: such a prvalue has no abstract class type) is
+  rejected where the function is called (`conversion_function_call`, at the
+  converted operand), whatever takes the result, a reference included, and in
+  an unevaluated operand too; an explicit call `w.operator Z()` is a call
+  expression, not a conversion. It is a substitution failure, so a constraint,
+  a type trait or `decltype` in a trailing return type sees it.
+  Tests: `tests/conformance/class.abstract/abstract-result-of-conversion.cpp`,
+  `abstract-result-of-conversion-sfinae.cpp`,
+  `abstract-result-of-conversion-ok.cpp`.
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.
