@@ -2954,13 +2954,13 @@ impl Sema<'_, '_> {
             if self.ast.types.is_reference(ty) || !self.is_pod_type(ty) {
                 // clang's default-error warning (-Wnon-pod-varargs) keeps
                 // the `VAArgExpr`: with the warning off the program is
-                // valid. As an error it marks the node erroneous (the
-                // `ERROR` dependence bit, as a `RecoveryExpr` has), so a
-                // client walking the body sees it (WP-2362). Use the
-                // command-line mapping for the bit and the location's
-                // mapping for the diagnostic (WP-4084).
+                // valid. Where it is an error it marks the node erroneous
+                // (the `ERROR` dependence bit, as a `RecoveryExpr` has), so
+                // a client walking the body sees it (WP-2362); an accepted
+                // program has no mark, whatever accepts it: an option, a
+                // pragma or a system header (WP-5810).
                 let id = DiagId::sema_va_arg_not_pod;
-                erroneous = self.diags.severity(id) >= kiln_diag::Severity::Error;
+                erroneous = self.diags.is_error_at(id, ty_loc);
                 let msg = self.diag(id, ty_loc).arg(self.ty_arg(ty));
                 self.emit(msg);
             }

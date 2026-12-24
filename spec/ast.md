@@ -31088,3 +31088,29 @@ file kinds 1 and 2, the latter replayed and from a declaration image);
 `crates/kiln_driver/tests/pch_snapshot.rs`
 `pch_snapshot_preserves_out_of_line_static_member_inline_constexpr`;
 `tests/codegen/static_member_out_of_line_inline_constexpr.cpp`.
+
+## 30. Independence of warning options (WP-5810)
+
+Everything a client can read of a unit is the same whatever warnings are
+enabled: declarations and types, constant values, the static-initialization
+facts (§25), written references and their keys (§18), the extents (§19, §26,
+§27), the emitted IR, and whether the program is accepted. Not `-w`,
+`-W<group>`, `-Wno-<group>`, `-Weverything` or `-Wsystem-headers`, not
+`#pragma GCC diagnostic`, and not a warning being silent because its location
+is in a system header (`-isystem`, `#pragma GCC system_header`) changes any of
+them. Only the diagnostics differ. A diagnostic that an option makes an error
+(`-Werror`, `-Werror=<group>`, a pragma), or that is an error by default and
+that an option turns off, changes the exit status through that error, and an
+error stops code generation; the facts are still the same. One mark follows
+such an error: a `va_arg` of a non-POD class is erroneous
+(`ExprDeps::ERROR`) exactly where `-Wnon-pod-varargs` is an error
+(spec/sema.md §5.12), so never in an accepted program.
+
+So an analysis that runs only for a warning must leave nothing behind that a
+later read sees. What sema stores, it decides where the language says, before
+any warning asks (§25.1).
+
+Rules of the language that Kiln relaxes for a system header, as clang does,
+are not warnings; each is described where it applies.
+
+Tests: `crates/kiln_driver/tests/warning_independence.rs`.

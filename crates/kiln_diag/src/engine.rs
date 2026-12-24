@@ -315,6 +315,13 @@ impl<'sm> DiagEngine<'sm> {
         self.severity_at(id, loc) != Severity::Ignored && !self.suppressed_in_system_header(id, loc)
     }
 
+    /// Whether `id` located at `loc` would be emitted as an error: under
+    /// the command line, the diagnostic pragmas in effect there and the
+    /// system-header rule, all as [`Self::emit`] applies them (WP-5810).
+    pub fn is_error_at(&self, id: DiagId, loc: Loc) -> bool {
+        self.severity_at(id, loc) >= Severity::Error && !self.suppressed_in_system_header(id, loc)
+    }
+
     /// clang's system-header rules (the tail of `getDiagnosticSeverity`),
     /// both off under `-Wsystem-headers`: a diagnostic that does not show
     /// in system headers, whose location's expansion is in one, is

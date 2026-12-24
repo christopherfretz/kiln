@@ -10860,10 +10860,12 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   Dependent operands build a dependent `VAArgExpr`; substitution rebuilds
   through `act_on_va_arg`. A non-POD type keeps the `VAArgExpr` (clang's
   node: the program is valid with the warning disabled, and is compiled)
-  and gives it `ExprDeps::ERROR` when the command-line mapping makes
-  `sema_va_arg_not_pod` an error. `-Wno-non-pod-varargs` and
-  `-Wno-error=non-pod-varargs` leave the node ordinary. Pragmas affect
-  reporting at the diagnostic's location (WP-2362, WP-4084).
+  and gives it `ExprDeps::ERROR` exactly when `sema_va_arg_not_pod` is an
+  error at its location (`DiagEngine::is_error_at`: the command line, the
+  diagnostic pragmas in effect there, and the system-header rule). So
+  `-Wno-non-pod-varargs`, `-Wno-error=non-pod-varargs`, a pragma that
+  ignores or downgrades the group, and a system header each leave the node
+  ordinary, as an accepted program's is (WP-2362, WP-5810).
 - **Runtime-behavior diagnostics** (`stmt.rs`, clang
   `DiagRuntimeBehavior`): inside a function body they are queued on
   `FnState::runtime_diags` and flushed in `end_function_body`; outside a

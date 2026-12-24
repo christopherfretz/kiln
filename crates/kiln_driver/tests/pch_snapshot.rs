@@ -485,6 +485,44 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5810: a snapshot of a compiler that took the error mark of a
+    /// non-POD `va_arg` from the command line alone can hold the mark in a
+    /// program that a pragma accepts: it is refused and the header replayed.
+    #[test]
+    fn old_va_arg_error_marks_replay() {
+        let d = scratch("old-va-arg-error-marks");
+        std::fs::write(
+            d.join("h.h"),
+            "#pragma GCC diagnostic ignored \"-Wnon-pod-varargs\"\n\
+             struct N { N(const N &); int m; };\n\
+             inline int f(__builtin_va_list l) { return __builtin_va_arg(l, N).m; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        for old in [None, Some("0"), Some("2")]
+            .map(|policy| with_identity_component(&pch, "non-POD va_arg error mark", policy))
+        {
+            for flags in [
+                ["-fdump-ast=all-files"].as_slice(),
+                &["-Xclang", "-fno-validate-pch", "-fdump-ast=all-files"],
+            ] {
+                let args = consume(flags);
+                std::fs::write(&path, &pch).unwrap();
+                let restored = ok(&d, &args);
+                assert_eq!(note(&restored), USED);
+                assert!(restored.stdout.contains("VAArgExpr"), "{}", restored.stdout);
+                assert!(!restored.stdout.contains("contains-errors"), "{}", restored.stdout);
+                std::fs::write(&path, &old).unwrap();
+                let replayed = ok(&d, &args);
+                assert_eq!(note(&replayed), "not used: non-POD va_arg error mark differs");
+                assert_eq!(restored.stdout, replayed.stdout);
+            }
+        }
+    }
+
     /// [class.compare.default]/1, WP-5557. A prefix can carry the value of a
     /// template's defaulted comparison, evaluated with the operators
     /// argument-dependent lookup alone finds.

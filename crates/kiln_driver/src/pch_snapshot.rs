@@ -826,6 +826,12 @@ const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 const STATIC_INIT_VERDICTS: &str = "static initialization verdicts";
 const STATIC_INIT_VERDICTS_POLICY: &str = "3";
 
+/// The producer marked a `va_arg` of a non-POD
+/// class as erroneous exactly where the diagnostic is an error (WP-5810).
+/// Without it, a snapshot can hold the mark in an accepted program.
+const NON_POD_VA_ARG_ERROR_MARK: &str = "non-POD va_arg error mark";
+const NON_POD_VA_ARG_ERROR_MARK_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -874,6 +880,7 @@ fn identity_and_list(
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
         add(STATIC_INIT_VERDICTS, STATIC_INIT_VERDICTS_POLICY.to_owned());
+        add(NON_POD_VA_ARG_ERROR_MARK, NON_POD_VA_ARG_ERROR_MARK_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1288,6 +1295,11 @@ fn cxx_policy_difference(
                 STATIC_INIT_VERDICTS,
                 STATIC_INIT_VERDICTS_POLICY,
                 "static initialization verdicts differ",
+            ),
+            (
+                NON_POD_VA_ARG_ERROR_MARK,
+                NON_POD_VA_ARG_ERROR_MARK_POLICY,
+                "non-POD va_arg error mark differs",
             ),
         ] {
             if component(id, name) != Some(policy) {

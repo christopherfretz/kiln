@@ -413,7 +413,8 @@ declaration spelled in a system macro is not checked for
 NEON intrinsic macros in `arm_neon.h`). Notes go with their parent.
 `DiagEngine::suppress_system_warnings()` exposes the flag (kiln_pp skips
 macro-redefinition checks in system headers when it is set, as clang
-does) and `is_enabled_at(id, loc)` combines §5.2 with this rule.
+does) and `is_enabled_at(id, loc)` combines §5.2 with this rule, as
+`is_error_at(id, loc)` does for "emitted as an error".
 
 ### 5.5 Pragma state (WP-183)
 
@@ -450,7 +451,8 @@ when nothing was pushed: kiln_pp's "could not pop") and
   `is_enabled(id)` is also true for an id some pragma enables. Sema uses
   `severity_at` when attaching trailing notes to a diagnostic reported as
   an error. Its semantic decisions use the diagnostic ID's class and
-  SFINAE response ([WP-4084](landed/diag/WP-4084.md)).
+  SFINAE response ([WP-4084](landed/diag/WP-4084.md)), but for
+  the error mark of a non-POD `va_arg`, which uses `is_error_at` (WP-5810).
 - Cost: none until the first pragma (an atomic flag); then a read lock
   and a binary search over the transition points per severity query.
 
@@ -553,7 +555,7 @@ the two template names for a template mismatch).
 DiagEngine::new(&sm, &opts, sink) // sink: impl DiagSink + Send
 DiagEngine::with_stderr(&sm, &opts) // TextSink or JsonSink per opts.format
 engine.emit(diag) / diag.emit(&engine)
-engine.severity(id) / is_enabled(id) / is_enabled_at(id, loc) / suppress_system_warnings()
+engine.severity(id) / is_enabled(id) / is_enabled_at(id, loc) / is_error_at(id, loc) / suppress_system_warnings()
 engine.would_emit(&diag) // §7.4
 engine.group_flag(group) // Option<bool>: the last of -W<group> / -Wno-<group>
 engine.error_count() / warning_count() / has_fatal() / summary() / flush()

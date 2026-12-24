@@ -9,6 +9,11 @@
 //! dependency file, no module file, no statistics log, no
 //! `-fconstexpr-report=`), diagnostics counted and the first error kept,
 //! and a panic returned as [`FrontEndError::Panicked`].
+//!
+//! What the closure reads does not depend on which warnings the command
+//! line enables, `-w` and `-Wsystem-headers` included (spec/ast.md §30):
+//! a client may pass `-w` and gets the facts of the build that does not.
+//! Only the diagnostics differ, and with `-Werror` the error count.
 use std::cell::{Cell, RefCell};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
