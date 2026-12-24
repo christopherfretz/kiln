@@ -826,7 +826,8 @@ fn block_scope_names_are_carried() {
 /// declaration that declares the class template, the module's records give
 /// that export declaration as the scope, not the translation unit. This is
 /// not specific to these records: proven routes have it too, and an
-/// `extern "C++"` block does the same.
+/// `extern "C++"` block does the same. WP-5997 corrects the scope and
+/// removes this exception.
 #[test]
 fn object_dependent_base_is_carried() {
     let body = OBJECT_BASE.split("int main()").next().unwrap();
