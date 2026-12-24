@@ -121,6 +121,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// requires-expression is substituted whole, never left for a later
     /// substitution ([`crate::templ::concepts::DeferredRequires`]).
     pub(crate) whole_requires: bool,
+    /// Naming the parameters of an alias template in a guide's deduced
+    /// arguments, which are canonical: a requires-expression there may
+    /// stand for one a partial substitution left.
+    pub(crate) deduced_arg: bool,
     /// The guide whose constraints [`Self::constraint_expr`] substitutes
     /// ahead of their check: an atomic constraint that does not substitute
     /// is unsatisfied ([temp.constr.atomic]/3) and becomes `false`, as an
@@ -361,6 +365,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             declarator_name: None,
             ctad_typename: None,
             whole_requires: false,
+            deduced_arg: false,
             constraint_of: None,
             type_begin: None,
             ref_loc: None,

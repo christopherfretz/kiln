@@ -8,7 +8,7 @@ use kiln_ast::ids::{ArgListId, TemplateNameId, TemplateParamListId};
 use kiln_ast::names::DeclName;
 use kiln_ast::types::{
     ArgView, AutoKeyword, ExcSpec, FuncInfo, FuncProto, Nns, Quals, TagKeyword, TemplateArg,
-    TemplateName, TypeKind, TypeView,
+    TemplateName, TypeFlags, TypeKind, TypeView,
 };
 use kiln_ast::{DeclHead, DeclId, ExprId, NnsId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -1903,6 +1903,7 @@ impl Sema<'_, '_> {
         resugar.push(named, alias, LevelMode::Substitute);
         for a in &mut d.args {
             let mut s = Substituter::for_guide(self, &resugar);
+            s.deduced_arg = true;
             *a = match a.view() {
                 ArgView::Null => continue,
                 // A deduced pack (its elements may be expansions).
@@ -2516,6 +2517,20 @@ impl Sema<'_, '_> {
                     // base's specialization; map it to the derived class.
                     let g = set.cand(b).template.unwrap_or(f);
                     let mut ret = self.ctad_result_type(g, ret);
+                    // Neither the placeholder nor an argument is dependent
+                    // (`deduce_ctad_from`), so a dependent type here keeps a
+                    // requires-expression whose levels the guide lost. In a
+                    // template it is reported when that is instantiated.
+                    if self.ast.types.is_dependent(ret)
+                        && !self.ast.types.qflags(ret).contains(TypeFlags::CONTAINS_ERROR)
+                    {
+                        if self.in_template() {
+                            return Some(with_quals(self, QualType::DEPENDENT));
+                        }
+                        let d = self.diag(DiagId::sema_ctad_copied_requires, loc).arg(shown);
+                        self.emit(d);
+                        return None;
+                    }
                     // An implicit guide returns the injected-class-name
                     // specialization, which substitutes to the class
                     // itself (clang's `RecordType`), not a template-id.

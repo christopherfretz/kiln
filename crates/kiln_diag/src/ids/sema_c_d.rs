@@ -291,6 +291,10 @@ sema_cpu_specific_multiple_defs = Error (1) "multiple 'cpu_specific' functions c
 sema_ctad_ambiguous = Error (1) "ambiguous deduction for template arguments of '{0}'";
 sema_ctad_auto_not_allowed = Error (3) "use of {0} {1} requires template arguments; argument deduction not allowed {2:in function prototype|in non-static struct member|in struct member|in non-static union member|in union member|in non-static class member|in interface member|in exception declaration|in template parameter until C++17|in block literal|in template argument|in typedef|in type alias|in function return type|in conversion function type|here|in lambda parameter|in type allocated by 'new'|in K&R-style function parameter|in template parameter|in friend declaration|in function prototype that is not a function declaration|in requires expression parameter|in array declaration|in declaration of conversion function template}";
 sema_ctad_compound_type = Error (1) "cannot {0} deduced class template specialization type";
+// The type of the chosen guide keeps a requires-expression that waits for
+// template arguments (WP-5676; spec/sema-templates.md §6.6): kiln's own,
+// no substitution failure, so it prints in a SFINAE context too.
+sema_ctad_copied_requires = Error (1) "kiln: internal error: class template argument deduction through '{0}' meets a requires-expression that waits for template arguments (not implemented)";
 sema_ctad_deleted = Error (1) "class template argument deduction for '{0}' selected a deleted constructor";
 sema_ctad_explicit_copy_list = Error (2) "class template argument deduction for '{0}' selected an explicit {1:constructor|deduction guide} for copy-list-initialization";
 sema_ctad_no_viable = Error (1) "no viable constructor or deduction guide for deduction of template arguments of '{0}'";

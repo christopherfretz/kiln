@@ -291,11 +291,29 @@ impl Substituter<'_, '_, '_> {
     /// partially substituted expansion that is kept unexpanded (§7.2),
     /// nor in a deduction guide being formed, whose levels name its own
     /// new parameters: no retained level of theirs is the guide's
-    /// ([`Substituter::for_guide`]).
+    /// ([`Substituter::for_guide`]). A requires-expression a guide's
+    /// deduced argument names is left there too when it stands for a copy
+    /// ([`Self::is_copied_requires`]).
     fn can_defer_requires(&self, e: ExprId) -> bool {
-        !self.whole_requires
+        (!self.whole_requires || (self.deduced_arg && self.is_copied_requires(e)))
             && (self.pack_index.is_some()
                 || !self.sema.ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK))
+    }
+
+    /// Whether `e`, a requires-expression of a canonical template argument,
+    /// may stand for a copy a partial substitution left
+    /// ([`DeferredRequires`]): the copy has its pattern's requirements, so
+    /// both have one profile, whose expression is the one profiled first.
+    /// The levels saved with the copy are lost there: substituted whole,
+    /// `e` would read a guide's parameters for the enclosing template's.
+    fn is_copied_requires(&self, e: ExprId) -> bool {
+        let ast = &self.sema.ast;
+        self.sema
+            .inst
+            .concepts
+            .deferred_requires
+            .values()
+            .any(|d| ast.exprs_equivalent(e, d.pattern))
     }
 
     /// A copy of pattern `e` (requirements `rq`), value-dependent, recorded
@@ -338,7 +356,10 @@ impl Substituter<'_, '_, '_> {
     /// substitution's, the saved locals mapped on through this
     /// substitution's. When the levels do not line up (more retained
     /// levels than this substitution has), the two substitutions run one
-    /// after the other, as without the deferral.
+    /// after the other, as without the deferral. In a deduction guide a
+    /// copy reached with its levels is substituted whole
+    /// ([`Substituter::for_guide`]), but not in a canonical argument, where
+    /// it may be the copy of another specialization with the same profile.
     fn deferred_requires_expr(&mut self, d: &DeferredRequires, loc: Loc) -> SubstResult<ExprId> {
         let retained = d.levels.levels.iter().filter(|l| l.mode == LevelMode::Retain).count();
         let pairs: Vec<(DeclId, DeclId)> = d.pairs.iter().chain(&self.pairs).copied().collect();
@@ -348,11 +369,7 @@ impl Substituter<'_, '_, '_> {
                 s.locals = d.locals.iter().copied().collect();
                 s.pairs.clone_from(&pairs);
                 s.entity = self.entity;
-                // For a guide too, though none is known to get here: its
-                // levels hold one for every depth up to its own
-                // (`build_alias_guide_inner`), so never fewer than are
-                // retained.
-                s.whole_requires = self.whole_requires;
+                s.whole_requires = self.whole_requires && !self.deduced_arg;
                 s.set_deferred_pack(d.pack);
                 s.requires_expr(d.pattern, loc)?
             };
@@ -396,7 +413,7 @@ impl Substituter<'_, '_, '_> {
         let entity = self.entity;
         let final_subst = self.final_subst;
         let lambda_bodies = self.lambda_bodies;
-        let whole_requires = self.whole_requires;
+        let whole_requires = self.whole_requires && !self.deduced_arg;
         let enclosing_fns = self.enclosing_fns.clone();
         let enclosing_locals_seeded = self.enclosing_locals_seeded;
         let mut s = Substituter::new(&mut *self.sema, &levels);
