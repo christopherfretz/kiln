@@ -461,7 +461,8 @@ fn pragmas_and_file_scope_asm() {
     };
     // Every pragma of the lists.
     let lines = |pragmas: &str| -> String {
-        pragmas.split('|').map(|p| format!("#pragma {}\n", p.trim())).collect()
+        let pragmas: Vec<_> = pragmas.split('|').map(str::trim).collect();
+        format!("#pragma {}\n", pragmas.join("\n#pragma "))
     };
     let mut unscoped = lines(
         "STDC FP_CONTRACT ON | align=reset | bss_seg() | code_seg() | const_seg() | data_seg() | \
@@ -480,14 +481,14 @@ fn pragmas_and_file_scope_asm() {
          taskwait taskyield teams"
         .split_whitespace()
     {
-        unscoped += &format!("#pragma omp {directive}\n");
+        writeln!(unscoped, "#pragma omp {directive}").unwrap();
     }
-    let loops: String = "unroll|nounroll|unroll_and_jam|nounroll_and_jam|GCC ivdep|GCC nounroll|\
+    let loops: Vec<_> = "unroll|nounroll|unroll_and_jam|nounroll_and_jam|GCC ivdep|GCC nounroll|\
          GCC unroll 1|clang loop vectorize(enable)"
         .split('|')
         .map(|p| format!("#pragma {p}\n    for (int i = 0; i < 9; ++i) {{}}\n"))
         .collect();
-    let statements = format!("void loops() {{\n{loops}}}");
+    let statements = format!("void loops() {{\n{}}}", loops.concat());
     for level in LEVELS {
         let args = ["-std=c++17", level];
         for line in [
