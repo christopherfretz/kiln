@@ -825,7 +825,7 @@ impl Sema<'_, '_> {
 
     /// The default argument of parameter `decl`, or the default member
     /// initializer of field `decl`.
-    fn default_root(&self, decl: DeclId) -> Option<ExprId> {
+    pub(crate) fn default_root(&self, decl: DeclId) -> Option<ExprId> {
         self.ast
             .decls
             .param(decl)

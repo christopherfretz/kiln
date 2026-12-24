@@ -2245,6 +2245,12 @@ impl Substituter<'_, '_, '_> {
     /// rebuilt expressions keep their pattern's `FPOptionsOverride`
     /// (WP-1919).
     fn default_arg_one(&mut self, a: DeclId, b: DeclId) {
+        let substituted = self.sema.begin_substituted_init();
+        self.subst_default_arg(a, b);
+        self.sema.end_substituted_init(substituted, b);
+    }
+
+    fn subst_default_arg(&mut self, a: DeclId, b: DeclId) {
         let Some(def) = self.sema.ast.decls.param(a).and_then(|x| x.default_arg) else {
             return;
         };

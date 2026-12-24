@@ -2775,10 +2775,9 @@ impl Sema<'_, '_> {
     /// initializer, and in a template.
     pub(crate) fn unbuilt_element_ctors(&mut self, u: ExprId, p: DeclId) -> Vec<DeclId> {
         let mut unbuilt = Vec::new();
-        let current = self.func.as_ref().map(|s| s.decl);
         if self.ast.exprs.source_loc_values(u).is_none()
             || self.in_template()
-            || self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current)
+            || self.in_default_init()
         {
             return unbuilt;
         }
@@ -2874,8 +2873,9 @@ impl Sema<'_, '_> {
             && !matches!(&init, NewInit::Paren(v, ..) if v.is_empty())
             && self.can_init_omitted_element(elem, matches!(&init, NewInit::Paren(..)), at)
         {
-            let (e, completed) =
-                self.new_initializer(elem, array_form, first, None, init.clone(), at)?;
+            let (e, completed) = self.deferring_to_init_use(|s| {
+                s.new_initializer(elem, array_form, first, None, init.clone(), at)
+            })?;
             let len = e.and_then(|e| self.ast.types.array_size(self.ast.exprs.get(e).ty()));
             if len.is_none_or(|len| len <= n) {
                 return Ok((e, completed));

@@ -40,6 +40,7 @@ struct SavedState {
     pending_odr: Vec<kiln_ast::ExprId>,
     potential_caps: Vec<kiln_ast::ExprId>,
     defining: Vec<DeclId>,
+    substituted_init: Option<super::DefaultArgUses>,
     enums: Vec<crate::decl::EnumBuild>,
     braced_args: Vec<(kiln_ast::ExprId, crate::init::InitList)>,
     prototype_params: Vec<crate::decl::PrototypeFrame>,
@@ -183,6 +184,7 @@ impl Sema<'_, '_> {
             pending_odr: std::mem::take(&mut self.pending_odr),
             potential_caps: std::mem::take(&mut self.potential_caps),
             defining: self.suspend_defining(),
+            substituted_init: self.substituted_init.take(),
             enums: std::mem::take(&mut self.enums),
             braced_args: std::mem::take(&mut self.braced_args),
             prototype_params: std::mem::take(&mut self.prototype_params),
@@ -239,6 +241,7 @@ impl Sema<'_, '_> {
         self.potential_caps = saved.potential_caps;
         self.restore_immediate_state(saved.imm);
         self.resume_defining(saved.defining);
+        self.substituted_init = saved.substituted_init;
         self.enums = saved.enums;
         self.braced_args = saved.braced_args;
         self.prototype_params = saved.prototype_params;
@@ -4188,6 +4191,7 @@ impl Substituter<'_, '_, '_> {
         let init =
             if ex.get(init).kind() == ExprKind::ExprWithCleanups { ex.operand(init) } else { init };
         self.sema.act_on_start_field_init(field);
+        let substituted = self.sema.begin_substituted_init();
         let style = self
             .sema
             .ast
@@ -4214,6 +4218,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.sema.act_on_failed_field_init(field);
         }
+        self.sema.end_substituted_init(substituted, field);
     }
 
     /// A member class is declared with its class; its definition is

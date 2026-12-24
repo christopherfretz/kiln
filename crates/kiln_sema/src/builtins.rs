@@ -4340,12 +4340,68 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `e`, a part of the default argument or default member
-    /// initializer being built, evaluates a source-location builtin: its
-    /// value is one of each use (WP-5556), not the one folded here.
+    /// initializer being parsed, converted or substituted, evaluates a
+    /// source-location builtin: its value is one of each use (WP-5556,
+    /// WP-6073), not the one folded here.
     pub(crate) fn differs_per_use(&mut self, e: ExprId) -> bool {
+        self.in_default_init() && self.srcloc_kinds_in(e) != 0
+    }
+
+    /// Whether the expression being built is part of a default argument or
+    /// default member initializer that is parsed, converted or substituted.
+    pub(crate) fn in_default_init(&self) -> bool {
         let current = self.func.as_ref().map(|s| s.decl);
-        self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current)
-            && self.srcloc_kinds_in(e) != 0
+        [&self.substituted_init, &self.inst.default_arg_uses]
+            .into_iter()
+            .any(|x| x.as_ref().is_some_and(|(owner, _)| *owner == current))
+    }
+
+    /// Begins the substitution of a default argument or default member
+    /// initializer, for [`Sema::in_default_init`]. Unlike
+    /// [`Sema::begin_default_arg_uses`] it defers no instantiation, a
+    /// substituted initializer being one that is used, except those of
+    /// [`Sema::deferring_to_init_use`].
+    pub(crate) fn begin_substituted_init(&mut self) -> Option<crate::templ::DefaultArgUses> {
+        let current = self.func.as_ref().map(|s| s.decl);
+        self.substituted_init.replace((current, Vec::new()))
+    }
+
+    /// Ends the substitution of the default argument or default member
+    /// initializer of `d`, and restores `saved`: the deferred uses are
+    /// replayed where the initializer is used, if there is one.
+    pub(crate) fn end_substituted_init(
+        &mut self,
+        saved: Option<crate::templ::DefaultArgUses>,
+        d: DeclId,
+    ) {
+        let ended = std::mem::replace(&mut self.substituted_init, saved);
+        if let Some((_, uses)) = ended.filter(|(_, uses)| !uses.is_empty())
+            && let Some(e) = self.default_root(d)
+        {
+            self.inst.deferred_default_uses.entry(e).or_default().extend(uses);
+        }
+    }
+
+    /// Runs `f`, which builds the list of an array new-expression whose
+    /// bound differs per use. In a substituted default argument or default
+    /// member initializer the uses in it are deferred, as they are in a
+    /// parsed one: each use of the initializer tells whether the list
+    /// leaves an element out ([`Sema::unbuilt_element_ctors`]).
+    pub(crate) fn deferring_to_init_use<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let current = self.func.as_ref().map(|s| s.decl);
+        let active = |x: &Option<crate::templ::DefaultArgUses>| {
+            x.as_ref().is_some_and(|(owner, _)| *owner == current)
+        };
+        if !active(&self.substituted_init) || active(&self.inst.default_arg_uses) {
+            return f(self);
+        }
+        let saved = self.begin_default_arg_uses();
+        let r = f(self);
+        let ended = std::mem::replace(&mut self.inst.default_arg_uses, saved);
+        if let (Some((_, uses)), Some((_, all))) = (ended, self.substituted_init.as_mut()) {
+            all.extend(uses);
+        }
+        r
     }
 
     /// The source-location builtins evaluated in `e` (a mask of

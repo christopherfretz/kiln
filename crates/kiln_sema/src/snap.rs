@@ -86,7 +86,7 @@
 //! | `trait_oper_places` | scratch | the places a kept trait row can go while deductions, traits and conversions are open, empty between them (WP-5437) |
 //! | `emitted_failures` | scratch | delta counter of non-captured, non-SFINAE-trapped error/SFINAE-failure diagnostics read only within one `instantiate_alias_template` call (WP-4828) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
-//! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
+//! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `substituted_init`, `enums`, `synth` | transient | the function, lambda, class, default initializer, enumeration and implicit member being defined |
 //! | `prototype_params`, `declarator_records`, `lexical_owners`, `stmt_tags`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, open blocks, class bodies and statements and the tags they collect, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
 //! | `subst_closures` | transient | the closures substituted in the current top-level declaration, emptied at its end (closure owners, WP-2023) |
 //! | `written_tl_claimant` | transient | the instantiated variable whose initializer is being substituted (spec/ast.md §18.15.1, WP-3957) |
@@ -279,7 +279,7 @@ macro_rules! sema_fields {
                 host_calls],
             // `ctx` first: the most telling refusal (a prefix ending inside
             // a namespace or `extern "C" {`); then the construct stacks.
-            transient: [ctx, classes, func, lambdas, enums, defining, suspended_defining, synth, fn_saved,
+            transient: [ctx, classes, func, lambdas, enums, defining, suspended_defining, substituted_init, synth, fn_saved,
                 suspended_classes, lambda_base, prototype_params, declarator_records,
                 lexical_owners, stmt_tags,
                 requires_param_scopes, concept_uses, nsdmi_this, odr_dmi, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,

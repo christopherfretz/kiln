@@ -11269,7 +11269,12 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   initializer evaluates, at run time as in constant evaluation: also for
   an element of an array, a condition, or a builtin's argument, which
   codegen may replace by a constant (spec/codegen.md, `Folds::uses`),
-  and for an index of `__builtin_offsetof` (`Sema::differs_per_use`).
+  and for an index of `__builtin_offsetof` and the bound of an array
+  *new-expression*, which sema would otherwise fix. For these two
+  `Sema::differs_per_use` tells whether the expression is part of a
+  default argument or default member initializer that is parsed,
+  converted or substituted (WP-6073) and holds a source location; an
+  instantiation that the substitution leads to is not part of it.
   The bound of an array *new-expression* in such an initializer differs
   per use when it holds a source location, so the list keeps an
   initializer for the elements it leaves out, unless they cannot be
@@ -11351,6 +11356,14 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   elements have the place they are written in, as in GCC. In clang they
   have the use's. A literal of class type, and one of array type in a
   class of a function, are objects of each evaluation and have the use's.
+  (f) An array member that the initializer list leaves out, in an
+  initializer written directly in a default argument (`struct In { SL s =
+  SL::current(); }; struct A { In v[2]; }; int g(int e =
+  A{}.v[1].s.line())`): the use, as for every other member and as in a
+  default member initializer. In clang 22 its elements have the place
+  they are written in (WP-6073).
+  (g) The operand of `typeid`, a glvalue of polymorphic type
+  (`typeid(*p(line()))`): the use (WP-6073).
   *Another token than clang's*, outside a macro invocation only: the
   allocation function's call by a *new-expression* with placement
   arguments outside a template has the column of `new` (of `::` in
@@ -11363,7 +11376,7 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   locations and the `(lambda at F:L:C)` names keep the start
   (`SourceManager::expansion_loc`), as in clang.
   Tests: `tests/conformance/support.srcloc/macro-end-*`, `use-fold-*`,
-  `use-array-new*`, `use-deep-run.cpp`, `use-lifetime-observe-run.cpp`
+  `use-array-new*`, `use-template*`, `use-deep-run.cpp`, `use-lifetime-observe-run.cpp`
   and `use-differs-*` there,
   `basic.contract.eval/run-macro-site.cpp`,
   `meta.reflection.names/source-location-of-macro-run.cpp`,
