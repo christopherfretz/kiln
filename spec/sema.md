@@ -7966,7 +7966,9 @@ in `alignof`. A constraint is an unevaluated operand ([temp.pre]/9,
 [temp.concept]/6): where it is written only the elements of its
 braced-init-lists are needed, and what else a non-dependent atom needs is
 instantiated when its satisfaction is decided (spec/sema-templates.md
-§4.6).
+§4.6): a constexpr function and a variable usable in constant expressions,
+no other ([temp.inst]/8;
+tests/conformance/temp.constr.atomic/non-dependent-non-constant-variable.cpp).
 
 A declaration can stand in an unevaluated operand, in a statement expression
 or in the body of a lambda. Its initializer is a full-expression of its own

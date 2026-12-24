@@ -4,15 +4,26 @@
 // (WP-5599).
 //@ expect: compile-fail
 //@ std: c++20
-//@ diag: 19:54 error "static assertion failed due to requirement '1 < 0'"
-//@ diag: 19:54 error "static assertion failed due to requirement '2 < 0'"
-//@ diag: 19:54 error "static assertion failed due to requirement '3 < 0'"
-//@ diag: 21:43 error "static assertion failed due to requirement '4 < 0'"
-//@ diag: 21:43 error "static assertion failed due to requirement '5 < 0'"
-//@ diag: 24:76 error "static assertion failed due to requirement '6 < 0'"
-//@ diag: 26:30 error "static assertion failed due to requirement '7 < 0 || 7 == 6'"
-//@ diag: 19:54 error "static assertion failed due to requirement '8 < 0'"
-//@ diag: 19:54 error "static assertion failed due to requirement '9 < 0'"
+//@ diag: 30:54 error "static assertion failed due to requirement '1 < 0'"
+//@ diag: 40:14 note "in instantiation of function template specialization 'bad<1>' requested here"
+//@ diag: 30:54 error "static assertion failed due to requirement '2 < 0'"
+//@ diag: 41:14 note "in instantiation of function template specialization 'bad<2>' requested here"
+//@ diag: 30:54 error "static assertion failed due to requirement '3 < 0'"
+//@ diag: 42:12 note "in instantiation of function template specialization 'bad<3>' requested here"
+//@ diag: 32:43 error "static assertion failed due to requirement '4 < 0'"
+//@ diag: 33:37 note "in instantiation of template class 'B<4>' requested here"
+//@ diag: 43:14 note "in instantiation of variable template specialization 'bv<4>' requested here"
+//@ diag: 32:43 error "static assertion failed due to requirement '5 < 0'"
+//@ diag: 33:37 note "in instantiation of template class 'B<5>' requested here"
+//@ diag: 44:19 note "in instantiation of variable template specialization 'bv<5>' requested here"
+//@ diag: 35:76 error "static assertion failed due to requirement '6 < 0'"
+//@ diag: 45:14 note "in instantiation of member function 'L<6>::L' requested here"
+//@ diag: 37:30 error "static assertion failed due to requirement '7 < 0 || 7 == 6'"
+//@ diag: 46:18 note "in instantiation of member function 'L<7>::operator int' requested here"
+//@ diag: 30:54 error "static assertion failed due to requirement '8 < 0'"
+//@ diag: 47:33 note "in instantiation of function template specialization 'bad<8>' requested here"
+//@ diag: 30:54 error "static assertion failed due to requirement '9 < 0'"
+//@ diag: 48:33 note "in instantiation of function template specialization 'bad<9>' requested here"
 
 struct A { int x; };
 
