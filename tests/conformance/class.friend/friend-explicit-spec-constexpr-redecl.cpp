@@ -3,9 +3,9 @@
 // `consteval` when its class is no part of a template (an explicit
 // specialization of a class template is no part of one either): a free
 // function, a member, a constructor and a conversion function, with a
-// template-id or deduced (clang 19/22 and GCC 13/14/16 reject each). The
-// same friend before the explicit specialization, or one that writes what
-// the explicit specialization writes, is valid, and so is every such friend
+// template-id or deduced (clang 19/22 and GCC 13/14/16 reject each). There
+// /1 contradicts [temp.friend]/8, which forbids the specifier. The same
+// friend before it, or one that writes what it writes, is accepted, as one
 // in a class template (friend-explicit-spec-constexpr-class-template-run.cpp).
 // WP-5928.
 //@ expect: compile-fail
@@ -43,7 +43,7 @@ struct B {
   template <class T> constexpr int m(T x) const { return x; }
   template <class T> constexpr int n(T x) const { return x; }
 };
-struct Before { // valid: no explicit specialization yet
+struct Before { // accepted: no explicit specialization yet
   friend int f<int>(int);
   friend constexpr int g<int>(int);
   friend int now<int>(int);
@@ -75,7 +75,7 @@ template <class T> struct Spec;
 template <> struct Spec<int> {
   friend int f<int>(int);
 };
-struct Same { // valid
+struct Same { // accepted (against [temp.friend]/8 with a specifier)
   friend constexpr int f<int>(int);
   friend int g<int>(int);
   friend consteval int now<int>(int);

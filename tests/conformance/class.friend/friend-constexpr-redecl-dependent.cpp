@@ -5,7 +5,7 @@
 // templates) (WP-3732). A friend that names a function template
 // specialization is not compared with its template (WP-5928,
 // friend-spec-constexpr-keeps-template-run.cpp): NonDep and the friend
-// `g<T>` of S are valid.
+// `g<T>` of S are accepted (against [temp.friend]/8: no specifier at all).
 // clang 19 skips dependent special-member friends; GCC 16 skips friend
 // special-member constexpr mismatches.
 //@ expect: compile-fail
@@ -47,10 +47,10 @@ template <class T> struct A {
 };
 
 struct NonDep {
-  friend constexpr void g<int>(int);        // valid, not compared
-  friend consteval void cf<int>(int);       // valid, not compared
-  friend constexpr void cf<double>(double); // valid
-  friend consteval void ce<int>(int);       // valid
+  friend constexpr void g<int>(int);        // accepted, not compared
+  friend consteval void cf<int>(int);       // accepted, not compared
+  friend constexpr void cf<double>(double); // accepted
+  friend consteval void ce<int>(int);       // accepted
 };
 
 template <class T> struct S {
@@ -60,7 +60,7 @@ template <class T> struct S {
   friend constexpr A<T>::X::~X();
   friend constexpr A<T>::X::operator int();
   template <class U> friend constexpr A<T>::X::X(U, int);
-  friend constexpr void g<T>(T); // valid, not compared
+  friend constexpr void g<T>(T); // accepted, not compared
 };
 
 // Valid: every friend's constexpr/consteval specifier matches the target.
