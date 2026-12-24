@@ -11254,3 +11254,73 @@ int main() {
     let (_dir, errs) = image_round_trip("wp4977-def-uses", "img_def_uses", src, run, err, "61\n");
     assert!(errs.contains("static assertion failed"), "{errs}");
 }
+
+/// WP-5824: the initializer of `v` relies on a key of its own module,
+/// `Y<int>`'s constructor. The importer runs it again while it builds the
+/// declaration image, before the module's keys arrive, so `RV` is charged
+/// from the image and complete from the text of one and the same source (a
+/// known limit that over-reports; also
+/// `written_refs/extent-var-init-module-key-image.cpp`). `RW` reads a
+/// variable of type `int` and is complete in both.
+#[test]
+fn a_variable_that_relies_on_a_key_of_its_module() {
+    let d = scratch("module-key-certificates");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    write(
+        "m.cppm",
+        "export module m;
+export template <int N> struct I { static constexpr int n = N; };
+export template <class U> struct Y { int i; constexpr Y(U u) : i(u) {} };
+export struct S { constexpr operator int() const { return Y<int>(2).i; } };
+export template <class T> constexpr T v = S();
+export template <class T> constexpr int w = S();
+export constexpr int use() { return v<int> + w<int>; }
+export inline constexpr int sum = use();
+",
+    );
+    write(
+        "u.cpp",
+        "import m;
+template <class T> using RV = I<v<T>>;
+template <class T> using RW = I<w<T>>;
+using rv = RV<int>;
+using rw = RW<int>;
+int a[sum];
+static_assert(rv::n == 2 && rw::n == 2 && sizeof(a) == 4 * sizeof(int));
+",
+    );
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (image, rv) in [("-fkiln-bmi-image", "0"), ("-fno-kiln-bmi-image", "1")] {
+            let run = |args: &[&str]| {
+                let o = Command::new(kilnpp())
+                    .args(["-std=c++20", "-fkiln-written-ref-keys", "-v", level, image])
+                    .args(args)
+                    .current_dir(&d)
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                let err = String::from_utf8_lossy(&o.stderr).into_owned();
+                assert_eq!(o.status.code(), Some(0), "{level} {image}: {err}");
+                (String::from_utf8_lossy(&o.stdout).into_owned(), err)
+            };
+            run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+            let (out, err) = run(&[
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=m=m.pcm",
+                "u.cpp",
+            ]);
+            let used = err.contains("imported 'm' from its declaration image");
+            assert_eq!(used, image == "-fkiln-bmi-image", "{level}: {err}");
+            for (name, cert) in [("RV", rv), ("RW", "1")] {
+                let key = format!("keys  key=alias:{name}@");
+                let certs: Vec<&str> = out
+                    .lines()
+                    .filter(|l| l.starts_with(&key))
+                    .filter_map(|l| Some(l.split_once(" cert=")?.1))
+                    .collect();
+                assert_eq!(certs, [cert], "{level} {image} {name}: {out}");
+            }
+        }
+    }
+}

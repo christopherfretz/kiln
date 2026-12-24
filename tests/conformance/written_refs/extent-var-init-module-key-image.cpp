@@ -3,10 +3,12 @@
 // declaration image `RV` is `cert=0`: the importer runs the initializer while
 // it builds the image, before the module's keys arrive. It over-reports:
 // from the module's text `RV` is `cert=1`
-// (extent-var-init-module-key-replay.cpp). `RW`, over a variable of type
-// `int`, is `cert=1` in both.
+// (`a_variable_that_relies_on_a_key_of_its_module` in kiln_driver's
+// modules_bmi.rs reads both). `RW`, over a variable of type `int`, is
+// `cert=1` in both.
 //@ module: extent_var_init_order_mod=Inputs/extent_var_init_order_mod.cppm
 //@ two-step
+//@ requires: bmi-image
 //@ written-refs: extent-var-init-module-key-image.refs
 //@ args: -fkiln-written-ref-keys -fkiln-bmi-image
 //@ std: c++20
