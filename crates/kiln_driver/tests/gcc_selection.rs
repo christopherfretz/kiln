@@ -672,13 +672,26 @@ fn cxx_headers_in_the_sysroot() {
         // The GCC of an explicit flag has its own.
         assert_eq!(ask(&[&flags[0], &toolchain(&p)]).2, three_dirs(&own));
     }
+}
 
-    // A `-MJ` fragment names kiln, which cannot see the driver: replaying
-    // it searches the same directories in the same order.
+/// A `-MJ` fragment names kiln, which cannot see the driver: replaying it
+/// searches the same directories in the same order.
+#[test]
+fn a_replayed_fragment_searches_the_same_directories() {
+    let (_guard, root) = root("gcc-selection-fragment");
+    let (s, bare) = (root.join("s"), root.join("bare"));
+    headers(&s.join("usr/include/c++/13"), X86, 77);
+    let line = format!("../src/configure {IN_SYSROOT}");
+    install(&root.join("p/bin/g++"), &configured_gcc_driver("13.3.0", X86, &line));
+    installation(&root.join("p"), X86, "13", 13);
+    let flags = [&s, &bare].map(|dir| format!("--sysroot={}", dir.display()));
     let quoted = root.join("quoted");
-    fs::create_dir_all(&quoted).unwrap();
+    for dir in [&bare, &quoted] {
+        fs::create_dir_all(dir).unwrap();
+    }
     let source = unit(&root, 77);
     let empty = text(&root.join("empty.cpp"));
+    fs::write(&empty, "").unwrap();
     for (flags, source) in [
         (&[&*flags[0]][..], &source),
         (&[&*flags[1]], &empty),
@@ -687,7 +700,8 @@ fn cxx_headers_in_the_sysroot() {
     ] {
         let fragment = text(&root.join("fragment.json"));
         let object = text(&root.join("a.o"));
-        let command = Command::new(root.join("p0/bin/g++"), &[&[target], flags].concat(), &root);
+        let flags = [&["--target=x86_64-linux-gnu"], flags].concat();
+        let command = Command::new(root.join("p/bin/g++"), &flags, &root);
         let (code, _, err) = command.run(&["-c", source, "-o", &object, "-MJ", &fragment]);
         assert_eq!(code, 0, "{err}");
         let written = fs::read_to_string(&fragment).unwrap();
