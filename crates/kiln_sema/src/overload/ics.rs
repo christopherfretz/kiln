@@ -2025,6 +2025,16 @@ impl Sema<'_, '_> {
             || self.require_complete_silent(from, loc) && is_derived_from(self, fr, tr)
     }
 
+    /// The type and value category of a call of a conversion function
+    /// that returns `ret`: a glvalue of the referenced type or a prvalue.
+    fn conversion_call_result(&self, ret: QualType) -> (QualType, ValueCategory) {
+        match self.ast.types.canonical_view(ret) {
+            TypeView::LValueRef(p) => (p, ValueCategory::LValue),
+            TypeView::RValueRef(p) => (p, ValueCategory::XValue),
+            _ => (conv::strip_cv(self, ret), ValueCategory::PRValue),
+        }
+    }
+
     /// Adds conversion function `f` (found as `found`) for converting the
     /// set's only argument to `to` ([over.match.copy], [over.match.conv],
     /// [over.match.ref]).
@@ -2105,13 +2115,7 @@ impl Sema<'_, '_> {
         if self.is_trivial_class_conversion(a.ty, to, set.loc) {
             return set.push_non_viable(cand, CandidateFailure::TrivialConversion);
         }
-        // The call's result: a glvalue of the referenced type or a
-        // prvalue.
-        let (rty, rvk) = match self.ast.types.canonical_view(ret) {
-            TypeView::LValueRef(p) => (p, ValueCategory::LValue),
-            TypeView::RValueRef(p) => (p, ValueCategory::XValue),
-            _ => (conv::strip_cv(self, ret), ValueCategory::PRValue),
-        };
+        let (rty, rvk) = self.conversion_call_result(ret);
         let final_conv = match set.kind {
             SetKind::ConvToRef { lvalue } => {
                 let ok = if lvalue {
