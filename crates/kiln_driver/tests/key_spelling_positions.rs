@@ -893,6 +893,11 @@ const TWO_DECLS: &[(&str, &str)] = &[
          long h(char *); template <class R> bs<firstn<R, sizeof(h(R()))>> g(R &&);",
     ),
     (
+        "two function parameters of one name",
+        "template <class A> auto f(A &&, int n) -> bs<firstn<A, sizeof(n)>>;
+         template <class R> auto g(R &&, long n) -> bs<firstn<R, sizeof(n)>>;",
+    ),
+    (
         "a kind without a rule, one text with two values",
         "template <class A> bs<firstn<A, __builtin_LINE()>> f(A &&);
          template <class R> bs<firstn<R, __builtin_LINE()>> g(R &&);",
