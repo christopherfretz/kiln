@@ -4149,20 +4149,27 @@ reports a dropped statement, part or declaration lookup.
   Such a selection in a part the enclosing entity's instantiation does not
   form is held (`HeldPart`; it is recorded without an object class) and
   never replayed by that instantiation: in a requires-clause or a
-  type-constraint's arguments, a member function's parameters, a type
-  template parameter's default, the type of a non-type one, a scoped
-  enumeration's enumerator, and a functional cast of a value-dependent
-  operand (built again in each instantiation). A held selection in an atomic
-  constraint is checked while the atom is substituted
+  type-constraint's arguments, a member function's parameters, the return
+  type and declarator of one that is no template, a type template
+  parameter's default, the type of a non-type one, a member alias template's
+  type and a scoped enumeration's enumerator. One in a functional cast of a
+  value-dependent operand, which each instantiation of a class builds again,
+  is not recorded for the class at all, unless a constraint has it. A held
+  selection in an atomic constraint is checked while the atom is substituted
   (`Sema::replay_constraint_access`): a failure leaves it unsatisfied, never
-  an error of the class. Like clang, which substitutes a function
-  template's constraints without these checks, this is not done for a
-  function template other than a lambda's call operator. The held selections
-  of a member function's declaration are replayed with its body (WP-6009;
-  `class.friend/dependent-replay-constraints*.cpp`). clang also rejects the
-  class `R<long>` for the constraint of a member variable template that is
-  not used, for an enumerator of a scoped enumeration that is, and for the
-  type default of a member class template that is; kiln accepts these.
+  an error of the class. Like clang, which substitutes a function template's
+  constraints without these checks, this is not done for a function template
+  other than a lambda's call operator, nor (clang 22; clang 19 checks) for a
+  requires-expression in its constraint. The held selections of a member
+  function's declaration are replayed with its body; those of its
+  constraints only as clang 22 does, not at level 19, and none for a member
+  of a local class (WP-6009; `class.friend/dependent-replay-constraints*.cpp`,
+  `dependent-replay-declarators*.cpp`). clang also rejects the class
+  `R<long>` for the constraint of a member variable template that is not
+  used, for an enumerator of a scoped enumeration that is, and for the type
+  default of a member class template that is; kiln accepts these, and a
+  non-dependent return type before the name of a member function that is
+  defined.
   A replayed check's [class.protected] object class is substituted as
   clang's `BaseObjectType` is: when it is the pattern (or a member class
   of it), it becomes the instantiated class of the replay's context, so
