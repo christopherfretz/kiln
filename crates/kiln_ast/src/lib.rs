@@ -94,3 +94,9 @@ pub use ns_lookup::{
     ns_closure, ns_rename_merges, rename_rewrites, resolve_ns_path,
 };
 pub use templates::SpecWrittenArgs;
+
+/// Whether the environment turns the test mutant `m` on.
+pub fn kiln_mut(m: &str) -> bool {
+    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    M.get_or_init(|| std::env::var("KILN_MUT").unwrap_or_default()) == m
+}

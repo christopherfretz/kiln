@@ -393,7 +393,7 @@ impl SelectionCoverageIndex {
             })
             .map(|p| (p.span.lo, p.span.hi, p.decl))
             .collect();
-        if clauses.is_empty() {
+        if clauses.is_empty() || crate::kiln_mut("silent") {
             return;
         }
         clauses.sort_unstable();
@@ -538,7 +538,7 @@ fn open_repeated_parts(
     mut repeats: Vec<(DeclId, &[RegionSpan])>,
 ) {
     repeats.retain(|(decl, _)| open_keys.contains_key(decl));
-    if repeats.is_empty() {
+    if repeats.is_empty() || crate::kiln_mut("repeats") {
         return;
     }
     repeats.sort_unstable_by_key(|&(decl, _)| decl);

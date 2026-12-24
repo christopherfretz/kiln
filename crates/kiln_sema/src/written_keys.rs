@@ -2616,8 +2616,9 @@ impl Sema<'_, '_> {
     pub(crate) fn constraint_region_decl(&self, entity: DeclId) -> (DeclId, bool) {
         let has = |d| self.written_key_pattern_region(d, SubstKind::Satisfaction).is_some();
         match self.inst.concepts.member_constraints.get(&entity) {
-            Some(&(pattern, _)) if !has(entity) && has(pattern) => {
-                (pattern, !self.closure_counts_substitutions(entity, pattern))
+            Some(&(pattern, _)) if !kiln_ast::kiln_mut("pattern") && !has(entity) && has(pattern) => {
+                let counts = self.closure_counts_substitutions(entity, pattern);
+                if counts && kiln_ast::kiln_mut("entity") { (entity, true) } else { (pattern, !counts) }
             }
             _ => (entity, true),
         }
@@ -2638,11 +2639,15 @@ impl Sema<'_, '_> {
     /// substitutions before it: an account under that name could be read as
     /// another closure's (WP-5677).
     fn closure_counts_substitutions(&self, entity: DeclId, pattern: DeclId) -> bool {
+        let m = kiln_ast::kiln_mut;
+        if m("guard") {
+            return false;
+        }
         let of_template = |d| {
-            self.ast.template_parm(d).is_some()
-                || self.ast.described_template(d).is_some()
-                || self.ast.partial_spec_info(d).is_some()
-                || self.kind_of(d) == DeclKind::Concept
+            (!m("parm") && self.ast.template_parm(d).is_some())
+                || (!m("described") && self.ast.described_template(d).is_some())
+                || (!m("partial") && self.ast.partial_spec_info(d).is_some())
+                || (!m("concept") && self.kind_of(d) == DeclKind::Concept)
         };
         let outer = |d| self.ast.closure_owner(d).or_else(|| self.ast.decls.get(d).ctx());
         let mut at = self.ast.decls.get(entity).ctx();
@@ -2652,11 +2657,15 @@ impl Sema<'_, '_> {
             // the variable whose initializer first uses the template as its
             // owner.
             if of_template(d)
-                || (self.kind_of(d) == DeclKind::Var
-                    && self.ast.spec_info(d).is_none()
+                || (!m("var")
+                    && self.kind_of(d) == DeclKind::Var
+                    && (m("varspec") || self.ast.spec_info(d).is_none())
                     && from.is_some_and(of_template))
             {
                 return true;
+            }
+            if m("outer") {
+                return false;
             }
             at = outer(d);
             from = from.and_then(outer);

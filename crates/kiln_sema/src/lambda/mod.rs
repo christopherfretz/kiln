@@ -844,7 +844,11 @@ impl Sema<'_, '_> {
         self.create_params(f, &params, &defaults);
         let attrs: Vec<AttrId> = specs.attrs.iter().chain(&d.attrs).copied().collect();
         self.act_on_call_operator_attrs(f, attrs);
-        self.act_on_written_trailing_requires(f, &d);
+        if kiln_ast::kiln_mut("nongeneric") {
+            if let Some(r) = d.trailing_requires { self.act_on_trailing_requires(f, r); }
+        } else {
+            self.act_on_written_trailing_requires(f, &d);
+        }
         let explicit_result = self.note_lambda_trailing_arrow(f, &d);
         {
             let l = self.ast.exprs.lambdas.get_mut(id);
@@ -2023,7 +2027,7 @@ impl Sema<'_, '_> {
             if let Some(ct) = self.ast.described_template(call_op) {
                 if let Some(m) = self.inst.concepts.member_constraints.get(&ct).cloned() {
                     self.inst.concepts.member_constraints.insert(tt, m);
-                } else {
+                } else if !kiln_ast::kiln_mut("conversion") {
                     self.repeat_constraint_region(tt, &[ct]);
                 }
                 if let Some(ls) = self.open_fn_constraint_locals(ct) {
