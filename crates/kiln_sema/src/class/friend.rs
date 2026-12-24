@@ -2094,8 +2094,10 @@ impl Sema<'_, '_> {
     /// exception specification ([except.spec]/5) and then its `constexpr`
     /// or `consteval` specifier `cx` ([dcl.constexpr]/1) match the
     /// member's, an implicitly-declared one's included (clang
-    /// `MergeFunctionDecl`). `cx` is None per specialization, where clang
-    /// compares a dependent friend with the member inconsistently. Also each specialization's match of a
+    /// `MergeFunctionDecl`), unless the member is a specialization of a
+    /// member template, which is not compared (WP-5928). `cx` is None per
+    /// specialization, where clang compares a dependent friend with the
+    /// member inconsistently. Also each specialization's match of a
     /// [`SpecialFriend`] (`templ/subst/decls.rs` `friend_decl`).
     pub(crate) fn befriend_special_member(
         &mut self,
@@ -2132,6 +2134,7 @@ impl Sema<'_, '_> {
                 let missing_exc = !late_exc && self.check_friend_exc_spec(target, kind, ty, at);
                 if let Some(cx) = cx
                     && !missing_exc
+                    && self.friend_specifier_compared(target)
                     && !self.ast.decls.get(target).has(kiln_ast::decl::DeclFlags::INVALID)
                 {
                     self.check_friend_constexpr_redecl(target, cx, at);
@@ -2199,14 +2202,21 @@ impl Sema<'_, '_> {
     /// `cx` agrees with it; an implicitly-declared or defaulted member that is
     /// constexpr counts as declared so (clang `err_constexpr_redecl_mismatch`;
     /// GCC does not check friend special members; clang skips dependent
-    /// special-member friends and friend template specializations).
+    /// special-member friends). A friend that names a function template
+    /// specialization is compared only as
+    /// [`Self::friend_specifier_compared`] says.
     fn check_friend_constexpr_redecl(&mut self, target: DeclId, cx: ConstexprKind, at: Loc) {
         let target = self.pattern_of(target).unwrap_or(target);
         let ok = self.fn_spec(target).constexpr_kind();
         if ok == cx {
             return;
         }
-        let name = self.decl_name(target);
+        // clang names a specialization with its arguments (`f<int>`).
+        let name = if self.ast.spec_info(target).is_some() {
+            self.unqualified_decl_name(target)
+        } else {
+            self.decl_name(target)
+        };
         let msg = self
             .diag(DiagId::sema_constexpr_redecl_mismatch, at)
             .arg(cx as u8)
@@ -2214,6 +2224,22 @@ impl Sema<'_, '_> {
             .arg(ok as u8);
         let msg = self.note_prev(msg, target, false);
         self.emit(msg);
+    }
+
+    /// Whether a friend's `constexpr` or `consteval` is compared with those
+    /// of the function `target` it names ([dcl.constexpr]/1). A friend that
+    /// names a function template specialization is not: it neither gives the
+    /// specialization a specifier nor takes one away, whatever it writes
+    /// (WP-5928; clang and GCC accept it in a class template, and
+    /// libstdc++'s `<experimental/simd>` relies on that). The exception is
+    /// an explicit specialization declared before the friend of a class that
+    /// is no part of a template: clang and GCC reject a friend that differs.
+    fn friend_specifier_compared(&self, target: DeclId) -> bool {
+        self.ast.spec_info(target).is_none_or(|(_, info)| {
+            info.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+                && !self.in_template()
+                && self.inst.stack.is_empty()
+        })
     }
 
     /// `template<class U> friend Z::Z(U);` in `record`: befriends the
@@ -2805,7 +2831,8 @@ impl Sema<'_, '_> {
     /// specialization of a function template found by lookup of `name`
     /// that the declared type deduces ([temp.deduct.decl]); in a
     /// dependent context the match waits for each specialization of the
-    /// class ([`FriendSpec`]).
+    /// class ([`FriendSpec`]). Its `constexpr` or `consteval` changes
+    /// nothing ([`Sema::friend_specifier_compared`]).
     fn declare_friend_spec(
         &mut self,
         record: DeclId,
@@ -2819,7 +2846,6 @@ impl Sema<'_, '_> {
         if let Some(l) = ds.constinit {
             self.error(DiagId::sema_constinit_non_var, l);
         }
-        let cx = friend_decl_specs(ds).0.constexpr_kind();
         let rule = if d.qualifier.is_some() {
             FriendBindingRule::Qualified
         } else {
@@ -2853,9 +2879,7 @@ impl Sema<'_, '_> {
             // once replayed at the end of `record` (WP-4234a).
             self.resolve_exception_spec(m.spec, loc);
         }
-        if !self.ast.decls.get(m.spec).has(kiln_ast::decl::DeclFlags::INVALID) {
-            self.check_friend_constexpr_redecl(m.spec, cx, loc);
-        }
+        self.check_friend_spec_constexpr(m.spec, ds, loc);
         // [class.friend]/9: the specialization befriended must be
         // accessible (clang `CheckFriendAccess`).
         if let Some(class) = d.qualifier
@@ -2914,11 +2938,6 @@ impl Sema<'_, '_> {
         let matched = if deferred_args.is_some() || self.friend_spec_dependent(d, ty, &sid.args) {
             None
         } else {
-            // Its `constexpr` agreement ([dcl.constexpr]/1) is checked
-            // when the class is instantiated, as the friend declares
-            // the specialization only then ([temp.inst]/4: GCC and
-            // clang accept `friend constexpr void f<>(int);` in a
-            // template never instantiated, WP-3846).
             Some(self.match_function_spec_in(&templates, Some(written), name, ty, false, loc)?)
         };
         if self.reject_friend_spec_def(d, loc) {
@@ -3019,14 +3038,6 @@ impl Sema<'_, '_> {
         if late_exc && !self.in_template() {
             self.resolve_exception_spec(m.spec, loc);
         }
-        // [dcl.constexpr]/1: a friend template specialization of a class
-        // template's pattern declares it at instantiation, so its written
-        // specifier is compared here, dependent or not (WP-3846).
-        if let Some(row) = self.ast.decls.friend_form_row(pattern).copied()
-            && !self.ast.decls.get(m.spec).has(kiln_ast::decl::DeclFlags::INVALID)
-        {
-            self.check_friend_constexpr_redecl(m.spec, row.specs.constexpr_kind(), loc);
-        }
         let fd = self.befriend_spec(record, m.spec, loc);
         let binding = self.ast.friend_binding(pattern);
         let via = binding.via.or_else(|| self.friend_overload_via(pattern, templates, m.template));
@@ -3085,7 +3096,6 @@ impl Sema<'_, '_> {
         if let Some(l) = ds.constinit {
             self.error(DiagId::sema_constinit_non_var, l);
         }
-        let cx = friend_decl_specs(ds).0.constexpr_kind();
         let Some(m) = self.match_function_spec_quiet(&templates, name, ty, loc) else {
             return MemberTemplateSpecFriend::NoMatch;
         };
@@ -3100,9 +3110,7 @@ impl Sema<'_, '_> {
         if self.inst.stack.is_empty() && !self.in_dependent_class(def) {
             self.check_friend_access_noted(spec, loc, Some(loc));
         }
-        if !self.ast.decls.get(spec).has(kiln_ast::decl::DeclFlags::INVALID) {
-            self.check_friend_constexpr_redecl(spec, cx, loc);
-        }
+        self.check_friend_spec_constexpr(spec, ds, loc);
         self.templ.cur = None;
         let fd = self.befriend_spec(record, spec, loc);
         self.record_friend_binding(fd, FriendBindingRule::Qualified, Some(spec), false);
@@ -3112,6 +3120,16 @@ impl Sema<'_, '_> {
         let (row, spec_locs) = self.friend_form_of(FriendFormKind::Function, ds, d, name);
         self.record_friend_form(fd, row, spec_locs);
         MemberTemplateSpecFriend::Matched(fd)
+    }
+
+    /// [`Self::check_friend_constexpr_redecl`] of a friend written with
+    /// `ds` that names the function template specialization `spec`.
+    fn check_friend_spec_constexpr(&mut self, spec: DeclId, ds: &DeclSpec, at: Loc) {
+        if self.friend_specifier_compared(spec)
+            && !self.ast.decls.get(spec).has(kiln_ast::decl::DeclFlags::INVALID)
+        {
+            self.check_friend_constexpr_redecl(spec, friend_decl_specs(ds).0.constexpr_kind(), at);
+        }
     }
 
     fn befriend_spec(&mut self, record: DeclId, spec: DeclId, loc: Loc) -> DeclId {

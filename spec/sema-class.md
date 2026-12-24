@@ -253,17 +253,61 @@ constexpr one counting as declared so: clang's "non-constexpr declaration
 of 'B' follows constexpr declaration" ([dcl.constexpr]/1,
 `check_friend_constexpr_redecl`; GCC 16 does not check friend special members;
 checked at the declaration for non-dependent friends and at instantiation for
-dependent special-member friends, special-member templates, and friend function
-template specializations of a class template (dependent or not: the friend
-declares the specialization only when the class is instantiated, so one never
-instantiated is not checked, as GCC and clang accept it; WP-3846,
-`class.friend/friend-spec-constexpr-uninstantiated.cpp`) using
-`FriendForm::specs`, where clang 19 skips dependent special-member and
-template-specialization friends; WP-1648, WP-3732,
+dependent special-member friends and special-member templates, using
+`FriendForm::specs`, where clang 19 skips them; WP-1648, WP-3732,
 `class.friend/friend-special-member-constexpr-redecl.cpp`,
-`class.friend/friend-constexpr-redecl-dependent.cpp`). `constinit` on any
-function or friend function declaration is diagnosed with clang's
-`"constinit can only be used in variable declarations"` ([dcl.constinit]/1,
+`class.friend/friend-constexpr-redecl-dependent.cpp`).
+
+A friend declaration that names a function template *specialization*
+([temp.friend]/1.2, /1.3) does not take part in that agreement: it neither
+gives the specialization `constexpr` or `consteval` nor takes one away,
+whatever it writes, and the specialization has what its template (or its
+explicit specialization) declares (WP-5928). That holds for a template-id
+(`friend int f<T>(T);`, `friend int B::f<int>(int);`) and for a member,
+constructor or conversion function specialization the friend's type deduces
+(`friend int B::f(int);`, `friend B::B(int);`), in an ordinary class and in a
+class template, at every compat level; so `data(m)` below is a constant
+expression, and libstdc++'s `<experimental/simd>`, which befriends `__data`
+this way, compiles:
+
+```cpp
+template <class T> struct M;
+template <class T> constexpr int data(const M<T> &);
+template <class T> struct M { friend int data<T>(const M &); T v; };
+```
+
+One friend that names a specialization is compared
+(`friend_specifier_compared`): in a class that is no part of a template (an
+explicit specialization of a class template is none either), one that names an
+*explicit specialization declared before it* writes what that declares, as
+clang and GCC require:
+
+```cpp
+template <class T> constexpr int f(T x) { return x; }
+struct A { friend int f<int>(int); };        // valid
+template <> constexpr int f<int>(int x) { return x + 1; }
+struct B { friend int f<int>(int); };        // error
+template <class T> struct C { friend int f<int>(int); }; // valid
+```
+
+Deviations (docs/status/deviations.md): clang accepts the friend and takes its
+specifier for the specialization, so that `data(m)` is no longer constant, and
+makes the last comparison in a class template too; GCC 14 and 16 accept the
+friend in a class template with kiln's meaning (GCC 13 not where the type
+deduces a member's specialization) and reject every friend that differs in an
+ordinary class. Every other friend is an ordinary redeclaration and is
+compared: a function, a function template, a non-template member (of a class
+template specialization too), a member template, a constructor (WP-3846,
+WP-5928, `class.friend/friend-spec-constexpr-{instantiated,uninstantiated}.cpp`,
+`class.friend/friend-spec-constexpr-{keeps-template,ordinary-class,library-form,pch,module}-run.cpp`,
+`class.friend/friend-spec-constexpr-added-not-constant.cpp`,
+`class.friend/friend-spec-consteval-stays-immediate.cpp`,
+`class.friend/friend-explicit-spec-constexpr-redecl.cpp`,
+`class.friend/friend-explicit-spec-constexpr-class-template-run.cpp`,
+`class.friend/friend-nonspec-constexpr-redecl.cpp`).
+
+`constinit` on any function or friend function declaration is diagnosed with
+clang's `"constinit can only be used in variable declarations"` ([dcl.constinit]/1,
 `sema_constinit_non_var`; WP-3732, `class.friend/friend-constinit-invalid.cpp`).
 A match in the pattern itself (a member class of the current
 instantiation, `friend M::M(T);`) is also befriended in the pattern, for
