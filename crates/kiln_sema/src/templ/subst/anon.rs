@@ -415,7 +415,7 @@ impl Substituter<'_, '_, '_> {
             }
             for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)) {
                 let n = ast.attrs.get(a);
-                if !have.contains(&n.kind) && !(member.is_some() && n.is_gnu_noreturn()) {
+                if !(have.contains(&n.kind) || member.is_some() && n.is_gnu_noreturn()) {
                     if n.kind == AttrKind::ALLOC_ALIGN {
                         have.push(n.kind);
                         align.push((a, *n));

@@ -4,6 +4,7 @@ use crate::attr::{AttrKind, AttrNode, AttrSyntax};
 
 /// The clang class name of `a` without the `Attr` suffix, or `None` for
 /// a kind kiln does not name (printed `UnknownAttr kind=N`).
+#[allow(clippy::too_many_lines, reason = "one arm per attribute kind")]
 pub(crate) fn class_name(a: &AttrNode) -> Option<&'static str> {
     Some(match a.kind {
         AttrKind::ALIGNED => "Aligned",
