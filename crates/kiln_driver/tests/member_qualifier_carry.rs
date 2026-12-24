@@ -135,3 +135,86 @@ fn module_image() {
         checked_dump(&dir, level, &read, mark);
     }
 }
+
+/// (module source, the declaration that names the function, what the stored
+/// constants were made with, the importer's checks). A kiln before constants
+/// version 19 looked the qualifier up again in the instantiation and stored
+/// 2 (12 for `en`). Its module file: the constants of the second
+/// declaration, beside the source with the first.
+const STORED: [(&str, &str, &str, &str); 2] = [
+    (
+        "\
+export module m;
+export struct B1 { constexpr int m() const { return 1; } };
+export struct B2 { constexpr int m() const { return 2; } };
+export namespace N { using B = B1; }
+export struct HN { struct N { using B = B2; }; };
+export template <class T> struct P {};
+export template <class T> struct P<T *> : B1, B2, T {
+  friend constexpr int qq(const P<T *> *c) { return c->N::B::m(); }
+};
+export constexpr P<HN *> obj{};
+export constexpr int v = qq(&obj);
+export constexpr int w = v + 0;
+",
+        "N { using B = B1; }\n",
+        "N { using B = B2; }\n",
+        "import m;\nstatic_assert(v == 1);\nstatic_assert(w == 1);\n",
+    ),
+    (
+        "\
+export module m;
+export struct Base { constexpr int m() const { return 1; } };
+export struct OB { constexpr int m() const { return 2; } };
+export using AL = Base;
+export struct Rd { using AL = OB; };
+export struct Val : Base, OB, Rd {};
+export template <class T> struct C;
+export template <class T> struct C<T *> : T {
+  constexpr int f() const { return this->AL::m(); }
+};
+export inline constexpr int len = C<Val *>().f();
+export enum E { en = C<Val *>().f() + 10 };
+",
+        "using AL = Base;",
+        "using AL = OB  ;",
+        "import m;\nstatic_assert(len == 1);\nstatic_assert(en == 11);\n\
+         static_assert(C<Val *>().f() == 1);\n",
+    ),
+];
+
+#[test]
+fn stored_constants_of_an_earlier_kiln_are_computed_again() {
+    use kiln_pp::bmi;
+    let dir = scratch("member-qualifier-constants");
+    for level in LEVELS {
+        for (unit, declared, stored, checks) in STORED {
+            assert_eq!(unit.matches(declared).count(), 1);
+            assert_eq!(declared.len(), stored.len(), "source offsets must stay");
+            std::fs::write(dir.join("m.cppm"), unit.replace(declared, stored)).unwrap();
+            std::fs::write(dir.join("use.cpp"), checks).unwrap();
+            let common = ["-std=c++20", level];
+            let make = ["--precompile", "m.cppm", "-o", "m.pcm"];
+            let (code, _, err) = kiln(&dir, &[&common[..], &make].concat());
+            assert_eq!(code, 0, "{err}");
+            let mut capsule = bmi::read_file(&dir.join("m.pcm")).unwrap();
+            let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+            source.text = unit.into();
+            // The section as this kiln wrote it is used: both stored
+            // constants are wrong. An earlier version's is not.
+            for (version, wrong) in [(None, 2), (Some(18u32), 0), (Some(12), 0)] {
+                let section =
+                    capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+                if let Some(v) = version {
+                    section.bytes[4..8].copy_from_slice(&v.to_le_bytes());
+                }
+                std::fs::write(dir.join("m.pcm"), bmi::write(&capsule)).unwrap();
+                let read = ["-fsyntax-only", "-fmodule-file=m=m.pcm", "use.cpp"];
+                let (code, _, err) = kiln(&dir, &[&common[..], &read].concat());
+                assert_eq!(code, i32::from(wrong != 0), "{level} {version:?}: {err}");
+                let failed = err.matches("static assertion failed").count();
+                assert_eq!(failed, wrong, "{level} {version:?}: {err}");
+            }
+        }
+    }
+}

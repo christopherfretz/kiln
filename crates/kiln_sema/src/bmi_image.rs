@@ -296,11 +296,18 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template's defaulted comparisons to use the operators unqualified lookup
 /// finds at the `= default`: stored bodies, types and rows of an older image
 /// can name the operator argument-dependent lookup alone selected.
-/// Version 304 (WP-5595) has the same layout and gives bit 4 of a
+/// Version 238 (WP-5764) carries the definition-only routes of member-access
+/// qualifier components (`def_only`, after `formed`) in `refs`.
+/// Version 306 (WP-5792) has the layout of version 238 and requires the
+/// written qualifier of a destructor name (`x.N::B::~B()`) and the lookup of
+/// a member access's qualifier in the object's class at the instantiation:
+/// stored patterns, bodies and values of an older image can name what the
+/// definition found.
+/// Version 307 (WP-5595) has the layout of version 238 and gives bit 4 of a
 /// `CXXDependentScopeMemberExpr`'s `bits` a meaning
 /// (`ExprFlags::QUALIFIER_BOUND`): an older image never sets it, and an
 /// importer would look the qualifier's first name up again.
-pub const IMAGE_VERSION: u32 = 304;
+pub const IMAGE_VERSION: u32 = 307;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

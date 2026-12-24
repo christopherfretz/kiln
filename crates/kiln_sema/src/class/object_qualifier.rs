@@ -206,8 +206,8 @@ impl Sema<'_, '_> {
     ///   [temp.expl.spec]/1), or
     /// - has a base, at any depth, that is dependent or itself such a class.
     ///
-    /// A complete local class without such a base is the current
-    /// instantiation (/1.5) and the definition's lookup is final. `name`, if
+    /// A complete local class without such a base has the same members in
+    /// every instantiation: the definition's lookup is final. `name`, if
     /// known, is what the definition found: a member that a local class
     /// declares itself hides the bases' ([class.member.lookup]/4).
     pub(crate) fn is_open_object_class(&self, c: DeclId, name: Option<DeclId>) -> bool {

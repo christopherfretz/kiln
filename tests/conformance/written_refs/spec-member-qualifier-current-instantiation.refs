@@ -3,24 +3,24 @@
 12:20-12:22  base  'OB' -> OB@10:8 in=Val@12:8 routes=ord(::->OB@10:8)
 12:36-12:38  type  'OB' -> OB@10:8 found=OB@10:8 in=Val::AL@12:31 how=injected
 13:31-13:32  base  'T' -> T@13:17 in=P@13:27
-13:58-13:60  nns  'AL' -> AL@11:7 in=P::f@13:39
-13:62-13:63  member  'm' -> (dependent) q=13:58 in=P::f@13:39 def=0
+13:58-13:60  nns  'AL' -> AL@11:7 in=P::f@13:39 def-only=dependent-base,base=yes:ord(::->AL@11:7)
+13:62-13:63  member  'm' -> (dependent) q=13:58 in=P::f@13:39
 13:62-13:63  member  'm' -> Base::m@9:19 spec=P<Val>::f@13:39
 15:29-15:30  type  'T' -> T@15:17 in=C@15:27
 15:27-15:28  spec-target  'C' -> C@14:27 in=C@15:27
 15:36-15:37  base  'T' -> T@15:17 in=C@15:27
-15:63-15:65  nns  'AL' -> AL@11:7 in=C::f@15:44
-15:67-15:68  member  'm' -> (dependent) q=15:63 in=C::f@15:44 def=0
+15:63-15:65  nns  'AL' -> AL@11:7 in=C::f@15:44 def-only=dependent-base,base=yes:ord(::->AL@11:7)
+15:67-15:68  member  'm' -> (dependent) q=15:63 in=C::f@15:44
 15:67-15:68  member  'm' -> Base::m@9:19 spec=C<Val *>::f@15:44
 17:33-17:34  base  'T' -> T@16:17 in=O::N@17:29
-17:60-17:62  nns  'AL' -> AL@11:7 in=O::N::f@17:41
-17:64-17:65  member  'm' -> (dependent) q=17:60 in=O::N::f@17:41 def=0
+17:60-17:62  nns  'AL' -> AL@11:7 in=O::N::f@17:41 def-only=dependent-base,base=yes:ord(::->AL@11:7)
+17:64-17:65  member  'm' -> (dependent) q=17:60 in=O::N::f@17:41
 17:64-17:65  member  'm' -> Base::m@9:19 spec=O<Val>::N<int>::f@17:41
 19:31-19:32  base  'T' -> T@19:17 in=F@19:27
 20:17-20:18  type  'F' -> F@19:27 in=c@20:20 how=injected
 20:32-20:33  expr  'c' -> c@20:20 in=fr@20:14
-20:35-20:37  nns  'AL' -> AL@11:7 in=fr@20:14
-20:39-20:40  member  'm' -> (dependent) q=20:35 in=fr@20:14 def=0
+20:35-20:37  nns  'AL' -> AL@11:7 in=fr@20:14 def-only=dependent-base,base=yes:ord(::->AL@11:7)
+20:39-20:40  member  'm' -> (dependent) q=20:35 in=fr@20:14
 20:39-20:40  member  'm' -> Base::m@9:19 spec=fr@20:14
 22:34-22:35  type  'T' -> T@22:17 in=p@22:38
 22:32-22:33  template  'P' -> P@13:27 in=p@22:38 routes=ord(::->P@13:27)

@@ -24,6 +24,8 @@
 //@ stdout: friend, written type 1 1 1
 //@ stdout: friend template 1 1 1
 //@ stdout: friend of partial 1 1 1
+//@ stdout: friend of partial, written type 1 1 1
+//@ stdout: friend of partial, reference 1 1 1
 //@ stdout: friend of member template 1 1 1
 //@ stdout: written base 1 1 1
 //@ stdout: namespace first 1
@@ -89,6 +91,10 @@ template <class T> struct F : T {
 };
 template <class T> struct F<T *> : T {
   friend void in_friend(F *c) { CALLS("friend of partial", c); }
+  friend void in_friend(F *, F<T *> *c) { CALLS("friend of partial, written type", c); }
+  friend void in_friend_ref(F &c) {
+    printf("friend of partial, reference %d %d %d\n", c.AL::m(), c.AL::o(T()), c.AL::template f<T>());
+  }
 };
 
 template <class T> struct W;
@@ -116,6 +122,8 @@ int main() {
   in_friend_template(&f, 0);
   F<Val *> fp;
   in_friend(&fp);
+  in_friend(&fp, &fp);
+  in_friend_ref(fp);
   in_friend(&n);
   W<OnlyNames *>().run();
   printf("namespace first %d\n", c.name());
