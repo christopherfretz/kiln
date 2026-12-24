@@ -1099,7 +1099,10 @@ impl Sema<'_, '_> {
         // `ConstantEvaluated` context): substitute in constant-evaluated context
         // so neither shared nor dependent-rebuilt immediate calls in unselected
         // branches are treated as immediate invocations.
-        let r = self.constraint_subst(entity, levels, loc, |sub| sub.constant_operand(e).ok());
+        let r = self.constraint_subst(entity, levels, loc, |sub| {
+            let x = sub.constant_operand(e).ok()?;
+            sub.sema.replay_constraint_access(entity, e).then_some(x)
+        });
         let Some((r, st)) = r else {
             return false;
         };

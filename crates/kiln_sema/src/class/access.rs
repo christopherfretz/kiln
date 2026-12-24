@@ -8,13 +8,13 @@
 
 use kiln_ast::decl::{Access, DeclKind, FriendKind};
 use kiln_ast::written_refs::{DefOnlySite, DependentBaseAnswer};
-use kiln_ast::{DeclId, QualType};
+use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 
-use super::AccessCheck;
+use super::{AccessCheck, HeldPart};
 use crate::Sema;
 use crate::conv::bases::{
     BasePath, MAX_DEPTH, all_bases, base_paths, class_bases, is_derived_from, path_at, same_class,
@@ -1234,6 +1234,79 @@ impl Sema<'_, '_> {
         c.repeat && c.reflected && special.contains(&self.kind_of(c.member))
     }
 
+    /// Whether selection `c` is of a [`HeldPart`], so that the class's or
+    /// function's own instantiation does not check it: such a selection has
+    /// no object class (any other has one).
+    fn is_held(&self, c: &AccessCheck) -> bool {
+        c.object_class.is_none() && self.is_selection(c)
+    }
+
+    /// Enters part `part` of a declaration in the current context; the
+    /// result is for [`Sema::exit_held_part`].
+    pub fn enter_held_part(&mut self, part: HeldPart) -> Option<(HeldPart, DeclId)> {
+        let at = self.access_start();
+        self.held_part.replace((part, at))
+    }
+
+    /// Leaves the part [`Sema::enter_held_part`] entered.
+    pub fn exit_held_part(&mut self, saved: Option<(HeldPart, DeclId)>) {
+        self.held_part = saved;
+    }
+
+    /// Whether a selection deferred to entity `key` belongs to the
+    /// [`HeldPart`] being parsed, not to a body within it with an
+    /// instantiation of its own.
+    fn in_held_part(&mut self, key: DeclId) -> bool {
+        let Some((part, at)) = self.held_part else { return false };
+        let ec = self.effective_context_at(at);
+        self.dependent_access_key(&ec) == Some(key)
+            && (part == HeldPart::Constraint || !self.kind_of(key).is_function())
+    }
+
+    /// The held selections written in `lo..=hi` of a declaration in
+    /// context `ctx` (a pattern's).
+    fn held_checks(&mut self, ctx: Option<DeclId>, lo: Loc, hi: Loc) -> Vec<AccessCheck> {
+        let Some(ctx) = ctx.filter(|_| !self.dependent_access.is_empty()) else {
+            return Vec::new();
+        };
+        let ec = self.effective_context_at(ctx);
+        let Some(all) = self.dependent_access_key(&ec).and_then(|k| self.dependent_access.get(&k))
+        else {
+            return Vec::new();
+        };
+        let sm = self.diags.sm();
+        let range = sm.expansion_loc(lo)..=sm.expansion_loc(hi);
+        let held = |c: &&AccessCheck| self.is_held(c) && range.contains(&sm.expansion_loc(c.loc));
+        let object = |c: &AccessCheck| AccessCheck { object_class: Some(c.naming_class), ..*c };
+        all.iter().filter(held).map(object).collect()
+    }
+
+    /// Re-runs, while atomic constraint `e` of `entity` is substituted,
+    /// the held selections in it: whether all passed
+    /// ([temp.constr.atomic]/3). Like clang, which substitutes a function
+    /// template's constraints without checking these again, only for a
+    /// non-template function, a lambda, and a class, variable or alias
+    /// template.
+    pub(crate) fn replay_constraint_access(&mut self, entity: DeclId, e: ExprId) -> bool {
+        let pattern = self.inst.concepts.member_constraints.get(&entity).map_or(entity, |m| m.0);
+        let skipped = match self.ast.template_info(pattern) {
+            Some(i) => i.pattern.is_some_and(|p| {
+                self.kind_of(p).is_function() && self.lambda_of_call_op(p).is_none()
+            }),
+            None => !self.kind_of(pattern).is_function(),
+        };
+        if skipped || self.kind_of(pattern) == DeclKind::Concept {
+            return true;
+        }
+        let span = self.expr_range(e);
+        let ctx = self.ast.decls.get(pattern).ctx();
+        let checks = self.held_checks(ctx, span.lo, span.hi);
+        let saved = self.requires_access_replay.replace(false);
+        let ok = checks.into_iter().all(|c| self.run_access_check(c));
+        self.requires_access_replay = saved;
+        ok
+    }
+
     /// Records check `c`, passed only speculatively in `ec`, for each
     /// instantiation.
     fn defer_access(&mut self, ec: &EffectiveContext, c: AccessCheck) {
@@ -1246,6 +1319,8 @@ impl Sema<'_, '_> {
         } else if let Some(body) = self.requires_body_ctx() {
             self.dependent_access.entry(body).or_default().push(c);
         } else if let Some(k) = self.dependent_access_key(ec) {
+            let held = self.is_selection(&c) && self.in_held_part(k);
+            let c = AccessCheck { object_class: c.object_class.filter(|_| !held), ..c };
             self.dependent_access.entry(k).or_default().push(c);
         }
     }
@@ -1862,9 +1937,13 @@ impl Sema<'_, '_> {
     /// specialization (spec/sema-templates.md §4.8; clang
     /// `PerformDependentDiagnostics`).
     pub(crate) fn replay_dependent_access(&mut self, pattern: DeclId, inst: DeclId) {
-        let Some(checks) = self.dependent_access.get(&self.ast.first(pattern)).cloned() else {
+        let mut checks = self.held_checks_of(pattern);
+        if let Some(own) = self.dependent_access.get(&self.ast.first(pattern)) {
+            checks.extend(own.iter().filter(|c| !self.is_held(c)));
+        }
+        if checks.is_empty() {
             return;
-        };
+        }
         let saved = (self.ctx, self.initializing.take());
         self.ctx = self.ast.definition(inst).unwrap_or(inst);
         self.replaying_access = true;
@@ -1881,6 +1960,22 @@ impl Sema<'_, '_> {
         }
         self.replaying_access = false;
         (self.ctx, self.initializing) = saved;
+    }
+
+    /// The held selections in the declaration of `f`, a member function's
+    /// pattern: its definition's instantiation checks them, as clang's
+    /// dependent diagnostics of the function.
+    fn held_checks_of(&mut self, f: DeclId) -> Vec<AccessCheck> {
+        let n = self.ast.decls.get(f);
+        let (ctx, mut lo) = (n.ctx().filter(|&c| self.ast.decls.record(c).is_some()), n.loc());
+        let Some(body) = self.ast.decls.function(f).and_then(|x| x.body) else {
+            return Vec::new();
+        };
+        if let Some(i) = self.ast.described_template(f).and_then(|t| self.ast.template_info(t)) {
+            lo = lo.min(self.ast.templates.param_list(i.params).template_loc);
+        }
+        let hi = self.stmt_begin_loc(body);
+        self.held_checks(ctx, lo, hi)
     }
 
     /// The `RequiresExprBody` of the innermost requires-expression whose

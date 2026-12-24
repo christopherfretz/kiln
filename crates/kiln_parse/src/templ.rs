@@ -24,7 +24,7 @@ use kiln_lex::{Punct, Std, TokKind, Token};
 use kiln_sema::DeclSite;
 use kiln_sema::templ::actions::TemplateIdRef;
 use kiln_sema::using::Qualifier;
-use kiln_sema::{Declarator, DeclaratorContext, NameClass};
+use kiln_sema::{Declarator, DeclaratorContext, HeldPart, NameClass};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
@@ -1211,9 +1211,11 @@ impl Parser<'_, '_> {
         let def_lo = self.s.written_ref_len();
         // The default argument's location (clang's diagnostics point there).
         let at = self.loc();
-        let ty = self
-            .with_greater_op(false, |p| p.parse_type_id_into(None, DeclSite::TypeParamDefault))
-            .ok_or(())?;
+        let held = self.s.enter_held_part(HeldPart::Deferred);
+        let ty =
+            self.with_greater_op(false, |p| p.parse_type_id_into(None, DeclSite::TypeParamDefault));
+        self.s.exit_held_part(held);
+        let ty = ty.ok_or(())?;
         let def_hi = self.s.written_ref_len();
         Ok(Some(TypeParamDefault { ty, eq, at, def_lo, def_hi }))
     }
@@ -1268,14 +1270,18 @@ impl Parser<'_, '_> {
             name_loc = self.tok_at(i).span.lo;
         }
         let written = Self::punct_of(self.tok_at(i + 1)) == Some(Punct::Less);
-        let (c, args) = self.parse_concept_name_or(not_concept)?;
+        let (c, args) = self.parse_concept_name_or(not_concept, full)?;
         let valid = self.s.check_type_constraint_args(c, &args, written, full, name_loc);
         Some((c, args, valid))
     }
 
     /// [`Self::parse_type_constraint`]'s concept name and arguments,
     /// reporting `not_concept` at a name that is not a concept.
-    fn parse_concept_name_or(&mut self, not_concept: DiagId) -> Option<(DeclId, Vec<TemplateArg>)> {
+    fn parse_concept_name_or(
+        &mut self,
+        not_concept: DiagId,
+        full: bool,
+    ) -> Option<(DeclId, Vec<TemplateArg>)> {
         let qual = self.parse_nested_name().ok()?;
         let link = if qual.is_some() { self.nns_link } else { RefQualifier::NONE };
         let name = self.ident()?;
@@ -1288,7 +1294,12 @@ impl Parser<'_, '_> {
         let mut tid = None;
         if self.at(Punct::Less) {
             let cap = self.s.capture_template_id_from_class(NameClass::Concept(c), qual, None);
-            let (parsed_args, langle, rangle) = self.parse_template_arg_list()?;
+            let held = full.then(|| self.s.enter_held_part(HeldPart::Constraint));
+            let list = self.parse_template_arg_list();
+            if let Some(h) = held {
+                self.s.exit_held_part(h);
+            }
+            let (parsed_args, langle, rangle) = list?;
             tid = self.record_template_id(
                 cap,
                 Some(DeclName::ident(name)),
@@ -1558,7 +1569,9 @@ impl Parser<'_, '_> {
         let nttp_lo = self.s.written_ref_len();
         // [dcl.type.general]/3: clang's `IsTemplateParamOrArg`.
         self.next_tag_site = Some(kiln_sema::TagSite::TypeSpecifier);
+        let held = self.s.enter_held_part(HeldPart::Deferred);
         let ds = self.parse_decl_specifiers(DeclaratorContext::Prototype);
+        self.s.exit_held_part(held);
         if ds.is_empty() {
             self.error_here(DiagId::parse_expected_template_param);
             return false;
@@ -2970,7 +2983,10 @@ impl Parser<'_, '_> {
         self.bump();
         let scope = self.s.act_on_start_trailing_requires(d);
         let lo = self.s.written_ref_len();
-        d.trailing_requires = self.with_decl_order_exempt(Self::parse_requires_clause);
+        // The class checks a friend's clause itself, as clang does.
+        let own = d.friend;
+        d.trailing_requires = self
+            .with_decl_order_exempt(|p| p.in_mangled_type(|p| p.parse_requires_clause_in(!own)));
         if d.trailing_requires.is_some() {
             self.s.note_head_constraint_span(lo);
             d.trailing_requires_refs =
@@ -2984,16 +3000,18 @@ impl Parser<'_, '_> {
     /// joined by `&&` and `||`.
     pub(crate) fn parse_requires_clause(&mut self) -> Option<ExprId> {
         // Mangled with a constrained template (spec/ast.md §18.12.8).
-        self.in_mangled_type(Self::parse_requires_clause_in)
+        self.in_mangled_type(|p| p.parse_requires_clause_in(true))
     }
 
-    fn parse_requires_clause_in(&mut self) -> Option<ExprId> {
+    /// `held`: its selections are held (`HeldPart::Constraint`).
+    fn parse_requires_clause_in(&mut self, held: bool) -> Option<ExprId> {
         // A requires-clause's atomic constraints are manifestly
         // constant-evaluated at satisfaction time ([temp.constr.atomic],
         // [expr.const]/22): parse in a constant-evaluated context so immediate
         // calls are neither wrapped/leaked into pending candidates nor missed
         // by pattern-context tracking.
         self.s.enter_constant_evaluated();
+        let held = held.then(|| self.s.enter_held_part(HeldPart::Constraint));
         let res = (|| {
             let mut lhs = self.parse_constraint_and()?;
             while self.at(Punct::PipePipe) {
@@ -3003,6 +3021,9 @@ impl Parser<'_, '_> {
             }
             self.s.act_on_requires_clause(lhs)
         })();
+        if let Some(h) = held {
+            self.s.exit_held_part(h);
+        }
         self.s.exit_constant_evaluated(None);
         if let Some(req) = res
             && !self.s.ast.exprs.get(req).deps().contains(kiln_ast::expr::ExprDeps::ERROR)

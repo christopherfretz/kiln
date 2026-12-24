@@ -16,8 +16,8 @@ use kiln_lex::{Punct, Std, TokFlags, TokKind};
 use kiln_sema::declspec::SpecError;
 use kiln_sema::{
     BindingId, Chunk, DeclSpec, Declarator, DeclaratorContext, Decomposition, DefaultArg,
-    Designator, InitItem, InitList, InitValue, Initializer, NameClass, NullSpec, ParamInfo, Sign,
-    SpecialName, StorageSpec, TagDefinedIn, TagSite, TagUse, TypeSpecKind, Width,
+    Designator, HeldPart, InitItem, InitList, InitValue, Initializer, NameClass, NullSpec,
+    ParamInfo, Sign, SpecialName, StorageSpec, TagDefinedIn, TagSite, TagUse, TypeSpecKind, Width,
 };
 use kiln_sema::{ContractDeclKind, DeclSite};
 use kiln_source::symbol::Symbol;
@@ -4158,6 +4158,7 @@ impl Parser<'_, '_> {
     pub(crate) fn parse_enum_body(&mut self, e: DeclId) {
         let open = self.bump().span.lo;
         self.s.act_on_start_enum_definition(e);
+        let scoped = self.s.ast.decls.enumeration(e).is_some_and(|x| x.is_scoped());
         while !self.at(Punct::RBrace) && !self.at_eof() {
             self.reject_unused_pragmas_expected("identifier");
             let Some(name) = self.ident() else {
@@ -4193,7 +4194,11 @@ impl Parser<'_, '_> {
                     None,
                     true,
                 ));
+                let held = scoped.then(|| self.s.enter_held_part(HeldPart::Deferred));
                 init = self.parse_constant_expr();
+                if let Some(h) = held {
+                    self.s.exit_held_part(h);
+                }
                 if init.is_none() {
                     self.skip_until(&[Punct::Comma, Punct::RBrace], false, false);
                 }
@@ -5579,7 +5584,13 @@ impl Parser<'_, '_> {
     ) -> (Vec<ParamInfo>, bool) {
         // A function type's parameters, also a lambda's (spec/ast.md
         // §18.12.8).
-        self.in_mangled_type(|p| p.parse_param_clause_in(d, delay_args, site))
+        let held = (is_function_declaration_clause(d, site) && !d.friend)
+            .then(|| self.s.enter_held_part(HeldPart::Deferred));
+        let r = self.in_mangled_type(|p| p.parse_param_clause_in(d, delay_args, site));
+        if let Some(h) = held {
+            self.s.exit_held_part(h);
+        }
+        r
     }
 
     #[allow(clippy::too_many_lines, reason = "one step per parameter-declaration part")]

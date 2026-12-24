@@ -9296,8 +9296,31 @@ impl Sema<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "one step per paragraph of [expr.cast]/4")]
+    /// [`Sema::build_cast`]; one of a value-dependent operand to a class
+    /// is built again in each instantiation, which checks what it selects
+    /// (clang leaves it unresolved, `CK_Dependent`).
     fn build_explicit_cast(
+        &mut self,
+        style: CastStyle,
+        ty: QualType,
+        e: ExprId,
+        loc: Loc,
+        rparen: Loc,
+    ) -> ExprId {
+        let again = matches!(style, CastStyle::Functional | CastStyle::CStyle)
+            && self.expr_is_value_dependent(e)
+            && self.ast.types.as_record(ty).is_some()
+            && !self.held_part.is_some_and(|h| h.0 == crate::HeldPart::Constraint);
+        let held = again.then(|| self.enter_held_part(crate::HeldPart::Deferred));
+        let x = self.build_cast(style, ty, e, loc, rparen);
+        if let Some(h) = held {
+            self.exit_held_part(h);
+        }
+        x
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one step per paragraph of [expr.cast]/4")]
+    fn build_cast(
         &mut self,
         style: CastStyle,
         ty: QualType,

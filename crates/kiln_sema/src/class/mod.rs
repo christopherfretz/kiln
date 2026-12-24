@@ -222,6 +222,20 @@ pub struct AccessCheck {
     pub reflected: bool,
 }
 
+/// A part of a declaration whose constructor and destructor selections
+/// that pass only speculatively are not checked by the instantiation of
+/// the enclosing class or function (spec/sema-templates.md §4.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldPart {
+    /// A requires-clause or the arguments of a type-constraint: checked
+    /// where the constraint is.
+    Constraint,
+    /// A part of a member the class's instantiation does not form (a
+    /// function parameter, a template parameter, a scoped enumeration's
+    /// enumerator), or a cast its instantiation builds again.
+    Deferred,
+}
+
 /// Whether the current full-expression needs an `ExprWithCleanups`
 /// (spec/sema-class.md §5.3; WP-067b). Saved and reset on entering each
 /// full-expression context, restored on exit.

@@ -213,7 +213,7 @@ pub use ambient::{
 };
 pub use bmi_ast::CarriedSection as CarriedConstants;
 pub use bmi_image::{CensusRow, IMAGE_VERSION as MODULE_IMAGE_VERSION, ImageCensus, ModuleImage};
-pub use class::{BaseSpecInfo, MemInitId, MemInitInfo};
+pub use class::{BaseSpecInfo, HeldPart, MemInitId, MemInitInfo};
 pub use contracts::{ContractDeclKind, ContractScope};
 pub use decl::{NameClass, TagDefinedIn, TagUse};
 pub use declspec::{
@@ -1324,6 +1324,8 @@ pub struct Sema<'a, 'sm> {
     /// While [`Sema::replay_requires_access`] runs: set when a replayed
     /// check passes only speculatively again (instead of recording it).
     pub(crate) requires_access_replay: Option<bool>,
+    /// The [`class::HeldPart`] being parsed and its context.
+    pub(crate) held_part: Option<(HeldPart, DeclId)>,
     /// The entity a failed initialization names in place of "a variable"
     /// (clang `InitializedEntity::EK_Temporary` "a value" for `T{x}`,
     /// `EK_New` "a new value"): a `sema_init_conversion_failed` select.
@@ -2080,6 +2082,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             access_failed: kiln_source::fx::FxHashSet::default(),
             replaying_access: false,
             requires_access_replay: None,
+            held_part: None,
             init_entity: None,
             arith_warning: None,
             init_var: None,
