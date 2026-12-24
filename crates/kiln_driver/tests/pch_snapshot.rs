@@ -486,6 +486,40 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [class.friend]/1, WP-5993. A PCH of a build that took a befriended
+    /// member function for the class's own holds the wrong properties, layout
+    /// and constants: it is replayed, and the consumer reads the right ones.
+    #[test]
+    fn old_befriended_member_functions_replay() {
+        let d = scratch("old-befriended-member-functions");
+        std::fs::write(
+            d.join("h.h"),
+            "struct M { virtual int m(); };\n\
+             struct P { friend int M::m(); int i; };\n\
+             inline constexpr int size_p = sizeof(P);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            "static_assert(size_p == sizeof(int) && sizeof(P) == sizeof(int));\n\
+             static_assert(!__is_polymorphic(P));\n",
+        )
+        .unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "befriended member functions", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            let replay = ok(&d, &args);
+            assert_eq!(note(&replay), "not used: befriended member functions differ");
+            assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.

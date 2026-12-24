@@ -410,6 +410,14 @@ namespace of the definition.
 `private` for `class`, else `public`); cold map `friends: record → ListId`
 (befriended functions' first decls and classes), built at `}`, used only by
 access checks — friend name lookup goes through the namespace table (§2.3).
+A befriended member function of another class (`friend int M::m();`) is a
+redeclaration in `M`'s redeclaration chain whose lexical context is the
+befriending class, so `Ast::members(P)` lists it although it is not a member
+of `P` ([class.friend]/1). Everything that asks what `P` itself declares walks
+`Ast::own_members(P)`, which leaves it out: whether `P` is polymorphic or
+abstract, its layout, vtable and key function, its copy operations and how it
+is passed, its overriders and the hidden-virtual and missing-`override`
+warnings, its allocation functions, and its debug info elements (WP-5993).
 A [temp.friend]/5 friend (`template<class T> friend class A<T>::Member;`,
 `template<class T> friend void A<T>::f();`) is its `FriendDecl` in that list;
 whether it befriends a member of a specialization of `A` is decided by
