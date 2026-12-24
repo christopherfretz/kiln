@@ -296,11 +296,13 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template's defaulted comparisons to use the operators unqualified lookup
 /// finds at the `= default`: stored bodies, types and rows of an older image
 /// can name the operator argument-dependent lookup alone selected.
-/// Version 235 (WP-5676) has the layout of version 225. It requires that a
+/// Version 238 (WP-5764) carries the definition-only routes of member-access
+/// qualifier components (`def_only`, after `formed`) in `refs`.
+/// Version 247 (WP-5676) has the layout of version 238. It requires that a
 /// deduction from `typename M<O>::G(...)`, and the constraints of implicit and
 /// alias template deduction guides, are those of WP-5676: the calls and values
 /// an older image holds can be of another overload.
-pub const IMAGE_VERSION: u32 = 235;
+pub const IMAGE_VERSION: u32 = 247;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

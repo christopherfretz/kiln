@@ -6278,8 +6278,8 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 235 (WP-5676) has the layout of
-version 225 and requires the deduction rules of WP-5676
+**Versioning and the fingerprint.** Version 247 (WP-5676) has the layout of
+version 238 and requires the deduction rules of WP-5676
 (spec/sema-templates.md §6.6): an older image can hold calls and values of
 another overload. Capsule replay recomputes them. Version 231 (WP-5557)
 requires a template's defaulted comparisons to use
