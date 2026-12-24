@@ -1059,10 +1059,10 @@ impl Sema<'_, '_> {
     }
 
     /// The temporaries bound by the reference members of the aggregate
-    /// prvalue `e` (an `InitListExpr`, through no-op casts), or by the
-    /// captures of a *lambda-expression*, recursively. Not by those of a
-    /// parenthesized aggregate initialization: what binds there persists
-    /// to the end of the full-expression ([class.temporary]/6).
+    /// prvalue `e` (an `InitListExpr` or parenthesized aggregate
+    /// initialization, through no-op casts), or by the captures of a
+    /// *lambda-expression*, recursively. [`ExtensionContext`] says which
+    /// of them the variable extends.
     fn temporaries_in_aggregate(&mut self, e: ExprId, out: &mut Vec<ExprId>) {
         self.extension_walk(ExtensionStep::Aggregate(e), out);
     }
@@ -1075,21 +1075,30 @@ impl Sema<'_, '_> {
     /// not extended).
     fn extension_walk(&mut self, root: ExtensionStep, out: &mut Vec<ExprId>) {
         use ExtensionStep::{Aggregate, Bound};
-        let mut todo = vec![root];
+        let mut todo = vec![(root, ExtensionContext::WRITTEN)];
         // Pushed in reverse, so that they are visited in order.
         let mut next: Vec<ExtensionStep> = Vec::new();
-        while let Some(step) = todo.pop() {
+        while let Some((step, context)) = todo.pop() {
+            let (Bound(e) | Aggregate(e)) = step;
+            let context = context.within(self.ast.exprs.get(e).kind(), self.clang_compat);
             match step {
-                Bound(e) => self.bound_step(e, out, &mut next),
+                Bound(e) => self.bound_step(e, context, out, &mut next),
                 Aggregate(e) => self.aggregate_step(e, &mut next),
             }
-            todo.extend(next.drain(..).rev());
+            todo.extend(next.drain(..).rev().map(|s| (s, context)));
         }
     }
 
     /// One node of [`Sema::temporaries_bound_by`]: `e`'s temporary
-    /// recorded, the operands to visit (in order) on `next`.
-    fn bound_step(&mut self, e: ExprId, out: &mut Vec<ExprId>, next: &mut Vec<ExtensionStep>) {
+    /// recorded if `context` lets the variable extend it, the operands to
+    /// visit (in order) on `next`.
+    fn bound_step(
+        &mut self,
+        e: ExprId,
+        context: ExtensionContext,
+        out: &mut Vec<ExprId>,
+        next: &mut Vec<ExtensionStep>,
+    ) {
         match self.extension_operands(e) {
             ExtensionOperands::One(x) => return next.push(ExtensionStep::Bound(x)),
             ExtensionOperands::Two([t, f]) => {
@@ -1099,7 +1108,7 @@ impl Sema<'_, '_> {
         }
         match self.ast.exprs.get(e).kind() {
             ExprKind::MaterializeTemporaryExpr => {
-                if self.ast.exprs.lifetime_extended_temporary(e).is_none() {
+                if context.extended && self.ast.exprs.lifetime_extended_temporary(e).is_none() {
                     out.push(e);
                 }
                 next.push(ExtensionStep::Aggregate(self.ast.exprs.operand(e)));
@@ -1195,8 +1204,12 @@ impl Sema<'_, '_> {
                     next.push(Aggregate(r));
                 }
             }
-            ExprKind::InitListExpr => {
-                let list = self.ast.exprs.init_list_inits(e);
+            ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr => {
+                let list = if n.kind() == ExprKind::InitListExpr {
+                    self.ast.exprs.init_list_inits(e)
+                } else {
+                    self.ast.exprs.paren_list_inits(e)
+                };
                 let inits: Vec<ExprId> = self.ast.lists.iter::<ExprId>(list).collect();
                 if self.ast.types.is_array(n.ty()) {
                     next.extend(inits.into_iter().map(Aggregate));
@@ -1208,7 +1221,9 @@ impl Sema<'_, '_> {
                 let def = self.ast.definition(r).unwrap_or(r);
                 let nbases = self.ast.decls.bases(def, &self.ast.lists).count();
                 let mut fields = self.init_fields(r);
-                if let Some(f) = self.ast.exprs.init_list(e).union_field {
+                if n.kind() == ExprKind::InitListExpr
+                    && let Some(f) = self.ast.exprs.init_list(e).union_field
+                {
                     fields = vec![f];
                 }
                 for (i, &init) in inits.iter().enumerate() {
@@ -1237,6 +1252,46 @@ impl Sema<'_, '_> {
 enum ExtensionStep {
     Bound(ExprId),
     Aggregate(ExprId),
+}
+
+/// Where in an initializer [`Sema::extension_walk`] is, for the exception
+/// of [class.temporary]/6: a temporary bound to a reference element of an
+/// aggregate of class type initialized from a parenthesized
+/// *expression-list* persists to the end of the full-expression.
+#[derive(Clone, Copy, Debug)]
+struct ExtensionContext {
+    /// The variable extends what is bound here: not in an element of a
+    /// parenthesized list, at any depth, but again in a default member
+    /// initializer such a list uses (as clang; GCC does not).
+    extended: bool,
+    /// Only the variable's own braces enclose this: no `T{...}` or
+    /// `T(...)`, no parenthesized list.
+    own_braces: bool,
+    /// In a default member initializer.
+    default_init: bool,
+}
+
+impl ExtensionContext {
+    const WRITTEN: Self = Self { extended: true, own_braces: true, default_init: false };
+
+    /// The context of the operands of a node of kind `kind` met in `self`.
+    fn within(self, kind: ExprKind, clang_compat: u32) -> Self {
+        match kind {
+            ExprKind::CXXDefaultInitExpr => Self { extended: true, default_init: true, ..self },
+            ExprKind::CXXFunctionalCastExpr if !self.default_init => {
+                Self { own_braces: false, ..self }
+            }
+            // `struct S { int k; Agg a = Agg(mk()); }; S x{1};`: clang 20+
+            // extends what the rebuilt member initializer binds.
+            ExprKind::CXXParenListInitExpr
+                if self.default_init && self.own_braces && clang_compat >= 20 =>
+            {
+                self
+            }
+            ExprKind::CXXParenListInitExpr => Self { extended: false, own_braces: false, ..self },
+            _ => self,
+        }
+    }
 }
 
 /// What [`Sema::extension_operands`] passes lifetime extension on to.

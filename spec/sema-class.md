@@ -2425,19 +2425,27 @@ closure) extends nothing. Two forms where the compilers differ:
 `auto l{[&z = ...] {}}` (a variable of closure type in the list form) goes through the closure's move constructor
 ([dcl.init.list]/3.7: not an aggregate) and extends nothing, as clang; GCC 16.1
 extends. `auto g = G{[&z = ...] {}, 1}` extends, as GCC and as every
-`auto x = Agg{mk()}` here; clang 19 and 22 do not. Tests:
+`auto x = Agg{mk()}` here; clang 19 and 22 do not
+(docs/status/deviations.md). `G g([&z = ...] {}, 1)` extends nothing, as every
+compiler. Tests:
 `expr.prim.lambda.capture/init-capture-extended-temporary-*.cpp`.
 
-A parenthesized aggregate initialization (`CXXParenListInitExpr`) ends the
-walk: a temporary bound to a reference element of an aggregate initialized
-from a parenthesized *expression-list* persists until the completion of the
-full-expression ([class.temporary]/6, the exceptions; P0960R3), so
-`Agg x(mk())` and `const Agg &x = Agg(mk())` extend no element's temporary
-(the `Agg` object of the second is extended), as clang and GCC. A reference
-member left to its default member initializer in `x(1)` is such an element
-too, as GCC; clang extends there. Tests:
-`class.temporary/paren-aggregate-reference-element-run.cpp`, its `-constexpr`
-twin, `class.temporary/paren-aggregate-default-member-run.cpp` (WP-6207).
+In a parenthesized aggregate initialization (`CXXParenListInitExpr`) the walk
+goes on without extending (`ExtensionContext`): a temporary bound to a
+reference element of an aggregate initialized from a parenthesized
+*expression-list* persists until the completion of the full-expression
+([class.temporary]/6, the exceptions; P0960R3), so `Agg x(mk())` and `const
+Agg &x = Agg(mk())` extend no element's temporary (the `Agg` object of the
+second is extended), as clang and GCC. A reference member the list leaves to
+its default member initializer is extended, as clang 19 and 22 do and GCC does
+not: `struct D { int k; const Y &r = mk(); }; D x(1);`, also in a written
+element, `Outer x(D(1), 2)`. A constexpr variable can refer to it (clang
+rejects that one though it extends at run time). A default member initializer
+that is itself parenthesized (`struct P { int k; Agg a = Agg(mk()); };`)
+extends its temporary only where the variable's own braces use it (`P x{1}`,
+`Outer x{{1}, 2}`; not `P x(1)`, `P x = P{1}`), and only with
+`-fclang-compat>=20`, as clang of each level; GCC never does. Tests:
+`class.temporary/paren-aggregate-*.cpp` (WP-6207).
 
 **P2718R0 (C++23 range-for)**: temporaries in the *for-range-initializer* are
 extended to `__range` (clang 19 dump: `MaterializeTemporaryExpr 'S' xvalue
