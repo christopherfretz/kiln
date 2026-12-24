@@ -24,6 +24,7 @@ use kiln_source::Loc;
 
 use super::special::SpecialKind;
 use crate::Sema;
+use crate::init::InitList;
 
 mod gsl;
 mod lifetime;
@@ -162,6 +163,13 @@ impl Sema<'_, '_> {
         self.cleanup.needs = true;
         self.cleanup.side_effects = true;
         self.builder().bind_temporary(e, dtor)
+    }
+
+    /// The temporary `init` initialized from the list `l`, bound
+    /// ([`Sema::maybe_bind_temporary`]) if the initialization made an object:
+    /// a second binding would destroy the element's object twice.
+    pub(crate) fn bind_list_object(&mut self, init: ExprId, l: &InitList) -> ExprId {
+        if l.made_object(init) { self.maybe_bind_temporary(init) } else { init }
     }
 
     /// The destructor checks of a temporary of class `class` (type `ty`)

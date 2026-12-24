@@ -2485,6 +2485,23 @@ an error (§3.4).
   unchanged: binding it again destroyed the CWG2327 result of `S{tl}`
   (`TL::operator S()`) twice (WP-811,
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
+  The result of list-initializing a temporary (a by-value argument, the object
+  of `T{y}` or of the compound literal `(T){y}`) is bound only if the
+  initialization made an object (`InitList::made_object`,
+  `Sema::bind_list_object`). It made none when the result is the list's element
+  itself: from C++17 on the prvalue element is the object
+  ([dcl.init.general]/16.6.1), and the construction inside it was bound when it
+  was built. The test compares nodes and not the element's form, so
+  parentheses, casts (converting or not), `?:`, a comma, a statement expression
+  or `_Generic` around the construction need no case of their own; each of
+  them destroyed the object twice before WP-6319
+  (`tests/conformance/class.temporary/run-list-element-wrapped-destroyed-once-cxx17.cpp`,
+  `run-list-element-positions-destroyed-once.cpp`,
+  `run-list-element-aggregate-destroyed-once.cpp`). Before C++17 the element is
+  copied by a constructor call, a node of its own, which is bound; codegen and
+  the Oven leave the copy out where it is elidable (§5.5). The same elision
+  applies in `C c({y})`, `throw C({y})` and `new C({y})` at every standard,
+  where clang moves (docs/status/deviations.md, WP-6319).
 - A by-value class parameter is a temporary the caller destroys at the end of
   the full-expression ([expr.call]/7; clang `shouldBindAsTemporary` is true
   for a parameter entity). This holds however the parameter is initialized:

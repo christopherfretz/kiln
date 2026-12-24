@@ -55,6 +55,27 @@ pub struct InitList {
     pub rbrace: Loc,
 }
 
+impl InitList {
+    /// Whether the initialization of a temporary (a by-value argument, the
+    /// object of `T{...}` or of a compound literal) from this list, with
+    /// the result `init`, made an object.
+    ///
+    /// It made none if the result is the list's own element: the element is
+    /// then a prvalue of the class, which initializes the object itself
+    /// ([dcl.init.general]/16.6.1), and whatever makes the object inside it
+    /// was bound when the element was built. This is the one test for "makes
+    /// no new object", and it asks nothing about the element: parentheses, a
+    /// cast, `?:`, a comma or `_Generic` around the construction all are the
+    /// element (WP-6319). Before C++17 the copy is a constructor call, a node
+    /// of its own.
+    pub(crate) fn made_object(&self, init: ExprId) -> bool {
+        !matches!(
+            self.items.as_slice(),
+            [InitItem { value: InitValue::Expr(element), .. }] if *element == init
+        )
+    }
+}
+
 /// One initializer-clause, possibly designated ([dcl.init.aggr]/3).
 #[derive(Clone, Debug, kiln_snap::Snap)]
 pub struct InitItem {
@@ -1540,7 +1561,7 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let e = self.init_list_entity_unbound(ty, l, entity, ctx, param);
         if ctx == ConvCtx::Argument && !self.is_err_expr(e) {
-            self.maybe_bind_temporary(e)
+            self.bind_list_object(e, l)
         } else {
             e
         }
