@@ -3,7 +3,7 @@
 //! script as a Python module and run code on its client.
 
 use super::refill;
-use super::signal_tests::{SIGHUP, SIGINT, SIGTERM, send};
+use super::signal_tests::{SIGHUP, SIGINT, SIGTERM, send, with_hangup};
 use super::terminal_tests::Server;
 use super::tests::{fifo, wait_until};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -15,11 +15,11 @@ const SIGALRM: i32 = 14;
 
 /// Python code after `js`, the script's client, has opened `pool`.
 fn census_client(pool: &Path, code: &str) -> Child {
-    census_command("python3", pool, code).spawn().unwrap()
+    census_command(pool, code, false).spawn().unwrap()
 }
 
-/// [`census_client`], where `python` can be a command that runs its arguments.
-fn census_command(python: &str, pool: &Path, code: &str) -> Command {
+/// [`census_client`], under `nohup` or not.
+fn census_command(pool: &Path, code: &str, nohup: bool) -> Command {
     const LOAD: &str = "
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('census', sys.argv[1])
@@ -27,10 +27,7 @@ census = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(census)
 js = census.Jobserver()
 ";
-    let mut cmd = Command::new(python);
-    if python != "python3" {
-        cmd.arg("python3");
-    }
+    let mut cmd = with_hangup(Path::new("python3"), nohup);
     cmd.args(["-B", "-c", &format!("{LOAD}{code}")])
         .arg(crate::util::repo_root().join("scripts/neon-intrinsic-census.py"))
         .env("MAKEFLAGS", format!("--jobserver-auth=fifo:{}", pool.display()))
@@ -309,7 +306,7 @@ fn killed_while_nobody_takes_its_tokens() {
 fn a_census_under_nohup_goes_on_after_sighup() {
     let (path, _holder, _rm) = fifo("census-nohup", 3);
     let code = format!("{KILLED}{HELD}{WAIT}");
-    let mut script = census_command("nohup", &path, &code).spawn().unwrap();
+    let mut script = census_command(&path, &code, true).spawn().unwrap();
     let mut out = BufReader::new(script.stdout.take().unwrap());
     let mut text = String::new();
     out.read_line(&mut text).unwrap();

@@ -218,12 +218,23 @@ pub(super) fn has_thread(pid: u32, name: &str) -> bool {
         .any(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.trim_end() == name))
 }
 
+/// Runs `program`, with its arguments still to come, with SIGHUP ignored
+/// (`nohup`) or at its default. The tests may themselves run under `nohup`, and a
+/// child inherits that.
+pub(super) fn with_hangup(program: &Path, nohup: bool) -> Command {
+    let mut cmd = if nohup {
+        Command::new("nohup")
+    } else {
+        let mut env = Command::new("env");
+        env.arg("--default-signal=HUP");
+        env
+    };
+    cmd.arg(program);
+    cmd
+}
+
 fn probe_command(case: &Case, dir: &Path, pool: &Path) -> Command {
-    let exe = std::env::current_exe().unwrap();
-    let mut cmd = Command::new(if case.nohup { Path::new("nohup") } else { &exe });
-    if case.nohup {
-        cmd.arg(&exe);
-    }
+    let mut cmd = with_hangup(&std::env::current_exe().unwrap(), case.nohup);
     cmd.args(["--exact", "jobs::signal_tests::probe", "--nocapture", "--test-threads=1", "-q"])
         .env(PROBE, case.phase)
         .env(PROBE_DIR, dir)
