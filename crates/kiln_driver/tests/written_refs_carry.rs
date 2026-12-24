@@ -2854,6 +2854,13 @@ struct SQ : Q::B { struct Q : ::Q {}; };\n";
              inline D<SZ> d{};\n",
             "'A' -> SZ::A@h.h:5:23 key=base-clause:D@",
         ),
+        (
+            "constraint of a lambda, a key without a recorded region",
+            "inline constexpr auto l = []<class T>(T *)\n\
+             requires (sizeof(dv<T *>()->A::size) == 1) { return 0; };\n\
+             inline int v = l(static_cast<SZ *>(nullptr));\n",
+            "'A' -> SZ::A@h.h:5:23 key=sat:l::(lambda #1)::operator()@",
+        ),
     ];
     for (i, (kind, own, want)) in cases.iter().enumerate() {
         for level in ["-fclang-compat=22", "-fclang-compat=19"] {

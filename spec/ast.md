@@ -23158,11 +23158,11 @@ members (`dv<T *>()->A::q[dv<T *>()->A::size]`), a row of the first `A` that
 stands on the second is accepted.
 `subst_region` yields only the entries that need an account, so it does not
 have such an entry; `WrittenRefs::subst_region_contains(ast, id, entry)` says that
-it is written in the region. A reader that wants every lookup of the key
-reads `subst_rows(id)`, not the rows of the region's entries. One lookup is
-not there: `subst_rows(id)` has no row for a first name of a member qualifier
-that the object's class does not have (§18.9.1), although a base class that
-gains the name changes the answer (WP-6088;
+it is written in the region. A reader that wants the recorded lookups of the
+key reads `subst_rows(id)`, not the rows of the region's entries.
+`subst_rows(id)` has rows only for the names that §18.9.1 records: a component
+of a member qualifier without a row there can have been looked up all the
+same, and the answer can depend on what it found (WP-6088;
 `tests/conformance/written_refs/failed-deduction-member-qualifier-relooked.cpp`,
 `failed-deduction-member-qualifier-relooked-forms.cpp`,
 `keys-member-qualifier-relooked.cpp`).

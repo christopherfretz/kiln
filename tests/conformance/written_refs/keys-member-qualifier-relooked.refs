@@ -141,6 +141,24 @@
 47:31-47:32  type  'S' -> S@13:8 in=static_assert@47:1 routes=ord(::->S@13:8)
 47:28-47:30  nns  'In' -> Outer<char>::In@43:43 q=47:15 in=static_assert@47:1
 47:35-47:36  expr  'v' -> Outer<char>::In<S>::v@45:45 q=47:28 in=static_assert@47:1
+51:37-51:38  type  'T' -> T@51:34 in=(anonymous)@51:40
+51:62-51:63  type  'T' -> T@51:34 in=(lambda)::operator()@51:25
+51:59-51:61  expr  'dv' -> (dependent) in=(lambda)::operator()@51:25 held def=1+adl
+51:59-51:61  expr  'dv' def=dv@10:22
+51:59-51:61  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=(lambda)::operator()@51:25 adl-ns= routes=ord(::->dv@10:22)
+51:59-51:61  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=sat:lambda::(lambda #1)::operator()@51:25<S> adl-ns= routes=ord(::->dv@10:22)
+51:70-51:71  nns  'A' -> A@11:8 in=(lambda)::operator()@51:25
+51:70-51:71  nns  'A' -> S::A@13:25 spec=(lambda)::operator()@51:25
+51:70-51:71  nns  'A' -> S::A@13:25 key=sat:lambda::(lambda #1)::operator()@51:25<S>
+51:73-51:77  member  'size' -> (dependent) q=51:70 in=(lambda)::operator()@51:25
+51:73-51:77  member  'size' -> Z::size@12:17 spec=(lambda)::operator()@51:25
+51:73-51:77  member  'size' -> Z::size@12:17 key=sat:lambda::(lambda #1)::operator()@51:25<S>
+51:68-51:70  operator  '->' -> (dependent) in=(lambda)::operator()@51:25 search=operator->:per-instantiation(member)
+51:68-51:70  operator  '->' -> (builtin) spec=(lambda)::operator()@51:25 how=builtin routes=none
+51:68-51:70  operator  '->' -> (builtin) key=sat:lambda::(lambda #1)::operator()@51:25<S> how=builtin routes=none
+52:15-52:21  expr  'lambda' -> lambda@51:16 in=static_assert@52:1 routes=ord(::->lambda@51:16)
+52:34-52:35  type  'S' -> S@13:8 in=static_assert@52:1 routes=ord(::->S@13:8)
+52:21-52:22  operator  '(' -> (lambda)::operator()<S>@51:25 found=(lambda)::operator()@51:25 close=52:47 in=static_assert@52:1 how=member routes=none search=operator():member+conversions
 keys  key=alias:Size@19:26<S> rows=4 unaccounted=0 cert=1
 keys  key=alias:Size@19:26<S> place=subst:deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1
 keys  key=alias:Size@19:26<S> place=subst:sat:HasSize@37:28<S>
@@ -207,6 +225,13 @@ keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:48-44:50 operator '->'
 keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:50-44:51 nns 'A' -> S::A@13:25 spec=Outer<char>::In@45:10
 keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:53-44:57 member 'size' -> Z::size@12:17 spec=Outer<char>::In@45:10
 keys  key=sat:Outer<char>::In@45:10@45:10<S> root[0]=sizeof (dv<S *>()->size) == sizeof(char)
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> rows=4 unaccounted=? cert=0
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> place=written:operator@52:21
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:59-51:61 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=(lambda)::operator()@51:25 adl-ns= routes=ord(::->dv@10:22)
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:68-51:70 operator '->' -> (builtin) spec=(lambda)::operator()@51:25 how=builtin routes=none
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:70-51:71 nns 'A' -> S::A@13:25 spec=(lambda)::operator()@51:25
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:73-51:77 member 'size' -> Z::size@12:17 spec=(lambda)::operator()@51:25
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> root[0]=sizeof (dv<S *>()->size) == 1
 token-less  15:64  builtin-conversion -> (builtin) in=Has@15:28 how=builtin
 token-less  16:67  builtin-conversion -> (builtin) in=HasNot@16:28 how=builtin
 token-less  20:34  builtin-conversion -> (builtin) in=static_assert@20:1 how=builtin
@@ -214,3 +239,5 @@ token-less  23:37  builtin-conversion -> (builtin) in=static_assert@23:1 how=bui
 token-less  30:42  builtin-conversion -> (builtin) in=Derived@30:27 spec=Derived<S>@30:27 how=builtin
 token-less  36:40  builtin-conversion -> (builtin) in=static_assert@36:1 how=builtin
 token-less  37:57  builtin-conversion -> (builtin) in=HasSize@37:28 how=builtin
+token-less  51:82  builtin-conversion -> (builtin) in=(lambda)::operator()@51:25 how=builtin
+token-less  52:39  builtin-conversion -> (builtin) in=static_assert@52:1 how=builtin

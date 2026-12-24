@@ -45,3 +45,8 @@ template <class T> struct Outer {
   struct In<U, void> { static constexpr int v = 1; };
 };
 static_assert(Outer<char>::In<S>::v == 1);
+
+// The constraint of a generic lambda. Its key has no recorded region, so only
+// the form of the name says that the row can be there.
+constexpr auto lambda = []<class T>(T *) requires (sizeof(dv<T *>()->A::size) == 1) { return 0; };
+static_assert(lambda(static_cast<S *>(nullptr)) == 0);

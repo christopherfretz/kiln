@@ -3615,6 +3615,9 @@ mod tests {
     #[derive(Clone, Copy, PartialEq)]
     enum NameIs {
         Resolved,
+        /// Resolved, to an entity of another name through a declaration of
+        /// the written one.
+        Through,
         Dependent,
         Member,
         Dtor,
@@ -3644,8 +3647,12 @@ mod tests {
         /// Another declaration of that name, on a key that counts a row outside
         /// its region.
         Foreign,
+        /// An entity of another name, through a declaration of the written one.
+        Through,
         /// No row: the key failed at the entry.
         Failure,
+        /// `Expanded`, and the key failed at the entry.
+        ExpandedFailure,
     }
 
     /// Whether `WrittenRefs::subst_resolved_entry_ok` accepts a failed
@@ -3667,17 +3674,19 @@ mod tests {
             ast.builder().template_type_parm(head, 0, 0, false, false)
         };
         for &Name(text, qualifier, is) in names {
-            let entity = decl(&mut ast, text);
-            let resolved = matches!(is, NameIs::Resolved | NameIs::Dtor);
+            let named = decl(&mut ast, text);
+            let entity = if is == NameIs::Through { decl(&mut ast, "Target") } else { named };
+            let resolved = !matches!(is, NameIs::Dependent | NameIs::Member);
             let link = qualifier
                 .map_or(RefQualifier::NONE, |q| RefQualifier::entry(WrittenRefId::from_index(q)));
             let id = ast
                 .written_refs
                 .push(WrittenRef {
                     entity: resolved.then_some(entity),
+                    found: (is == NameIs::Through).then_some(named),
                     role: if is == NameIs::Member { RefRole::Member } else { RefRole::Type },
                     flags: match is {
-                        NameIs::Resolved | NameIs::Dtor => 0,
+                        NameIs::Resolved | NameIs::Through | NameIs::Dtor => 0,
                         NameIs::Dependent => REF_DEPENDENT,
                         NameIs::Member => REF_DEPENDENT | REF_MEMBER,
                     },
@@ -3695,32 +3704,37 @@ mod tests {
         let own = ast.written_refs.get(at).entity;
         let class = Some(ast.tu);
         let (entity, naming_class, how) = match row {
-            RowOf::Other | RowOf::Expanded | RowOf::Foreign => {
+            RowOf::Other | RowOf::Expanded | RowOf::Foreign | RowOf::ExpandedFailure => {
                 (Some(decl(&mut ast, names[at.index()].0)), None, RefLookup::Qualified)
             }
             RowOf::Own => (own, None, RefLookup::Qualified),
             RowOf::OwnMember => (own, None, RefLookup::Member),
             RowOf::OwnNamed => (own, class, RefLookup::Qualified),
-            RowOf::OtherName => (Some(decl(&mut ast, "Other")), None, RefLookup::Qualified),
+            RowOf::OtherName | RowOf::Through => {
+                (Some(decl(&mut ast, "Other")), None, RefLookup::Qualified)
+            }
             RowOf::Unit => (Some(ast.tu), None, RefLookup::Qualified),
             RowOf::Nothing | RowOf::Failure => (None, None, RefLookup::Qualified),
         };
+        let through = matches!(row, RowOf::Through);
+        let found = through.then(|| decl(&mut ast, names[at.index()].0));
         let r = SubstRef {
             entry: at,
             entity,
-            found: None,
+            found,
             adl: None,
             routes: None,
             udir: None,
             naming_class,
             flags: match row {
-                RowOf::Expanded => SUBST_EXPANDED,
+                RowOf::Expanded | RowOf::ExpandedFailure => SUBST_EXPANDED,
                 RowOf::Nothing => REF_UNRESOLVED,
                 _ => 0,
             },
             how,
         };
-        let is_failure = matches!(row, RowOf::Failure);
+        let no_row = matches!(row, RowOf::Failure);
+        let is_failure = no_row || matches!(row, RowOf::ExpandedFailure);
         let key = ast
             .written_refs
             .commit_subst_with_account(
@@ -3729,7 +3743,7 @@ mod tests {
                 template,
                 args,
                 DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
-                if is_failure { &[] } else { std::slice::from_ref(&r) },
+                if no_row { &[] } else { std::slice::from_ref(&r) },
                 &[],
                 SubstAccountCommit {
                     unaccounted: 0,
@@ -3818,6 +3832,36 @@ mod tests {
         // That destructor name itself has no qualifier.
         assert!(resolved_row_ok(&beside, &[ret(2)], 1, RowOf::Other));
         assert!(resolved_row_ok(&beside, &[ret(2)], 1, RowOf::Failure));
+    }
+
+    /// WP-6088: the clauses of the same condition that accept more than a row
+    /// in the region on the name in front of a member.
+    #[test]
+    fn rows_on_resolved_names_without_a_place_or_through_another_declaration() {
+        use crate::written_refs::RegionPart::ReturnType;
+        use NameIs::{Dependent, Dtor, Member, Resolved, Through};
+        let am = [Name("A", None, Resolved), Name("m", Some(0), Member)];
+        // A key without a recorded region has no place to compare with.
+        for row in [RowOf::Other, RowOf::Failure] {
+            assert!(resolved_row_ok(&am, &[], 0, row), "no region: {row:?}");
+        }
+        assert!(!resolved_row_ok(&am, &[], 0, RowOf::Own));
+        // A failure point that an alias's pattern has: the key has a row there.
+        let am_q = [am[0], am[1], Name("Q", None, Dependent)];
+        let after = [(2, 3, ReturnType)];
+        assert!(resolved_row_ok(&am_q, &after, 0, RowOf::ExpandedFailure));
+        assert!(!resolved_row_ok(&am_q, &after, 0, RowOf::Failure));
+        // `B` of `t.N::B::~B()` recorded after the destructor name.
+        let dtor =
+            [Name("N", None, Resolved), Name("B", Some(0), Dtor), Name("B", Some(0), Resolved)];
+        assert!(resolved_row_ok(&dtor, &[(0, 3, ReturnType)], 2, RowOf::Other));
+        // The name of the declaration that a lookup went through counts, on
+        // the side of the row and on the side of the entry.
+        let whole = [(0, 2, ReturnType)];
+        assert!(resolved_row_ok(&am, &whole, 0, RowOf::Through));
+        let through = [Name("A", None, Through), am[1]];
+        assert!(resolved_row_ok(&through, &whole, 0, RowOf::Other));
+        assert!(!resolved_row_ok(&through, &whole, 0, RowOf::Unit));
     }
 
     /// §18.14.5: every check of a carried keyed table.
