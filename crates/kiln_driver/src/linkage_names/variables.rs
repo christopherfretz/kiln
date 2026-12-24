@@ -47,16 +47,25 @@ impl Record<'_> {
         }
         let inst = self.emit.var_instantiation_linkage(d);
         if self.emit.discardable_var(def) {
+            // Code generation gets an implicitly instantiated member only
+            // when a use instantiates its definition, although Sema has the
+            // initializer of an `auto` member with a lambda in it before.
+            // What an imported unit instantiated is not in these lists.
+            let handed_over = inst != Some(VariableInstantiation::Implicit)
+                || !is_member(ast, d)
+                || self.emit.owned_by_imported_unit(def)
+                || self.instantiated_vars.contains(&d);
             let retained = ast.inherited_attr(def, AttrKind::USED).is_some()
-                || ast.static_init_fact(def).is_some_and(|fact| {
-                    fact.destruction == Some(StaticDestruction::Registered)
-                        || fact.init == StaticInit::Dynamic
-                            && ast
-                                .decls
-                                .var(def)
-                                .and_then(|v| v.init)
-                                .is_some_and(|i| self.emit.may_have_side_effects(i))
-                });
+                || handed_over
+                    && ast.static_init_fact(def).is_some_and(|fact| {
+                        fact.destruction == Some(StaticDestruction::Registered)
+                            || fact.init == StaticInit::Dynamic
+                                && ast
+                                    .decls
+                                    .var(def)
+                                    .and_then(|v| v.init)
+                                    .is_some_and(|i| self.emit.may_have_side_effects(i))
+                    });
             return if retained {
                 Emission::Always(Always::Retained)
             } else if inst.is_some() {
@@ -203,14 +212,7 @@ impl Record<'_> {
     // request a wrapper even if the initializer later folds. No alias is
     // then needed when Cg::emit_tls_wrapper_body examines the final value.
     fn pending_tls_initializer(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        self.emit.var_instantiation_linkage(d).is_some()
-            && ast
-                .templates
-                .end_of_tu_defs()
-                .iter()
-                .chain(ast.templates.ref_var_insts().iter().map(|(_, _, v)| v))
-                .any(|&v| ast.first(v) == d)
+        self.emit.var_instantiation_linkage(d).is_some() && self.instantiated_vars.contains(&d)
     }
 
     pub(super) fn local_names(

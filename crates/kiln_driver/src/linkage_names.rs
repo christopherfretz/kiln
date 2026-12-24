@@ -316,6 +316,9 @@ struct Record<'a> {
     temporaries: FxHashMap<DeclId, Vec<u32>>,
     has_parameter_objects: bool,
     evidence: bounds::EvidenceMap,
+    /// First declarations of what a use or the end of the translation
+    /// unit instantiated and handed to code generation.
+    instantiated_vars: FxHashSet<DeclId>,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -353,6 +356,13 @@ fn collect(
         temporaries: FxHashMap::default(),
         has_parameter_objects: false,
         evidence: bounds::EvidenceMap::default(),
+        instantiated_vars: ast
+            .templates
+            .end_of_tu_defs()
+            .iter()
+            .chain(ast.templates.ref_var_insts().iter().map(|(_, _, v)| v))
+            .map(|&v| ast.first(v))
+            .collect(),
     };
     if trace {
         record.anon.enable_name_trace();

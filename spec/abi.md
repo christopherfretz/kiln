@@ -2777,6 +2777,8 @@ object. `provider_unit` identifies the supplying main file or imported
 unit when known. `OnUse` is conditional, including the entry points of
 unused implicit members. The shared variable rules in `Emit` cover
 discardability, instantiation kind and initializer side effects.
+Side effects retain an implicitly instantiated static data member only
+where a use instantiated its definition ([temp.inst]/3; WP-5909).
 Imported non-discardable storage belongs to the defining module. A
 discardable inline variable, static data member or implicit instantiation
 can supply storage in the importer. The importer records its own

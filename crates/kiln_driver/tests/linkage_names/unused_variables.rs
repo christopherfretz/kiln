@@ -81,3 +81,56 @@ fn an_unused_variable_is_retained_for_its_default_member_initializers() {
         }
     }
 }
+
+/// A member of a class template instance is defined where a use
+/// instantiates its definition, whatever its initializer does.
+#[test]
+fn an_unused_member_of_a_class_template_instance_is_not_retained() {
+    let dir = scratch::scratch("abi-unused-template-members");
+    let path = dir.join("a.cpp");
+    let obj = dir.join("a.o");
+    for init in [
+        "[q = G{}] { return 0; }",
+        "[q = e()] { return 0; }",
+        "[] { return e(); }()",
+        "[q = RD(1)] { return 0; }",
+        "G{}",
+    ] {
+        for used in [false, true] {
+            // Known gap: a member with a lambda in its initializer that only
+            // an unused inline function names is not started (clang does).
+            if used && init != "G{}" {
+                continue;
+            }
+            let source = format!(
+                "{COMMON}struct G {{ int f = e(); }};\n\
+                 template <class T> struct S {{ static inline auto a = {init}; }};\n\
+                 S<int> s;\n{}",
+                if used { "inline auto *use() { return &S<int>::a; }\n" } else { "" }
+            );
+            std::fs::write(&path, &source).unwrap();
+            for compat in [19, 22] {
+                let clang = format!("clang++-{compat}");
+                let level = format!("-fclang-compat={compat}");
+                for (compiler, args) in
+                    [(env!("CARGO_BIN_EXE_kiln"), vec![level.as_str()]), (clang.as_str(), vec![])]
+                {
+                    if Command::new(compiler).arg("--version").output().is_err() {
+                        continue;
+                    }
+                    run(Command::new(compiler)
+                        .args(["-std=c++20", "-w", "-c"])
+                        .args(args)
+                        .arg(&path)
+                        .arg("-o")
+                        .arg(&obj));
+                    assert_eq!(nm(&obj).contains_key("_ZN1SIiE1aE"), used, "{compiler}:\n{source}");
+                }
+                let tu =
+                    parse(&path, compat, None, &["-w".to_owned()], |fe| linkage_names(fe, None));
+                let retained = row(&tu, "S<int>::a").emission == Emission::Always(Always::Retained);
+                assert_eq!(retained, used, "query at {compat}:\n{source}");
+            }
+        }
+    }
+}
