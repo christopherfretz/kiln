@@ -2533,7 +2533,9 @@ and read-only tooling queries on a finished `Ast`:
   (`Ast::typedef_names_own_tag`) beside a tag, and tags only in C. The
   requalification queries ask it for the name of an
   elaborated-type-specifier, so a typedef-name or type template beside the
-  tag, or in front of it, refuses the spelling (WP-6279).
+  tag, or in front of it, refuses the spelling (WP-6279). They still ask
+  `Tag` for a friend declaration `friend struct a::S;`, and so accept a
+  spelling there that the compiler rejects (open, WP-6318).
 - **`LookupEdgeProvider` trait:** yields a primary namespace's local ordinary
   entries (`local_ordinary`) and its namespace-scope using-directives
   (`using_directives`, `has_no_using_directives`). `Ast` implements

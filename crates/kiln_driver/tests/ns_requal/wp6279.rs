@@ -3,20 +3,30 @@
 //! of the tag or beside it ([basic.lookup.elab]/1, [dcl.type.elab]/2). GCC
 //! compiles the `SILENT` texts to another type without a warning.
 
+use std::process::Command;
+
 use kiln_driver::respell_admissible_written;
 
 use super::*;
 
-/// One source, whose `@` is `struct a::S`, and its shorter spellings.
+/// A source with a type `a::S`: `#` is a tag keyword, `@` a use of
+/// `a::S` with that keyword, which has shorter spellings.
 struct Case {
     text: &'static str,
     /// Per spelling its target, `::` in front when rooted: `b` for `b::S`.
     targets: &'static [&'static str],
 }
 
-const CLASS: &str = "namespace a { struct S { int v; }; }\n";
+/// The tag keywords, each with a definition of `S`.
+const TAGS: [(&str, &str); 4] = [
+    ("struct", "struct S { int v; };"),
+    ("class", "class S { int v; };"),
+    ("union", "union S { int v; };"),
+    ("enum", "enum S { e0 };"),
+];
 
-/// Accepted by GCC 13, 14 and 16.1 as another type.
+/// Rejected by clang and kiln. With a class key, GCC 13, 14 and 16.1 accept at
+/// least one spelling of each and take another type.
 const SILENT: &[Case] = &[
     Case {
         text: "namespace b { using namespace a; namespace { typedef int S; } }\n\
@@ -83,7 +93,7 @@ const LOUD: &[Case] = &[
     },
 ];
 
-/// Accepted by every compiler as the same class.
+/// Accepted by every compiler as the same type.
 const VALID: &[Case] = &[
     Case { text: "namespace b { using namespace a; }\n@ *p;\n", targets: &["b", "::b"] },
     Case {
@@ -95,10 +105,10 @@ const VALID: &[Case] = &[
         targets: &["b", "::b"],
     },
     Case {
-        text: "namespace a { typedef struct S S; }\nnamespace b { using namespace a; }\n@ *p;\n",
+        text: "namespace a { typedef # S S; }\nnamespace b { using namespace a; }\n@ *p;\n",
         targets: &["b", "::b"],
     },
-    Case { text: "namespace a { typedef struct S S; namespace n { @ *p; } }\n", targets: &[""] },
+    Case { text: "namespace a { typedef # S S; namespace n { @ *p; } }\n", targets: &[""] },
     Case {
         text: "namespace a { namespace n { int S(int); int f() { @ *p = nullptr; return !p; } } }\n",
         targets: &[""],
@@ -106,54 +116,94 @@ const VALID: &[Case] = &[
     Case { text: "using namespace a;\n@ *p;\n", targets: &["", "::"] },
 ];
 
-/// Every shortened spelling of each case with its answers.
-fn answers(cases: &[Case]) -> Vec<(String, Result<(), RequalReason>)> {
-    let mut out = Vec::new();
-    for case in cases {
-        let src = format!("{CLASS}{}", case.text.replace('@', "struct a::S"));
-        let at = src.rfind("struct a::S *p").unwrap() + "struct a::".len();
-        parse(&src, |fe, _, _| {
-            let session =
-                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
-            let id = row(fe, at, RefRole::Type);
-            for target in case.targets {
-                let rooted = target.starts_with("::");
-                let path = target.trim_start_matches("::");
-                let parts: Vec<&str> = path.split_terminator("::").collect();
-                let scope = NsRef::Real(ns(fe.ast, &parts));
-                let written: Vec<Symbol> =
-                    parts.iter().map(|part| fe.ast.symbols().intern(part)).collect();
-                let spelling = format!("{src}  as `struct {}S`", spell(fe.ast, &written, rooted));
-                let respelled = respell_admissible(&session, id, 1, scope, rooted);
-                if let Ok(proposed) = &respelled {
-                    assert_eq!(*proposed, written, "{spelling}");
-                }
-                out.push((format!("{spelling}: respell"), respelled.map(drop)));
-                if !written.is_empty() {
-                    let answer =
-                        respell_admissible_written(&session, id, 1, scope, &written, rooted);
-                    out.push((format!("{spelling}: written"), answer));
-                }
-            }
-        });
+/// The levels of kiln and the clang version of each.
+const LEVELS: [u8; 2] = [22, 19];
+
+/// Whether kiln, at both levels, and clang, where installed, accept `src`.
+/// They must agree.
+fn compiles(src: &str) -> bool {
+    let scratch = Scratch::new();
+    let path = scratch.write("edited.cpp", src);
+    let mut verdicts = Vec::new();
+    for level in LEVELS {
+        let compat = format!("-fclang-compat={level}");
+        let args = ["-std=c++20", "-fsyntax-only", &compat, path.to_str().unwrap()];
+        let report = run_front_end("kiln++", &args.map(str::to_owned), options(), |_| {}).unwrap();
+        verdicts.push((format!("kiln {level}"), report.errors == 0));
+        let compiler = format!("clang++-{level}");
+        match Command::new(&compiler).args(["-std=c++20", "-fsyntax-only"]).arg(&path).output() {
+            Ok(output) => verdicts.push((compiler, output.status.success())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("{compiler}: {e}"),
+        }
     }
-    out
+    let accepted = verdicts[0].1;
+    assert!(verdicts.iter().all(|&(_, ok)| ok == accepted), "{verdicts:?}\n{src}");
+    accepted
+}
+
+/// `src` with a proof after the declaration of `p` that it points to `ty`.
+fn with_proof(src: &str, ty: &str) -> String {
+    let at = src.find("*p").unwrap();
+    let end = at + src[at..].find(';').unwrap() + 1;
+    let proof = format!(" static_assert(__is_same(decltype(p), {ty} *));");
+    format!("{}{proof}{}", &src[..end], &src[end..])
+}
+
+/// Asks for every shorter spelling of each case with every tag keyword, and
+/// compiles the text with that spelling. Both answers must be `valid`.
+fn check(cases: &[Case], valid: bool) {
+    for (tag, definition) in TAGS {
+        for case in cases {
+            let text = format!("namespace a {{ {definition} }}\n{}", case.text.replace('#', tag));
+            let src = text.replace('@', &format!("{tag} a::S"));
+            let at = src.rfind("a::S *p").unwrap() + "a::".len();
+            let spellings = parse(&src, |fe, _, _| ask(fe, at, case.targets, valid, &src));
+            for spelling in spellings {
+                let edited = text.replace('@', &format!("{tag} {spelling}S"));
+                let edited = if valid { with_proof(&edited, "::a::S") } else { edited };
+                assert_eq!(compiles(&edited), valid, "{edited}");
+            }
+        }
+    }
+}
+
+/// The spelling of each target, whose answers must be `valid`.
+fn ask(fe: &FrontEnd<'_, '_>, at: usize, targets: &[&str], valid: bool, src: &str) -> Vec<String> {
+    let session =
+        RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+    let id = row(fe, at, RefRole::Type);
+    let mut spellings = Vec::new();
+    for target in targets {
+        let rooted = target.starts_with("::");
+        let path = target.trim_start_matches("::");
+        let parts: Vec<&str> = path.split_terminator("::").collect();
+        let scope = NsRef::Real(ns(fe.ast, &parts));
+        let written: Vec<Symbol> = parts.iter().map(|part| fe.ast.symbols().intern(part)).collect();
+        let spelling = spell(fe.ast, &written, rooted);
+        let respelled = respell_admissible(&session, id, 1, scope, rooted);
+        assert_eq!(respelled.is_ok(), valid, "`{spelling}S`: {respelled:?}\n{src}");
+        if let Ok(proposed) = &respelled {
+            assert_eq!(*proposed, written, "`{spelling}S`\n{src}");
+        }
+        if !written.is_empty() {
+            let answer = respell_admissible_written(&session, id, 1, scope, &written, rooted);
+            assert_eq!(answer.is_ok(), valid, "`{spelling}S`: {answer:?}\n{src}");
+        }
+        spellings.push(spelling);
+    }
+    spellings
 }
 
 #[test]
 fn wp6279_a_type_name_in_the_way_of_a_tag_refuses_the_spelling() {
-    let wrong: Vec<_> = answers(SILENT)
-        .into_iter()
-        .chain(answers(LOUD))
-        .filter(|(_, answer)| answer.is_ok())
-        .collect();
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    check(SILENT, false);
+    check(LOUD, false);
 }
 
 #[test]
 fn wp6279_a_non_type_name_or_the_tags_own_typedef_refuses_nothing() {
-    let wrong: Vec<_> = answers(VALID).into_iter().filter(|(_, answer)| answer.is_err()).collect();
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    check(VALID, true);
 }
 
 /// A plain move of namespace `legacy` to `acme`: `struct legacy::S` finds the
@@ -161,34 +211,46 @@ fn wp6279_a_non_type_name_or_the_tags_own_typedef_refuses_nothing() {
 /// another nominated namespace.
 #[test]
 fn wp6279_a_namespace_move_beside_a_nominated_typedef_is_refused() {
-    let class = "namespace legacy { namespace v1 { struct S { int v; }; } using namespace v1; }\n";
-    let user = "int main() { struct legacy::S *p = nullptr; return !p; }\n";
-    for (other, valid) in [
-        ("", true),
-        ("namespace acme { namespace { int S(int); } }\n", true),
-        ("namespace acme { namespace { typedef int S; } }\n", false),
-        ("namespace acme { inline namespace i { typedef int S; } }\n", false),
-        ("namespace acme { namespace i { typedef int S; } using namespace i; }\n", false),
-        ("namespace acme { typedef int S; }\n", false),
-    ] {
-        for src in [format!("{class}{other}{user}"), format!("{other}{class}{user}")] {
-            let at = src.find("legacy::S").unwrap() + "legacy::".len();
-            parse(&src, |fe, _, _| {
-                let legacy = ns(fe.ast, &["legacy"]);
-                let acme = [fe.ast.symbols().intern("acme")];
-                let rename = [(legacy, &acme[..])];
-                let cf = NsCounterfactual { rename_ns: &rename, ..NsCounterfactual::NONE };
-                let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
-                let id = row(fe, at, RefRole::Type);
-                for rooted in [false, true] {
-                    let target = NsRef::Real(legacy);
-                    let respelled = respell_admissible(&session, id, 1, target, rooted);
-                    let written =
-                        respell_admissible_written(&session, id, 1, target, &acme, rooted);
-                    assert_eq!(respelled.is_ok(), valid, "{respelled:?} rooted {rooted}\n{src}");
-                    assert_eq!(written.is_ok(), valid, "{written:?} rooted {rooted}\n{src}");
+    for (tag, definition) in TAGS {
+        let class =
+            format!("namespace legacy {{ namespace v1 {{ {definition} }} using namespace v1; }}\n");
+        let user = format!("int main() {{ {tag} legacy::S *p = nullptr; return !p; }}\n");
+        for (other, valid) in [
+            ("", true),
+            ("namespace acme { namespace { int S(int); } }\n", true),
+            ("namespace acme { namespace { typedef int S; } }\n", false),
+            ("namespace acme { inline namespace i { typedef int S; } }\n", false),
+            ("namespace acme { namespace i { typedef int S; } using namespace i; }\n", false),
+            ("namespace acme { typedef int S; }\n", false),
+        ] {
+            for src in [format!("{class}{other}{user}"), format!("{other}{class}{user}")] {
+                parse(&src, |fe, _, _| ask_moved(fe, valid, &src));
+                for spelling in ["acme", "::acme"] {
+                    let edited = src
+                        .replace("legacy::S", &format!("{spelling}::S"))
+                        .replace("namespace legacy", "namespace acme");
+                    let edited = if valid { with_proof(&edited, "::acme::v1::S") } else { edited };
+                    assert_eq!(compiles(&edited), valid, "{edited}");
                 }
-            });
+            }
         }
+    }
+}
+
+/// Asks for `acme::S` and `::acme::S` in place of `legacy::S`.
+fn ask_moved(fe: &FrontEnd<'_, '_>, valid: bool, src: &str) {
+    let legacy = ns(fe.ast, &["legacy"]);
+    let acme = [fe.ast.symbols().intern("acme")];
+    let rename = [(legacy, &acme[..])];
+    let cf = NsCounterfactual { rename_ns: &rename, ..NsCounterfactual::NONE };
+    let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
+    let at = src.find("legacy::S").unwrap() + "legacy::".len();
+    let id = row(fe, at, RefRole::Type);
+    for rooted in [false, true] {
+        let target = NsRef::Real(legacy);
+        let respelled = respell_admissible(&session, id, 1, target, rooted);
+        let written = respell_admissible_written(&session, id, 1, target, &acme, rooted);
+        assert_eq!(respelled.is_ok(), valid, "{respelled:?} rooted {rooted}\n{src}");
+        assert_eq!(written.is_ok(), valid, "{written:?} rooted {rooted}\n{src}");
     }
 }
