@@ -298,7 +298,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
-pub const IMAGE_VERSION: u32 = 238;
+/// Version 249 (WP-5838) has the layout of version 238 and requires the charge
+/// of a bare missing place in its key's account (spec/ast.md §18.14.12). An
+/// older image can hold such a key with an account of zero, which is malformed
+/// here: its source capsule is replayed instead.
+pub const IMAGE_VERSION: u32 = 249;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

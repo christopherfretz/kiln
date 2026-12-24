@@ -20717,6 +20717,66 @@ fn a_bare_missing_place_is_in_the_account_in_every_mode() {
     }
 }
 
+/// WP-5838: a declaration image of version 238, the last without the charge,
+/// can hold a key with a bare missing place and an account of zero. The module
+/// is replayed from its source, with the charge, and never read as corrupt:
+/// only the header is looked at, so the records behind it can be anything
+/// (`damaged`, which is a corrupt file at the current version).
+#[test]
+fn an_image_without_the_charge_of_a_missing_place_is_replayed() {
+    use kiln_pp::bmi;
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    let replayed =
+        format!("replayed 'm': its declaration image version is 238, expected {version}");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch("wp5838-older-image");
+        std::fs::write(dir.join("use.cpp"), "import m;\n").unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport {{\n{WP5838_UNPLACED}}}\n"),
+        )
+        .unwrap();
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys", "-fkiln-bmi-image", "-v"];
+        let run = |extra: &[&str]| kiln(&dir, &[&base[..], extra].concat());
+        let o = run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains("with a declaration image"), "{}", o.stderr);
+        let current = bmi::read_file(&dir.join("m.pcm")).unwrap();
+        for (stored, damaged) in [(238, false), (238, true), (version, true)] {
+            let mut capsule = current.clone();
+            let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+            image.bytes[..4].copy_from_slice(&stored.to_le_bytes());
+            if damaged {
+                let half = image.bytes.len() / 2;
+                image.bytes[half..].fill(0xff);
+            }
+            std::fs::write(dir.join("older.pcm"), bmi::write(&capsule)).unwrap();
+            let import = ["-fsyntax-only", "-fmodule-file=m=older.pcm", "use.cpp"];
+            let plain = run(&import);
+            if stored == version {
+                assert_eq!(plain.code, 1, "{compat}: {}", plain.stderr);
+                assert!(plain.stderr.contains("'older.pcm' is corrupt"), "{}", plain.stderr);
+                continue;
+            }
+            assert_eq!(plain.code, 0, "{compat}: {}", plain.stderr);
+            assert!(plain.stderr.contains(&replayed), "{compat}: {}", plain.stderr);
+            let o = run(&[&["-fkiln-dump-written-refs"][..], &import].concat());
+            assert!(o.stderr.contains(&replayed), "{compat}: {}", o.stderr);
+            assert!(!o.stderr.contains("corrupt"), "{compat}: {}", o.stderr);
+            assert_eq!(
+                wp5838_lines(&o.stdout, "F"),
+                [
+                    "<void ()> rows=0 unaccounted=1 cert=0",
+                    "<void ()> place=unplaced",
+                    "<void ()> unaccounted-place=1",
+                ],
+                "{compat}:\n{}",
+                o.stdout
+            );
+        }
+    }
+}
+
 /// spec/ast.md §18.14.12 (WP-5838), "The charge of a bare missing place":
 /// what the account says in the three modes. `ebo::` names the base of `B`
 /// at two places of `swap`; the second place has no occurrence of its own,

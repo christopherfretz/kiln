@@ -23419,7 +23419,10 @@ special-member, type-trait, and partial-specialization match attempts:
     with the charge in it, and a load adds nothing. An unknown reason byte
     is read as `Unplaced` and charges an account of zero by one. A stored
     `Unplaced` on an account of zero is malformed: the snapshot or the image is
-    refused.
+    refused. A kiln before WP-5838 wrote such accounts, so neither of its files
+    gets that far: its snapshot is processed again (spec/pch.md "Identity"), and
+    an image older than version 249 is not decoded, but the module's source is
+    replayed (spec/modules.md §11.11).
 
   What the charge says depends on where a body is instantiated, because only
   the verifier's head check (`"misheaded link"`) drops a link whose place has
