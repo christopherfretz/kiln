@@ -381,6 +381,8 @@ impl Sema<'_, '_> {
         } else {
             self.builder().compound(&[ret], loc, loc)
         };
+        // A body without a loop.
+        self.note_eval_loops(f, body);
         Some(body)
     }
 
