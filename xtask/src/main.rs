@@ -137,8 +137,8 @@ fn main() -> ExitCode {
     util::process::exec_without_core_dumps();
     // An interrupted run ends with the signal's status, after the signal
     // thread's cleanup, never with the command's own (spec/harness.md
-    // "Jobserver", Signals).
-    jobs::finish(command())
+    // "Jobserver", Signals); any other ends once its job tokens are back.
+    jobs::finish(command)
 }
 
 fn command() -> ExitCode {
