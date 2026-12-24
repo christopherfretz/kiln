@@ -431,8 +431,9 @@ fn ext_vector_bool_splat() {
 }
 
 /// The elements of a GNU flexible array member are judged with the object:
-/// g++ starts the same variables. clang compiles only those with constant
-/// elements. `late` is `constant` with 1 in kiln and 2 in g++ (WP-5804).
+/// g++ starts the same variables. clang compiles only those whose elements
+/// fold, and calls no such structure constant-initialized; `required` it
+/// rejects, g++ gives 30. `late` is 1 in kiln and 2 in g++ (WP-5804).
 #[test]
 fn flexible_array_member_elements() {
     let src = "constexpr int f();\n\
@@ -451,13 +452,22 @@ fn flexible_array_member_elements() {
                F late = {1, {__builtin_constant_p(f()) ? 1 : 2, 2}};\n\
                extern const int k = 7;\n\
                constexpr int f() { return __builtin_is_constant_evaluated() ? 30 : 55; }\n\
-               int use() { return internal.n; }\n";
+               constexpr F required = {1, {f(), 2}};\n\
+               union U { char c[]; int a[]; };\n\
+               U whole = {.a = {1, 2}};\n\
+               U whole_folded = {.a = {1.0 / 0.0 > 0, 2}};\n\
+               U whole_call = {.a = {g(), 2}};\n\
+               int use() { return internal.n + *required.a; }\n";
     for level in ["-fclang-compat=22", "-fclang-compat=19"] {
         let (_dir, ir) = check(
             src,
             &[level],
             &[
-                ("constants", fact(Constant, Trivial)),
+                ("constants", fact(EarlyStatic, Trivial)),
+                ("required", fact(Constant, Trivial)),
+                ("whole", fact(Constant, Trivial)),
+                ("whole_folded", fact(EarlyStatic, Trivial)),
+                ("whole_call", fact(Dynamic, Trivial)),
                 ("folded", fact(EarlyStatic, Trivial)),
                 ("object_folded", fact(EarlyStatic, Trivial)),
                 ("call", fact(Dynamic, Trivial)),
@@ -466,10 +476,11 @@ fn flexible_array_member_elements() {
                 ("object_undefined", fact(Dynamic, Trivial)),
                 ("constant_undefined", fact(Dynamic, Trivial)),
                 ("internal", fact(Dynamic, Trivial)),
-                ("late", fact(Constant, Trivial)),
+                ("late", fact(EarlyStatic, Trivial)),
             ],
         );
-        assert_eq!(ir.matches("define internal void @__cxx_global_var_init").count(), 6, "{ir}");
+        assert_eq!(ir.matches("define internal void @__cxx_global_var_init").count(), 7, "{ir}");
+        assert!(ir.lines().any(|l| l.starts_with("@required = ") && l.contains("[i32 30, i32 2]")));
         assert!(
             ir.contains("global { i32, [2 x i32] } { i32 1, [2 x i32] [i32 1, i32 2] }"),
             "{ir}"

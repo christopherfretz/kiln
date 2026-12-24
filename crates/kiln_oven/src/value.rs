@@ -835,10 +835,7 @@ impl Oven {
         self.let_pending.clear();
         // The variable is not constant-initialized: the temporary gets its
         // value outside a constant context.
-        if self.init_depth != 0
-            && self.init_depth == self.ctx_depth
-            && self.is_noted(self.current_rejected())
-        {
+        if self.is_noted(self.current_rejected()) {
             return Ok(());
         }
         for (t, v) in out {
@@ -2598,8 +2595,7 @@ impl Oven {
         let lax = (self.run.lax, self.mem.lax);
         (self.run.lax, self.mem.lax) = (true, true);
         let modes = (self.fold_float_ub, self.fold_notes);
-        let cxx = !b.ast().lang_c;
-        (self.fold_float_ub, self.fold_notes) = (modes.0 | cxx, cxx);
+        (self.fold_float_ub, self.fold_notes) = (modes.0 | !b.ast().lang_c, true);
         let r = self.eval_var_init(b, g, d, ty, init, top, hu, true, false);
         (self.fold_float_ub, self.fold_notes) = modes;
         (self.run.lax, self.mem.lax) = lax;

@@ -399,9 +399,10 @@ ops! {
     ContractTrial = 3,
     // [saved]: clang's `FoldConstant` of a `__builtin_constant_p`
     // conditional (`Compiler::bcp_fold_enter`): aux = 1 saves
-    // `RunState::fold` in `saved`, with bit 8 set if nothing rejected was
+    // `RunState::fold` in `saved`, with bit 8 set if nothing clang notes was
     // relied on before, and enters a fold; aux = 0 restores it and, with
-    // that bit, forgets what was relied on inside (`Oven::drop_fold_notes`).
+    // that bit, forgets what was relied on inside
+    // (`Oven::drop_fold_notes`).
     Fold = 1,
     // [p, global]: the thunk evaluating a variable's initializer made its
     // result object at `p`: from here to the end of the evaluation, the

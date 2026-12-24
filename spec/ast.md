@@ -29689,9 +29689,13 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     `x` refers to is initialized outside a constant context (clang folds
     that object alone, `GetAddrOfGlobalTemporary`; kiln initializes it at
     run time, with the same value);
-  - the elements that the initializer list gives a flexible array member
-    (GNU) are judged with the object: a run-time element makes the object
-    *dynamic*, one that only folds makes it *early static*;
+  - an initializer list that gives elements to a flexible array member
+    (GNU): a structure is never *constant* (clang's evaluator has no value
+    for it: "flexible array initialization is not yet supported"), so the
+    members and the elements are folded outside a constant context and the
+    object is *early static*, or *dynamic* with a run-time element. A
+    union, and a `constexpr` or `constinit` structure, which kiln accepts,
+    are judged with their elements as any other list is;
   - otherwise *dynamic*: an initializer runs at program start (a
     namespace-scope or static member variable, ordered or unordered per
     [basic.start.dynamic]), on first use (a static local, guarded), or

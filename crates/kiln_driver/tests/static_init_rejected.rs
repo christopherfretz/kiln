@@ -158,3 +158,39 @@ fn class_object() {
         assert_eq!(w["object_enum"], word, "{level}");
     }
 }
+
+/// The errors of a file that has only those that end with `what`: their
+/// places.
+fn errors(name: &str, level: &str, what: &str) -> Vec<String> {
+    let src = source(name);
+    let o = command(&[level, "-fsyntax-only", &src]).output().unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    let place = |l: &str| {
+        let (place, text) = l.strip_prefix(&src)?.split_once(" error: ")?;
+        assert!(text.ends_with(what), "{l}");
+        Some(place.to_owned())
+    };
+    err.lines().filter_map(place).collect()
+}
+
+/// clang folds the whole conditional on `__builtin_constant_p` and drops
+/// what it notes there (`FoldConstant`), in a constant expression too.
+#[test]
+fn constant_p_conditional() {
+    let what = "must be initialized by a constant expression";
+    for level in LEVELS {
+        assert!(errors("constant_p.cpp", level, "").is_empty(), "{level}");
+        let places = errors("constant_p_errors.cpp", level, what);
+        assert_eq!(places, [":3:15:", ":4:15:", ":5:15:", ":6:15:"], "{level}");
+    }
+}
+
+/// The value stored for such a variable does not make it
+/// constant-initialized for whoever asks later.
+#[test]
+fn section_of_a_stored_value() {
+    for level in LEVELS {
+        let places = errors("section.cpp", level, "");
+        assert_eq!(places, [":5:22:", ":9:17:"], "{level}");
+    }
+}

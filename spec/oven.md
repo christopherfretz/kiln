@@ -3371,12 +3371,14 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `FoldConstant`, a GNU extension, GCC PR38377; WP-802): `Op::Fold`
   (aux 1) saves `RunState::fold` in a register and sets it before the
   condition, and `Op::Fold` (aux 0) restores it after the chosen arm,
-  in the rvalue, glvalue and initialization lowerings. The register also
-  holds (bit 8) whether no rejected behaviour was relied on before; then
-  the restore forgets those relied on inside (`Oven::drop_fold_notes`;
+  in the rvalue, glvalue and initialization lowerings. In it a floating
+  division by zero and a NaN are values in every evaluation
+  (`Oven::folds_float_ub`). The register also holds (bit 8) whether
+  nothing clang notes was relied on before (`Oven::noted_so_far`); then
+  the restore forgets what was relied on inside (`Oven::drop_fold_notes`;
   `FoldConstant` drops the notes it made), so that
   `__builtin_constant_p(1) ? 1.0 / 0.0 : 0` is a constant initializer
-  (WP-5584). So
+  and a constant expression (WP-5584). So
   `__builtin_constant_p(E) ? E : E` is a constant expression where `E`
   is a glvalue `reinterpret_cast` (which outside a fold is
   `Cce`'s "reinterpret_cast is not allowed in a constant expression":
@@ -4844,12 +4846,17 @@ supported", a read of another union member names the active one); the
 code generator folds and emits the elements past the object's size on
 its own, with clang's and GCC's bytes and `.size`
 (`ext.gnu.flexible.array/run-union-constexpr-elements.cpp`,
-`union-constexpr-elements-errors.cpp`). Whether the object is
+`union-constexpr-elements-errors.cpp`). Whether a union is
 constant-initialized depends on both: `Oven::static_init` evaluates the
 elements (`Ast::flexible_elements_init`) after the object, with the same
 rules (WP-5584). A structure's, clang 22 rejects
 in a `constexpr` variable ("flexible array initialization is not yet
-supported"); kiln and GCC 16.1 accept it.
+supported"); kiln and GCC 16.1 accept it. Any other static structure
+given elements is not constant-initialized in clang for that reason, so
+`Oven::static_init` only folds it, object and elements, outside a constant
+context: with `constexpr int f() { return
+__builtin_is_constant_evaluated() ? 1 : 2; }`, `X x{f(), {f()}};` holds 2
+and 2, as in clang (kiln had 1 and 2).
 
 ### Virtual bases — Landed (WP-388)
 

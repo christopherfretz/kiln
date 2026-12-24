@@ -1222,6 +1222,13 @@ impl Oven {
         Ok(p)
     }
 
+    /// Whether a floating division by zero or a NaN has a value: also in a
+    /// conditional on `__builtin_constant_p` (`Op::Fold`).
+    #[inline]
+    fn folds_float_ub(&self) -> bool {
+        self.fold_float_ub || self.run.fold == 2
+    }
+
     /// Runs the region of `func` at `pc0` (ending in a `Ret`) in the
     /// frame at `fb` as a silent trial of `mode` (spec/oven.md "Trial
     /// evaluation"): register `val`'s value if it completes, else `None`
@@ -2256,7 +2263,7 @@ impl Oven {
                     }
                     let div0 = op == Op::FDiv && arith::is_zero(kind, reg!(2));
                     let nan = arith::is_nan(kind, v);
-                    if !self.fold_float_ub {
+                    if !self.folds_float_ub() {
                         if div0 {
                             fail!(Fault::Float(FloatErr::DivZero));
                         }
@@ -2271,7 +2278,7 @@ impl Oven {
                 } else {
                     match arith::float_bin_rm(op, kind, reg!(1), reg!(2), rm) {
                         Ok(v) => reg!(0) = v,
-                        Err(FloatErr::NaN | FloatErr::DivZero) if self.fold_float_ub => {
+                        Err(FloatErr::NaN | FloatErr::DivZero) if self.folds_float_ub() => {
                             let Some(v) = arith::float_bin_raw_rm(op, kind, reg!(1), reg!(2), rm)
                             else {
                                 fail!(Fault::Float(FloatErr::Unsupported))
@@ -2943,13 +2950,15 @@ impl Oven {
             }
             Op::Fold => {
                 if aux == 1 {
-                    let first = self.rejected_so_far().is_empty();
+                    let first = !self.noted_so_far();
                     reg!(0) = u128::from(self.run.fold) | u128::from(first) << 8;
                     self.run.fold = 2;
                 } else {
                     let saved = reg!(0);
                     self.run.fold = saved as u8;
-                    self.drop_fold_notes(saved >> 8 != 0);
+                    if saved >> 8 != 0 {
+                        self.drop_fold_notes();
+                    }
                 }
                 pc += 2;
             }

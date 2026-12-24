@@ -41,7 +41,7 @@
 //! | `cev_warn_next`, `ub_check_next`, `contracts_off_next`, `potential_next`, `plain_next`, `void_next`, `addr_next`, `unchecked_next` | transient, at rest | set by a caller just before one evaluation: false / `None` |
 //! | `fold_float_ub`, `addr_int`, `fold_leaks`, `fold_notes`, `fold_c_static` | transient, at rest | set by codegen around its folds: false |
 //! | `srcloc_root`, `bound_obj`, `let_pending` | transient, at rest | `None`, empty |
-//! | `stack`, `cleanups`, `ctx_depth`, `init_depth` | transient, at rest | empty, 0: no evaluation runs |
+//! | `stack`, `cleanups`, `ctx_depth` | transient, at rest | empty, 0: no evaluation runs |
 //! | `observe_indirect_calls` | transient, at rest | false: no indirect call observer is active |
 //! | `run` | transient, at rest | no memoizable call pending; its flags and counters are set when an evaluation starts |
 //! | `contract_violated`, `msg_chars`, `subst_binds` | transient | the last evaluation's outputs and inputs, reset |
@@ -293,7 +293,6 @@ impl Oven {
             addr_int: _,
             fold_leaks: _,
             fold_notes: _,
-            init_depth: _,
             fold_c_static: _,
             addr_int_disps,
             synth,

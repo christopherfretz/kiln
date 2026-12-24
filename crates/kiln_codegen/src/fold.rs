@@ -213,6 +213,8 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             c.fams,
         )
     };
+    // The initializer lists by their flexible array member's elements.
+    let objects: FxHashMap<ExprId, ExprId> = fams.iter().map(|&(init, x)| (x, init)).collect();
     let mut b =
         Bridge { ast, abi: target, cxx_year: oven.cxx_year(), aligns: FxHashMap::default() };
     let mut folds = Folds::default();
@@ -279,8 +281,14 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             let (v, again) = fold_var_init(&mut b, oven, e, var);
             (form(&b, v), again)
         } else {
-            let v = if !b.ast.lang_c && fams.iter().any(|&(_, x)| x == e) {
-                oven.static_elements(&mut b, e)
+            let object = objects.get(&e).filter(|_| !b.ast.lang_c);
+            let v = if let Some(init) = object {
+                // The elements follow their object, which is decided first.
+                let again = refolded.contains(init)
+                    || shared.get(init).is_some_and(|vars| {
+                        vars.iter().any(|&d| var_refolded.contains(&b.ast.first(d)))
+                    });
+                oven.static_elements(&mut b, e, again)
             } else {
                 oven.fold_rvalue(&mut b, e)
             };
