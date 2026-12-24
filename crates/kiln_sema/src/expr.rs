@@ -10173,6 +10173,13 @@ pub(crate) struct CallCallee {
     pub(crate) operator: bool,
 }
 
+impl CallCallee {
+    /// The method `decl`, called by its name or through an object.
+    pub(crate) fn method(decl: DeclId, enable_if: bool) -> Self {
+        Self { decl, overloadable: false, enable_if, operator: false }
+    }
+}
+
 /// An overload set in the order clang lists it: an unqualified lookup
 /// newest first, as for a non-template set (spec/sema-overload.md §2.1).
 fn lookup_set_order(decls: &[DeclId], unqualified: bool) -> Vec<DeclId> {
