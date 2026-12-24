@@ -7777,7 +7777,7 @@ or a written guide is chosen. Tests:
 **Not covered:**
 
 - The type `M<Y>::A` deduces when it needs the enclosing argument of such a
-  copy: the internal error above, for a valid program. WP-6138.
+  copy: `sema_ctad_copied_requires`, for a valid program. WP-6138.
 - A copy in the class's constraint, where the type does not show it:
   `template <class T, class F> requires F::v struct G` through `template
   <class T> using A = G<T, Yes<requires { requires sizeof(T) == 2; requires
@@ -7786,10 +7786,12 @@ or a written guide is chosen. Tests:
   overload is chosen without a diagnostic. WP-6138, pinned by
   `.../p3-alias-guide-waiting-copy-constraint-wp6138.cpp`.
 - A constructor's clause that names a parameter pack which the alias's
-  arguments expand to several parameters with a pack among them (`G(T... a)
+  arguments expand to several parameters, with a pack among them (`G(T... a)
   requires (sizeof...(a) == 3)` through `template <class... Q> using A =
-  G<char, Q...>`): "atomic constraint is still value-dependent after
-  substitution"; in a SFINAE context the guide is not viable. WP-6138.
+  G<char, Q...>`) or for a class template at namespace scope (`G<Q, char>`):
+  `sema_constraint_left_dependent` ("atomic constraint ... is still
+  value-dependent after substitution"); in a SFINAE context the guide is not
+  viable. WP-6138.
 
 **Aggregate candidate with packs (WP-1506).** In the aggregate
 deduction candidate ([over.match.class.deduct]/1.5) an element whose
@@ -9596,7 +9598,7 @@ whose closure type is declared in the requires-expression's body
 lambda-expression whole. For a guide of a class template
 its check then has every argument
 (`.../p1-guide-requirement-lambda-run.cpp`); the type an alias template's
-guide deduces keeps it, the internal error of §6.6 (WP-6139,
+guide deduces keeps it: `sema_ctad_copied_requires`, §6.6 (WP-6139,
 `.../p3-alias-guide-requirement-lambda-wp5676c.cpp`).
 clang 19/22 substitute the later requirements early
 and reject; GCC 16.1 agrees with the text (and rejects these lambdas in
