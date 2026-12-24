@@ -2,12 +2,13 @@
 """A managed job server for xtask's tests: a pseudo-terminal pair whose slave
 side is the clients' path (spec/harness.md "Jobserver").
 
-usage: terminal-job-server.py TOKENS [cooked] [unowned]
+usage: terminal-job-server.py TOKENS [cooked] [unowned] [late]
 
 The tokens are the bytes `a`, `b`, ... , so a client that writes back another
 byte than it read, or one more, is seen. Every byte that comes back is given out
 again. `cooked` leaves the terminal in its default mode (echo, line mode).
-`unowned` does not make it this session's controlling terminal.
+`unowned` does not make it this session's controlling terminal. `late` gives a
+token out again 10 ms after it came back.
 
 Prints the path, then answers each line on stdin:
   settle N  wait (30 s at most) until N tokens lie idle, look again a moment
@@ -51,6 +52,8 @@ def serve(seconds):
     if master in ready:
         data = os.read(master, 1024)
         came_back += len(data)
+        if "late" in options:
+            time.sleep(0.01)
         os.write(master, data)
     return 0 in ready
 

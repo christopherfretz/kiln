@@ -2080,6 +2080,10 @@ it runs alongside:
   - A helper that sleeps in the read has no byte, so xtask does not wait for
     it. Linux says so in `/proc/self/task/<tid>/syscall`. For a helper that is
     awake xtask waits up to 2 s; where the system does not say, up to 200 ms.
+  - A token given back over a terminal device goes to the server, which may
+    give it out again at once. So for 50 ms after xtask has given one back it
+    does not end while a read is open: the token usually comes round, the
+    helper returns it, and the read is over.
   - **A small window stays open on both forms:** a token can come in between
     that check and the end of the process, and the sleeping read then takes it.
     Closing it needs a read that can be cancelled, which `std` does not have.

@@ -130,6 +130,24 @@ fn terminal_a_read_token_is_back_after_a_panic() {
     terminal("panic");
 }
 
+/// The process gives a token back while the helper sleeps in a read that
+/// nobody needs. The server gives the token out again a moment later, so the
+/// helper would take it while the process ends: no read may be open then.
+#[test]
+fn a_token_that_comes_round_finds_no_open_read() {
+    let Some(mut server) = Server::start(1, &["late"]) else { return };
+    let client = Client::open(&server.path).unwrap();
+    let implicit = client.acquire();
+    let held = client.acquire();
+    assert_eq!((implicit.kind, held.kind), (Kind::Implicit, Kind::Pool(b'a')));
+    drop(implicit);
+    abandon_a_read(&client, || ());
+    drop(held);
+    assert_eq!(client.release_all(), 0);
+    assert!(!client.pool.as_ref().unwrap().lock().reading, "the helper still reads");
+    assert_eq!(server.settle(1), ("a".into(), 2), "back twice: by the worker, by the helper");
+}
+
 /// An empty pool does not hold up the end: a helper asleep in its read has
 /// no token to wait for. The least of several, for a loaded machine.
 #[test]

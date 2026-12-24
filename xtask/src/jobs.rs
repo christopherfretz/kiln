@@ -350,6 +350,8 @@ struct Pool {
     /// Where the helper takes them: another descriptor, so that
     /// [`Pool::asleep_in_read`] can tell its `read` from any other call.
     reader: File,
+    /// When the last token was given back ([`Pool::may_come_round`]).
+    last_back: Mutex<Option<Instant>>,
     state: Mutex<State>,
     /// Workers waiting for a token.
     workers: Condvar,
@@ -432,6 +434,7 @@ impl Client {
                 channel,
                 file,
                 reader,
+                last_back: Mutex::new(None),
                 state: Mutex::new(state),
                 workers: Condvar::new(),
                 helper: Condvar::new(),
@@ -523,14 +526,15 @@ impl Client {
         // From here on the helper begins no `read`. It may be in one, and the
         // bytes just written back can wake it: the one it takes goes straight
         // back too, but only if the process lives that long. Wait until it
-        // has, unless it sleeps in the read: then it has no byte.
+        // has, unless it sleeps in the read: then it has no byte. (One just
+        // given back can still reach it, see `may_come_round`.)
         let start = Instant::now();
         let mut st = pool.lock();
         while st.reading {
             let limit = match pool.asleep_in_read(&st) {
-                Some(true) => break,
+                Some(true) if !pool.may_come_round() => break,
                 Some(false) => HELPER_AWAKE,
-                None => HELPER_SETTLE,
+                Some(true) | None => HELPER_SETTLE,
             };
             if start.elapsed() >= limit {
                 break;
@@ -559,10 +563,17 @@ impl Pool {
                 self.path.display()
             ));
         }
+        *self.last_back.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
     }
-}
 
-impl Pool {
+    /// A token given back over a terminal device goes to the server, which
+    /// may give it out again: a moment later it can wake a helper that sleeps
+    /// in its read. On a fifo that happens at once.
+    fn may_come_round(&self) -> bool {
+        let last = *self.last_back.lock().unwrap_or_else(PoisonError::into_inner);
+        self.channel == Channel::Terminal && last.is_some_and(|t| t.elapsed() < COMES_ROUND)
+    }
+
     /// Waits for one token from the job server. The read blocks: with looks
     /// now and then, every token would go to the clients that wait in a
     /// `read` (on a terminal device a look even fails while one of them
@@ -604,6 +615,9 @@ const HELPER_SETTLE: Duration = Duration::from_millis(200);
 
 /// The same when the helper is known to be awake (a loaded machine).
 const HELPER_AWAKE: Duration = Duration::from_secs(2);
+
+/// How long a server may take to give out again what came back to it.
+const COMES_ROUND: Duration = Duration::from_millis(50);
 
 /// Reads one pool byte per request; a byte nobody waits for any more goes
 /// straight back to the pool. After [`Client::release_all`] it reads no more.
