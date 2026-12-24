@@ -61,13 +61,15 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> r
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=subst:deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1>@16:75 for=written:type@21:1@?
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Meta)>
-keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 skipped-at=16:84 reason=parameter-only
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=written:type@21:1
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1>@16:75 for=written:type@21:1@?
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=unplaced reason=unrecorded-selection
-keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 skipped-at=12:82 reason=parameter-only
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 place=tokenless:converting-ctor@19:13

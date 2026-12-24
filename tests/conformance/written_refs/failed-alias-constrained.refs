@@ -40,7 +40,10 @@ keys  key=alias:Tagged@14:64<HasTag> place=subst:alias:WrapTagged@16:25<HasTag>
 keys  key=alias:Tagged@14:64<HasTag> place=subst:sat:HasTagged@32:27<HasTag>
 keys  key=alias:Tagged@14:64<HasTag> made=spec:14:85-14:88 type 'tag' -> HasTag::tag@11:9 spec=Tagged@14:64
 keys  key=alias:Tagged@14:64<HasTag> root[0]=typename HasTag::tag
-keys  key=alias:WrapTagged@16:25<Empty> rows=0 unaccounted=0 failed cert=1
+keys  key=alias:WrapTagged@16:25<Empty> rows=0 unaccounted=1 failed cert=0
+keys  key=alias:WrapTagged@16:25<Empty> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=alias:WrapTagged@16:25<Empty> skipped-reason=unknown:1
+keys  key=alias:WrapTagged@16:25<Empty> skipped-at=16:38 reason=unknown
 keys  key=alias:WrapTagged@16:25<Empty> fail=sema_template_constraints_not_satisfied
 keys  key=alias:WrapTagged@16:25<Empty> delegation=sat:Tagged@14:64<Empty>
 keys  key=alias:WrapTagged@16:25<Empty> place=subst:partial:WrapBox@28:26<Empty, void>
@@ -50,21 +53,28 @@ keys  key=alias:WrapTagged@16:25<HasTag> delegation=sat:Tagged@14:64<HasTag>
 keys  key=alias:WrapTagged@16:25<HasTag> delegation=alias:Tagged@14:64<HasTag>
 keys  key=alias:WrapTagged@16:25<HasTag> place=subst:sat:HasWrapTagged@33:27<HasTag>
 keys  key=alias:WrapTagged@16:25<HasTag> root[0]=Tagged<HasTag>
-keys  key=partial:Box@21:26<Empty, void> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:Box@21:26<Empty, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:Box@21:26<Empty, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Box@21:26<Empty, void> skipped-reason=unknown:1
+keys  key=partial:Box@21:26<Empty, void> skipped-at=21:30 reason=unknown
 keys  key=partial:Box@21:26<Empty, void> fail=sema_template_constraints_not_satisfied
 keys  key=partial:Box@21:26<Empty, void> delegation=sat:Tagged@14:64<Empty>
 keys  key=partial:Box@21:26<Empty, void> place=written:nns@35:16
 keys  key=partial:Box@21:26<Empty, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Box@21:26<Empty, void> root[0]=Empty
 keys  key=partial:Box@21:26<Empty, void> root[1]=failed
-keys  key=partial:WrapBox@28:26<Empty, void> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:WrapBox@28:26<Empty, void> rows=0 unaccounted=0 failed cert=0
+keys  key=partial:WrapBox@28:26<Empty, void> skipped=0 unrecorded=0 text-only=1 through=1
 keys  key=partial:WrapBox@28:26<Empty, void> fail=child child=alias:WrapTagged@16:25<Empty>
 keys  key=partial:WrapBox@28:26<Empty, void> delegation=alias:WrapTagged@16:25<Empty>
 keys  key=partial:WrapBox@28:26<Empty, void> place=written:nns@36:16
 keys  key=partial:WrapBox@28:26<Empty, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:WrapBox@28:26<Empty, void> root[0]=Empty
 keys  key=partial:WrapBox@28:26<Empty, void> root[1]=failed
-keys  key=sat:HasTagged@32:27<Empty> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:HasTagged@32:27<Empty> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:HasTagged@32:27<Empty> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:HasTagged@32:27<Empty> skipped-reason=unknown:1
+keys  key=sat:HasTagged@32:27<Empty> skipped-at=32:59 reason=unknown
 keys  key=sat:HasTagged@32:27<Empty> delegation=sat:Tagged@14:64<Empty>
 keys  key=sat:HasTagged@32:27<Empty> place=written:concept@37:16
 keys  key=sat:HasTagged@32:27<Empty> root[0]=requires { }
@@ -73,7 +83,10 @@ keys  key=sat:HasTagged@32:27<HasTag> delegation=sat:Tagged@14:64<HasTag>
 keys  key=sat:HasTagged@32:27<HasTag> delegation=alias:Tagged@14:64<HasTag>
 keys  key=sat:HasTagged@32:27<HasTag> place=written:concept@39:15
 keys  key=sat:HasTagged@32:27<HasTag> root[0]=requires { }
-keys  key=sat:HasWrapTagged@33:27<Empty> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:HasWrapTagged@33:27<Empty> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:HasWrapTagged@33:27<Empty> skipped=1 unrecorded=0 text-only=1 through=1
+keys  key=sat:HasWrapTagged@33:27<Empty> skipped-reason=unknown:1
+keys  key=sat:HasWrapTagged@33:27<Empty> skipped-at=33:63 reason=unknown
 keys  key=sat:HasWrapTagged@33:27<Empty> delegation=alias:WrapTagged@16:25<Empty>
 keys  key=sat:HasWrapTagged@33:27<Empty> place=written:concept@38:16
 keys  key=sat:HasWrapTagged@33:27<Empty> root[0]=requires { }

@@ -200,6 +200,10 @@ impl Substituter<'_, '_, '_> {
         // the substituted requirements (clang's `TransformRequiresExpr`).
         let mut dependent = false;
         let mut new_reqs = Vec::with_capacity(items.len());
+        // Whether a requirement stands behind the place that failed.
+        let mut left = !ok && !items.is_empty();
+        // Where the failed requirement begins.
+        let mut from = None;
         if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
@@ -208,6 +212,12 @@ impl Substituter<'_, '_, '_> {
                     new_reqs.push(r);
                 } else {
                     ok = false;
+                    left = i + 1 < n;
+                    from = Some(match r {
+                        Requirement::Simple(x) | Requirement::Nested(x) => self.sema.begin_loc(x),
+                        Requirement::Compound { expr, .. } => self.sema.begin_loc(expr),
+                        Requirement::Type(_, loc) => loc,
+                    });
                     break;
                 }
                 // The first requirement left dependent decides nothing
@@ -256,6 +266,10 @@ impl Substituter<'_, '_, '_> {
                 self.sema.ast.exprs.mark_value_dependent(x);
             }
             return Ok(x);
+        }
+        if !ok {
+            // The requirements behind the failed one are left out.
+            self.sema.note_skipped_requirements(e, from, left);
         }
         // An unsatisfied requirement settles the value even when a local
         // parameter's type still names a retained level

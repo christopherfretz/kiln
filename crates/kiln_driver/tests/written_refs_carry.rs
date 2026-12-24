@@ -403,7 +403,7 @@ fn enum_completeness_and_comparison_keys_distinguish_validity_and_value() {
                 "t.cpp",
             ];
             let out = kiln(&d, &args);
-            let bit_cast = if size == "long" { " unaccounted=1 failed cert=0" } else { CHARGED };
+            let bit_cast = if size == "long" { " unaccounted=2 failed cert=0" } else { CHARGED };
             assert_enum_fact_keys(
                 &out,
                 &[
@@ -1045,15 +1045,19 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A dump without its parse-local extent-charge event counts (not carried
-/// by a PCH or module image).
+/// A dump without the counts of its own parse, which neither a PCH nor a
+/// module image carries: extent-charge events and extent drops.
 fn without_extent_charge_counts(dump: &str) -> Vec<&str> {
-    dump.lines().filter(|l| !l.starts_with("census-extent-charges ")).collect()
+    let counts = ["census-extent-charges ", "census-extent-drops "];
+    dump.lines().filter(|l| !counts.iter().any(|c| l.starts_with(c))).collect()
 }
 
-/// A dump's key header without its certified verdict (` cert=N`, WP-5068).
+/// A dump's key header without its certified verdict (` cert=N`, WP-5068)
+/// and the counts of places that do not count (WP-5745).
 fn no_cert(line: &str) -> &str {
-    line.rsplit_once(" cert=").map_or(line, |(head, _)| head)
+    let line = line.rsplit_once(" cert=").map_or(line, |(head, _)| head);
+    let line = line.rsplit_once(" behind-failure=").map_or(line, |(head, _)| head);
+    line.rsplit_once(" parameter-only=").map_or(line, |(head, _)| head)
 }
 
 fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &str) -> bool {
@@ -5680,6 +5684,12 @@ fn assert_complete_partial_accounts(dump: &str, expected_misses: &[&str]) {
     let misses: Vec<_> = dump.lines().filter(|line| line.starts_with("spec-miss  ")).collect();
     assert_eq!(misses, expected_misses, "{dump}");
     for line in dump.lines().filter(|line| line.starts_with("keys  ") && line.contains("rows=")) {
+        // A partial specialization that does not match leaves its first
+        // argument out (WP-5745).
+        if line.contains(" key=partial:PTtp@") && line.contains("LongHolder<") {
+            assert!(no_cert(line).ends_with(" unaccounted=1 failed"), "{line}\n{dump}");
+            continue;
+        }
         assert!(line.contains("unaccounted=0"), "non-zero unaccounted:\n{line}\n{dump}");
     }
 }
@@ -6076,7 +6086,9 @@ fn partial_satisfaction_delegations_survive_pch() {
                 assert!(refs.is_delegation_linked(ast, *delegation));
                 held = refs.subst_delegation_key(*delegation).unwrap();
                 let target = refs.subst_key(held);
-                assert_eq!(target.unaccounted(), Some(0));
+                // `CP2` leaves its right operand out behind a true left one.
+                let out = u16::from(satisfied && name == "CP2");
+                assert_eq!(target.unaccounted(), Some(out), "{name}");
                 assert_eq!(ast.types.args(target.args).last(), Some(&TemplateArg::NULL));
             }
             let row = refs
@@ -13918,9 +13930,13 @@ HoldInvoc<int> hinvoc;
         // `__is_destructible`) of a non-template class is proved by its
         // holder and closes; `std::is_invocable_r` may still charge its key
         // one miss, and callers delegate to it with no miss of their own.
+        // So does `std::disjunction`: the partial specialization of
+        // `__disjunction_impl` that does not match leaves its own arguments
+        // out (WP-5745).
         let trait_key = |l: &str| {
-            l.strip_prefix("keys  key=")
-                .is_some_and(|r| r.starts_with("base-clause:std::is_invocable_r@"))
+            l.strip_prefix("keys  key=").is_some_and(|r| {
+                r.starts_with("base-clause:std::is_invocable_r@") || skipping_junction(r)
+            })
         };
         for want in ["is_empty", "is_final", "is_trivially_copyable"] {
             let head = format!("keys  key=base-clause:std::{want}@");
@@ -13942,6 +13958,7 @@ HoldInvoc<int> hinvoc;
                 charged
                     && !(trait_key(l)
                         && (no_cert(l).ends_with(" unaccounted=1")
+                            || no_cert(l).ends_with(" unaccounted=1 failed")
                             || no_cert(l).ends_with(" unaccounted-misses=1")))
             })
             .collect();
@@ -14092,6 +14109,21 @@ HoldSize<double> hs_cold;
     assert_eq!(via_image, via_replay);
 }
 
+/// Whether a key (its text behind `keys  key=`) is `std::conjunction`,
+/// `std::disjunction` or the partial specialization of their implementation
+/// that ends the list. When that one does not match, its arguments behind the
+/// `__enable_if_t` are left out and count (WP-5745).
+fn skipping_junction(key: &str) -> bool {
+    [
+        "base-clause:std::conjunction@",
+        "base-clause:std::disjunction@",
+        "partial:std::__detail::__conjunction_impl@",
+        "partial:std::__detail::__disjunction_impl@",
+    ]
+    .iter()
+    .any(|p| key.starts_with(p))
+}
+
 /// spec/ast.md §18.14.11 (WP-4994): libstdc++ `std::disjunction` (whose
 /// `__disjunction_impl<void, _Bn...>::type` base combines value-dependent
 /// traits, a pack argument, and an `__enable_if_t` partial specialization),
@@ -14159,11 +14191,17 @@ int fp3 = FormatProvider<double>::id;
         let bad: Vec<&str> = stdout
             .lines()
             .filter(|l| {
-                l.contains("unaccounted-misses=")
+                let charged = l.contains("unaccounted-misses=")
                     || l.contains("unaccounted-delegation=")
                     || (l.starts_with("keys  key=")
                         && l.contains("unaccounted=")
-                        && !l.contains("unaccounted=0"))
+                        && !l.contains("unaccounted=0"));
+                // The three `FormatProvider` keys read `is_one_of<...>` or a
+                // `std::conjunction` through their `enable_if_t`.
+                let skips = l.strip_prefix("keys  key=").is_some_and(|k| {
+                    skipping_junction(k) || k.starts_with("partial:FormatProvider@")
+                });
+                charged && !skips
             })
             .collect();
         assert!(
@@ -14262,7 +14300,11 @@ HPack<double> hk_cold;
         for needle in required {
             assert!(o.stdout.contains(needle), "missing {needle:?} in:\n{}", o.stdout);
         }
-        assert!(!o.stdout.contains("unaccounted-misses="), "{}", o.stdout);
+        // `AR<T, void_t<T &&>>` does not match `void` and leaves its first
+        // argument out, which `ar_t<void>` reads (WP-5745).
+        for l in o.stdout.lines().filter(|l| l.contains(" unaccounted-misses=")) {
+            assert!(l.contains("key=alias:ar_t@") && l.contains("<void>"), "{}", o.stdout);
+        }
         assert!(!o.stdout.contains("unaccounted-delegation="), "{}", o.stdout);
         o.stdout
     };
@@ -14726,7 +14768,7 @@ static_assert(a && !b && !c && d && e && f && g && h);
 template <class T, T v> struct IC { static constexpr T value = v; };
 template <class T, T> struct SameType;
 struct Out {};
-template <class T, class Enable = void> struct provider;
+template <class T, class Enable = void> struct provider {};
 template <> struct provider<int> { static void format(const int &, Out &); };
 template <class P> struct provider<P *> { static void format(P *const &, Out &); };
 struct NoProvider {};
@@ -17480,6 +17522,33 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
     }
 }
 
+/// The controls of `wp5059_var_template_trait_initializer_reads`: a base that
+/// throws or not, by the size of `t`.
+fn wp5059_control(t: &str) -> String {
+    format!(
+        "\
+#include <optional>
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(int)); }};
+template <bool B> struct Dt {{}};
+template <> struct Dt<false> {{ Dt() = delete; }};
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{
+  Dt<noexcept(W<T>())> d;
+}};
+template <class T> struct DT {{ H<T> h; }};
+namespace n {{
+struct MA : std::optional<DT<{t}>> {{}};
+bool operator==(MA, std::nullopt_t);
+struct M {{ int v; friend bool operator==(const M &l, const M &r) {{ return l.v == r.v; }} }};
+}}
+bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a == b; }}
+"
+    )
+}
+
 /// WP-5059 (spec/ast.md §18.14.11): real libstdc++ `<optional>`. In `pre`,
 /// ADL for `n::M == n::M` finds `operator==(MA, nullopt_t)`, so compat 19
 /// forms the conversion `const M &` -> `MA` and declares `optional<int>`'s
@@ -17496,6 +17565,8 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
 /// and its siblings are pinned as complete; `post` moves `M` out of `n`,
 /// so the `n::M` keys are absent and its three `b::M` keys are pinned as
 /// complete too (two of them read `std::optional<b::M>`'s base choice).
+/// That is compat 22: at 19 the rejected `in_place_t` constructors leave
+/// their default template arguments out, which counts (WP-5745).
 /// The value-flip control `MA : optional<DT<T>>` (`DT<int>` default
 /// constructible, `DT<long>` not, through `H<T>`'s unkeyed noexcept) still
 /// charges at both compats (at compat 22 the special member selection
@@ -17522,34 +17593,10 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) { return a =
         "inline MA copy(const MA &x) { return x; }\n}\nnamespace b {\n",
     );
     let post = post.replace("std::optional<n::M>", "std::optional<b::M>");
-    let ctl = |t: &str| {
-        format!(
-            "\
-#include <optional>
-template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(int)); }};
-template <bool B> struct Dt {{}};
-template <> struct Dt<false> {{ Dt() = delete; }};
-template <bool B, class A, class B2> struct Pick {{ using type = A; }};
-template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
-struct Meta {{}};
-struct Other {{}};
-template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{
-  Dt<noexcept(W<T>())> d;
-}};
-template <class T> struct DT {{ H<T> h; }};
-namespace n {{
-struct MA : std::optional<DT<{t}>> {{}};
-bool operator==(MA, std::nullopt_t);
-struct M {{ int v; friend bool operator==(const M &l, const M &r) {{ return l.v == r.v; }} }};
-}}
-bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a == b; }}
-"
-        )
-    };
     std::fs::write(dir.join("pre.cpp"), pre).unwrap();
     std::fs::write(dir.join("post.cpp"), post).unwrap();
-    std::fs::write(dir.join("ctl_int.cpp"), ctl("int")).unwrap();
-    std::fs::write(dir.join("ctl_long.cpp"), ctl("long")).unwrap();
+    std::fs::write(dir.join("ctl_int.cpp"), wp5059_control("int")).unwrap();
+    std::fs::write(dir.join("ctl_long.cpp"), wp5059_control("long")).unwrap();
     let keys = [
         "std::__optional_eq_t<n::M, n::M>",
         "std::__optional_eq_t<n::M, std::optional<n::M>>",
@@ -17568,8 +17615,11 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
             eprintln!("{compat}: no std::__optional_eq_t key, skipped");
             continue;
         }
+        // At compat 19 the conversions to `std::optional` reject constructor
+        // templates before their default arguments: those count (WP-5745).
+        let optional = if compat.ends_with("19") { "3 unaccounted=1" } else { "3 unaccounted=0" };
         for k in keys {
-            assert_eq!(pre.get(k).map(String::as_str), Some("3 unaccounted=0"), "{compat} pre {k}");
+            assert_eq!(pre.get(k).map(String::as_str), Some(optional), "{compat} pre {k}");
         }
         let post = run("post.cpp", "-std=c++17");
         assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post: {post:?}");
@@ -17578,10 +17628,12 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
         // `_Optional_base<b::M>`'s `in_place_t` constructor selection and so
         // `std::optional<b::M>`'s base choice, whose `BaseClause` key reads
         // the `__and_v` pairs over `b::M` and certifies by rule R4 (charged
-        // before WP-5139). All three are complete at both compats.
+        // before WP-5139).
         for k in keys.map(|k| k.replace("n::M", "b::M")) {
             let got = post.get(&k).map(String::as_str);
-            assert_eq!(got, Some("3 unaccounted=0"), "{compat} post {k}: {post:?}");
+            // The unmixed key converts nothing after the move.
+            let want = if k.contains("optional<") { optional } else { "3 unaccounted=0" };
+            assert_eq!(got, Some(want), "{compat} post {k}: {post:?}");
         }
         for f in ["ctl_int.cpp", "ctl_long.cpp"] {
             let ctl = run(f, "-std=c++17");
@@ -20749,7 +20801,7 @@ fn assert_uncalled_arrow_is_charged(keys: &[String]) {
         let of: Vec<_> = keys.iter().filter(|l| l.contains(&key)).collect();
         let rows: Vec<_> = of.iter().filter(|l| l.contains(" rows=")).collect();
         assert_eq!(rows.len(), 1, "{keys:#?}");
-        assert!(rows[0].ends_with(" failed cert=0"), "{keys:#?}");
+        assert!(rows[0].contains(" failed ") && rows[0].ends_with(" cert=0"), "{keys:#?}");
         assert!(
             of.iter().any(|l| l.contains("unaccounted-") && l.ends_with(" operator '->'")),
             "{keys:#?}"

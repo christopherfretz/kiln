@@ -498,47 +498,66 @@ spec-miss  56:97 spec=d@56:25 frame=discarded-no-key
 69:109-69:110  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25)
 69:114-69:115  template  'I' -> I@21:25 in=static_assert@69:1 routes=ord(::->I@21:25)
 keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 rows=4 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=26:59
 keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@68:22
 keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<1>) -> void template<type-parameter-0-0>@26:25 for=written:expr@68:22@68:22
 keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=26:57 operator '->'
 keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 rows=6 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=31:59
 keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@68:51
 keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<2>) -> void template<type-parameter-0-0>@31:25 for=written:expr@68:51@68:51
 keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=31:57 operator '->'
-keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 rows=7 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 rows=7 unaccounted=2 failed cert=0
+keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 skipped=1 unrecorded=1 text-only=0 through=0
+keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-at=36:36 reason=unknown
 keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=36:72
 keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@68:80
 keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<3>) -> void template<type-parameter-0-0>@36:25 for=written:expr@68:80@68:80
 keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=36:70 operator '->'
-keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 rows=5 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 rows=5 unaccounted=2 failed cert=0
+keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 skipped=1 unrecorded=1 text-only=0 through=0
+keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-at=41:78 reason=unknown
 keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=41:59
 keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@68:109
 keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<4>) -> void template<type-parameter-0-0>@41:25 for=written:expr@68:109@68:109
 keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=41:57 operator '->'
-keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 rows=5 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 rows=5 unaccounted=2 failed cert=0
+keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 skipped=1 unrecorded=1 text-only=0 through=0
+keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-at=46:64 reason=unknown
 keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=46:59
 keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@69:22
 keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<5>) -> void template<type-parameter-0-0>@46:25 for=written:expr@69:22@69:22
 keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=46:57 operator '->'
 keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 rows=6 unaccounted=2 failed cert=0
+keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 fail=sema_typename_nested_not_found at=51:109
 keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 place=written:expr@69:51
 keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0>@51:25 for=written:expr@69:51@69:51
 keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=51:64 operator '->'
 keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-misses=1
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 rows=6 unaccounted=2 failed cert=0
+keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 fail=sema_typename_nested_not_found at=56:109
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 place=written:expr@69:80
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0>@56:25 for=written:expr@69:80@69:80
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=56:97 operator '->'
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-misses=1
-keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 rows=3 unaccounted=3 failed cert=0
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 skipped=3 unrecorded=0 text-only=1 through=0
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-reason=unknown:3
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-at=62:82 reason=unknown
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-at=62:84 reason=unknown
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-at=62:86 reason=unknown
 keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_no_member at=62:63
 keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@69:109
 keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<8>) -> void template<type-parameter-0-0>@62:25 for=written:expr@69:109@69:109
 keys  key=partial:P@24:27<F, 1, void> rows=4 unaccounted=2 failed cert=0
+keys  key=partial:P@24:27<F, 1, void> skipped=0 unrecorded=2 text-only=0 through=0
 keys  key=partial:P@24:27<F, 1, void> fail=sema_member_reference_needs_call at=24:58
 keys  key=partial:P@24:27<F, 1, void> place=written:nns@65:16
 keys  key=partial:P@24:27<F, 1, void> place=unplaced reason=unrecorded-selection
@@ -548,6 +567,7 @@ keys  key=partial:P@24:27<F, 1, void> root[2]=failed
 keys  key=partial:P@24:27<F, 1, void> unaccounted-silent=24:56 operator '->'
 keys  key=partial:P@24:27<F, 1, void> unaccounted-misses=1
 keys  key=partial:P@29:27<F, 2, void> rows=6 unaccounted=2 failed cert=0
+keys  key=partial:P@29:27<F, 2, void> skipped=0 unrecorded=2 text-only=0 through=0
 keys  key=partial:P@29:27<F, 2, void> fail=sema_member_reference_needs_call at=29:58
 keys  key=partial:P@29:27<F, 2, void> place=written:nns@65:31
 keys  key=partial:P@29:27<F, 2, void> place=unplaced reason=unrecorded-selection
@@ -556,7 +576,10 @@ keys  key=partial:P@29:27<F, 2, void> root[1]=2
 keys  key=partial:P@29:27<F, 2, void> root[2]=failed
 keys  key=partial:P@29:27<F, 2, void> unaccounted-silent=29:56 operator '->'
 keys  key=partial:P@29:27<F, 2, void> unaccounted-misses=1
-keys  key=partial:P@34:27<F, 3, void> rows=7 unaccounted=2 failed cert=0
+keys  key=partial:P@34:27<F, 3, void> rows=7 unaccounted=3 failed cert=0
+keys  key=partial:P@34:27<F, 3, void> skipped=1 unrecorded=2 text-only=0 through=0
+keys  key=partial:P@34:27<F, 3, void> skipped-reason=unknown:1
+keys  key=partial:P@34:27<F, 3, void> skipped-at=34:29 reason=unknown
 keys  key=partial:P@34:27<F, 3, void> fail=sema_member_reference_needs_call at=34:71
 keys  key=partial:P@34:27<F, 3, void> place=written:nns@65:46
 keys  key=partial:P@34:27<F, 3, void> place=unplaced reason=unrecorded-selection
@@ -565,7 +588,10 @@ keys  key=partial:P@34:27<F, 3, void> root[1]=3
 keys  key=partial:P@34:27<F, 3, void> root[2]=failed
 keys  key=partial:P@34:27<F, 3, void> unaccounted-silent=34:69 operator '->'
 keys  key=partial:P@34:27<F, 3, void> unaccounted-misses=1
-keys  key=partial:P@39:27<F, 4, void> rows=5 unaccounted=2 failed cert=0
+keys  key=partial:P@39:27<F, 4, void> rows=5 unaccounted=3 failed cert=0
+keys  key=partial:P@39:27<F, 4, void> skipped=1 unrecorded=2 text-only=0 through=0
+keys  key=partial:P@39:27<F, 4, void> skipped-reason=unknown:1
+keys  key=partial:P@39:27<F, 4, void> skipped-at=39:77 reason=unknown
 keys  key=partial:P@39:27<F, 4, void> fail=sema_member_reference_needs_call at=39:58
 keys  key=partial:P@39:27<F, 4, void> place=written:nns@65:61
 keys  key=partial:P@39:27<F, 4, void> place=unplaced reason=unrecorded-selection
@@ -574,7 +600,10 @@ keys  key=partial:P@39:27<F, 4, void> root[1]=4
 keys  key=partial:P@39:27<F, 4, void> root[2]=failed
 keys  key=partial:P@39:27<F, 4, void> unaccounted-silent=39:56 operator '->'
 keys  key=partial:P@39:27<F, 4, void> unaccounted-misses=1
-keys  key=partial:P@44:27<F, 5, void> rows=5 unaccounted=2 failed cert=0
+keys  key=partial:P@44:27<F, 5, void> rows=5 unaccounted=3 failed cert=0
+keys  key=partial:P@44:27<F, 5, void> skipped=1 unrecorded=2 text-only=0 through=0
+keys  key=partial:P@44:27<F, 5, void> skipped-reason=unknown:1
+keys  key=partial:P@44:27<F, 5, void> skipped-at=44:63 reason=unknown
 keys  key=partial:P@44:27<F, 5, void> fail=sema_member_reference_needs_call at=44:58
 keys  key=partial:P@44:27<F, 5, void> not-reached=after-failure at=44:63
 keys  key=partial:P@44:27<F, 5, void> place=written:nns@66:16
@@ -584,7 +613,10 @@ keys  key=partial:P@44:27<F, 5, void> root[1]=5
 keys  key=partial:P@44:27<F, 5, void> root[2]=failed
 keys  key=partial:P@44:27<F, 5, void> unaccounted-silent=44:56 operator '->'
 keys  key=partial:P@44:27<F, 5, void> unaccounted-misses=1
-keys  key=partial:P@49:27<F, 6, void> rows=6 unaccounted=2 failed cert=0
+keys  key=partial:P@49:27<F, 6, void> rows=6 unaccounted=3 failed cert=0
+keys  key=partial:P@49:27<F, 6, void> skipped=1 unrecorded=2 text-only=0 through=0
+keys  key=partial:P@49:27<F, 6, void> skipped-reason=unknown:1
+keys  key=partial:P@49:27<F, 6, void> skipped-at=49:29 reason=unknown
 keys  key=partial:P@49:27<F, 6, void> fail=sema_typename_nested_not_found at=49:108
 keys  key=partial:P@49:27<F, 6, void> place=written:nns@66:31
 keys  key=partial:P@49:27<F, 6, void> place=unplaced reason=unrecorded-selection
@@ -593,7 +625,10 @@ keys  key=partial:P@49:27<F, 6, void> root[1]=6
 keys  key=partial:P@49:27<F, 6, void> root[2]=failed
 keys  key=partial:P@49:27<F, 6, void> unaccounted-silent=49:63 operator '->'
 keys  key=partial:P@49:27<F, 6, void> unaccounted-misses=1
-keys  key=partial:P@54:27<F, 7, void> rows=6 unaccounted=2 failed cert=0
+keys  key=partial:P@54:27<F, 7, void> rows=6 unaccounted=3 failed cert=0
+keys  key=partial:P@54:27<F, 7, void> skipped=1 unrecorded=2 text-only=0 through=0
+keys  key=partial:P@54:27<F, 7, void> skipped-reason=unknown:1
+keys  key=partial:P@54:27<F, 7, void> skipped-at=54:29 reason=unknown
 keys  key=partial:P@54:27<F, 7, void> fail=sema_typename_nested_not_found at=54:108
 keys  key=partial:P@54:27<F, 7, void> place=written:nns@66:46
 keys  key=partial:P@54:27<F, 7, void> place=unplaced reason=unrecorded-selection
@@ -602,7 +637,12 @@ keys  key=partial:P@54:27<F, 7, void> root[1]=7
 keys  key=partial:P@54:27<F, 7, void> root[2]=failed
 keys  key=partial:P@54:27<F, 7, void> unaccounted-silent=54:96 operator '->'
 keys  key=partial:P@54:27<F, 7, void> unaccounted-misses=1
-keys  key=partial:P@60:27<F, 8, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:P@60:27<F, 8, void> rows=3 unaccounted=3 failed cert=0
+keys  key=partial:P@60:27<F, 8, void> skipped=3 unrecorded=0 text-only=1 through=0
+keys  key=partial:P@60:27<F, 8, void> skipped-reason=unknown:3
+keys  key=partial:P@60:27<F, 8, void> skipped-at=60:81 reason=unknown
+keys  key=partial:P@60:27<F, 8, void> skipped-at=60:83 reason=unknown
+keys  key=partial:P@60:27<F, 8, void> skipped-at=60:85 reason=unknown
 keys  key=partial:P@60:27<F, 8, void> fail=sema_no_member at=60:62
 keys  key=partial:P@60:27<F, 8, void> not-reached=after-failure at=60:81
 keys  key=partial:P@60:27<F, 8, void> not-reached=after-failure at=60:85
@@ -613,6 +653,7 @@ keys  key=partial:P@60:27<F, 8, void> root[0]=F
 keys  key=partial:P@60:27<F, 8, void> root[1]=8
 keys  key=partial:P@60:27<F, 8, void> root[2]=failed
 keys  key=sat:C1@25:28<F> rows=4 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C1@25:28<F> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:C1@25:28<F> place=written:concept@67:16
 keys  key=sat:C1@25:28<F> made=spec:25:47-25:49 expr 'sf' -> F::sf@18:22 spec=C1@25:28
 keys  key=sat:C1@25:28<F> made=spec:25:51-25:55 member 'next' -> S::next@17:25 spec=C1@25:28
@@ -620,6 +661,7 @@ keys  key=sat:C1@25:28<F> made=spec:25:55-25:57 operator '->' -> (builtin) spec=
 keys  key=sat:C1@25:28<F> root[0]=requires { }
 keys  key=sat:C1@25:28<F> unaccounted-silent=25:49 operator '->'
 keys  key=sat:C2@30:28<F> rows=6 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C2@30:28<F> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:C2@30:28<F> place=written:concept@67:26
 keys  key=sat:C2@30:28<F> made=spec:30:47-30:49 expr 'sf' -> F::sf@18:22 spec=C2@30:28
 keys  key=sat:C2@30:28<F> made=spec:30:51-30:55 member 'next' -> S::next@17:25 spec=C2@30:28
@@ -629,6 +671,7 @@ keys  key=sat:C2@30:28<F> made=spec:30:61-30:63 operator '->' -> (builtin) spec=
 keys  key=sat:C2@30:28<F> root[0]=requires { }
 keys  key=sat:C2@30:28<F> unaccounted-silent=30:49 operator '->'
 keys  key=sat:C3@35:28<F> rows=7 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C3@35:28<F> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:C3@35:28<F> place=written:concept@67:36
 keys  key=sat:C3@35:28<F> made=spec:35:44-35:46 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C3@35:28 adl-ns= routes=ord(::->dv@13:22)
 keys  key=sat:C3@35:28<F> made=spec:35:53-35:55 operator '->' -> (builtin) spec=C3@35:28 how=builtin routes=none
@@ -638,7 +681,10 @@ keys  key=sat:C3@35:28<F> made=spec:35:64-35:68 member 'size' -> S::size@17:16 s
 keys  key=sat:C3@35:28<F> made=spec:35:69-35:71 operator '->' -> (builtin) spec=C3@35:28 how=builtin routes=none
 keys  key=sat:C3@35:28<F> root[0]=requires { }
 keys  key=sat:C3@35:28<F> unaccounted-silent=35:62 operator '->'
-keys  key=sat:C4@40:28<F> rows=5 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C4@40:28<F> rows=5 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C4@40:28<F> skipped=1 unrecorded=1 text-only=0 through=0
+keys  key=sat:C4@40:28<F> skipped-reason=unknown:1
+keys  key=sat:C4@40:28<F> skipped-at=40:53 reason=unknown
 keys  key=sat:C4@40:28<F> place=written:concept@67:46
 keys  key=sat:C4@40:28<F> made=spec:40:101-40:103 operator '->' -> (builtin) spec=C4@40:28 how=builtin routes=none
 keys  key=sat:C4@40:28<F> made=spec:40:72-40:74 expr 'sf' -> F::sf@18:22 spec=C4@40:28
@@ -647,6 +693,9 @@ keys  key=sat:C4@40:28<F> made=spec:40:92-40:94 expr 'dv' -> dv<F *>@13:22 found
 keys  key=sat:C4@40:28<F> root[0]=requires { }
 keys  key=sat:C4@40:28<F> unaccounted-silent=40:74 operator '->'
 keys  key=sat:C5@45:28<F> rows=5 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C5@45:28<F> skipped=1 unrecorded=1 text-only=0 through=0
+keys  key=sat:C5@45:28<F> skipped-reason=unknown:1
+keys  key=sat:C5@45:28<F> skipped-at=45:56 reason=unknown
 keys  key=sat:C5@45:28<F> place=written:concept@67:56
 keys  key=sat:C5@45:28<F> made=spec:45:47-45:49 expr 'sf' -> F::sf@18:22 spec=C5@45:28
 keys  key=sat:C5@45:28<F> made=spec:45:51-45:55 member 'size' -> S::size@17:16 spec=C5@45:28
@@ -656,6 +705,7 @@ keys  key=sat:C5@45:28<F> root[0]=requires { }
 keys  key=sat:C5@45:28<F> unaccounted-silent=45:49 operator '->'
 keys  key=sat:C5@45:28<F> unaccounted-silent=45:56 operator '+'
 keys  key=sat:C6@50:28<F> rows=5 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C6@50:28<F> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:C6@50:28<F> place=written:concept@67:66
 keys  key=sat:C6@50:28<F> made=spec:50:47-50:49 expr 'sf' -> F::sf@18:22 spec=C6@50:28
 keys  key=sat:C6@50:28<F> made=spec:50:51-50:55 member 'size' -> S::size@17:16 spec=C6@50:28
@@ -665,6 +715,7 @@ keys  key=sat:C6@50:28<F> root[0]=requires { }
 keys  key=sat:C6@50:28<F> root[1]=requires { }
 keys  key=sat:C6@50:28<F> unaccounted-silent=50:49 operator '->'
 keys  key=sat:C7@55:28<F> rows=5 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C7@55:28<F> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:C7@55:28<F> place=written:concept@67:76
 keys  key=sat:C7@55:28<F> made=spec:55:44-55:46 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C7@55:28 adl-ns= routes=ord(::->dv@13:22)
 keys  key=sat:C7@55:28<F> made=spec:55:53-55:55 operator '->' -> (builtin) spec=C7@55:28 how=builtin routes=none
@@ -674,6 +725,11 @@ keys  key=sat:C7@55:28<F> root[0]=requires { }
 keys  key=sat:C7@55:28<F> root[1]=requires { }
 keys  key=sat:C7@55:28<F> unaccounted-silent=55:82 operator '->'
 keys  key=sat:C8@61:28<F> rows=3 unaccounted=3 unsatisfied cert=0
+keys  key=sat:C8@61:28<F> skipped=3 unrecorded=0 text-only=1 through=0
+keys  key=sat:C8@61:28<F> skipped-reason=unknown:3
+keys  key=sat:C8@61:28<F> skipped-at=61:101 reason=unknown
+keys  key=sat:C8@61:28<F> skipped-at=61:103 reason=unknown
+keys  key=sat:C8@61:28<F> skipped-at=61:99 reason=unknown
 keys  key=sat:C8@61:28<F> place=written:concept@67:86
 keys  key=sat:C8@61:28<F> made=spec:61:69-61:71 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C8@61:28 adl-ns= routes=ord(::->dv@13:22)
 keys  key=sat:C8@61:28<F> made=spec:61:78-61:80 operator '->' -> (builtin) spec=C8@61:28 how=builtin routes=none

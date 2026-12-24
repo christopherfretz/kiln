@@ -89,7 +89,7 @@ tests/conformance/cpp.include/pch-template-template-parm-run.cpp unrecorded-sele
 tests/conformance/dcl.ambig.res/sizeof-member-typedef-of-specialization-run.cpp unrecorded-selection=1
 tests/conformance/dcl.array/written-bound-module-run.cpp unrecorded-selection=2
 tests/conformance/dcl.array/written-bound-same-type-run.cpp unrecorded-selection=1
-tests/conformance/dcl.array/zero-length-sfinae.cpp unrecorded-selection=1
+tests/conformance/dcl.array/zero-length-sfinae.cpp unrecorded-selection=2
 tests/conformance/dcl.attr.annotation/lambda-call-operator-members.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/dcl.attr.annotation/lambda-call-operator.cpp unswept:spec-replay=1 unrecorded-selection=194
 tests/conformance/dcl.attr.annotation/templates.cpp unrecorded-selection=1
@@ -233,7 +233,7 @@ tests/conformance/expr.typeid/polymorphic-operand-odr-use-run.cpp unrecorded-sel
 tests/conformance/expr.unary.op/member-pointer-to-specialization-member.cpp unrecorded-selection=2
 tests/conformance/expr.yield/parenthesized-run.cpp unrecorded-selection=33
 tests/conformance/ext.c11.atomic/is-lock-free-integer-pointer-run.cpp unrecorded-selection=34
-tests/conformance/ext.clang.address_space/address-space-subst-conflict-sfinae.cpp unrecorded-selection=2
+tests/conformance/ext.clang.address_space/address-space-subst-conflict-sfinae.cpp unrecorded-selection=3
 tests/conformance/ext.clang.address_space/address-space-types.cpp unrecorded-selection=12
 tests/conformance/ext.complex/libstdcxx-complex-bf16.cpp unrecorded-selection=397
 tests/conformance/ext.gnu.builtins/is-invocable.cpp unrecorded-selection=101
@@ -249,7 +249,7 @@ tests/conformance/ext.gnu.typeof/semantics.cpp unrecorded-selection=16
 tests/conformance/ext.kiln.host_call/host-call-buffers.cpp unswept:spec-replay=1 unrecorded-selection=130
 tests/conformance/ext.vector/dependent-alias.cpp unrecorded-selection=1
 tests/conformance/fn_names/scopes-specializations.cpp unrecorded-selection=1
-tests/conformance/format.functions/libcxx-chrono-format.cpp unswept:spec-replay=6 unrecorded-selection=315
+tests/conformance/format.functions/libcxx-chrono-format.cpp unswept:spec-replay=6 unrecorded-selection=319
 tests/conformance/format.functions/libcxx-format-run.cpp unswept:spec-replay=6 unrecorded-selection=272
 tests/conformance/intro.abstract/p1494-std-observable-checkpoint-run.cpp unrecorded-selection=32
 tests/conformance/lex.phases/p4143-consteval-block-complete-class-context-reflection.cpp unswept:spec-replay=1 unrecorded-selection=205
@@ -581,11 +581,11 @@ tests/conformance/temp.spec.partial.order/pack-of-references-more-specialized.cp
 tests/conformance/temp.spec.partial.order/ttp-deduced-defaults-rebind-run.cpp unrecorded-selection=25
 tests/conformance/temp.spec.partial.order/typed-nttp-more-specialized-than-auto-mirror-run.cpp unrecorded-selection=15
 tests/conformance/temp.spec.partial.order/typed-nttp-more-specialized-than-auto-run.cpp unrecorded-selection=6
-tests/conformance/temp.variadic/alias-pack-expansion-empty.cpp unrecorded-selection=38
+tests/conformance/temp.variadic/alias-pack-expansion-empty.cpp unrecorded-selection=42
 tests/conformance/temp.variadic/alias-pack-of-enclosing-packs.cpp unrecorded-selection=4
-tests/conformance/temp.variadic/expansion-empty-first-pack-checks-other-packs-run.cpp unrecorded-selection=1
+tests/conformance/temp.variadic/expansion-empty-first-pack-checks-other-packs-run.cpp unrecorded-selection=3
 tests/conformance/temp.variadic/p5-member-nttp-pack-expansion.cpp unrecorded-selection=1
-tests/conformance/temp.variadic/p7-empty-pack-skips-non-pack-operand.cpp unrecorded-selection=45
+tests/conformance/temp.variadic/p7-empty-pack-skips-non-pack-operand.cpp unrecorded-selection=47
 tests/conformance/temp.variadic/p7-template-template-pack-member-expansion-run.cpp unrecorded-selection=2
 tests/conformance/temp.variadic/template-template-expansion-own-template.cpp unrecorded-selection=1
 tests/conformance/temp.variadic/template-template-pack-expansion-partial-spec-run.cpp unrecorded-selection=3
@@ -599,7 +599,7 @@ tests/conformance/templates/builtins/builtin.invoke-run.cpp unrecorded-selection
 tests/conformance/templates/builtins/builtin.synthesizes-from-spaceship.cpp unrecorded-selection=29
 tests/conformance/templates/builtins/meta.unary.prop-assignable.cpp unrecorded-selection=1
 tests/conformance/templates/builtins/meta.unary.prop-is-empty-no-unique-address.cpp unrecorded-selection=1
-tests/conformance/templates/class/temp.spec.partial.member-instantiated.cpp unrecorded-selection=6
+tests/conformance/templates/class/temp.spec.partial.member-instantiated.cpp unrecorded-selection=7
 tests/conformance/templates/concepts/temp.constr.fold-expanded.cpp unrecorded-selection=2
 tests/conformance/templates/concepts/temp.spec.partial-constrained-ptr.cpp unrecorded-selection=2
 tests/conformance/templates/concepts/temp.spec.partial-constrained.cpp unrecorded-selection=6
@@ -683,13 +683,13 @@ tests/conformance/written_refs/failed-alias-adl-empty-routes.cpp unrecorded-sele
 tests/conformance/written_refs/failed-alias-adl-ord-routes.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-alias-constrained.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-attempt-access.cpp unrecorded-selection=6
-tests/conformance/written_refs/failed-attempt-arrow-object.cpp unrecorded-selection=38
+tests/conformance/written_refs/failed-attempt-arrow-object.cpp unrecorded-selection=39
 tests/conformance/written_refs/failed-attempt-arrow-recovered.cpp unrecorded-selection=8
 tests/conformance/written_refs/failed-attempt-arrow-splice.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-arrow.cpp unrecorded-selection=53
 tests/conformance/written_refs/failed-attempt-call-arity.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-designator.cpp unrecorded-selection=3
-tests/conformance/written_refs/failed-attempt-root-slots.cpp unrecorded-selection=70
+tests/conformance/written_refs/failed-attempt-root-slots.cpp unrecorded-selection=72
 tests/conformance/written_refs/failed-attempt-single-overload.cpp unrecorded-selection=4
 tests/conformance/written_refs/failed-attempt-sole-auto-arity.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-unusable-found.cpp unrecorded-selection=7
@@ -713,7 +713,7 @@ tests/conformance/written_refs/late-charge-selection.cpp unrecorded-selection=4
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
 tests/conformance/written_refs/operators-udir-class.cpp unrecorded-selection=1
 tests/conformance/written_refs/pseudo-dtor-late-and-arrow-attempt.cpp unrecorded-selection=29
-tests/conformance/written_refs/pseudo-dtor-void-t-attempt.cpp unrecorded-selection=23
+tests/conformance/written_refs/pseudo-dtor-void-t-attempt.cpp unrecorded-selection=27
 tests/conformance/written_refs/qualified-dependent-id-enclosing.cpp unrecorded-selection=1
 tests/conformance/written_refs/qualified-dependent-id-partial.cpp unrecorded-selection=2
 tests/conformance/written_refs/qualified-route-client.cpp unrecorded-selection=2

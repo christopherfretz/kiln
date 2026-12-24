@@ -265,7 +265,10 @@ keys  key=default:VaryU@62:49<void (*)(int)>#1 root[0]=&ua::um
 keys  key=default:VaryU@62:49<void (*)(int, double)>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:VaryU@62:49<void (*)(int, double)>#1 place=written:template@96:3
 keys  key=default:VaryU@62:49<void (*)(int, double)>#1 root[0]=&ub::um
-keys  key=sat:HasVary@45:33<int> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:HasVary@45:33<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:HasVary@45:33<int> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:HasVary@45:33<int> skipped-reason=unknown:1
+keys  key=sat:HasVary@45:33<int> skipped-at=45:63 reason=unknown
 keys  key=sat:HasVary@45:33<int> delegation=default:Vary@44:48<int>#1
 keys  key=sat:HasVary@45:33<int> place=written:concept@48:16
 keys  key=sat:HasVary@45:33<int> root[0]=requires { }

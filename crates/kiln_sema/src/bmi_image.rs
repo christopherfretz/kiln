@@ -312,7 +312,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// or place where they are written) and not by name: an older image can lack
 /// the flag for two parameters of one name, and can hold it for a mere
 /// difference in names.
-pub const IMAGE_VERSION: u32 = 260;
+/// Version 261 (WP-5745) carries what a substitution key skipped
+/// (§18.14.15) and what its certificate leaves out (§18.14.11), behind two
+/// more key flags.
+pub const IMAGE_VERSION: u32 = 261;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
