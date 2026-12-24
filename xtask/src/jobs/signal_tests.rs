@@ -37,6 +37,7 @@ fn probe() {
         return;
     };
     let dir = PathBuf::from(dir);
+    end_with_the_test();
     assert!(super::signals_caught());
     let children = if phase == "tests" { 3 } else { 1 };
     if phase != "between" {
@@ -94,6 +95,19 @@ fn probe() {
     }
     // What `main` does once its command returns.
     let _ = super::finish(|| std::process::ExitCode::SUCCESS);
+}
+
+/// For a probe: it ends once its parent, the test binary, is gone (killed, or
+/// over after a failed test), and takes its children along.
+pub(super) fn end_with_the_test() {
+    let test = std::os::unix::process::parent_id();
+    std::thread::spawn(move || {
+        while std::os::unix::process::parent_id() == test {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        process::kill_live_children_now();
+        std::process::exit(1);
+    });
 }
 
 /// The `$0` of every stub shell, so a pid is only taken for ours.

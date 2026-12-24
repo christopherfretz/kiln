@@ -234,6 +234,13 @@ fn say(args: std::fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr(), "{args}");
 }
 
+/// Prints what [`Pool::failed`] returned. Not with the pool's lock held.
+fn say_warning(warning: Option<String>) {
+    if let Some(line) = warning {
+        say(format_args!("{line}"));
+    }
+}
+
 /// [`say`] on a thread of its own, waiting for it at most 100 ms: the
 /// signal thread must not block on a full stderr pipe.
 fn say_bounded(line: String) {
@@ -352,8 +359,6 @@ struct Pool {
     /// Where the helper takes them: another descriptor, so that
     /// [`Pool::waits_for_a_byte`] can tell its `read` from any other call.
     reader: File,
-    /// When the last token was given back ([`Pool::may_come_round`]).
-    last_back: Mutex<Option<Instant>>,
     settle: Settle,
     state: Mutex<State>,
     /// Workers waiting for a token.
@@ -384,6 +389,8 @@ struct State {
     /// [`Client::release_all`] ran: every byte went back, so tokens dropped
     /// later return nothing and new ones are free (the process is exiting).
     released: bool,
+    /// When it had written them all.
+    given_back: Option<Instant>,
     /// The helper is in (or just back from) a `read` of the path, so it may
     /// hold a byte nobody has accounted for yet.
     reading: bool,
@@ -434,6 +441,7 @@ impl Client {
             broken: false,
             held: Vec::new(),
             released: false,
+            given_back: None,
             reading: false,
         };
         Ok(Self {
@@ -442,7 +450,6 @@ impl Client {
                 channel,
                 file,
                 reader,
-                last_back: Mutex::new(None),
                 settle,
                 state: Mutex::new(state),
                 workers: Condvar::new(),
@@ -485,10 +492,10 @@ impl Client {
             let spawned =
                 std::thread::Builder::new().name("jobserver".into()).spawn(move || helper(&p));
             if let Err(e) = spawned {
-                st.broken = true;
-                say(format_args!(
-                    "xtask: warning: cannot start jobserver helper ({e}); {ONE_AT_A_TIME}"
-                ));
+                let warning = pool.failed(&mut st, format!("cannot start jobserver helper ({e})"));
+                drop(st);
+                say_warning(warning);
+                st = pool.lock();
             }
         }
         pool.helper.notify_one();
@@ -518,8 +525,8 @@ impl Client {
     }
 
     /// Writes every pool byte this process holds (by live tokens, or read
-    /// for waiting workers) back to the job server, and returns how many.
-    /// After it, dropping a token returns nothing and acquiring is free: it
+    /// for waiting workers) back to the job server, and returns how many it
+    /// took. After it, dropping a token returns nothing and acquiring is free: it
     /// is the last act of a process, interrupted or not. Idempotent.
     pub fn release_all(&self) -> usize {
         let Some(pool) = &self.pool else { return 0 };
@@ -531,29 +538,40 @@ impl Client {
             v
         };
         pool.workers.notify_all();
+        let mut returned = 0;
         for &b in &bytes {
-            pool.give_back(b);
+            match pool.give_back(b) {
+                Ok(()) => returned += 1,
+                Err(e) => {
+                    let warning = pool.write_failed(&mut pool.lock(), &e);
+                    if let Some(line) = warning {
+                        // The signal thread comes here too: it must not block.
+                        say_bounded(line);
+                    }
+                }
+            }
         }
-        // From here on the helper begins no `read`. It may be in one, and the
-        // bytes just written back can wake it: the one it takes goes straight
-        // back too, but only if the process lives that long. Wait until it
-        // has, unless it waits in the read for a byte to come and none is on
-        // its way to it (`may_come_round`).
-        let start = Instant::now();
+        // From here on the helper begins no `read`. It may be in one, for a
+        // worker that no longer needs it, and take a byte: one just written
+        // back, or another client's. That byte goes straight back too, but
+        // only if the process lives that long, so an open read is waited for.
+        // The time counts from here, once per process, also where the helper
+        // looks asleep: that look is not proof (`waits_in_read`).
         let mut st = pool.lock();
+        let given_back = *st.given_back.get_or_insert_with(Instant::now);
         while st.reading {
             let limit = match pool.waits_for_a_byte(&st) {
-                Some(true) if !pool.may_come_round() => break,
+                Some(true) => pool.settle.asleep,
                 Some(false) => pool.settle.awake,
-                Some(true) | None => pool.settle.unknown,
+                None => pool.settle.unknown,
             };
-            if start.elapsed() >= limit {
+            if given_back.elapsed() >= limit {
                 break;
             }
             let wait = Duration::from_millis(1);
             st = pool.workers.wait_timeout(st, wait).unwrap_or_else(PoisonError::into_inner).0;
         }
-        bytes.len()
+        returned
     }
 }
 
@@ -564,26 +582,31 @@ impl Pool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns `byte` to the shared pool. A failure (a terminal whose server
-    /// is gone gives EIO) is reported without panicking: this runs in `Drop`
-    /// and on the signal path.
-    fn give_back(&self, byte: u8) {
-        if let Err(e) = (&self.file).write_all(&[byte]) {
-            say(format_args!(
-                "xtask: warning: lost a jobserver token: write to {} failed: {e}",
-                self.path.display()
-            ));
-        }
-        *self.last_back.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    /// Returns `byte` to the shared pool. A terminal whose server is gone
+    /// gives EIO; the caller reports it ([`Pool::write_failed`]).
+    fn give_back(&self, byte: u8) -> std::io::Result<()> {
+        (&self.file).write_all(&[byte])
     }
 
-    /// Whether a token this process gave back a moment ago may still reach its
-    /// own helper. Over a terminal device the server may give it out again; on
-    /// a fifo the helper may take it at once and be held up inside the `read`
-    /// ([`waits_in_read`]).
-    fn may_come_round(&self) -> bool {
-        let last = *self.last_back.lock().unwrap_or_else(PoisonError::into_inner);
-        last.is_some_and(|t| t.elapsed() < self.settle.comes_round)
+    /// The job server failed, as `why` says: the waiting workers take turns
+    /// with the implicit token from now on. The first failure returns the
+    /// warning, which the caller prints once the lock is released
+    /// ([`say_warning`]): a message that blocks must hold up nobody.
+    #[must_use]
+    fn failed(&self, st: &mut State, why: String) -> Option<String> {
+        if std::mem::replace(&mut st.broken, true) {
+            return None;
+        }
+        self.workers.notify_all();
+        Some(format!(
+            "xtask: warning: {why}; going on with the implicit token only, one child at a time"
+        ))
+    }
+
+    #[must_use]
+    fn write_failed(&self, st: &mut State, e: &std::io::Error) -> Option<String> {
+        let path = self.path.display();
+        self.failed(st, format!("lost a jobserver token: write to {path} failed ({e})"))
     }
 
     /// Waits for one token from the job server. The read blocks: with looks
@@ -618,14 +641,19 @@ impl Pool {
     }
 }
 
-/// Whether a thread with these `/proc` files, `stat` and `syscall`, waits in
-/// `read(descriptor, ..)` for a byte to come. `syscall` names the call that a
-/// sleeping thread is in (`<number> <descriptor> <buffer> ..`) and says
-/// `running` for one that has been woken. That alone is not enough: a reader
-/// that has taken its byte can sleep once more before `read` returns (the
-/// access time of a fifo on ext4 is written there). So the state counts too:
-/// waiting for a byte, or for its turn behind another reader of a terminal,
-/// is interruptible (`S`), and waiting for a file system is not (`D`).
+/// Whether a thread with these `/proc` files, `stat` and `syscall`, seems to
+/// wait in `read(descriptor, ..)` for a byte to come. `syscall` names the call
+/// that a sleeping thread is in (`<number> <descriptor> <buffer> ..`) and says
+/// `running` for one that has been woken. A reader that has taken its byte
+/// can sleep once more before `read` returns: on ext4 it may have to write the
+/// fifo's access time. Such a sleep should be uninterruptible (`D`), and the
+/// wait for a byte, or for one's turn behind another reader of a terminal, is
+/// interruptible (`S`), so the state counts too.
+///
+/// Nobody has measured that `D`; `xtask/fixtures/fifo-reader-state.c` looks
+/// for it. Should such a reader show `S`, [`Client::release_all`] still waits
+/// [`Settle::asleep`] for it, and its token is lost only if the file system
+/// holds it up for longer than that.
 #[cfg(target_os = "linux")]
 fn waits_in_read(stat: &str, call: &str, descriptor: i32) -> bool {
     // The state follows the thread's name, which is in parentheses.
@@ -634,25 +662,24 @@ fn waits_in_read(stat: &str, call: &str, descriptor: i32) -> bool {
         && call.split_ascii_whitespace().nth(1) == Some(format!("{descriptor:#x}").as_str())
 }
 
-/// How long [`Client::release_all`] waits for a helper `read` in flight.
+/// How long [`Client::release_all`] waits for a helper `read` that is open.
 #[derive(Clone, Copy, Debug)]
 struct Settle {
-    /// While the helper is known to be awake, or held up with its byte.
+    /// While the helper is seen awake, or held up with its byte.
     awake: Duration,
     /// While the system does not say what the helper does.
     unknown: Duration,
-    /// How long a token given back may take to reach the helper.
-    comes_round: Duration,
+    /// While it looks asleep ([`waits_in_read`]). It may have a byte after
+    /// all, and a token just given back may still reach it: the server of a
+    /// terminal device gives it out again.
+    asleep: Duration,
 }
 
 const SETTLE: Settle = Settle {
     awake: Duration::from_secs(2),
     unknown: Duration::from_millis(200),
-    comes_round: Duration::from_millis(50),
+    asleep: Duration::from_millis(50),
 };
-
-/// What a client without its job server does.
-const ONE_AT_A_TIME: &str = "going on with the implicit token only, one child at a time";
 
 /// Reads one pool byte per request; a byte nobody waits for any more goes
 /// straight back to the pool. After [`Client::release_all`] it reads no more.
@@ -679,15 +706,13 @@ fn helper(pool: &Pool) {
             Ok(byte) => {
                 // Under the lock, so `release_all` sees `reading` clear only
                 // once the byte is back.
-                pool.give_back(byte);
-                pool.workers.notify_all();
-            }
-            Err(e) => {
-                // First, so that a message that blocks holds up nobody. The
-                // waiting workers take turns with the implicit token.
-                st.broken = true;
+                let written = pool.give_back(byte);
+                let warning = written.err().and_then(|e| pool.write_failed(&mut st, &e));
                 pool.workers.notify_all();
                 drop(st);
+                say_warning(warning);
+            }
+            Err(e) => {
                 // A terminal whose server has closed it reads as ended, or
                 // fails (EIO) if the read was waiting; a fifo open read+write
                 // never ends.
@@ -696,10 +721,11 @@ fn helper(pool: &Pool) {
                 } else {
                     e.to_string()
                 };
-                say(format_args!(
-                    "xtask: warning: jobserver read from {} failed ({why}); {ONE_AT_A_TIME}",
-                    pool.path.display()
-                ));
+                let path = pool.path.display();
+                let warning =
+                    pool.failed(&mut st, format!("jobserver read from {path} failed ({why})"));
+                drop(st);
+                say_warning(warning);
                 return;
             }
         }
@@ -828,7 +854,10 @@ impl Drop for Token {
                 } else {
                     // Under the lock: a process that ends meanwhile finds the
                     // byte in `held` or back, never on its way.
-                    pool.give_back(b);
+                    let written = pool.give_back(b);
+                    let warning = written.err().and_then(|e| pool.write_failed(&mut st, &e));
+                    drop(st);
+                    say_warning(warning);
                 }
             }
         }
@@ -1088,7 +1117,7 @@ mod tests {
     pub(super) const PATIENT: Settle = Settle {
         awake: Duration::from_secs(60),
         unknown: Duration::from_secs(60),
-        comes_round: Duration::from_secs(60),
+        asleep: Duration::from_secs(60),
     };
 
     /// Polls for an event of the test. The limit is for a test that fails.
@@ -1107,6 +1136,15 @@ mod tests {
             let st = pool.lock();
             st.reading && pool.waits_for_a_byte(&st) != Some(false)
         });
+    }
+
+    /// A thread of this process sleeps in a `read` or `write` of `descriptor`.
+    #[cfg(target_os = "linux")]
+    pub(super) fn a_thread_waits_on(descriptor: i32) -> bool {
+        std::fs::read_dir("/proc/self/task").unwrap().flatten().any(|t| {
+            let file = |f| std::fs::read_to_string(t.path().join(f)).unwrap_or_default();
+            waits_in_read(&file("stat"), &file("syscall"), descriptor)
+        })
     }
 
     #[test]
@@ -1235,6 +1273,35 @@ mod tests {
         assert!(!waits_in_read(&stat("R"), "running\n", 5));
         assert!(!waits_in_read(&stat("S"), call, 6), "another file");
         assert!(!waits_in_read("", "", 5));
+    }
+
+    /// A process that ends while a token is on its way back must not miss it:
+    /// it is no longer held, so only the lock tells. The write is made to
+    /// wait, by a full fifo.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_token_on_its_way_back_holds_the_lock() {
+        use std::os::fd::AsRawFd as _;
+        let (path, _holder, _rm) = fifo("full", 1);
+        let c = Client::open(&path).unwrap();
+        let _implicit = c.acquire();
+        let token = c.acquire();
+        assert_eq!(token.kind, Kind::Pool(b'+'));
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true);
+        custom_flags(&mut opts, OPEN_FLAGS.unwrap().0);
+        let mut other = opts.open(&path).unwrap();
+        while other.write(&[b'+'; 512]).is_ok() {}
+        while other.write(b"+").is_ok() {}
+        let pool = c.pool.as_ref().unwrap();
+        std::thread::scope(|s| {
+            s.spawn(move || drop(token));
+            wait_until("the write", || a_thread_waits_on(pool.file.as_raw_fd()));
+            let held = pool.state.try_lock().is_err();
+            // A page has to be free before the write goes on.
+            other.read_exact(&mut [0; 8192]).unwrap();
+            assert!(held);
+        });
     }
 
     #[test]

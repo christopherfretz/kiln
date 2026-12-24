@@ -2078,18 +2078,20 @@ it runs alongside:
   - **The helper blocks in `read` on both forms.** With looks now and then,
     clients that block would take every token first. A terminal device is
     shared too: cargo and xtask can wait on it in one run.
-  - xtask does not wait for a helper that waits in the read for a byte to
-    come. Linux says so in `/proc/self/task/<tid>`: `syscall` names the read
-    and the state in `stat` is `S`. The name alone does not say that the helper
-    has no byte: a reader can take its byte and then sleep again inside `read`
-    (on ext4, for the fifo's access time), in state `D`. For a helper that is
-    awake or held up like that xtask waits up to 2 s; where the system does not
-    say, up to 200 ms.
-  - A token that xtask itself gave back a moment ago can still reach its own
-    helper: a fifo has it at once, and the server of a terminal device may give
-    it out again. So on both forms xtask does not end within 50 ms of the last
-    token it gave back while a read is open. Usually the helper gets the token,
-    returns it, and the read is over sooner.
+  - **How long xtask waits for an open read**, on both forms, from the moment
+    it has given everything back: up to 2 s for a helper that is awake, 50 ms
+    for one that looks asleep, and 200 ms where the system does not say. Linux
+    says it in `/proc/self/task/<tid>`: `syscall` names the read and the state
+    in `stat` is `S`. So an empty pool delays the end by 50 ms, once per
+    process, and an end without an open read is not delayed.
+  - The 50 ms are there because "looks asleep" does not prove that the helper
+    gets no token. The server of a terminal device can give out again the one
+    that xtask just gave back, and another client of a fifo can give one back.
+    A reader can also take its byte and then sleep again inside `read` (on
+    ext4, for the fifo's access time). That sleep should show as state `D`,
+    but this has not been measured (`xtask/fixtures/fifo-reader-state.c`
+    looks for it). If it can show as `S`, a token is lost only when the file
+    system holds the helper up for more than those 50 ms.
   - **A small window stays open on both forms:** a token can come in between
     that check and the end of the process, and the sleeping read then takes it.
     Closing it needs a read that can be cancelled, which `std` does not have.
@@ -2205,9 +2207,9 @@ it runs alongside:
   is printed), `-j` alone bounds the parallelism exactly as without a
   jobserver.
 - **A job server that goes away later (WP-5979)** does not free the
-  parallelism. When a read fails, xtask warns once and goes on with the
-  implicit token only: workers that wait, and later ones, take turns with it,
-  one child at a time. Children that already run keep their tokens until they
+  parallelism. When a read or a write fails, xtask warns once and goes on
+  with the implicit token only: workers that wait, and later ones, take turns
+  with it, one child at a time. Children that already run keep their tokens until they
   end. A terminal device whose server has closed it gives such a read error
   (end of file, or EIO for a read that was waiting); a fifo opened read+write
   never does in practice, and the rule is the same.
@@ -3461,8 +3463,10 @@ or infrastructure error. Parse errors name their line.
   which only the test build reads) until the end of the process has begun and
   the test says so. The command returns or panics. The token must be back once
   the process is gone, over a fifo and over a terminal device. Also: SIGTERM
-  during that wait, a hang-up with a dead stderr, a token just given back
-  (both forms), and an empty pool, which must not delay the end.
+  during that wait, a hang-up (one warning, also with a dead or a full
+  stderr), a token that another client of a fifo gives back or that a terminal
+  device's server gives out again, and an empty pool, which must not delay the
+  end by more than the 50 ms.
 - `xtask/src/jobs/signal_tests.rs` (WP-1436, "Jobserver", Signals): each
   test re-executes the test binary as a probe with a 4-token fifo and `sh`
   stub children in one phase, sends the signal, and asserts the probe died
