@@ -99,6 +99,18 @@ struct ALIGNED(64) Ordinary;
 struct F4 { friend struct ALIGNED(128) Ordinary; };
 struct Ordinary { char c; int i; };
 CHECK(Ordinary, 64, 64);
+// The rule for templates is not applied to one: a friend's attributes are lost
+// when an earlier declaration has some. clang: 5, 1, and 64 with `i` at 4;
+// g++: 64, and `i` at 1.
+struct PACKED OrdinaryPacked;
+struct F6 { friend struct ALIGNED(64) OrdinaryPacked; };
+struct OrdinaryPacked { char c; int i; };
+CHECK(OrdinaryPacked, 5, 1);
+struct ALIGNED(64) OrdinaryAligned;
+struct F7 { friend struct PACKED OrdinaryAligned; };
+struct OrdinaryAligned { char c; int i; };
+CHECK(OrdinaryAligned, 64, 64);
+static_assert(__builtin_offsetof(OrdinaryAligned, i) == 4);
 
 // A friend declaration after the definition, which has an attribute or stands
 // at namespace scope, changes nothing. clang: 16 with `i` at 4, and 8, 4;
