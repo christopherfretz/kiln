@@ -4,6 +4,9 @@
 // candidate, a constraint is not satisfied, and a type trait answers false
 // (WP-5869). Forms that create no such object stay valid.
 //@ std: c++20
+namespace std {
+class type_info;
+}
 struct Z {
   Z();
   Z(const Z &);
@@ -44,6 +47,7 @@ template <class S> concept Member = requires(S s) { Aggregate{s}; };
 template <class S> concept Sizeof = requires(S s, Z &z) { sizeof(z = s); };
 template <class S> concept Noexcept = requires(S s) { noexcept(ref(s)); };
 template <class S> concept Decltype = requires { typename Type<decltype(ref(S()))>; };
+template <class S> concept Typeid = requires(S s) { typeid(ref(s)); };
 template <class S> concept Value = requires(S s) { val(s); };
 template <class S> concept Cast = requires(S s) { static_cast<Z>(s); };
 template <class S> concept CStyleCast = requires(S s) { (Z)s; };
@@ -59,6 +63,7 @@ static_assert(!Member<W>);
 static_assert(!Sizeof<W>);
 static_assert(!Noexcept<W>);
 static_assert(!Decltype<W>);
+static_assert(!Typeid<W>);
 static_assert(!Value<W>);
 static_assert(!Cast<W>);
 static_assert(!CStyleCast<W>);
@@ -75,6 +80,7 @@ static_assert(Member<ToRef> && Member<ToDerived>);
 static_assert(Sizeof<ToRef> && Sizeof<ToDerived>);
 static_assert(Noexcept<ToRef> && Noexcept<ToDerived>);
 static_assert(Decltype<ToRef> && Decltype<ToDerived>);
+static_assert(Typeid<ToRef> && Typeid<ToDerived>);
 
 // Type traits.
 static_assert(!__is_assignable(Z &, W));
