@@ -1797,8 +1797,11 @@ whether one is.
   member and that clang does not call trivially copyable. libstdc++'s
   `std::function` stores a trivially copyable callable in place and any
   other on the heap, and inline functions of objects from different
-  compilers share that choice (WP-5832; tests
-  `class.prop/trivially-copyable-closure{,-function-run}.cpp`).
+  compilers share that choice. The answer does not depend on an earlier
+  question that declared the operator. One closure type still differs from
+  clang and g++, as before: a captured `const` object of a class with a
+  non-trivial copy assignment operator (WP-6272). WP-5832; tests
+  `class.prop/trivially-copyable-closure{,-order,-function-run}.cpp`.
 - **Trivial** (`is_trivial_class`, `__is_trivial`): trivially copyable and
   one or more eligible default constructors, all trivial. Whether the
   implicit default constructor is deleted ([class.default.ctor]/2: a
