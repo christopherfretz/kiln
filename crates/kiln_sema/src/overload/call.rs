@@ -402,13 +402,14 @@ impl Sema<'_, '_> {
         } else {
             if let Some(f) = facts.filter(|_| protocol) {
                 let at = self.ast.exprs.get(named).loc();
-                let args = (0..args.len())
-                    .map(|i| (!braced.get(i).is_some_and(Option::is_some)).then_some(args[i]));
+                let is_braced = |i: usize| braced.get(i).is_some_and(Option::is_some);
+                let args: Vec<ExprId> =
+                    (0..args.len()).filter(|&i| !is_braced(i)).map(|i| args[i]).collect();
                 let found = vec![(name, f.found)];
                 self.keep_call_lookup(
                     name,
                     at,
-                    args,
+                    &args,
                     (f.assoc, f.decls, f.flags),
                     found,
                     Vec::new(),

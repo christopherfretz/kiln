@@ -38,8 +38,10 @@ pub(crate) struct CallLookup {
     loc: Loc,
     /// The operator as written, or the called name.
     name: DeclName,
-    /// The operands without implicit conversions; `None` for a braced list
-    /// and for an overloaded name, which the resolution replaces.
+    /// The operands without implicit conversions; `None` for an overloaded
+    /// name, which the resolution replaces. A braced list, which only the
+    /// right side of an assignment operator can be, is left out here and by
+    /// the row: argument-dependent lookup does not see it.
     operands: Vec<Option<ExprId>>,
     /// The associated set argument-dependent lookup searched.
     pub assoc: AssocSet,
@@ -105,17 +107,17 @@ impl Sema<'_, '_> {
     }
 
     /// Keeps the lookups of the resolution of `name` at `loc` applied to
-    /// `args` (`None`: a braced list) for its row.
+    /// `args`, braced lists left out, for its row.
     pub(crate) fn keep_call_lookup(
         &mut self,
         name: DeclName,
         loc: Loc,
-        args: impl Iterator<Item = Option<ExprId>>,
+        args: &[ExprId],
         (assoc, decls, flags): (AssocSet, usize, u8),
         adl: Vec<(DeclName, Vec<Cand>)>,
         ordinary: Vec<Cand>,
     ) {
-        let operands = args.map(|a| a.and_then(|e| self.lookup_operand(e))).collect();
+        let operands = args.iter().map(|&e| self.lookup_operand(e)).collect();
         self.written_walk_prov.call_lookups.push(Arc::new(CallLookup {
             depth: self.inst.stack.len(),
             loc,
@@ -316,13 +318,12 @@ mod tests {
             let (y, z) = (operand(QualType::INT, 3), operand(QualType::INT, 4));
             let overloaded = operand(QualType::OVERLOAD, 5);
             let minus = DeclName::operator(OO::Minus);
-            let mut keep = |operands: &[Option<ExprId>]| {
+            let mut keep = |operands: &[ExprId]| {
                 let facts = (AssocSet::default(), 0, 0);
-                let operands = operands.iter().copied();
                 s.keep_call_lookup(minus, loc, operands, facts, Vec::new(), Vec::new());
             };
-            keep(&[None, Some(y)]);
-            keep(&[Some(x)]);
+            keep(&[overloaded, y]);
+            keep(&[x]);
             // The number of operands of the record found.
             let found =
                 |args: &[ExprId]| s.kept_call_lookup(minus, loc, args).map(|l| l.operands.len());

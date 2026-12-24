@@ -547,9 +547,7 @@ impl Sema<'_, '_> {
                     .map(|(&e, _)| e)
                     .collect();
                 if self.records_written_refs() && !self.is_c() {
-                    let braced = |i: usize| brs[i].is_some();
-                    let args = (0..nargs).map(|i| (!braced(i)).then_some(ops[i]));
-                    self.oper_adl_recorded([Some(op), extra], &adl_args, args, loc, &mut fns);
+                    self.oper_adl_recorded([Some(op), extra], &adl_args, loc, &mut fns);
                 } else {
                     for name in [Some(op), extra].into_iter().flatten() {
                         self.adl_lookup_dn(DeclName::operator(name), &adl_args, loc, &mut fns);
@@ -578,7 +576,6 @@ impl Sema<'_, '_> {
         &mut self,
         names: [Option<OO>; 2],
         adl_args: &[ExprId],
-        args: impl Iterator<Item = Option<ExprId>>,
         loc: Loc,
         fns: &mut Vec<(DeclId, DeclId)>,
     ) {
@@ -604,7 +601,7 @@ impl Sema<'_, '_> {
         self.keep_call_lookup(
             DeclName::operator(op),
             loc,
-            args,
+            adl_args,
             (assoc, decls, flags),
             lists,
             ordinary,
