@@ -1,0 +1,60 @@
+k0 static int a = id(k); const int k = 1;
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=dynamic;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=dynamic;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+k1 static G a{}; const int k = 1;
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+k2 static G a{}; int use() { return a.f; } const int k = 1;
+  22 pin-93c1f65b:  22 main-27ffcc88e:  22 release:  19 pin-93c1f65b:  19 main-27ffcc88e:  19 release:
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+k3 inline G a{}; const int k = 1;
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=1  clang++-19 start=1
+k4 namespace { G a{}; } const int k = 1;
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+k5 G a{}; const int k = 1;
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=dynamic;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=dynamic;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+k6 static G a[2]{}; const int k = 1;
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+k7 static H a{}; const int k = 1;
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+e0 static int a = e(); constexpr int e() { return 7; }
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=dynamic;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=dynamic;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+e1 static G a{}; constexpr int e() { return 7; }
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+e2 static G a{}; int use() { return a.f; } constexpr int e() { 
+  22 pin-93c1f65b:  22 main-27ffcc88e:  22 release:  19 pin-93c1f65b:  19 main-27ffcc88e:  19 release:
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+e3 inline G a{}; constexpr int e() { return 7; }
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=1  clang++-19 start=1
+e4 namespace { G a{}; } constexpr int e() { return 7; }
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+e5 G a{}; constexpr int e() { return 7; }
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=dynamic;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=dynamic;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+e6 static G a[2]{}; constexpr int e() { return 7; }
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+e7 static H a{}; constexpr int e() { return 7; }
+  22 pin-93c1f65b:static-init=constant;  22 main-27ffcc88e:static-init=constant;  22 release:static-init=early-static;  19 pin-93c1f65b:static-init=constant;  19 main-27ffcc88e:static-init=constant;  19 release:static-init=early-static;
+  g++-13 start=1  g++-14 start=1  clang++-22 start=2  clang++-19 start=2
+k2 22 pin-93c1f65b static-init=constant;
+k2 22 main-27ffcc88e static-init=constant;
+k2 22 release static-init=early-static;
+k2 19 pin-93c1f65b static-init=constant;
+k2 19 main-27ffcc88e static-init=constant;
+k2 19 release static-init=early-static;
+e2 22 pin-93c1f65b static-init=constant;
+e2 22 main-27ffcc88e static-init=constant;
+e2 22 release static-init=early-static;
+e2 19 pin-93c1f65b static-init=constant;
+e2 19 main-27ffcc88e static-init=constant;
+e2 19 release static-init=early-static;

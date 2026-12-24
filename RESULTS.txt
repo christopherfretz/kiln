@@ -1,0 +1,135 @@
+== 1static
+  22 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  22 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  19 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  19 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  obj kiln -O0: var=none calls-e=0
+  obj g++-13 -O0: var=a, calls-e=1
+  obj g++-14 -O0: var=a, calls-e=1
+  obj clang++-22 -O0: var=a, calls-e=1
+  obj clang++-19 -O0: var=a, calls-e=1
+  obj kiln -O2: var=none calls-e=0
+  obj g++-13 -O2: var=none calls-e=1
+  obj g++-14 -O2: var=none calls-e=1
+  obj clang++-22 -O2: var=none calls-e=1
+  obj clang++-19 -O2: var=none calls-e=1
+== 2inline
+  22 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  22 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  19 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  19 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  obj kiln -O0: var=none calls-e=0
+  obj g++-13 -O0: var=a, calls-e=1
+  obj g++-14 -O0: var=a, calls-e=1
+  obj clang++-22 -O0: var=DW.ref.__gxx_personality_v0,GCC_except_table0,a, calls-e=1
+  obj clang++-19 -O0: var=DW.ref.__gxx_personality_v0,GCC_except_table0,a, calls-e=1
+  obj kiln -O2: var=none calls-e=0
+  obj g++-13 -O2: var=a, calls-e=1
+  obj g++-14 -O2: var=a, calls-e=1
+  obj clang++-22 -O2: var=DW.ref.__gxx_personality_v0,GCC_except_table0,a, calls-e=1
+  obj clang++-19 -O2: var=DW.ref.__gxx_personality_v0,GCC_except_table0,a, calls-e=1
+== 3member
+  22 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  22 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  19 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  19 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  obj kiln -O0: var=none calls-e=0
+  obj g++-13 -O0: var=W::a, calls-e=1
+  obj g++-14 -O0: var=W::a, calls-e=1
+  obj clang++-22 -O0: var=DW.ref.__gxx_personality_v0,GCC_except_table0,W::a, calls-e=1
+  obj clang++-19 -O0: var=DW.ref.__gxx_personality_v0,GCC_except_table0,W::a, calls-e=1
+  obj kiln -O2: var=none calls-e=0
+  obj g++-13 -O2: var=W::a, calls-e=1
+  obj g++-14 -O2: var=W::a, calls-e=1
+  obj clang++-22 -O2: var=DW.ref.__gxx_personality_v0,GCC_except_table0,W::a, calls-e=1
+  obj clang++-19 -O2: var=DW.ref.__gxx_personality_v0,GCC_except_table0,W::a, calls-e=1
+== 4unnamed
+  22 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  22 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  19 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  19 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  obj kiln -O0: var=none calls-e=0
+  obj g++-13 -O0: var=namespace)::a, calls-e=1
+  obj g++-14 -O0: var=namespace)::a, calls-e=1
+  obj clang++-22 -O0: var=namespace)::a, calls-e=1
+  obj clang++-19 -O0: var=namespace)::a, calls-e=1
+  obj kiln -O2: var=none calls-e=0
+  obj g++-13 -O2: var=none calls-e=1
+  obj g++-14 -O2: var=none calls-e=1
+  obj clang++-22 -O2: var=none calls-e=1
+  obj clang++-19 -O2: var=none calls-e=1
+== 5array
+  22 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  22 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  19 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  19 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  obj kiln -O0: var=none calls-e=0
+  obj g++-13 -O0: var=a, calls-e=1
+  obj g++-14 -O0: var=a, calls-e=1
+  obj clang++-22 -O0: var=a, calls-e=1
+  obj clang++-19 -O0: var=a, calls-e=1
+  obj kiln -O2: var=none calls-e=0
+  obj g++-13 -O2: var=a, calls-e=1
+  obj g++-14 -O2: var=a, calls-e=1
+  obj clang++-22 -O2: var=none calls-e=1
+  obj clang++-19 -O2: var=none calls-e=1
+== 6nested
+  22 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  22 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  19 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  19 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  obj kiln -O0: var=none calls-e=0
+  obj g++-13 -O0: var=a, calls-e=1
+  obj g++-14 -O0: var=a, calls-e=1
+  obj clang++-22 -O0: var=a, calls-e=1
+  obj clang++-19 -O0: var=a, calls-e=1
+  obj kiln -O2: var=none calls-e=0
+  obj g++-13 -O2: var=none calls-e=1
+  obj g++-14 -O2: var=none calls-e=1
+  obj clang++-22 -O2: var=none calls-e=1
+  obj clang++-19 -O2: var=none calls-e=1
+== 7ref
+  22 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  22 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  19 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  19 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  obj kiln -O0: var=none calls-e=0
+  obj g++-13 -O0: var=a,a, calls-e=1
+  obj g++-14 -O0: var=a,a, calls-e=1
+  obj clang++-22 -O0: var=a,a, calls-e=1
+  obj clang++-19 -O0: var=a,a, calls-e=1
+  obj kiln -O2: var=none calls-e=0
+  obj g++-13 -O2: var=a, calls-e=1
+  obj g++-14 -O2: var=a, calls-e=1
+  obj clang++-22 -O2: var=none calls-e=1
+  obj clang++-19 -O2: var=none calls-e=1
+== 8used
+  22 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  22 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  19 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  19 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  obj kiln -O0: var=a, calls-e=1
+  obj g++-13 -O0: var=a, calls-e=1
+  obj g++-14 -O0: var=a, calls-e=1
+  obj clang++-22 -O0: var=a, calls-e=1
+  obj clang++-19 -O0: var=a, calls-e=1
+  obj kiln -O2: var=_ZL1a.0, calls-e=1
+  obj g++-13 -O2: var=a, calls-e=1
+  obj g++-14 -O2: var=a, calls-e=1
+  obj clang++-22 -O2: var=_ZL1a.0, calls-e=1
+  obj clang++-19 -O2: var=_ZL1a.0, calls-e=1
+== 9extern
+  22 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  22 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  19 pin-93c1f65b: static-init=dynamic static-destroy=trivial;
+  19 main-27ffcc88e: static-init=dynamic static-destroy=trivial;
+  obj kiln -O0: var=a, calls-e=1
+  obj g++-13 -O0: var=a, calls-e=1
+  obj g++-14 -O0: var=a, calls-e=1
+  obj clang++-22 -O0: var=a, calls-e=1
+  obj clang++-19 -O0: var=a, calls-e=1
+  obj kiln -O2: var=a, calls-e=1
+  obj g++-13 -O2: var=a, calls-e=1
+  obj g++-14 -O2: var=a, calls-e=1
+  obj clang++-22 -O2: var=a, calls-e=1
+  obj clang++-19 -O2: var=a, calls-e=1
