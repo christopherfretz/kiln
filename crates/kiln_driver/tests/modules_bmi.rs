@@ -2116,8 +2116,9 @@ fn kind2_declaration_image_fallback() {
 /// The source capsule remains usable when its declaration image is older:
 /// also the version 225 of a kiln that had the same layout and another
 /// lookup for a template's defaulted comparison (WP-5557), 231, the last
-/// version without definition-only routes (WP-5764), and 238, the last one
-/// whose key accounts lack the charge of a bare missing place (WP-5838).
+/// version without definition-only routes (WP-5764), 238, the last one whose
+/// key accounts lack the charge of a bare missing place (WP-5838), and 249,
+/// whose keys lack the place of a completion no type names (WP-5819).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2125,7 +2126,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, 238, version - 1] {
+    for older in [225, 231, 238, 249, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();

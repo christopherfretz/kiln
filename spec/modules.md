@@ -6278,7 +6278,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 231 (WP-5557) requires a template's defaulted comparisons to use
+**Versioning and the fingerprint.** Version 251 (WP-5819) has the layout of
+version 249. The choice of a completion that no type names has a place in it
+(spec/ast.md §18.14.12); an older image can hold the key of valid code without
+one, which the self-check of a dump rejects. Version 249 (WP-5838) has the layout
+of version 238 and charges a key without a place in its account. Version 231 (WP-5557) requires a template's defaulted comparisons to use
 the operators unqualified lookup finds at the `= default`, with the layout
 of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after

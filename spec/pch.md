@@ -696,7 +696,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
 | written-reference enum fact evidence | `2` since WP-5111, present in C++ | extent and key accounting for reads of enum size, alignment, underlying and promoted types (spec/ast.md §18.14.11) |
 | written-reference folded operand coverage | `1` since WP-5244, present in C++ | marks dependent names inside instantiation-dependent arguments omitted from later substitution (spec/ast.md §18.19) |
-| written-reference unplaced key charges | `1` since WP-5838, present in C++ | the account of a key with a bare missing place is charged by one (spec/ast.md §18.14.12) |
+| written-reference unplaced key charges | `2` since WP-5819 (`1` in WP-5838), present in C++ | the account of a key with a bare missing place is charged by one, and a completion no type names has a place, so its key is not charged (spec/ast.md §18.14.12) |
 | written-reference completion places | `omitted for testing` since WP-5819, present in C++ only with `-fkiln-omit-completion-places-for-testing` | keys whose places the option took away (spec/driver.md "Omitted completion places") |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |

@@ -587,6 +587,49 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5819: a producer with policy `1` (WP-5838) has no place for the
+    /// completion of `++p`, so its prefix is replayed, even with
+    /// `-fno-validate-pch`. The testing option writes such keys: without its
+    /// component and with the current policy, they are what is read.
+    #[test]
+    fn unplaced_completions_of_an_older_policy_replay() {
+        let d = scratch("unplaced-completions-older-policy");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> struct F;\n\
+             template<class R> struct F<R()> { int x; };\n\
+             inline void g(F<void()> *p) { ++p; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        let omit = "-fkiln-omit-completion-places-for-testing";
+        ok(&d, &["-std=c++20", written, omit, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_identity_component(&pch, "written-reference completion places", None);
+        let name = "written-reference unplaced key charges";
+        for (value, why, placed) in [
+            ("2", USED, false),
+            ("1", "not used: written-reference unplaced key charges differ", true),
+        ] {
+            let bytes = with_identity_component(&old, name, Some(value));
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            for validate in [&[][..], &["-Xclang", "-fno-validate-pch"]] {
+                let census = [validate, &[written, "-fkiln-dump-written-ref-census"]].concat();
+                let o = ok(&d, &consume(&census));
+                assert_eq!(note(&o), why);
+                let bare = o.stdout.contains("census-place-incomplete unplaced 1\n");
+                assert_eq!(bare, !placed, "{}", o.stdout);
+                if placed {
+                    let dump = [validate, &[written, "-fkiln-dump-written-refs"]].concat();
+                    let o = ok(&d, &consume(&dump));
+                    assert_eq!(note(&o), why);
+                    assert!(o.stdout.contains("place=tokenless:type-query@"), "{}", o.stdout);
+                }
+            }
+        }
+    }
+
     /// WP-4626: carry the deferred lookup and replay an old producer's prefix.
     #[test]
     fn dependent_type_member_pattern_in_pch() {

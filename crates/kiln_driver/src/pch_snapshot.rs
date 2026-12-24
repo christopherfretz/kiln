@@ -822,9 +822,11 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
-/// The producer charged the account of a key with a bare missing place (WP-5838).
+/// The producer charged the account of a key with a bare missing place
+/// (WP-5838), and gave a completion that no type names a place, which it
+/// neither charges nor leaves bare (`2`, WP-5819).
 const UNPLACED_CHARGES: &str = "written-reference unplaced key charges";
-const UNPLACED_CHARGE_POLICY: &str = "1";
+const UNPLACED_CHARGE_POLICY: &str = "2";
 
 /// The producer ran with `-fkiln-omit-completion-places-for-testing`
 /// (WP-5819), whose keys lack places. Only such a producer has the
@@ -2659,11 +2661,13 @@ mod tests {
         let std = crate::toolchain::LangStd::parse("c++20").unwrap();
         let mut current = id(BASE);
         assert_eq!(cxx_policy_difference(&current, std), None);
+        let differ = Some("written-reference unplaced key charges differ");
+        // WP-5838's value: the places of WP-5819 are missing.
+        let charges = current.iter_mut().find(|(name, _)| name == UNPLACED_CHARGES).unwrap();
+        "1".clone_into(&mut charges.1);
+        assert_eq!(cxx_policy_difference(&current, std), differ);
         current.retain(|(name, _)| name != UNPLACED_CHARGES);
-        assert_eq!(
-            cxx_policy_difference(&current, std),
-            Some("written-reference unplaced key charges differ"),
-        );
+        assert_eq!(cxx_policy_difference(&current, std), differ);
     }
 
     fn with<'a>(extra: &[&'a str]) -> Vec<&'a str> {

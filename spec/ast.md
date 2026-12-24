@@ -23568,8 +23568,11 @@ special-member, type-trait, and partial-specialization match attempts:
   Keys of other kinds make no row there and keep the place of the enclosing
   construct. In an instantiation the row is the specialization's, so each
   specialization has its own. Pointer `+`, `-`, `+=`, `-=` and a comparison
-  of pointers still refuse the choice as `unswept:hook`. A completion no
-  site places stays `Unplaced`, a defect. The hidden
+  of pointers still refuse the choice as `unswept:hook`. A PCH snapshot or a
+  module image from before WP-5819 can hold the key without its place: the
+  snapshot is processed again (spec/pch.md "Identity"), and the source of a
+  module whose image is older than version 251 is replayed (spec/modules.md
+  §11.11). A completion no site places stays `Unplaced`, a defect. The hidden
   `-fkiln-omit-completion-places-for-testing` (spec/driver.md) makes such a
   key on purpose.
 - **Places of the other key kinds (WP-4981):** an `Alias`, `DefaultArg`,

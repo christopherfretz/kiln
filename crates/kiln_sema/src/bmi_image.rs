@@ -302,7 +302,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// of a bare missing place in its key's account (spec/ast.md §18.14.12). An
 /// older image can hold such a key with an account of zero, which is malformed
 /// here: its source capsule is replayed instead.
-pub const IMAGE_VERSION: u32 = 249;
+/// Version 251 (WP-5819) has the layout of version 249. In it, a choice made by
+/// a completion that no type names (`++p`, `p[1]`) has a place, so the bare
+/// missing place of a key is a defect. An older image can hold such a key for
+/// valid code, which the self-check of a dump rejects: its source capsule is
+/// replayed instead.
+pub const IMAGE_VERSION: u32 = 251;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

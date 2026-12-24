@@ -538,3 +538,62 @@ fn the_testing_option_is_part_of_the_stored_identity() {
         }
     }
 }
+
+/// An image of version 249 (WP-5838's) holds the keys of these completions
+/// without a place, on which the self-check of a dump stops. It is refused by
+/// its number, and the module is replayed from its source with every place.
+/// The testing option writes such an image: without its fingerprint field and
+/// with the current number, the old keys are what is read.
+#[test]
+fn an_image_without_completion_places_is_replayed() {
+    use kiln_pp::bmi;
+    let dir = scratch("completion_places_older_image");
+    let path = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let (unit, user, pcm) = (path("m.cppm"), path("use.cpp"), path("m.pcm"));
+    std::fs::write(
+        &unit,
+        "export module m;\n\
+         export template <class F> struct uf;\n\
+         template <class A> struct uf<A *> { int x; };\n\
+         export inline int f(uf<int *> *p) { ++p; return p[1].x; }\n",
+    )
+    .unwrap();
+    std::fs::write(&user, "import m;\nint g(uf<int *> *p) { return f(p); }\n").unwrap();
+    let import = format!("-fmodule-file=m={pcm}");
+    let current = kiln_sema::MODULE_IMAGE_VERSION;
+    let replayed =
+        format!("replayed 'm': its declaration image version is 249, expected {current}");
+    for level in LEVELS {
+        let compat = format!("-fclang-compat={level}");
+        let run =
+            |args: &[&str]| kiln(&[&[&compat, DUMP[1], "-fkiln-bmi-image", "-v"], args].concat());
+        let read = || run(&[DUMP[0], DUMP[2], &import, &user]);
+        let made = run(&["--precompile", &unit, "-o", &pcm]);
+        assert!(made.ok, "{level}: {}", made.stderr);
+        let want = read();
+        assert!(want.ok && bare(&want.stdout).is_none(), "{level}: {}", want.stderr);
+
+        let made = run(&[OMIT, "--precompile", &unit, "-o", &pcm]);
+        assert!(made.ok, "{level}: {}", made.stderr);
+        let mut older = bmi::read_file(pcm.as_ref()).unwrap();
+        older.fingerprint.retain(|(name, _)| name != "completion-places");
+        for version in [current, 249] {
+            let image = older.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+            image.bytes[..4].copy_from_slice(&version.to_le_bytes());
+            std::fs::write(&pcm, bmi::write(&older)).unwrap();
+            let (o, plain) = (read(), run(&[DUMP[0], &import, &user]));
+            assert!(plain.ok, "{level} {version}: {}", plain.stderr);
+            if version == current {
+                assert!(bare(&o.stdout).is_some(), "{level}: {}", o.stdout);
+                assert!(o.stderr.contains("is marked PLACE_INCOMPLETE (unplaced)"));
+                continue;
+            }
+            for o in [&o, &plain] {
+                assert!(o.ok && o.stderr.contains(&replayed), "{level}: {}", o.stderr);
+            }
+            assert!(positions(&o.stdout).iter().any(|l| l.contains("place=tokenless:type-query")));
+            assert_eq!(positions(&o.stdout), positions(&want.stdout), "{level}");
+            assert_eq!(accounts(&o.stdout), accounts(&want.stdout), "{level}");
+        }
+    }
+}
