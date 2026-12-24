@@ -1260,13 +1260,15 @@ translation unit that fails costs about what it costs clang:
   later declaration of the enclosing namespace, at namespace or at block
   scope (`is_block_entity_of_inline_ns`), declares another entity, and a name
   that finds both is ambiguous, as in clang and GCC. This is so too after the
-  inline namespace has declared its entity at namespace scope as well: a
-  block-scope declaration in a function template then still declares the
-  enclosing namespace's entity, where clang redeclares the inline
-  namespace's, and an enumerator conflicts with the enclosing namespace's own
-  function, which clang does not find (docs/status/deviations.md). An entity
-  first declared in a block of any other namespace is not meant, nor one that
-  the enclosing namespace itself has declared at namespace scope: the
+  inline namespace has declared its entity at namespace scope as well, and an
+  enumerator then conflicts with the enclosing namespace's own function, which
+  clang does not find. In a template and its instantiations, though, a
+  block-scope declaration redeclares the inline namespace's entity if that has
+  C language linkage, as in clang; with C++ language linkage it declares the
+  enclosing namespace's own, where clang redeclares a definition of the inline
+  namespace in an earlier part of the namespace (docs/status/deviations.md).
+  An entity first declared in a block of any other namespace is not meant, nor
+  one that the enclosing namespace itself has declared at namespace scope: the
   `extern "C"` declarations of one name declare one entity, whatever
   namespace each is in ([dcl.link]/6), so its first declaration can be in a
   block of an unrelated namespace, and a block-scope declaration redeclares

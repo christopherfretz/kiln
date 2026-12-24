@@ -4804,7 +4804,9 @@ impl Sema<'_, '_> {
     /// namespace each is in ([dcl.link]/6), so the first one can be in a block
     /// of any namespace: one that is not in the set does not count, and
     /// neither does the first one if `ns` has the declaration `d` of its own
-    /// outside a block (WP-6270).
+    /// outside a block (WP-6270). In a template and its instantiations, a
+    /// block-scope declaration also redeclares an `extern "C"` one of the
+    /// inline namespace itself, as in clang.
     fn is_block_entity_of_inline_ns(&self, ns: DeclId, d: DeclId) -> bool {
         let first = self.ast.first(d);
         if !self.ast.is_block_scope_extern(first) {
@@ -4812,9 +4814,14 @@ impl Sema<'_, '_> {
         }
         let ns = self.ast.primary_context(self.ast.redecl_context(ns));
         let home = self.ast.enclosing_namespace_by_ctx(first);
-        home != ns
-            && self.in_inline_namespace_set(ns, home)
-            && (self.ast.is_block_scope_extern(d) || self.ast.enclosing_namespace_by_ctx(d) != ns)
+        if home == ns || !self.in_inline_namespace_set(ns, home) {
+            return false;
+        }
+        if self.ast.is_block_scope_extern(d) {
+            return true;
+        }
+        let templated = self.in_template() || self.inst.stack.in_instantiation_record();
+        self.ast.enclosing_namespace_by_ctx(d) != ns && !(templated && self.ast.is_extern_c(d))
     }
 
     /// Whether namespace `n` is `ns` or a member of its inline namespace set,

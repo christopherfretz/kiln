@@ -1,9 +1,10 @@
 // [dcl.meaning.general]/3.5, [basic.scope.scope]/4: as in
 // local-extern-inline-namespace-block-target-run.cpp, with the block-scope
-// declaration of the enclosing namespace in a function template. WP-6270.
+// declaration of the enclosing namespace in a function template, which stands in
+// a later part of the namespace than the inline namespace. WP-6270.
 //@ expect: run
 //@ strict-diags
-//@ skip(clang): in a function template clang names the inline namespace's function and variable
+//@ skip(clang): there clang names the inline namespace's function and variable if they are defined before the template
 //@ stdout: 1 2 3 4
 extern "C" int printf(const char *, ...);
 struct A {};
