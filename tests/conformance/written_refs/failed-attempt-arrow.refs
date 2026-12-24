@@ -392,7 +392,7 @@
 106:54-106:56  operator  '->' -> (dependent) in=fn@106:25 search=operator->:per-instantiation(member)
 106:54-106:56  operator  '->' -> (builtin) key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 how=builtin routes=none failed
 108:25-108:27  type  'No' -> No@13:8 in=static_assert@108:1 routes=ord(::->No@13:8)
-108:22-108:24  expr  'fn' -> fn<No>@107:25 found=fn@107:25 in=static_assert@108:1 adl-ns= routes=ord(::->fn@107:25)
+108:22-108:24  expr  'fn' -> fn<No>@107:25 found=fn@107:25 in=static_assert@108:1 adl-ns= routes=ord(::->fn@107:25) cand=ord(fn@106:25,fn@107:25)+adl()
 109:48-109:49  type  'T' -> T@109:17 in=Has@109:28
 109:45-109:47  expr  'dv' -> (dependent) in=Has@109:28 held def=1+adl
 109:45-109:47  expr  'dv' def=dv@10:24

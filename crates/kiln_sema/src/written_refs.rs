@@ -3958,6 +3958,24 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records on the row `w` what the lookup of its call's name found
+    /// before argument-dependent lookup, selected or not (spec/ast.md
+    /// §18.13.11); nothing without `cands` (a class member's name).
+    pub(crate) fn note_written_call_ordinary(
+        &mut self,
+        w: WrittenRefId,
+        cands: Option<&[(DeclId, DeclId)]>,
+    ) {
+        let Some(cands) = cands else { return };
+        let how = if self.ast.written_refs.get(w).qualifier.link() == QualLink::None {
+            RefLookup::Unqualified
+        } else {
+            RefLookup::Qualified
+        };
+        let s = self.intern_cands(cands, how, 0);
+        self.ast.written_refs.set_ordinary_candidates(w, s);
+    }
+
     fn failed_written_call_routes(
         &mut self,
         w: WrittenRefId,
@@ -5438,7 +5456,7 @@ impl Sema<'_, '_> {
     /// `Both`, or none to keep) and the associated set; `None` when a
     /// class member was selected (spec/ast.md §18.7.4).
     pub(crate) fn written_call_lookup(
-        &self,
+        &mut self,
         entity: Option<DeclId>,
         found: Option<DeclId>,
         f: &crate::overload::adl::AdlFacts,
@@ -5470,7 +5488,7 @@ impl Sema<'_, '_> {
                 None
             }
         });
-        Some((how, AdlSet::from_assoc(&f.assoc)))
+        Some((how, self.adl_set_of_facts(f)))
     }
 
     /// Sets `how` and the using-directive of entry `id`, which just got

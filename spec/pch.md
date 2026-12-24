@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 391)
+u32 FORMAT_VERSION                      little-endian (now 392)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -583,6 +583,10 @@ Version 376 (WP-5579) adds the written qualifiers of pseudo-destructors
 
 Version 391 (WP-5928) adds the `sema_friend_spec_requires_clause`
 diagnostic id, which changes `DiagId`'s schema hash.
+
+Version 392 (WP-5763) carries the candidates each resolved call and
+operator had: `AdlSet::found` and the side tables `candidate_rows` and
+`candidate_token_less` of `WrittenRefsSection` (spec/ast.md §18.13.11).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

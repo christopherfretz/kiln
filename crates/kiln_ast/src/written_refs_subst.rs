@@ -18,12 +18,12 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::attempts::AttemptClosures;
 use super::{
-    AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionInput,
-    DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DelegationRole,
-    DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole,
-    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
+    AdlSet, AttemptOwner, CallCandidates, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra,
+    DeductionInput, DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep,
+    DelegationRole, DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry,
+    PatternNode, PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE,
+    RefMark, RefRole, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN,
+    SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
     SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
     SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
     WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
@@ -1430,9 +1430,14 @@ impl WrittenRefs {
     /// The rows of key `id`, in the order its substitution reached the
     /// names (§18.14.4).
     pub fn subst_rows(&self, id: SubstKeyId) -> &[SubstRef] {
+        &self.subst.rows[self.subst_row_range(id)]
+    }
+
+    /// The table range of [`Self::subst_rows`].
+    pub(super) fn subst_row_range(&self, id: SubstKeyId) -> std::ops::Range<usize> {
         let (start, len) = self.subst.keys[id.index()].rows;
         let lo = start as usize;
-        &self.subst.rows[lo..lo + len as usize]
+        lo..lo + len as usize
     }
 
     /// The keyed substitution row at handle `id` (§18.14.12, WP-5479).
@@ -3711,6 +3716,18 @@ impl WrittenRefs {
                 if let Some(rs) = sr.routes {
                     self.dump_routes(rs, ast, names, pos, decl, &mut l);
                 }
+                self.dump_candidates(
+                    self.subst_call_candidates(sr).map(|c| CallCandidates { ordinary: None, ..c }),
+                    (sr.entity, sr.found),
+                    (
+                        sr.routes,
+                        false,
+                        sr.entity.is_none() && sr.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) == 0,
+                    ),
+                    ast,
+                    decl,
+                    &mut l,
+                );
                 if k.outcome == SubstOutcome::Unsatisfied {
                     l.push_str(k.outcome.suffix());
                 }
@@ -3920,7 +3937,7 @@ impl WrittenRefs {
             for id in tls {
                 let mut l = String::from("tokenless:");
                 let _ = self.write_token_less_row(
-                    self.token_less(id),
+                    (id, self.token_less(id)),
                     ast,
                     (canon, canon),
                     pos,

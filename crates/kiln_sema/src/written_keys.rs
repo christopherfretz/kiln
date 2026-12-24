@@ -2602,13 +2602,15 @@ fn routes_extend_by_discarded(
     all_matched && ry.iter().zip(&used).all(|(s, &u)| u || discarded(s.found))
 }
 
-/// Whether keyed rows `a` and `b` agree on every field but `routes`, naming
+/// Whether keyed rows `a` and `b` agree on every field but `routes` and the
+/// candidates argument-dependent lookup found (a later repeat can see more;
+/// the committed row takes them, [`Sema::note_repeat_candidates`]), naming
 /// a found function or function template modulo redeclaration identity
 /// ([`same_fn_modulo_redecl`]).
 fn subst_row_equal_but_routes(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
     let SubstRef { entry, entity, found, adl, udir, naming_class, routes: _, flags, how } = *a;
     entry == b.entry
-        && adl == b.adl
+        && ast.written_refs.adl_equal_but_candidates(adl, b.adl)
         && udir == b.udir
         && naming_class == b.naming_class
         && flags == b.flags
@@ -3486,8 +3488,9 @@ impl Sema<'_, '_> {
             // A shadow repeat stands in for a production `Skip` repeat, whose
             // binding, canonical-root, and uncovered-twin checks only run in
             // `Skip` mode: apply the same coverage checks to the shadow's
-            // recorded rows and root so the verifier leaves `WrittenRefs`
-            // identical to plain mode.
+            // recorded rows and root, and add the candidates its lookups
+            // found, so the verifier leaves `WrittenRefs` identical to plain
+            // mode.
             if let Some(existing) =
                 self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
             {
@@ -3495,6 +3498,7 @@ impl Sema<'_, '_> {
                     s.skip_binding_diverged = true;
                 }
                 self.mark_uncovered_repeated_twins(&s, existing);
+                self.note_repeat_candidates(existing, &s.rows);
             }
             let existing = self.repeated_attempt_key(&s, close);
             if let Some(existing) = existing {
@@ -7142,6 +7146,7 @@ impl Sema<'_, '_> {
             let same_explicit =
                 ek.deduction().is_some_and(|d| d.explicit_count == extra.explicit_count);
             if same_explicit {
+                self.note_repeat_candidates(existing, &s.rows);
                 let committed = self.ast.written_refs.subst_rows(existing);
                 let rows_covered = s
                     .rows
@@ -7215,6 +7220,7 @@ impl Sema<'_, '_> {
             // or function template is the same row (WP-4985), and so is one
             // whose routes add only candidates its call discards by arity
             // (WP-4997).
+            self.note_repeat_candidates(existing, &s.rows);
             let rows_differ = !self.repeat_rows_equal(
                 self.ast.written_refs.subst_rows(existing),
                 &s.rows,
@@ -19496,6 +19502,12 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
+            // Only the verifier's repeat with dependent arguments
+            // (`shadow_dependent`) finds its key here: another scope records
+            // when its key is not committed, and while it is open a second
+            // one of the same key does not record. Substituting dependent
+            // arguments that fails is an error of the program, not a trial,
+            // so its candidates are not added (spec/ast.md §18.14.12).
             return self.repeat_failed_key(existing, s, reached);
         }
         if self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent {
@@ -20046,6 +20058,7 @@ impl Sema<'_, '_> {
         outcome: SubstOutcome,
         complete: bool,
     ) {
+        self.note_repeat_candidates(existing, &s.rows);
         let root_differs = self.shadow_root_differs(s, existing);
         let binding_differs = self.repeat_binding_differs(s, existing);
         let refs = &mut self.ast.written_refs;
@@ -20649,6 +20662,44 @@ impl Sema<'_, '_> {
                         self.arity_discards_candidate(d, n)
                     })
                 }))
+    }
+
+    /// Adds what the lookups of a repeat of the committed key `existing`
+    /// found, in its recorded `rows`, to the key's rows (spec/ast.md
+    /// §18.14.12, WP-5763): a repeat at a later point can find a candidate
+    /// the first run did not.
+    fn note_repeat_candidates(&mut self, existing: SubstKeyId, rows: &[SubstRef]) {
+        for r in rows {
+            if let Some(adl) = r.adl {
+                self.ast.written_refs.note_repeat_candidates(existing, r.entry, adl);
+            }
+        }
+    }
+
+    /// The same for one lookup of `entry` in a repeat that records no rows
+    /// (a `Skip` scope), whose associated set `set` makes; nothing in any
+    /// other scope. A trial in such a scope looks up at the same point as
+    /// the repeat itself, so what it finds need not be told apart. Nor need
+    /// the matches an image build runs again: a unit with a dependent name
+    /// outside function bodies, as a key's rows with candidates have, gets
+    /// no image.
+    pub(crate) fn note_skip_repeat_candidates(
+        &mut self,
+        entry: WrittenRefId,
+        set: impl FnOnce(&mut Self) -> kiln_ast::written_refs::AdlSet,
+    ) {
+        let Some(owner) = self.written_key_owner() else { return };
+        let s = &self.key_scopes.scopes[owner.0 as usize];
+        if s.mode != KeyMode::Skip {
+            return;
+        }
+        let key = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra);
+        if let Some(existing) = key {
+            let set = set(self);
+            let refs = &mut self.ast.written_refs;
+            let adl = refs.intern_adl(set);
+            refs.note_repeat_candidates(existing, entry, adl);
+        }
     }
 
     /// [`Self::repeat_row_equal`] over two row runs, in order.
@@ -23958,7 +24009,7 @@ impl Sema<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::Sema;
     use crate::templ::stack::FrameKind;
     use crate::written_keys::KeyMode;
@@ -23969,7 +24020,7 @@ mod tests {
     use kiln_ast::{ArgListId, DeclId, RawId};
     use kiln_source::{Loc, Span};
 
-    fn with_sema(f: impl FnOnce(&mut Sema<'_, '_>)) {
+    pub(crate) fn with_sema(f: impl FnOnce(&mut Sema<'_, '_>)) {
         with_diagnostics(|s, _| f(s));
     }
 
@@ -24194,7 +24245,7 @@ mod tests {
         });
     }
 
-    fn entry(sema: &mut Sema<'_, '_>) -> WrittenRefId {
+    pub(crate) fn entry(sema: &mut Sema<'_, '_>) -> WrittenRefId {
         sema.ast
             .written_refs
             .push(WrittenRef {
@@ -24211,7 +24262,7 @@ mod tests {
             .expect("on")
     }
 
-    fn row(w: WrittenRefId, d: DeclId) -> SubstRef {
+    pub(crate) fn row(w: WrittenRefId, d: DeclId) -> SubstRef {
         SubstRef {
             entry: w,
             entity: Some(d),

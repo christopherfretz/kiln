@@ -17,8 +17,8 @@
 27:5-27:6  nns  'S' -> S@18:8 in=S::h@27:8 routes=ord(::->S@18:8)
 27:26-27:27  type  'Z' -> M::Z@13:37 in=S::(lambda at linkage-block-scope.cpp:27:21)::z@27:28 udir=M@25:1 routes=ord(::,udir=M@25:1->M::Z@13:37)
 27:31-27:32  type  'B' -> B@15:8 in=S::(lambda at linkage-block-scope.cpp:27:21)::b@27:33 routes=ord(::->B@15:8)
-27:43-27:44  expr  'g' -> M::g@13:19 in=S::h()::(lambda)::operator()@27:21 udir=M@25:1 adl-ns= routes=ord(::,udir=M@25:1->M::g@13:19)
-27:52-27:53  expr  'g' -> g@16:5 in=S::h()::(lambda)::operator()@27:21 adl-ns= routes=ord(::->g@16:5)
+27:43-27:44  expr  'g' -> M::g@13:19 in=S::h()::(lambda)::operator()@27:21 udir=M@25:1 adl-ns= routes=ord(::,udir=M@25:1->M::g@13:19) cand=ord(M::g@13:19,g@16:5)+adl()
+27:52-27:53  expr  'g' -> g@16:5 in=S::h()::(lambda)::operator()@27:21 adl-ns= routes=ord(::->g@16:5) cand=ord(M::g@13:19,g@16:5)+adl()
 27:59-27:61  expr  'e1' -> e1@17:16 in=S::h()::(lambda)::operator()@27:21 routes=ord(::->e1@17:16)
 27:57-27:58  operator  '+' -> (builtin) in=S::h()::(lambda)::operator()@27:21 how=builtin adl-ns=:: adl-enum=E@17:6 adl-bring=::<-E@17:6 routes=none search=operator+:unqualified+adl()
 27:64-27:65  operator  '(' -> S::h()::(lambda)::operator()@27:21 close=27:65 in=S::h@27:8 how=member routes=none search=operator():member+conversions
@@ -69,7 +69,7 @@
 38:39-38:40  type  'B' -> B@15:8 in=Second::f@38:26 routes=ord(::->B@15:8)
 38:26-38:27  redecl  'f' -> Second::f@37:34 q=38:18 in=Second::f@38:26
 38:57-38:63  nns  'Second' -> Second@37:23 in=Second::a@38:65 routes=ord(::->Second@37:23)
-38:75-38:76  expr  'g' -> g@16:5 in=i@38:71 adl-ns= routes=ord(::->g@16:5)
+38:75-38:76  expr  'g' -> g@16:5 in=i@38:71 adl-ns= routes=ord(::->g@16:5) cand=ord(M::g@13:19,g@16:5)+adl()
 38:90-38:91  expr  'i' -> i@38:71 in=Second::a@38:65
 38:65-38:66  redecl  'a' -> Second::a@37:43 q=38:57 in=Second::a@38:65
 43:12-43:14  type  'B2' -> in::B2@42:8 in=in::S::f@43:15 routes=ord(in@41:11->in::B2@42:8)

@@ -15091,7 +15091,8 @@ chosen:
   function adds its parameter and return types' entities, a template
   specialization its own template arguments' (not a base's), an
   overload-set argument every candidate's;
-- a **hidden friend** adds nothing to the set: it is found because its
+  The set also holds the functions the lookup found in it (§18.13.11);
+- a **hidden friend** adds no associated entity: it is found because its
   class is an associated class (/4.2) and is invisible to ordinary
   lookup, so a call that selects it is always `Adl`;
 - an operator expression (`a + b`) whose overload resolution ran
@@ -17013,6 +17014,10 @@ names to be carried.
   §23.4, WP-3782, PCH `FORMAT_VERSION` 208); and the operator search
   records and their rows (`search_pool`, `search_rows`,
   `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213);
+  and the candidates of the resolved calls and operators
+  (`AdlSet::found`, `candidate_rows` and
+  `candidate_token_less`, §18.13.11, WP-5763, PCH
+  `FORMAT_VERSION` 392);
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
   `FORMAT_VERSION` 229; extended with `SpecMiss::frame: SpecMissFrame`,
   WP-4788, PCH `FORMAT_VERSION` 273); and `WrittenRef::extra_flags`
@@ -17080,7 +17085,10 @@ names to be carried.
   sorted `[friend_rec, head_idx, start, len]` for carried `Friend`
   declarations whose own heads have recorded refs, §23.4, WP-3782, BMI
   `IMAGE_VERSION` 116), the operator search records with their
-  entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), and
+  entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), the
+  candidates of the resolved calls and operators (§18.13.11, WP-5763,
+  `IMAGE_VERSION` 263: a candidate the image does not carry or the
+  importer cannot map marks its set incomplete), and
   the misses of its carried specializations (§18.9.4, WP-3919,
   `IMAGE_VERSION` 125; extended with `frame: u8` validated via
   `SpecMissFrame::from_u8`, WP-4788, `IMAGE_VERSION` 181), plus `WrittenRef::extra_flags`
@@ -19289,8 +19297,9 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   for every operator other than member-only `=`, `[]`, `()`, surrogate
   calls and `->`, which run no non-member lookup and have no ADL set;
   WP-3791), `how=adl`, `how=both`, or `unqualified` with the associated ADL
-  set for a non-member candidate (re-running `adl_lookup_explained`
-  against the entry's definition-context found set, WP-2920), `udir=`
+  set for a non-member candidate (what the resolution's own lookup
+  found, §18.13.11, against the entry's definition-context found set,
+  WP-2920), `udir=`
   for one the definition's using-directive made visible (both for
   `unqualified` and `both`); a rewritten or reversed candidate
   ([over.match.oper]/3.4, /8) with `REWRITTEN` and `REVERSED` (one
@@ -19545,9 +19554,10 @@ post-`await_transform` associated ADL set when none applies. A discarded
   (including rewritten/reversed comparisons, where the operator name is
   the one actually looked up — `operator==` for a rewritten `!=`,
   `operator<=>` for a rewritten `<` — and `operator co_await`), the
-  recording site re-runs `Sema::adl_lookup_explained` on the
-  unconverted operands in both the main table and the per-specialization
-  table (`[basic.lookup.argdep]/2`, `[over.match.oper]/3.2`): the parser
+  recording site takes the lookups of the resolution by the unconverted
+  operands (`oper_call_lookup`, §18.13.11) in both the main table and
+  the per-specialization table (`[basic.lookup.argdep]/2`,
+  `[over.match.oper]/3.2`): the parser
   supplies the operands as written to `note_written_operator`, and the
   substituter supplies the substituted unconverted operands to
   `note_written_spec_oper` and `note_written_spec_fold` (while
@@ -19568,8 +19578,8 @@ post-`await_transform` associated ADL set when none applies. A discarded
   for dependent specializations with only fundamental/pointer operands).
   User-defined literal lookup ([over.literal]/2, [lex.ext]) is
   unqualified only: never `how=both` and never an associated set.
-  Re-running ADL runs only when `records_written_refs()` is on: with
-  recording off each site remains one branch.
+  The resolution keeps its lookups only when `records_written_refs()` is
+  on: with recording off each site remains one branch.
 - **The operator join.** For every `CXXOperatorCallExpr` of the code
   as written (`for_each_written_expr`, instantiations left out) that is
   not type-dependent, whose callee names a function and whose location
@@ -19909,7 +19919,8 @@ ne_found: Option<FoundSetId> }`, 20 bytes: the operator as written (the
 names derive from it), the bits of slot 0 in the low nibble and of slot
 1 in the high nibble, the flags (`SEARCH_PER_INSTANTIATION`,
 `SEARCH_CONVERSIONS`), per slot the found set (§18.12's pool, `how`
-`Adl`, no flags; elements `decl` a first declaration, `found` the
+`Adl`, flags only for an incomplete set, §18.13.11; elements `decl` a
+first declaration, `found` the
 using-shadow or other declaration ADL met when it differs) of what ADL
 found, present exactly when `adl` is set on a record that is not per
 instantiation (an empty set when it found nothing), and the
@@ -19951,11 +19962,10 @@ operator expression, [expr.new]/12, [expr.delete]/7), keyed rows
 selections (§18.15).
 
 **Where.** `written_oper_search(op, operands, loc, sel)` computes the
-bits, then for a form with non-member candidates the associated set
-once and, per name, `adl_lookup_in` over it, collecting every function
-found; for the selected function's name it is the same run that
-explains the row's `adl-*` provenance (§18.13.7, `adl_lookup_explained`
-is `adl_associated_set` + `adl_lookup_in`), so no lookup runs twice.
+bits and takes, for a form with non-member candidates, the associated
+set and what argument-dependent lookup found per name from the lookups
+overload resolution itself made (§18.13.11), which also explain the
+row's `adl-*` provenance (§18.13.7).
 `written_ne_searches(op, operands, def, adl_eq)` computes the
 [over.match.oper]/4 scopes and finds from the first operands' classes,
 the unqualified `operator==` candidates (`def`'s definition-context set
@@ -19964,10 +19974,9 @@ and the functions argument-dependent lookup of `operator==` found
 (`adl_eq`). The surrogate and dependent records need no lookup.
 
 **Not recorded.** Member lookup records whether it ran, not what it
-found (the class is the operand's). Named unqualified calls `f(x)` do
-not get a per-name argument-dependent found set or an "ADL applies" bit
-on their entries yet (follow-up); their entries keep §18.7.4's
-associated set and `how`.
+found (the class is the operand's). What the unqualified lookup found is
+in the row's candidates, and a named call `f(x)` has both parts there
+(§18.13.11).
 
 **Dump.** After the provenance fields (`how=`, `udir=`, `adl-*`) and
 before `def=`, per searched name:
@@ -20048,6 +20057,263 @@ entries; an instantiation reads its entry's definition-context set),
 member lookups of `operator==` and `operator!=` in the first operands'
 classes, and a namespace-local lookup of `operator!=` per scope. The
 selected name's argument-dependent lookup still runs once.
+
+#### 18.13.11 The candidates of a successful call (WP-5763)
+
+A row names the function overload resolution selected, a failed
+resolution's row the routes of every candidate (§18.16). For a
+successful call neither says what else the lookups found, and that can
+decide the program: in
+
+```cpp
+template <class T> struct K { friend int probe() { return 1; } };
+int touch(...);
+namespace acme { int touch(const K<int> &); struct E { int v; }; }
+int x = sizeof(touch(acme::E{}));
+```
+
+`::touch` is selected, but trying `acme::touch` instantiates `K<int>`,
+which defines `probe`. With `E` declared in another namespace
+`acme::touch` is not found, `K<int>` is not instantiated, and every
+other field of the row is as before.
+
+**The set.** `CallCandidates { ordinary, argument_dependent }`, two
+optional found sets (§18.12.3: `decl` a first declaration, `found` what
+lookup met when that differs, as a using-shadow):
+
+- `ordinary`: what the unqualified or qualified lookup of the name found
+  ([basic.lookup.unqual], [basic.lookup.qual]); for an operator over
+  every name [over.match.oper]/3 searches (`search_names`). `None`: that
+  lookup was not made.
+- `argument_dependent`: what argument-dependent lookup found
+  ([basic.lookup.argdep]), a function that ordinary lookup found too
+  included. `None`: it was not made (a qualified or parenthesized name,
+  or an ordinary lookup that ended it, /1).
+
+It is the set as the lookups give it: before arity, template argument
+deduction, constraints, viability and, at compatibility level 22, the
+deferral of templates behind a perfect match. A template whose deduction
+fails is in it: its trial can instantiate, and compilers differ on when
+they do so. A hidden friend is in it when its class is associated.
+A constructor or conversion function tried while a candidate's parameter
+is initialized ([over.best.ics]) belongs to a second overload resolution
+and is not in it; that resolution runs only for a candidate that is.
+
+**What a trial instantiates is not recorded.** The row names `acme::touch`,
+not `K<int>`. The point of instantiation of the class specialization
+(`SpecInfo::point_of_instantiation`) does not lead back to the call either.
+For a class that a conversion of overload resolution completed it is
+invalid, because these conversions pass no location; an invalid point
+therefore does not mean that the class is incomplete. For a class that a
+candidate's signature or default template argument completed it is the
+place in that template. A module image drops more: a static data
+member arrives without its point, and a class that only a default template
+argument of a candidate completed does not arrive.
+
+**One rule.** The set is what the lookups of the resolution itself found,
+recorded where they run. A second lookup for the record can differ:
+trying a candidate can deduce a return type, which adds an associated
+namespace, or complete a class, which declares a friend.
+
+**The accessors**, over this record and the sets other sections hold:
+
+| Row | Accessor | `ordinary` | `argument_dependent` |
+|---|---|---|---|
+| main | `call_candidates(id)` | recorded per row | in the row's associated set |
+| per-specialization (§18.9), argument-dependent lookup made | `spec_call_candidates(row)` | the entry's definition-context set (§18.12) | in the row's associated set |
+| keyed (§18.14) | `subst_call_candidates(row)` | the same | the same |
+| token-less (§18.15) | `token_less_call_candidates(id)` | recorded per selection | in the row's associated set |
+
+**`None` is "not recorded"**, never "only the selected one": a name that
+is not called, a dependent entry (its rows answer), and the calls
+outside this record: a class member function (`x.f()`, `C::s()`, `f()`
+in its class, `operator()`, `[]`, `->` and `=`), a constructor or
+conversion function, an allocation or deallocation function, a deduction
+guide, a literal operator, the address of an overloaded function. A
+dependent call is recorded when its instantiation ran argument-dependent
+lookup. For a member call g++ can also find more: beside a member
+function template with the same parameters but another return type it
+finds the one a using-declaration names, which clang and kiln take as
+hidden. An operator expression's member candidates and the built-in ones
+([over.built]) are not listed (§18.13.10 says which classes were
+searched).
+
+**A dependent call with a qualified or parenthesized name**, `ns::f(t)`
+or `(f)(t)`, runs no argument-dependent lookup, and neither does one
+whose name an instantiated using-declarator finds in a class. The
+accessors of its per-specialization and keyed rows return `None`. Its
+candidates are the entry's definition-context set, which
+`found_at_definition(row.entry)` returns (§18.12): the instantiation
+adds none to it, except for the names behind the entry's
+`FOUND_DEPENDENT_BASE` and `FOUND_UNRESOLVED_USING` flags, which are
+class members. A name behind a dependent qualifier (`T::f(t)`) is a
+class member's.
+
+A call inside a substitution that fails, whether the call itself resolves
+or not, has a row only when the unit records substitution keys (§18.14.3):
+without them the rows of the failed trial are dropped, and the candidates
+with them.
+
+**An incomplete set** says so in its flags, except in the four shapes
+under "Limits" below, and `incomplete()` returns the causes; a consumer
+that finds one must not conclude from what is absent.
+
+- `FOUND_INCOMPLETE_UNMAPPED`: a module image does not carry a candidate,
+  or the importer has no declaration for it. The set keeps the others.
+- `FOUND_INCOMPLETE_UNRECORDED`: the resolution's lookups did not reach
+  the row, and a lookup made for the record stands for them: it can miss
+  a candidate or list one the resolution did not have.
+- `FOUND_INCOMPLETE_TEMPLATE_ID`: an argument is a template-id naming
+  functions or the address of one, `f(g<K<X>>)`, and the associated
+  entities of its explicit template arguments ([basic.lookup.argdep]/3,
+  last sentence) are not all in the row's associated set, or not known: a
+  dependent argument, or a class that is not completed. kiln leaves them
+  out as clang 19 and 22 do; g++ searches them, so it can find and try
+  more.
+- `FOUND_INCOMPLETE_DEPTH`: the walk over an argument's type stopped at
+  its limit (`MAX_ASSOC_DEPTH`, 32 nested template arguments): the
+  namespaces and hidden friends of what is nested deeper were not
+  searched. clang has no such limit.
+- `FOUND_INCOMPLETE_UNSEARCHED`: the lookup did not search a namespace or
+  class that another compiler searches, or that kiln should. The set can
+  lack candidates which g++ finds, or, for the last cause, which kiln
+  should find and select from. The causes, each with its program in
+  `crates/kiln_driver/tests/call_candidates.rs`:
+  - an argument is an overload set with a function template whose type
+    names a class template or a type of an entity outside the row's
+    associated set, `template <class T> void od(Box<T>)`
+    ([basic.lookup.argdep]/3 associates it; clang 19 and 22 and kiln
+    leave function templates out, g++ 13, 14 and 16 search what their
+    types name): `an_overload_set_that_names_more_is_marked`;
+  - an argument is a set of member functions, one of them non-static:
+    `&S::m` with `m` overloaded, `&S::m<int>` of a member template whose
+    return type is deduced, or `S::m` where the static one is meant: g++
+    searches the namespace of the class
+    (`an_overload_set_that_names_more_is_marked`);
+  - an associated class befriends a function or function template of the
+    searched name that the set does not hold, in a namespace that is
+    not associated,
+    `friend int o::touch(E)`: /4.2 finds it ("are declared as a friend of
+    any class with a reachable definition in the set of associated
+    entities"), of the compilers g++ 16.1 alone does
+    (`a_friend_of_another_namespace_is_marked`). In a module the friend
+    of an exported class can also be missed in a namespace that is
+    associated; clang 22 finds it there, see the limits below;
+  - an argument has the closure type of a lambda in an alias template:
+    g++ associates the namespace of the alias template, clang and kiln
+    that of the place where the alias is used
+    (`a_closure_type_declared_elsewhere_is_marked`);
+  - an argument has the closure type of a lambda in the type of a
+    parameter that stands before one declared with `auto`: every other
+    compiler searches the function's namespace, kiln does not and can
+    select another function (WP-6086; the same test).
+- For a dependent call also `FOUND_DEPENDENT_BASE` and
+  `FOUND_UNRESOLVED_USING` of its definition-context set (§18.12).
+
+Only for a friend: when the lookups found the befriended function already,
+no mark is set. The other causes are marked whether or not the unsearched
+place holds a function of the name.
+
+**Limits.** In four known shapes a candidate is missing and the row has no
+mark (WP-6193). Each has an `xfail(kiln)` test in `written_refs/` whose golden
+states the mark the row should have:
+
+- An argument has the closure type of a lambda inside the lambda of an
+  alias template: `LL<int>{}()` with
+  `template <class T> using LL = decltype([] { return [] {}; });`. g++ 13,
+  14 and 16.1 search the namespace of the alias template; clang 19 and 22
+  do not
+  (`call-candidates-limit-nested-lambda.cpp`).
+- An argument's class is derived from the closure type of a lambda that
+  stands before an `auto` parameter. g++ 13, 14 and 16.1 and clang 19 and
+  22 search the function's namespace
+  (`call-candidates-limit-closure-base.cpp`).
+- That closure type is an explicit template argument of the function named
+  as the argument, `f(h<C>)`. g++ 13, 14 and 16.1 search the namespace;
+  clang 19 and 22 do not (`call-candidates-limit-closure-argument.cpp`).
+- An exported class of a module befriends a function that is not exported,
+  in an associated namespace: the class's own, or one that another argument
+  associates. clang 22 finds it, clang 19 does not; g++ 14 and 16.1 try it
+  when the namespace is the class's own, and g++ 16.1 also in the other
+  case (`call-candidates-limit-module-friend.cpp`).
+
+`incomplete_candidate_rows()` counts the rows per cause
+(`FOUND_INCOMPLETE_CAUSES`). The flags of a found set are one byte, and
+every bit of it has a meaning now: there is no free bit, and the next mark
+needs a layout change.
+
+**Storage.** The argument-dependent part is a field of the interned
+associated set (`AdlSet::found`), so that every kind of row carries it;
+the interning compares it, since two calls with equal arguments and
+different names, or the same call at another point of the unit, find
+different functions. The ordinary part of a main row and of a token-less
+selection is a side table of `(row, found set)`, sorted by row
+(`written_refs_candidates.rs`). A repeat of a committed substitution key
+is compared without the candidates; those its lookups found are added to
+the committed rows (§18.14.12).
+
+**Where.** `resolve_unresolved_call_inner` records both lookups of a named
+call before the candidates are tried. An operator's row is made from the
+built expression, after resolution: `oper_set_inner` keeps its lookups
+(`CallLookup`), and the row's site takes them by operator and operands,
+which tell two expansions of one macro argument and two instantiations of
+one place apart: an expression is an operand of one operator. The calls a range-based `for` and a
+structured binding make for `begin`, `end` and `get` leave the same
+record. A record is dropped with its instantiation frame, and 32 at least
+are kept in one. Nothing that runs more calls between a resolution and
+its row counts against them: an instantiation has its own frame, the
+definition of a defaulted function sets the records around it aside, and a
+range-based `for`, whose rows are made after its body, holds its own.
+
+**Dump.** ` cand=` after the `search=` fields, when the set holds a
+candidate other than the selected function or is incomplete:
+
+```
+cand=[ord(<decl>,...)][+adl(<decl>,...)][+incomplete:unmapped]
+     [+incomplete:unrecorded][+incomplete:template-id]
+     [+incomplete:depth][+incomplete:unsearched]
+```
+
+each list sorted, a candidate found through a using-declaration as
+`<decl>~<found>`. A name can hold a space or a comma (`operator co_await`,
+`operator,`), so the field ends at the first space outside parentheses or
+at the end of the line, and a list element at the comma after its
+`@<place>`. File names are not escaped in any field of the dump, so a name
+with an unbalanced parenthesis or a comma cannot be split reliably.
+**`cand=` alone is the whole set only on the main row of a call and on a
+token-less selection.** Elsewhere it does not repeat what the dump prints
+already, and a reader takes both; the accessors return the whole set:
+
+- an operator's argument-dependent part stands per searched name in its
+  `search=` fields (§18.13.10), as `adl(...)`;
+- the ordinary part of a per-specialization or keyed row is its entry's
+  definition-context set, the entry's `def=` lines (§18.12).
+
+The other part decides whether the field is printed. So a call's main row
+of a kind listed in the table that has no `cand=` had exactly the selected
+candidate; an operator without it had no other *unqualified* candidate,
+and a row of an instantiation no other *argument-dependent* one. For the
+kinds outside the record the absent field says nothing. A failed
+resolution whose complete routes name its candidates prints only an
+incomplete set.
+
+```
+17:18-17:23  expr  'touch' -> touch@11:5 in=p1a@17:5 adl-ns=acme@12:11 ... cand=ord(touch@11:5)+adl(acme::touch@13:5)
+```
+
+and an operator with three candidates, two of them in `search=` only
+(`...`: fields left out here):
+
+```
+64:21-64:22  operator  '+' -> acme::operator+@57:5 in=p6b@64:5 how=adl ... search=operator+:member+unqualified+adl(acme::operator+@57:5,acme::operator+@58:5) cand=ord(operator+@62:5)
+```
+
+**Carriage.** The PCH section carries the associated sets with their
+candidates and both side tables; reading refuses an id out of range or a
+table out of order (`FORMAT_VERSION` 392). The module image carries them
+as indexes into its found sets (`IMAGE_VERSION` 263): a candidate it
+cannot name marks the set, where a found declaration of §18.12 fails the
+section. Older files are refused.
 
 ### 18.14 Substitution keys (WP-3540)
 
@@ -23364,7 +23630,8 @@ The rule applies to the `Deduction` repeat, to the memoized-replay row
 check, to the failed-key and `Skip` binding coverage, to the coverage test
 for `SpecUnkeyedKind` marks, and to the verifier's shadow repeat. The
 committed key keeps the rows of its first run, and nothing recorded,
-dumped, or carried in snapshots and images changes. A repeat in a PCH
+dumped, or carried in snapshots and images changes (but for a row's
+candidates, below). A repeat in a PCH
 consumer or an importer compares with the rows the snapshot or
 declaration image carries the same way (`Ast::first` of an imported
 redeclaration is the imported first declaration).
@@ -23440,6 +23707,15 @@ without failing the substitution. Tests:
 `cargo xtask written-refs census --suite conformance --check --verify`
 checks), and `new_overload_discarded_by_arity_in_shadow_and_memo_repeats`
 in `crates/kiln_parse/tests/written_refs.rs`.
+
+The candidates a call's lookups found (§18.13.11) are not compared: a
+repeat at a later point can find a function the first run did not, and a
+successful call's row says so without a change of any other field. A
+committed row then takes the candidates of the repeat's row of the same
+entry and associated set, in a `Skip` scope too, so the key's rows name
+every candidate some run of the key had. This is the one change a repeat
+makes to a committed row. A repeat whose associated set differs is
+compared as before.
 
 When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
@@ -31801,6 +32077,12 @@ arguments) after instantiating each associated class template
 specialization that has no definition, then recomputes. What the
 finished unit cannot answer (now flagged on `AssocSet::incomplete_reasons()`):
 
+- What a dependent type names. `AssocSet::skipped_dependent()` says that
+  the concrete walk met one (WP-5763), and `add_type_named` adds what a
+  function template's type names in an overload-set argument as g++ 13,
+  14 and 16 search it: per template-id its template's namespace, a
+  non-template class around it, and its arguments' entities; no bases, no
+  member types. It decides a mark of §18.13.11, never a lookup.
 - An associated class template specialization that was never
   instantiated (named only through a pointer or reference) has no
   definition, so its bases, and what they associate, are missing

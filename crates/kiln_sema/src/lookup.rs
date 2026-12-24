@@ -259,6 +259,10 @@ pub(crate) struct WrittenWalkScratch {
         kiln_ast::written_refs::WrittenRefId,
         (DeclName, Vec<kiln_ast::written_refs::Route>, bool),
     >,
+    /// What the lookups of the latest operator resolutions and protocol
+    /// calls found, for the rows made from the built expressions
+    /// (spec/ast.md §18.13.11, WP-5763).
+    pub call_lookups: crate::written_candidates::CallLookups,
     /// Most recent failed non-dependent operator lookup, consumed by
     /// `note_written_oper_failure`.
     pub last_failed_oper: Option<FailedOperWalk>,
