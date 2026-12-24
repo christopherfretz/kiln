@@ -1638,6 +1638,10 @@ pub struct ColdExprData {
     /// `template [: r :] < args >` (P2996 [expr.prim.splice]): the
     /// template arguments as written.
     pub splice_args: ColdMap<ExprId, ArgListId>,
+    /// The template argument levels of a `RequiresExpr` that a partial
+    /// substitution left as its pattern (WP-5676): part of its profile,
+    /// so that `M<Y>::A<T>` and `M<Z>::A<T>` are two types.
+    pub requires_levels: ColdMap<ExprId, RequiresLevels>,
     /// A `CXXDefaultArgExpr` whose default argument, or a
     /// `CXXDefaultInitExpr` whose default member initializer, was rebuilt
     /// for this use (clang `CXXDefaultArgExpr::getRewrittenExpr`,
@@ -1896,6 +1900,26 @@ pub struct ArrayTraitExtra {
     pub value: u64,
 }
 
+/// The template argument levels a copy of a requires-expression waits to
+/// be substituted with ([`ColdExprData::requires_levels`]). Its
+/// requirements are the pattern's: their parameters have the pattern's
+/// depths.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
+pub struct RequiresLevels {
+    /// One argument per level of the pattern, outermost first: a pack of
+    /// the arguments of a substituted level, null for a level whose
+    /// parameters stay. An argument the pattern does not name is null
+    /// ([temp.over.link]/5); trailing levels that stay are left out.
+    pub args: ArgListId,
+    /// The instantiated local variables the pattern names, in the order
+    /// it names them. Two iterations of an expansion statement have the
+    /// same levels and different variables.
+    pub locals: ListId,
+    /// The element of the enclosing expansion the copy is, and the
+    /// expansion's length.
+    pub pack: Option<(u32, u32)>,
+}
+
 impl Default for ColdExprData {
     fn default() -> Self {
         Self {
@@ -1919,6 +1943,7 @@ impl Default for ColdExprData {
             offsetof_layout: ColdMap::new("offsetof_layout"),
             offsetof_designator: ColdMap::new("offsetof_designator"),
             splice_args: ColdMap::new("splice_args"),
+            requires_levels: ColdMap::new("requires_levels"),
             default_arg_rewritten: ColdMap::new("default_arg_rewritten"),
             fp_round: ColdMap::new("fp_round"),
             fp_env: ColdMap::new("fp_env"),
@@ -3780,6 +3805,23 @@ impl ExprArena {
         Ok(())
     }
 
+    /// The levels a copy of a requires-expression waits to be
+    /// substituted with; `None` for any other requires-expression.
+    pub fn requires_levels(&self, e: ExprId) -> Option<RequiresLevels> {
+        self.expect_kind(e, ExprKind::RequiresExpr);
+        self.cold.requires_levels.get(e).copied()
+    }
+
+    /// Records the levels of the copy `e`. Call it before `e` is profiled.
+    pub fn set_requires_levels(
+        &mut self,
+        e: ExprId,
+        levels: RequiresLevels,
+    ) -> Result<(), AlreadySet> {
+        self.expect_kind(e, ExprKind::RequiresExpr);
+        self.cold.requires_levels.insert(e, levels)
+    }
+
     /// The object, `->` flag and destroyed type of a
     /// `CXXPseudoDestructorExpr`.
     pub fn pseudo_destructor(&self, e: ExprId) -> (ExprId, bool, QualType) {
@@ -4067,6 +4109,7 @@ impl HeapSize for ExprArena {
         r.push(self.cold.offsetof_layout.mem_row().prefixed("cold"));
         r.push(self.cold.offsetof_designator.mem_row().prefixed("cold"));
         r.push(self.cold.splice_args.mem_row().prefixed("cold"));
+        r.push(self.cold.requires_levels.mem_row().prefixed("cold"));
         r.push(self.cold.default_arg_rewritten.mem_row().prefixed("cold"));
         r.push(self.cold.fp_round.mem_row().prefixed("cold"));
         r.push(self.cold.fp_env.mem_row().prefixed("cold"));

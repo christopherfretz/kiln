@@ -1912,6 +1912,21 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   `Mangler::encoding` guards active encodings against cycles (failing
   closed as an unmangleable expression rather than overflowing the stack;
   WP-3926).
+- **A requires-expression that waits for its levels** (`levels.rs`,
+  WP-5676; spec/sema-templates.md §8.5). Its requirements have the
+  pattern's parameters. A parameter of a substituted level is mangled as
+  its argument, any other with its depth less the substituted levels
+  outside it, as clang mangles the substituted expression. `sizeof` and
+  `alignof` of a type settled by the levels are their value, `typename
+  O::x` and `O::v` of a known class the type and the entity, a reference
+  to a reference is collapsed. A dependent candidate of the copy is keyed
+  with its levels (`Sub::Framed`) and is the same candidate as one of the
+  rest of the signature when both are spelled the same without
+  back-references. Not followed: a concept-id as a nested requirement
+  whose arguments are all known or retained, which clang 22 writes as the
+  concept's own constraint (`QltLm1EstT_` for `Sm<O, T>`), a pack
+  expansion over a substituted pack, and any other result of a lookup in
+  the substituted class.
 - **Dependent-base arguments** (WP-4413). A qualified name inherited
   through a class with a dependent base can make a call or template-id
   dependent for mangling. Calls preserve whether the original lookup used

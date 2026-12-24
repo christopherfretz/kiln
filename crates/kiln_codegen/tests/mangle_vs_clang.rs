@@ -1333,6 +1333,53 @@ fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
     );
 }
 
+/// WP-5676: a requires-expression that waits for its levels in a signature.
+/// The enclosing template's parameter is written as its argument.
+#[test]
+fn requires_copy_levels_match_clang_19_and_22() {
+    mangling_matches_both_oracles("requires_copy_levels.cpp", 30);
+}
+
+/// WP-5676: the forms with nested requirements, which clang 19 rejects:
+/// clang 22's names, at both levels. Two functions over `M<Y>::A` and
+/// `M<Z>::A` have two.
+#[test]
+fn requires_copy_nested_requirements_match_clang22() {
+    let dir = corpus_dir();
+    let file = dir.join("../conformance/expr.prim.req.general/p5-requirement-copy-names.cpp");
+    let src = std::fs::read_to_string(&file).expect("read the test");
+    let two = "
+struct Y { char c[1]; }; struct Z { char c[2]; };
+template <bool B> struct V {};
+template <class O> struct M {
+  template <class T> using A = V<requires { requires sizeof(T) == 2; requires sizeof(O) == 1; }>;
+};
+template <class T> int h(typename M<Y>::template A<T> *) { return 1; }
+template <class T> int h(typename M<Z>::template A<T> *) { return 2; }
+int a = h<Z>((V<true> *)nullptr), b = h<Z>((V<false> *)nullptr);
+";
+    for &(triple, arch) in TRIPLES {
+        for compat in [19, 22] {
+            let ours = kiln_names_compat(two, arch, compat).expect("two functions");
+            for name in [
+                "_Z1hI1ZEiP1VIXrqQeqstT_Li2EQeqLm1ELi1EEEE",
+                "_Z1hI1ZEiP1VIXrqQeqstT_Li2EQeqLm2ELi1EEEE",
+            ] {
+                assert!(ours.contains(name), "[{triple}] {compat}: no {name} in {ours:#?}");
+            }
+        }
+        let Some(theirs) = clang_names_with("clang++-22", &file, triple) else { continue };
+        let theirs = theirs.expect("clang++-22 compile");
+        assert!(theirs.len() >= 13, "[{triple}] {theirs:#?}");
+        for compat in [19, 22] {
+            let ours = kiln_names_compat(&src, arch, compat).expect("kiln parse");
+            for name in &theirs {
+                assert!(ours.contains(name), "[{triple}] {compat}: no {name} in {ours:#?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn wp4350_wp4351_match_clang22_on_both_arches() {
     let dir = corpus_dir();

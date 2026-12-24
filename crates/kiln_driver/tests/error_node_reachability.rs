@@ -832,6 +832,9 @@ impl<'a> AuditWalk<'a> {
         if let Some(&args) = ast.exprs.cold.splice_args.get(e) {
             self.mark_args(args, prov);
         }
+        if let Some(l) = ast.exprs.cold.requires_levels.get(e) {
+            self.mark_args(l.args, prov);
+        }
         if let Some(&c) = ast.exprs.cold.default_imm.get(e) {
             self.mark_const_new(c, prov.clone());
         }

@@ -7,6 +7,7 @@
 //! `mangleTemplatePrefix(TemplateName)`, `mangleUnresolvedPrefix`,
 //! `mangleExpression`).
 
+use super::levels::LevelParam;
 use super::{AnonIds, Mangler, Structor, Sub};
 use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
@@ -665,7 +666,7 @@ impl Mangler<'_, '_> {
         }
         self.nns_prefix(nns);
         self.symbol(name);
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// <prefix> for a nested-name-specifier (clang
@@ -687,7 +688,7 @@ impl Mangler<'_, '_> {
                     self.nns_prefix(p);
                 }
                 self.symbol(name);
-                self.subs.push(key);
+                self.push_sub(key);
             }
             Nns::Splice { .. } => self.unknown_type(),
         }
@@ -722,14 +723,14 @@ impl Mangler<'_, '_> {
                     TemplateName::Template(t) => {
                         self.template_prefix(t, None, Structor::Complete);
                         self.converted_args(t, args);
-                        self.subs.push(key);
+                        self.push_sub(key);
                         return;
                     }
                     TemplateName::TemplateTemplateParm { depth, index, .. }
                     | TemplateName::CanonTemplateTemplateParm { depth, index, .. } => {
                         self.template_template_parm(depth, index);
                         self.grouped_args(self.ttp_head(depth, index), args);
-                        self.subs.push(key);
+                        self.push_sub(key);
                         return;
                     }
                     TemplateName::DependentIdentifier { nns, name } => {
@@ -739,7 +740,7 @@ impl Mangler<'_, '_> {
                     _ => self.unknown_type(),
                 }
                 self.template_args(args);
-                self.subs.push(key);
+                self.push_sub(key);
             }
             TypeView::DependentTemplateSpecialization { nns, name, args, .. } => {
                 let args = origin.unwrap_or(args);
@@ -749,7 +750,7 @@ impl Mangler<'_, '_> {
                 }
                 self.dependent_template_prefix(nns, name);
                 self.template_args(args);
-                self.subs.push(key);
+                self.push_sub(key);
             }
             _ => self.ty(q),
         }
@@ -806,11 +807,18 @@ impl Mangler<'_, '_> {
 
     /// A template template parameter as a template prefix: `T_`, a
     /// substitution candidate.
-    fn template_template_parm(&mut self, depth: u32, index: u32) {
+    pub(super) fn template_template_parm(&mut self, depth: u32, index: u32) {
+        if let Some((p, outer)) = self.level_param(depth, index) {
+            self.in_frame(outer, |m| match p {
+                LevelParam::Arg(a) => m.level_arg(a),
+                LevelParam::Stays(depth) => m.template_template_parm(depth, index),
+            });
+            return;
+        }
         let key = Sub::TemplateParm(depth, index);
         if !self.try_sub(key) {
             self.template_param_at(depth, index);
-            self.subs.push(key);
+            self.push_sub(key);
         }
     }
 
@@ -962,7 +970,7 @@ impl Mangler<'_, '_> {
             self.out.push('K');
         }
         self.ty(pointee.without_quals());
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     // ---- template-argument expressions -----------------------------------
@@ -1117,6 +1125,13 @@ impl Mangler<'_, '_> {
             }
             TraitKind::VecStep => return false,
         };
+        self.trait_literal(e, converted, value);
+        true
+    }
+
+    /// `L <type> <value> E` for the trait `e` with a known value.
+    fn trait_literal(&mut self, e: ExprId, converted: Option<QualType>, value: u64) {
+        let ast = self.ast;
         let ty = converted
             .filter(|&t| ast.types.is_integral(t))
             .unwrap_or_else(|| ast.exprs.get(e).ty());
@@ -1124,14 +1139,13 @@ impl Mangler<'_, '_> {
         self.ty(ty);
         self.out.push_str(&value.to_string());
         self.out.push('E');
-        true
     }
 
     /// Parentheses, implicit casts, `ConstantExpr`, temporaries (clang
     /// `MaterializeTemporaryExpr`, `CXXBindTemporaryExpr`,
     /// `ExprWithCleanups`), substituted parameters and default arguments
     /// do not appear in the mangling.
-    fn skip_transparent(&self, mut e: ExprId) -> ExprId {
+    pub(super) fn skip_transparent(&self, mut e: ExprId) -> ExprId {
         let ex = &self.ast.exprs;
         loop {
             // A substituted pack index stops here: it writes nothing.
@@ -1381,6 +1395,12 @@ impl Mangler<'_, '_> {
         if self.unresolved_decl_ref(e) {
             return self.unresolved_decl_ref_expression(e, arity);
         }
+        self.named_entity(d)
+    }
+
+    /// The entity `d` as an expression.
+    fn named_entity(&mut self, d: DeclId) -> bool {
+        let ast = self.ast;
         match ast.decls.get(d).kind() {
             DeclKind::NonTypeTemplateParm => {
                 let (depth, idx) = ast
@@ -1672,11 +1692,16 @@ impl Mangler<'_, '_> {
             ExprKind::RequiresExpr => return self.requires_expr(e),
             ExprKind::DependentScopeDeclRefExpr => {
                 let Some(nns) = NnsId::try_new(n.a()) else { return false };
+                let args = ast.templates.expr_targs.get(e).copied();
+                let name = ast.dependent_scope_ref_name(e);
+                if args.is_none()
+                    && let Some(d) = self.copied_static_member(nns, name)
+                {
+                    return self.named_entity(d);
+                }
                 if !self.unresolved_prefix(nns, false) {
                     return false;
                 }
-                let args = ast.templates.expr_targs.get(e).copied();
-                let name = ast.dependent_scope_ref_name(e);
                 if self.bound_member(nns)
                     && let Some(s) = name.as_ident()
                 {
@@ -1891,6 +1916,10 @@ impl Mangler<'_, '_> {
         // ([abi] 5.1.6.1; `Lm4E` for `sizeof(wchar_t) == 2`).
         if !node.deps().intersects(ExprDeps::VALUE_INST) {
             return self.trait_value(expr, converted);
+        }
+        if let Some(value) = self.copied_trait_value(expr) {
+            self.trait_literal(expr, converted, value);
+            return true;
         }
         let (type_code, expr_code) = match ast.exprs.trait_kind(expr) {
             TraitKind::SizeOf => ("st", "sz"),
@@ -2845,7 +2874,7 @@ impl Mangler<'_, '_> {
                             let params =
                                 self.written_ttp_params(ty).or_else(|| self.ttp_head(depth, index));
                             self.grouped_args(params, origin.unwrap_or(args));
-                            self.subs.push(key);
+                            self.push_sub(key);
                         }
                         return Some(true);
                     }
@@ -3385,7 +3414,7 @@ impl Mangler<'_, '_> {
                 }
                 self.write_cv(quals);
                 self.dep_base_ty(q.without_quals());
-                self.subs.push(key);
+                self.push_sub(key);
                 return;
             }
             if let Some((keyword, base_nns, mid, name, targs)) = self.dep_base_elaborated(q) {
@@ -3415,7 +3444,7 @@ impl Mangler<'_, '_> {
                         self.out.push('E');
                     }
                 }
-                self.subs.push(key);
+                self.push_sub(key);
                 return;
             }
             match ast.types.view(q.ty()) {
@@ -3448,7 +3477,7 @@ impl Mangler<'_, '_> {
             }
             self.write_cv(quals);
             self.ty(base.without_quals());
-            self.subs.push(key);
+            self.push_sub(key);
             return;
         }
         if let TypeView::DependentAddrSpace { pointee, space } = ast.types.view(q.ty()) {
@@ -3460,7 +3489,7 @@ impl Mangler<'_, '_> {
             return;
         }
         self.compound(q, ast.types.view(q.ty()));
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// `<prefix>` for a dependent-base-inherited NNS (`D<T>::` followed by
@@ -3487,7 +3516,7 @@ impl Mangler<'_, '_> {
                 self.template_args(*args);
             }
         }
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// `<prefix> <source-name>` for a dependent-base-inherited template name
@@ -3504,7 +3533,7 @@ impl Mangler<'_, '_> {
         }
         self.dep_base_nns_prefix(base_nns, mid);
         self.symbol(name);
-        self.subs.push(key);
+        self.push_sub(key);
     }
 }
 

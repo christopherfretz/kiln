@@ -522,7 +522,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
-pub(crate) const FORMAT_VERSION: u32 = 362;
+/// Version 378 (WP-5676) carries the levels of the copies of
+/// requires-expressions (`ColdExprData::requires_levels`), part of their
+/// profile: an older file holds two types as one. It adds the skipped
+/// cache `ConceptState::requires_names`.
+pub(crate) const FORMAT_VERSION: u32 = 378;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

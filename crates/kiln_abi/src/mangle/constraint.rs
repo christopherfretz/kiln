@@ -310,6 +310,16 @@ impl Mangler<'_, '_> {
     pub(super) fn requires_expr(&mut self, e: ExprId) -> bool {
         let ast = self.ast;
         let Some(data) = ast.requires_of(e) else { return false };
+        // The requirements of a copy have the pattern's parameters.
+        if let Some(l) = ast.exprs.requires_levels(e) {
+            let frame = self.enter_levels(l.args);
+            return self.in_frame(Some(frame), |m| m.requires_body(data));
+        }
+        self.requires_body(data)
+    }
+
+    fn requires_body(&mut self, data: &'a kiln_ast::templates::RequiresData) -> bool {
+        let ast = self.ast;
         let params: Vec<DeclId> = ast.lists.iter::<DeclId>(data.params).collect();
         let reqs: Vec<Requirement> = ast.templates.requirements(data).to_vec();
         let scoped = !params.is_empty();

@@ -9540,9 +9540,30 @@ defer), `over.match.class.deduct/{p1,p3-alias,p2582}-guide-requires-expression-o
 `.../p1-guide-parameter-requirement-hard-error.cpp`,
 `.../p3-alias-guide-later-requirement-wp5702.cpp`,
 `.../p3-alias-guide-later-atom-hard-error-wp5702.cpp`.
-WP-1531, WP-5676. The copy keeps the pattern's requirements, so its
-identity ([temp.over.link]) is the pattern's whatever the saved levels
-are: WP-5701, pinned by `.../p5-requirement-order-alias-identity-wp5701.cpp`.
+WP-1531, WP-5676.
+
+The copy keeps the pattern's requirements, so its identity
+([temp.over.link]/5) needs the levels as well: `M<Y>::A<T>` and
+`M<Z>::A<T>` are two types when `A`'s requires-expression names `M`'s
+parameter, and `X<A, B>` and `X<B, A>` are when `X`'s names both.
+`ColdExprData::requires_levels` holds them (`RequiresLevels`, set by
+`defer_requires` for its copies only) and the copy's profile ends with
+them: for each substituted level the arguments of the parameters the
+pattern names, null for a level that stays; the instantiated local
+variables it names (two iterations of an expansion statement have equal
+levels); the element of an expansion. An argument the pattern does not
+name is left out, so an alias template that does not depend on `M`'s
+parameter is one type in every specialization of `M`
+(`Sema::requires_levels`, `templ/concepts/used.rs`). A member of an
+enclosing class it names stands for that class's parameters. Where the
+walk cannot tell, every argument of the level stays: two types that are
+one to the standard can then be taken for two. Without the levels, a
+canonical template argument found the pattern itself, whose parameters
+have other depths: `O` read the argument of `T`. The same levels give the
+copy its name (spec/abi.md §8.16). Tests:
+`expr.prim.req.general/p5-requirement-copy-{identity,two-units}{,-19}-run.cpp`,
+`.../p5-requirement-order-alias-identity-run.cpp`,
+`over.match.class.deduct/p3-alias-guide-requirement-copy-run.cpp`.
 
 The expression is a `bool` prvalue. `RequiresExpr` stores the value plus
 the index of the failed requirement.
