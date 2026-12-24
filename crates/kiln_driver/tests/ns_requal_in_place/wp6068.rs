@@ -72,6 +72,7 @@ fn spelled(fe: &FrontEnd<'_, '_>, path: &[Symbol]) -> String {
     path.iter().map(|s| fe.ast.symbols().as_str(*s)).collect::<Vec<_>>().join("::")
 }
 
+#[allow(clippy::too_many_lines)]
 fn judge(fe: &FrontEnd<'_, '_>, program: &Program) -> Outcome {
     let mut out = Outcome::default();
     let ast = fe.ast;
@@ -96,13 +97,14 @@ fn judge(fe: &FrontEnd<'_, '_>, program: &Program) -> Outcome {
     let rows: Vec<_> = refs
         .iter()
         .filter(|(id, r)| {
-            !(nns_used.contains(id) && is_namespace(*id))
-                && components(fe, *id).0.iter().all(|&c| is_namespace(c))
-                && !matches!(
-                    r.role,
-                    RefRole::Member | RefRole::MemInit | RefRole::Label | RefRole::Designator
-                )
-                && !(r.role == RefRole::Redecl && r.qualifier.link() == QualLink::None)
+            let namespace_qualifier = nns_used.contains(id) && is_namespace(*id);
+            let declared_name = r.role == RefRole::Redecl && r.qualifier.link() == QualLink::None;
+            let other_lookup = matches!(
+                r.role,
+                RefRole::Member | RefRole::MemInit | RefRole::Label | RefRole::Designator
+            );
+            let judged = !namespace_qualifier && !declared_name && !other_lookup;
+            judged && components(fe, *id).0.iter().all(|&c| is_namespace(c))
         })
         .map(|(id, _)| id)
         .collect();
@@ -231,12 +233,9 @@ fn judge_row(
     let line = text[..start].matches('\n').count() + 1;
     let builtin = if r.flags & REF_BUILTIN == 0 { "" } else { "builtin " };
     let label = format!("{file}:{line} {builtin}{:?} `{old}`", r.role);
-    let kept = match respell_admissible(session, row, 0, NsRef::Real(ast.tu), false) {
-        Ok(_) => {
-            writeln!(out.log, "{label}: keep").unwrap();
-            return;
-        }
-        Err(reason) => reason,
+    let Err(kept) = respell_admissible(session, row, 0, NsRef::Real(ast.tu), false) else {
+        writeln!(out.log, "{label}: keep").unwrap();
+        return;
     };
     let namespaces = chain
         .iter()
