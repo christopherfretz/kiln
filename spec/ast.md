@@ -26709,12 +26709,13 @@ the rows are not asked: every query refuses the qualifier with
 known: a specialization whose class has a member of the written name moves when
 the `::` takes the lookup away. Some objects are called open here although the
 binding takes the definition's answer for them (spec/sema-templates.md): an
-unnamed member class, a member class of a local class, a local class with the
-enclosing class as its base. They are refused too, until the queries ask what
-the binding asks (WP-6020). A class of a template that is not open (a local
-class without a dependent base) is refused only where a row or gap contradicts
-the definition (`ObjectClassLookup`). Only an `Ok` is turned
-into a refusal, so no other reason changes. Rows on the current instantiation
+unnamed member class, and a class with a base that is a class of the template
+too but not open (another local class, a member class of a local class, the
+enclosing class). They are refused too, until the queries ask what the binding
+asks (WP-6020). A class of a template that is not open (a local class without a
+dependent base) is refused only where a row or gap contradicts the definition
+(`ObjectClassLookup`). Only an `Ok` is turned into a refusal, so no other
+reason changes. Rows on the current instantiation
 (`this->`, `C &l = *this; l.`) keep their answers: every compiler keeps the
 definition's name there. One query moves: where the member can come from the
 dependent base (`struct S : T { int g() { return this->N::B::f(); } }`),
