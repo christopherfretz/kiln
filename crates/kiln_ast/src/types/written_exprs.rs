@@ -220,14 +220,13 @@ impl TypeContext {
             | TypeView::Attributed { modified: x, .. }
             | TypeView::Decayed { original: x, .. }
             | TypeView::PackExpansion { pattern: x, .. }
+            | TypeView::TypeOf { operand: TypeOfOperand::Type(x), .. }
             | TypeView::UnaryTransform { base: x, .. } => self.written_exprs_in(x, out, d),
             TypeView::IncompleteArray(x) => {
                 out.reorders |= self.is_written_array(x);
                 self.written_exprs_in(x, out, d);
             }
-            TypeView::BitInt { width_expr, .. } => {
-                out.exprs.extend(width_expr);
-            }
+            TypeView::BitInt { width_expr, .. } => out.exprs.extend(width_expr),
             TypeView::Vector { elem, size_expr, .. } => {
                 out.exprs.extend(size_expr);
                 self.written_exprs_in(elem, out, d);
@@ -295,11 +294,8 @@ impl TypeContext {
                 self.written_exprs_in(pattern, out, d);
                 operand(index, out);
             }
-            TypeView::Decltype { expr, .. } => out.exprs.push(expr),
-            TypeView::TypeOf { operand: TypeOfOperand::Expr(e), .. } => out.exprs.push(e),
-            TypeView::TypeOf { operand: TypeOfOperand::Type(t), .. } => {
-                self.written_exprs_in(t, out, d);
-            }
+            TypeView::Decltype { expr: e, .. }
+            | TypeView::TypeOf { operand: TypeOfOperand::Expr(e), .. } => out.exprs.push(e),
             TypeView::Splice { operand: o, .. } => operand(o, out),
             _ => {}
         }

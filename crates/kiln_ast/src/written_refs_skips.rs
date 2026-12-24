@@ -622,6 +622,7 @@ mod tests {
                 unrecorded: Some(0),
                 reasons: vec![(SkipReason::Unknown, 1), (SkipReason::Conjunct, 1)],
                 parameter_only: 0,
+                behind_failure: 0,
             })
         );
         assert_eq!(t.subst_skipped_names(skipping), names);
@@ -702,6 +703,8 @@ mod tests {
     /// decides it.
     #[test]
     fn exempt_reaches_are_counted_while_open() {
+        use ExemptReason::{StaticAssert, UnreadMember};
+
         let ast = ast();
         let mut t = table();
         let arm = entry(&mut t);
@@ -716,10 +719,10 @@ mod tests {
             extra: 0,
         };
         let reached = [
-            (t.subst_key(open).delegation(), ExemptReason::StaticAssert),
-            (t.subst_key(clean).delegation(), ExemptReason::StaticAssert),
-            (t.subst_key(open).delegation(), ExemptReason::UnreadMember),
-            (later, ExemptReason::UnreadMember),
+            (t.subst_key(open).delegation(), StaticAssert),
+            (t.subst_key(clean).delegation(), StaticAssert),
+            (t.subst_key(open).delegation(), UnreadMember),
+            (later, UnreadMember),
         ]
         .map(|(target, reason)| ExemptReach { target, reason });
         let a = commit(&mut t, 3, &[], 0, SkipCommit::default());
@@ -728,7 +731,6 @@ mod tests {
             t.set_subst_exempt(id, &reached);
         }
         let exempt = |t: &WrittenRefs, id| t.subst_exempt(&ast, &t.subst_certified(&ast), id);
-        use ExemptReason::{StaticAssert, UnreadMember};
         assert_eq!(exempt(&t, a), [(StaticAssert, 1), (UnreadMember, 2)]);
         assert_eq!(exempt(&t, b), []);
         let _ = commit(&mut t, 9, &[], 0, SkipCommit::default());

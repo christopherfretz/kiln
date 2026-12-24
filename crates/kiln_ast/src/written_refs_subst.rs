@@ -3727,10 +3727,7 @@ impl WrittenRefs {
             .collect();
         blocks.sort();
         blocks.dedup();
-        for (l, body) in blocks {
-            out.push_str(&l);
-            out.push_str(&body);
-        }
+        out.extend(blocks.into_iter().flat_map(|(l, body)| [l, body]));
     }
 
     /// Per key, the sorted `made=` lines of the template-keyed rows its run

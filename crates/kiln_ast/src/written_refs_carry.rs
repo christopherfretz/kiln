@@ -3296,6 +3296,40 @@ mod tests {
         }
     }
 
+    type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
+
+    /// Validation failures of the table of accounts: region span out of
+    /// range, bad delegation span, zero foreign, out-of-range outer_bound
+    /// entry.
+    const ACCOUNT_CORRUPTIONS: &[Corrupt] = &[
+        ("region span hi > entries", |s| s.subst_region_spans[0].hi = 99),
+        ("region span lo > hi", |s| s.subst_region_spans[0].lo = 3),
+        ("delegation spans len mismatch", |s| s.subst_delegation_spans.clear()),
+        ("delegation roles len mismatch", |s| s.subst_delegation_roles.clear()),
+        ("foreign zero", |s| s.subst_key_foreign[0].1 = 0),
+        ("misses zero", |s| s.subst_key_misses[0].1 = 0),
+        ("outer_bound entry out of range", |s| {
+            s.subst_outer_bound_entries[0].entry = WrittenRefId::from_index(99);
+        }),
+        ("not_reached entry out of range", |s| {
+            s.subst_key_not_reached[0] = WrittenRefId::from_index(99);
+        }),
+        ("reach_short entry out of range", |s| {
+            s.subst_key_reach_short[0] = WrittenRefId::from_index(99);
+        }),
+        ("skipped entry out of range", |s| {
+            s.subst_skipped_names[0].entry = Some(WrittenRefId::from_index(99));
+        }),
+        ("skipped places of no key", |s| s.subst_key_skips.clear()),
+        ("a skip record of no key", |s| s.subst_key_skips[0].0 = SubstKeyId::from_index(99)),
+        ("a skip charge past the counted places", |s| s.subst_key_skips[0].1.charged = 2),
+        ("an exempt list that is empty", |s| s.subst_key_exempt[0].1.clear()),
+        ("an exempt key twice", |s| {
+            let x = s.subst_key_exempt[0].1[0];
+            s.subst_key_exempt[0].1.push(x);
+        }),
+    ];
+
     /// WP-4245: completeness account, regions, `outer_bound`, delegations,
     /// `not_reached`, and `reach_short` round-trip and are validated on restore.
     #[test]
@@ -3304,7 +3338,6 @@ mod tests {
             ExemptReason, OuterBoundEntry, REF_DEPENDENT, RegionPart, RegionSpan, SkipCommit,
             SkipReason, SubstAccountCommit, SubstDelegation, SubstKind as K, SubstOutcome as O,
         };
-        type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
 
         let tu = DeclId::new(ast_tu_index());
         let (mut ast, args) = with_args();
@@ -3379,37 +3412,7 @@ mod tests {
         assert_eq!((wr.subst_unrecorded(key), wr.subst_skip_charge(key)), (1, 1));
         assert_eq!(&*wr.subst.key_exempt[&key], &exempt);
 
-        // Validation failures: region span out of range, bad delegation span,
-        // zero foreign, out-of-range outer_bound entry.
-        let cases: &[Corrupt] = &[
-            ("region span hi > entries", |s| s.subst_region_spans[0].hi = 99),
-            ("region span lo > hi", |s| s.subst_region_spans[0].lo = 3),
-            ("delegation spans len mismatch", |s| s.subst_delegation_spans.clear()),
-            ("delegation roles len mismatch", |s| s.subst_delegation_roles.clear()),
-            ("foreign zero", |s| s.subst_key_foreign[0].1 = 0),
-            ("misses zero", |s| s.subst_key_misses[0].1 = 0),
-            ("outer_bound entry out of range", |s| {
-                s.subst_outer_bound_entries[0].entry = WrittenRefId::from_index(99);
-            }),
-            ("not_reached entry out of range", |s| {
-                s.subst_key_not_reached[0] = WrittenRefId::from_index(99);
-            }),
-            ("reach_short entry out of range", |s| {
-                s.subst_key_reach_short[0] = WrittenRefId::from_index(99);
-            }),
-            ("skipped entry out of range", |s| {
-                s.subst_skipped_names[0].entry = Some(WrittenRefId::from_index(99));
-            }),
-            ("skipped places of no key", |s| s.subst_key_skips.clear()),
-            ("a skip record of no key", |s| s.subst_key_skips[0].0 = SubstKeyId::from_index(99)),
-            ("a skip charge past the counted places", |s| s.subst_key_skips[0].1.charged = 2),
-            ("an exempt list that is empty", |s| s.subst_key_exempt[0].1.clear()),
-            ("an exempt key twice", |s| {
-                let x = s.subst_key_exempt[0].1[0];
-                s.subst_key_exempt[0].1.push(x);
-            }),
-        ];
-        for (name, f) in cases {
+        for (name, f) in ACCOUNT_CORRUPTIONS {
             let mut sec = ast.written_refs.section();
             f(&mut sec);
             assert!(
