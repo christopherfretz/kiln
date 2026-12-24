@@ -1,0 +1,13 @@
+c++ -std=c++20 -pedantic-errors <file> && ./a.out
+7: the class template named behind the false conjunct is not instantiated.
+50: it is.
+
+file                                   g++ 13      g++ 14    g++ 16.1  clang++ 19  clang++ 22
+friend-template-a.cpp                       7           7           7           7           7
+friend-template-b.cpp                      50          50          50           7           7
+template-template-parameter-a.cpp           7           7           7           7           7
+template-template-parameter-b.cpp          50          50          50           7           7
+member-beside-using-a.cpp                   7           7           7           7           7
+member-beside-using-b.cpp                   7           7          50          50          50
+namespace-scope-control-a.cpp               7           7           7           7           7
+namespace-scope-control-b.cpp               7           7           7           7           7
