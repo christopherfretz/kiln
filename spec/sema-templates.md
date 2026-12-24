@@ -5334,7 +5334,8 @@ here because the GCC cases reaching them are template tests:
      The `->` of a dependent array has no known class either (as clang):
      an `N` that neither the element's class nor the context has is left
      to the instantiation, whatever bases the class has
-     (`Sema::array_object`).
+     (`Sema::array_object`), and so is a later name that the `N` of the
+     definition does not have (`a->N::Q::f()`).
      A base that is itself the current instantiation (`struct L : S` in
      `S`) is dependent for clang 19; at level 22 its own bases decide.
      What cannot stand before `::` is not found: a variable, a function,

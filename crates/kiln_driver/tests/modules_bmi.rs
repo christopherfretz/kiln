@@ -483,8 +483,8 @@ fn old_member_qualifier_lookup_replays_capsule() {
 /// does not find to the instantiation, and the stored qualifier says so. The
 /// parser's note about the array is not stored, so a template restored from a
 /// precompiled header's snapshot, replayed from a module file of either kind
-/// or built from the declaration image answers as the textual one. The call
-/// itself waits for WP-5817: only the routes are compared.
+/// or built from the declaration image answers as the textual one: the names
+/// are found in the class of the instantiation (WP-5817), or are an error.
 #[test]
 fn array_object_member_qualifier_survives_every_route() {
     let template = |export: &str| {
@@ -495,20 +495,23 @@ fn array_object_member_qualifier_survives_every_route() {
              int n() {{ C a[1]; return a->N::Q::m(); }}\n\
              int s() {{ C a[1]; return a->S::Q::m(); }}\n\
              static constexpr int none() {{ return 1; }}\n\
-             static constexpr bool r() {{ return requires(C (&a)[1]) {{ a->A::m(); }}\n\
-             || requires(C (&a)[1]) {{ a->N::Q::m(); }}\n\
-             || requires(C (&a)[1]) {{ a->S::Q::m(); }}; }}\n}};\n"
+             static constexpr int r() {{ return requires(C (&a)[1]) {{ a->A::m(); }}\n\
+             + requires(C (&a)[1]) {{ a->N::Q::m(); }}\n\
+             + requires(C (&a)[1]) {{ a->S::Q::m(); }}; }}\n}};\n"
         )
     };
     let have = "struct B { int m(); };\n\
         struct X : B { using A = B; struct N { using Q = B; }; struct S { using Q = B; }; };\n";
     // The program, and whether it has to be accepted.
     let uses = [
-        (format!("{have}C<X> x;\nstatic_assert(x.none() == 1);\n"), true),
-        ("struct Y {};\nstatic_assert(!C<Y>::r());\n".to_owned(), true),
-        (format!("{have}int i = C<X>{{}}.f();\n"), false),
-        (format!("{have}int i = C<X>{{}}.n();\n"), false),
-        (format!("{have}int i = C<X>{{}}.s();\n"), false),
+        (format!("{have}C<X> x;\nstatic_assert(x.none() == 1 && x.r() == 3);\n"), true),
+        ("struct Y {};\nstatic_assert(C<Y>::r() == 0);\n".to_owned(), true),
+        (format!("{have}int i = C<X>{{}}.f();\n"), true),
+        (format!("{have}int i = C<X>{{}}.n();\n"), true),
+        (format!("{have}int i = C<X>{{}}.s();\n"), true),
+        ("struct Y {};\nint i = C<Y>{}.f();\n".to_owned(), false),
+        ("struct Y {};\nint i = C<Y>{}.n();\n".to_owned(), false),
+        ("struct Y {};\nint i = C<Y>{}.s();\n".to_owned(), false),
     ];
     let errors = |o: &Out| -> Vec<String> {
         let text = o.stderr.lines().filter_map(|l| l.split_once("error: "));
@@ -535,9 +538,8 @@ fn array_object_member_qualifier_survives_every_route() {
             std::fs::write(d.join("u.cpp"), format!("import m;\n{program}")).unwrap();
             let read = |args: &[&str]| kiln(&d, &[&[compat, "-v", "-fsyntax-only"], args].concat());
             let textual = read(&["t.cpp"]);
-            if *accepted {
-                assert_eq!(textual.code, 0, "{compat}\n{program}{}", textual.stderr);
-            }
+            let code = i32::from(!accepted);
+            assert_eq!(textual.code, code, "{compat}\n{program}{}", textual.stderr);
             let same = |route: &str, o: &Out, note: &str| {
                 assert!(o.stderr.contains(note), "{route}: {}", o.stderr);
                 assert_eq!(

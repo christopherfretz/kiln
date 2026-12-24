@@ -324,7 +324,9 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// The first name of the specifier `n` if the definition did not find it.
+    /// The first name of the specifier `n` if the definition did not find it,
+    /// or found it without a later name of `n`, which leaves the whole
+    /// specifier dependent ([`Sema::act_on_nested_name_component`]).
     fn nns_unknown_root(&self, mut n: NnsId) -> Option<Symbol> {
         loop {
             match self.ast.types.nns_view(n) {
