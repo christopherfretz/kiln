@@ -327,14 +327,15 @@ fn a_token_of_another_client_finds_no_open_read() {
     let mut other = OpenOptions::new().read(true).write(true).open(&pool.0).unwrap();
     let client = Client::open_with(&pool.0, PATIENT).unwrap();
     abandon_a_read(&client, || ());
-    std::thread::scope(|s| {
+    let reading = std::thread::scope(|s| {
         s.spawn(|| {
             wait_until("the end", || client.pool.as_ref().unwrap().lock().released);
             other.write_all(b"o").unwrap();
         });
         assert_eq!(client.release_all(), 0);
+        client.pool.as_ref().unwrap().lock().reading
     });
-    assert!(!client.pool.as_ref().unwrap().lock().reading, "the helper still reads");
+    assert!(!reading, "the helper still reads");
     let mut byte = [0];
     other.read_exact(&mut byte).unwrap();
     assert_eq!(&byte, b"o");

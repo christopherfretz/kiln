@@ -192,7 +192,9 @@ fn a_waiter_is_not_starved_by_blocked_readers() {
     let c = Client::open(&server.path).unwrap();
     let implicit = c.acquire();
     let result = std::thread::scope(|s| {
-        let worker = s.spawn(|| c.acquire().kind);
+        // It keeps its token: one given back before the thread has ended would
+        // go to a reader, and the loop would go on without a worker.
+        let worker = s.spawn(|| c.acquire());
         // Its panic must not leave the worker waiting: `scope` joins it.
         let given = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             for given in 0..TOKENS {
@@ -210,7 +212,7 @@ fn a_waiter_is_not_starved_by_blocked_readers() {
             TOKENS
         }));
         drop(implicit); // so that a starved worker ends too
-        (worker.join().unwrap(), given)
+        (worker.join().unwrap().kind, given)
     });
     for r in &mut readers {
         let _ = r.kill();
