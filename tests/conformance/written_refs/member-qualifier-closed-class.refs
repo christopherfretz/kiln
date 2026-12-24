@@ -72,3 +72,22 @@
 44:52-44:54  template  'SP' -> SP@41:27 in=c@44:5 routes=ord(::->SP@41:27)
 44:67-44:73  expr  'object' -> object<Other>@43:24 found=object@43:24 in=c@44:5 how=both adl-ns=:: adl-cls=Other@40:8,B2@39:8 adl-bring=::<-Other@40:8,B2@39:8 routes=ord(::->object@43:24),adl-ns(::->object@43:24)
 44:74-44:79  type  'Other' -> Other@40:8 in=c@44:5 routes=ord(::->Other@40:8)
+47:14-47:15  type  'T' -> T@46:17 in=M::P::p@47:17
+47:20-47:21  type  'T' -> T@46:17 in=M::P::operator->@47:23
+48:13-48:14  type  'P' -> M::P@47:10 in=l@48:15
+47:51-47:52  expr  'p' -> M::P::p@47:17 in=M::P::operator->@47:23 would-be-dep
+48:27-48:28  expr  'l' -> l@48:15 in=M::arrow@48:7
+48:30-48:32  nns  'B1' -> B1@9:8 in=M::arrow@48:7
+48:30-48:32  nns  'B1' -> Other::B1@40:27 spec=M<Other>::arrow@48:7
+48:34-48:35  member  'm' -> (dependent) q=48:30 in=M::arrow@48:7
+48:34-48:35  member  'm' -> B1::m@9:17 spec=M<Same>::arrow@48:7
+48:34-48:35  member  'm' -> B2::m@39:17 spec=M<Other>::arrow@48:7
+48:28-48:30  operator  '->' -> (dependent) in=M::arrow@48:7 search=operator->:per-instantiation(member)
+48:28-48:30  operator  '->' -> M<Other>::P::operator->@47:23 spec=M<Other>::arrow@48:7 how=member routes=none search=operator->:member
+48:28-48:30  operator  '->' -> M<Same>::P::operator->@47:23 spec=M<Same>::arrow@48:7 how=member routes=none search=operator->:member
+50:11-50:15  type  'Same' -> Same@38:8 in=d@50:5 routes=ord(::->Same@38:8)
+50:9-50:10  template  'M' -> M@46:27 in=d@50:5 routes=ord(::->M@46:27)
+50:19-50:24  member  'arrow' -> M<Same>::arrow@48:7 in=d@50:5
+50:33-50:38  type  'Other' -> Other@40:8 in=d@50:5 routes=ord(::->Other@40:8)
+50:31-50:32  template  'M' -> M@46:27 in=d@50:5 routes=ord(::->M@46:27)
+50:42-50:47  member  'arrow' -> M<Other>::arrow@48:7 in=d@50:5

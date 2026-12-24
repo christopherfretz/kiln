@@ -42,3 +42,9 @@ template <class T> struct SP { T *p; T *operator->() const { return p; } };
 template <class T> int arrow(SP<T> l) { return l->B1::m(); }
 template <class T> int object(T t) { return t.B1::m(); }
 int c = arrow(SP<Same>()) + object(Same()) + arrow(SP<Other>()) + object(Other());
+// The same when `l` is of a member class, whose own answer says nothing here.
+template <class T> struct M {
+  struct P { T *p; T *operator->() const { return p; } };
+  int arrow(P l) { return l->B1::m(); }
+};
+int d = M<Same>{}.arrow({}) + M<Other>{}.arrow({});
