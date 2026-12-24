@@ -5297,21 +5297,15 @@ here because the GCC cases reaching them are template tests:
      known, then where the expression is.
   2. *In an instantiation* `N` is looked up again in the class of the
      substituted object, if that class was **open** at the definition.
+     The class is instantiated first if it is not yet, for `x->` on an
+     array the class of its elements (`Substituter::member_object_for_qualifier`,
+     WP-6189).
      When it has an `N` that names something else, the qualifier is
      formed again from it, each later component (a name, or a
      template-id with its arguments substituted) looked up in what the
      one before it now names (`Substituter::relook_member_root`);
      ambiguity and access are diagnosed there. When it has none, the
      definition's `N` stands (clang's `FirstQualifierInScope`).
-     *Limit* (WP-6189): for `array->N::...` on an array whose element
-     class is not instantiated yet at this access, kiln does not look in
-     that class, and the definition's `N` stands. With
-     `struct M : T {}; static M s[2];` in a class template,
-     `s->N::B::m()` calls the definition's function until something else
-     has instantiated `M`, and the class's after that, so the same access
-     written twice can call two functions; clang 19 and 22 call the
-     class's both times. `s[0].N::`, `(*s).N::` and `(&s[0])->N::`
-     instantiate the class first and are not affected.
   3. The definition's answer is final when the class was not open.
 
   An object's class is open when an instantiation can find another

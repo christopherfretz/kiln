@@ -601,6 +601,7 @@ impl Sema<'_, '_> {
         let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
         let nns = if relooked_dtor { fallback_nns } else { self.written_expr_qualifier(rebuilt) };
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
+        let scope_of = if relooked_dtor { self.written_dtor_scope_entry(w, pattern) } else { w };
         match target {
             Target::Dependent(_) => unreachable!("handled above"),
             // An overload set awaits its use: the call that resolves it
@@ -648,7 +649,7 @@ impl Sema<'_, '_> {
                     }
                     if self.records_unresolved_prefix(k) {
                         self.note_written_spec_qualifiers(
-                            w,
+                            scope_of,
                             RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                             qualifier,
                         );
@@ -663,8 +664,25 @@ impl Sema<'_, '_> {
             Target::Unresolved if relooked_dtor => {}
             Target::Unresolved => self.push_written_spec_unresolved(w, keys, pattern),
         }
-        self.note_written_spec_qualifiers(w, keys, nns);
+        self.note_written_spec_qualifiers(scope_of, keys, nns);
         false
+    }
+
+    /// The entry written after `S` in `p->S::F::~Q()`, the pseudo-destructor
+    /// `pattern` with the destructor name's entry `w`: `w` itself, unless `~Q`
+    /// follows `F` in the table (`p->N::W<int>::~W<int>()`, a template-id
+    /// that is not dependent); then `F`'s entry (WP-6189).
+    fn written_dtor_scope_entry(&self, w: WrittenRefId, pattern: ExprId) -> WrittenRefId {
+        let first = || {
+            let &nns = self.ast.templates.expr_nns.get(pattern)?;
+            let Nns::Type { ty, .. } = self.ast.types.nns_view(nns) else { return None };
+            let node = PatternNode::Type(ty.without_quals(), self.dtor_first_loc(pattern, nns));
+            self.ast.written_refs.pattern_entry(node)
+        };
+        match self.ast.written_refs.get(w).qualifier.link() {
+            QualLink::Entry(q) if first() == Some(q) => q,
+            _ => w,
+        }
     }
 
     /// Records a resolved `Target::Decl` expression row and, for a direct

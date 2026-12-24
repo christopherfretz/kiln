@@ -464,12 +464,51 @@ fn array_object_member_qualifier_survives_every_route() {
         (format!("{have}int i = C<X>{{}}.n();\n"), false),
         (format!("{have}int i = C<X>{{}}.s();\n"), false),
     ];
+    same_by_every_route("array-object-qualifier", &template, &uses);
+}
+
+/// [basic.lookup.qual.general]/2, WP-6189. `s->N::B::m()` on an array whose
+/// element class nothing has instantiated before the access: the
+/// instantiation in the importer or behind the precompiled header instantiates
+/// it and finds its `N`, as the textual one does.
+#[test]
+fn array_element_class_qualifier_survives_every_route() {
+    let template = |export: &str| {
+        format!(
+            "{export}struct B1 {{ constexpr int m() const {{ return 1; }} }};\n\
+             namespace N {{ using B = B1; }}\n\
+             {export}template <class T> struct C {{\n\
+             struct M : T {{}};\n\
+             static const M s[2];\n\
+             static constexpr int f() {{ int a = s->N::B::m(); int b = s->N::B::m();\n\
+             return a * 10 + b; }}\n}};\n\
+             {export}template <class T> struct O {{ struct M : T {{}}; static const M s[2]; }};\n\
+             {export}template <class T> constexpr int g() {{ return O<T>::s->N::B::m(); }}\n"
+        )
+    };
+    let has = "struct B2 { constexpr int m() const { return 2; } };\n\
+        struct X : B1, B2 { struct N { using B = B2; }; };\n";
+    let uses = [
+        (format!("{has}static_assert(C<X>::f() == 22);\nstatic_assert(g<X>() == 2);\n"), true),
+        // Without an `N` in the class the definition's stands.
+        ("struct Y : B1 {};\nstatic_assert(C<Y>::f() == 11 && g<Y>() == 1);\n".to_owned(), true),
+        (format!("{has}static_assert(C<X>::f() == 12);\n"), false),
+    ];
+    same_by_every_route("array-element-class-qualifier", &template, &uses);
+}
+
+/// Each program of `uses` (and whether it has to be accepted) gives the same
+/// exit code and errors with `template("")` read textually, from a precompiled
+/// header's snapshot, from module files of kind 1 and 2 and from the
+/// declaration image (`template("export ")` in both), at levels 22 and 19. The
+/// snapshot and the image must have been used.
+fn same_by_every_route(name: &str, template: &dyn Fn(&str) -> String, uses: &[(String, bool)]) {
     let errors = |o: &Out| -> Vec<String> {
         let text = o.stderr.lines().filter_map(|l| l.split_once("error: "));
         text.map(|(_, e)| e.replace("@m", "")).collect()
     };
     for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
-        let d = scratch(&format!("array-object-qualifier-{}", &compat[15..]));
+        let d = scratch(&format!("{name}-{}", &compat[15..]));
         std::fs::write(d.join("h.h"), template("")).unwrap();
         let module = format!("export module m;\n{}", template("export "));
         std::fs::write(d.join("m.cppm"), module).unwrap();
@@ -483,7 +522,7 @@ fn array_object_member_qualifier_survives_every_route() {
             let build = [&[compat][..], flags, &["--precompile", "m.cppm", "-o", file]].concat();
             ok(&d, &build);
         }
-        for (program, accepted) in &uses {
+        for (program, accepted) in uses {
             std::fs::write(d.join("t.cpp"), format!("#include \"h.h\"\n{program}")).unwrap();
             std::fs::write(d.join("p.cpp"), program).unwrap();
             std::fs::write(d.join("u.cpp"), format!("import m;\n{program}")).unwrap();
