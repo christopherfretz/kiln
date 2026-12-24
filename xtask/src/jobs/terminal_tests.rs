@@ -165,12 +165,15 @@ fn a_waiter_is_not_starved_by_blocked_readers() {
     let Some(mut server) = Server::start(0, &[]) else { return };
     // Not `Client`s: each takes what it gets and never gives it back.
     let mut readers: Vec<Child> = (0..READERS)
-        .map(|_| Command::new("cat").arg(&server.path).stdout(Stdio::null()).spawn().unwrap())
+        .map(|_| {
+            let terminal = super::open_terminal(&server.path).unwrap();
+            Command::new("cat").stdin(terminal).stdout(Stdio::null()).spawn().unwrap()
+        })
         .collect();
     let start = Instant::now();
     let reads = |pid: u32| {
         let call = std::fs::read_to_string(format!("/proc/{pid}/syscall")).unwrap_or_default();
-        call.split_whitespace().nth(1) == Some("0x3") // the file `cat` opened
+        call.split_whitespace().nth(1) == Some("0x0") // its stdin
     };
     while !readers.iter().all(|r| reads(r.id())) {
         assert!(start.elapsed() < Duration::from_secs(60), "`cat` does not read");
