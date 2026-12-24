@@ -276,8 +276,9 @@ struct Start {
 impl Start {
     /// Whether its place among the others of its group is the list's.
     fn is_placed(&self) -> bool {
-        !self.first_use
-            && !(self.entry.phase.follows_uses() && self.entry.emission != StartEmission::Always)
+        let StartEntry { phase, emission, .. } = self.entry;
+        let unknown = phase.follows_uses() && emission != StartEmission::Always;
+        !(self.first_use || unknown)
     }
 }
 
