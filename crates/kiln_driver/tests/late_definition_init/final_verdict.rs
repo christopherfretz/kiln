@@ -314,6 +314,77 @@ fn every_file_kind_keeps_the_verdict() {
     }
 }
 
+/// What the two tests of open cases read of a class, an array and a scalar.
+const READ_THREE: &str = "int run();\nint u_a = __builtin_constant_p(a[0]) ? a[0] : run();\n\
+    int u_n = __builtin_constant_p(n) ? n : run();\n\
+    int u_s = __builtin_constant_p(s.x) ? s.x : run();\n";
+
+fn three(a: i32, n: i32, s: i32) -> String {
+    format!("u_a=global i32 {a}; u_n=global i32 {n}; u_s=global i32 {s}")
+}
+
+/// Open (WP-5857): the declaration image does not hold the value of a
+/// constant of class or array type, so its importer evaluates `s` and `a`
+/// again on use and sees the definition of `v` after the import. 3 is right
+/// in every row; each 1 is wrong and pinned as it is today, on main too.
+#[test]
+fn a_class_or_an_array_from_an_image_is_evaluated_again() {
+    let header = "extern \"C++\" extern const int v;\nstruct S { int x; };\n\
+        inline const S s = {__builtin_constant_p(v) ? 1 : 3};\n\
+        inline const int a[2] = {__builtin_constant_p(v) ? 1 : 3, 4};\n\
+        inline const int n = __builtin_constant_p(v) ? 1 : 3;\n";
+    let user = format!("extern const int v = 4;\n{READ_THREE}");
+    let dir = scratch::scratch("final_verdict_image_aggregates");
+    for level in LEVELS {
+        let flags = ["-std=c++20", "-w", level];
+        let unit = Unit { header: header.to_owned(), user: &user };
+        for (kind, got, notes) in file_kinds(&dir, &unit, &flags, &flags) {
+            let image = kind == "image";
+            assert_eq!(got, if image { three(1, 3, 1) } else { three(3, 3, 3) }, "{level} {kind}");
+            assert_eq!(
+                notes.contains("from its declaration image"),
+                image,
+                "{level} {kind}: {notes}"
+            );
+        }
+    }
+}
+
+/// Open (WP-5896): a variable that the importer defines before the import is
+/// the module's too, and the initializers of the module, whose source is
+/// replayed, see that definition. In the module `v` has none, so 3 is right
+/// in every row, as g++ 16.1 gives; each 1 is wrong and pinned as it is today,
+/// on main too. clang gives 1 for the class and the array and 3 for the
+/// scalar in both rows. A module with a global module fragment has no
+/// declaration image.
+#[test]
+fn a_definition_before_the_import_is_seen_by_the_module() {
+    let dir = scratch::scratch("final_verdict_before_import");
+    let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    w("v.h", "extern const int v;\n");
+    w(
+        "m.cppm",
+        "module;\n#include \"v.h\"\nexport module m;\nexport struct S { int x; };\n\
+         export inline const S s = {__builtin_constant_p(v) ? 1 : 3};\n\
+         export inline const int a[1] = {__builtin_constant_p(v) ? 1 : 3};\n\
+         export inline const int n = __builtin_constant_p(v) ? 1 : 3;\n",
+    );
+    let define = "#include \"v.h\"\nconst int v = 4;\n";
+    w("after.cpp", &format!("import m;\n{define}{READ_THREE}"));
+    w("before.cpp", &format!("{define}import m;\n{READ_THREE}"));
+    for level in LEVELS {
+        let flags = ["-std=c++20", "-w", level];
+        ok(&dir, &[&flags[..], &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+        for (file, want) in [("after.cpp", three(3, 3, 3)), ("before.cpp", three(1, 1, 1))] {
+            let args = ["-S", "-emit-llvm", "-o", "-", "-fmodule-file=m=m.pcm", file];
+            let (ir, _) = ok(&dir, &[&flags[..], &args].concat());
+            let all = data(&ir);
+            let of_user = all.split("; ").filter(|v| v.starts_with("u_")).collect::<Vec<_>>();
+            assert_eq!(of_user.join("; "), want, "{level} {file}");
+        }
+    }
+}
+
 /// The limits decide what is a constant, so what one compilation evaluated
 /// is not used under other limits: a precompiled header is refused, and an
 /// importer computes the constants of a module file and its declarations
@@ -376,6 +447,39 @@ fn a_file_written_under_other_limits() {
                 }
             }
         }
+    }
+}
+
+/// Open (WP-5683): the reference a tuple-like structured binding holds keeps
+/// the value of the constant evaluation where clang folds outside a constant
+/// context (CWG 3135). Pinned as it is today: `constexpr int k = b;` is
+/// accepted with 1000 and `b` is 1000 at run time; clang rejects the first
+/// and has 5000 for the second.
+#[test]
+fn a_binding_keeps_the_value_of_the_constant_evaluation() {
+    let dir = scratch::scratch("final_verdict_binding_value");
+    let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    w(
+        "t.h",
+        "namespace std { template <class T> struct tuple_size;\n\
+         template <class T> struct tuple_size<const T> : tuple_size<T> {};\n\
+         template <decltype(sizeof 0) I, class T> struct tuple_element;\n\
+         template <decltype(sizeof 0) I, class T> struct tuple_element<I, const T> {\n\
+           using type = const typename tuple_element<I, T>::type; }; }\n\
+         struct T { int x; };\n\
+         template <> struct std::tuple_size<T> { static constexpr int value = 2; };\n\
+         template <decltype(sizeof 0) I> struct std::tuple_element<I, T> { using type = int; };\n\
+         template <int I> constexpr int get(const T &) {\n\
+           if constexpr (I == 0) return 7;\n\
+           else return 1. / 0. > 0 ? (__builtin_is_constant_evaluated() ? 1000 : 5000) : 0; }\n\
+         constexpr T t{1};\nconst auto &[a, b] = t;\n",
+    );
+    w("k.cpp", "#include \"t.h\"\nconstexpr int k = b;\nstatic_assert(k == 1000);\n");
+    w("run.cpp", "#include \"t.h\"\nint main() { return a == 7 && b == 1000 ? 6 : 5; }\n");
+    for level in LEVELS {
+        let flags = ["-std=c++20", "-w", level];
+        ok(&dir, &[&flags[..], &["-fsyntax-only", "k.cpp"]].concat());
+        assert_eq!(exit(&dir, &[&flags[..], &["run.cpp"]].concat()), 6, "{level}");
     }
 }
 

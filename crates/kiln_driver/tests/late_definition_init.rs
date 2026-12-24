@@ -402,6 +402,12 @@ fn imported_inline_variable() {
             let (all, got) = module_value(Path::new(&main), text, &[image, &import]);
             assert_eq!(got, "0", "{ty} {image}: {all}");
             assert!(all.contains("guard 1"), "{ty} {image}: {all}");
+            // The row is about the image only if the importer used it.
+            let o = kiln(&[TRIPLE, image, "-v", "-fsyntax-only", &import, &main]).output().unwrap();
+            let notes = String::from_utf8_lossy(&o.stderr);
+            assert!(o.status.success(), "{ty} {image}: {notes}");
+            let used = notes.contains("imported 'M' from its declaration image");
+            assert_eq!(used, image == "-fkiln-bmi-image", "{ty} {image}: {notes}");
         }
     }
 }

@@ -6315,8 +6315,13 @@ one has no image. A variable that is constant with such a value is written as
 not evaluated, and the importer evaluates its initializer again on use, with
 what the importer has declared by then. So with `extern "C++" extern const int
 v;` and `inline const S s = {__builtin_constant_p(v) ? 1 : 3};` in the module,
-an importer that defines `v` first gets 1 from the image and 3 from the text, a
-snapshot or a module file without an image (WP-5857). Version
+an importer that defines `v` after the import gets 1 from the image and 3 from
+the text, a snapshot or a module file without an image. Version 225 gave 1 in
+all four; this is not corrected in the declaration image (WP-5857). An importer
+that defines `v` before the import gets 1 from every module file, also for a
+scalar: the module's source is replayed ("its image declares 'v', already
+seen"), its `v` is a redeclaration of the importer's variable, and the
+evaluation sees that definition (WP-5896). Version
 234 (WP-5584) has the layout of
 version 225; an inline variable's stored value changed, and with it the
 start-up word an importer gives the variable (the word itself is not stored).
