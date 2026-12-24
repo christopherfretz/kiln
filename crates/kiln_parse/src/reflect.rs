@@ -13,6 +13,7 @@ use kiln_ast::{ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_sema::DeclSite;
 use kiln_sema::ReflectName;
+use kiln_sema::decl::NameClass;
 use kiln_sema::performer::{TypeHead, TypeHeadRow};
 use kiln_sema::templ::actions::TemplateIdRef;
 use kiln_sema::using::Qualifier;
@@ -133,13 +134,18 @@ impl Parser<'_, '_> {
                         self.s.set_template_id_qualifier(e, q.nns);
                     }
                     r = TemplateIdRef::Overload(e);
-                } else if let (TemplateIdRef::Value(e), Some(q)) = (r, qual) {
-                    // A variable template-id keeps its qualifier as an
-                    // expression's does: `^^ns::v<T>` and `^^v<T>` are
-                    // different dependent operands, in the signature's
-                    // profile and its mangling (WP-1250).
-                    self.s.set_template_id_begin(e, operand, name_loc);
-                    self.s.set_template_id_qualifier(e, q.nns);
+                } else if let TemplateIdRef::Value(e) = r {
+                    if let NameClass::VarTemplate(d) = class {
+                        self.s.note_var_template_id_shadow(e, name, qual.map(|q| q.ctx), d);
+                    }
+                    if let Some(q) = qual {
+                        // A variable template-id keeps its qualifier as an
+                        // expression's does: `^^ns::v<T>` and `^^v<T>` are
+                        // different dependent operands, in the signature's
+                        // profile and its mangling (WP-1250).
+                        self.s.set_template_id_begin(e, operand, name_loc);
+                        self.s.set_template_id_qualifier(e, q.nns);
+                    }
                 }
                 self.note_reflect_template_id(r, written, tid, name_loc);
                 let end = self.prev_end();

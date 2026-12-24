@@ -574,6 +574,60 @@ fn an_operand_charges_a_key_as_its_name_does() {
     assert_eq!(wrong, "");
 }
 
+/// A variable template-id through a using-declaration: `found=` and the
+/// routes go through the declaration, as for the name without `^^` in the
+/// same scope; in a pattern, and in the entry of each specialization.
+#[test]
+fn a_variable_template_id_is_found_as_its_name_is() {
+    const VT: &str = "namespace q { template<class T> constexpr int vt = 1; \
+        template<class T> constexpr int vp = 1; template<class T> constexpr int vp<T *> = 2; } \
+        namespace u { using q::vt; using q::vp; } using u::vt; \
+        struct Bs { template<class T> static constexpr int mv = 1; \
+        template<class T> static constexpr int mp = 1; \
+        template<class T> static constexpr int mp<T *> = 2; }; \
+        struct T1 : Bs { using Bs::mv; using Bs::mp; }; struct T2 : Bs { };";
+    // The operand (its control is the same without `^^`), what its rows
+    // hold, and in how many of them.
+    let cases = [
+        ("u::vt<int>", "found=u::vt@", 1),
+        ("vt<int>", "found=vt@", 1),
+        ("::vt<int>", "found=vt@", 1),
+        ("u::template vt<int>", "found=u::vt@", 1),
+        ("u::vp<int *>", "found=u::vp@", 1),
+        ("T1::mv<int>", "found=T1::mv@", 1),
+        ("T1::template mv<int>", "found=T1::mv@", 1),
+        ("T1::mp<int *>", "found=T1::mp@", 1),
+        ("T2::mv<int>", "naming=T2@", 0),
+        ("u::vt<T>", "found=u::vt@", 1),
+        ("vt<T>", "found=vt@", 1),
+        ("u::vp<T *>", "found=u::vp@", 1),
+        ("T1::mv<T>", "found=T1::mv@", 1),
+        // The pattern's entry is dependent; the specialization's has it.
+        ("A::template mv<int>", "found=T1::mv@", 1),
+        ("A::template mv<T>", "found=T1::mv@", 1),
+        ("A::template mp<int *>", "found=T1::mp@", 1),
+    ];
+    let mut wrong = String::new();
+    for (name, want, n) in cases {
+        let program = |op: &str| {
+            format!(
+                "{VT}\ntemplate<class T, class A> constexpr auto r = {op}{name};\n\
+                 constexpr auto s = r<int, T1>;\n"
+            )
+        };
+        let (d, mut errors) = dump(&program("^^"));
+        let (control, more) = dump(&program(""));
+        errors.extend(more);
+        let (got, control) = (rows(&d, 2), rows(&control, 2));
+        let found = got.iter().filter(|r| r.contains(want)).count();
+        if !errors.is_empty() || got != control || found != n {
+            writeln!(wrong, "{name}: {errors:?}\n  operand {got:#?}\n  control {control:#?}")
+                .unwrap();
+        }
+    }
+    assert_eq!(wrong, "");
+}
+
 /// The kinds whose control is written in another construct, beside other
 /// names.
 #[test]
