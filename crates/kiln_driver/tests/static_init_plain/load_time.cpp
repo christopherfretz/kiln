@@ -44,14 +44,18 @@ template <class T> int X<T>::n = ci<T>;                   //= n other
 const void *use[] = {&X<int>::m, &X<int>::n};             //= use other
 } // namespace variable_template
 
-// On a later declaration of it, and on the first of two.
+// On a later declaration of it, and on the first of two. After the
+// definition the attribute is ignored with a warning, as by clang.
 namespace redeclared {
 template <class T> extern int v;                          //= v yes
 template <class T> WEAK int v = 5;
 template <class T> WEAK extern int w;                     //= w yes
 template <class T> int w = 5;
+extern int x = 5;                                         //= x yes
+WEAK extern int x;
 P a1 = &v<int>;                                           //= a1 other
 P a2 = &w<int>;                                           //= a2 other
+P a3 = &x;                                                //= a3 yes
 } // namespace redeclared
 
 // On a specialization only, and on the template only.

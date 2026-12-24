@@ -30157,8 +30157,9 @@ one of:
   `weak_import`, `ifunc`, `selectany`, a multiversioned function). The
   attribute counts on any declaration in the unit, of the entity itself
   and of every template, partial specialization or member template it
-  comes from; an explicit specialization counts its template's too. Nor
-  for a reference or a `thread_local` variable. A
+  comes from; an explicit specialization counts its template's too. One
+  that this compiler ignores with a warning, as after the definition, does
+  not count. Nor for a reference or a `thread_local` variable. A
   `target_version` twin on AArch64 is hidden and changes nothing;
 - an initializer list of an array, an aggregate class, a union or a scalar
   whose elements are listed, with the rest zero-filled; a bit-field's
@@ -30188,7 +30189,8 @@ the unit must have the initializer**, for an instantiation also every
 declaration of the template it comes from. The one exception is a static
 data member with its initializer in the class: its definition outside the
 class repeats none. An explicit specialization of a member of a class
-template is never read as listed.
+template is never read as listed; one of a variable template is a constant
+of its own.
 
 The rule is about the entity, not about the declaration that the name
 finds, and so asks for more than any compiler needs. A compiler can take
