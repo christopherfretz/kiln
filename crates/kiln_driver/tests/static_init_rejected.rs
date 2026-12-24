@@ -97,28 +97,62 @@ fn enum_range() {
     all_words("enum_range.cpp", LEVELS[1], "e_", 18, StaticInit::Constant);
 }
 
-/// An automatic variable, and a constant expression that reads it.
+/// Whether `-fsyntax-only` accepts `text`; a rejection must be a failed
+/// `static_assert` or, for a `constexpr` variable, its own initializer.
+fn accepts(dir: &Path, level: &str, text: &str) -> bool {
+    let src = dir.join("t.cpp");
+    std::fs::write(&src, text).unwrap();
+    let o = command(&[level, "-fsyntax-only", src.to_str().unwrap()]).output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    let expected = [
+        "static assertion expression is not an integral constant expression",
+        "must be initialized by a constant expression",
+        "is outside the valid range of values [0, 1] for the enumeration type 'E'",
+    ];
+    assert!(
+        o.status.success() || expected.iter().any(|e| err.contains(e)),
+        "{level} {text}: {err}"
+    );
+    o.status.success()
+}
+
+/// An automatic `const` variable follows the rule of a static one: at compat
+/// 22 an initializer that relied on an out-of-range enumeration value is not
+/// a constant. The answers are those of clang 22 and clang 19.
+///
+/// The fix of a build that lost this is tested by `automatic.cpp`, the forms
+/// with a `const int` and `const E g`, and `e` of `automatic_siblings.cpp`;
+/// the other forms were right in that build and keep the neighbours right.
 #[test]
 fn automatic() {
     assert_eq!(output("automatic.cpp", LEVELS[0]), "7 7 7 1 7 7 27");
     assert_eq!(output("automatic.cpp", LEVELS[1]), "99 99 99 99 99 99 199");
+    assert_eq!(output("automatic_siblings.cpp", LEVELS[0]), "7 1 7 7");
+    assert_eq!(output("automatic_siblings.cpp", LEVELS[1]), "7 99 7 7");
     let dir = scratch::scratch("static_init_rejected_automatic");
-    let src = dir.join("t.cpp");
-    for (level, accepted) in LEVELS.into_iter().zip([false, true]) {
-        for function in ["void f()", "constexpr void f()", "template <int> void f()"] {
-            let text = format!(
-                "enum E {{ A, B }};\nconstexpr int via(int v) {{ return E(v); }}\n\
-                 {function} {{ const int g = via(5); static_assert(g == 5); }}\n\
-                 void h() {{ {}(); }}\n",
-                if function.starts_with("template") { "f<0>" } else { "f" }
-            );
-            std::fs::write(&src, text).unwrap();
-            let o = command(&[level, "-fsyntax-only", src.to_str().unwrap()]).output().unwrap();
-            let err = String::from_utf8_lossy(&o.stderr);
-            assert_eq!(o.status.success(), accepted, "{level} {function}: {err}");
-            let text = "static assertion expression is not an integral constant expression";
-            assert_eq!(err.contains(text), !accepted, "{level} {function}: {err}");
-        }
+    let int = "const int g = via(5); static_assert(g == 5);";
+    // Function, body, accepted at 22 and at 19.
+    let forms = [
+        ("void f()", int, [false, true]),
+        ("constexpr void f()", int, [false, true]),
+        ("template <int> void f()", int, [false, true]),
+        ("void f()", "const E g = ve(5); static_assert(g == 5);", [false, true]),
+        ("void f()", "static const int &g = via(5); static_assert(g == 5);", [false, true]),
+        ("void f()", "const int &g = via(5); static_assert(g == 5);", [false, false]),
+        ("void f()", "const E &g = ve(5); static_assert(g == 5);", [false, false]),
+        ("void f()", "const auto [x, y] = S{via(5), 1}; static_assert(x == 5);", [false, false]),
+        ("void f()", "constexpr int g = via(5); static_assert(g == 5);", [false, false]),
+        ("void f()", "constexpr E g = ve(5); static_assert(g == 5);", [false, false]),
+        ("void f()", "constexpr S g{via(5), 1}; static_assert(g.a == 5);", [false, false]),
+    ];
+    for (function, body, want) in forms {
+        let call = if function.starts_with("template") { "f<0>" } else { "f" };
+        let text = format!(
+            "enum E {{ A, B }};\nconstexpr int via(int v) {{ return E(v); }}\n\
+             constexpr E ve(int v) {{ return E(v); }}\nstruct S {{ int a, b; }};\n\
+             {function} {{ {body} }}\nvoid h() {{ {call}(); }}\n"
+        );
+        assert_eq!(LEVELS.map(|l| accepts(&dir, l, &text)), want, "{function} {{ {body} }}");
     }
 }
 
