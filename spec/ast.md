@@ -24178,19 +24178,23 @@ does not compile until it is compared or named with the reason why it is not;
 a form that has no rule is equal to the very same node only (the interned type,
 the one expression); and a walk that reaches a million nodes gives up and
 counts as a difference. It goes as deep as the form does, on a stack of its
-own. A field stays out for one reason only: that it follows from what is
-compared (the kind of an implicit cast from its two types), so that an edit
-which parts two runs by it parts them by the other too. That does not hold for
-what a use fixes while a class is incomplete: a trait's answer
-(`__is_convertible(D *, B *)`), the answer of `noexcept(delete p)` and the
-function that `delete p` calls are compared. The rules that say more than
+own. A field stays out where it follows from what is compared (the kind of an
+implicit cast from its two types), so that an edit which parts two runs by it
+parts them by the other too. That does not hold for what a use fixes while a
+class is incomplete: a trait's answer (`__is_convertible(D *, B *)`), the
+answer of `noexcept(delete p)` and the function that `delete p` calls are
+compared. Nor does it hold for a dependent canonical type, for a function
+parameter's own attributes and for the access context of a
+requires-expression, which are not compared all the same ("What is not
+covered" below). The rules that say more than
 "every part counts":
 
 - a declaration is its first declaration, so a redeclaration is the same;
-- a typedef or alias counts by its name and the canonical type it denotes,
-  wherever it is declared; functions, variables, classes and templates count
-  strictly. Two typedefs of one name and one type, or a member typedef of two
-  specializations, do not flag the key (libstdc++'s classes hold many:
+- a typedef or alias counts by its name and its canonical type, wherever it is
+  declared, which says less than the typedef does when that type is dependent
+  ("What is not covered" below); functions, variables, classes and templates
+  count strictly. Two typedefs of one name and one type, or a member typedef of
+  two specializations, do not flag the key (libstdc++'s classes hold many:
   `iterator`, `value_type`). A typedef can say more than its canonical type
   does: `alignof(t)` is 16 for `typedef int t __attribute__((aligned(16)))`, for
   a typedef of `t`, and for what a pointer to `t` points to or a function that
@@ -24204,9 +24208,11 @@ function that `delete p` calls are compared. The rules that say more than
   none of them is part of an expression's or a type's meaning. `vector_size`
   needs no such rule: it is no attribute of the typedef but makes another type,
   which is compared as one;
-- a function parameter is its canonical type, the depth of its function scope
-  and its index: a parameter of a redeclaration, of a friend declaration and of
-  a definition outside the class is the one of the first declaration;
+- a function parameter counts by its canonical type, the depth of its function
+  scope and its index, so that a parameter of a redeclaration, of a friend
+  declaration and of a definition outside the class is the one of the first
+  declaration. Its own attributes, and what a dependent type of it names, are
+  not read ("What is not covered" below);
 - an expression's type is its canonical type, and also the type as written where
   that says more in the sense above (a name of a function parameter whose type
   is such a typedef);
@@ -24259,6 +24265,37 @@ one of them):
 - template names: a dependent operator template (`T::template operator+`), a
   template template parameter in canonical form or replaced by its argument, a
   template found through a using-declaration, a splice.
+
+**What is not covered** (WP-6126). In these forms two uses can differ and the
+record is not flagged, so **a missing flag does not prove that the runs
+agree**. The first four have one cause: a dependent type counts by its
+canonical type, and that holds an unqualified call or a dependent operator by
+its name, so `decltype(h(A()))` is one canonical type for a namespace with
+`char h(int)` and for one with `long h(int)`.
+
+1. a function parameter whose type is dependent:
+   `f(A, decltype(h(A())) x) -> bs<firstn<A, sizeof(x)>>`;
+2. a constant template parameter of such a type:
+   `template <class A, decltype(h(A())) N>` and `sizeof(N)`;
+3. a default argument in a template template parameter's own list:
+   `template <class = ic<sizeof(h(A()))>> class X`, named by `X<>`;
+4. a member typedef of two different class templates,
+   `typedef decltype(h(A())) t;` in `p::S<A>` and in `q::S<A>` (two
+   specializations of one template are WP-5889, below);
+5. a function parameter's own attribute: `char c __attribute__((aligned(16)))`
+   against `char c`, under `alignof(c)`;
+6. the access context of a requires-expression:
+   `requires (M<A> m) { m.priv; }` in a friend of `M` and outside it.
+
+Written without the parameter, as `bs<firstn<A, sizeof(h(A()))>>`, the call is
+an expression of the form and is compared. A comparison of printed text flags
+the template's own key in all six when the two templates' parameters have
+different names, but only for those names, and misses it when the names are
+equal. The key of an instantiation (`bs<int>`) can still show what the
+template's own key does not: at level 22 it is flagged for 1 to 4 and 6; at
+level 19 the alias's key is flagged for none, and the key of a default argument
+of `bs` that is formed from the parameter for 1 to 4 and 6. For 5 neither is
+flagged at either level.
 
 **What the tree does not keep** cannot be compared: `new decltype(auto)(1)`
 is `new int(1)`, a conversion function named with a type that does not depend
