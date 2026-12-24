@@ -53,3 +53,18 @@ template <class T> struct AllAway { T m; AllAway(const AllAway &) requires false
 template <class T> constexpr bool not_eligible = none<Volatile<T>, ConstVolatile<T>, BesideVolatile<T>, Away<T>, AllAway<T>>;
 static_assert(not_eligible<In<I>> && not_eligible<InArray<I>> && not_eligible<ByValue> && not_eligible<Ca<false>>);
 #endif
+
+// But a holder of `struct { const X m; }` with a deleted copy constructor in X
+// is trivially copyable for clang and g++, so for kiln too, although its own
+// copy and move members are all deleted: no member at any depth is
+// user-provided. For the held class itself clang and the wording say no.
+struct NoCopy { int i; NoCopy(const NoCopy &) = delete; };
+struct MoveOnly { int i; MoveOnly(const MoveOnly &) = delete; MoveOnly(MoveOnly &&) = default; };
+template <class T> struct Holder { In<T> m; };
+template <class T> struct HolderNoCopy { In<T> m; HolderNoCopy(const HolderNoCopy &) = delete; HolderNoCopy &operator=(const HolderNoCopy &) = delete; };
+template <class T> struct HolderNoDtor { In<T> m; ~HolderNoDtor() = delete; };
+template <class T> constexpr bool held = __is_trivially_copyable(Holder<T>) && __is_trivially_copyable(HolderNoCopy<T>) && __is_trivially_copyable(HolderNoDtor<T>);
+static_assert(held<NoCopy> && held<MoveOnly>);
+#ifdef __clang__
+static_assert(!__is_trivially_copyable(In<NoCopy>) && !__is_trivially_copyable(In<MoveOnly>));
+#endif

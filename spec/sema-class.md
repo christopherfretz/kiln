@@ -1782,8 +1782,8 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
   member by its triviality, and g++ mostly does. The answer is part of the
   ABI: libstdc++'s `std::function` stores a trivially copyable callable in
   place and any other on the heap, in inline functions that object files of
-  different compilers share. So kiln answers as clang, except where clang
-  alone departs from the wording. The bit `TRIVIALLY_COPYABLE` holds the answer; the bits
+  different compilers share. So kiln answers as clang and g++
+  where they agree, and by the wording where they differ. The bit `TRIVIALLY_COPYABLE` holds the answer; the bits
   `TRIVIAL_*` and `NONTRIVIAL_*` of the members are clang's
   (`DefinitionBits::copies_trivially_in_clang`). clang's answer is:
   1. The destructor is trivial (deleted or not).
@@ -1806,27 +1806,31 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
      ([expr.prim.lambda.closure]/13), so a captured `const` object counts
      like any other, by its class.
 
-  **Where the wording decides** (`wording_decides_copyable`, asked at the `}`
-  when clang's answer is at odds with the classes of the bases and members):
-  - clang says no although the classes of all bases and members are trivially
-    copyable. The class is then trivially copyable if [class.prop]/1 says so:
-    every eligible copy or move member is trivial, there is one, and the
-    destructor is trivial and not deleted. Examples: `struct C { const E e; };`
-    with a trivially copyable `E` (no function to call for the implicit move
-    assignment), a deleted `T(const T &, ...)` or `operator=(T)`, a copy member
-    whose constraints are not satisfied, and a class with such a base or
-    member. g++ 13, 14 and 16.1 agree.
-  - clang says yes although a base or member class is not trivially copyable.
-    Again [class.prop]/1 decides. Example: `struct X { X(X &&); X &operator=(X
-    &&); }; struct T { X m; T(const T &) = default; };`. `T` has no eligible
-    copy or move member, and clang alone calls it trivially copyable and
-    accepts a `__builtin_bit_cast` of it. With an eligible trivial member
-    (`struct { const Y m; }` where `Y` has a trivial copy constructor beside a
-    user-provided move constructor) the wording says yes, as clang.
+  **Where clang and g++ differ, the wording decides** (`finished_copyable`,
+  called once, at the `}`). g++ 13, 14 and 16.1 look for a user-provided copy
+  or move member: a class is not trivially copyable for them if it, or the
+  class of a base or member at any depth (`holds_user_copy`), has one that is
+  not deleted. A deleted member and one that finds nothing to call do not
+  count. (g++ also counts a user-provided member that loses to a more
+  constrained deleted one, `holds_user_copy` does not; clang and the wording
+  say yes there.) So:
+  - clang no, g++ yes: trivially copyable if [class.prop]/1 says so. Examples
+    of yes: `struct C { const E e; };` with a trivially copyable `E` (no
+    function to call for the implicit move assignment), a deleted `T(const T
+    &, ...)` or `operator=(T)`, a copy member whose constraints are not
+    satisfied, and a class with such a base or member. Of no: a `volatile`
+    member of class type, which leaves no eligible copy or move member.
+  - clang yes, g++ no: the user-provided member is never called. Again
+    [class.prop]/1 decides. Of no: `struct X { X(X &&); X &operator=(X &&); };
+    struct T { X m; T(const T &) = default; };`. `T` has no eligible copy or
+    move member; clang alone accepts a `__builtin_bit_cast` of it. Of yes: the
+    same `T` around an `X` that has a trivial copy constructor beside its
+    user-provided move constructor.
 
-  A `const std::pair` member is neither case: `std::pair` has a user-provided
-  assignment operator, is not trivially copyable, and clang and g++ both say
-  no, against the wording.
+  Where they agree against the wording, kiln follows them: a `const std::pair`
+  member (no; `std::pair` has a user-provided assignment operator), a class of
+  trivially copyable members whose own copy and move members are all deleted,
+  or whose destructor is (yes).
 - All readers take this one answer: `__is_trivially_copyable`,
   `std::meta::is_trivially_copyable_type`, `__builtin_bit_cast`, the atomic
   builtins, `__builtin_clear_padding`, the constant evaluator's `memcpy`,

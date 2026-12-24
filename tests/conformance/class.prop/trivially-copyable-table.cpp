@@ -1,6 +1,6 @@
-// WP-6272: which classes are trivially copyable, as clang 22 and 19 decide it
-// and, but for the letters c and d below, as `__is_trivially_copyable` answers. The
-// rule, from the forms below: the destructor is trivial, and no copy or move
+// WP-6272: which classes are trivially copyable. kiln answers as clang 22 / 19
+// and g++ where they agree, and by the wording where they differ. clang's rule,
+// from the forms below: the destructor is trivial, and no copy or move
 // constructor or assignment operator is non-trivial, DELETED ONES INCLUDED. An
 // implicit member is non-trivial when a member or base gives it a non-trivial
 // function or none. [class.prop]/1 counts eligible members only ([special]/6:
@@ -17,10 +17,10 @@
 //    class as `const` (trivially-copyable-const-member-cxx20.cpp);
 //  - d: clang alone says yes: a class that holds a class with a user-provided
 //    move member and has no eligible copy or move member itself, or a deleted
-//    destructor (trivially-copyable-const-member-controls.cpp);
-//  - y and n: clang's yes and no where g++ says the opposite, and kiln answers
-//    as clang. n: every copy and move member is deleted (a `volatile` member,
-//    a `const` one of a class that is not copyable), so the wording says no.
+//    destructor (trivially-copyable-user-move-member.cpp);
+//  - y and n: clang's yes and no where g++ alone says the opposite; kiln and
+//    the wording are with clang. n: every copy and move member is deleted (a
+//    `volatile` member, a `const` one of a class that is not copyable).
 //@ std: c++20
 //@ strict-diags
 

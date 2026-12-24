@@ -1406,19 +1406,14 @@ impl Sema<'_, '_> {
                     self.declare_implicit(r, k);
                 }
             }
-            // clang's answer is at odds with the classes of the bases and
-            // members: the wording decides.
-            let clang = self.is_trivially_copyable_class(r);
-            if clang != self.subobjects_trivially_copyable(r) {
-                let copyable = self.wording_decides_copyable(r);
-                self.set_finishing_bits(r, |x| {
-                    if copyable {
-                        x.with(DefinitionBits::TRIVIALLY_COPYABLE)
-                    } else {
-                        x.without(DefinitionBits::TRIVIALLY_COPYABLE)
-                    }
-                });
-            }
+            let copyable = self.finished_copyable(r);
+            self.set_finishing_bits(r, |x| {
+                if copyable {
+                    x.with(DefinitionBits::TRIVIALLY_COPYABLE)
+                } else {
+                    x.without(DefinitionBits::TRIVIALLY_COPYABLE)
+                }
+            });
         }
         self.special.finishing.pop().map_or(bits, |x| x.1)
     }

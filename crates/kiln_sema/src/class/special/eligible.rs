@@ -7,9 +7,7 @@
 //! although it is not eligible. The answer decides layouts (libstdc++'s
 //! `std::function` stores a trivially copyable callable in place), so it is
 //! part of the ABI that object files of kiln, clang and g++ share. Where
-//! clang's answer is at odds with the classes of the bases and members, and
-//! clang alone gives it, the wording decides:
-//! [`Sema::wording_decides_copyable`].
+//! clang and g++ differ, the wording decides: [`Sema::finished_copyable`].
 //! One class bit (`TRIVIALLY_COPYABLE`) holds the answer, and every reader
 //! takes it from there: the traits, the checks of `std::bit_cast` and the
 //! atomic builtins, the constant evaluator and code generation (WP-6272).
@@ -43,6 +41,14 @@ impl Eligible {
         self.any_trivial |= trivial;
     }
 }
+
+/// The copy and move members.
+const COPY_KINDS: [SpecialKind; 4] = [
+    SpecialKind::CopyCtor,
+    SpecialKind::MoveCtor,
+    SpecialKind::CopyAssign,
+    SpecialKind::MoveAssign,
+];
 
 impl Sema<'_, '_> {
     /// [special]/6: whether the declared special member `f` is eligible:
@@ -117,34 +123,81 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether finishing class `d` is trivially copyable by the wording
-    /// ([class.prop]/1). Asked only where clang's answer is at odds with the
-    /// classes of the bases and members:
+    /// Whether finishing class `d` is trivially copyable, from its special
+    /// members and the `TRIVIALLY_COPYABLE` bit as clang decides it. Where
+    /// clang and g++ agree, also against the wording (a `const std::pair`
+    /// member), that is the answer. Where they differ the wording decides
+    /// ([class.prop]/1):
     ///
-    /// - clang says no although all of them are trivially copyable. An
-    ///   example is `struct { const E e; }`: its move assignment operator
-    ///   finds nothing to call and is deleted. clang counts it as
-    ///   non-trivial; by [special]/6 it is not eligible, so [class.prop]/1
-    ///   does not ask about it.
-    /// - clang says yes although one of them is not. An example is a class
-    ///   with a move-only member (a user-provided move constructor) and
-    ///   deleted copy members: no member is eligible.
+    /// - clang says no for `struct { const E e; }` with a trivially copyable
+    ///   `E`: its move assignment operator finds nothing to call and is
+    ///   deleted. By [special]/6 it is not eligible, so it does not count.
+    /// - g++ says no for a class that holds a class with a user-provided
+    ///   copy or move member at any depth. clang says yes if that member is
+    ///   never called. With deleted copy members around a move-only class
+    ///   no member is eligible, and the wording says no.
     ///
-    /// Elsewhere clang and g++ agree, also against the wording (a `const
-    /// std::pair` member), and kiln follows them. The one call in
-    /// [`Sema::finish_special_members`] is the only place of that choice;
-    /// without it the answer is clang's. Tests:
+    /// This is the only place of that choice; without its one call in
+    /// [`Sema::finish_special_members`] the answer is clang's. Tests:
     /// class.prop/trivially-copyable-const-member-cxx20.cpp, -controls.cpp
     /// and trivially-copyable-user-move-member.cpp (WP-6272,
     /// docs/status/deviations.md).
-    pub(super) fn wording_decides_copyable(&mut self, d: DeclId) -> bool {
+    pub(super) fn finished_copyable(&mut self, d: DeclId) -> bool {
         use SpecialKind as K;
-        const KINDS: [K; 4] = [K::CopyCtor, K::MoveCtor, K::CopyAssign, K::MoveAssign];
+        let bits = self.defn_bits(d);
+        let clang = bits.contains(DefinitionBits::TRIVIALLY_COPYABLE);
+        // Not in question for any of the three: no trivial destructor, a
+        // virtual function or base; or an implicit copy or move member that
+        // is trivial and not deleted.
+        if !clang
+            && (!bits.contains(DefinitionBits::TRIVIAL_DTOR)
+                || bits.contains(DefinitionBits::POLYMORPHIC)
+                || bits.contains(DefinitionBits::HAS_VIRTUAL_BASES))
+        {
+            return false;
+        }
+        let undeclared = |k| self.needs_implicit(d, k) && !self.known_deleted(d, k);
+        if clang && undeclared(K::Dtor) && COPY_KINDS.into_iter().any(undeclared) {
+            return true;
+        }
+        // g++ says yes if there is no user-provided member. If that is
+        // clang's answer too, it stands.
+        if self.holds_user_copy(d) != clang {
+            return clang;
+        }
+        self.copyable_by_wording(d)
+    }
+
+    /// Whether class `d`, or the class of a base or member at any depth, has
+    /// a user-provided copy or move member that is not deleted and that the
+    /// constraints do not rule out, a virtual function or a virtual base.
+    fn holds_user_copy(&self, d: DeclId) -> bool {
         let bits = self.defn_bits(d);
         if bits.contains(DefinitionBits::POLYMORPHIC)
             || bits.contains(DefinitionBits::HAS_VIRTUAL_BASES)
-            || !self.has_trivial_nondeleted_dtor(d)
         {
+            return true;
+        }
+        let holds = |c: DeclId| self.holds_user_copy(self.class_def(c));
+        self.ast.own_members(d).any(|m| {
+            self.special_kind_of(m).is_some_and(|k| COPY_KINDS.contains(&k))
+                && self.fn_spec(m).defaulted() == Defaulted::No
+                && self.is_eligible_special(m)
+        }) || self.ast.decls.bases(d, &self.ast.lists).filter_map(|b| self.base_class(b)).any(holds)
+            || self
+                .special_fields_iter(d)
+                .filter_map(|f| self.ast.decls.get(f).ty())
+                .filter(|&t| !self.ast.types.is_reference(t))
+                .filter_map(|t| self.element_class(t))
+                .any(holds)
+    }
+
+    /// [class.prop]/1 for finishing class `d` without virtual functions and
+    /// bases: every eligible copy or move member is trivial, there is one,
+    /// and the destructor is trivial and not deleted.
+    fn copyable_by_wording(&mut self, d: DeclId) -> bool {
+        use SpecialKind as K;
+        if !self.has_trivial_nondeleted_dtor(d) {
             return false;
         }
         // An explicitly defaulted member is checked for deletion only after
@@ -159,7 +212,7 @@ impl Sema<'_, '_> {
             .ast
             .own_members(d)
             .filter_map(|m| Some((m, self.special_kind_of(m)?)))
-            .filter(|&(m, k)| KINDS.contains(&k) && self.is_eligible_special(m))
+            .filter(|&(m, k)| COPY_KINDS.contains(&k) && self.is_eligible_special(m))
             .collect();
         let mut any = false;
         for (m, k) in own {
@@ -172,7 +225,7 @@ impl Sema<'_, '_> {
             any = true;
         }
         // The implicit members not declared yet.
-        for k in KINDS {
+        for k in COPY_KINDS {
             if self.needs_implicit(d, k) && !self.known_deleted(d, k) {
                 if !self.has_trivial(d, k) {
                     return false;
@@ -183,22 +236,8 @@ impl Sema<'_, '_> {
         any
     }
 
-    /// Whether the class of every base and class-type member of `d` is
-    /// trivially copyable.
-    pub(super) fn subobjects_trivially_copyable(&self, d: DeclId) -> bool {
-        let copyable = |c: DeclId| self.is_trivially_copyable_class(c);
-        self.ast.decls.bases(d, &self.ast.lists).filter_map(|b| self.base_class(b)).all(copyable)
-            && self
-                .special_fields_iter(d)
-                .filter_map(|f| self.ast.decls.get(f).ty())
-                .filter(|&t| !self.ast.types.is_reference(t))
-                .filter_map(|t| self.element_class(t))
-                .all(copyable)
-    }
-
-    /// Whether complete class `r` is trivially copyable ([class.prop]/1):
-    /// as clang decides it, or by the wording
-    /// ([`Sema::wording_decides_copyable`]).
+    /// Whether complete class `r` is trivially copyable ([class.prop]/1): the
+    /// class bit ([`Sema::finished_copyable`]).
     pub(crate) fn is_trivially_copyable_class(&self, r: DeclId) -> bool {
         self.defn_bits(r).contains(DefinitionBits::TRIVIALLY_COPYABLE)
     }

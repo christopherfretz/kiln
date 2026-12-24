@@ -35,8 +35,18 @@ static_assert(none<NoDtor<MoveCtor>, NoDtor<MoveAssign>, NoDtor<MoveOnly>>);
 static_assert(none<NoCopy<MoveCtor>, NoCopy<MoveAssign>, NoCopy<MoveOnly>>);
 static_assert(none<NoAssign<MoveOnly>, NoCopyCtor<MoveOnly>, CopyCtor<MoveOnly>>);
 
+// The member can be deeper.
+static_assert(none<NoDtor<Deep<MoveCtor>>, NoCopy<Deep<MoveCtor>>, NoCopy<NoAssign<MoveAssign>>>);
+
 // With an eligible trivial member the wording says yes, as clang. g++ says no.
 #ifdef __clang__
-static_assert(__is_trivially_copyable(Const<MoveCtor>) && __is_trivially_copyable(Deep<MoveCtor>));
-static_assert(__is_trivially_copyable(NoAssign<MoveAssign>) && __is_trivially_copyable(CopyCtor<MoveCtor>));
+template <class... T> constexpr bool all = (__is_trivially_copyable(T) && ...) && (castable<T> && ...);
+static_assert(all<Deep<MoveCtor>, NoAssign<MoveCtor>, NoCopyCtor<MoveCtor>, CopyCtor<MoveCtor>>);
+static_assert(all<Deep<MoveAssign>, NoAssign<MoveAssign>, NoCopyCtor<MoveAssign>, CopyCtor<MoveAssign>>);
 #endif
+
+// Not in this group: clang and g++ both say no (`const` member: no function to
+// call for the move assignment), or both say yes (no user-provided member).
+static_assert(none<Const<MoveCtor>, Const<MoveAssign>, Const<Deep<MoveCtor>>>);
+struct Deleted { int i; Deleted(const Deleted &) = delete; Deleted(Deleted &&) = default; Deleted &operator=(const Deleted &) = default; };
+static_assert(__is_trivially_copyable(Deep<Deleted>) && __is_trivially_copyable(NoCopy<Deleted>) && __is_trivially_copyable(NoDtor<Deleted>));
