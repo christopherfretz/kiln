@@ -1057,7 +1057,11 @@ impl Sema<'_, '_> {
         let msg = self.diag(id, at).arg(text).range(range);
         let role = if member { SubjectRole::Member } else { SubjectRole::Callee };
         let msg = self.about_name(msg, role, loc, None, name);
-        let msg = self.with_ovl_notes(msg, set, ambiguous);
+        let mut msg = self.with_ovl_notes(msg, set, ambiguous);
+        if ambiguous && self.ast.modules.active {
+            let decls: Vec<DeclId> = set.cands.iter().filter_map(|c| c.decl).collect();
+            msg = self.with_module_entities_note(msg, name, &decls);
+        }
         self.emit(msg);
         None
     }

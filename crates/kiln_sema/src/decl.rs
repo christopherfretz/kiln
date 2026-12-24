@@ -15355,7 +15355,7 @@ impl Sema<'_, '_> {
                 .iter()
                 .filter(|&d| {
                     let k = self.ast.decls.get(d).kind();
-                    !is_tag_kind(k) && k != DeclKind::UsingShadow
+                    !is_tag_kind(k) && k != DeclKind::UsingShadow && self.module_redecl_candidate(d)
                 })
                 .collect()
         };
@@ -19247,7 +19247,7 @@ impl Sema<'_, '_> {
                 .arg(self.qualified_decl_name(c));
             msg = msg.with_note(n);
         }
-        self.emit(msg);
+        self.emit(self.with_module_entities_note(msg, name, decls));
     }
 
     /// The context a nested-name-specifier component `name::` names
