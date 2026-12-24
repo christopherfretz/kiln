@@ -22,7 +22,7 @@
 
 use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::{ExprDeps, ExprKind, OffsetofComponent, TypeidOperand};
+use kiln_ast::expr::{ExprDeps, ExprKind, OffsetofComponent, RequiresLevels, TypeidOperand};
 
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::reflect::Reflectee;
@@ -37,7 +37,10 @@ use kiln_ast::{
     TemplateParamListId,
 };
 
+use super::DeferredRequires;
 use crate::Sema;
+use crate::templ::args::LevelMode;
+use crate::templ::subst::DeclOrPack;
 
 /// Deeper than this, the walk gives up (`None`).
 const MAX_DEPTH: u32 = 256;
@@ -52,6 +55,20 @@ struct Used {
     lambdas: Vec<LambdaId>,
     /// The local classes and enumerations whose declarations were walked.
     locals: Vec<DeclId>,
+    /// For a requires-expression in a templated class or function
+    /// ([`Sema::requires_levels`]): the variables it names. A member of a
+    /// class it names then stands for the class's parameters: the
+    /// substitution names another specialization's member.
+    vars: Option<Vec<DeclId>>,
+}
+
+/// What a requires-expression names ([`Sema::requires_levels`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RequiresNames {
+    /// The parameters of each level, one bit per index (`None`: unknown).
+    levels: Vec<Option<u64>>,
+    /// The variables other than function parameters; `None` when unknown.
+    vars: Option<Vec<DeclId>>,
 }
 
 impl Used {
@@ -97,10 +114,178 @@ impl Sema<'_, '_> {
         self.used_in_expr(init, &mut Used::default(), 0).is_none()
     }
 
-    fn used_decl(&self, d: DeclId, u: &mut Used) -> Option<()> {
-        match self.ast.template_parm(d) {
-            Some(i) => u.mark(u32::from(i.depth), u32::from(i.index)),
-            None => Some(()),
+    /// The identity of a copy of requires-expression `d.pattern` that
+    /// waits for its levels ([`DeferredRequires`], WP-5676): the
+    /// arguments of the parameters the pattern names, by level, and the
+    /// variables it names. An argument it does not name is left out, so
+    /// that `M<Y>::A<T>` and `M<Z>::A<T>` are one type when `A` does not
+    /// depend on `M`'s parameter ([temp.over.link]/5); one the walk
+    /// cannot decide stays. A function parameter is not listed: the
+    /// profile names it by its position, and the levels give its type.
+    /// The context pairs are not part of it: no expression names them.
+    pub(super) fn requires_levels(&mut self, d: &DeferredRequires) -> RequiresLevels {
+        let names = self.requires_names(d.pattern, d.levels.levels.len());
+        let mut args: Vec<TemplateArg> = Vec::with_capacity(d.levels.levels.len());
+        for (l, used) in d.levels.levels.iter().zip(&names.levels) {
+            if l.mode == LevelMode::Retain {
+                args.push(TemplateArg::NULL);
+                continue;
+            }
+            let mut list = self.ast.types.args(l.args).to_vec();
+            if let Some(mask) = *used {
+                for (i, a) in list.iter_mut().enumerate() {
+                    if i >= 64 || mask & (1 << i) == 0 {
+                        *a = TemplateArg::NULL;
+                    }
+                }
+            }
+            while list.last().is_some_and(|a| matches!(a.view(), ArgView::Null)) {
+                list.pop();
+            }
+            args.push(TemplateArg::pack(self.ast.types.arg_list(&list)));
+        }
+        // A level that stays and one not listed are the same.
+        while args.last().is_some_and(|a| matches!(a.view(), ArgView::Null)) {
+            args.pop();
+        }
+        let mut locals: Vec<DeclId> = Vec::new();
+        let mut add = |v: DeclOrPack, ast: &kiln_ast::Ast| match v {
+            DeclOrPack::Decl(v) => locals.push(v),
+            DeclOrPack::Pack(l) => locals.extend(ast.lists.iter::<DeclId>(l)),
+        };
+        match &names.vars {
+            Some(vars) => {
+                for v in vars {
+                    if let Ok(i) = d.locals.binary_search_by_key(&v.raw(), |&(k, _)| k.raw()) {
+                        add(d.locals[i].1, &self.ast);
+                    }
+                }
+            }
+            None => {
+                for &(k, v) in &d.locals {
+                    if self.ast.decls.get(k).kind() == DeclKind::Var {
+                        add(v, &self.ast);
+                    }
+                }
+            }
+        }
+        let args = self.ast.types.arg_list(&args);
+        let locals = self.ast.lists.push(&locals);
+        RequiresLevels { args, locals, pack: d.pack }
+    }
+
+    /// What `e` names of `levels` levels (cached).
+    fn requires_names(&mut self, e: ExprId, levels: usize) -> RequiresNames {
+        let key = (e, u16::try_from(levels).unwrap_or(u16::MAX));
+        if let Some(n) = self.inst.concepts.requires_names.get(&key) {
+            return n.clone();
+        }
+        let mut names = RequiresNames { levels: Vec::with_capacity(levels), vars: None };
+        for l in 0..levels {
+            let mut u =
+                Used { level: u32::try_from(l).ok(), vars: Some(Vec::new()), ..Used::default() };
+            let known = self.used_in_expr(e, &mut u, 0);
+            names.levels.push(known.map(|()| u.mask));
+            if known.is_some() && names.vars.is_none() {
+                names.vars = u.vars;
+            }
+        }
+        self.inst.concepts.requires_names.insert(key, names.clone());
+        names
+    }
+
+    /// The parameters a copy of a requires-expression names that waits
+    /// for its levels `l`: its requirements have the pattern's depths, a
+    /// substituted level stands for its arguments and a level that stays
+    /// is as many depths less deep as levels outside it are substituted.
+    fn used_in_requires_copy(
+        &self,
+        e: ExprId,
+        l: RequiresLevels,
+        u: &mut Used,
+        depth: u32,
+    ) -> Option<()> {
+        let target = u.level?;
+        self.used_in_args(l.args, u, depth)?;
+        if let Some(vars) = &mut u.vars {
+            vars.extend(self.ast.lists.iter::<DeclId>(l.locals));
+        }
+        let mut outer = 0;
+        for k in 0u32.. {
+            let level = self.ast.types.args(l.args).get(k as usize).map(TemplateArg::view);
+            let stays = matches!(level, None | Some(ArgView::Null));
+            if k - outer == target {
+                let mut body = Used { level: Some(k), ..Used::default() };
+                self.used_in_requirements(e, &mut body, depth)?;
+                match level {
+                    // An argument not deduced yet: its parameter stays.
+                    Some(ArgView::Pack(args)) => {
+                        let args = self.ast.types.args(args);
+                        let left = (0..64).any(|i| {
+                            body.mask & (1 << i) != 0
+                                && args.get(i).is_none_or(|a| matches!(a.view(), ArgView::Null))
+                        });
+                        if left {
+                            return None;
+                        }
+                    }
+                    _ => u.mask |= body.mask,
+                }
+            }
+            if stays && k - outer >= target {
+                return Some(());
+            }
+            outer += u32::from(!stays);
+        }
+        Some(())
+    }
+
+    /// The parameters and requirements of requires-expression `e`.
+    fn used_in_requirements(&self, e: ExprId, u: &mut Used, d: u32) -> Option<()> {
+        let rq = self.ast.requires_of(e)?;
+        for p in self.ast.lists.iter::<DeclId>(rq.params) {
+            if let Some(t) = self.ast.decls.get(p).ty() {
+                self.used_in_type(t, u, d)?;
+            }
+        }
+        for r in self.ast.templates.requirements(rq) {
+            match *r {
+                Requirement::Simple(x) | Requirement::Nested(x) => {
+                    self.used_in_expr(x, u, d)?;
+                }
+                Requirement::Compound { expr, constraint, .. } => {
+                    self.used_in_expr(expr, u, d)?;
+                    if let Some(c) = constraint {
+                        self.used_in_expr(c, u, d)?;
+                    }
+                }
+                Requirement::Type(t, _) => self.used_in_type(t, u, d)?,
+            }
+        }
+        Some(())
+    }
+
+    fn used_decl(&self, d: DeclId, u: &mut Used, depth: u32) -> Option<()> {
+        if let Some(i) = self.ast.template_parm(d) {
+            return u.mark(u32::from(i.depth), u32::from(i.index));
+        }
+        let Some(vars) = &mut u.vars else { return Some(()) };
+        let n = self.ast.decls.get(d);
+        if n.kind() == DeclKind::Var && !vars.contains(&d) {
+            vars.push(d);
+        }
+        match n.ctx() {
+            Some(c)
+                if matches!(
+                    self.ast.decls.get(c).kind(),
+                    DeclKind::CXXRecord
+                        | DeclKind::ClassTemplateSpecialization
+                        | DeclKind::ClassTemplatePartialSpecialization
+                ) =>
+            {
+                self.used_in_tag(c, u, depth + 1)
+            }
+            _ => Some(()),
         }
     }
 
@@ -207,15 +392,15 @@ impl Sema<'_, '_> {
                     self.used_in_type(t, u, d)?;
                 }
             }
-            ExprKind::DeclRefExpr => self.used_decl(ex.decl(e), u)?,
-            ExprKind::SizeOfPackExpr => self.used_decl(DeclId::from_raw(n.a())?, u)?,
+            ExprKind::DeclRefExpr => self.used_decl(ex.decl(e), u, d)?,
+            ExprKind::SizeOfPackExpr => self.used_decl(DeclId::from_raw(n.a())?, u, d)?,
             ExprKind::UnresolvedLookupExpr => {
                 let l = kiln_ast::ids::ListId::new(n.b());
                 for p in self.ast.lists.iter::<DeclId>(l) {
-                    self.used_decl(p, u)?;
+                    self.used_decl(p, u, d)?;
                 }
                 if let Some(p) = self.var_ttp_ref(e) {
-                    self.used_decl(p, u)?;
+                    self.used_decl(p, u, d)?;
                 }
             }
             ExprKind::DependentScopeDeclRefExpr => {
@@ -225,6 +410,12 @@ impl Sema<'_, '_> {
                 self.used_in_name(self.ast.dependent_scope_ref_name(e), u, d)?;
             }
             ExprKind::CXXDependentScopeMemberExpr => {
+                // A name of the class's own dependent using-declaration.
+                if u.vars.is_some()
+                    && let Some(&c) = self.ast.templates.dependent_using_owner.get(e)
+                {
+                    self.used_in_tag(c, u, d)?;
+                }
                 self.used_in_name(self.ast.dependent_member_name(e), u, d)?;
             }
             ExprKind::SubstNonTypeTemplateParmPackExpr => {
@@ -296,7 +487,7 @@ impl Sema<'_, '_> {
             }
             ExprKind::CXXReflectExpr => match ex.reflect_operand(e) {
                 Reflectee::Type(t) => self.used_in_type(t, u, d)?,
-                Reflectee::Decl(p) => self.used_decl(p, u)?,
+                Reflectee::Decl(p) => self.used_decl(p, u, d)?,
                 Reflectee::Template(t) => self.used_in_template_name(t, u, d)?,
                 // A dependent qualified name is the child; the others
                 // are values naming no parameter.
@@ -316,31 +507,14 @@ impl Sema<'_, '_> {
                 }
             }
             ExprKind::ConceptSpecializationExpr => {
-                self.used_decl(DeclId::from_raw(n.a())?, u)?;
+                self.used_decl(DeclId::from_raw(n.a())?, u, d)?;
                 self.used_in_args(ArgListId::from_raw(n.b())?, u, d)?;
             }
             ExprKind::RequiresExpr => {
-                let rq = self.ast.requires_of(e)?;
-                for p in self.ast.lists.iter::<DeclId>(rq.params) {
-                    if let Some(t) = self.ast.decls.get(p).ty() {
-                        self.used_in_type(t, u, d)?;
-                    }
-                }
-                for r in self.ast.templates.requirements(rq) {
-                    match *r {
-                        Requirement::Simple(x) | Requirement::Nested(x) => {
-                            self.used_in_expr(x, u, d)?;
-                        }
-                        Requirement::Compound { expr, constraint, .. } => {
-                            self.used_in_expr(expr, u, d)?;
-                            if let Some(c) = constraint {
-                                self.used_in_expr(c, u, d)?;
-                            }
-                        }
-                        Requirement::Type(t, _) => self.used_in_type(t, u, d)?,
-                    }
-                }
-                return Some(());
+                return match ex.requires_levels(e) {
+                    Some(l) => self.used_in_requires_copy(e, l, u, d),
+                    None => self.used_in_requirements(e, u, d),
+                };
             }
             // The closure type is the lambda's own: walking the lambda
             // covers it.
@@ -416,7 +590,7 @@ impl Sema<'_, '_> {
         }
         let d = depth + 1;
         match self.ast.types.template_name_view(t) {
-            TemplateName::Template(p) => self.used_decl(p, u),
+            TemplateName::Template(p) => self.used_decl(p, u, d),
             TemplateName::TemplateTemplateParm { depth: pd, index, .. }
             | TemplateName::CanonTemplateTemplateParm { depth: pd, index, .. } => u.mark(pd, index),
             TemplateName::Qualified { nns, underlying, .. } => {
@@ -483,10 +657,15 @@ impl Sema<'_, '_> {
         match t.view(q.ty()) {
             TypeView::Builtin(_) | TypeView::BitInt { .. } => Some(()),
             TypeView::Record(r) | TypeView::Enum(r) => self.used_in_tag(r, u, d),
+            // A using-declaration names a member of its class's base: it
+            // depends on that class.
+            TypeView::UnresolvedUsing(x) if u.vars.is_some() => {
+                self.used_in_tag(self.ast.decls.get(x).ctx()?, u, d)
+            }
             // An unresolved using-declaration depends on its enclosing
             // template's parameters, which the type does not name.
             TypeView::Invalid | TypeView::UnresolvedUsing(_) => None,
-            TypeView::TemplateTypeParm(p) => self.used_decl(p, u),
+            TypeView::TemplateTypeParm(p) => self.used_decl(p, u, d),
             TypeView::CanonTemplateTypeParm { depth: pd, index, .. } => u.mark(pd, index),
             TypeView::Pointer(x)
             | TypeView::LValueRef(x)
@@ -590,7 +769,7 @@ impl Sema<'_, '_> {
                     return self.used_in_type(x, u, d);
                 }
                 if let Some(c) = concept {
-                    self.used_decl(c, u)?;
+                    self.used_decl(c, u, d)?;
                 }
                 match args {
                     Some(l) => self.used_in_args(l, u, d),
@@ -642,7 +821,7 @@ impl Sema<'_, '_> {
         } else if let Some(t) = self.ast.described_template(r) {
             let list = *self.ast.templates.param_list(self.ast.template_info(t)?.params);
             for p in self.ast.lists.iter::<DeclId>(list.params) {
-                self.used_decl(p, u)?;
+                self.used_decl(p, u, depth)?;
             }
         }
         let ctx = self.ast.decls.get(r).ctx()?;
@@ -672,6 +851,26 @@ impl Sema<'_, '_> {
         u.lambdas.push(l);
         let d = depth + 1;
         let data = self.ast.exprs.lambdas.get(l);
+        // Its closure type is a member of the enclosing class: another
+        // specialization has another one.
+        if u.vars.is_some() {
+            let mut c = self.ast.decls.get(data.closure).ctx();
+            while let Some(x) = c
+                && self.ast.decls.get(x).kind() == DeclKind::RequiresExprBody
+            {
+                c = self.ast.decls.get(x).ctx();
+            }
+            if let Some(c) = c
+                && matches!(
+                    self.ast.decls.get(c).kind(),
+                    DeclKind::CXXRecord
+                        | DeclKind::ClassTemplateSpecialization
+                        | DeclKind::ClassTemplatePartialSpecialization
+                )
+            {
+                self.used_in_tag(c, u, d)?;
+            }
+        }
         if let Some(inits) = data.inits {
             for e in self.ast.lists.iter::<ExprId>(inits) {
                 self.used_in_expr(e, u, d)?;

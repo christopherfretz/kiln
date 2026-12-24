@@ -2416,6 +2416,8 @@ impl Writer<'_, '_, '_> {
                     || c.union_field.contains(e)
                     || c.offsetof_pattern.contains(e)
                     || c.splice_args.contains(e)
+                    // Its levels are Sema state no section carries.
+                    || c.requires_levels.contains(e)
                     || (t.size_of_pack_origin.contains(e) && k != ExprKind::IntegerLiteral)
                     || (t.dependent_using_owner.contains(e)
                         && k != ExprKind::CXXDependentScopeMemberExpr)

@@ -1,0 +1,40 @@
+spec-miss  13:86 spec=M::G@12:29 frame=keyless-frame
+10:47-10:48  expr  'B' -> B@10:16 in=Sel@10:25
+10:40-10:46  nns  'Select' -> Select@9:26 in=Sel@10:25 routes=ord(::->Select@9:26)
+10:51-10:55  type  'type' -> (dependent) q=10:40 in=Sel@10:25 dep-lookup=type-member
+10:51-10:55  type  'type' -> Select<true>::type@9:41 spec=Sel@10:25
+10:51-10:55  type  'type' -> Select<true>::type@9:41 key=alias:Sel@10:25<true>
+13:37-13:38  type  'T' -> T@12:19 in=M::G::G<T>@14:5
+13:44-13:45  expr  'u' -> u@13:39 in=M::G::G<T>@14:5
+13:46-13:47  member  'c' -> (dependent) in=M::G::G<T>@14:5
+13:46-13:47  member  'c' -> Y::c@7:32 spec=M<Y>::<deduction guide for A><Y, int, 0>@16:28
+13:46-13:47  member  'c' -> Y::c@7:32 spec=M<Y>::G<Y>@12:29
+13:65-13:66  expr  'u' -> u@13:39 in=M::G::G<T>@14:5
+13:83-13:84  nns  'O' -> O@11:17 in=M::G::G<T>@14:5
+13:86-13:87  type  'x' -> (dependent) q=13:83 in=M::G::G<T>@14:5 dep-lookup=type-member
+13:86-13:87  type  'x' -> Y::x@7:18 spec=M<Y>::G<Y>@12:29
+13:24-13:27  template  'Sel' -> Sel@10:25 in=M::G::G<T>@14:5 routes=ord(::->Sel@10:25)
+14:7-14:8  type  'U' -> U@13:21 in=(anonymous)@14:8
+14:10-14:11  type  'T' -> T@12:19 in=(anonymous)@14:11
+16:34-16:35  type  'Q' -> Q@16:19 in=M::A@16:28
+16:32-16:33  template  'G' -> M::G@12:29 in=M::A@16:28
+18:67-18:68  type  'O' -> O@18:17 in=pick@18:34
+18:65-18:66  nns  'M' -> M@11:27 in=pick@18:34 routes=ord(::->M@11:27)
+18:71-18:72  type  'A' -> (dependent) q=18:65 in=pick@18:34 dep-lookup=type-member
+18:71-18:72  type  'A' -> M<Y>::A@16:28 spec=pick<Y, Y>@18:34
+18:76-18:77  type  'T' -> T@18:26 in=pick@18:34
+18:80-18:81  operator  ',' -> (dependent) in=pick@18:34 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+18:80-18:81  operator  ',' -> (builtin) spec=pick<Y, Y>@18:34 how=builtin adl-ns=:: adl-cls=M<Y>::G@12:29,M@11:27,Y@7:8 adl-bring=::<-M<Y>::G@12:29,M@11:27,Y@7:8 routes=none search=operator,:member+unqualified+adl()
+19:21-19:22  type  'Y' -> Y@7:8 in=i@19:5 routes=ord(::->Y@7:8)
+19:24-19:25  type  'Y' -> Y@7:8 in=i@19:5 routes=ord(::->Y@7:8)
+19:16-19:20  expr  'pick' -> pick<Y, Y>@18:34 found=pick@18:34 in=i@19:5 adl-ns= routes=ord(::->pick@18:34)
+keys  key=alias:M<Y>::A@16:28<Y> rows=0 unaccounted=0 cert=1
+keys  key=alias:M<Y>::A@16:28<Y> place=written:expr@19:16
+keys  key=alias:M<Y>::A@16:28<Y> root[0]=G<Y>
+keys  key=alias:Sel@10:25<true> rows=1 unaccounted=0 cert=1
+keys  key=alias:Sel@10:25<true> place=written:expr@19:16
+keys  key=alias:Sel@10:25<true> made=spec:10:51-10:55 type 'type' -> Select<true>::type@9:41 spec=Sel@10:25
+keys  key=alias:Sel@10:25<true> place=unplaced reason=class-definition
+keys  key=alias:Sel@10:25<true> root[0]=typename Select<true>::type
+token-less  13:71  builtin-conversion -> (builtin) in=M::G::G<T>@14:5 how=builtin
+token-less  19:9  builtin-conversion -> (builtin) in=i@19:5 how=builtin

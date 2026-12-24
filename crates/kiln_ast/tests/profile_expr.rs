@@ -6,8 +6,10 @@ mod common;
 
 use common::{DEPENDENT, INT, builtin, new_ast};
 use kiln_ast::decl::{DeclKind, FnSpec, ParamData};
-use kiln_ast::expr::{BinaryOp, ExprFlags, NonOdrUse, Radix, TraitKind, UnaryOp};
+use kiln_ast::expr::{BinaryOp, ExprFlags, NonOdrUse, Radix, RequiresLevels, TraitKind, UnaryOp};
 use kiln_ast::names::DeclName;
+use kiln_ast::templates::Requirement;
+use kiln_ast::types::TemplateArg;
 use kiln_ast::{Ast, DeclHead, DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
@@ -178,6 +180,53 @@ fn unary_opcode_matters() {
     let neg = ast.builder().dependent_unary(UnaryOp::Minus, a, L);
     let not = ast.builder().dependent_unary(UnaryOp::Not, b, L);
     assert!(!ast.exprs_equivalent(neg, not));
+}
+
+/// Copies of one requires-expression that wait for their levels
+/// (`RequiresLevels`, WP-5676) are equal exactly when the levels, the
+/// instantiated local variables and the element of the expansion are, and
+/// never equal to the pattern.
+#[test]
+fn requires_copies_compare_by_their_levels() {
+    let mut ast = new_ast();
+    let n = nttp(&mut ast, "N", 1, 0);
+    let (tu, int) = (ast.tu, builtin(INT));
+    let vars = ["a", "b"].map(|name| {
+        let h = head(&ast, name);
+        ast.builder().function(h, DeclKind::Function, int, FnSpec::new(), None)
+    });
+    let known = ast.types.arg_list(&[TemplateArg::ty(int)]);
+    let level = |ast: &mut Ast, a| ast.types.arg_list(&[a]);
+    let (int_level, open) =
+        (level(&mut ast, TemplateArg::pack(known)), level(&mut ast, TemplateArg::NULL));
+    let mut copy = |args, locals: &[DeclId], pack| {
+        let req = Requirement::Simple(plus(&mut ast, n, 1));
+        let body = ast.builder().requires_body(tu, L);
+        let e = ast.builder().requires_expr(body, &[], &[req], builtin(DEPENDENT), L, L);
+        if let Some(args) = args {
+            let locals = ast.lists.push(locals);
+            ast.exprs.set_requires_levels(e, RequiresLevels { args, locals, pack }).expect("new");
+        }
+        ast.profile_expr(e)
+    };
+    let all = [
+        copy(None, &[], None),
+        copy(Some(int_level), &[], None),
+        copy(Some(open), &[], None),
+        copy(Some(open), &vars[..1], None),
+        copy(Some(open), &vars[1..], None),
+        copy(Some(open), &[], Some((0, 2))),
+        copy(Some(open), &[], Some((1, 2))),
+    ];
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[..i] {
+            assert_ne!(a, b, "copy {i}");
+        }
+    }
+    assert_eq!(copy(None, &[], None), all[0]);
+    assert_eq!(copy(Some(int_level), &[], None), all[1]);
+    assert_eq!(copy(Some(open), &vars[..1], None), all[3]);
+    assert_eq!(copy(Some(open), &[], Some((1, 2))), all[6]);
 }
 
 /// The profile records the expression's dependence.

@@ -27,11 +27,14 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 mod constraint;
 mod dep;
+mod levels;
 pub use dep::{
     CallSpellingContext, call_spelling_is_adl_open, call_spelling_uses_dependent_lookup,
     call_spelling_uses_dependent_lookup_in,
 };
 mod reflect;
+
+use levels::LevelParam;
 
 pub use reflect::ReflectionMangling;
 
@@ -510,6 +513,10 @@ enum Sub {
     /// occupies a substitution index without matching any later lookup
     /// (clang `mangleType` skips canonicalization for such types, WP-4211).
     Opaque,
+    /// A dependent candidate inside a copy of a requires-expression that
+    /// waits for its levels (mangle/levels.rs), by index into
+    /// `Mangler::framed`: its parameters are the copy's.
+    Framed(u32),
 }
 
 /// The constructor or destructor variant of a symbol ([abi:mangling]
@@ -2172,6 +2179,9 @@ struct Mangler<'a, 'b> {
     /// (WP-4263): populated once from `ast.templates.anon_window_tags` for
     /// eligible entities, empty otherwise.
     suppressed: &'a [u32],
+    /// The levels of the copies of requires-expressions met so far and
+    /// the one being mangled (mangle/levels.rs, WP-5676).
+    levels: levels::Levels<'a>,
 }
 
 /// The structor-variant spelling of one [`Mangler`] run.
@@ -2320,6 +2330,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             in_mangleable_const: false,
             root_decl: None,
             suppressed,
+            levels: levels::Levels::default(),
         }
     }
 
@@ -3291,7 +3302,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.unqualified(c, Structor::Complete);
         }
         self.out.push('M');
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// The name of `d` relative to `stop` (the enclosing function of a
@@ -3395,6 +3406,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// `stop`.
     fn prefix(&mut self, dc: DeclId, stop: Option<DeclId>) {
         let ast = self.ast;
+        if let Some(c) = self.copied_class_of(dc) {
+            return self.in_frame(None, |m| m.prefix(c, stop));
+        }
         let k = ast.decls.get(dc).kind();
         if Some(dc) == stop || k == DeclKind::TranslationUnit {
             return;
@@ -3430,7 +3444,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.l_prefix(dc);
             self.unqualified(dc, Structor::Complete);
         }
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// <template-prefix> of template `t` within a nested name.
@@ -3438,6 +3452,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// specialization (`C1`/`C2`). The template's own internal linkage at
     /// namespace scope gives the name its `L` ([`Self::template_l_prefix`]).
     fn template_prefix(&mut self, t: DeclId, stop: Option<DeclId>, v: Structor) {
+        if let Some(t) = self.copied_decl(t) {
+            return self.in_frame(None, |m| m.template_prefix(t, stop, v));
+        }
         if self.try_std_abbrev(t) {
             return;
         }
@@ -3454,7 +3471,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let internal_l = self.template_l_prefix(t);
         self.unqualified_with_module(t, v, !internal_l);
         self.extra_tags = extra;
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// <unscoped-template-name> of template `t` (`St`-prefixed in `std`;
@@ -3474,7 +3491,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         let internal_l = self.template_l_prefix(t);
         self.unqualified_with_module(t, Structor::Complete, !internal_l);
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// `L` for template `t` when its templated declaration has internal
@@ -3625,7 +3642,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.modnames.push(name);
             self.modnames.len() - 1
         });
-        self.subs.push(Sub::Module(i as u32));
+        self.push_sub(Sub::Module(i as u32));
     }
 
     fn unqualified_untagged(&mut self, d: DeclId, v: Structor) {
@@ -3871,12 +3888,26 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
     }
 
+    /// Records a candidate.
+    fn push_sub(&mut self, s: Sub) {
+        if !self.levels.expanding {
+            let s = self.framed_key(s);
+            self.subs.push(s);
+        }
+    }
+
     /// Emits a back-reference if `s` is a recorded candidate.
     fn try_sub(&mut self, s: Sub) -> bool {
-        if s == Sub::Opaque {
+        if s == Sub::Opaque || self.levels.expanding {
             return false;
         }
-        match self.subs.iter().position(|&x| self.same_sub(x, s)) {
+        let s = self.framed_key(s);
+        let found = self
+            .subs
+            .iter()
+            .position(|&x| self.same_sub(x, s))
+            .or_else(|| self.same_spelled_type(s));
+        match found {
             Some(k) => {
                 // Use the original candidate, not the declaration at
                 // the substitution site. A type's constituents were
@@ -4028,6 +4059,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let n = ast.types.canonical_template_name(n);
         match ast.types.template_name_view(n) {
             TemplateName::Template(t) => {
+                let t = self.copied_decl(t).unwrap_or(t);
                 if self.try_std_abbrev(t) {
                     return;
                 }
@@ -4052,15 +4084,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     self.unqualified(t, Structor::Complete);
                     self.out.push('E');
                 }
-                self.subs.push(key);
+                self.push_sub(key);
             }
             TemplateName::TemplateTemplateParm { depth, index, .. }
             | TemplateName::CanonTemplateTemplateParm { depth, index, .. } => {
-                let key = Sub::TemplateParm(depth, index);
-                if !self.try_sub(key) {
-                    self.template_param_at(depth, index);
-                    self.subs.push(key);
-                }
+                self.template_template_parm(depth, index);
             }
             // `T::template X` as a template template argument: its
             // unresolved prefix and name (clang `mangleType(TemplateName)`,
@@ -4089,7 +4117,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 };
                 if ok {
                     self.symbol(name);
-                    self.subs.push(key);
+                    self.push_sub(key);
                 } else {
                     // A qualifier with no unresolved-prefix spelling yet (a
                     // splice: reflection mangling, open), as for expressions.
@@ -4392,7 +4420,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     if !self.try_sub(key) {
                         self.out.push('R');
                         self.ty(*ty);
-                        self.subs.push(key);
+                        self.push_sub(key);
                     }
                 }
             }
@@ -5092,6 +5120,13 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// (`T [L <depth - 1> _] [<index - 1>] _`, clang
     /// `mangleTemplateParameter`).
     fn template_param_at(&mut self, depth: u32, index: u32) {
+        if let Some((p, outer)) = self.level_param(depth, index) {
+            self.in_frame(outer, |m| match p {
+                LevelParam::Arg(a) => m.level_arg(a),
+                LevelParam::Stays(depth) => m.template_param_at(depth, index),
+            });
+            return;
+        }
         if self.real_depth && !self.head_only && depth > 0 {
             self.out.push_str("TL");
             self.out.push_str(&(depth - 1).to_string());
@@ -5128,7 +5163,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         self.name(d, Structor::Complete);
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// Desugars outer sugar of `q` for mangling, stopping at any non-alias
@@ -5237,7 +5272,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         self.write_cv(quals);
         self.ty(base.without_quals());
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// Strip only pure sugar. Clang keeps written arguments in non-alias
@@ -5346,6 +5381,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     fn ty(&mut self, q: QualType) {
         let ast = self.ast;
+        if let Some((t, outer)) = self.copied_type(q) {
+            self.in_frame(outer, |m| m.ty(t));
+            return;
+        }
         // In a constraint of a member of class template `X` (mangled
         // uninstantiated, `real_depth`), `X` or `X<P...>` for its own
         // parameters is the injected-class-name: a candidate of its own
@@ -5367,9 +5406,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             let spec = Sub::Type(c);
             if !self.try_sub(spec) {
                 self.compound(c, ast.types.canonical_view(c));
-                self.subs.push(spec);
+                self.push_sub(spec);
             }
-            self.subs.push(key);
+            self.push_sub(key);
             return;
         }
         // A qualified type inherited across a class with a dependent base
@@ -5416,7 +5455,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             self.write_cv(quals);
             self.ty(q.without_quals());
-            self.subs.push(key);
+            self.push_sub(key);
             return;
         }
         if self.ty_leaf(view) {
@@ -5433,7 +5472,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         self.compound(q, view);
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     fn intern_const_array(&mut self, dims: Vec<u64>, elem: QualType) -> Sub {
@@ -5490,7 +5529,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         } else {
             self.ty(elem);
         }
-        self.subs.push(key);
+        self.push_sub(key);
     }
 
     /// Mangles a non-compound type leaf (builtin, tag, `auto` placeholder, or
@@ -5618,7 +5657,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             TypeView::LValueRef(p) => {
                 self.out.push('R');
-                self.ty(p);
+                // `T &` with `T = X &&` is `X &` ([dcl.ref]/6).
+                if let Some((t, outer)) = self.copied_type(p)
+                    && let TypeView::RValueRef(x) = ast.types.canonical_view(t)
+                {
+                    self.in_frame(outer, |m| m.ty(x));
+                } else {
+                    self.ty(p);
+                }
             }
             TypeView::RValueRef(p) => {
                 self.out.push('O');
@@ -5770,7 +5816,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // instantiation-dependent `MemberPointerType`), fall through to
             // `self.ty(pointee)` (WP-4238).
             self.function_type(pointee, &p, true, true);
-            self.subs.push(Sub::Opaque);
+            self.push_sub(Sub::Opaque);
         } else {
             self.ty(pointee);
         }

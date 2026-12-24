@@ -1,0 +1,9 @@
+11:35-11:36  type  'T' -> T@11:19 in=(anonymous)@11:36
+11:38-11:39  type  'O' -> O@10:17 in=(anonymous)@11:39
+13:40-13:41  type  'O' -> O@13:17 in=v@13:46
+13:38-13:39  nns  'M' -> M@10:27 in=v@13:46 routes=ord(::->M@10:27)
+13:44-13:45  type  'G' -> (dependent) q=13:38 in=v@13:46 dep-lookup=type-member
+13:48-13:49  type  'T' -> T@13:26 in=v@13:46
+13:53-13:54  type  'O' -> O@13:17 in=v@13:46
+14:13-14:14  type  'Y' -> Y@8:8 in=r@14:7 routes=ord(::->Y@8:8)
+14:11-14:12  expr  'v' -> (unresolved) in=r@14:7
