@@ -23,7 +23,8 @@ keys  key=alias:PickResult@12:25<Empty> delegation=deduce:pick(type-parameter-0-
 keys  key=alias:PickResult@12:25<Empty> place=written:template@15:25
 keys  key=alias:PickResult@12:25<Empty> made=spec:12:47-12:51 expr 'pick' -> pick@10:6 spec=PickResult@12:25 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6)
 keys  key=alias:PickResult@12:25<Empty> root[0]=decltype(pick(Empty{}))
-keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 skipped-at=9:41 reason=parameter-only
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=9:31
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=spec:expr@12:47 in=PickResult@12:25
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=spec:expr@13:57 in=PicksInt@13:27

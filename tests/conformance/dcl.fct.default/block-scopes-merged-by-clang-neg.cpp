@@ -1,7 +1,7 @@
 // [dcl.fct.default]/4: two calls that need the default argument of another
-// scope. clang accepts both: it merges the declarations of all blocks of an
-// instantiated body when their type is dependent and no declaration of the
-// function precedes the template, and it takes an init-statement and the block
+// scope. clang accepts both: in an instantiated body it gives a declaration
+// the defaults of the function's first one, if no namespace-scope declaration
+// precedes the instantiation, and it takes an init-statement and the block
 // under it as one scope. GCC rejects both. Each note names the declaration of
 // the call's own scope. See docs/status/deviations.md.
 //@ expect: compile-fail

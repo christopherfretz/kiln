@@ -410,6 +410,14 @@ namespace of the definition.
 `private` for `class`, else `public`); cold map `friends: record → ListId`
 (befriended functions' first decls and classes), built at `}`, used only by
 access checks — friend name lookup goes through the namespace table (§2.3).
+A befriended member function of another class (`friend int M::m();`) is a
+redeclaration in `M`'s redeclaration chain whose lexical context is the
+befriending class, so `Ast::members(P)` lists it although it is not a member
+of `P` ([class.friend]/1). Everything that asks what `P` itself declares walks
+`Ast::own_members(P)`, which leaves it out: whether `P` is polymorphic or
+abstract, its layout, vtable and key function, its copy operations and how it
+is passed, its overriders and the hidden-virtual and missing-`override`
+warnings, its allocation functions, and its debug info elements (WP-5993).
 A [temp.friend]/5 friend (`template<class T> friend class A<T>::Member;`,
 `template<class T> friend void A<T>::f();`) is its `FriendDecl` in that list;
 whether it befriends a member of a specialization of `A` is decided by
@@ -2760,7 +2768,7 @@ the `-Wdangling-gsl` extensions to more `std` members and the
 | copy-init from `T`/derived | elision for prvalue `T`; else copy/move ctor (derived glvalue: `DerivedToBase` then ctor) |
 | copy-init from other type | user-defined conversion (S3O): `ConstructorConversion` around `CXXConstructExpr`, or `UserDefinedConversion` around the conversion call; `explicit` ctors excluded (`no viable conversion from 'int' to 'T4'` + candidate notes incl. `explicit constructor is not a candidate`) |
 | list-init, aggregate | `InitListExpr`: C++17 base elements first (each initialized from its element, brace elision applies), then fields; designated initializers name direct members only, bases are then initialized from `{}`. A base element's outermost constructor call is `NonVirtualBase` (clang `EK_Base`; codegen calls C2) when it copies/moves a source of the base or a derived class (a same-class prvalue is materialized first, §5.5) or braced/value-initializes (or fills) a non-aggregate base (`as_base_subobject`); a converting constructor's temporary (`D{5, 6}`) stays `Complete`. Paren aggregate init does the same |
-| list-init, non-aggregate | at `-fclang-compat<22` (clang 19) in C++11 and later, a single undesignated element of `T` or a derived class first (DR1467 as clang 19 applies it to every class): initialized from it as from `T x = e` (copy-list) or `T x(e)` (direct-list), so no initializer-list ctor is considered and a copy-list init never picks an explicit ctor; the elided prvalue carries no `InitListExpr` wrapper and the ctor no `list` flag (clang's `RewrapReferenceInitList` / `IsInitListCopy`, a dump-only deviation shared with the aggregate case). Otherwise [over.match.list] two phases (initializer-list ctors, then all ctors); `CXXConstructExpr` with `list`; narrowing as M2; a nested braced-init-list element (`G g{{1, 2}}`) is a braced call argument converted by [over.ics.list] (WP-152); designators remain `sema_unsupported`. At `-fclang-compat>=22` (clang 20+, CWG2137 [over.match.list], [over.ics.list]) the shortcut is gone: [over.match.list] runs first, so `B{b}` picks `B(std::initializer_list<B>)`; only when no initializer-list ctor is viable, a single element that is a prvalue of `T` (cv-unqualified same class) initializes the object directly (elision, [dcl.init.general]/17.6.1), outside base-subobject init. Tests: `dcl.init.list/dr1467-single-element{,-clang19}.cpp` |
+| list-init, non-aggregate | at `-fclang-compat<22` (clang 19) in C++11 and later, a single undesignated element of `T` or a derived class first (DR1467 as clang 19 applies it to every class): initialized from it as from `T x = e` (copy-list) or `T x(e)` (direct-list), so no initializer-list ctor is considered and a copy-list init never picks an explicit ctor; the copy is flagged `list` and is a `CXXTemporaryObjectExpr` for a written `T{x}`, else a `CXXConstructExpr` (WP-5987: the substitution takes a list-flagged `CXXConstructExpr` for a list without a type, `Substituter::braced_source`, so `f<U>(T{x})` in a template would be instantiated as `f<U>({x})`); the elided prvalue carries no `InitListExpr` wrapper (clang's `RewrapReferenceInitList` / `IsInitListCopy`, a dump-only deviation shared with the aggregate case). Otherwise [over.match.list] two phases (initializer-list ctors, then all ctors); `CXXConstructExpr` with `list`; narrowing as M2; a nested braced-init-list element (`G g{{1, 2}}`) is a braced call argument converted by [over.ics.list] (WP-152); designators remain `sema_unsupported`. At `-fclang-compat>=22` (clang 20+, CWG2137 [over.match.list], [over.ics.list]) the shortcut is gone: [over.match.list] runs first, so `B{b}` picks `B(std::initializer_list<B>)`; only when no initializer-list ctor is viable, a single element that is a prvalue of `T` (cv-unqualified same class) initializes the object directly (elision, [dcl.init.general]/17.6.1), outside base-subobject init. Tests: `dcl.init.list/dr1467-single-element{,-clang19}.cpp`, `temp.dep.expr/braced-temporary-of-same-class-*.cpp` |
 | reference to class | derived-to-base glvalue binding, else temporary through conversion (`materialize_temporary`, §5.3) |
 
 ### 5.7 `std::initializer_list`
@@ -3816,7 +3824,9 @@ access, out-of-line declarator scope.**
   entering both class and namespace qualifier scopes for unqualified name
   lookup (standard-over-clang for namespace-qualified friends per C++23
   [basic.lookup.unqual]/6, matching GCC 16), pushing the scopes from the
-  qualifier's context to the current one (`push_scopes_between`) and
+  qualifier's context to the current one (`push_scopes_between`; a linkage
+  specification or `export` block on the way is entered as a transparent
+  scope, at which lookup does not stop, WP-5997) and
   setting `Sema.ctx` to the qualifier's definition
   (`Sema.declarator_records`, which records `friend` and the pre-declarator
   `saved_ctx` so `tag_decl_context` unwinds qualified friend scopes to the

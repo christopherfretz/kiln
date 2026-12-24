@@ -1847,10 +1847,11 @@ build tools pass (spec/driver.md "Dependency scanning"):
   `clang-module-deps`, with no newline at the end; the 19 flavour sorts
   the keys, has no named-module fields and ends with a newline. Both use
   LLVM's two-space JSON layout. `clang-context-hash` is kiln's: the
-  FNV-1a 64-bit hash of the kiln version and the compile's arguments
-  without its inputs, `-o`, the dependency-file options and their
-  values, printed in uppercase base 36, so two compiles that would build
-  the same module agree.
+  FNV-1a 64-bit hash of the kiln version, the GCC installation when the
+  compile's program chose it (spec/driver.md "GCC installation",
+  WP-5681), and the compile's arguments without its inputs, `-o`, the
+  dependency-file options and their values, printed in uppercase base 36,
+  so two compiles that would build the same module agree.
 
 Deviations: the `-format=make` output names files as kiln's `-M` does
 (`hdr.h`) where clang-scan-deps normalises them (`./hdr.h`); a
@@ -5480,7 +5481,9 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            declared:n (entry:u32 declaration:u32)*
            formed:n (entry:u32 kind:u8 decl:u32)*                since WP-5450 (IMAGE_VERSION 224)
            proto_params:n (ctx owner loc name: u32*4, ty:qref, index:u16 flags:u16)*  since WP-4702 (IMAGE_VERSION 170)
-           (dtor_companions, stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
+           (dtor_companions)
+           pseudo_dtors:n (expr:u32 component:u32 name:u32)*    since WP-5579 (IMAGE_VERSION 259)
+           (stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
            place_attempts:n (place_kind:u8, place_idx:u32, [spec:u32 if kind==4], key_idx:u32)*  since WP-4790 (IMAGE_VERSION 188; any key kind since 190)
            place_incomplete:n (key_idx:u32, reason:u8)*         since WP-4790 (IMAGE_VERSION 188; any key kind and tag 8 since 190)
            inst_caller_events:n (entity:u32 reach:u8 events:n (0xFF:u8 | kind:u8 template:u32 args extra:u32)*)*  since WP-4987 (IMAGE_VERSION 192)
@@ -6305,7 +6308,27 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 256 (WP-5556) has the layout
+**Versioning and the fingerprint.** Version 260 (WP-5693) keeps the layout:
+the `order_dependent` flag of a key's spelling record compares template
+parameters by identity and not by name (spec/ast.md §18.14.13), and an older
+image can lack the flag for two parameters of one name.
+Version 259 (WP-5579) carries the
+written qualifiers of pseudo-destructors (`pseudo_dtors`, after
+`dtor_companions`) in `refs` (spec/ast.md §18.11.1): the expression, the
+last component before the `::~` (an entry, or the specifier word) and the
+destroyed type's name (an entry or `NONE`). With written references on, a
+unit has no image when one it holds is not in the image's bodies, and the
+importer replays its text. So a unit with one in a type or a template
+argument has none, also where the image would only drop a written form (an
+array bound, the written arguments of a specialization), and whatever else
+made it drop that form (a lambda or a concept-id before it). One in a body
+the image leaves out (that of a function that is not inline, with its
+constructor initializers) has the same effect: what such a body holds can
+reach the importer another way, in a deduced return type or in the
+arguments of a specialization first named there. Only one in the preamble
+does not count, because the importer replays the preamble. A copy an
+instantiation made counts as the expression it was made from.
+Version 256 (WP-5556) has the layout
 of version 242: the constants an older image holds can come from the
 start of a macro invocation, where a source-location builtin now gives
 its last token (spec/ast.md §5.8 "Position"). Version 242 (WP-5603) reads `failed`

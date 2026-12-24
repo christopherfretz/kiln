@@ -176,6 +176,7 @@ pub fn with_designator_session<R>(
         clause_extents: false,
         decl_order_verify: false,
         verify_lexical_lists: false,
+        verify_held_vars: false,
         ..parse_options.clone()
     };
     with_scratch(&writer.into_bytes(), target, &opts, ast.decls.len(), f)

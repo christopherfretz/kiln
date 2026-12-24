@@ -305,7 +305,21 @@ use locs::{FileRec, LocTable, SlocRec};
 /// macro invocation went into (array bounds, template arguments, `constexpr`
 /// variables) are those of the invocation's last token. Older images hold
 /// those of its start and must replay.
-pub const IMAGE_VERSION: u32 = 256;
+/// Version 259 (WP-5579) carries the written qualifiers of
+/// pseudo-destructors (`pseudo_dtors`, after `dtor_companions`) in `refs`.
+/// Version 260 (WP-5693) keeps the layout. The `order_dependent` flag of a
+/// key's spelling record compares template parameters by identity (position,
+/// or place where they are written) and not by name: an older image can lack
+/// the flag for two parameters of one name, and can hold it for a mere
+/// difference in names.
+/// Version 261 (WP-5745) carries what a substitution key skipped
+/// (§18.14.15) and what its certificate leaves out (§18.14.11), behind two
+/// more key flags.
+/// Version 262 (WP-5838) has the layout of version 261 and requires the charge
+/// of a bare missing place in its key's account (spec/ast.md §18.14.12). An
+/// older image can hold such a key with an account of zero, which is malformed
+/// here: its source capsule is replayed instead.
+pub const IMAGE_VERSION: u32 = 262;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6772,6 +6786,14 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             profile_texprs: FxHashMap::default(),
         })
     }
+
+    /// [`Writer::collect`], failed by a refusal a caller went on without
+    /// ([`body::BodyState::pseudo_dtor_refused`]). That refusal came before
+    /// any other the collection stopped at, so it is the reason.
+    fn collect_image(&mut self) -> W<()> {
+        let collected = self.collect();
+        if self.bs.pseudo_dtor_refused { Err(body::PSEUDO_DTOR_IN_TYPE) } else { collected }
+    }
 }
 
 /// The declaration kinds the image carries; the fallback reason for the
@@ -6857,7 +6879,7 @@ impl Sema<'_, '_> {
             Ok(w) => w,
             Err(why) => return none(why),
         };
-        if let Err(why) = w.collect() {
+        if let Err(why) = w.collect_image() {
             return none(why);
         }
         (w.img.files, w.img.slocs) = w.lt.into_inner().finish();
@@ -6889,7 +6911,7 @@ impl Sema<'_, '_> {
                 return Some(out);
             }
         };
-        if let Err(why) = w.collect() {
+        if let Err(why) = w.collect_image() {
             out.unit = Some(why);
         }
         out.module.clone_from(&w.img.module);

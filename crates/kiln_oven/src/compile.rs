@@ -1210,6 +1210,7 @@ impl Oven {
         let ast = b.ast();
         if ast.decls.get(def).has(kiln_ast::decl::DeclFlags::INVALID) {
             self.funcs[idx as usize].state = FState::Invalid;
+            b.body_done(d, body);
             return;
         }
         let params: Vec<DeclId> = ast
@@ -1356,6 +1357,7 @@ impl Oven {
             b.ast().decls.get(def).kind(),
             DeclKind::CXXConstructor | DeclKind::CXXDestructor
         );
+        b.body_done(d, body);
         let light = !structor && !crate::kbc::makes_frame_object(&self.code, entry as usize, end);
         let f = &mut self.funcs[idx as usize];
         f.entry = entry;

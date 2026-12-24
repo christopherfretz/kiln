@@ -386,6 +386,33 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5997: the snapshot of a kiln whose lookup in `S::f` stopped at the
+    /// linkage specification (format 363 is the last one) holds the call of
+    /// `g(int)`: refused, and the header, where `g(1.5)` means `M::g`, is read.
+    #[test]
+    fn lookup_past_a_block_refuses_an_older_snapshot() {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let d = scratch("stopped-at-block");
+            let header = "extern \"C++\" { struct S { static constexpr int f(); }; }\n\
+                          constexpr int g(int) { return 1; }\n\
+                          namespace M { constexpr int g(double) { return 2; } }\n\
+                          using namespace M;\n\
+                          constexpr int S::f() { return g(1.5); }\n\
+                          constexpr int cv = S::f();\n";
+            std::fs::write(d.join("h.h"), header).unwrap();
+            std::fs::write(d.join("t.cpp"), "static_assert(cv == 2 && S::f() == 2);\n").unwrap();
+            let build = ["-std=c++20", "-isystem", "sys", compat, "-fkiln-pch-snapshot"];
+            ok(&d, &[&build[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+            assert_eq!(note(&ok(&d, &consume(&[compat]))), USED);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            let older = |b: &[u8]| [&b[..8], &363_u32.to_le_bytes()[..], &b[12..]].concat();
+            std::fs::write(d.join("h.pch"), with_section(&pch, older)).unwrap();
+            let version = format_version();
+            let why = format!("not used: its section has format version 363, expected {version}");
+            assert_eq!(note(&ok(&d, &consume(&[compat]))), why);
+        }
+    }
+
     /// WP-4050, WP-4107: old closure numbers can be stored in a snapshot of the
     /// same schema from a build with the same version and no commit ID.
     #[test]
@@ -508,6 +535,40 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [class.friend]/1, WP-5993. A PCH of a build that took a befriended
+    /// member function for the class's own holds the wrong properties, layout
+    /// and constants: it is replayed, and the consumer reads the right ones.
+    #[test]
+    fn old_befriended_member_functions_replay() {
+        let d = scratch("old-befriended-member-functions");
+        std::fs::write(
+            d.join("h.h"),
+            "struct M { virtual int m(); };\n\
+             struct P { friend int M::m(); int i; };\n\
+             inline constexpr int size_p = sizeof(P);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            "static_assert(size_p == sizeof(int) && sizeof(P) == sizeof(int));\n\
+             static_assert(!__is_polymorphic(P));\n",
+        )
+        .unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "befriended member functions", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            let replay = ok(&d, &args);
+            assert_eq!(note(&replay), "not used: befriended member functions differ");
+            assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.
@@ -550,9 +611,84 @@ static_assert(alignof(typename [: saved :]) == 16);
             );
             assert_eq!(note(&o), why);
             assert!(
+                o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:f(")
+                    && l.ends_with(" failed parameter-only=1 cert=1")),
+                "{}",
                 o.stdout
-                    .lines()
-                    .any(|l| l.starts_with("keys  key=deduce:f(") && l.ends_with(" failed cert=1")),
+            );
+        }
+    }
+
+    /// WP-5693: a snapshot from before the comparison of key spellings by
+    /// identity can lack the `order_dependent` flag, and replays even with
+    /// `-fno-validate-pch`.
+    #[test]
+    fn old_spelling_comparison_policy_replays() {
+        let d = scratch("old-spelling-comparison");
+        std::fs::write(
+            d.join("h.h"),
+            "template <int N> struct c { };\n\
+             template <class T> struct d { };\n\
+             template <class T, class V = d<T>> struct w { };\n\
+             template <class T> using pw = w<T>;\n\
+             template <class... U, class X = pw<c<sizeof...(U)>>> X p(U...);\n\
+             template <class L, class... U, class X = pw<c<sizeof...(U)>>> X q(L, U...);\n\
+             using t1 = decltype(p(1, 2));\n\
+             using t2 = decltype(q(1, 2, 3));\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let name = "written-reference spelling comparison";
+        let why = "not used: written-reference spelling comparison differs";
+        for (bytes, why) in [
+            (pch.clone(), USED),
+            (with_identity_component(&pch, name, None), why),
+            (with_identity_component(&pch, name, Some("0")), why),
+        ] {
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            let dump = "-fkiln-dump-written-ref-spellings";
+            let o = ok(&d, &consume(&["-Xclang", "-fno-validate-pch", written, dump]));
+            assert_eq!(note(&o), why);
+            let marked = |l: &str| l.contains("key=alias:pw@") && l.contains(" order-dependent ");
+            assert!(o.stdout.lines().any(marked), "{}", o.stdout);
+        }
+    }
+
+    /// WP-5838: an older producer's accounts do not hold the charge of a bare
+    /// missing place, so its prefix is replayed, even with
+    /// `-fno-validate-pch`.
+    #[test]
+    fn old_unplaced_key_charges_replay() {
+        let d = scratch("old-unplaced-key-charges");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> struct F;\n\
+             template<class R> struct F<R()> { int x; };\n\
+             inline void g(F<void()> *p) { ++p; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let name = "written-reference unplaced key charges";
+        let why = "not used: written-reference unplaced key charges differ";
+        for (bytes, why) in [
+            (pch.clone(), USED),
+            (with_identity_component(&pch, name, None), why),
+            (with_identity_component(&pch, name, Some("0")), why),
+        ] {
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            let args = ["-Xclang", "-fno-validate-pch", written, "-fkiln-dump-written-ref-census"];
+            let o = ok(&d, &consume(&args));
+            assert_eq!(note(&o), why);
+            assert!(o.stdout.contains("census-place-incomplete unplaced 1\n"), "{}", o.stdout);
+            assert!(
+                o.stdout.lines().any(|l| l.starts_with("census kind=partial ")
+                    && l.contains(" unaccounted=1 ")),
                 "{}",
                 o.stdout
             );
@@ -588,6 +724,48 @@ static_assert(alignof(typename [: saved :]) == 16);
                 "{}",
                 o.stdout
             );
+        }
+    }
+
+    /// WP-5613: a snapshot of an earlier producer says of a name in a
+    /// reflect-expression neither that it has no row nor that the key of the
+    /// match misses it. It is replayed, with and without keys.
+    #[test]
+    fn old_written_reference_misses_replay() {
+        let d = scratch("old-written-misses");
+        std::fs::write(
+            d.join("h.h"),
+            "struct S { int size; };\n\
+             template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+             template<class T> struct P<T, decltype((void)^^T::size)> {\n\
+             \x20 static constexpr int v = 1;\n};\n\
+             template<class T> consteval bool whole() { return ^^T::size == ^^S::size; }\n\
+             static_assert(P<S>::v == 1 && whole<S>());\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        for written in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+            let on = ["-std=c++26", "-freflection", written];
+            ok(&d, &[&on[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            let old = |value| with_identity_component(&pch, "written-reference misses", value);
+            let differs = "not used: written-reference misses differ";
+            for (bytes, why) in [(&pch, USED), (&old(None), differs), (&old(Some("0")), differs)] {
+                std::fs::write(d.join("h.pch"), bytes).unwrap();
+                let dump = ["-Xclang", "-fno-validate-pch", "-fkiln-dump-written-refs"];
+                let o = ok(&d, &consume(&[&on[..], &dump].concat()));
+                assert_eq!(note(&o), why);
+                let has = |start: &str, end: &str| {
+                    o.stdout.lines().any(|l| l.starts_with(start) && l.ends_with(end))
+                };
+                assert!(has("spec-miss  h.h:6:", "frame=instantiation"), "{}", o.stdout);
+                assert_eq!(
+                    has("keys  key=partial:P@h.h:3:26<S, void> ", " unaccounted=1 cert=0"),
+                    written == "-fkiln-written-ref-keys",
+                    "{}",
+                    o.stdout
+                );
+            }
         }
     }
 

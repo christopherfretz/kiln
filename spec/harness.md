@@ -687,7 +687,7 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
   `x86_64`, a sharded run checks each shard's totals against the
   `x86_64` suite ceilings only, so a rise inside one shard can still pass
   there. The hosted aarch64 shards catch it unless it is x86_64-only: a
-  test gated to x86_64 (24 tests carry `requires: target-x86_64`), or a
+  test gated to x86_64 (26 tests carry `requires: target-x86_64`), or a
   count that depends on the architecture. Those are covered only by the
   `x86_64` suite ceilings, which only an unsharded, unfiltered x86_64 run
   checks in full;
@@ -1291,6 +1291,12 @@ before a release candidate, and after a change to header-heavy Sema paths.
 | Suite | Contents | Cost |
 |---|---|---|
 | `tests/header-guard/` | the libc++ header no-crash guard: one `expect: no-crash` test per libc++ header, in `libcxx/`, `libcxx/experimental/` and `libcxx-c/` (the pp corpus's directories, minus `sysroot/`), each with `-stdlib=libc++ -ferror-limit=0` and `mem<=2048` | 131 tests, about 75 s at `-j 2` (debug kiln, 2026-11): over the ~60 s budget for `ci` |
+| `tests/header-use/` | programs that use libstdc++'s public headers in the GNU dialect (`-std=gnu++23 -fPIC`): `expect: run` tests with the output of g++ 13 (WP-5911; its `README.md`) | 146 tests, about 340 s of CPU time, the oracle's compiles included (release kiln, measured under load, libstdc++ 14, 2026-12); a debug kiln compiles them about 13 times as slowly |
+
+`tests/header-use/` is written by hand. Run it with a release kiln
+(`--compiler <kiln++>`): compiling is nearly all of its time. A name on the
+command line runs with the suites, so for `tests/header-use/` alone use
+`cargo xtask test tests/header-use`.
 
 `cargo xtask gen-pp-corpus --no-crash` generates the guard. It uses the
 pp generator's header enumeration and exclusions and accepts `--std`,
@@ -2099,10 +2105,20 @@ it runs alongside:
     fifo of one's own the token is gone until `cargo xtask jobserver refill`.
   - The unit test binary of xtask is a client too, and does not end through
     `jobs::finish`.
-- **Signals (WP-157, WP-163, WP-434, WP-1436).** xtask catches **SIGINT and SIGTERM** on a
+- **Signals (WP-157, WP-163, WP-434, WP-1436, WP-6078).** xtask catches
+  **SIGINT, SIGTERM and SIGHUP** on a
   dedicated thread (the `signal-hook` crate), with or without a pool. The
   thread starts with the first child. The handler's `unsafe` stays inside
-  that dependency, so xtask remains `forbid(unsafe_code)`. On either signal:
+  that dependency, so xtask remains `forbid(unsafe_code)`.
+
+  SIGHUP is left alone when xtask was started with it ignored, as `nohup`
+  does: the run has to outlive its terminal. xtask reads that from the line
+  `SigIgn` of `/proc/self/status` before it installs the handler. On a system
+  without that file it does not catch SIGHUP, because it cannot tell. A hang-up
+  then ends xtask at once, if it was not started with the signal ignored, and
+  the tokens it held are lost, as they were everywhere before WP-6078.
+
+  On one of these signals:
   1. **The children die first.** Every child started through
      `util::process` (`run`, `run_with_input`, `run_measured`) is in a
      table from spawn to reap, and each is the leader of its own process
@@ -2150,7 +2166,7 @@ it runs alongside:
     on: every live child group then gets `SIGKILL`, the held tokens are
     returned, and stderr says `xtask: signal N: cleanup still running after
     15.0s; exiting anyway`;
-  - **at once on a second SIGINT or SIGTERM** that arrives 0.5 s or more
+  - **at once on a second one of these signals** that arrives 0.5 s or more
     after the first (one within 0.5 s is the same interruption delivered
     twice: `timeout(1)` signals its child and then its process group):
     every live child group gets `SIGKILL`, the held tokens are returned,
@@ -2214,6 +2230,25 @@ it runs alongside:
   (end of file, or EIO for a read that was waiting); a fifo opened read+write
   never does in practice, and the rule is the same.
   `scripts/neon-intrinsic-census.py` does the same.
+- **A killed `scripts/neon-intrinsic-census.py` (WP-6078)** gives its tokens
+  back on the same three signals, with the same rule for `nohup`, and ends with
+  status 1. Its workers wait in `read` themselves, so several reads can be open
+  at the end, and each can take a token that the end has just written back.
+  Before WP-6078 the process ended at once and those tokens were gone. Now a
+  worker that gets a token after the signal writes it back and stops, and the
+  process waits for the open reads by the limits of "The end of the process". A
+  write that blocks ends the process after 5 s (SIGALRM).
+  - **What still runs.** A worker stops at its next `acquire` or `release`. A
+    probe holds one token for all its compilers: up to four clang tries for
+    each set of immediate arguments, then one kiln run. So, until the process
+    ends, a probe that holds a token can still start the compilers it has left.
+    The compilers that run are not stopped. They go on without a token and can
+    outlive the script (WP-6129).
+  - **A token can still be lost,** and not only in the small window that "The
+    end of the process" names. The limits count from the moment the script has
+    given its tokens back, and a token that a worker writes back later does not
+    start them again. With several workers in `read`, and a server that answers
+    late, the process can end while such a token is on its way (WP-6129).
 - The run header names the pool: `N jobs (jobserver fifo:<path>)`
   (`xtask libcxx`: `(-j N, jobserver fifo:<path>)`), with `terminal:<path>`
   for a terminal device.
@@ -2483,6 +2518,18 @@ to every kiln++ it runs, so `KILN_VERIFY_SUBST_FAILED=1 cargo xtask test
 <dirs>` (or `libcxx`, `libstdcxx`) runs the corpus under the check: a
 violation shows as an unexpected error. It is a diagnosis tool, not a CI
 step (WP-3281).
+
+## The held-variable check
+
+Every kiln++ the harness runs, a `--pch-diff` producer and an `--external`
+case included, has `KILN_VERIFY_HELD_VARS=1` in its environment
+(`runner::verify_held_vars`; WP-5619): at the end of a unit without errors kiln checks
+spec/ast.md §5.1 "Held variables" (every initialized block-scope variable
+is declared by a statement; nothing names a variable that sema made and
+no statement declares) and reports each violation as an error `kiln
+internal check failed (KILN_VERIFY_HELD_VARS): ...`, which fails the test
+as an unexpected error. So the corpus steps of CI are the check's lane.
+`KILN_VERIFY_HELD_VARS=0 cargo xtask test` runs without it.
 
 ## The ODR oracle
 
@@ -3451,12 +3498,16 @@ or infrastructure error. Parse errors name their line.
   terminal device. A helper, `xtask/fixtures/terminal-job-server.py`, holds
   the server's side of a pseudo-terminal pair and hands out distinct bytes,
   so a byte that no client had read, one written twice or one kept is seen.
-  Also: a hang-up (xtask's client and `scripts/neon-intrinsic-census.py`: one
-  child at a time afterwards), a terminal in its default mode, each setting of
+  Also: a hang-up (one child at a time afterwards), a terminal in its default mode, each setting of
   raw mode, the other file types, `refill` and `status`, and an xtask that
   leads a session. Without `python3` these tests fail, unless
   `KILN_XTASK_NO_TERMINAL_TESTS` is set, which leaves them out; CI does not
   set it.
+- `xtask/src/jobs/census_tests.rs` (WP-5979, WP-6078): the client of
+  `scripts/neon-intrinsic-census.py`, loaded as a module: a hang-up, each
+  setting of raw mode, and the script killed while its workers wait, while one
+  has just read a token or gives one back, and while a compiler ends. The pool
+  must be whole afterwards.
 - `xtask/src/jobs/exit_tests.rs` (WP-5979, "Jobserver", The end of the
   process): each test re-executes the test binary as a probe whose helper has
   read a token that nobody waits for, and holds it (`KILN_XTASK_TEST_HOLD`,
@@ -3475,11 +3526,13 @@ or infrastructure error. Parse errors name their line.
   `sigterm_while_building_with_stderr_reader_gone` (the WP-1436 hang),
   `sigterm_during_ci_step`, `sigint_during_ci_step_with_stderr_reader_gone`,
   `sigterm_while_tests_run`, `sigint_while_tests_run_with_stderr_reader_gone`,
-  `sigterm_between_spawns`, `second_signal_exits_at_once` (a step ignoring
+  `sigterm_between_spawns`, `sighup_while_tests_run`,
+  `sighup_while_building_with_stderr_reader_gone`,
+  `a_run_under_nohup_goes_on_after_sighup`, `second_signal_exits_at_once` (a step ignoring
   SIGTERM, 60 s limits) and `stuck_cleanup_is_bounded` (the same with a 1 s
   bound), and `a_command_that_returns_leaves_the_tokens_to_the_cleanup`. The
   limits come from `KILN_XTASK_TEST_SIGNAL_MS`, which only the
-  test build reads. `terminal_*` repeats four of them over a terminal
+  test build reads. `terminal_*` repeats five of them over a terminal
   device. About 2 s in all.
 - `xtask/src/gen_pp.rs`: the generator's options, and idempotent generation
   over a fake header tree.

@@ -286,7 +286,8 @@ keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> made=spec:ex
 keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> place=unplaced reason=class-definition
 keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> root[0]=typename TrB<long>::type
 keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> unaccounted-misses=1
-keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 skipped-at=extent_class_committed_keys_mod.cppm:19:57 reason=needs-failed-operand
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 fail=sema_undeclared_var_use at=extent_class_committed_keys_mod.cppm:19:52
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 place=spec:expr@extent_class_committed_keys_mod.cppm:21:47 in=LA@extent_class_committed_keys_mod.cppm:21:33
 keys  key=partial:Pick@extent_class_committed_keys_mod.cppm:5:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
