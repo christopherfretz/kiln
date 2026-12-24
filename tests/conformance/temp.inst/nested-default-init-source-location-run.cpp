@@ -9,8 +9,16 @@
 //@ expect: run
 //@ std: c++20
 //@ stdout: 0 2 0 2 0 2 0 2 0 2
-#include <source_location>
-#define LINE (int)std::source_location::current().line()
+namespace std {
+struct source_location {
+  struct __impl {
+    const char *_M_file_name, *_M_function_name;
+    unsigned _M_line, _M_column;
+  };
+  static consteval int line(const __impl *at = __builtin_source_location()) { return (int)at->_M_line; }
+};
+} // namespace std
+#define LINE std::source_location::line()
 extern "C" int printf(const char *, ...);
 extern "C" void free(void *) noexcept;
 extern "C" void *malloc(__SIZE_TYPE__);

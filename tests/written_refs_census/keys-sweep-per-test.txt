@@ -510,9 +510,6 @@ tests/conformance/temp.func.order/p3-pack-expansion-other-index.cpp unrecorded-s
 tests/conformance/temp.func.order/p4004-probe.cpp unrecorded-selection=3
 tests/conformance/temp.inst/discarded-default-init-start-run.cpp unrecorded-selection=4
 tests/conformance/temp.inst/discarded-generic-lambda-start-run.cpp unrecorded-selection=5
-tests/conformance/temp.inst/discarded-local-class-order-cxx20-run.cpp unrecorded-selection=10
-tests/conformance/temp.inst/discarded-local-class-order-noexcept-run.cpp unrecorded-selection=2
-tests/conformance/temp.inst/discarded-local-class-order-run.cpp unrecorded-selection=28
 tests/conformance/temp.inst/layout-specialization-names.cpp unrecorded-selection=1
 tests/conformance/temp.inst/member-elaborated-qualifier-nested-run.cpp unswept:spec-replay=1
 tests/conformance/temp.inst/member-elaborated-qualifier-specialization-run.cpp unrecorded-selection=2

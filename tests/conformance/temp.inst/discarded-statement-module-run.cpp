@@ -6,7 +6,7 @@
 //@ expect: run
 //@ std: c++20
 //@ module: discarded_statement=Inputs/discarded-statement.cppm
-//@ xfail(clang): clang 19 and 22 leave X<0>::m undefined, as GCC 16.1
+//@ skip(clang): clang 19 and 22 leave X<0>::m undefined, as GCC 16.1
 import discarded_statement;
 int main() {
   int sum = local_class() + never_called() + depends<char>();
