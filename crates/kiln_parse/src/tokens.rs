@@ -641,38 +641,39 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         let n = keep_from.saturating_sub(self.base);
         if n >= RELEASE_BATCH && n < self.toks.len() {
             if let Some(log) = &mut self.text {
-                log.advance(keep_from, self.base, &self.toks, self.pp.source_manager());
+                log.advance(keep_from, self.base, &self.toks);
+                log.release(keep_from);
             }
             self.toks.drain(..n);
             self.base += n;
         }
     }
 
-    /// The tokens before `pos`, hashed (from the first call on).
+    /// The hash of the tokens before `pos` (from the first call on).
     pub(crate) fn text_mark(&mut self, pos: usize) -> TextMark {
-        let log = self.text.get_or_insert_with(|| Box::new(TextLog::at(pos)));
-        if log.before(pos) {
-            log.advance(pos, self.base, &self.toks, self.pp.source_manager());
-        }
-        log.mark()
+        let log = self.text.get_or_insert_with(|| {
+            let toks = self.toks.get(pos - self.base..).unwrap_or_default();
+            Box::new(TextLog::at(pos, toks, self.pp.source_manager()))
+        });
+        log.advance(pos, self.base, &self.toks);
+        log.mark(pos)
     }
 
-    /// The hash of the tokens `a..b`, which are in the window.
+    /// The hash of the tokens `a..b`, which are read.
     pub(crate) fn text_ahead(&self, a: usize, b: usize) -> Option<u64> {
-        Some(crate::same_text::text_of(self.window(a, b)?, self.pp.source_manager()))
+        self.text.as_ref()?.between(a, b)
     }
 
-    /// The parser is to pass from the last token hashed to `to`, over the
-    /// tokens whose hash is `text`.
-    pub(crate) fn text_pass(&mut self, to: usize, text: u64) {
+    /// The parser is to pass over the tokens up to `to`.
+    pub(crate) fn text_pass(&mut self, to: usize) {
         if let Some(log) = &mut self.text {
-            log.pass(to, text);
+            log.pass(to);
         }
     }
 
     /// The identifiers passed ([`TextMark::ids`]).
     pub(crate) fn text_ids(&self) -> &[Symbol] {
-        self.text.as_ref().map_or(&[], |log| &log.ids)
+        self.text.as_ref().map_or(&[], |log| log.ids())
     }
 
     /// The tokens `a..b`, if the window holds them.
@@ -770,6 +771,14 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
     }
 
     #[inline]
+    fn push(&mut self, t: Token) {
+        if let Some(log) = &mut self.text {
+            log.read(&t, self.pp.source_manager());
+        }
+        self.toks.push(t);
+    }
+
+    #[inline]
     fn push_delivered(&mut self, t: Token) {
         // The token table: one branch per token when off.
         if let Some(rows) = &mut self.rows
@@ -777,7 +786,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         {
             rows.push(TokenRow::of(&t));
         }
-        self.toks.push(t);
+        self.push(t);
     }
 
     /// Cold path for [`crate::ParseOptions::ns_token_rewrites`] (spec/parse.md
@@ -959,7 +968,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         let mut t = self.toks.last().copied().unwrap_or_else(|| self.pp.next());
         t.kind = TokKind::Eof;
         t.span = span;
-        self.toks.push(t);
+        self.push(t);
         self.eof = Some(next);
     }
 }

@@ -276,8 +276,8 @@ impl Parser<'_, '_> {
         let at = self.token_index();
         let text = self.token_source_mut().text_mark(at);
         if let Some((r, same_text)) = self.module_recorded(key, unit) {
-            if let Some(h) = same_text {
-                self.token_source_mut().text_pass(at + r.ntoks as usize, h);
+            if same_text.is_some() {
+                self.token_source_mut().text_pass(at + r.ntoks as usize);
             }
             for _ in 0..r.ntoks {
                 self.bump();
