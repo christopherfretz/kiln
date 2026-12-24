@@ -214,8 +214,8 @@ fn what_is_not_read_is_counted() {
         assert_eq!(found, [(false, true), (false, false)], "{types}\n{clause}");
     }
     // The name of a function, which no template can change here.
-    let function = "int g(); struct D { char c[1 + (g != nullptr)]; };";
-    let function = concept_of(&dir, function, "sizeof(T) == 2", "D");
+    let function = "int g(); struct D { char c[1 + !g]; };";
+    let function = concept_of(&dir, function, "sizeof(T) == 1", "D");
     assert_eq!(function, [(false, true); 2]);
     let incomplete = concept_of(&dir, "struct D;", "requires { sizeof(T); }", "D");
     assert_eq!(incomplete, [(false, false); 2]);

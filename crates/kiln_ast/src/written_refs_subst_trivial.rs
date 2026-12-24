@@ -429,7 +429,7 @@ fn trait_instantiates(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
 /// ([`TokenLessRole::TypeQuery`](crate::written_refs::TokenLessRole::TypeQuery)).
 fn can_complete(ast: &Ast, mut t: QualType) -> bool {
     let types = &ast.types;
-    for _ in 0..64 {
+    loop {
         if !types.flags(t.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             return false;
         }
@@ -441,7 +441,6 @@ fn can_complete(ast: &Ast, mut t: QualType) -> bool {
             _ => return true,
         };
     }
-    true
 }
 
 /// What a type was reached through.
