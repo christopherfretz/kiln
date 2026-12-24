@@ -1,7 +1,7 @@
 //! The word `later-requirement` (spec/ast.md §18.14.15, WP-6223): given to a
-//! place in a requirement behind the one a requires-expression stopped at,
-//! and to nothing else. Above all not to the rest of the failed requirement,
-//! where g++ and clang go on.
+//! place in a requirement behind one at which every supported compiler
+//! stops, and to nothing else. Not where g++ alone gets past the failure,
+//! and not in the rest of the failed requirement, where g++ and clang go on.
 
 #![forbid(unsafe_code)]
 
@@ -9,6 +9,7 @@ mod scratch;
 
 use std::fmt::Write as _;
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 use scratch::scratch;
@@ -28,17 +29,23 @@ template <class T, class U> concept Is = true;
 template <class T> concept Yes = true;
 template <class T> using cref = const T &;
 template <class T> struct Id { using t = T; };
+template <class T> concept Z = requires { sizeof(T[0]); };
+template <class T> struct Tr { using t = int; struct In {}; };
+template <Z T> struct Tr<T> { using t = const char *; int nope; struct In { int nope; }; };
 ";
 
-/// The skipped places of the keys of `source` whose text starts with `of`:
-/// the token that stands there and its word, in the order of the text. Also
-/// checks that no such key is certified and that the counts of the words add
-/// up.
-fn places(tag: &str, source: &str, level: u32, of: &str) -> Vec<(String, String)> {
-    let dir = scratch(&format!("skips-later-{tag}-{level}"));
+/// `remove_reference` as a standard library writes it, for a namespace.
+const TRAIT: &str = "\
+{ inline namespace v { template <class T> struct remove_reference { using type = T; };
+template <class T> struct remove_reference<T &> { using type = T; }; }
+template <class T> using remove_reference_t = typename remove_reference<T>::type; }
+";
+
+/// The dump with keys of `source`, written to `dir`.
+fn dump(tag: &str, dir: &Path, source: &str, level: u32) -> String {
     fs::write(dir.join("t.cpp"), source).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
-        .current_dir(&dir)
+        .current_dir(dir)
         .args(["--driver-mode=g++", "--target=aarch64-unknown-linux-gnu", "-std=c++20", "-w"])
         .args(["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"])
         .arg(format!("-fclang-compat={level}"))
@@ -46,7 +53,15 @@ fn places(tag: &str, source: &str, level: u32, of: &str) -> Vec<(String, String)
         .output()
         .unwrap();
     assert!(out.status.success(), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
-    let dump = String::from_utf8(out.stdout).unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The skipped places of the keys of `source` whose text starts with `of`:
+/// the token that stands there and its word, in the order of the text. Also
+/// checks that no such key is certified and that the counts of the words add
+/// up.
+fn places(tag: &str, source: &str, level: u32, of: &str) -> Vec<(String, String)> {
+    let dump = dump(tag, &scratch(&format!("skips-later-{tag}-{level}")), source, level);
     let lines: Vec<&str> = source.lines().collect();
     let mut found = Vec::new();
     let mut counted = 0;
@@ -169,13 +184,6 @@ fn a_later_requirement_has_the_word() {
             "sat:f",
             &[("hit", LATER)],
         ),
-        // What the other compilers accept there is no matter: kiln stops.
-        (
-            "accepted",
-            concept("requires (T t) { alignof(typename Id<int(T)>::t); hit(t); }"),
-            "sat:C@",
-            &[("hit", LATER)],
-        ),
         // Two stops of one key, and one inside the other.
         (
             "two",
@@ -183,14 +191,208 @@ fn a_later_requirement_has_the_word() {
             "sat:C@",
             &[("hit", LATER), ("b", LATER)],
         ),
+        // The word is that of the inner stop: behind the outer one, a nested
+        // requirement that is not satisfied, `t.b` has none.
         (
             "nested",
             concept("requires (T t) { requires requires { T::nope; hit(t); }; t.b; }"),
             "sat:C@",
-            &[("hit", LATER), ("b", LATER)],
+            &[("hit", LATER), ("b", UNKNOWN)],
+        ),
+        (
+            "nested_alone",
+            concept("requires (T t) { requires requires { T::nope; hit(t); }; }"),
+            "sat:C@",
+            &[("hit", LATER)],
+        ),
+        // One place, one word.
+        (
+            "nested_plain",
+            concept("requires { requires requires { T::nope; sizeof(Inj<T>); }; }"),
+            "sat:C@",
+            &[("Inj", LATER)],
+        ),
+        // The later requirement begins at its first token, `T`.
+        (
+            "qualified",
+            concept("requires (T t) { T::nope; T::f().x; }"),
+            "sat:C@",
+            &[("f", LATER), ("x", LATER)],
+        ),
+        (
+            "qualified_twice",
+            concept("requires (T t) { T::nope; T::q::f().x; }"),
+            "sat:C@",
+            &[("q", LATER), ("f", LATER), ("x", LATER)],
+        ),
+        // A macro that writes no name on record and no brace.
+        (
+            "macro_beside",
+            format!("#define ONE 1\n{}", concept("requires (T t) { T::nope + ONE; hit(t); }")),
+            "sat:C@",
+            &[("+", UNKNOWN), ("hit", LATER)],
         ),
     ];
     check(&programs);
+}
+
+/// `x = C<acme::E, arg>` with the requirements `text; hit(x);` for a
+/// parameter `X x` and those of `params`, of which `T` is `arg` and `U` a
+/// pointer.
+fn beside(before: &str, params: &str, text: &str, arg: &str) -> String {
+    format!(
+        "{before}template <class X, class T, class U> concept C = requires (X x{params}) \
+         {{ {text}; hit(x); }};\nbool x = C<acme::E, {arg}, const char *>;"
+    )
+}
+
+/// The failures at which every supported compiler stops.
+#[test]
+fn every_failure_of_the_list_has_the_word() {
+    let trait_of = |ns: &str| format!("namespace {ns} {TRAIT}");
+    let std = "const std::remove_reference_t<T> &t, const std::remove_reference_t<U> &u";
+    let type_of = "const typename std::remove_reference<T>::type &t, U u";
+    let programs: Vec<(&str, String)> = vec![
+        ("name", beside("", "", "T::nope", "acme::E")),
+        ("type", beside("", "", "typename T::nope", "acme::E")),
+        ("member", beside("", ", T t", "t.nope", "acme::E")),
+        ("callee", beside("", ", T &t", "t.nope()", "acme::E")),
+        ("argument", beside("", "", "hit(-T::nope)", "acme::E")),
+        ("base", beside("typedef acme::E En; struct B : En {};\n", ", T t", "t.nope", "B")),
+        ("name_int", beside("", "", "T::nope", "int")),
+        ("type_int", beside("", "", "typename T::nope", "int")),
+        ("member_int", beside("", ", T t", "t.nope", "int")),
+        ("name_enum", beside("enum En {};\n", "", "T::nope", "En")),
+        ("compared", beside("", ", const T &t, U u", "t == u", "unsigned long")),
+        ("ordered", beside("", ", T t, U u", "(u >= t)", "bool")),
+        ("three_way", beside("", ", T t, U u", "t <=> u", "double")),
+        ("std_alias", beside(&trait_of("std"), &format!(", {std}"), "t == u", "unsigned long")),
+        ("std_type", beside(&trait_of("std"), &format!(", {type_of}"), "t < u", "int")),
+        ("builtin", beside("", ", __remove_cvref(T) t, U u", "t != u", "int")),
+    ];
+    check(&programs.iter().map(|(n, p)| (*n, p.clone(), "sat:C@", LATER_HIT)).collect::<Vec<_>>());
+}
+
+const LATER_HIT: &[(&str, &str)] = &[("hit", LATER)];
+const UNKNOWN_HIT: &[(&str, &str)] = &[("hit", UNKNOWN)];
+
+/// The failures that are not on the list. In those of the first part g++ 13,
+/// 14 and 16.1 get past the failure to `hit`: `sizeof(T[0])` is valid there,
+/// so `Z` is satisfied and `Tr<T>` is the partial specialization.
+#[test]
+fn a_failure_that_is_not_on_the_list_has_no_word() {
+    let candidates = "\
+struct P1 { int nope; };
+enum class E0 { yes };
+enum class E1 { nope };
+template <class T> auto g(T) -> decltype(sizeof(T[0]), 0);
+template <class T> auto operator==(T, T) -> decltype(sizeof(T[0]), true);
+template <class T> void del(T) = delete; template <Z T> void del(T);
+template <class T> void amb(T, long); template <class T> void amb(T, char); template <Z T> int amb(T, int);
+struct B : Tr<acme::E> {};
+template <class T> struct Pick { using t = acme::E; using e = E0; };
+template <Z T> struct Pick<T> { using t = P1; using e = E1; };
+struct Named : Pick<acme::E>::t {};
+struct UsingEnum { using enum Pick<acme::E>::e; };
+template <class T> struct Ou { template <class U> using A = T; };
+template <class T, class = int> using Two = T;
+template <class T> using Drop = int;
+class P { int nope; };
+struct Inc;
+enum En {};
+";
+    let fake = format!("namespace mine {TRAIT}");
+    let programs: Vec<(&str, String)> = vec![
+        ("viable", beside(candidates, "", "g(x)", "int")),
+        ("operator", beside(candidates, "", "x == x", "int")),
+        ("deleted", beside(candidates, "", "del(x)", "int")),
+        ("ambiguous", beside(candidates, "", "amb(x, 1)", "int")),
+        ("return", beside("", "", "{ X() } -> Z", "int")),
+        ("formed_param", beside("", ", typename Tr<X>::t t, U u", "t == u", "int")),
+        ("formed_operand", beside("", ", U u", "typename Tr<X>::t() == u", "int")),
+        ("null_constant", beside("", ", U u", "T() == u", "int")),
+        ("specialization", beside("", ", T t", "t.nope", "Tr<acme::E>")),
+        ("specialized_base", beside(candidates, ", T t", "t.nope", "B")),
+        ("named_base", beside(candidates, ", T t", "t.nope", "Named")),
+        ("using_enum", beside(candidates, ", T t", "t.nope", "UsingEnum")),
+        ("in_specialization", beside(candidates, ", T t", "t.nope", "Tr<acme::E>::In")),
+        ("alignof", beside("", "", "alignof(typename Id<int(X)>::t)", "int")),
+        // No program passes these; they are not of the allowed form.
+        ("literal", beside("", ", U u", "1 == u", "int")),
+        ("enumeration", beside(candidates, ", T t, U u", "t == u", "En")),
+        ("other_trait", beside(&fake, ", mine::remove_reference_t<T> t, U u", "t == u", "int")),
+        ("two_parameters", beside(candidates, ", Two<T> t, U u", "t == u", "int")),
+        ("outer", beside(candidates, ", typename Ou<T>::template A<X> t, U u", "t == u", "int")),
+        ("dropped", beside(candidates, ", Drop<T> t, U u", "t == u", "int")),
+        ("private", beside(candidates, ", T t", "t.nope", "P")),
+        ("incomplete", beside(candidates, ", T &t", "t.nope", "Inc")),
+        ("closure", beside("auto l = [] {};\n", ", T t", "t.nope", "decltype(l)")),
+    ];
+    let mut programs: Vec<Program<'_>> =
+        programs.iter().map(|(n, p)| (*n, p.clone(), "sat:C@", UNKNOWN_HIT)).collect();
+    // The `T` in `sizeof(T[0])` has no lookup of its own.
+    programs.push((
+        "nested_false",
+        beside("", "", "requires requires { sizeof(X[0]); }", "int"),
+        "sat:C@",
+        &[("X", UNKNOWN), ("hit", UNKNOWN)],
+    ));
+    // Evaluated in full: nothing of the failed requirement is left out.
+    programs.push((
+        "value_false",
+        beside("", "", "requires sizeof(X) == 77", "int"),
+        "sat:C@",
+        UNKNOWN_HIT,
+    ));
+    programs.push(("cast", beside("", "", "static_cast<int *>(x)", "int"), "sat:C@", UNKNOWN_HIT));
+    check(&programs);
+}
+
+/// Text from more than one file: positions do not say what stands behind
+/// what. A whole constraint in an included file is no such case.
+#[test]
+fn text_from_two_files_has_no_word() {
+    let concept = |text: &str| {
+        format!("{COMMON}template <class T> concept C = {text}\nbool x = C<acme::E>;\n")
+    };
+    let whole = "template <class T> concept C = requires (T t) { T::nope; hit(t); };\n";
+    let programs = [
+        (
+            "rest",
+            concept(
+                "requires (T t) { T::nope\n#include \"a.inc\"\n; hit(t);\n#include \"b.inc\"\n",
+            ),
+            [("a.inc", " + hit(t)\n"), ("b.inc", " sizeof(int); };\n")],
+            [UNKNOWN; 3].as_slice(),
+        ),
+        (
+            "failed",
+            concept("requires (T t) {\n#include \"a.inc\"\nhit(t); };\n#include \"b.inc\"\n"),
+            [("a.inc", "T::nope;\n"), ("b.inc", "\n")],
+            &[UNKNOWN],
+        ),
+        (
+            "one_file",
+            format!("{COMMON}#include \"a.inc\"\nbool x = C<acme::E>;\n#include \"b.inc\"\n"),
+            [("a.inc", whole), ("b.inc", "\n")],
+            &[LATER],
+        ),
+    ];
+    for (tag, source, files, want) in programs {
+        for level in [19, 22] {
+            let dir = scratch(&format!("skips-later-files-{tag}-{level}"));
+            for (name, text) in files {
+                fs::write(dir.join(name), text).unwrap();
+            }
+            let dump = dump(tag, &dir, &source, level);
+            let words: Vec<&str> = dump
+                .lines()
+                .filter(|l| l.starts_with("keys  key=sat:C@") && l.contains(" skipped-at="))
+                .map(|l| l.rsplit_once(" reason=").unwrap().1)
+                .collect();
+            assert_eq!(words, want, "{tag}, level {level}: {dump}");
+        }
+    }
 }
 
 /// The rest of the failed requirement is `unknown`, with or without a later
@@ -244,7 +446,7 @@ fn the_rest_of_the_failed_requirement_has_no_word() {
                  (sizeof(Inj<T>) > 0); t.b; }",
             ),
             "sat:C@",
-            &[("hit", LATER), ("Inj", UNKNOWN), ("b", LATER)],
+            &[("hit", LATER), ("b", UNKNOWN)],
         ),
     ];
     check(&programs);
@@ -269,6 +471,38 @@ fn a_place_that_is_not_proved_has_no_word() {
                 .to_owned(),
             "sat:C@",
             &[("hit", UNKNOWN), ("b", UNKNOWN)],
+        ),
+        (
+            "fold_of_one",
+            "template <class... T> concept C = (requires (T t) { T::nope; hit(t); } || ...);\n\
+             bool x = C<acme::E>;"
+                .to_owned(),
+            "sat:C@",
+            &[("hit", UNKNOWN)],
+        ),
+        (
+            "lambda_plain",
+            concept("[] { return !requires (T t) { T::nope; hit(t); }; }()"),
+            "sat:C@",
+            &[("hit", UNKNOWN)],
+        ),
+        // Not the key of a constraint.
+        (
+            "alias",
+            "template <int> struct NI {};\ntemplate <class T> using A = \
+             NI<requires (T t) { typename T::nope; hit(t); } ? 1 : 2>;\nA<acme::E> a;"
+                .to_owned(),
+            "alias:A@",
+            &[("hit", UNKNOWN)],
+        ),
+        (
+            "braces",
+            format!(
+                "#define LB {{\n#define RB }}\n{}",
+                concept("requires (T t) LB T::nope; hit(t); RB")
+            ),
+            "sat:C@",
+            &[("requires", UNKNOWN), ("hit", UNKNOWN)],
         ),
         (
             "lambda",
