@@ -1,0 +1,691 @@
+spec-miss  24:56 spec=P@24:27 frame=discarded-no-key
+spec-miss  26:57 spec=d@26:25 frame=discarded-no-key
+spec-miss  29:56 spec=P@29:27 frame=discarded-no-key
+spec-miss  31:57 spec=d@31:25 frame=discarded-no-key
+spec-miss  34:69 spec=P@34:27 frame=discarded-no-key
+spec-miss  36:70 spec=d@36:25 frame=discarded-no-key
+spec-miss  39:56 spec=P@39:27 frame=discarded-no-key
+spec-miss  41:57 spec=d@41:25 frame=discarded-no-key
+spec-miss  44:56 spec=P@44:27 frame=discarded-no-key
+spec-miss  46:57 spec=d@46:25 frame=discarded-no-key
+spec-miss  49:63 spec=P@49:27 frame=discarded-no-key
+spec-miss  51:64 spec=d@51:25 frame=discarded-no-key
+spec-miss  54:96 spec=P@54:27 frame=discarded-no-key
+spec-miss  56:97 spec=d@56:25 frame=discarded-no-key
+13:20-13:21  type  'T' -> T@13:17 in=dv@13:22
+15:20-15:22  spec-target  'If' -> If@14:24 in=If@15:20
+17:22-17:23  type  'S' -> S@17:8 in=S::next@17:25 how=injected
+18:19-18:20  type  'S' -> S@17:8 in=F::sf@18:22 routes=ord(::->S@17:8)
+18:28-18:29  type  'S' -> S@17:8 in=F::pm@18:31 routes=ord(::->S@17:8)
+18:35-18:36  type  'S' -> S@17:8 in=F::g@18:38 routes=ord(::->S@17:8)
+24:29-24:30  type  'T' -> T@24:17 in=P@24:27
+24:51-24:52  nns  'T' -> T@24:17 in=P@24:27
+24:54-24:56  expr  'sf' -> (dependent) q=24:51 in=P@24:27 dep-lookup=type-member
+24:54-24:56  expr  'sf' -> F::sf@18:22 key=partial:P@24:27<F, 1, void> failed
+24:58-24:62  member  'next' -> (dependent) in=P@24:27
+24:58-24:62  member  'next' -> S::next@17:25 key=partial:P@24:27<F, 1, void> failed
+24:56-24:58  operator  '->' -> (dependent) in=P@24:27 search=operator->:per-instantiation(member)
+24:64-24:68  member  'nope' -> (dependent) in=P@24:27
+24:64-24:68  member  'nope' -> (unresolved) key=partial:P@24:27<F, 1, void> naming=S@17:8 failed
+24:62-24:64  operator  '->' -> (dependent) in=P@24:27 search=operator->:per-instantiation(member)
+24:62-24:64  operator  '->' -> (builtin) key=partial:P@24:27<F, 1, void> how=builtin routes=none failed
+24:35-24:41  template  'void_t' -> void_t@12:27 in=P@24:27 routes=ord(::->void_t@12:27)
+24:27-24:28  spec-target  'P' -> P@20:48 in=P@24:27
+25:44-25:45  nns  'T' -> T@25:17 in=C1@25:28
+25:47-25:49  expr  'sf' -> (dependent) q=25:44 in=C1@25:28 dep-lookup=type-member
+25:47-25:49  expr  'sf' -> F::sf@18:22 spec=C1@25:28
+25:47-25:49  expr  'sf' -> F::sf@18:22 key=sat:C1@25:28<F> unsatisfied
+25:51-25:55  member  'next' -> (dependent) in=C1@25:28
+25:51-25:55  member  'next' -> S::next@17:25 spec=C1@25:28
+25:51-25:55  member  'next' -> S::next@17:25 key=sat:C1@25:28<F> unsatisfied
+25:49-25:51  operator  '->' -> (dependent) in=C1@25:28 search=operator->:per-instantiation(member)
+25:57-25:61  member  'nope' -> (dependent) in=C1@25:28
+25:57-25:61  member  'nope' -> (unresolved) key=sat:C1@25:28<F> unsatisfied
+25:55-25:57  operator  '->' -> (dependent) in=C1@25:28 search=operator->:per-instantiation(member)
+25:55-25:57  operator  '->' -> (builtin) spec=C1@25:28 how=builtin routes=none
+25:55-25:57  operator  '->' -> (builtin) key=sat:C1@25:28<F> how=builtin routes=none unsatisfied
+26:27-26:28  template  'I' -> I@21:25 in=(anonymous)@26:31 routes=ord(::->I@21:25)
+26:52-26:53  nns  'T' -> T@26:17 in=d@26:25
+26:55-26:57  expr  'sf' -> (dependent) q=26:52 in=d@26:25 dep-lookup=type-member
+26:55-26:57  expr  'sf' -> F::sf@18:22 key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+26:59-26:63  member  'next' -> (dependent) in=d@26:25
+26:59-26:63  member  'next' -> S::next@17:25 key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+26:57-26:59  operator  '->' -> (dependent) in=d@26:25 search=operator->:per-instantiation(member)
+26:65-26:69  member  'nope' -> (dependent) in=d@26:25
+26:65-26:69  member  'nope' -> (unresolved) key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 naming=S@17:8 failed
+26:63-26:65  operator  '->' -> (dependent) in=d@26:25 search=operator->:per-instantiation(member)
+26:63-26:65  operator  '->' -> (builtin) key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+26:36-26:42  template  'void_t' -> void_t@12:27 in=d@26:25 routes=ord(::->void_t@12:27)
+29:29-29:30  type  'T' -> T@29:17 in=P@29:27
+29:51-29:52  nns  'T' -> T@29:17 in=P@29:27
+29:54-29:56  expr  'sf' -> (dependent) q=29:51 in=P@29:27 dep-lookup=type-member
+29:54-29:56  expr  'sf' -> F::sf@18:22 key=partial:P@29:27<F, 2, void> failed
+29:58-29:62  member  'next' -> (dependent) in=P@29:27
+29:58-29:62  member  'next' -> S::next@17:25 key=partial:P@29:27<F, 2, void> failed
+29:56-29:58  operator  '->' -> (dependent) in=P@29:27 search=operator->:per-instantiation(member)
+29:64-29:68  member  'next' -> (dependent) in=P@29:27
+29:64-29:68  member  'next' -> S::next@17:25 key=partial:P@29:27<F, 2, void> failed
+29:62-29:64  operator  '->' -> (dependent) in=P@29:27 search=operator->:per-instantiation(member)
+29:62-29:64  operator  '->' -> (builtin) key=partial:P@29:27<F, 2, void> how=builtin routes=none failed
+29:70-29:74  member  'nope' -> (dependent) in=P@29:27
+29:70-29:74  member  'nope' -> (unresolved) key=partial:P@29:27<F, 2, void> naming=S@17:8 failed
+29:68-29:70  operator  '->' -> (dependent) in=P@29:27 search=operator->:per-instantiation(member)
+29:68-29:70  operator  '->' -> (builtin) key=partial:P@29:27<F, 2, void> how=builtin routes=none failed
+29:35-29:41  template  'void_t' -> void_t@12:27 in=P@29:27 routes=ord(::->void_t@12:27)
+29:27-29:28  spec-target  'P' -> P@20:48 in=P@29:27
+30:44-30:45  nns  'T' -> T@30:17 in=C2@30:28
+30:47-30:49  expr  'sf' -> (dependent) q=30:44 in=C2@30:28 dep-lookup=type-member
+30:47-30:49  expr  'sf' -> F::sf@18:22 spec=C2@30:28
+30:47-30:49  expr  'sf' -> F::sf@18:22 key=sat:C2@30:28<F> unsatisfied
+30:51-30:55  member  'next' -> (dependent) in=C2@30:28
+30:51-30:55  member  'next' -> S::next@17:25 spec=C2@30:28
+30:51-30:55  member  'next' -> S::next@17:25 key=sat:C2@30:28<F> unsatisfied
+30:49-30:51  operator  '->' -> (dependent) in=C2@30:28 search=operator->:per-instantiation(member)
+30:57-30:61  member  'next' -> (dependent) in=C2@30:28
+30:57-30:61  member  'next' -> S::next@17:25 spec=C2@30:28
+30:57-30:61  member  'next' -> S::next@17:25 key=sat:C2@30:28<F> unsatisfied
+30:55-30:57  operator  '->' -> (dependent) in=C2@30:28 search=operator->:per-instantiation(member)
+30:55-30:57  operator  '->' -> (builtin) spec=C2@30:28 how=builtin routes=none
+30:55-30:57  operator  '->' -> (builtin) key=sat:C2@30:28<F> how=builtin routes=none unsatisfied
+30:63-30:67  member  'nope' -> (dependent) in=C2@30:28
+30:63-30:67  member  'nope' -> (unresolved) key=sat:C2@30:28<F> unsatisfied
+30:61-30:63  operator  '->' -> (dependent) in=C2@30:28 search=operator->:per-instantiation(member)
+30:61-30:63  operator  '->' -> (builtin) spec=C2@30:28 how=builtin routes=none
+30:61-30:63  operator  '->' -> (builtin) key=sat:C2@30:28<F> how=builtin routes=none unsatisfied
+31:27-31:28  template  'I' -> I@21:25 in=(anonymous)@31:31 routes=ord(::->I@21:25)
+31:52-31:53  nns  'T' -> T@31:17 in=d@31:25
+31:55-31:57  expr  'sf' -> (dependent) q=31:52 in=d@31:25 dep-lookup=type-member
+31:55-31:57  expr  'sf' -> F::sf@18:22 key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+31:59-31:63  member  'next' -> (dependent) in=d@31:25
+31:59-31:63  member  'next' -> S::next@17:25 key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+31:57-31:59  operator  '->' -> (dependent) in=d@31:25 search=operator->:per-instantiation(member)
+31:65-31:69  member  'next' -> (dependent) in=d@31:25
+31:65-31:69  member  'next' -> S::next@17:25 key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+31:63-31:65  operator  '->' -> (dependent) in=d@31:25 search=operator->:per-instantiation(member)
+31:63-31:65  operator  '->' -> (builtin) key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+31:71-31:75  member  'nope' -> (dependent) in=d@31:25
+31:71-31:75  member  'nope' -> (unresolved) key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 naming=S@17:8 failed
+31:69-31:71  operator  '->' -> (dependent) in=d@31:25 search=operator->:per-instantiation(member)
+31:69-31:71  operator  '->' -> (builtin) key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+31:36-31:42  template  'void_t' -> void_t@12:27 in=d@31:25 routes=ord(::->void_t@12:27)
+34:29-34:30  type  'T' -> T@34:17 in=P@34:27
+34:54-34:55  type  'T' -> T@34:17 in=P@34:27
+34:51-34:53  expr  'dv' -> (dependent) in=P@34:27 held def=1+adl
+34:51-34:53  expr  'dv' def=dv@13:22
+34:51-34:53  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=partial:P@34:27<F, 3, void> adl-ns= routes=ord(::->dv@13:22) failed
+34:62-34:63  member  'g' -> (dependent) in=P@34:27 held
+34:62-34:63  member  'g' -> F::g@18:38 key=partial:P@34:27<F, 3, void> failed
+34:60-34:62  operator  '->' -> (dependent) in=P@34:27 search=operator->:per-instantiation(member)
+34:60-34:62  operator  '->' -> (builtin) key=partial:P@34:27<F, 3, void> how=builtin routes=none failed
+34:64-34:65  nns  'T' -> T@34:17 in=P@34:27
+34:67-34:69  expr  'sf' -> (dependent) q=34:64 in=P@34:27 dep-lookup=type-member
+34:67-34:69  expr  'sf' -> F::sf@18:22 key=partial:P@34:27<F, 3, void> failed
+34:71-34:75  member  'size' -> (dependent) in=P@34:27
+34:71-34:75  member  'size' -> S::size@17:16 key=partial:P@34:27<F, 3, void> failed
+34:69-34:71  operator  '->' -> (dependent) in=P@34:27 search=operator->:per-instantiation(member)
+34:78-34:82  member  'nope' -> (dependent) in=P@34:27
+34:78-34:82  member  'nope' -> (unresolved) key=partial:P@34:27<F, 3, void> naming=S@17:8 failed
+34:76-34:78  operator  '->' -> (dependent) in=P@34:27 search=operator->:per-instantiation(member)
+34:76-34:78  operator  '->' -> (builtin) key=partial:P@34:27<F, 3, void> how=builtin routes=none failed
+34:35-34:41  template  'void_t' -> void_t@12:27 in=P@34:27 routes=ord(::->void_t@12:27)
+34:27-34:28  spec-target  'P' -> P@20:48 in=P@34:27
+35:47-35:48  type  'T' -> T@35:17 in=C3@35:28
+35:44-35:46  expr  'dv' -> (dependent) in=C3@35:28 held def=1+adl
+35:44-35:46  expr  'dv' def=dv@13:22
+35:44-35:46  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C3@35:28 adl-ns= routes=ord(::->dv@13:22)
+35:44-35:46  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=sat:C3@35:28<F> adl-ns= routes=ord(::->dv@13:22) unsatisfied
+35:55-35:56  member  'g' -> (dependent) in=C3@35:28 held
+35:55-35:56  member  'g' -> F::g@18:38 spec=C3@35:28
+35:55-35:56  member  'g' -> F::g@18:38 key=sat:C3@35:28<F> unsatisfied
+35:53-35:55  operator  '->' -> (dependent) in=C3@35:28 search=operator->:per-instantiation(member)
+35:53-35:55  operator  '->' -> (builtin) spec=C3@35:28 how=builtin routes=none
+35:53-35:55  operator  '->' -> (builtin) key=sat:C3@35:28<F> how=builtin routes=none unsatisfied
+35:57-35:58  nns  'T' -> T@35:17 in=C3@35:28
+35:60-35:62  expr  'sf' -> (dependent) q=35:57 in=C3@35:28 dep-lookup=type-member
+35:60-35:62  expr  'sf' -> F::sf@18:22 spec=C3@35:28
+35:60-35:62  expr  'sf' -> F::sf@18:22 key=sat:C3@35:28<F> unsatisfied
+35:64-35:68  member  'size' -> (dependent) in=C3@35:28
+35:64-35:68  member  'size' -> S::size@17:16 spec=C3@35:28
+35:64-35:68  member  'size' -> S::size@17:16 key=sat:C3@35:28<F> unsatisfied
+35:62-35:64  operator  '->' -> (dependent) in=C3@35:28 search=operator->:per-instantiation(member)
+35:71-35:75  member  'nope' -> (dependent) in=C3@35:28
+35:71-35:75  member  'nope' -> (unresolved) key=sat:C3@35:28<F> unsatisfied
+35:69-35:71  operator  '->' -> (dependent) in=C3@35:28 search=operator->:per-instantiation(member)
+35:69-35:71  operator  '->' -> (builtin) spec=C3@35:28 how=builtin routes=none
+35:69-35:71  operator  '->' -> (builtin) key=sat:C3@35:28<F> how=builtin routes=none unsatisfied
+36:27-36:28  template  'I' -> I@21:25 in=(anonymous)@36:31 routes=ord(::->I@21:25)
+36:55-36:56  type  'T' -> T@36:17 in=d@36:25
+36:52-36:54  expr  'dv' -> (dependent) in=d@36:25 held def=1+adl
+36:52-36:54  expr  'dv' def=dv@13:22
+36:52-36:54  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 adl-ns= routes=ord(::->dv@13:22) failed
+36:63-36:64  member  'g' -> (dependent) in=d@36:25 held
+36:63-36:64  member  'g' -> F::g@18:38 key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+36:61-36:63  operator  '->' -> (dependent) in=d@36:25 search=operator->:per-instantiation(member)
+36:61-36:63  operator  '->' -> (builtin) key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+36:65-36:66  nns  'T' -> T@36:17 in=d@36:25
+36:68-36:70  expr  'sf' -> (dependent) q=36:65 in=d@36:25 dep-lookup=type-member
+36:68-36:70  expr  'sf' -> F::sf@18:22 key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+36:72-36:76  member  'size' -> (dependent) in=d@36:25
+36:72-36:76  member  'size' -> S::size@17:16 key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+36:70-36:72  operator  '->' -> (dependent) in=d@36:25 search=operator->:per-instantiation(member)
+36:79-36:83  member  'nope' -> (dependent) in=d@36:25
+36:79-36:83  member  'nope' -> (unresolved) key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 naming=S@17:8 failed
+36:77-36:79  operator  '->' -> (dependent) in=d@36:25 search=operator->:per-instantiation(member)
+36:77-36:79  operator  '->' -> (builtin) key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+36:36-36:42  template  'void_t' -> void_t@12:27 in=d@36:25 routes=ord(::->void_t@12:27)
+39:29-39:30  type  'T' -> T@39:17 in=P@39:27
+39:51-39:52  nns  'T' -> T@39:17 in=P@39:27
+39:54-39:56  expr  'sf' -> (dependent) q=39:51 in=P@39:27 dep-lookup=type-member
+39:54-39:56  expr  'sf' -> F::sf@18:22 key=partial:P@39:27<F, 4, void> failed
+39:58-39:62  member  'size' -> (dependent) in=P@39:27
+39:58-39:62  member  'size' -> S::size@17:16 key=partial:P@39:27<F, 4, void> failed
+39:56-39:58  operator  '->' -> (dependent) in=P@39:27 search=operator->:per-instantiation(member)
+39:77-39:78  type  'T' -> T@39:17 in=P@39:27
+39:74-39:76  expr  'dv' -> (dependent) in=P@39:27 held def=1+adl
+39:74-39:76  expr  'dv' def=dv@13:22
+39:74-39:76  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=partial:P@39:27<F, 4, void> adl-ns= routes=ord(::->dv@13:22) failed
+39:85-39:89  member  'nope' -> (dependent) in=P@39:27
+39:85-39:89  member  'nope' -> (unresolved) key=partial:P@39:27<F, 4, void> naming=F@18:8 failed
+39:83-39:85  operator  '->' -> (dependent) in=P@39:27 search=operator->:per-instantiation(member)
+39:83-39:85  operator  '->' -> (builtin) key=partial:P@39:27<F, 4, void> how=builtin routes=none failed
+39:35-39:41  template  'void_t' -> void_t@12:27 in=P@39:27 routes=ord(::->void_t@12:27)
+39:27-39:28  spec-target  'P' -> P@20:48 in=P@39:27
+40:69-40:70  nns  'T' -> T@40:17 in=C4@40:28
+40:72-40:74  expr  'sf' -> (dependent) q=40:69 in=C4@40:28 dep-lookup=type-member
+40:72-40:74  expr  'sf' -> F::sf@18:22 spec=C4@40:28
+40:72-40:74  expr  'sf' -> F::sf@18:22 key=sat:C4@40:28<F> unsatisfied
+40:76-40:80  member  'size' -> (dependent) in=C4@40:28
+40:76-40:80  member  'size' -> S::size@17:16 spec=C4@40:28
+40:76-40:80  member  'size' -> S::size@17:16 key=sat:C4@40:28<F> unsatisfied
+40:74-40:76  operator  '->' -> (dependent) in=C4@40:28 search=operator->:per-instantiation(member)
+40:95-40:96  type  'T' -> T@40:17 in=C4@40:28
+40:92-40:94  expr  'dv' -> (dependent) in=C4@40:28 held def=1+adl
+40:92-40:94  expr  'dv' def=dv@13:22
+40:92-40:94  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C4@40:28 adl-ns= routes=ord(::->dv@13:22)
+40:92-40:94  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=sat:C4@40:28<F> adl-ns= routes=ord(::->dv@13:22) unsatisfied
+40:103-40:107  member  'nope' -> (dependent) in=C4@40:28
+40:103-40:107  member  'nope' -> (unresolved) key=sat:C4@40:28<F> unsatisfied
+40:101-40:103  operator  '->' -> (dependent) in=C4@40:28 search=operator->:per-instantiation(member)
+40:101-40:103  operator  '->' -> (builtin) spec=C4@40:28 how=builtin routes=none
+40:101-40:103  operator  '->' -> (builtin) key=sat:C4@40:28<F> how=builtin routes=none unsatisfied
+40:53-40:59  template  'void_t' -> void_t@12:27 in=C4@40:28 routes=ord(::->void_t@12:27)
+41:27-41:28  template  'I' -> I@21:25 in=(anonymous)@41:31 routes=ord(::->I@21:25)
+41:52-41:53  nns  'T' -> T@41:17 in=d@41:25
+41:55-41:57  expr  'sf' -> (dependent) q=41:52 in=d@41:25 dep-lookup=type-member
+41:55-41:57  expr  'sf' -> F::sf@18:22 key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+41:59-41:63  member  'size' -> (dependent) in=d@41:25
+41:59-41:63  member  'size' -> S::size@17:16 key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+41:57-41:59  operator  '->' -> (dependent) in=d@41:25 search=operator->:per-instantiation(member)
+41:78-41:79  type  'T' -> T@41:17 in=d@41:25
+41:75-41:77  expr  'dv' -> (dependent) in=d@41:25 held def=1+adl
+41:75-41:77  expr  'dv' def=dv@13:22
+41:75-41:77  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 adl-ns= routes=ord(::->dv@13:22) failed
+41:86-41:90  member  'nope' -> (dependent) in=d@41:25
+41:86-41:90  member  'nope' -> (unresolved) key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 naming=F@18:8 failed
+41:84-41:86  operator  '->' -> (dependent) in=d@41:25 search=operator->:per-instantiation(member)
+41:84-41:86  operator  '->' -> (builtin) key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+41:36-41:42  template  'void_t' -> void_t@12:27 in=d@41:25 routes=ord(::->void_t@12:27)
+44:29-44:30  type  'T' -> T@44:17 in=P@44:27
+44:51-44:52  nns  'T' -> T@44:17 in=P@44:27
+44:54-44:56  expr  'sf' -> (dependent) q=44:51 in=P@44:27 dep-lookup=type-member
+44:54-44:56  expr  'sf' -> F::sf@18:22 key=partial:P@44:27<F, 5, void> failed
+44:58-44:62  member  'size' -> (dependent) in=P@44:27
+44:58-44:62  member  'size' -> S::size@17:16 key=partial:P@44:27<F, 5, void> failed
+44:56-44:58  operator  '->' -> (dependent) in=P@44:27 search=operator->:per-instantiation(member)
+44:68-44:69  type  'T' -> T@44:17 in=P@44:27
+44:65-44:67  expr  'dv' -> (dependent) in=P@44:27 held def=1+adl
+44:65-44:67  expr  'dv' def=dv@13:22
+44:65-44:67  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=partial:P@44:27<F, 5, void> adl-ns= routes=ord(::->dv@13:22) failed
+44:76-44:80  member  'nope' -> (dependent) in=P@44:27
+44:76-44:80  member  'nope' -> (unresolved) key=partial:P@44:27<F, 5, void> naming=F@18:8 failed
+44:74-44:76  operator  '->' -> (dependent) in=P@44:27 search=operator->:per-instantiation(member)
+44:74-44:76  operator  '->' -> (builtin) key=partial:P@44:27<F, 5, void> how=builtin routes=none failed
+44:63-44:64  operator  '+' -> (dependent) in=P@44:27 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+44:35-44:41  template  'void_t' -> void_t@12:27 in=P@44:27 routes=ord(::->void_t@12:27)
+44:27-44:28  spec-target  'P' -> P@20:48 in=P@44:27
+45:44-45:45  nns  'T' -> T@45:17 in=C5@45:28
+45:47-45:49  expr  'sf' -> (dependent) q=45:44 in=C5@45:28 dep-lookup=type-member
+45:47-45:49  expr  'sf' -> F::sf@18:22 spec=C5@45:28
+45:47-45:49  expr  'sf' -> F::sf@18:22 key=sat:C5@45:28<F> unsatisfied
+45:51-45:55  member  'size' -> (dependent) in=C5@45:28
+45:51-45:55  member  'size' -> S::size@17:16 spec=C5@45:28
+45:51-45:55  member  'size' -> S::size@17:16 key=sat:C5@45:28<F> unsatisfied
+45:49-45:51  operator  '->' -> (dependent) in=C5@45:28 search=operator->:per-instantiation(member)
+45:61-45:62  type  'T' -> T@45:17 in=C5@45:28
+45:58-45:60  expr  'dv' -> (dependent) in=C5@45:28 held def=1+adl
+45:58-45:60  expr  'dv' def=dv@13:22
+45:58-45:60  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C5@45:28 adl-ns= routes=ord(::->dv@13:22)
+45:58-45:60  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=sat:C5@45:28<F> adl-ns= routes=ord(::->dv@13:22) unsatisfied
+45:69-45:73  member  'nope' -> (dependent) in=C5@45:28
+45:69-45:73  member  'nope' -> (unresolved) key=sat:C5@45:28<F> unsatisfied
+45:67-45:69  operator  '->' -> (dependent) in=C5@45:28 search=operator->:per-instantiation(member)
+45:67-45:69  operator  '->' -> (builtin) spec=C5@45:28 how=builtin routes=none
+45:67-45:69  operator  '->' -> (builtin) key=sat:C5@45:28<F> how=builtin routes=none unsatisfied
+45:56-45:57  operator  '+' -> (dependent) in=C5@45:28 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+46:27-46:28  template  'I' -> I@21:25 in=(anonymous)@46:31 routes=ord(::->I@21:25)
+46:52-46:53  nns  'T' -> T@46:17 in=d@46:25
+46:55-46:57  expr  'sf' -> (dependent) q=46:52 in=d@46:25 dep-lookup=type-member
+46:55-46:57  expr  'sf' -> F::sf@18:22 key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+46:59-46:63  member  'size' -> (dependent) in=d@46:25
+46:59-46:63  member  'size' -> S::size@17:16 key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 failed
+46:57-46:59  operator  '->' -> (dependent) in=d@46:25 search=operator->:per-instantiation(member)
+46:69-46:70  type  'T' -> T@46:17 in=d@46:25
+46:66-46:68  expr  'dv' -> (dependent) in=d@46:25 held def=1+adl
+46:66-46:68  expr  'dv' def=dv@13:22
+46:66-46:68  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 adl-ns= routes=ord(::->dv@13:22) failed
+46:77-46:81  member  'nope' -> (dependent) in=d@46:25
+46:77-46:81  member  'nope' -> (unresolved) key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 naming=F@18:8 failed
+46:75-46:77  operator  '->' -> (dependent) in=d@46:25 search=operator->:per-instantiation(member)
+46:75-46:77  operator  '->' -> (builtin) key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+46:64-46:65  operator  '+' -> (dependent) in=d@46:25 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+46:36-46:42  template  'void_t' -> void_t@12:27 in=d@46:25 routes=ord(::->void_t@12:27)
+49:29-49:30  type  'T' -> T@49:17 in=P@49:27
+49:58-49:59  nns  'T' -> T@49:17 in=P@49:27
+49:61-49:63  expr  'sf' -> (dependent) q=49:58 in=P@49:27 dep-lookup=type-member
+49:61-49:63  expr  'sf' -> F::sf@18:22 key=partial:P@49:27<F, 6, void> failed
+49:65-49:69  member  'size' -> (dependent) in=P@49:27
+49:65-49:69  member  'size' -> S::size@17:16 key=partial:P@49:27<F, 6, void> failed
+49:63-49:65  operator  '->' -> (dependent) in=P@49:27 search=operator->:per-instantiation(member)
+49:90-49:91  type  'T' -> T@49:17 in=P@49:27
+49:87-49:89  expr  'dv' -> (dependent) in=P@49:27 held def=1+adl
+49:87-49:89  expr  'dv' def=dv@13:22
+49:87-49:89  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=partial:P@49:27<F, 6, void> adl-ns= routes=ord(::->dv@13:22) failed
+49:98-49:102  member  'nope' -> (dependent) in=P@49:27
+49:98-49:102  member  'nope' -> (unresolved) key=partial:P@49:27<F, 6, void> failed
+49:96-49:98  operator  '->' -> (dependent) in=P@49:27 search=operator->:per-instantiation(member)
+49:96-49:98  operator  '->' -> (builtin) key=partial:P@49:27<F, 6, void> how=builtin routes=none failed
+49:44-49:46  nns  'If' -> If@14:24 in=P@49:27 routes=ord(::->If@14:24)
+49:108-49:112  type  'type' -> (dependent) q=49:44 in=P@49:27 dep-lookup=type-member
+49:108-49:112  type  'type' -> (unresolved) key=partial:P@49:27<F, 6, void> naming=If<false>@14:24 failed
+49:27-49:28  spec-target  'P' -> P@20:48 in=P@49:27
+50:44-50:45  nns  'T' -> T@50:17 in=C6@50:28
+50:47-50:49  expr  'sf' -> (dependent) q=50:44 in=C6@50:28 dep-lookup=type-member
+50:47-50:49  expr  'sf' -> F::sf@18:22 spec=C6@50:28
+50:47-50:49  expr  'sf' -> F::sf@18:22 key=sat:C6@50:28<F> unsatisfied
+50:51-50:55  member  'size' -> (dependent) in=C6@50:28
+50:51-50:55  member  'size' -> S::size@17:16 spec=C6@50:28
+50:51-50:55  member  'size' -> S::size@17:16 key=sat:C6@50:28<F> unsatisfied
+50:49-50:51  operator  '->' -> (dependent) in=C6@50:28 search=operator->:per-instantiation(member)
+50:76-50:77  type  'T' -> T@50:17 in=C6@50:28
+50:73-50:75  expr  'dv' -> (dependent) in=C6@50:28 held def=1+adl
+50:73-50:75  expr  'dv' def=dv@13:22
+50:73-50:75  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C6@50:28 adl-ns= routes=ord(::->dv@13:22)
+50:73-50:75  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=sat:C6@50:28<F> adl-ns= routes=ord(::->dv@13:22) unsatisfied
+50:84-50:88  member  'nope' -> (dependent) in=C6@50:28
+50:84-50:88  member  'nope' -> (unresolved) key=sat:C6@50:28<F> unsatisfied
+50:82-50:84  operator  '->' -> (dependent) in=C6@50:28 search=operator->:per-instantiation(member)
+50:82-50:84  operator  '->' -> (builtin) spec=C6@50:28 how=builtin routes=none
+50:82-50:84  operator  '->' -> (builtin) key=sat:C6@50:28<F> how=builtin routes=none unsatisfied
+51:27-51:28  template  'I' -> I@21:25 in=(anonymous)@51:31 routes=ord(::->I@21:25)
+51:59-51:60  nns  'T' -> T@51:17 in=d@51:25
+51:62-51:64  expr  'sf' -> (dependent) q=51:59 in=d@51:25 dep-lookup=type-member
+51:62-51:64  expr  'sf' -> F::sf@18:22 key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 failed
+51:66-51:70  member  'size' -> (dependent) in=d@51:25
+51:66-51:70  member  'size' -> S::size@17:16 key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 failed
+51:64-51:66  operator  '->' -> (dependent) in=d@51:25 search=operator->:per-instantiation(member)
+51:91-51:92  type  'T' -> T@51:17 in=d@51:25
+51:88-51:90  expr  'dv' -> (dependent) in=d@51:25 held def=1+adl
+51:88-51:90  expr  'dv' def=dv@13:22
+51:88-51:90  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 adl-ns= routes=ord(::->dv@13:22) failed
+51:99-51:103  member  'nope' -> (dependent) in=d@51:25
+51:99-51:103  member  'nope' -> (unresolved) key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 failed
+51:97-51:99  operator  '->' -> (dependent) in=d@51:25 search=operator->:per-instantiation(member)
+51:97-51:99  operator  '->' -> (builtin) key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+51:45-51:47  nns  'If' -> If@14:24 in=d@51:25 routes=ord(::->If@14:24)
+51:109-51:113  type  'type' -> (dependent) q=51:45 in=d@51:25 dep-lookup=type-member
+51:109-51:113  type  'type' -> (unresolved) key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 naming=If<false>@14:24 failed
+54:29-54:30  type  'T' -> T@54:17 in=P@54:27
+54:61-54:62  type  'T' -> T@54:17 in=P@54:27
+54:58-54:60  expr  'dv' -> (dependent) in=P@54:27 held def=1+adl
+54:58-54:60  expr  'dv' def=dv@13:22
+54:58-54:60  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=partial:P@54:27<F, 7, void> adl-ns= routes=ord(::->dv@13:22) failed
+54:69-54:73  member  'nope' -> (dependent) in=P@54:27
+54:69-54:73  member  'nope' -> (unresolved) key=partial:P@54:27<F, 7, void> failed
+54:67-54:69  operator  '->' -> (dependent) in=P@54:27 search=operator->:per-instantiation(member)
+54:67-54:69  operator  '->' -> (builtin) key=partial:P@54:27<F, 7, void> how=builtin routes=none failed
+54:91-54:92  nns  'T' -> T@54:17 in=P@54:27
+54:94-54:96  expr  'sf' -> (dependent) q=54:91 in=P@54:27 dep-lookup=type-member
+54:94-54:96  expr  'sf' -> F::sf@18:22 key=partial:P@54:27<F, 7, void> failed
+54:98-54:102  member  'size' -> (dependent) in=P@54:27
+54:98-54:102  member  'size' -> S::size@17:16 key=partial:P@54:27<F, 7, void> failed
+54:96-54:98  operator  '->' -> (dependent) in=P@54:27 search=operator->:per-instantiation(member)
+54:44-54:46  nns  'If' -> If@14:24 in=P@54:27 routes=ord(::->If@14:24)
+54:108-54:112  type  'type' -> (dependent) q=54:44 in=P@54:27 dep-lookup=type-member
+54:108-54:112  type  'type' -> (unresolved) key=partial:P@54:27<F, 7, void> naming=If<false>@14:24 failed
+54:27-54:28  spec-target  'P' -> P@20:48 in=P@54:27
+55:47-55:48  type  'T' -> T@55:17 in=C7@55:28
+55:44-55:46  expr  'dv' -> (dependent) in=C7@55:28 held def=1+adl
+55:44-55:46  expr  'dv' def=dv@13:22
+55:44-55:46  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C7@55:28 adl-ns= routes=ord(::->dv@13:22)
+55:44-55:46  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=sat:C7@55:28<F> adl-ns= routes=ord(::->dv@13:22) unsatisfied
+55:55-55:59  member  'nope' -> (dependent) in=C7@55:28
+55:55-55:59  member  'nope' -> (unresolved) key=sat:C7@55:28<F> unsatisfied
+55:53-55:55  operator  '->' -> (dependent) in=C7@55:28 search=operator->:per-instantiation(member)
+55:53-55:55  operator  '->' -> (builtin) spec=C7@55:28 how=builtin routes=none
+55:53-55:55  operator  '->' -> (builtin) key=sat:C7@55:28<F> how=builtin routes=none unsatisfied
+55:77-55:78  nns  'T' -> T@55:17 in=C7@55:28
+55:80-55:82  expr  'sf' -> (dependent) q=55:77 in=C7@55:28 dep-lookup=type-member
+55:80-55:82  expr  'sf' -> F::sf@18:22 spec=C7@55:28
+55:80-55:82  expr  'sf' -> F::sf@18:22 key=sat:C7@55:28<F> unsatisfied
+55:84-55:88  member  'size' -> (dependent) in=C7@55:28
+55:84-55:88  member  'size' -> S::size@17:16 spec=C7@55:28
+55:84-55:88  member  'size' -> S::size@17:16 key=sat:C7@55:28<F> unsatisfied
+55:82-55:84  operator  '->' -> (dependent) in=C7@55:28 search=operator->:per-instantiation(member)
+56:27-56:28  template  'I' -> I@21:25 in=(anonymous)@56:31 routes=ord(::->I@21:25)
+56:62-56:63  type  'T' -> T@56:17 in=d@56:25
+56:59-56:61  expr  'dv' -> (dependent) in=d@56:25 held def=1+adl
+56:59-56:61  expr  'dv' def=dv@13:22
+56:59-56:61  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 adl-ns= routes=ord(::->dv@13:22) failed
+56:70-56:74  member  'nope' -> (dependent) in=d@56:25
+56:70-56:74  member  'nope' -> (unresolved) key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 failed
+56:68-56:70  operator  '->' -> (dependent) in=d@56:25 search=operator->:per-instantiation(member)
+56:68-56:70  operator  '->' -> (builtin) key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+56:92-56:93  nns  'T' -> T@56:17 in=d@56:25
+56:95-56:97  expr  'sf' -> (dependent) q=56:92 in=d@56:25 dep-lookup=type-member
+56:95-56:97  expr  'sf' -> F::sf@18:22 key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 failed
+56:99-56:103  member  'size' -> (dependent) in=d@56:25
+56:99-56:103  member  'size' -> S::size@17:16 key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 failed
+56:97-56:99  operator  '->' -> (dependent) in=d@56:25 search=operator->:per-instantiation(member)
+56:45-56:47  nns  'If' -> If@14:24 in=d@56:25 routes=ord(::->If@14:24)
+56:109-56:113  type  'type' -> (dependent) q=56:45 in=d@56:25 dep-lookup=type-member
+56:109-56:113  type  'type' -> (unresolved) key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 naming=If<false>@14:24 failed
+60:29-60:30  type  'T' -> T@60:17 in=P@60:27
+60:54-60:55  type  'T' -> T@60:17 in=P@60:27
+60:51-60:53  expr  'dv' -> (dependent) in=P@60:27 held def=1+adl
+60:51-60:53  expr  'dv' def=dv@13:22
+60:51-60:53  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=partial:P@60:27<F, 8, void> adl-ns= routes=ord(::->dv@13:22) failed
+60:62-60:66  member  'nope' -> (dependent) in=P@60:27
+60:62-60:66  member  'nope' -> (unresolved) key=partial:P@60:27<F, 8, void> naming=F@18:8 failed
+60:60-60:62  operator  '->' -> (dependent) in=P@60:27 search=operator->:per-instantiation(member)
+60:60-60:62  operator  '->' -> (builtin) key=partial:P@60:27<F, 8, void> how=builtin routes=none failed
+60:78-60:79  nns  'T' -> T@60:17 in=P@60:27
+60:81-60:83  expr  'sf' -> (dependent) q=60:78 in=P@60:27 dep-lookup=type-member
+60:85-60:89  member  'size' -> (dependent) in=P@60:27
+60:83-60:85  operator  '->' -> (dependent) in=P@60:27 search=operator->:per-instantiation(member)
+60:35-60:41  template  'void_t' -> void_t@12:27 in=P@60:27 routes=ord(::->void_t@12:27)
+60:27-60:28  spec-target  'P' -> P@20:48 in=P@60:27
+61:72-61:73  type  'T' -> T@61:17 in=C8@61:28
+61:69-61:71  expr  'dv' -> (dependent) in=C8@61:28 held def=1+adl
+61:69-61:71  expr  'dv' def=dv@13:22
+61:69-61:71  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C8@61:28 adl-ns= routes=ord(::->dv@13:22)
+61:69-61:71  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=sat:C8@61:28<F> adl-ns= routes=ord(::->dv@13:22) unsatisfied
+61:80-61:84  member  'nope' -> (dependent) in=C8@61:28
+61:80-61:84  member  'nope' -> (unresolved) key=sat:C8@61:28<F> unsatisfied
+61:78-61:80  operator  '->' -> (dependent) in=C8@61:28 search=operator->:per-instantiation(member)
+61:78-61:80  operator  '->' -> (builtin) spec=C8@61:28 how=builtin routes=none
+61:78-61:80  operator  '->' -> (builtin) key=sat:C8@61:28<F> how=builtin routes=none unsatisfied
+61:96-61:97  nns  'T' -> T@61:17 in=C8@61:28
+61:99-61:101  expr  'sf' -> (dependent) q=61:96 in=C8@61:28 dep-lookup=type-member
+61:103-61:107  member  'size' -> (dependent) in=C8@61:28
+61:101-61:103  operator  '->' -> (dependent) in=C8@61:28 search=operator->:per-instantiation(member)
+61:53-61:59  template  'void_t' -> void_t@12:27 in=C8@61:28 routes=ord(::->void_t@12:27)
+62:27-62:28  template  'I' -> I@21:25 in=(anonymous)@62:31 routes=ord(::->I@21:25)
+62:55-62:56  type  'T' -> T@62:17 in=d@62:25
+62:52-62:54  expr  'dv' -> (dependent) in=d@62:25 held def=1+adl
+62:52-62:54  expr  'dv' def=dv@13:22
+62:52-62:54  expr  'dv' -> dv<F *>@13:22 found=dv@13:22 key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 adl-ns= routes=ord(::->dv@13:22) failed
+62:63-62:67  member  'nope' -> (dependent) in=d@62:25
+62:63-62:67  member  'nope' -> (unresolved) key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 naming=F@18:8 failed
+62:61-62:63  operator  '->' -> (dependent) in=d@62:25 search=operator->:per-instantiation(member)
+62:61-62:63  operator  '->' -> (builtin) key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 how=builtin routes=none failed
+62:79-62:80  nns  'T' -> T@62:17 in=d@62:25
+62:82-62:84  expr  'sf' -> (dependent) q=62:79 in=d@62:25 dep-lookup=type-member
+62:86-62:90  member  'size' -> (dependent) in=d@62:25
+62:84-62:86  operator  '->' -> (dependent) in=d@62:25 search=operator->:per-instantiation(member)
+62:36-62:42  template  'void_t' -> void_t@12:27 in=d@62:25 routes=ord(::->void_t@12:27)
+65:18-65:19  type  'F' -> F@18:8 in=static_assert@65:1 routes=ord(::->F@18:8)
+65:16-65:17  nns  'P' -> P@20:48 in=static_assert@65:1 routes=ord(::->P@20:48)
+65:25-65:26  expr  'v' -> P<F, 1>::v@20:74 q=65:16 in=static_assert@65:1
+65:33-65:34  type  'F' -> F@18:8 in=static_assert@65:1 routes=ord(::->F@18:8)
+65:31-65:32  nns  'P' -> P@20:48 in=static_assert@65:1 routes=ord(::->P@20:48)
+65:40-65:41  expr  'v' -> P<F, 2>::v@20:74 q=65:31 in=static_assert@65:1
+65:48-65:49  type  'F' -> F@18:8 in=static_assert@65:1 routes=ord(::->F@18:8)
+65:46-65:47  nns  'P' -> P@20:48 in=static_assert@65:1 routes=ord(::->P@20:48)
+65:55-65:56  expr  'v' -> P<F, 3>::v@20:74 q=65:46 in=static_assert@65:1
+65:63-65:64  type  'F' -> F@18:8 in=static_assert@65:1 routes=ord(::->F@18:8)
+65:61-65:62  nns  'P' -> P@20:48 in=static_assert@65:1 routes=ord(::->P@20:48)
+65:70-65:71  expr  'v' -> P<F, 4>::v@20:74 q=65:61 in=static_assert@65:1
+66:18-66:19  type  'F' -> F@18:8 in=static_assert@66:1 routes=ord(::->F@18:8)
+66:16-66:17  nns  'P' -> P@20:48 in=static_assert@66:1 routes=ord(::->P@20:48)
+66:25-66:26  expr  'v' -> P<F, 5>::v@20:74 q=66:16 in=static_assert@66:1
+66:33-66:34  type  'F' -> F@18:8 in=static_assert@66:1 routes=ord(::->F@18:8)
+66:31-66:32  nns  'P' -> P@20:48 in=static_assert@66:1 routes=ord(::->P@20:48)
+66:40-66:41  expr  'v' -> P<F, 6>::v@20:74 q=66:31 in=static_assert@66:1
+66:48-66:49  type  'F' -> F@18:8 in=static_assert@66:1 routes=ord(::->F@18:8)
+66:46-66:47  nns  'P' -> P@20:48 in=static_assert@66:1 routes=ord(::->P@20:48)
+66:55-66:56  expr  'v' -> P<F, 7>::v@20:74 q=66:46 in=static_assert@66:1
+66:63-66:64  type  'F' -> F@18:8 in=static_assert@66:1 routes=ord(::->F@18:8)
+66:61-66:62  nns  'P' -> P@20:48 in=static_assert@66:1 routes=ord(::->P@20:48)
+66:70-66:71  expr  'v' -> P<F, 8>::v@20:74 q=66:61 in=static_assert@66:1
+67:19-67:20  type  'F' -> F@18:8 in=static_assert@67:1 routes=ord(::->F@18:8)
+67:16-67:18  concept  'C1' -> C1@25:28 in=static_assert@67:1 routes=ord(::->C1@25:28)
+67:29-67:30  type  'F' -> F@18:8 in=static_assert@67:1 routes=ord(::->F@18:8)
+67:26-67:28  concept  'C2' -> C2@30:28 in=static_assert@67:1 routes=ord(::->C2@30:28)
+67:39-67:40  type  'F' -> F@18:8 in=static_assert@67:1 routes=ord(::->F@18:8)
+67:36-67:38  concept  'C3' -> C3@35:28 in=static_assert@67:1 routes=ord(::->C3@35:28)
+67:49-67:50  type  'F' -> F@18:8 in=static_assert@67:1 routes=ord(::->F@18:8)
+67:46-67:48  concept  'C4' -> C4@40:28 in=static_assert@67:1 routes=ord(::->C4@40:28)
+67:59-67:60  type  'F' -> F@18:8 in=static_assert@67:1 routes=ord(::->F@18:8)
+67:56-67:58  concept  'C5' -> C5@45:28 in=static_assert@67:1 routes=ord(::->C5@45:28)
+67:69-67:70  type  'F' -> F@18:8 in=static_assert@67:1 routes=ord(::->F@18:8)
+67:66-67:68  concept  'C6' -> C6@50:28 in=static_assert@67:1 routes=ord(::->C6@50:28)
+67:79-67:80  type  'F' -> F@18:8 in=static_assert@67:1 routes=ord(::->F@18:8)
+67:76-67:78  concept  'C7' -> C7@55:28 in=static_assert@67:1 routes=ord(::->C7@55:28)
+67:89-67:90  type  'F' -> F@18:8 in=static_assert@67:1 routes=ord(::->F@18:8)
+67:86-67:88  concept  'C8' -> C8@61:28 in=static_assert@67:1 routes=ord(::->C8@61:28)
+68:24-68:25  type  'F' -> F@18:8 in=static_assert@68:1 routes=ord(::->F@18:8)
+68:22-68:23  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
+68:27-68:28  template  'I' -> I@21:25 in=static_assert@68:1 routes=ord(::->I@21:25)
+68:53-68:54  type  'F' -> F@18:8 in=static_assert@68:1 routes=ord(::->F@18:8)
+68:51-68:52  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
+68:56-68:57  template  'I' -> I@21:25 in=static_assert@68:1 routes=ord(::->I@21:25)
+68:82-68:83  type  'F' -> F@18:8 in=static_assert@68:1 routes=ord(::->F@18:8)
+68:80-68:81  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
+68:85-68:86  template  'I' -> I@21:25 in=static_assert@68:1 routes=ord(::->I@21:25)
+68:111-68:112  type  'F' -> F@18:8 in=static_assert@68:1 routes=ord(::->F@18:8)
+68:109-68:110  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
+68:114-68:115  template  'I' -> I@21:25 in=static_assert@68:1 routes=ord(::->I@21:25)
+69:24-69:25  type  'F' -> F@18:8 in=static_assert@69:1 routes=ord(::->F@18:8)
+69:22-69:23  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
+69:27-69:28  template  'I' -> I@21:25 in=static_assert@69:1 routes=ord(::->I@21:25)
+69:53-69:54  type  'F' -> F@18:8 in=static_assert@69:1 routes=ord(::->F@18:8)
+69:51-69:52  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
+69:56-69:57  template  'I' -> I@21:25 in=static_assert@69:1 routes=ord(::->I@21:25)
+69:82-69:83  type  'F' -> F@18:8 in=static_assert@69:1 routes=ord(::->F@18:8)
+69:80-69:81  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
+69:85-69:86  template  'I' -> I@21:25 in=static_assert@69:1 routes=ord(::->I@21:25)
+69:111-69:112  type  'F' -> F@18:8 in=static_assert@69:1 routes=ord(::->F@18:8)
+69:109-69:110  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
+69:114-69:115  template  'I' -> I@21:25 in=static_assert@69:1 routes=ord(::->I@21:25)
+keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 rows=4 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=26:59
+keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@68:22
+keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<1>) -> void template<type-parameter-0-0>@26:25 for=written:expr@68:22@68:22
+keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=26:57 operator '->'
+keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 rows=6 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=31:59
+keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@68:51
+keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<2>) -> void template<type-parameter-0-0>@31:25 for=written:expr@68:51@68:51
+keys  key=deduce:d(I<2>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=31:57 operator '->'
+keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 rows=7 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=36:72
+keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@68:80
+keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<3>) -> void template<type-parameter-0-0>@36:25 for=written:expr@68:80@68:80
+keys  key=deduce:d(I<3>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=36:70 operator '->'
+keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 rows=5 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=41:59
+keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@68:109
+keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<4>) -> void template<type-parameter-0-0>@41:25 for=written:expr@68:109@68:109
+keys  key=deduce:d(I<4>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=41:57 operator '->'
+keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 rows=5 unaccounted=1 failed cert=0
+keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_member_reference_needs_call at=46:59
+keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@69:22
+keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<5>) -> void template<type-parameter-0-0>@46:25 for=written:expr@69:22@69:22
+keys  key=deduce:d(I<5>) -> void template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=46:57 operator '->'
+keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 rows=6 unaccounted=2 failed cert=0
+keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 fail=sema_typename_nested_not_found at=51:109
+keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 place=written:expr@69:51
+keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0>@51:25 for=written:expr@69:51@69:51
+keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=51:64 operator '->'
+keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-misses=1
+keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 rows=6 unaccounted=2 failed cert=0
+keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 fail=sema_typename_nested_not_found at=56:109
+keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 place=written:expr@69:80
+keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0>@56:25 for=written:expr@69:80@69:80
+keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=56:97 operator '->'
+keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-misses=1
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 fail=sema_no_member at=62:63
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 place=written:expr@69:109
+keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<8>) -> void template<type-parameter-0-0>@62:25 for=written:expr@69:109@69:109
+keys  key=partial:P@24:27<F, 1, void> rows=4 unaccounted=2 failed cert=0
+keys  key=partial:P@24:27<F, 1, void> fail=sema_member_reference_needs_call at=24:58
+keys  key=partial:P@24:27<F, 1, void> place=written:nns@65:16
+keys  key=partial:P@24:27<F, 1, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@24:27<F, 1, void> root[0]=F
+keys  key=partial:P@24:27<F, 1, void> root[1]=1
+keys  key=partial:P@24:27<F, 1, void> root[2]=failed
+keys  key=partial:P@24:27<F, 1, void> unaccounted-silent=24:56 operator '->'
+keys  key=partial:P@24:27<F, 1, void> unaccounted-misses=1
+keys  key=partial:P@29:27<F, 2, void> rows=6 unaccounted=2 failed cert=0
+keys  key=partial:P@29:27<F, 2, void> fail=sema_member_reference_needs_call at=29:58
+keys  key=partial:P@29:27<F, 2, void> place=written:nns@65:31
+keys  key=partial:P@29:27<F, 2, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@29:27<F, 2, void> root[0]=F
+keys  key=partial:P@29:27<F, 2, void> root[1]=2
+keys  key=partial:P@29:27<F, 2, void> root[2]=failed
+keys  key=partial:P@29:27<F, 2, void> unaccounted-silent=29:56 operator '->'
+keys  key=partial:P@29:27<F, 2, void> unaccounted-misses=1
+keys  key=partial:P@34:27<F, 3, void> rows=7 unaccounted=2 failed cert=0
+keys  key=partial:P@34:27<F, 3, void> fail=sema_member_reference_needs_call at=34:71
+keys  key=partial:P@34:27<F, 3, void> place=written:nns@65:46
+keys  key=partial:P@34:27<F, 3, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@34:27<F, 3, void> root[0]=F
+keys  key=partial:P@34:27<F, 3, void> root[1]=3
+keys  key=partial:P@34:27<F, 3, void> root[2]=failed
+keys  key=partial:P@34:27<F, 3, void> unaccounted-silent=34:69 operator '->'
+keys  key=partial:P@34:27<F, 3, void> unaccounted-misses=1
+keys  key=partial:P@39:27<F, 4, void> rows=5 unaccounted=2 failed cert=0
+keys  key=partial:P@39:27<F, 4, void> fail=sema_member_reference_needs_call at=39:58
+keys  key=partial:P@39:27<F, 4, void> place=written:nns@65:61
+keys  key=partial:P@39:27<F, 4, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@39:27<F, 4, void> root[0]=F
+keys  key=partial:P@39:27<F, 4, void> root[1]=4
+keys  key=partial:P@39:27<F, 4, void> root[2]=failed
+keys  key=partial:P@39:27<F, 4, void> unaccounted-silent=39:56 operator '->'
+keys  key=partial:P@39:27<F, 4, void> unaccounted-misses=1
+keys  key=partial:P@44:27<F, 5, void> rows=5 unaccounted=2 failed cert=0
+keys  key=partial:P@44:27<F, 5, void> fail=sema_member_reference_needs_call at=44:58
+keys  key=partial:P@44:27<F, 5, void> not-reached=after-failure at=44:63
+keys  key=partial:P@44:27<F, 5, void> place=written:nns@66:16
+keys  key=partial:P@44:27<F, 5, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@44:27<F, 5, void> root[0]=F
+keys  key=partial:P@44:27<F, 5, void> root[1]=5
+keys  key=partial:P@44:27<F, 5, void> root[2]=failed
+keys  key=partial:P@44:27<F, 5, void> unaccounted-silent=44:56 operator '->'
+keys  key=partial:P@44:27<F, 5, void> unaccounted-misses=1
+keys  key=partial:P@49:27<F, 6, void> rows=6 unaccounted=2 failed cert=0
+keys  key=partial:P@49:27<F, 6, void> fail=sema_typename_nested_not_found at=49:108
+keys  key=partial:P@49:27<F, 6, void> place=written:nns@66:31
+keys  key=partial:P@49:27<F, 6, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@49:27<F, 6, void> root[0]=F
+keys  key=partial:P@49:27<F, 6, void> root[1]=6
+keys  key=partial:P@49:27<F, 6, void> root[2]=failed
+keys  key=partial:P@49:27<F, 6, void> unaccounted-silent=49:63 operator '->'
+keys  key=partial:P@49:27<F, 6, void> unaccounted-misses=1
+keys  key=partial:P@54:27<F, 7, void> rows=6 unaccounted=2 failed cert=0
+keys  key=partial:P@54:27<F, 7, void> fail=sema_typename_nested_not_found at=54:108
+keys  key=partial:P@54:27<F, 7, void> place=written:nns@66:46
+keys  key=partial:P@54:27<F, 7, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@54:27<F, 7, void> root[0]=F
+keys  key=partial:P@54:27<F, 7, void> root[1]=7
+keys  key=partial:P@54:27<F, 7, void> root[2]=failed
+keys  key=partial:P@54:27<F, 7, void> unaccounted-silent=54:96 operator '->'
+keys  key=partial:P@54:27<F, 7, void> unaccounted-misses=1
+keys  key=partial:P@60:27<F, 8, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:P@60:27<F, 8, void> fail=sema_no_member at=60:62
+keys  key=partial:P@60:27<F, 8, void> not-reached=after-failure at=60:81
+keys  key=partial:P@60:27<F, 8, void> not-reached=after-failure at=60:85
+keys  key=partial:P@60:27<F, 8, void> not-reached=after-failure at=60:83
+keys  key=partial:P@60:27<F, 8, void> place=written:nns@66:61
+keys  key=partial:P@60:27<F, 8, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@60:27<F, 8, void> root[0]=F
+keys  key=partial:P@60:27<F, 8, void> root[1]=8
+keys  key=partial:P@60:27<F, 8, void> root[2]=failed
+keys  key=sat:C1@25:28<F> rows=4 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C1@25:28<F> place=written:concept@67:16
+keys  key=sat:C1@25:28<F> made=spec:25:47-25:49 expr 'sf' -> F::sf@18:22 spec=C1@25:28
+keys  key=sat:C1@25:28<F> made=spec:25:51-25:55 member 'next' -> S::next@17:25 spec=C1@25:28
+keys  key=sat:C1@25:28<F> made=spec:25:55-25:57 operator '->' -> (builtin) spec=C1@25:28 how=builtin routes=none
+keys  key=sat:C1@25:28<F> root[0]=requires { }
+keys  key=sat:C1@25:28<F> unaccounted-silent=25:49 operator '->'
+keys  key=sat:C2@30:28<F> rows=6 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C2@30:28<F> place=written:concept@67:26
+keys  key=sat:C2@30:28<F> made=spec:30:47-30:49 expr 'sf' -> F::sf@18:22 spec=C2@30:28
+keys  key=sat:C2@30:28<F> made=spec:30:51-30:55 member 'next' -> S::next@17:25 spec=C2@30:28
+keys  key=sat:C2@30:28<F> made=spec:30:55-30:57 operator '->' -> (builtin) spec=C2@30:28 how=builtin routes=none
+keys  key=sat:C2@30:28<F> made=spec:30:57-30:61 member 'next' -> S::next@17:25 spec=C2@30:28
+keys  key=sat:C2@30:28<F> made=spec:30:61-30:63 operator '->' -> (builtin) spec=C2@30:28 how=builtin routes=none
+keys  key=sat:C2@30:28<F> root[0]=requires { }
+keys  key=sat:C2@30:28<F> unaccounted-silent=30:49 operator '->'
+keys  key=sat:C3@35:28<F> rows=7 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C3@35:28<F> place=written:concept@67:36
+keys  key=sat:C3@35:28<F> made=spec:35:44-35:46 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C3@35:28 adl-ns= routes=ord(::->dv@13:22)
+keys  key=sat:C3@35:28<F> made=spec:35:53-35:55 operator '->' -> (builtin) spec=C3@35:28 how=builtin routes=none
+keys  key=sat:C3@35:28<F> made=spec:35:55-35:56 member 'g' -> F::g@18:38 spec=C3@35:28
+keys  key=sat:C3@35:28<F> made=spec:35:60-35:62 expr 'sf' -> F::sf@18:22 spec=C3@35:28
+keys  key=sat:C3@35:28<F> made=spec:35:64-35:68 member 'size' -> S::size@17:16 spec=C3@35:28
+keys  key=sat:C3@35:28<F> made=spec:35:69-35:71 operator '->' -> (builtin) spec=C3@35:28 how=builtin routes=none
+keys  key=sat:C3@35:28<F> root[0]=requires { }
+keys  key=sat:C3@35:28<F> unaccounted-silent=35:62 operator '->'
+keys  key=sat:C4@40:28<F> rows=5 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C4@40:28<F> place=written:concept@67:46
+keys  key=sat:C4@40:28<F> made=spec:40:101-40:103 operator '->' -> (builtin) spec=C4@40:28 how=builtin routes=none
+keys  key=sat:C4@40:28<F> made=spec:40:72-40:74 expr 'sf' -> F::sf@18:22 spec=C4@40:28
+keys  key=sat:C4@40:28<F> made=spec:40:76-40:80 member 'size' -> S::size@17:16 spec=C4@40:28
+keys  key=sat:C4@40:28<F> made=spec:40:92-40:94 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C4@40:28 adl-ns= routes=ord(::->dv@13:22)
+keys  key=sat:C4@40:28<F> root[0]=requires { }
+keys  key=sat:C4@40:28<F> unaccounted-silent=40:74 operator '->'
+keys  key=sat:C5@45:28<F> rows=5 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C5@45:28<F> place=written:concept@67:56
+keys  key=sat:C5@45:28<F> made=spec:45:47-45:49 expr 'sf' -> F::sf@18:22 spec=C5@45:28
+keys  key=sat:C5@45:28<F> made=spec:45:51-45:55 member 'size' -> S::size@17:16 spec=C5@45:28
+keys  key=sat:C5@45:28<F> made=spec:45:58-45:60 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C5@45:28 adl-ns= routes=ord(::->dv@13:22)
+keys  key=sat:C5@45:28<F> made=spec:45:67-45:69 operator '->' -> (builtin) spec=C5@45:28 how=builtin routes=none
+keys  key=sat:C5@45:28<F> root[0]=requires { }
+keys  key=sat:C5@45:28<F> unaccounted-silent=45:49 operator '->'
+keys  key=sat:C5@45:28<F> unaccounted-silent=45:56 operator '+'
+keys  key=sat:C6@50:28<F> rows=5 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C6@50:28<F> place=written:concept@67:66
+keys  key=sat:C6@50:28<F> made=spec:50:47-50:49 expr 'sf' -> F::sf@18:22 spec=C6@50:28
+keys  key=sat:C6@50:28<F> made=spec:50:51-50:55 member 'size' -> S::size@17:16 spec=C6@50:28
+keys  key=sat:C6@50:28<F> made=spec:50:73-50:75 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C6@50:28 adl-ns= routes=ord(::->dv@13:22)
+keys  key=sat:C6@50:28<F> made=spec:50:82-50:84 operator '->' -> (builtin) spec=C6@50:28 how=builtin routes=none
+keys  key=sat:C6@50:28<F> root[0]=requires { }
+keys  key=sat:C6@50:28<F> root[1]=requires { }
+keys  key=sat:C6@50:28<F> unaccounted-silent=50:49 operator '->'
+keys  key=sat:C7@55:28<F> rows=5 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C7@55:28<F> place=written:concept@67:76
+keys  key=sat:C7@55:28<F> made=spec:55:44-55:46 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C7@55:28 adl-ns= routes=ord(::->dv@13:22)
+keys  key=sat:C7@55:28<F> made=spec:55:53-55:55 operator '->' -> (builtin) spec=C7@55:28 how=builtin routes=none
+keys  key=sat:C7@55:28<F> made=spec:55:80-55:82 expr 'sf' -> F::sf@18:22 spec=C7@55:28
+keys  key=sat:C7@55:28<F> made=spec:55:84-55:88 member 'size' -> S::size@17:16 spec=C7@55:28
+keys  key=sat:C7@55:28<F> root[0]=requires { }
+keys  key=sat:C7@55:28<F> root[1]=requires { }
+keys  key=sat:C7@55:28<F> unaccounted-silent=55:82 operator '->'
+keys  key=sat:C8@61:28<F> rows=3 unaccounted=3 unsatisfied cert=0
+keys  key=sat:C8@61:28<F> place=written:concept@67:86
+keys  key=sat:C8@61:28<F> made=spec:61:69-61:71 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C8@61:28 adl-ns= routes=ord(::->dv@13:22)
+keys  key=sat:C8@61:28<F> made=spec:61:78-61:80 operator '->' -> (builtin) spec=C8@61:28 how=builtin routes=none
+keys  key=sat:C8@61:28<F> root[0]=requires { }
+keys  key=sat:C8@61:28<F> unaccounted-silent=61:99 expr 'sf'
+keys  key=sat:C8@61:28<F> unaccounted-silent=61:103 member 'size'
+keys  key=sat:C8@61:28<F> unaccounted-silent=61:101 operator '->'
+token-less  68:39  builtin-conversion -> (builtin) in=static_assert@68:1 how=builtin
+token-less  68:68  builtin-conversion -> (builtin) in=static_assert@68:1 how=builtin
+token-less  68:97  builtin-conversion -> (builtin) in=static_assert@68:1 how=builtin
+token-less  68:126  builtin-conversion -> (builtin) in=static_assert@68:1 how=builtin
+token-less  69:39  builtin-conversion -> (builtin) in=static_assert@69:1 how=builtin
+token-less  69:68  builtin-conversion -> (builtin) in=static_assert@69:1 how=builtin
+token-less  69:97  builtin-conversion -> (builtin) in=static_assert@69:1 how=builtin
+token-less  69:126  builtin-conversion -> (builtin) in=static_assert@69:1 how=builtin

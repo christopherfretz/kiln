@@ -1076,7 +1076,7 @@ fn a_module_image_keeps_a_candidate_whose_shadow_it_lacks() {
 
 /// A repeat of a substitution whose key is made already keeps no rows; what
 /// its lookups found beside is added to the key's (spec/ast.md §18.14.12).
-/// In the file a client reads, which no verifier has changed, and in a dump
+/// In a precompiled header, which no verifier has changed, and in a dump
 /// of the source, which has one.
 #[test]
 fn a_repeated_substitution_adds_what_it_found() {
