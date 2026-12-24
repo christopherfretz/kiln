@@ -117,11 +117,10 @@ pub(crate) struct SwitchState {
     pub overflow: Vec<kiln_diag::Diag>,
 }
 
-/// What [`Sema::enter_var_initializer`] replaced: `rt_quiet`; `discarded`
-/// and `in_discarded_class`; the variable whose deprecated uses were
-/// delayed, and the levels of the delayed deprecation and access
-/// diagnostics.
-pub type VarInitState = (u32, (u32, bool), Option<DeclId>, Option<usize>, Option<usize>);
+/// What [`Sema::enter_var_initializer`] replaced: `rt_quiet` and
+/// `discarded`; the variable whose deprecated uses were delayed, and the
+/// levels of the delayed deprecation and access diagnostics.
+pub type VarInitState = (u32, u32, Option<DeclId>, Option<usize>, Option<usize>);
 
 /// Per-function state while its body is analysed.
 #[derive(Clone, Debug)]
@@ -187,10 +186,9 @@ pub struct FnState {
     /// ([`Sema::in_discarded_statement`]).
     pub(crate) discarded: u32,
     /// The body of a local class's member function in a discarded
-    /// statement of the enclosing function: what it names is not odr-used
-    /// either ([`Sema::in_discarded_statement`]), and from clang 22 a
-    /// default argument or default member initializer it uses is discarded
-    /// too ([`Sema::default_use_discarded`]).
+    /// statement of the enclosing function: from clang 22 a default
+    /// argument or default member initializer it uses is discarded too
+    /// ([`Sema::default_use_discarded`]).
     pub(crate) in_discarded_class: bool,
     /// The body of a lambda or of a local class's member function written
     /// in a discarded statement of an enclosing function
@@ -1116,17 +1114,16 @@ impl Sema<'_, '_> {
     /// type needs ([temp.inst]/8). As in clang 21, the
     /// constant-expressions, `if consteval` blocks and nested
     /// `if constexpr` branches inside a discarded statement are
-    /// discarded too, and so is the body of a local class's member
-    /// function; the body of a lambda is not (it has its own
-    /// [`FnState`]).
+    /// discarded too; the body of a lambda or of a local class's member
+    /// function is not (it has its own [`FnState`]).
     pub(crate) fn in_discarded_statement(&self) -> bool {
-        self.func.as_ref().is_some_and(|f| f.discarded > 0 || f.in_discarded_class)
+        self.func.as_ref().is_some_and(|f| f.discarded > 0)
     }
 
     /// Whether what an expression built now names is named in the
     /// definition of a template written in a discarded statement (a
-    /// generic lambda, or any lambda in the statement when that is in a
-    /// template): like the statement, the definition
+    /// generic lambda, the statement's own lambdas and local classes when
+    /// it is in a template): like the statement, the definition
     /// instantiates nothing for it. An instantiation of the template,
     /// whose body is a context of its own, does.
     pub(crate) fn in_discarded_template(&self) -> bool {
@@ -1159,13 +1156,11 @@ impl Sema<'_, '_> {
     /// [`Sema::in_discarded_statement`]); a default-initialization is.
     pub fn enter_var_initializer(&mut self, v: Option<DeclId>, has_init: bool) -> VarInitState {
         let keep_discarded = self.clang_compat >= 22;
-        let (quiet, discarded) = self.func.as_mut().map_or((0, (0, false)), |f| {
+        let (quiet, discarded) = self.func.as_mut().map_or((0, 0), |f| {
             let keep = if keep_discarded { f.discarded } else { 0 };
             let odr_keep = if keep_discarded || !has_init { f.discarded } else { 0 };
             let quiet = std::mem::replace(&mut f.rt_quiet, keep);
-            let class = f.in_discarded_class;
-            f.in_discarded_class = class && (keep_discarded || !has_init);
-            (quiet, (std::mem::replace(&mut f.discarded, odr_keep), class))
+            (quiet, std::mem::replace(&mut f.discarded, odr_keep))
         });
         let depr = std::mem::replace(&mut self.depr_init, v);
         let depr_level = has_init.then(|| self.begin_delayed_init_deprecation(v));
@@ -1180,7 +1175,7 @@ impl Sema<'_, '_> {
     ) {
         if let Some(f) = self.func.as_mut() {
             f.rt_quiet = quiet;
-            (f.discarded, f.in_discarded_class) = discarded;
+            f.discarded = discarded;
         } else {
             let pending = std::mem::take(&mut self.volatile_assigns);
             self.warn_volatile_assigns(pending);
@@ -2071,10 +2066,8 @@ impl Sema<'_, '_> {
             // A return in a discarded statement of a non-templated
             // function takes no part in return type deduction
             // ([dcl.spec.auto.general]/9, [stmt.if]/2) and, as in clang,
-            // its operand is not converted to the deduced type. One in a
-            // local class's member function there does take part (clang
-            // and GCC deduce `void` for it).
-            if self.func.as_ref().is_some_and(|f| f.discarded > 0) && !self.in_template() {
+            // its operand is not converted to the deduced type.
+            if self.in_discarded_statement() && !self.in_template() {
                 let value = value.map(|e| self.act_on_full_expr(e));
                 return self.builder().return_stmt(value, None, loc);
             }

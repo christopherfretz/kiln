@@ -7554,15 +7554,13 @@ after selection and on any odr-use:
   used, and a variable not usable in constant expressions is not
   instantiated. A deduced return type is still deduced at the reference.
   Nested contexts (constant-expressions, `if consteval`, nested
-  `if constexpr`, a local class's member functions, WP-5852) stay
-  discarded; a lambda body does not. At compat 19 a written variable
-  initializer is not discarded (clang 19/20). Tests:
-  `stmt.if/discarded-statement-*.cpp`,
-  `temp.inst/discarded-local-class-*.cpp`.
+  `if constexpr`) stay discarded; a lambda body does not. At compat 19 a
+  written variable initializer is not discarded (clang 19/20). Tests:
+  `stmt.if/discarded-statement-*.cpp`.
 - **In a template definition written in a discarded statement**
   (`Sema::in_discarded_template`, WP-5852: a generic lambda; in a template
-  also the statement's plain lambdas) a variable is held back likewise. An
-  instantiation that keeps the expression odr-uses it then
+  also the statement's plain lambdas and local classes) a variable is held
+  back likewise. An instantiation that keeps the expression odr-uses it then
   (`var_use_held_back`, `reference_shared_decl`). Test:
   `temp.inst/discarded-generic-lambda-start-run.cpp`. In any other template
   definition a non-dependent name still queues the variable at once, although
