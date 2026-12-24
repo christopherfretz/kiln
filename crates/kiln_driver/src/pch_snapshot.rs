@@ -535,7 +535,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// the counting probes of an expansion statement
 /// (`ExpansionData::count`, `count_form`) and the loops of a body made to
 /// iterate a range argument (`eval_loops`).
-pub(crate) const FORMAT_VERSION: u32 = 377;
+/// Version 390 (WP-5745) carries what each substitution key skipped and what
+/// its certificate leaves out (`WrittenRefsSection::subst_key_skips`,
+/// `subst_skipped_names`, `subst_key_exempt`).
+pub(crate) const FORMAT_VERSION: u32 = 390;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -581,6 +584,7 @@ fn excluded(args: &Args) -> Args {
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         dump_written_ref_spellings: d.dump_written_ref_spellings,
+        dump_key_entities: d.dump_key_entities,
         dump_deduction_inputs: d.dump_deduction_inputs,
         dump_selection_coverage: d.dump_selection_coverage,
         // The written-reference table is carried when the producer
@@ -3011,7 +3015,7 @@ mod changed_file_tests {
     #[test]
     #[allow(clippy::too_many_lines, reason = "builds, restores, and checks real PCH snapshot")]
     fn deduction_region_coordinates_survive_real_pch_restore() {
-        use kiln_ast::written_refs::{RegionPart, SubstKind};
+        use kiln_ast::written_refs::{KeySkips, RegionPart, SubstKind};
 
         use super::{Capture, open};
         use crate::SharedWriter;
@@ -3139,7 +3143,6 @@ long trigger_consumer() {
         let refs = &ast.written_refs;
         let mut got = std::collections::BTreeMap::new();
         for (id, k) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
-            assert_eq!(k.unaccounted(), Some(0));
             let tname = ast
                 .decls
                 .get(k.template)
@@ -3147,6 +3150,17 @@ long trigger_consumer() {
                 .as_ident()
                 .map(|s| ast.symbols().as_str(s).to_owned())
                 .unwrap_or_default();
+            // What is skipped is the plain `T t`, which does not count, and
+            // nothing else is missing (WP-5745): the requires-clause of
+            // `req_fn` has a key of its own.
+            let skips = refs.subst_skips(ast, id);
+            let count = |f: &dyn Fn(&KeySkips) -> u32| skips.as_ref().map_or(0, f);
+            let skipped = count(&|s| s.skipped.unwrap());
+            let plain = count(&|s| s.parameter_only);
+            assert_eq!(skipped, 0, "{tname}");
+            assert_eq!(plain, u32::from(!matches!(&*tname, "param_fn" | "trail_fn")), "{tname}");
+            assert_eq!(k.unaccounted(), Some(0), "{tname}");
+            assert_eq!(refs.subst_lookup_account(id), Some(0), "{tname}");
             let region: Vec<_> = refs
                 .subst_region(ast, id)
                 .map(|(e, p, i)| {
