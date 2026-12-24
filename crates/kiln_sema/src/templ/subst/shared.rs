@@ -92,7 +92,11 @@ impl Sema<'_, '_> {
             // it is written and evaluated here ([temp.constr.atomic]/3).
             self.define_for_constant_evaluation(d, loc);
         } else if self.ast.decls.get(d).kind() == DeclKind::Var {
-            if self.ast.exprs.non_odr_use(x) == NonOdrUse::Unevaluated {
+            // Named by a constraint: only a variable usable in constant
+            // expressions is needed there ([temp.inst]/8).
+            if self.ast.exprs.non_odr_use(x) == NonOdrUse::Unevaluated
+                && self.might_be_constant_var(d)
+            {
                 self.note_var_referenced(d, loc);
             }
             // A variable named in the pattern is odr-used by
