@@ -17017,7 +17017,7 @@ names to be carried.
   and the candidates of the resolved calls and operators
   (`AdlSet::found`, `candidate_rows` and
   `candidate_token_less`, §18.13.11, WP-5763, PCH
-  `FORMAT_VERSION` 387);
+  `FORMAT_VERSION` 392);
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
   `FORMAT_VERSION` 229; extended with `SpecMiss::frame: SpecMissFrame`,
   WP-4788, PCH `FORMAT_VERSION` 273); and `WrittenRef::extra_flags`
@@ -17087,7 +17087,7 @@ names to be carried.
   `IMAGE_VERSION` 116), the operator search records with their
   entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), the
   candidates of the resolved calls and operators (§18.13.11, WP-5763,
-  `IMAGE_VERSION` 258: a candidate the image does not carry or the
+  `IMAGE_VERSION` 263: a candidate the image does not carry or the
   importer cannot map marks its set incomplete), and
   the misses of its carried specializations (§18.9.4, WP-3919,
   `IMAGE_VERSION` 125; extended with `frame: u8` validated via
@@ -20310,8 +20310,8 @@ and an operator with three candidates, two of them in `search=` only
 
 **Carriage.** The PCH section carries the associated sets with their
 candidates and both side tables; reading refuses an id out of range or a
-table out of order (`FORMAT_VERSION` 387). The module image carries them
-as indexes into its found sets (`IMAGE_VERSION` 258): a candidate it
+table out of order (`FORMAT_VERSION` 392). The module image carries them
+as indexes into its found sets (`IMAGE_VERSION` 263): a candidate it
 cannot name marks the set, where a found declaration of §18.12 fails the
 section. Older files are refused.
 
