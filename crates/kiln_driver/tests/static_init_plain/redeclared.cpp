@@ -92,6 +92,14 @@ int a5 = X<int *>::k;                                     //= a5 yes
 struct V { template <class T> static const int v = 6; };
 template <class T> const int V::v;
 int a6 = V::v<int>;                                       //= a6 yes
+// Explicit instantiation. No compiler runs code; that of the member is a
+// declaration of it without the initializer.
+template <class T> struct I { static const int k = 3; };
+template <class T> const int I<T>::k;
+template struct I<int>;
+template const int I<long>::k;
+int a7 = I<int>::k;                                       //= a7 yes
+int a8 = I<long>::k;                                      //= a8 other
 } // namespace members
 
 // An explicit specialization without an initializer declares the member
@@ -117,4 +125,7 @@ int a7 = X<int *>::k;                                     //= a7 other
 template <class T> constexpr int v = 1;
 template <> constexpr int v<char> = 2;                    //= v yes
 int a8 = v<char>;                                         //= a8 yes
+template <class T> extern const int w;
+template <> const int w<char> = 2;                        //= w yes
+int a9 = w<char>;                                         //= a9 yes
 } // namespace specialized

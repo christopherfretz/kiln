@@ -368,6 +368,36 @@ fn addresses_chosen_at_load_time() {
     }
 }
 
+/// Each attribute counts when it is the only one of its unit.
+#[test]
+fn one_load_time_attribute_in_the_unit() {
+    let end = "int (*a)() = g;";
+    for (attributed, end) in [
+        ("extern int g __attribute__((weak));", "int *a = &g;"),
+        ("extern int g __attribute__((weak_import));", "int *a = &g;"),
+        ("extern int g __attribute__((selectany));", "int *a = &g;"),
+        ("static int g() __attribute__((weakref(\"h\")));", end),
+        (
+            "extern \"C\" { typedef int (*fp)(); static fp pick() { return 0; }\n\
+             int g() __attribute__((ifunc(\"pick\"))); }",
+            end,
+        ),
+        (
+            "__attribute__((target(\"default\"))) int g() { return 0; }\n\
+             __attribute__((target(\"sse4.2\"))) int g() { return 1; }",
+            end,
+        ),
+        ("__attribute__((target_clones(\"avx2\", \"default\"))) int g() { return 0; }", end),
+        ("__attribute__((cpu_specific(ivybridge))) int g() { return 0; }", end),
+        ("__attribute__((cpu_dispatch(ivybridge, generic))) int g();", end),
+    ] {
+        for level in LEVELS {
+            let args = ["-std=c++17", "--target=x86_64-linux-gnu", level];
+            assert_eq!(word(&format!("{attributed}\n{end}"), &args, "a"), "other", "{attributed}");
+        }
+    }
+}
+
 /// A table of objects whose constructor asks whether it is evaluated as a
 /// constant, like `std::string_view` from C++17 on: g++ 13 and 14 fill
 /// `tab` at program start and every other compiler folds it. A constructor
