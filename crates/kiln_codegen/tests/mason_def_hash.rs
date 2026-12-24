@@ -291,15 +291,15 @@ const MUST_EQUAL: &[(&str, &str, &str)] = &[
         "int f() { struct L { int g(int a) { return a; } }; return L().g(1); }",
         "int f() { struct K { int g(int b) { return b; } }; return K().g(1); }",
     ),
-    // The written expression is hashed, not the first one of the unit that
-    // converts to the same constant (WP-6030).
+    // A callee's signature hashes the constant that an argument converts
+    // to, not the first expression of the unit that gives it (WP-6030).
     (
         "constant of a type-constraint: another spelling of it earlier in the unit",
         "template <class T, int N> concept S = sizeof(T) >= N; \
-         template <S<2 - 1> T> int f(T) { return 1; } int u = f(0);",
+         template <S<2 - 1> T> int g(T); int f() { return g(0); }",
         "template <class T, int N> concept S = sizeof(T) >= N; \
          template <S<1> T> int z(T) { return 0; } \
-         template <S<2 - 1> T> int f(T) { return 1; } int u = f(0);",
+         template <S<2 - 1> T> int g(T); int f() { return g(0); }",
     ),
     (
         "contract assertion skipped (X16)",
