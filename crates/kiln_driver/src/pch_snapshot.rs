@@ -817,6 +817,12 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer's policy for the uses in default arguments and default
+/// member initializers: which definitions are pending or instantiated, and
+/// which uses are held back with an initializer (WP-5852).
+const DEFAULT_INIT_USES: &str = "default initializer uses";
+const DEFAULT_INIT_USES_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -864,6 +870,7 @@ fn identity_and_list(
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+        add(DEFAULT_INIT_USES, DEFAULT_INIT_USES_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1274,6 +1281,7 @@ fn cxx_policy_difference(
                 FOLDED_OPERAND_COVERAGE_POLICY,
                 "written-reference folded operand coverage differs",
             ),
+            (DEFAULT_INIT_USES, DEFAULT_INIT_USES_POLICY, "default initializer uses differ"),
         ] {
             if component(id, name) != Some(policy) {
                 return Some(why);
@@ -2622,6 +2630,18 @@ mod tests {
             cxx_policy_difference(&current, std),
             Some("written-reference folded operand coverage differs"),
         );
+    }
+
+    #[test]
+    fn default_init_uses_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        let (_, value) = current.iter_mut().find(|(name, _)| name == DEFAULT_INIT_USES).unwrap();
+        *value = "0".into();
+        assert_eq!(cxx_policy_difference(&current, std), Some("default initializer uses differ"));
+        current.retain(|(name, _)| name != DEFAULT_INIT_USES);
+        assert_eq!(cxx_policy_difference(&current, std), Some("default initializer uses differ"));
     }
 
     fn with<'a>(extra: &[&'a str]) -> Vec<&'a str> {

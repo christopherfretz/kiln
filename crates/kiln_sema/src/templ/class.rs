@@ -2703,9 +2703,8 @@ impl Sema<'_, '_> {
         // ([stmt.if]/2) odr-uses `v`: only a variable usable in constant
         // expressions is instantiated there (clang `DoMarkVarDeclReferenced`).
         // A discarded default initializer holds the use back.
-        let odr = self.unevaluated == 0
-            && !self.in_discarded_statement()
-            && !self.in_discarded_default();
+        let odr =
+            self.unevaluated == 0 && !self.in_discarded_statement() && !self.in_discarded_default();
         // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
         // operand written in the source (`decltype(A<int>::value)`)
         // outside a constant-evaluated context needs only the declaration
