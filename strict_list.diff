@@ -1,0 +1,184 @@
+diff --git a/crates/kiln_ast/src/written_refs_subst.rs b/crates/kiln_ast/src/written_refs_subst.rs
+index a6bcdd63a9..35893f92ba 100644
+--- a/crates/kiln_ast/src/written_refs_subst.rs
++++ b/crates/kiln_ast/src/written_refs_subst.rs
+@@ -885,12 +885,7 @@ impl WrittenRefs {
+             return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
+         }
+         let target = Self::subst_written_decl(ast, d.template);
+-        let named = if trivial::is_abbreviated_or_lambda(ast, target) {
+-            trivial::Named::Accounted
+-        } else {
+-            trivial::Named::Read
+-        };
+-        trivial::constraints_can_select(ast, target, d, named)
++        trivial::constraints_can_select(ast, target, d, trivial::Named::Read)
+     }
+ 
+     /// The written declaration whose region answers for `d`, when no entry
+diff --git a/crates/kiln_ast/src/written_refs_subst_closed.rs b/crates/kiln_ast/src/written_refs_subst_closed.rs
+index c8faac0ec2..07da3786c8 100644
+--- a/crates/kiln_ast/src/written_refs_subst_closed.rs
++++ b/crates/kiln_ast/src/written_refs_subst_closed.rs
+@@ -50,6 +50,13 @@ pub(super) fn enumeration_closed(ast: &Ast, e: DeclId) -> bool {
+     walk.around(e) && walk.enumeration(e, false) && walk.run()
+ }
+ 
++/// Whether constant expression `e`, which depends on no template parameter,
++/// is closed.
++pub(super) fn expression_closed(ast: &Ast, e: ExprId) -> bool {
++    let mut walk = Walk { ast, seen: FxHashSet::default(), types: vec![], exprs: vec![e] };
++    walk.run()
++}
++
+ /// What the walk has begun to read of a declaration.
+ #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+ enum Part {
+diff --git a/crates/kiln_ast/src/written_refs_subst_trivial.rs b/crates/kiln_ast/src/written_refs_subst_trivial.rs
+index 978dc522bd..604385e3d5 100644
+--- a/crates/kiln_ast/src/written_refs_subst_trivial.rs
++++ b/crates/kiln_ast/src/written_refs_subst_trivial.rs
+@@ -12,6 +12,8 @@
+ 
+ #[path = "written_refs_subst_closed.rs"]
+ mod closed;
++#[path = "written_refs_subst_clause.rs"]
++mod clause;
+ 
+ use super::SubstDelegation;
+ use crate::Ast;
+@@ -59,8 +61,12 @@ pub(super) fn constraints_can_select(
+         work.extend(l.requires);
+     }
+     work.extend(ast.templates.trailing_requires.get(d).copied());
++    let new_form = is_abbreviated_or_lambda(ast, d);
+     if work.is_empty() {
+-        return named != Named::Read;
++        return new_form || named != Named::Read;
++    }
++    if new_form && !clause::plain(ast, &work) {
++        return true;
+     }
+     let mut seen = 0;
+     while let Some(e) = work.pop() {
+@@ -85,74 +91,12 @@ pub(super) fn constraints_can_select(
+ pub(super) enum Named {
+     /// As one that can select: the region has no entry, so none is expected.
+     Selects,
+-    /// As one that cannot where a region entry answers for the selection,
+-    /// found or failed ([`selects_at_a_token`]). Its operands are still read.
+-    Accounted,
+     /// Every form as one that cannot, but a trait that reads a class made
+     /// from a template ([`trait_instantiates`]): completing the class is a
+     /// substitution of its own, and the trait leaves no record of it.
+     Read,
+ }
+ 
+-/// Whether the selection of `e` itself is made at a written name or
+-/// operator that substitution looks up, so that a region entry answers for
+-/// it, found or failed.
+-///
+-/// These have no such entry, and only the conversions of the operands are
+-/// left to select, of which a failed one leaves no row:
+-/// - a call of a function, or a subscript of an array, that is known where
+-///   the constraint is written;
+-/// - a call with arguments of what the template arguments name (`x.f(1)`,
+-///   `T::f(x)`): it can be one function, or a pointer to one, and the entry
+-///   of `f` is found all the same;
+-/// - an assignment to a known operand that is no class or enumeration, for
+-///   which no `operator=` is looked up ([over.match.oper]/1, /3).
+-///
+-/// The test `a_failed_selection_at_a_token_has_its_row` has the forms.
+-fn selects_at_a_token(ast: &Ast, e: ExprId) -> bool {
+-    let ex = &ast.exprs;
+-    let first = || {
+-        let mut x = ex.first_child(e, &ast.lists)?;
+-        while ex.get(x).kind() == ExprKind::ParenExpr {
+-            x = ex.operand(x);
+-        }
+-        Some(ex.get(x))
+-    };
+-    let view = |t: QualType| ast.types.view(ast.types.canonical(t).ty());
+-    match ex.get(e).kind() {
+-        ExprKind::MemberExpr
+-        | ExprKind::UnresolvedLookupExpr
+-        | ExprKind::UnresolvedMemberExpr
+-        | ExprKind::DependentScopeDeclRefExpr
+-        | ExprKind::CXXDependentScopeMemberExpr
+-        | ExprKind::CXXPseudoDestructorExpr
+-        | ExprKind::ConceptSpecializationExpr
+-        | ExprKind::UnaryOperator
+-        | ExprKind::CompoundAssignOperator
+-        | ExprKind::CXXOperatorCallExpr
+-        | ExprKind::CXXRewrittenBinaryOperator
+-        | ExprKind::CXXFoldExpr => true,
+-        ExprKind::BinaryOperator => {
+-            ex.binary_op(e) != BinaryOp::Assign
+-                || first().is_some_and(|n| {
+-                    n.is_type_dependent()
+-                        || matches!(view(n.ty()), TypeView::Record(_) | TypeView::Enum(_))
+-                })
+-        }
+-        ExprKind::CallExpr | ExprKind::CXXMemberCallExpr => {
+-            let alone = ex.children(e, &ast.lists).len() == 1;
+-            first().is_some_and(|n| match n.kind() {
+-                ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr => true,
+-                _ if n.is_type_dependent() => alone,
+-                _ => matches!(view(n.ty()), TypeView::Record(_)),
+-            })
+-        }
+-        ExprKind::ArraySubscriptExpr => first()
+-            .is_some_and(|n| n.is_type_dependent() || matches!(view(n.ty()), TypeView::Record(_))),
+-        _ => false,
+-    }
+-}
+-
+ /// Whether the satisfaction of `d` got its account with the forms of
+ /// spec/ast.md §18.14.11 that write a constraint outside a template-head:
+ /// an abbreviated function template ([dcl.fct]/22) or the call operator of
+@@ -279,10 +223,9 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
+         ExprKind::LambdaExpr | ExprKind::StmtExpr => true,
+         // Its type requirements and parameters are not walked.
+         ExprKind::RequiresExpr => n.is_instantiation_dependent() && args.unclosed(Need::All),
+-        _ if !n.is_instantiation_dependent() => false,
++        _ if !n.is_instantiation_dependent() => names_unclosed(ast, e),
+         _ if reads_a_definition(ast, e).is_some_and(|need| args.unclosed(need)) => true,
+         _ if named == Named::Read => trait_instantiates(ast, e, args),
+-        _ if named == Named::Accounted && selects_at_a_token(ast, e) => false,
+         ExprKind::IntegerLiteral
+         | ExprKind::FloatingLiteral
+         | ExprKind::CharacterLiteral
+@@ -372,6 +315,33 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
+     }
+ }
+ 
++/// Whether `e`, which depends on no template parameter, asks about a type
++/// written outside templates that is not closed, or names a variable or an
++/// enumerator with such a value (WP-6056).
++fn names_unclosed(ast: &Ast, e: ExprId) -> bool {
++    let ex = &ast.exprs;
++    let open = |t| matches!(type_known(ast, t), Known::Open | Known::OpenRef);
++    match ex.get(e).kind() {
++        ExprKind::TypeTraitExpr => {
++            let read = trait_reads(ex.type_trait(e));
++            let mut types = ast.lists.iter::<QualType>(ex.type_trait_args(e));
++            !matches!(read, TraitReads::Shape)
++                && types.any(|t| matches!(type_known(ast, t), Known::Open | Known::Laid))
++        }
++        ExprKind::UnaryExprOrTypeTraitExpr => match ex.trait_type_arg(e) {
++            Some(t) => open(t),
++            None => ex.children(e, &ast.lists).into_iter().any(|x| open(ex.get(x).ty())),
++        },
++        ExprKind::DeclRefExpr => {
++            let d = ex.decl(e);
++            matches!(ast.decls.get(d).kind(), DeclKind::EnumConstant | DeclKind::Var)
++                && written_outside_templates(ast, d)
++                && !closed::expression_closed(ast, e)
++        }
++        _ => false,
++    }
++}
++
+ /// Whether cast `e` can call a constructor or a conversion function. One of a
+ /// number or a pointer to a number does not, nor one to a reference to the
+ /// type of its operand, which binds it.
