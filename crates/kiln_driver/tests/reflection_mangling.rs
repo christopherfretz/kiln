@@ -32,6 +32,18 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
 }
 
+/// Whether every one of `tools` runs; [`toolchain::missing`] names those
+/// that do not.
+#[track_caller]
+fn have_all(test: &str, tools: &[&str]) -> bool {
+    let missing: Vec<&str> = tools.iter().copied().filter(|t| !have(t)).collect();
+    if !missing.is_empty() {
+        let why = format!("no {} on PATH", missing.join(", "));
+        toolchain::missing(toolchain::REQUIRE_LLVM, test, &why);
+    }
+    missing.is_empty()
+}
+
 fn run(cmd: &mut Command) -> Output {
     let o = cmd.output().unwrap();
     assert!(o.status.success(), "{cmd:?}: {}", String::from_utf8_lossy(&o.stderr));
@@ -327,8 +339,7 @@ Seen seen_b();
 /// default (gcc, `LDm…`) form and in the kiln (`Lu6__info…`) form.
 #[test]
 fn two_translation_units_link() {
-    if !(have("clang++-19") && have("nm")) {
-        eprintln!("skipping: clang++-19 / nm not found");
+    if !have_all("two_translation_units_link", &["clang++-19", "nm"]) {
         return;
     }
     for (flag, info) in [(None, "Dm"), (Some("-fkiln-reflection-mangling=kiln"), "u6__info")] {
@@ -427,8 +438,7 @@ int use() {
 #[test]
 fn gcc_link_compat() {
     let Some(gcc) = toolchain::kiln_gcc("gcc_link_compat") else { return };
-    if !(have("clang++-19") && have("nm")) {
-        eprintln!("skipping: clang++-19 / nm not found");
+    if !have_all("gcc_link_compat", &["clang++-19", "nm"]) {
         return;
     }
     let d = scratch("gcc");
@@ -498,8 +508,7 @@ int main() {
 #[test]
 fn gcc_dependent_template_id_link() {
     let Some(gcc) = toolchain::kiln_gcc("gcc_dependent_template_id_link") else { return };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    if !have_all("gcc_dependent_template_id_link", &["nm"]) {
         return;
     }
     let d = scratch("tid");
@@ -611,8 +620,7 @@ int main() {
 #[test]
 fn gcc_nondeduced_alias_link() {
     let Some(gcc) = toolchain::kiln_gcc("gcc_nondeduced_alias_link") else { return };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    if !have_all("gcc_nondeduced_alias_link", &["nm"]) {
         return;
     }
     let d = scratch("ndal");
@@ -751,8 +759,7 @@ fn gcc_constant_array_and_string_link() {
     else {
         return;
     };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    if !have_all("gcc_constant_array_and_string_link", &["nm"]) {
         return;
     }
     let tc_arg = format!("--gcc-toolchain={}", prefix.display());
@@ -1195,8 +1202,7 @@ fn gcc_pointer_nttp_define_static_link_both_directions() {
     else {
         return;
     };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    if !have_all("gcc_pointer_nttp_define_static_link_both_directions", &["nm"]) {
         return;
     }
     let tc_arg = format!("--gcc-toolchain={}", prefix.display());
@@ -1492,8 +1498,7 @@ fn gcc_zta_union_char_array_and_bitfield_symbols() {
     else {
         return;
     };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    if !have_all("gcc_zta_union_char_array_and_bitfield_symbols", &["nm"]) {
         return;
     }
     let tc_arg = format!("--gcc-toolchain={}", prefix.display());

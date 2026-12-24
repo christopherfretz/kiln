@@ -105,7 +105,7 @@ pub fn gcc16_meta(test: &str) -> Option<PathBuf> {
 
 /// The text of `resource/include-paths/<triple>.txt`, clang's search list
 /// with libstdc++. The checked-in list has the libstdc++ directories of the
-/// machine it was made on, which for x86_64 had none; then those of the
+/// machine it was made on, which for `x86_64` had none; then those of the
 /// host's newest GCC that has the headers go first, as clang lists them.
 pub fn libstdcxx_search_list(resource: &Path, triple: &str) -> Option<String> {
     const ANGLED: &str = "#include <...> search starts here:\n";
@@ -130,7 +130,7 @@ pub fn libstdcxx_search_list(resource: &Path, triple: &str) -> Option<String> {
         format!("{up}/{debian}/c++/{v}"),
         format!("{up}/c++/{v}/backward"),
     ];
-    let lines = |prefix: &str| dirs.iter().map(|d| format!("{prefix}{d}\n")).collect::<String>();
+    let lines = |prefix: &str| dirs.iter().flat_map(|d| [prefix, d, "\n"]).collect::<String>();
     let list = list.replacen(ANGLED, &format!("{ANGLED}{}", lines(" ")), 1);
     Some(list.replacen(FIRST_JOB_DIR, &format!("{}{FIRST_JOB_DIR}", lines(FIRST_JOB_DIR)), 1))
 }

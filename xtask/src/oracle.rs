@@ -377,8 +377,12 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, "").unwrap();
         };
-        UNIT_TOOLS.iter().for_each(|t| touch(bin.join(t)));
-        UNIT_FILES.iter().for_each(|f| touch(root.join(f)));
+        for t in UNIT_TOOLS {
+            touch(bin.join(t));
+        }
+        for f in UNIT_FILES {
+            touch(root.join(f));
+        }
         let check = |v| require_unit_tools(v, bin.as_os_str(), &root);
         assert_eq!(check(Some("1")), Ok(()));
         std::fs::remove_file(bin.join("python3")).unwrap();
