@@ -328,7 +328,11 @@ deduction, is checked further, whatever its specifiers
   class template, of a friend that must be a definition. The friend is
   dropped, except one that names a special member;
 - its exception specification must match the specialization's
-  ([except.spec]/4), a dependent one in each instantiation;
+  ([except.spec]/4), a dependent one in each instantiation. In a class
+  template, a `noexcept(expr)` of a template-id that depends on nothing
+  (`friend int f<int>(int) noexcept(sizeof(int) == 4);`) is compared only when
+  the class template is instantiated; clang compares it at the definition
+  (ill-formed, no diagnostic required, when nothing instantiates it);
 - a member's specialization must be accessible ([class.friend]/9): where the
   friend is written when it depends on nothing, and in each instantiation of
   its class.
@@ -348,15 +352,28 @@ the access to `O<T>`'s own conversion function, `friend O<T>::operator int();`
 specification of a friend `O<T>::O(T)`, which kiln does. A friend `friend int
 O<int>::I::m(T);` names a class that depends on nothing and is checked.
 
+Before WP-5928 a friend that names a member template or a conversion function
+template of a class depending on a template parameter was rejected when its
+`constexpr` or `consteval` differed from the template's. That error also stood
+in for the checks missing here: `friend int O<T>::m(T);` or `friend int
+O<T>::m<T>(T);` for a private `template <class V> constexpr int m(V);` was
+rejected, with a matching specifier it was not. The specifiers are no longer
+compared, so such programs are accepted now whatever the specifiers. The check
+in each instantiation is WP-6069.
+
 All four apply to a friend that names a non-template constructor, destructor
 or conversion function too. A friend that depends on a template parameter only
 in its `noexcept` is compared in each instantiation; clang rejects it at the
 definition whatever the value, and misses a difference in a friend `B::m(T *)`
 whose `noexcept` reads `T`. Tests:
-`class.friend/friend-spec-{default-arg,default-arg-ctor,requires}.cpp`,
+`class.friend/friend-spec-{default-arg,default-arg-ctor,definition-default-arg}.cpp`,
+`class.friend/friend-spec-requires{,-default-arg,-two-declarators}.cpp`,
 `class.friend/friend-spec-{exception-spec,exception-spec-dependent}.cpp`,
 `class.friend/friend-spec-{private,private-ok}.cpp`,
-`class.friend/friend-spec-{dependent-class,dependent-class-member,concrete-class}.cpp`.
+`class.friend/friend-spec-access-per-instantiation{,-ok}.cpp`,
+`class.friend/friend-special-member-invalid-member.cpp`,
+`class.friend/friend-spec-{dependent-class,dependent-class-member,concrete-class}.cpp`,
+`class.friend/friend-spec-sibling-member-class.cpp`.
 
 `constinit` on any function or friend function declaration is diagnosed with
 clang's `"constinit can only be used in variable declarations"` ([dcl.constinit]/1,
