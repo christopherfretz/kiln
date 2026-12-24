@@ -382,6 +382,7 @@ impl CodegenFlags {
     fn valued(&mut self, arg: &str) -> Option<Result<(), ArgError>> {
         let (flag, v) = arg.split_once('=')?;
         let unsupported = || Some(Err(ArgError::UnsupportedValue(format!("{flag}="), v.into())));
+        let invalid_flag = || Some(Err(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned())));
         // `-cc1`'s "invalid value" for the last one ([`Self::invocation_errors`]).
         let invalid = |me: &mut Self, slot: usize| {
             me.invalid_values[slot] = Some((arg.to_owned(), v.to_owned()));
@@ -398,9 +399,7 @@ impl CodegenFlags {
             // WP-1557: an unknown level is the usual invalid value.
             "-fmason-metadata" => match kiln_codegen::MasonMetaLevel::from_name(v) {
                 Some(l) => self.mason_meta = Some(l),
-                None => {
-                    return Some(Err(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned())));
-                }
+                None => return invalid_flag(),
             },
             // WP-1411: clang's driver passes the last one to `-cc1`, which
             // checks it ([`Self::invocation_errors`]).
@@ -422,9 +421,7 @@ impl CodegenFlags {
                     "all" => StaticDestructors::All,
                     "thread-local" => StaticDestructors::ThreadLocal,
                     "none" => StaticDestructors::None,
-                    _ => {
-                        return Some(Err(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned())));
-                    }
+                    _ => return invalid_flag(),
                 };
             }
             // GCC's `<n>:<m>` is [`crate::gcc_options::Honoured`].
