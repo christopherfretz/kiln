@@ -1386,18 +1386,51 @@ default argument, an array bound ([dcl.array]/8), an alignment
 found at the using-declaration (written once, spec/ast.md §4.2), and
 `Found::found` stays that shadow; `Found::decls` holds, for a function,
 member function or variable found through one, the entity's newest
-declaration (`Sema::newest_in_host_scope`, applied by `found_now` to
-every lookup result and by `adl_lookup_in`), as of the lookup: a call
-before the redeclaration does not see it. Not taken, so that the default
-arguments of another scope stay out ([dcl.fct.default]/4): a block-scope
-declaration, and an `extern "C"` function's declaration in another
-namespace; nor one a direct lookup would not see (a module's
+declaration (`Sema::newest_in_host_scope`), as of the lookup: a call
+before the redeclaration does not see it. `found_now` applies it to what
+a lookup filters, `adl_lookup_in` to argument-dependent lookup, and
+`expand_dependent_member_found` to a dependent using-declaration
+(`using T::m;`). Not taken, because it is no declaration of that scope
+([dcl.fct.default]/4): a block-scope declaration, and an `extern "C"`
+function's declaration in another namespace; nor one a direct lookup
+would not see (a module's
 redeclaration that is not exported), a friend declaration, an explicit
 instantiation, or the explicit specialization of a class template's member
 function (it can add no default argument, [temp.expl.spec]/19, and keeps
 the template's). Function templates take none of this: no redeclaration
 can add a default function argument, and default template arguments and
-attributes are read from all declarations. An inherited constructor
+attributes are read from all declarations. 
+**In a template** ([temp.nondep]/1; WP-5941): the lookup of a member call
+is repeated at instantiation. For a dependent call it then sees the
+redeclarations before the instantiation. For a call that is not dependent
+the set is put back to what the definition saw: the function selected
+there, and for the others the using-declaration's own declarations
+(`as_at_definition`), or, where the definition left the choice open
+(`this->m(0)`, `m` a member of a non-dependent base of a class template),
+the newest that precede the call (`callee_as_at_definition`,
+`as_seen_at`). The calls no name is written for (`d(0)`, `begin` and `end`
+of a range-based for statement) keep the selected function the same way.
+The same call without a using-declaration is not covered: a redeclaration
+of a member reaches a non-dependent call in a template (open, WP-5948).
+
+**Declarations of one function in several scopes** ([over.match.viable]/2.3;
+WP-5941): a lookup can find an `extern "C"` function in two namespaces, or
+a function in its namespace and in a block. `Found::decls` has one entry
+for it: of the newest declarations of the scopes, the one that needs the
+fewest arguments, of two alike the newer (`scope_has_more_defaults`,
+applied by `found_now` to the entries the filter dropped,
+`FilteredLookup::also`, and by `adl_lookup_in`); so the answer does not
+depend on the order in which they are found. A scope's default arguments
+always reach to the last parameter, so that entry has every default
+argument another scope could supply. For this a second using-declaration
+of an `extern "C"` function from another namespace does not replace the
+first one's shadow in the lookup table (`Sema::introduce_shadow`). That a
+call is ill-formed when two scopes supply its default argument is not
+diagnosed (open, WP-6071; docs/status/deviations.md). For a variable the
+entry found last counts, as in clang: an array bound only the other
+scope's `extern "C"` declaration has can be missed.
+
+An inherited constructor
 ([class.inhctor.init]) keeps the parameters of the declaration the
 using-declaration found, as in clang and GCC. A diagnostic about an
 entity found this way is worded from, and points at, the declaration in

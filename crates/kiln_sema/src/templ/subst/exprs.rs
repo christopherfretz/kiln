@@ -972,6 +972,7 @@ impl Substituter<'_, '_, '_> {
                     }
                     return Ok(r);
                 }
+                self.callee_as_at_definition(e, callee);
                 // clang `TransformCallExpr`: the "fake" `(` is where the
                 // callee begins.
                 let lparen = self.sema.begin_loc(callee);
@@ -1858,7 +1859,9 @@ impl Substituter<'_, '_, '_> {
             (OO::Call, [f, rest @ ..]) => {
                 let lparen = self.sema.begin_loc(*f);
                 let trapped = self.sema.sfinae_errors();
+                self.sema.oper_override = self.sema.oper_rebuild_member(e);
                 let x = self.sema.act_on_call(*f, rest, lparen, end);
+                self.sema.oper_override = None;
                 if self.sema.sfinae_errors() > trapped {
                     self.sema.note_written_oper_attempt_failure(e);
                 }
@@ -1866,7 +1869,9 @@ impl Substituter<'_, '_, '_> {
             }
             (OO::Subscript, [b, rest @ ..]) => {
                 let trapped = self.sema.sfinae_errors();
+                self.sema.oper_override = self.sema.oper_rebuild_member(e);
                 let x = self.sema.act_on_subscript_args(*b, rest, loc, end);
+                self.sema.oper_override = None;
                 if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(x) {
                     self.sema.note_written_oper_attempt_failure(e);
                 }
@@ -2135,6 +2140,14 @@ impl Substituter<'_, '_, '_> {
             self.sema.pattern_member_access = false;
             r
         };
+        // A call the definition resolved ([temp.nondep]/1); one with
+        // dependent arguments still has its set (WP-5941).
+        if !self.sema.ovl.members.contains_key(&e)
+            && let Some(mut set) = self.sema.ovl.members.remove(&r)
+        {
+            self.sema.as_at_definition(&mut set.decls, &set.found, m);
+            self.sema.ovl.members.insert(r, set);
+        }
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
         }
@@ -3513,6 +3526,70 @@ impl Substituter<'_, '_, '_> {
         Ok(r)
     }
 
+    /// Gives the overloaded member access `callee`, substituted for the
+    /// callee of the pattern's call `e`, the declarations the definition
+    /// saw when the call does not depend on a template parameter though its
+    /// object has the class template's own type (`this->m(0)`, `D::m(0)`
+    /// with `m` of a non-dependent base `D`): such a call is formed again,
+    /// lookup and all ([temp.dep.type]/5, [temp.nondep]/1, WP-5941). Only a
+    /// member found through a using-declaration that was redeclared since
+    /// has another one to give.
+    fn callee_as_at_definition(&mut self, e: ExprId, callee: ExprId) {
+        let sema = &*self.sema;
+        let ex = &sema.ast.exprs;
+        let Some(x) = sema.member_overload(callee) else { return };
+        let set = &sema.ovl.members[&x];
+        if set.decls.iter().zip(&set.found).all(|(&d, &raw)| {
+            let target = sema.ast.strip_shadow(raw);
+            target == raw || target == d
+        }) {
+            return;
+        }
+        let pat = sema.ignore_parens(ex.callee(e));
+        let n = ex.get(pat);
+        if n.kind() != ExprKind::CXXDependentScopeMemberExpr
+            || sema.ast.lists.iter::<ExprId>(ex.call_args(e)).any(|a| {
+                sema.expr_is_type_dependent(a) || ex.get(a).kind() == ExprKind::PackExpansionExpr
+            })
+        {
+            return;
+        }
+        let Some(base) = ExprId::from_raw(n.a()) else { return };
+        let qual = match sema.ast.templates.expr_nns.get(pat) {
+            Some(&q) => match sema.nns_last_context(q) {
+                Some(c) => Some(c),
+                None => return,
+            },
+            None => None,
+        };
+        let name = sema.ast.dependent_member_name(pat);
+        let Some((class, found)) =
+            sema.current_member_lookup_class(sema.ety(base), n.aux() & 1 != 0, qual, name)
+        else {
+            return;
+        };
+        // Nothing found: a member of an unknown specialization
+        // ([temp.dep.type]/6).
+        if found.decls.is_empty()
+            || found.decls.iter().any(|&d| {
+                sema.kind_of(d) == DeclKind::UnresolvedUsingValue
+                    || sema
+                        .ast
+                        .decls
+                        .get(sema.templated_or_self(d))
+                        .ty()
+                        .is_some_and(|t| sema.is_dependent_type(t))
+            })
+        {
+            return;
+        }
+        let at = n.loc();
+        if let Some(mut set) = self.sema.ovl.members.remove(&x) {
+            self.sema.as_seen_at(&mut set.decls, &set.found, class, at);
+            self.sema.ovl.members.insert(x, set);
+        }
+    }
+
     fn member_base(&mut self, base: ExprId) -> SubstResult<ExprId> {
         let b = *self.sema.ast.exprs.get(base);
         if b.kind() == ExprKind::CXXThisExpr && self.needs_rebuild(base) {
@@ -4034,7 +4111,10 @@ impl Substituter<'_, '_, '_> {
                                 if self.sema.ast.decls.hidden_shadow(sh).is_some() {
                                     continue;
                                 }
-                                let target = self.sema.ast.strip_shadow(sh);
+                                // A dependent name sees what the
+                                // instantiation sees (WP-5941).
+                                let target =
+                                    self.sema.newest_in_host_scope(self.sema.ast.strip_shadow(sh));
                                 push_one(self.sema, target, sh);
                             }
                         }
@@ -5536,7 +5616,8 @@ impl Substituter<'_, '_, '_> {
                     found,
                 })
             }
-            crate::overload::oper::OperCands::None => crate::overload::oper::OperCands::None,
+            c @ (crate::overload::oper::OperCands::None
+            | crate::overload::oper::OperCands::Member(_)) => c,
         };
         Some((cands, adl))
     }

@@ -58,6 +58,44 @@ namespace q { static_assert(f(0) == 5); static_assert(n(0) == 5); }
 static_assert(sizeof(q::x) == 3 * sizeof(int));
 ";
 
+/// Member functions found through using-declarations, from templates that
+/// precede the redeclarations: a call that does not depend on the template's
+/// parameters keeps what the definition saw ([temp.nondep]/1), a dependent
+/// one sees what the instantiation does, also where the using-declaration
+/// is dependent and its class was instantiated before.
+const MEMBERS: &str = "
+struct B {
+constexpr int m(int, int) const;
+constexpr int m(long) const;
+};
+struct D : B { using B::m; };
+template <class T> constexpr int object(T) { return D().m(0); }
+template <class T> constexpr int argument(T t) { return D().m(t); }
+template <class T> struct X : D {
+constexpr int self() const { return this->m(0); }
+constexpr int bare() const { return m(0); }
+constexpr int given(T t) const { return m(t); }
+};
+template <class T> struct U : T {
+using T::m;
+constexpr int own() const { return this->m(0); }
+};
+constexpr U<B> before;
+constexpr int B::m(int, int b = 5) const { return b; }
+constexpr int B::m(long) const { return 2; }
+";
+
+const MEMBER_USES: &str = "
+static_assert(object(0) == 2);
+static_assert(argument(0) == 5);
+static_assert(X<int>().self() == 2);
+static_assert(X<int>().bare() == 2);
+static_assert(X<int>().given(0) == 5);
+static_assert(before.own() == 5);
+static_assert(before.m(0) == 5);
+static_assert(D().m(0) == 5);
+";
+
 fn front_end<T: Send>(
     path: &Path,
     compat: u8,
@@ -213,7 +251,105 @@ fn rows_name_what_lookup_found() {
     }
 }
 
+/// The lines of a written-reference dump for the name `name` in a
+/// specialization `spec`: the entity each names.
+fn dumped_entities(dump: &str, name: &str, spec: &str) -> Vec<String> {
+    dump.lines()
+        .filter(|l| l.contains(&format!("'{name}' -> ")) && l.contains(&format!(" spec={spec}@")))
+        .map(|l| l.split(" -> ").nth(1).unwrap().split(' ').next().unwrap().to_owned())
+        .collect()
+}
+
+/// The row a specialization adds names what its call selects: the
+/// definition's declaration (line 4) for a call that is not dependent, the
+/// redeclaration (line 19), whose default argument it uses, for one that
+/// is. Checked against the program, `MEMBERS`' first line being empty.
+#[test]
+fn a_template_s_call_names_the_declaration_it_saw() {
+    let dir = scratch("redeclared-after-using-members");
+    std::fs::write(dir.join("m.cpp"), format!("{MEMBERS}{MEMBER_USES}")).unwrap();
+    std::fs::write(dir.join("m.h"), MEMBERS).unwrap();
+    std::fs::write(dir.join("u.cpp"), MEMBER_USES).unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let common = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let pch = [&common[..], &["-x", "c++-header", "m.h", "-o", "m.pch"]].concat();
+        let (code, err) = kiln(&dir, &pch);
+        assert_eq!(code, 0, "{err}");
+        for input in [&["m.cpp"][..], &["-include-pch", "m.pch", "u.cpp"]] {
+            let args = [&common[..], &["-fsyntax-only", "-fkiln-dump-written-refs"], input];
+            let (code, dump, err) = kiln_out(&dir, &args.concat());
+            assert_eq!(code, 0, "{err}");
+            for (spec, line) in [
+                ("object<int>", None),
+                ("argument<int>", Some("19:18")),
+                ("X<int>::self", Some("4:15")),
+                ("X<int>::bare", Some("4:15")),
+                ("X<int>::given", Some("19:18")),
+                ("U<B>::own", Some("19:18")),
+            ] {
+                let got = dumped_entities(&dump, "m", spec);
+                let ok = match line {
+                    // The definition's own row says it.
+                    None => got.is_empty(),
+                    Some(at) => got.len() == 1 && got[0].ends_with(at),
+                };
+                assert!(ok, "{spec} at {compat}, {input:?}: {got:?}\n{dump}");
+            }
+            let own =
+                dump.lines().find(|l| l.contains(" 'm' -> ") && l.contains(" in=object@")).unwrap();
+            assert!(own.contains("4:15 "), "{own}");
+        }
+    }
+}
+
+/// `target` of a using-shadow gives way to no friend declaration (which can
+/// add no default argument), and a static data member's explicit
+/// specialization, unlike a member function's, is a declaration to read.
+/// Of an `extern "C"` function in two namespaces the row names the
+/// declaration whose default argument the call uses, and its shadow.
+#[test]
+fn a_row_names_the_declaration_a_use_needs() {
+    let src = "
+namespace p { constexpr int h(int, int b) { return b; } constexpr int h(long) { return 2; } }
+namespace q { using p::h; }
+namespace p { constexpr int h(int, int = 5);
+class C { friend constexpr int h(int, int); }; }
+static_assert(q::h(0) == 5);
+template <class T> struct G { static int a[]; };
+struct D : G<int> { using G<int>::a; };
+template <>
+int G<int>::a[3];
+static_assert(sizeof(D::a) == 3 * sizeof(int));
+namespace c { extern \"C\" int one(int, int = 7); }
+namespace d { extern \"C\" int one(int, int); }
+namespace cd { using c::one; using d::one; }
+int used = cd::one(0);
+";
+    let dir = scratch("redeclared-after-using-friend");
+    let path = dir.join("friend.cpp");
+    std::fs::write(&path, src).unwrap();
+    for compat in [22, 19] {
+        front_end(&path, compat, |fe| {
+            for (phrase, name, entity, found) in [
+                ("q::h(0)", "h", "line 4", "using at line 3 of line 2"),
+                ("D::a)", "a", "line 10", "using at line 8 of line 7"),
+                ("cd::one(0)", "one", "line 12", "using at line 14 of line 12"),
+            ] {
+                let r = fe.ast.written_refs.get(row(fe, src, phrase, name));
+                let got = [r.entity.unwrap(), r.found.unwrap()].map(|d| describe(fe, d));
+                assert_eq!(got, [entity, found], "{phrase} at level {compat}");
+            }
+        });
+    }
+}
+
 fn kiln(dir: &Path, args: &[&str]) -> (i32, String) {
+    let (code, _, stderr) = kiln_out(dir, args);
+    (code, stderr)
+}
+
+/// Exit code, standard output, standard error.
+fn kiln_out(dir: &Path, args: &[&str]) -> (i32, String, String) {
     let exe: PathBuf = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
     let o = Command::new(exe)
         .args(args)
@@ -224,7 +360,7 @@ fn kiln(dir: &Path, args: &[&str]) -> (i32, String) {
         .unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
-    (o.status.code().unwrap_or(-1), stderr)
+    (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), stderr)
 }
 
 /// The redeclarations are in the precompiled header, or in the file that
@@ -232,12 +368,16 @@ fn kiln(dir: &Path, args: &[&str]) -> (i32, String) {
 #[test]
 fn a_precompiled_header_answers_as_its_source() {
     let split = NAMES.find("namespace p {\nconstexpr int f(int, int = 5)").unwrap();
-    for (case, header, rest) in
-        [("in-header", NAMES, ""), ("in-user", &NAMES[..split], &NAMES[split..])]
-    {
+    let defs = MEMBERS.find("constexpr int B::m(").unwrap();
+    for (case, header, rest, uses) in [
+        ("in-header", NAMES, "", USES),
+        ("in-user", &NAMES[..split], &NAMES[split..], USES),
+        ("members-in-header", MEMBERS, "", MEMBER_USES),
+        ("members-in-user", &MEMBERS[..defs], &MEMBERS[defs..], MEMBER_USES),
+    ] {
         let dir = scratch(&format!("redeclared-after-using-pch-{case}"));
         std::fs::write(dir.join("p.h"), header).unwrap();
-        std::fs::write(dir.join("m.cpp"), format!("{rest}{USES}")).unwrap();
+        std::fs::write(dir.join("m.cpp"), format!("{rest}{uses}")).unwrap();
         for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
             let common = ["-std=c++20", compat];
             let build = [&common[..], &["-x", "c++-header", "p.h", "-o", "p.pch"]].concat();
@@ -256,9 +396,12 @@ fn a_precompiled_header_answers_as_its_source() {
 #[test]
 fn an_importer_answers_as_the_interface() {
     let dir = scratch("redeclared-after-using-module");
-    let unit = format!("export module names;\nexport {{\n{NAMES}}}\n{USES}");
+    // The members' definitions are exported with their class, not written so.
+    let (classes, defs) = MEMBERS.split_at(MEMBERS.find("constexpr int B::m(").unwrap());
+    let unit =
+        format!("export module names;\nexport {{\n{NAMES}{classes}}}\n{defs}{USES}{MEMBER_USES}");
     std::fs::write(dir.join("names.cppm"), unit).unwrap();
-    std::fs::write(dir.join("use.cpp"), format!("import names;\n{USES}")).unwrap();
+    std::fs::write(dir.join("use.cpp"), format!("import names;\n{USES}{MEMBER_USES}")).unwrap();
     for (image, pcm) in [(true, "image.pcm"), (false, "replay.pcm")] {
         for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
             let mut common = vec!["-v", "-std=c++20", compat];
@@ -275,5 +418,40 @@ fn an_importer_answers_as_the_interface() {
             assert_eq!(code, 0, "{err}");
             assert_eq!(err.contains("imported 'names' from its declaration image"), image, "{err}");
         }
+    }
+}
+
+/// Templates of a module interface over a header's classes, whose members an
+/// importer redeclares before it imports the module: the definition saw no
+/// default argument, although the importer reads the redeclaration first.
+#[test]
+fn an_importer_s_redeclaration_is_not_the_definition_s() {
+    let dir = scratch("redeclared-after-using-importer");
+    let templates = MEMBERS.find("template <class T> constexpr int object").unwrap();
+    let defs = MEMBERS.find("template <class T> struct U").unwrap();
+    let redecls = MEMBERS.find("constexpr int B::m(").unwrap();
+    std::fs::write(dir.join("b.h"), &MEMBERS[..templates]).unwrap();
+    let unit = format!(
+        "module;\n#include \"b.h\"\nexport module late;\nexport extern \"C++\" {{\n{}}}\n",
+        &MEMBERS[templates..defs]
+    );
+    std::fs::write(dir.join("late.cppm"), unit).unwrap();
+    let user = format!(
+        "#include \"b.h\"\n{}import late;\n
+static_assert(object(0) == 2);
+static_assert(X<int>().self() == 2);
+static_assert(X<int>().bare() == 2);
+static_assert(D().m(0) == 5);\n",
+        &MEMBERS[redecls..]
+    );
+    std::fs::write(dir.join("use.cpp"), user).unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let common = ["-std=c++20", compat];
+        let build = ["--precompile", "-x", "c++-module", "late.cppm", "-o", "late.pcm"];
+        let (code, err) = kiln(&dir, &[&common[..], &build].concat());
+        assert_eq!(code, 0, "{err}");
+        let import = ["-fsyntax-only", "-fmodule-file=late=late.pcm", "use.cpp"];
+        let (code, err) = kiln(&dir, &[&common[..], &import].concat());
+        assert_eq!(code, 0, "{err}");
     }
 }

@@ -261,7 +261,10 @@ impl Sema<'_, '_> {
                 {
                     all.push((d, raw));
                 }
-                if out.iter().any(|&(o, _)| self.ast.first(o) == f) {
+                if let Some(i) = out.iter().position(|&(o, _)| self.ast.first(o) == f) {
+                    if self.scope_has_more_defaults(d, out[i].0) {
+                        out[i] = (d, raw);
+                    }
                     if explain
                         && !also.contains(&f)
                         && out[..ordinary].iter().any(|&(o, _)| self.ast.first(o) == f)

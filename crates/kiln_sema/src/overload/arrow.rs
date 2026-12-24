@@ -228,7 +228,7 @@ impl Sema<'_, '_> {
         set.note_extra_args = 1;
         set.object = Some(self.arg_info(base));
         let mark = self.push_call_args(&mut set, &[], &[]);
-        self.add_member_opers(&mut set, OO::Arrow, &[base], Rewrite::None, loc);
+        self.add_member_opers(&mut set, OO::Arrow, &[base], Rewrite::None, None, loc);
         let out = self.resolve_set(&mut set);
         self.ovl.lists.truncate(mark);
         let t = self.ety(base);

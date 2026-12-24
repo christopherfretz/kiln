@@ -8034,8 +8034,12 @@ impl Sema<'_, '_> {
             Some(false) => invalid_redecl = true,
             None => {}
         }
+        // The entity's own namespace: `int q::f(int, int) {...}` defining
+        // `f` of `q`'s inline namespace adds to the default arguments
+        // written there (WP-5941).
+        let own_ns = self.redecl_inline_ns_ctx(ctx, d.qualifier.is_some(), prev_ok);
         let (defaults, redefined) =
-            self.merge_default_args_in(prev_ok, block, &params, !prev_invalid, Some(ctx));
+            self.merge_default_args_in(prev_ok, block, &params, !prev_invalid, Some(own_ns));
         if let Some(p) = prev_ok
             && !redefined
             && !friend

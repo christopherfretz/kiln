@@ -956,6 +956,10 @@ impl Substituter<'_, '_, '_> {
                 .begin
                 .is_none()
                 .then(|| self.sema.ast.written_refs.stmt_pattern_origin(s).unwrap_or(s));
+            let selected = [d.begin, d.end].map(|v| {
+                let init = self.sema.ast.decls.var(v?)?.init?;
+                self.sema.callee_decl(self.sema.ignore_implicit(init))
+            });
             let head = self.sema.instantiate_for_range(
                 init,
                 range_name,
@@ -967,6 +971,7 @@ impl Substituter<'_, '_, '_> {
                 depth,
                 oper_set,
                 pattern_stmt,
+                selected,
             );
             self.remap_binding_pack(lv);
             self.note_active_fn_local(v);

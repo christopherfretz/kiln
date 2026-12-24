@@ -545,6 +545,11 @@ pub struct FilteredLookup {
     /// Parallel to `decls`: the declaration actually hit (`UsingShadow` when
     /// found through a using-declaration, else equal to `decls[i]`).
     pub found: Vec<DeclId>,
+    /// The other declarations hit of the functions in `decls`, where they
+    /// are not the same declaration: an `extern "C"` function declared in
+    /// several namespaces, whose default arguments belong to each
+    /// declaration's scope ([dcl.fct.default]/4). As in `found`.
+    pub also: Vec<DeclId>,
 }
 
 impl FilteredLookup {
@@ -722,6 +727,9 @@ impl Ast {
                 if i < firsts.len() { firsts[i] } else { firsts_spill[i - firsts.len()] }
             };
             if let Some(i) = (0..n).find(|&i| first_of(i) == f) {
+                if out.decls[i] != d && self.decls.get(d).kind() == DeclKind::Function {
+                    out.also.push(out.found[i]);
+                }
                 out.decls[i] = d;
                 out.found[i] = raw;
             } else {
@@ -1819,10 +1827,18 @@ mod tests {
             );
         }
         // Same-scope tag + non-tag is Found under LookupKind::All.
-        let same_scope = FilteredLookup { decls: vec![tag_a, var_a], found: vec![tag_a, var_a] };
+        let same_scope = FilteredLookup {
+            decls: vec![tag_a, var_a],
+            found: vec![tag_a, var_a],
+            also: Vec::new(),
+        };
         assert!(ast.classify_ns_lookup(&same_scope, LookupKind::All).is_found());
         // Cross-scope tag + non-tag is Ambiguous under LookupKind::All.
-        let cross_scope = FilteredLookup { decls: vec![tag_a, var_b], found: vec![tag_a, var_b] };
+        let cross_scope = FilteredLookup {
+            decls: vec![tag_a, var_b],
+            found: vec![tag_a, var_b],
+            also: Vec::new(),
+        };
         assert!(ast.classify_ns_lookup(&cross_scope, LookupKind::All).is_ambiguous());
         // Empty filtered set is NotFound.
         assert!(

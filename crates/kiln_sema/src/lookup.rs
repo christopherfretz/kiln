@@ -385,10 +385,21 @@ impl Sema<'_, '_> {
     /// own target stays the declaration the using-declaration named.
     #[inline]
     fn found_now(&self, filtered: kiln_ast::lookup::FilteredLookup) -> Found {
-        let kiln_ast::lookup::FilteredLookup { mut decls, found } = filtered;
+        let kiln_ast::lookup::FilteredLookup { mut decls, mut found, also } = filtered;
         for (d, &raw) in decls.iter_mut().zip(&found) {
             if *d != raw {
                 *d = self.newest_in_host_scope(*d);
+            }
+        }
+        for raw in also {
+            let target = self.ast.strip_shadow(raw);
+            let first = self.ast.first(target);
+            if let Some(i) = decls.iter().position(|&d| self.ast.first(d) == first) {
+                let d = if target == raw { target } else { self.newest_in_host_scope(target) };
+                if self.scope_has_more_defaults(d, decls[i]) {
+                    decls[i] = d;
+                    found[i] = raw;
+                }
             }
         }
         Found { decls, found, ..Found::default() }
@@ -412,6 +423,11 @@ impl Sema<'_, '_> {
     /// specialization.
     #[inline(never)]
     pub(crate) fn newest_in_host_scope(&self, target: DeclId) -> DeclId {
+        self.newest_in_host_scope_among(target, |_| true)
+    }
+
+    /// [`Self::newest_in_host_scope`] of the declarations `seen` admits.
+    fn newest_in_host_scope_among(&self, target: DeclId, seen: impl Fn(DeclId) -> bool) -> DeclId {
         if !matches!(self.kind_of(target), DeclKind::Function | DeclKind::CXXMethod | DeclKind::Var)
             || self.ast.latest(target) == target
         {
@@ -428,21 +444,99 @@ impl Sema<'_, '_> {
         {
             return target;
         }
-        let scope = |d: DeclId| {
-            let c = self.ast.decls.get(d).ctx()?;
-            Some(self.ast.primary_context(self.ast.redecl_context(c)))
-        };
-        let home = scope(target);
         self.ast
             .redecls_of(target)
             .take_while(|&r| r != target)
             .find(|&r| {
-                scope(r) == home
+                self.same_host_scope(r, target)
                     && !self.is_friend_redecl(r)
                     && !self.ast.decls.get(r).misc().expl_inst_directive()
                     && self.module_visible(r)
+                    && self.member_unit_visible(r)
+                    && seen(r)
             })
             .unwrap_or(target)
+    }
+
+    /// Whether a call takes its default arguments from `d` rather than
+    /// from `than`, two declarations of one function that a lookup found
+    /// in different scopes (an `extern "C"` function's in two namespaces,
+    /// [dcl.fct.default]/4; WP-5941): the one that needs fewer arguments,
+    /// and of two alike the newer one, whatever the order they were found
+    /// in. Both are the newest of their scope, so each holds all default
+    /// arguments of its scope; these always reach to the last parameter,
+    /// so the longer list has every parameter the shorter one has.
+    #[inline(never)]
+    pub(crate) fn scope_has_more_defaults(&self, d: DeclId, than: DeclId) -> bool {
+        if d == than || self.kind_of(d) != DeclKind::Function || self.same_host_scope(d, than) {
+            return false;
+        }
+        match self.fn_min_args(d).cmp(&self.fn_min_args(than)) {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Equal => {
+                self.ast.redecls_of(d).find(|&r| r == d || r == than) == Some(d)
+            }
+            std::cmp::Ordering::Greater => false,
+        }
+    }
+
+    /// Whether `a` and `b` are declared in the same class or namespace.
+    pub(crate) fn same_host_scope(&self, a: DeclId, b: DeclId) -> bool {
+        let scope = |d: DeclId| {
+            let c = self.ast.decls.get(d).ctx()?;
+            Some(self.ast.primary_context(self.ast.redecl_context(c)))
+        };
+        scope(a) == scope(b)
+    }
+
+    /// Puts the functions of `decls` that were found through a
+    /// using-declaration (`found`) back to what a template's definition
+    /// saw, for a call whose function `chosen` was selected there
+    /// ([temp.nondep]/1, WP-5941): `chosen` itself, and for the others the
+    /// declaration the using-declaration named. That one may lack default
+    /// arguments the definition saw; a candidate that lost there is not
+    /// viable or loses again without them.
+    pub(crate) fn as_at_definition(&self, decls: &mut [DeclId], found: &[DeclId], chosen: DeclId) {
+        let first = self.ast.first(chosen);
+        for (d, &raw) in decls.iter_mut().zip(found) {
+            let target = self.ast.strip_shadow(raw);
+            if target != raw {
+                *d = if self.ast.first(*d) == first { chosen } else { target };
+            }
+        }
+    }
+
+    /// [`Self::as_at_definition`] for a call at `at` that the definition
+    /// left to the instantiation although it does not depend on the
+    /// template's parameters (`this->m(0)` in the class template `class`,
+    /// `m` a member of a non-dependent base): the newest declaration that
+    /// precedes `at`. In a module that is another one than the template's
+    /// this is the declaration the using-declaration named.
+    pub(crate) fn as_seen_at(
+        &self,
+        decls: &mut [DeclId],
+        found: &[DeclId],
+        class: DeclId,
+        at: kiln_source::Loc,
+    ) {
+        let mt = &self.ast.modules;
+        let unit = mt.owner(class).unit;
+        let sm = self.diags.sm();
+        for (d, &raw) in decls.iter_mut().zip(found) {
+            let target = self.ast.strip_shadow(raw);
+            if target != raw && *d != target {
+                *d = self.newest_in_host_scope_among(target, |r| {
+                    let of = mt.owner(r).unit;
+                    if of == unit {
+                        let loc = self.ast.decls.get(r).loc();
+                        crate::templ::written::token_cmp(sm, loc, at).is_lt()
+                    } else {
+                        // An import precedes the main file's templates.
+                        unit == 0
+                    }
+                });
+            }
+        }
     }
 
     /// Filters the results of one scope via [`kiln_ast::Ast::filter_lookup`].
@@ -1817,7 +1911,11 @@ impl Sema<'_, '_> {
         // finds nothing read it too (a choice that brought the name in
         // would hide the outer declaration).
         self.note_base_choice_reads(&res.through);
-        let filtered = kiln_ast::lookup::FilteredLookup { decls: res.decls, found: res.found };
+        let filtered = kiln_ast::lookup::FilteredLookup {
+            decls: res.decls,
+            found: res.found,
+            also: Vec::new(),
+        };
         Found { naming: res.naming, ambiguity: res.ambiguity, ..self.found_now(filtered) }
     }
 

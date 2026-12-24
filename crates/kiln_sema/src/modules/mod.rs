@@ -1078,6 +1078,20 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether the current unit sees the unit of `raw`, a redeclaration of
+    /// a class member ([`Self::module_visible`] judges a member by its
+    /// class): not when an importer's own redeclaration precedes the
+    /// import, for the templates of the imported unit (WP-5941).
+    pub(crate) fn member_unit_visible(&self, raw: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active || !self.inst.stack.is_empty() || self.modules.see_hidden.get() {
+            return true;
+        }
+        let o = mt.owner(raw);
+        let seen = &self.ambient().module_ambient.visible;
+        seen.get(usize::from(o.unit)).copied().unwrap_or(false) || self.module_visible_owner(raw, o)
+    }
+
     fn module_visible_owner(&self, d: DeclId, o: Owner) -> bool {
         let ma = &self.ambient().module_ambient;
         self.ast.module_visible_owner(d, o, ma.cur(), &ma.visible, &ma.same)

@@ -1037,7 +1037,15 @@ impl Sema<'_, '_> {
         for e in self.current_scope_raw_dn(name) {
             let es = self.ast.strip_shadow(e);
             if self.ast.first(es) == self.ast.first(target) {
-                if e != es {
+                if e != es
+                    && self.kind_of(target) == DeclKind::Function
+                    && !self.same_host_scope(es, target)
+                {
+                    // Of an `extern "C"` function declared in two
+                    // namespaces ([dcl.link]/6): the default arguments of
+                    // each are its own ([dcl.fct.default]/4), so lookup
+                    // keeps both (`found_now`; WP-5941).
+                } else if e != es {
                     // A repeated using-declaration of the entity: its own
                     // shadow, which replaces the earlier one in lookup. In
                     // a class the earlier one came from a using-declarator
