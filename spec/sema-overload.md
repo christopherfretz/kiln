@@ -1356,7 +1356,12 @@ definition is "friend declaration specifying a default argument must be
 a definition" (`check_friend_default_args`, class/friend.rs, for the
 declaration as written); a later redeclaration of a function
 first declared by a friend declaration with a default argument is the
-first error at the later declaration's name.
+first error at the later declaration's name. Two limits, both without a
+diagnostic (WP-5808, docs/status/deviations.md): a friend that is not a
+definition and names a template specialization or a constructor (`friend
+int p<>(T, int = 1);`, `friend Z::Z(T, int = 1);`) does not reach that
+check, in a class or a class template; and an earlier declaration at block
+scope is not found as the declaration the friend redeclares.
 A friend of a class template redeclares an earlier declaration only once
 the class is instantiated, so its default arguments are checked again
 then (WP-5769; `Substituter::check_friend_defaults`,
@@ -1375,7 +1380,8 @@ instantiation. A rejected friend takes no default argument from its
 pattern. The friend of a class template that is never instantiated is
 not compared with anything, nor is one attached to another module than
 the earlier declaration, which is an error of its own. Tests: `dcl.fct.default/friend-template-default-arg-*`,
-`friend-default-arg-instantiated*`, `friend-default-arg-inherited-ok`,
+`friend-default-arg-instantiated*`, `friend-default-arg-redefinition-after-pack`,
+`friend-default-arg-nested-class`, `friend-default-arg-inherited-ok`,
 `friend-default-arg-only-declaration-run`, `friend-default-arg-uncompleted`,
 `friend-default-arg-reported-in-class`,
 `cpp.include/pch-friend-default-arg*`, and `modules_bmi.rs`. **Calls**:

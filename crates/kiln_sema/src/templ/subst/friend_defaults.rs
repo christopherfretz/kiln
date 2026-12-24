@@ -27,8 +27,14 @@ impl Substituter<'_, '_, '_> {
     /// definition and the only declaration of its function or function
     /// template. Reports friend `f`, instantiated from `pat`, when it adds
     /// or repeats a default argument of an earlier declaration (a
-    /// later redeclaration is `act_on_function`'s to report, a friend that
-    /// is no definition was reported where it is written).
+    /// later redeclaration is `act_on_function`'s to report).
+    ///
+    /// A friend function that adds one without being a definition is not
+    /// reported here: `check_friend_default_args` did so where it is
+    /// written, but for a friend that names a template specialization or a
+    /// constructor, which nothing reports (WP-5808). Nor is an earlier
+    /// declaration at block scope seen: the friend's redeclaration lookup
+    /// does not find it (WP-5808).
     ///
     /// clang checks only the template (`MergeCXXFunctionDecl`) and the
     /// repeated argument here; that the function form is accepted is an

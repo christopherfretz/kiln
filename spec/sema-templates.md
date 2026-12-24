@@ -10104,9 +10104,14 @@ instead, as clang does (`InstFrame::operand`; WP-5769): where the operand
 begins for its own class and for a list's target class, its operator's or
 member's place (`Sema::expr_loc`) for the class another operand is
 converted to. Only diagnostics read that place (the note, and the frame of
-the diagnostic's record, spec/diag.md §10.6). Tests
-`temp.inst/class-completed-by-conversion-note.cpp` and
-`temp.inst/partial-specialization-matched-by-conversion-note.cpp`.
+the diagnostic's record, spec/diag.md §10.6). A frame between that class
+and the error that has no place itself, such as a constructor template
+deduced for a conversion in the class's body, is not given the operand's:
+its note has none, where clang names the inner operand. Tests
+`temp.inst/*-by-conversion-note*.cpp`, and for the record
+`class_completed_for_a_conversion_is_requested_at_the_operand` and
+`only_the_completed_class_is_requested_at_the_operand` in
+`diag_subjects.rs`.
 
 A specialization in a note (and in the other diagnostics naming a
 specialization declaration: an ambiguous or late explicit
