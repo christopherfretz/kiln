@@ -1054,6 +1054,34 @@ fn a_failed_input_leaves_no_object_and_keeps_special_files() {
     }
 }
 
+/// WP-6287: an `-o` that is the input, through a link, is an error before
+/// hod or `llc` starts, whatever hod would answer, and the source is
+/// neither written nor emptied.
+#[test]
+fn an_input_at_the_output_path_is_never_touched() {
+    for (then, _) in NOT_DONE.into_iter().chain([(OK, true)]) {
+        let d = scratch("input");
+        let llvm = stub_llvm(&d);
+        let hod = d.join("hod");
+        fake_hod(&hod, &d, then);
+        let flag = format!("--hod={}", hod.display());
+        let source = read(&d.join("plain.cpp"));
+        std::os::unix::fs::symlink("plain.cpp", d.join("a.o")).unwrap();
+        for env in [&[][..], &[("KILN_HOD_STRICT", "1")]] {
+            for route in [&["-fkiln-backend=llvm"][..], &["-fkiln-backend=hod", &flag]] {
+                let o = compile(&d, env, &[route, &[&llvm]].concat(), "plain.cpp", "a.o");
+                let err = text(&o.stderr);
+                assert_eq!(o.status.code(), Some(1), "{then}, {route:?}: {err}");
+                let want = "unable to open output file 'a.o': 'it is the input file plain.cpp'";
+                assert!(err.contains(want), "{then}, {route:?}: {err}");
+                assert!(is_link(&d.join("a.o")), "{then}, {route:?}");
+                assert!(read(&d.join("plain.cpp")) == source, "{then}, {route:?}");
+            }
+        }
+        assert!(!d.join("hod.args").exists() && !d.join("llvm.ran").exists(), "{then}");
+    }
+}
+
 /// `llc` opens the output and then fails, as on a bad `asm`: it removes
 /// the path, so the link itself, but has written to the file the link
 /// names. No object is left there either: not where the link names no

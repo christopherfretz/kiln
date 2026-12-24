@@ -1206,17 +1206,6 @@ pub(crate) fn produce(
     errors
 }
 
-/// Where the PCH of `input` goes: `-o`, unless a link follows
-/// (spec/driver.md "Precompiled headers").
-pub(crate) fn output_path(args: &Args, input: &Input, link_follows: bool) -> String {
-    let phase = Phase::of(args);
-    match &args.output {
-        Some(o) if !link_follows => o.clone(),
-        _ if args.is_header_input(input) || phase == Phase::Link => format!("{}.pch", input.path),
-        _ => codegen_cmd::default_output(&input.path, phase),
-    }
-}
-
 fn produce_one(
     args: &Args,
     tc: &Toolchain,
@@ -1246,7 +1235,11 @@ fn produce_one(
     check_args.pch.header_main = args.is_header_input(input);
     check_args.pch.producing = true;
     let stdin = None;
-    let out = output_path(args, input, link_follows);
+    let out = match &args.output {
+        Some(o) if !link_follows => o.clone(),
+        _ if args.is_header_input(input) || phase == Phase::Link => format!("{}.pch", input.path),
+        _ => codegen_cmd::default_output(&input.path, phase),
+    };
     // spec/driver.md "Time trace": the precompile job's trace (`Frontend`,
     // then `WriteAST`), named as clang's (`<-o or a>-<input>.json` when
     // the final phase is a link).
@@ -1282,10 +1275,7 @@ fn produce_one(
     let errors = write_pch(args, tc, input, std, r, snapshot, &out, diag_opts, io);
     if let Some(mut t) = trace.take() {
         t.failed = errors > 0;
-        if let Err((path, e)) = t.finish(&args.program) {
-            // clang: reported, the exit status unchanged.
-            report_output_error(diag_opts, &io.stderr, &path, &e);
-        }
+        return errors + u32::from(t.finish_or_report(args, diag_opts, &io.stderr));
     }
     errors
 }
@@ -1391,12 +1381,7 @@ fn write_pch(
         image_at: None,
     };
     let write_ast = kiln_source::trace::Scope::with_detail("WriteAST", || out.to_owned());
-    if let Err(err) = bmi::write_file(&args.fs_path(out), &rec.write()) {
-        let why = if err.kind() == std::io::ErrorKind::NotFound {
-            "No such file or directory".to_owned()
-        } else {
-            err.to_string()
-        };
+    if let Err(why) = crate::pp_cmd::write_file(args, out, &rec.write()) {
         report_output_error(diag_opts, &io.stderr, out, &why);
         return 1;
     }

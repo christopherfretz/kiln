@@ -25,6 +25,7 @@ use kiln_pp::bmi::UnitKind;
 use kiln_source::{SourceManager, Span};
 
 use crate::args::{Args, Lang, program_basename, valid_optional_triple_prefix};
+use crate::output_input::InputFiles;
 use crate::pp_cmd::Job;
 use crate::{Io, SharedWriter, deps, make_engine};
 
@@ -269,6 +270,9 @@ struct Results {
     rules: Vec<Rule>,
     /// `None` for a command whose scan failed (`"commands": []`).
     units: Vec<Option<FullCommand>>,
+    /// The input files of every command, which the scanner's own output
+    /// may not be.
+    input_files: InputFiles,
 }
 
 /// Runs the scanner: `words` is its argv without the program name.
@@ -352,7 +356,9 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
         Format::P1689 => p1689(results.rules),
         Format::Full => full(&results.units, flavour),
     };
-    if !out.is_empty() && !write_or_report(opts.output.as_deref(), &out, &mut io, prog) {
+    if !out.is_empty()
+        && !write_or_report(opts.output.as_deref(), &out, results.input_files, &mut io, prog)
+    {
         rc = 1;
     }
     rc
@@ -414,7 +420,8 @@ fn scan_command(
 
     let capture = Capture::default();
     let diags = SharedWriter::new(capture.clone());
-    let scanned = scan(&args, &c.words, diags);
+    let scanned = scan(&mut args, &c.words, diags);
+    results.input_files = results.input_files.and(&args.input_files);
     let text = String::from_utf8_lossy(&capture.0.lock().unwrap_or_else(PoisonError::into_inner))
         .into_owned();
     header(io, flavour, &name, &text);
@@ -557,8 +564,15 @@ fn context_hash(args: &[String], inputs: &[&str]) -> String {
 
 /// Writes `text` to `path` (standard output without one); false after
 /// reporting an error.
-fn write_or_report(path: Option<&str>, text: &str, io: &mut Io, prog: &str) -> bool {
-    match crate::write_output(&kiln_source::WorkDir::process(), path, text, &mut io.stdout) {
+fn write_or_report(
+    path: Option<&str>,
+    text: &str,
+    input_files: InputFiles,
+    io: &mut Io,
+    prog: &str,
+) -> bool {
+    let args = Args { input_files, ..Args::default() };
+    match crate::write_output(&args, path, text, &mut io.stdout) {
         Ok(()) => true,
         Err(e) => {
             let _ =
@@ -568,9 +582,9 @@ fn write_or_report(path: Option<&str>, text: &str, io: &mut Io, prog: &str) -> b
     }
 }
 
-/// Preprocesses the input of `args` with modules recorded; `None` after
-/// reporting an error to `diags`.
-fn scan(args: &Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned> {
+/// Preprocesses the input of `args` with modules recorded, and sets its
+/// input files; `None` after reporting an error to `diags`.
+fn scan(args: &mut Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned> {
     let mut diag_opts = DiagOptions::from_args(&args.diag_args);
     diag_opts.clang_compat = args.predef.clang_compat.major();
     // clang-scan-deps reports errors only (its scanner drops `#warning`).
@@ -587,6 +601,8 @@ fn scan(args: &Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned> {
         crate::emit_arg_error(e, &drv);
     }
     let tc = crate::toolchain_of(args, &drv);
+    args.input_files = InputFiles::of(args, &tc);
+    let args: &Args = args;
     let inputs: Vec<_> = args
         .inputs
         .iter()

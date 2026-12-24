@@ -1063,6 +1063,11 @@ pub struct Args {
     /// library entry's own ([`Args::resolve_work_dir`]); without either,
     /// the process's, nothing joined. Not a command-line option.
     pub work_dir: kiln_source::WorkDir,
+    /// The run's input files, which no output may be ([`Args::check_output`];
+    /// WP-6287). Set by the driver before its jobs; empty in a library
+    /// entry's job and in the build of a cached module, which write no
+    /// output of this command line. Not a command-line option.
+    pub input_files: crate::output_input::InputFiles,
     /// A library entry's job (spec/driver.md "Front-end library entry",
     /// spec/eval-session.md §2): nothing is written outside the call, and
     /// the `std` module cache is only read (a valid entry is used, no

@@ -55,6 +55,27 @@ impl Command {
         self
     }
 
+    /// The files the command writes under a name the driver gave it, as
+    /// its arguments name them (relative to [`Command::dir`]); an output
+    /// to standard output is none. Options the user passes through
+    /// (`-Wl,`, `-Wa,`) are the tool's own.
+    pub fn outputs(&self) -> Vec<&str> {
+        // The driver's `-o` follows every option passed through.
+        let named = self.args.iter().rposition(|a| a == "-o").and_then(|i| self.args.get(i + 1));
+        // `-` is standard output, except for a linker, which makes a file
+        // of that name.
+        let file = named.map(String::as_str).filter(|o| *o != "-" || self.tool == Tool::Linker);
+        match self.tool {
+            Tool::Opt | Tool::LlvmAs | Tool::Assembler | Tool::Linker => file.into_iter().collect(),
+            Tool::Llc | Tool::Hod => {
+                let dwo = self.args.iter().filter_map(|a| a.strip_prefix("-split-dwarf-output="));
+                file.into_iter().chain(dwo).collect()
+            }
+            // Compresses its one operand in place.
+            Tool::Objcopy => self.args.last().map(String::as_str).into_iter().collect(),
+        }
+    }
+
     /// The program as printed: its path, or its name when it was not found.
     pub fn program_text(&self) -> String {
         self.program
@@ -204,6 +225,26 @@ fn print_arg(s: &mut String, a: &str, quote: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the driver compares with its inputs before it starts a tool.
+    #[test]
+    fn outputs_are_the_names_the_driver_gives() {
+        let outputs = |tool: Tool, line: &str| -> Vec<String> {
+            let args = line.split(' ').map(str::to_owned).collect();
+            let c = Command { tool, program: None, args, missing_llvm: None, dir: None };
+            c.outputs().into_iter().map(str::to_owned).collect()
+        };
+        let dwo = "-split-dwarf-file=a.dwo -split-dwarf-output=b.dwo -o a.o -";
+        assert_eq!(outputs(Tool::Llc, dwo), ["a.o", "b.dwo"]);
+        assert_eq!(outputs(Tool::Hod, dwo), ["a.o", "b.dwo"]);
+        assert_eq!(outputs(Tool::Llc, "-split-dwarf-file=a.dwo -o a.s -"), ["a.s"]);
+        assert_eq!(outputs(Tool::Opt, "-S -o - -"), [""; 0]);
+        assert_eq!(outputs(Tool::LlvmAs, "-o a.bc -"), ["a.bc"]);
+        assert_eq!(outputs(Tool::Assembler, "-Xassembler -o -c x.s -o x.o"), ["x.o"]);
+        assert_eq!(outputs(Tool::Assembler, "-c x.s -o -"), [""; 0]);
+        assert_eq!(outputs(Tool::Linker, "a.o -o -"), ["-"]);
+        assert_eq!(outputs(Tool::Objcopy, "--compress-debug-sections=zlib a.o"), ["a.o"]);
+    }
 
     fn cmd(program: Option<&str>, args: &[&str]) -> Command {
         Command {

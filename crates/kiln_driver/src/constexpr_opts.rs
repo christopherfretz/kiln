@@ -30,6 +30,7 @@ use kiln_parse::ConstexprLimits;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::args::ArgError;
+use crate::output_input::InputFiles;
 
 /// The `-fconstexpr-*` options of a command line (the last of each wins).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -140,9 +141,11 @@ impl ConstexprOpts {
     /// `-fconstexpr-stats` summary of `oven` (the end of a translation
     /// unit whose main file is `main`), in that order, to `err` (the
     /// profile to its file if it names one; a write failure is an error
-    /// diagnostic), after flushing `engine`. Nothing without the flags.
+    /// diagnostic, and so is a file that is one of `inputs`), after
+    /// flushing `engine`. Nothing without the flags.
     pub fn write_profile(
         &self,
+        inputs: &InputFiles,
         oven: &Oven,
         ast: &Ast,
         sm: &SourceManager,
@@ -174,10 +177,14 @@ impl ConstexprOpts {
             let text = rows.render(name, RenderOptions { json, limit }, &loc);
             match out {
                 ProfileOut::File(path) => {
-                    if let Err(e) = std::fs::write(sm.work_dir().join_str(path), text) {
+                    let file = sm.work_dir().join_str(path);
+                    if let Err(e) = inputs
+                        .check(&file)
+                        .and_then(|()| std::fs::write(&file, text).map_err(|e| e.to_string()))
+                    {
                         Diag::new(DiagId::drv_cannot_open_output, Span::INVALID)
                             .arg(path)
-                            .arg(e.to_string())
+                            .arg(e)
                             .emit(engine);
                     }
                 }
@@ -202,19 +209,25 @@ impl ConstexprOpts {
     }
 
     /// Writes the report of `oven` (the end of a translation unit) if one
-    /// was asked for; a write failure is an error diagnostic.
-    pub fn write_report(&self, oven: &Oven, sm: &SourceManager, engine: &DiagEngine<'_>) {
+    /// was asked for; a write failure, or a file that is one of `inputs`,
+    /// is an error diagnostic.
+    pub fn write_report(
+        &self,
+        inputs: &InputFiles,
+        oven: &Oven,
+        sm: &SourceManager,
+        engine: &DiagEngine<'_>,
+    ) {
         let Some(path) = &self.report else { return };
         let loc = |l: Loc| {
             let p = sm.presumed_line_col(l)?;
             Some(format!("{}:{}:{}", p.file_name, p.line, p.col))
         };
-        if let Err(e) = kiln_oven::report::write(oven.stats(), &loc, &sm.work_dir().join_str(path))
-        {
-            Diag::new(DiagId::drv_cannot_open_output, Span::INVALID)
-                .arg(path)
-                .arg(e.to_string())
-                .emit(engine);
+        let file = sm.work_dir().join_str(path);
+        if let Err(e) = inputs.check(&file).and_then(|()| {
+            kiln_oven::report::write(oven.stats(), &loc, &file).map_err(|e| e.to_string())
+        }) {
+            Diag::new(DiagId::drv_cannot_open_output, Span::INVALID).arg(path).arg(e).emit(engine);
         }
     }
 }

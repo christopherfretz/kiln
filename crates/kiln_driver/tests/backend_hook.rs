@@ -482,6 +482,30 @@ fn special_files_at_the_output_path_stay() {
     }
 }
 
+/// WP-6287: an `-o` that is the input, through a link, is an error on
+/// every way out of the back end, and the source is neither written nor
+/// emptied: a back end that fails has not come to its output yet.
+#[test]
+fn an_input_at_the_output_path_is_never_touched() {
+    let d = scratch("input");
+    let llvm = stub_llvm(&d);
+    let source = read(&d.join("plain.cpp"));
+    std::os::unix::fs::symlink("plain.cpp", d.join("a.o")).unwrap();
+    for fake in ["take", "decline", "fail", "panic"] {
+        for strict in [&[][..], &[("KILN_HOD_STRICT", "1")]] {
+            let run = ["-c", "-fkiln-backend=hod", &llvm, "plain.cpp", "-o", "a.o"];
+            let o = wrap(&d, fake, strict, &[&run]);
+            let err = text(&o.stderr);
+            assert_eq!(o.status.code(), Some(1), "{fake}, {strict:?}: {err}");
+            let failed = matches!(fake, "fail" | "panic") && !strict.is_empty();
+            let want = "unable to open output file 'a.o': 'it is the input file plain.cpp'";
+            assert_eq!(err.contains(want), !failed, "{fake}, {strict:?}: {err}");
+            assert!(is_link(&d.join("a.o")), "{fake}, {strict:?}");
+            assert!(read(&d.join("plain.cpp")) == source, "{fake}, {strict:?}");
+        }
+    }
+}
+
 /// The input fails in the fallback (`opt`, or `llc` before or after it
 /// opened the output): after a decline the earlier object stays, as on
 /// the default route; after a failure or a panic none is left, and the

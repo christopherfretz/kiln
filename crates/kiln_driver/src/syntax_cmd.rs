@@ -382,7 +382,7 @@ impl SyntaxJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
-            discard_check: a.discard_check.clone(),
+            discard_check: a.discard_check(),
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
             odr_uses: a.records_odr_uses(),
@@ -730,9 +730,18 @@ impl SyntaxJob<'_> {
         result.dep_list = deps;
         job.write_image_reports(sm, tu.image_census.as_ref(), engine);
         if !entry {
-            a.constexpr.write_report(&tu.oven, sm, engine);
+            a.report_discard_log(engine);
+            a.constexpr.write_report(&a.input_files, &tu.oven, sm, engine);
             let mut err = job.stderr.clone();
-            a.constexpr.write_profile(&tu.oven, &tu.ast, sm, main_id, engine, &mut err);
+            a.constexpr.write_profile(
+                &a.input_files,
+                &tu.oven,
+                &tu.ast,
+                sm,
+                main_id,
+                engine,
+                &mut err,
+            );
         }
         if !tu.inst_report.is_empty() {
             engine.flush();

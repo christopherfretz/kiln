@@ -3761,7 +3761,8 @@ dot in a directory is not one; a name with none gets `.json`). A trace
 that cannot be written is `unable to open output file '<path>': '<os
 error>'`, as clang's (an error line), and the exit status is unchanged:
 0 when the compile succeeded, the output written (clang 19 and 22;
-WP-1128).
+WP-1128). A trace that is an input of the run is not written, and the exit
+status is 1 ("Output, diagnostics, exit status").
 
 **Format.** `{"traceEvents":[...],"beginningOfTime":N}` (N: the start, µs
 since the Unix epoch). Events, in clang's order: the complete events
@@ -4196,7 +4197,8 @@ failure. The file is opened in append mode and the line written with a
 single `write` of at most 4096 bytes, so the lines of concurrent kiln
 processes (a parallel build sharing one log) never interleave; a line
 whose input path would exceed the bound has the path cut and
-`"truncated":true`. A log that cannot be opened or written is ignored:
+`"truncated":true`. A log that cannot be opened or written, or that is an
+input of the run, is ignored:
 the variable never changes an output, the tools run or the exit status.
 Off, it costs one environment lookup per run: no phase sums, no walk of
 the IR.
@@ -4390,17 +4392,29 @@ its functions to bytecode.
 - An output that cannot be opened reports
   `unable to open output file '<f>': '<reason>'`.
 - An output that is one of the run's input files, by its name, through
-  symbolic links or as a hard link, is an error before any output is
-  opened, and nothing is written (WP-6019): `unable to open output file
-  '<f>': 'it is the input file <input>'`. This holds for every output a job
-  writes, named (`-o`, `-MF`, `-MJ`, `-fmodule-output=`, `-ftime-trace=`,
+  symbolic links or as a hard link, is an error (WP-6019, WP-6287): `unable
+  to open output file '<f>': 'it is the input file <input>'`, with exit
+  status 1, and the input is never written. Each output is checked when the
+  job is about to open it, under the path it opens, and before a tool that
+  writes it is started (hod, `opt`, `llc`, the assembler, the linker). So an
+  output that no job writes is never an error, whatever its name (a `-MF`
+  without `-MD`, the module file of a unit that is no interface, everything
+  under `-###`), and outputs that were written before, by an earlier job of
+  the command or by the same one, are there and complete. A link is not run
+  after such an error. This holds for every output a job writes, named
+  (`-o`, `-MF`, `-MJ`, `-fmodule-output=`, `-ftime-trace=`,
   `-fconstexpr-report=`, `-fconstexpr-profile=`) or by default (`x.o`,
-  `x.pcm`, `x.d`, `a.out`, ...), and under `-###` too. Only regular files
-  count: `-x c++ /dev/null -o /dev/null` works. The inputs are the command
-  line's input files, with a `-fmodule-header=user|system` header as it is
-  found; included headers, `-include` files, imported module files and
-  standard input are not compared. clang overwrites the input; g++ has the
-  error for `-o` (`tests/output_paths.rs`).
+  `x.pcm`, `x.d`, `x.json`, `x.dwo`, `x.gcno`, `a.out`, ...). A trace that
+  is an input is an error too, unlike one that cannot be opened. Only
+  regular files count: `-x c++ /dev/null -o /dev/null` works. The inputs are
+  the command line's input files, with a `-fmodule-header=user|system`
+  header as it is found; included headers, `-include` files, imported module
+  files, standard input and what only the linker reads (`-l`, `-T`, `-Wl,`)
+  are not compared. Nor are outputs that kiln does not name: those of
+  options passed through to a tool (`-Wl,-Map=<f>`, `-Wa,-MD,<f>`).
+  `kiln-scan-deps` compares its `-o` and a scanned command's `-MF` file with
+  the inputs of the scanned commands. clang overwrites the input; g++ has
+  the error for `-o` (`tests/output_paths.rs`).
 - `-fsyntax-only` leaves the `-o` path alone, as clang: nothing is opened,
   created or cut (WP-6019; before, the file was made empty). Two cases
   have text for `-o` and write there, with the error above when it is an

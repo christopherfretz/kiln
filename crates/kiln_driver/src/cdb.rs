@@ -47,6 +47,10 @@ pub(crate) fn write(
     if args.print_commands {
         return true;
     }
+    if let Err(why) = args.check_output(path) {
+        Diag::new(DiagId::drv_cannot_open_output, Span::INVALID).arg(path).arg(why).emit(drv);
+        return false;
+    }
     let text = fragment(args, tc, jobs);
     // `-MJ -` is a file named `-`, as clang's.
     let r = std::fs::write(args.fs_path(path), &text).map_err(|e| {

@@ -918,9 +918,29 @@ impl Job<'_> {
         fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
     }
 
-    /// Where this job's module file goes ([`module_output_path`]).
+    /// Where this job's module file goes (spec/modules.md §11.6):
+    /// `--precompile`'s `-o` or `<stem>.pcm`; `-fmodule-output=<path>`;
+    /// for `-fmodule-output`, the `-c` object's path with `.pcm`, else
+    /// `<stem>.pcm`. `None` when no module file is requested.
     pub(crate) fn module_output_path(&self) -> Option<String> {
-        module_output_path(self.args, self.path)
+        let a = self.args;
+        let stem = || module_file_stem(self.path);
+        if a.action == crate::args::Action::Precompile {
+            return Some(precompile_output(a, self.path));
+        }
+        if !matches!(a.action, crate::args::Action::Compile | crate::args::Action::Link) {
+            return None;
+        }
+        match &a.module_output {
+            None => None,
+            Some((_, Some(p))) => Some(p.clone()),
+            Some((_, None)) => Some(match (&a.output, a.action) {
+                (Some(o), crate::args::Action::Compile) => {
+                    Path::new(o).with_extension("pcm").display().to_string()
+                }
+                _ => stem(),
+            }),
+        }
     }
 
     /// With `-v`, one note per imported module file that holds a
@@ -1108,12 +1128,7 @@ impl Job<'_> {
         let _write_ast = kiln_source::trace::Scope::with_detail("WriteAST", || out.clone());
         let bytes = bmi::write(&capsule);
         drop(capsule);
-        if let Err(e) = bmi::write_file(&a.fs_path(&out), &bytes) {
-            let why = if e.kind() == std::io::ErrorKind::NotFound {
-                "No such file or directory".to_owned()
-            } else {
-                e.to_string()
-            };
+        if let Err(why) = write_file(a, &out, &bytes) {
             Diag::new(DiagId::drv_cannot_open_output, Span::INVALID)
                 .arg(&out)
                 .arg(why)
@@ -1336,28 +1351,17 @@ pub(crate) fn module_header_path(
     resolve_module_header(args, list, &sm, name, angled)?.path
 }
 
-/// Where the module file of the job of `path` goes (spec/modules.md
-/// §11.6): `--precompile`'s `-o` or `<stem>.pcm`; `-fmodule-output=<path>`;
-/// for `-fmodule-output`, the `-c` object's path with `.pcm`, else
-/// `<stem>.pcm`. `None` when no module file is requested.
-pub(crate) fn module_output_path(a: &Args, path: &str) -> Option<String> {
-    let stem = || module_file_stem(path);
-    if a.action == crate::args::Action::Precompile {
-        return Some(precompile_output(a, path));
-    }
-    if !matches!(a.action, crate::args::Action::Compile | crate::args::Action::Link) {
-        return None;
-    }
-    match &a.module_output {
-        None => None,
-        Some((_, Some(p))) => Some(p.clone()),
-        Some((_, None)) => Some(match (&a.output, a.action) {
-            (Some(o), crate::args::Action::Compile) => {
-                Path::new(o).with_extension("pcm").display().to_string()
-            }
-            _ => stem(),
-        }),
-    }
+/// Writes a module file or precompiled header to `out`
+/// ([`bmi::write_file`]); an error if that is an input.
+pub(crate) fn write_file(args: &Args, out: &str, bytes: &[u8]) -> Result<(), String> {
+    args.check_output(out)?;
+    bmi::write_file(&args.fs_path(out), bytes).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "No such file or directory".to_owned()
+        } else {
+            e.to_string()
+        }
+    })
 }
 
 /// The module file `--precompile` writes for `path`: `-o`, else

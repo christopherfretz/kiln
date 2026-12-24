@@ -130,11 +130,16 @@ fn check(k: &Kind, bytes: &[u8]) {
     assert!(!bytes.is_empty() && holds, "{}: {} bytes", k.name, bytes.len());
 }
 
-fn kinds() -> impl Iterator<Item = &'static Kind> {
+fn tools() -> bool {
     let tools = have("llc-19") && have("opt-19") && have("clang++-19");
     if !tools {
         eprintln!("skipping the outputs of LLVM's tools: llc-19 / opt-19 / clang++-19 not found");
     }
+    tools
+}
+
+fn kinds() -> impl Iterator<Item = &'static Kind> {
+    let tools = tools();
     KINDS.iter().filter(move |k| tools || !k.tools)
 }
 
@@ -379,8 +384,18 @@ fn tree(d: &Path) -> Vec<(String, Vec<u8>)> {
     all
 }
 
-/// `run` is refused because `out` is the input file `input`, and nothing
-/// in `d` has changed.
+/// Every file of `before` is still in `d`, unchanged; new ones may be
+/// there.
+#[track_caller]
+fn kept(d: &Path, before: &[(String, Vec<u8>)], what: &str) {
+    let now = tree(d);
+    for old in before {
+        assert!(now.contains(old), "{what}: {} changed", old.0);
+    }
+}
+
+/// `run` is refused because `out` is the input file `input`, and no file
+/// that was in `d` has changed; another output of the run may be new.
 #[track_caller]
 fn refused(d: &Path, what: &str, out: &str, input: &str, run: impl FnOnce() -> Output) {
     let before = tree(d);
@@ -389,7 +404,7 @@ fn refused(d: &Path, what: &str, out: &str, input: &str, run: impl FnOnce() -> O
     assert_eq!(o.status.code(), Some(1), "{what}: {err}");
     let want = format!("unable to open output file '{out}': 'it is the input file {input}'");
     assert!(err.contains(&want), "{what}: {err}");
-    assert!(tree(d) == before, "{what}: a file changed: {err}");
+    kept(d, &before, what);
 }
 
 /// Each kind of output given the job's own input: by its name, through a
@@ -436,8 +451,6 @@ fn every_way_to_name_an_input_as_an_output_is_an_error() {
         ("d.dwo", "d.dwo", "d.dwo", &["-c", "-g", "-gsplit-dwarf", "-x", "c++", "d.dwo"]),
         ("d.json", "d.json", "d.json", &["-c", "-ftime-trace", "-x", "c++", "d.json"]),
         ("d.gcno", "/d.gcno", "d.gcno", &["-c", "--coverage", "-x", "c++", "d.gcno"]),
-        ("d.pcm", "d.pcm", "d.pcm", &["-std=c++20", "--precompile", "-x", "c++-module", "d.pcm"]),
-        ("d.pcm", "d.pcm", "d.pcm", &["-std=c++20", "-c", "-fmodule-output", "-x", "c++-module", "d.pcm"]),
         ("h.h", "h.h", "h.h", &["-std=c++20", "-x", "c++-header-unit-header", "h.h", "-o", "h.h"]),
         ("h.h", "h.h", "h.h", &["-std=c++20", "-fmodule-header", "h.h", "-o", "h.h"]),
         ("inc/i.h", "inc/i.h", "inc/i.h", &["-std=c++20", "-Iinc", "-x", "c++-user-header", "i.h", "-o", "inc/i.h"]),
@@ -448,7 +461,9 @@ fn every_way_to_name_an_input_as_an_output_is_an_error() {
         let d = scratch::scratch("out-input-forms");
         sources(&d);
         std::fs::create_dir(d.join("inc")).unwrap();
-        std::fs::write(d.join(file), CXX).unwrap();
+        // A header unit defines no function that is not inline.
+        let text = if file.ends_with(".h") { "int f(int x);\n" } else { CXX };
+        std::fs::write(d.join(file), text).unwrap();
         // The notes file is absolute.
         let abs = d.join(file).display().to_string();
         let out = if out.starts_with('/') { &abs } else { *out };
@@ -543,11 +558,23 @@ fn a_failed_write_leaves_no_part_of_a_file() {
         assert!(is_link(&d.join("T")), "{}", k.name);
         assert!(!d.join("new").exists(), "{}: a part of the file is left", k.name);
 
+        // Through two links: the file goes, not the second link.
+        symlink("second", d.join("C")).unwrap();
+        symlink("new", d.join("second")).unwrap();
+        limited("C");
+        assert!(is_link(&d.join("C")) && is_link(&d.join("second")), "{}", k.name);
+        assert!(!d.join("new").exists(), "{}: a part of the file is left", k.name);
+
         let long = "n".repeat(255);
         std::fs::write(d.join(&long), "OLD").unwrap();
         symlink(&long, d.join("L")).unwrap();
         limited("L");
         assert!(is_link(&d.join("L")), "{}", k.name);
+        assert_eq!(std::fs::read(d.join(&long)).unwrap(), b"", "{}", k.name);
+        std::fs::write(d.join(&long), "OLD").unwrap();
+        symlink("L", d.join("L2")).unwrap();
+        limited("L2");
+        assert!(is_link(&d.join("L")) && is_link(&d.join("L2")), "{}", k.name);
         assert_eq!(std::fs::read(d.join(&long)).unwrap(), b"", "{}", k.name);
 
         let dir = d.join("read-only");
@@ -596,4 +623,200 @@ fn a_syntax_check_does_not_touch_the_output_path() {
     assert!(dump.contains("FunctionDecl"), "{dump}");
     kiln(&["p.S", "-o", "new"]);
     assert!(std::fs::read_to_string(d.join("new")).unwrap().contains(".long 1"));
+}
+
+/// The files of the tests below: [`sources`], a module with its unit, the
+/// object of an empty `main`, and `links` (name, the file it names).
+fn linked(what: &str, links: &[(&str, &str)]) -> scratch::ScratchDir {
+    let d = scratch::scratch(what);
+    sources(&d);
+    for (name, text) in [
+        ("b.cpp", "int main() { return 0; }\n"),
+        ("m.cpp", "module m;\nint impl() { return g(); }\nint main() { return impl() - 1; }\n"),
+        ("p.S", "#define X 1\n.long X\n"),
+        ("q.o", ".long 1\n"),
+        ("d.gcno", "int f(int x) { return x + 1; }\n"),
+    ] {
+        std::fs::write(d.join(name), text).unwrap();
+    }
+    for dir in ["quote", "angle"] {
+        std::fs::create_dir(d.join(dir)).unwrap();
+        std::fs::write(d.join(dir).join("i.h"), format!("int {dir}();\n")).unwrap();
+    }
+    for (name, to) in links {
+        symlink(to, d.join(name)).unwrap();
+    }
+    d
+}
+
+/// The names between spaces.
+fn words(line: &str) -> Vec<&str> {
+    line.split_whitespace().collect()
+}
+
+/// An input at a name the command does not write is no error, whatever
+/// other command would write it: the input stays, the exit status is 0
+/// (WP-6287: each of these was refused, or a list of the outputs made
+/// beforehand could refuse it).
+#[test]
+fn an_input_at_a_name_nothing_writes_is_no_error() {
+    // (what runs LLVM's tools, the link and the file it names, the command)
+    #[rustfmt::skip]
+    let forms: &[(bool, &[(&str, &str)], &str)] = &[
+        // No module file for a unit that is no interface.
+        (true, &[], "-std=c++20 -fmodule-output -fmodule-file=m=m.pcm m.cpp m.pcm -o app"),
+        (true, &[], "-std=c++20 -c -fmodule-output -fmodule-file=m=m.pcm m.cpp m.pcm"),
+        (true, &[], "-std=c++20 -fmodule-output=m.pcm -fmodule-file=m=m.pcm m.cpp m.pcm -o app"),
+        (true, &[("a.pcm", "a.cpp")], "-std=c++20 -c -fmodule-output a.cpp"),
+        // The object of an assembly input, not the bitcode or module name.
+        (true, &[("p.bc", "p.S")], "-c -emit-llvm p.S"),
+        (true, &[("p.pcm", "p.S")], "-std=c++20 --precompile p.S"),
+        // No dependency file, trace or split debug information.
+        (true, &[("s.d", "s.s")], "-c -MD s.s"),
+        (true, &[("s.json", "s.s"), ("s.dwo", "s.s")], "-c -g -gsplit-dwarf -ftime-trace s.s"),
+        (true, &[("a.dwo", "a.cpp")], "-S -g -gsplit-dwarf a.cpp"),
+        (true, &[("a.gcno", "a.cpp")], "-c a.cpp"),
+        (true, &[("a.gcno", "a.cpp")], "-c --coverage -Xclang -disable-llvm-passes a.cpp"),
+        // A link's object is a temporary; only a link writes a.out.
+        (true, &[("b.o", "b.cpp")], "b.cpp -o app"),
+        (false, &[("a.out", "h.h")], "h.h"),
+        (true, &[("a.out", "a.cpp")], "-c a.cpp"),
+        // A header unit is made only by a compile.
+        (false, &[("h.pcm", "h.h")], "-std=c++20 -E -x c++-header-unit-header h.h"),
+        // Named after `-o`, not after the input; `-MF` before `-o`.
+        (false, &[("a.json", "a.cpp")], "-E -ftime-trace a.cpp -o x.i"),
+        (false, &[("y", "a.cpp")], "-M -MF x.d a.cpp -o y"),
+        // Standard output.
+        (false, &[("-", "a.cpp")], "-E a.cpp -o -"),
+        (false, &[("-", "a.cpp")], "-M a.cpp -MF -"),
+        (true, &[("-", "a.cpp")], "-c a.cpp -o -"),
+        (false, &[], "-fsyntax-only s.s -o s.s"),
+        (false, &[], "-fsyntax-only a.cpp s.s -o s.s"),
+        // The other header of the name.
+        (false, &[], "-std=c++20 -iquote quote -Iangle -x c++-user-header i.h -o angle/i.h"),
+        (false, &[], "-std=c++20 -iquote quote -Iangle -x c++-system-header i.h -o quote/i.h"),
+        // Nothing runs.
+        (true, &[], "-### -c a.cpp -o a.cpp"),
+    ];
+    let tools = tools();
+    for (tool, links, line) in forms.iter().filter(|(t, ..)| tools || !t) {
+        let d = linked("out-not-written", links);
+        let kiln = |line: &str| {
+            let o = output(in_dir(Command::new(kilnpp()), &d).args(words(line)));
+            let err = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert!(o.status.success(), "{line} (tools: {tool}): {err}");
+            assert!(!err.contains("it is the input file"), "{line}: {err}");
+        };
+        kiln("-std=c++20 --precompile m.cppm -o m.pcm");
+        let mut before = tree(&d);
+        // The one output named is the header that is no input.
+        before.retain(|(name, _)| !line.ends_with(&format!("-o {name}")) || !name.ends_with(".h"));
+        kiln(line);
+        kept(&d, &before, line);
+    }
+    // No notes are asked for. `opt` fails here for another reason, with
+    // no link too.
+    if tools {
+        let d = linked("out-not-written", &[("a.gcno", "a.cpp")]);
+        let before = tree(&d);
+        let o = output(in_dir(Command::new(kilnpp()), &d).args(["-c", "-fprofile-arcs", "a.cpp"]));
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!err.contains("it is the input file"), "{err}");
+        kept(&d, &before, "-fprofile-arcs");
+    }
+}
+
+/// An input at the name the job really writes is refused, also where that
+/// is not the usual name of such an output; every other output of the
+/// command is whole.
+#[test]
+fn an_input_at_the_name_a_job_writes_is_an_error() {
+    // (runs LLVM's tools, the links, the output and the input as reported,
+    // the command, the new files)
+    #[rustfmt::skip]
+    let forms: &[(bool, &[(&str, &str)], &str, &str, &str, &[&str])] = &[
+        // The object of an assembly input under -emit-llvm.
+        (true, &[], "q.o", "q.o", "-c -emit-llvm -x assembler q.o", &[]),
+        (true, &[], "q.o", "q.o", "-c -emit-llvm -x assembler-with-cpp q.o", &[]),
+        (true, &[("p.o", "p.S")], "p.o", "p.S", "-c -emit-llvm p.S", &[]),
+        (true, &[("p.o", "p.S")], "p.o", "p.S", "-c -flto p.S", &[]),
+        (true, &[("s.o", "s.s")], "s.o", "s.s", "-c a.cpp s.s", &["a.o"]),
+        // Preprocessed text goes to standard output, and its trace to `-.json`.
+        (false, &[("-.json", "p.S")], "-.json", "p.S", "-std=c++20 --precompile -ftime-trace p.S", &[]),
+        (false, &[("-.json", "a.cpp")], "-.json", "a.cpp", "-E -ftime-trace a.cpp", &[]),
+        (false, &[("x.json", "a.cpp")], "x.json", "a.cpp", "-E -ftime-trace a.cpp -o x.i", &["x.i"]),
+        (true, &[("a.json", "a.cpp")], "a.json", "a.cpp", "-c -ftime-trace a.cpp", &["a.o"]),
+        (true, &[("app-b.json", "b.cpp")], "app-b.json", "b.cpp", "-ftime-trace b.cpp -o app", &[]),
+        (false, &[("h.h.pch-h.json", "h.h")], "h.h.pch-h.json", "h.h", "-x c++-header -ftime-trace h.h -o h.h.pch", &["h.h.pch"]),
+        (false, &[("x.d", "a.cpp")], "x.d", "a.cpp", "-M -MF x.d a.cpp -o y", &[]),
+        (false, &[("x.d", "a.cpp")], "x.d", "a.cpp", "-E -MD -MF x.d a.cpp -o x.i", &["x.i"]),
+        (false, &[("x.d", "p.S")], "x.d", "p.S", "-S -MD -MF x.d p.S -o p.i", &["p.i"]),
+        (false, &[("x.d", "h.h")], "x.d", "h.h", "-MD -MF x.d h.h -o h.pch", &["h.pch"]),
+        // Files named `-`.
+        (false, &[("-", "a.cpp")], "-", "a.cpp", "-S -emit-llvm a.cpp -MJ -", &[]),
+        (true, &[("-", "a.cpp")], "-", "a.cpp", "a.cpp b.cpp -o -", &[]),
+        // A second job; the first one's outputs are whole.
+        (false, &[("b.ll", "a.cpp")], "b.ll", "a.cpp", "-S -emit-llvm a.cpp b.cpp", &["a.ll"]),
+        (true, &[("b.o", "a.cpp")], "b.o", "a.cpp", "-c a.cpp b.cpp", &["a.o"]),
+        // The input of another group of jobs.
+        (false, &[("h.pcm", "a.cpp")], "h.pcm", "a.cpp", "-std=c++20 -fmodule-header h.h a.cpp", &[]),
+        // After a header that is not found.
+        (false, &[("h.pcm", "h.h")], "h.pcm", "h.h", "-std=c++20 -c -x c++-user-header none.h -x c++-header-unit-header h.h", &[]),
+        // The header its job finds.
+        (false, &[], "quote/i.h", "quote/i.h", "-std=c++20 -iquote quote -Iangle -x c++-user-header i.h -o quote/i.h", &[]),
+        (false, &[], "angle/i.h", "angle/i.h", "-std=c++20 -iquote quote -Iangle -x c++-system-header i.h -o angle/i.h", &[]),
+        // Written by `llc` and by `opt`, beside the object.
+        (true, &[("a.dwo", "a.cpp")], "a.dwo", "a.cpp", "-c -g -gsplit-dwarf a.cpp", &[]),
+        (true, &[("app-b.dwo", "b.cpp")], "app-b.dwo", "b.cpp", "-g -gsplit-dwarf b.cpp -o app", &[]),
+        (true, &[], "/d.gcno", "d.gcno", "-S -emit-llvm -fprofile-arcs -ftest-coverage -x c++ d.gcno", &[]),
+        (true, &[("a.o", "a.cpp")], "a.o", "a.cpp", "-c -g -gz a.cpp", &[]),
+        (true, &[("a.bc", "a.cpp")], "a.bc", "a.cpp", "-c -emit-llvm a.cpp", &[]),
+        (true, &[("a.o", "a.cpp")], "a.o", "a.cpp", "-c -flto a.cpp", &[]),
+        (true, &[("a.o", "a.cpp")], "a.o", "a.cpp", "-c -flto=thin -Xclang -disable-llvm-passes a.cpp", &[]),
+        // kiln's own switch for its tests.
+        (false, &[("T", "a.cpp")], "T", "a.cpp", "-S -emit-llvm -fkiln-discard-trials-log=T a.cpp", &[]),
+        (false, &[("T", "a.cpp")], "T", "a.cpp", "-fsyntax-only -fkiln-discard-trials-log=T a.cpp", &[]),
+        (false, &[("T", "a.cpp")], "T", "a.cpp", "-fsyntax-only -fconstexpr-report=T a.cpp", &[]),
+        (false, &[("T", "a.cpp")], "T", "a.cpp", "-fsyntax-only -fconstexpr-profile=T a.cpp", &[]),
+    ];
+    let tools = tools();
+    for (_, links, out, input, line, made) in forms.iter().filter(|f| tools || !f.0) {
+        let d = linked("out-written", links);
+        // The notes file is absolute.
+        let abs = d.join(input).display().to_string();
+        let out = if out.starts_with('/') { &abs } else { *out };
+        refused(&d, line, out, input, || {
+            output(in_dir(Command::new(kilnpp()), &d).args(words(line)))
+        });
+        for file in *made {
+            let size = std::fs::metadata(d.join(file)).map_or(0, |m| m.len());
+            assert!(size > 0, "{line}: no {file}");
+        }
+    }
+}
+
+/// Files that are no output of a command line, whose failure is never an
+/// error: the statistics log leaves an input alone. The scanner's outputs
+/// are held against the inputs of the commands it scans.
+#[test]
+fn the_statistics_log_and_the_scanner_leave_an_input_alone() {
+    let d = linked("out-aside", &[("T", "a.cpp")]);
+    let before = tree(&d);
+    let mut c = in_dir(Command::new(kilnpp()), &d);
+    c.args(["-S", "-emit-llvm", "a.cpp"]).env("KILN_STATS_LOG", d.join("T"));
+    let o = output(&mut c);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    kept(&d, &before, "statistics log");
+    let scan = kilnpp().with_file_name("kiln-scan-deps");
+    for (line, want) in [
+        ("-- kiln++ -c a.cpp -MD -MF T", "unable to open output file 'T'"),
+        ("-o T -- kiln++ -c a.cpp", "cannot open 'T'"),
+        ("-format=p1689 -o T -- kiln++ -c a.cpp", "cannot open 'T'"),
+    ] {
+        let o = output(in_dir(Command::new(&scan), &d).args(words(line)));
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{line}: {err}");
+        assert!(err.contains(want) && err.contains("it is the input file a.cpp"), "{line}: {err}");
+        kept(&d, &before, line);
+    }
 }
