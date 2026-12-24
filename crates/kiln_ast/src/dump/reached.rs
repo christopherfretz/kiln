@@ -323,6 +323,11 @@ impl Walk<'_, '_> {
             ExprKind::ConceptSpecializationExpr => exprs
                 .concept_spec_args(e)
                 .is_none_or(|l| ast.types.args(l).iter().any(|&a| self.arg(a))),
+            // Its requirements are children; what a substituted one checked
+            // was not kept.
+            ExprKind::RequiresExpr => {
+                ast.requires_of(e).is_none_or(|r| ast.templates.requirements(r).is_empty())
+            }
             // The argument or the member initializer is the child, once it
             // was built.
             ExprKind::CXXDefaultArgExpr => ast.default_arg_expr(e).is_none(),
@@ -377,7 +382,6 @@ impl Walk<'_, '_> {
             | ExprKind::CXXThrowExpr
             | ExprKind::CXXNoexceptExpr
             | ExprKind::ExpressionTraitExpr
-            | ExprKind::RequiresExpr
             | ExprKind::ConstantExpr
             | ExprKind::StmtExpr
             | ExprKind::ChooseExpr
@@ -625,8 +629,10 @@ impl Walk<'_, '_> {
                 let pattern = ast.template_info(d).and_then(|t| t.pattern);
                 pattern.is_none_or(|p| ast.definition(p).is_some_and(|x| self.late.decl(x)))
             }
-            // Defined where it is declared, or built in.
-            DeclKind::TypeAliasTemplate | DeclKind::Concept | DeclKind::BuiltinTemplate => false,
+            // Built into the language.
+            DeclKind::BuiltinTemplate => false,
+            // What its pattern names is not followed.
+            DeclKind::TypeAliasTemplate | DeclKind::Concept => true,
             // Patterns, and what no expression names.
             DeclKind::TranslationUnit
             | DeclKind::Namespace

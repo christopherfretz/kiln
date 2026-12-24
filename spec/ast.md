@@ -29819,7 +29819,9 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     declaration, type, template argument or value only by an arm of its own
     (`kiln_ast` `dump/reached.rs`), and every other kind marks: a
     reflection (its queries are not followed), a pack or a dependent
-    expression, a coroutine, inline assembly, the address of a label.
+    expression, a coroutine, inline assembly, a stored address of a label, an
+    alias template or a concept as a template argument, a
+    requires-expression that was substituted (what it checked is not kept).
     So do more than 200000 nodes and a use in a member function's body that reaches the
     body of a member function written after it, although the first point
     is after the class.
@@ -29828,7 +29830,8 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     argument-dependent lookup names: `template <class T> int v =
     pick<T>();`, where the constraint of one `pick` asks for the size of
     a class completed after the first use of `v<int>`, is 2 in clang and
-    kiln and 1 in g++, unmarked. Nor a class or function specialization
+    kiln and 1 in g++, unmarked; so is a partial specialization whose
+    arguments match only then (`mark_not_seen_partial`). Nor a class or function specialization
     that something else instantiated first, after that point: what
     argument-dependent lookup found for its choice is kept with the
     specialization, not for its later uses (WP-6112;
