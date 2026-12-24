@@ -3759,6 +3759,7 @@ mod tests {
     fn rows_on_resolved_names_need_a_member_access_in_the_region() {
         use crate::written_refs::RegionPart::{BaseClause, ParamType, ReturnType};
         use NameIs::{Dependent, Dtor, Member, Resolved};
+        type Spans = &'static [(u32, u32, crate::written_refs::RegionPart)];
         let ret = |hi| (0, hi, ReturnType);
         // `t.A::m`.
         let am = [Name("A", None, Resolved), Name("m", Some(0), Member)];
@@ -3784,7 +3785,6 @@ mod tests {
         }
         // Where the entry and the member are written; `Q` is a name after them.
         let am_q = [am[0], am[1], Name("Q", None, Dependent)];
-        type Spans = &'static [(u32, u32, crate::written_refs::RegionPart)];
         let places: [(&str, Spans); 6] = [
             ("both outside", &[(2, 3, ReturnType)]),
             (

@@ -26643,7 +26643,6 @@ mod tests {
                 tu,
                 &[span(a, p, RegionPart::ParamType), span(n, d, RegionPart::ReturnType)],
             );
-            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
             let rows = [a, m, p, q, n, b, d, c, x].map(|entry| SubstRef {
                 entry,
                 entity: None,
@@ -26660,44 +26659,31 @@ mod tests {
             let own = SubstRef { entity: Some(tu), flags: 0, ..rows[0] };
             let rows = [&rows[..], &[own]].concat();
             s.set_verify_written_substitutions(true);
-            let _ = s.ast.written_refs.commit_subst_with_account(
-                SubstKind::Deduction,
-                SubstOutcome::Failed,
-                tu,
-                args,
-                DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
-                &rows,
-                &[],
-                SubstAccountCommit {
+            // The first key failed at the destructor name, the second one at the
+            // parameter's type.
+            for (arg, rows, failed_at) in [(QualType::INT, &rows[..], d), (QualType::ERROR, &[], p)]
+            {
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(arg)]);
+                let account = SubstAccountCommit {
                     unaccounted: 0,
                     failure: Some(SubstFail {
-                        entry: Some(d),
+                        entry: Some(failed_at),
                         child: SubstFail::NO_CHILD,
                         reason: FailReason::MISMATCH,
                     }),
                     ..SubstAccountCommit::default()
-                },
-            );
-            // A key that failed at the parameter's type.
-            let other_args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::ERROR)]);
-            let _ = s.ast.written_refs.commit_subst_with_account(
-                SubstKind::Deduction,
-                SubstOutcome::Failed,
-                tu,
-                other_args,
-                DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
-                &[],
-                &[],
-                SubstAccountCommit {
-                    unaccounted: 0,
-                    failure: Some(SubstFail {
-                        entry: Some(p),
-                        child: SubstFail::NO_CHILD,
-                        reason: FailReason::MISMATCH,
-                    }),
-                    ..SubstAccountCommit::default()
-                },
-            );
+                };
+                let _ = s.ast.written_refs.commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Failed,
+                    tu,
+                    args,
+                    DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
+                    rows,
+                    &[],
+                    account,
+                );
+            }
             s.report_written_ref_faults();
             let outside: Vec<String> = sink
                 .take()
