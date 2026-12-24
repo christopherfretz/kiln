@@ -2932,8 +2932,8 @@ fn verdicts(name: &str, level: &str, item: &str, scope: &str, uses: &str) -> Vec
     (0..CLAUSES.len()).map(|i| of.map(|n| cert(&n.replace('#', &i.to_string()))).concat()).collect()
 }
 
-/// The key of an implicit guide is there for every clause and never
-/// certified, whatever the keys of a function template with the same clause
+/// The key of an implicit guide that is deduced is there for every clause and
+/// never certified, whatever the keys of a function template with the same clause
 /// and of the constructor or class template say, which keep their verdicts.
 #[test]
 fn an_implicit_guide_has_a_key_that_is_not_certified() {

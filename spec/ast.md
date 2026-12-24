@@ -20658,9 +20658,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   lambda, a statement expression and any kind of expression added later count
   as selecting. So `requires (sizeof(x) == 4)` gives no key for `int` and
   gives one for a specialization of a class template.
-  The check of an implicit deduction guide is never trivial: it always has a
-  key, whatever its clauses name (WP-5685; "Forms with and without a region"
-  below).
+  The check of an implicit deduction guide is never trivial: once deduction
+  has an argument for every template parameter, a constrained guide has a key
+  whatever its clauses name (WP-5685; "Forms with and without a region" below,
+  which names the guides that have none).
   A built-in type trait written in the constraint itself that looks into a
   class made from a template completes it, which is
   a substitution without a record of its own. It counts beside a name too, and
@@ -20808,8 +20809,28 @@ Over-reporting is acceptable; under-reporting is a defect.
   with `root[0]=failed`, no rows and its names counted: the outcome says that
   the guide is not viable, not that a clause was evaluated. A check that ends
   in a hard error commits no key, a guide's like any other's; its reader
-  names the check as `unaccounted-delegation=`. The selection-coverage
-  index (§18.19) does not take the region of a declaration that no one wrote.
+  names the check as `unaccounted-delegation=`.
+  In other cases a guide has no key and nothing on its reader's key names the
+  guide, which can then read `cert=1` although another program has another
+  answer (WP-6094): the guide has no constraints and its signature fails, or
+  deduction ends before the guide's constraints and signature are reached,
+  constrained or not, for example because a default template argument cannot
+  be substituted. In
+  ```cpp
+  struct B { static constexpr bool v = true; };
+  template<class T, class U = typename T::type>
+    requires (T::v) struct G { G(T, int) {} };
+  template<class T> concept KG = requires(T t) { G(t, 1); };
+  constexpr bool k = KG<B>;
+  ```
+  `sat:KG<B>` reads `rows=0 unaccounted=0 unsatisfied cert=1` at levels 22 and
+  19, without a delegation, and a member `using type = int;` in `B` makes `k`
+  true. A function template with this head leaves the key
+  `deduce:F<B>#default1`, to which its reader delegates. The same goes for a
+  constructor from which no guide is formed because its clause is ill-formed
+  for the arguments of an enclosing class (WP-5676).
+  The selection-coverage index (§18.19) does not take the region of a
+  declaration that no one wrote.
   These have no region, so their satisfaction keys read `unaccounted=?`:
   - a lambda written in a template or in a generic lambda, itself generic or
     not, wherever it is written: a body, a return or parameter type, a member

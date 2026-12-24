@@ -898,10 +898,12 @@ impl WrittenRefs {
     }
 
     /// Whether `d` is the constraint check of an implicit deduction guide
-    /// ([over.match.class.deduct]/1). Such a check always has a key, and the
-    /// key always a miss of its own (spec/ast.md §18.14.11, WP-5685): its
-    /// clauses belong to the class template and the constructor, and what
-    /// forming the guide read of them is in no account.
+    /// ([over.match.class.deduct]/1). Such a check is never left out as
+    /// trivial, and its key always has a miss of its own (spec/ast.md
+    /// §18.14.11, WP-5685): its clauses belong to the class template and the
+    /// constructor, and what forming the guide read of them is in no
+    /// account. A guide whose deduction fails before the check, for example
+    /// in a default template argument, has no key (WP-6094).
     pub fn checks_implicit_guide(ast: &crate::Ast, d: SubstDelegation) -> bool {
         d.kind == SubstKind::Satisfaction
             && ast.template_info(d.template).and_then(|i| i.pattern).is_some_and(|p| {
