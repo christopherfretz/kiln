@@ -26705,7 +26705,10 @@ dependent base, also beside others written in the class, or that can be
 explicitly specialized (`replaceable`). No set of rows is complete for it, so
 the rows are not asked: every query refuses the qualifier with
 `DependentMemberQualifier`, for a new spelling with or without a leading
-`::`. The second is refused too because what the written name means now is
+`::`. Some objects are called open here although the binding
+takes the definition's answer for them (spec/sema-templates.md): an unnamed
+member class, a member class of a local class, a local class with the
+enclosing class as its base. They are refused too. The second is refused too because what the written name means now is
 not known: a specialization whose class has a member of the written name
 moves when the `::` takes the lookup away. A class of a template that is not
 open (a local class without a dependent base) is refused only where a row or

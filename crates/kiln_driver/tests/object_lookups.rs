@@ -259,6 +259,25 @@ fn a_member_class_without_a_dependent_base() {
     });
 }
 
+/// Open objects whose access is not found among the dependent ones: a
+/// template-id before a destructor name, where a specialization of `N::X` can
+/// have a member `N`, and an unnamed member class, whose lookup is final in
+/// fact.
+#[test]
+fn an_open_object_that_only_the_site_shows() {
+    let src = "\
+namespace N { struct B { int m(); }; template <class T> struct X { ~X(); }; }
+template <class T> void d(N::X<T> *p) { p->N::template X<T>::~X(); }
+template <class T> struct C { struct : N::B {} u; int f() { return u.N::B::m(); } };
+";
+    each_mode("object_lookup_only_the_site", src, |fe, what| {
+        for line in [2, 3] {
+            let id = component(fe, line, "N");
+            assert_refused(fe, id, RequalReason::DependentMemberQualifier, what);
+        }
+    });
+}
+
 /// What the record does not cover: `operator->` and a template-id as first
 /// component. Each instantiated site says so, and the
 /// queries refuse. `decltype(...)::` is no name, so it is no site.
