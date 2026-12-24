@@ -33,8 +33,9 @@ in the scratch directory. The outcome is one of:
 The table (TSV: name, header, outcome, builtin-or-message) is written to
 `--out`; a summary, the unsupported builtins grouped by lowering shape with
 the number of intrinsics each blocks, goes to stdout. Jobs draw tokens from
-the make jobserver in MAKEFLAGS (`--jobserver-auth=fifo:PATH`) when there
-is one, `-j` workers at most.
+the make jobserver in MAKEFLAGS (`--jobserver-auth=fifo:PATH`, PATH a fifo or
+the terminal device of a managed job server) when there is one, `-j` workers
+at most.
 
 Usage: scripts/neon-intrinsic-census.py --kiln <kiln++> --scratch <dir>
            --out <table.tsv> [--clang clang++-22] [-j N] [--only REGEX]
@@ -47,8 +48,10 @@ import os
 import pathlib
 import re
 import signal
+import stat
 import subprocess
 import sys
+import termios
 import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -191,41 +194,89 @@ class Jobserver:
         m = re.search(r"--jobserver-auth=fifo:(\S+)", os.environ.get("MAKEFLAGS", ""))
         self.fd = None
         if m and os.path.exists(m.group(1)):
-            self.fd = os.open(m.group(1), os.O_RDWR)
+            self.fd = self.open(m.group(1))
         self.lock = threading.Lock()
+        self.turn = threading.Condition(self.lock)  # the implicit token came free
         self.free_implicit = True
+        self.gone = False  # the server closed its terminal
         self.held = []
         # A killed census hands its tokens back to the shared pool.
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, self.bail)
 
+    @staticmethod
+    def open(path):
+        """A fifo, or a terminal in raw mode (with echo, a token written back
+        would come round again); anything else is no job server."""
+        mode = os.stat(path).st_mode
+        if stat.S_ISFIFO(mode):
+            return os.open(path, os.O_RDWR)
+        if stat.S_ISCHR(mode):
+            fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+            if os.isatty(fd):
+                a = termios.tcgetattr(fd)
+                iflag, oflag, lflag, cc = a[0], a[1], a[3], a[6]
+                translate = termios.ISTRIP | termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON \
+                    | termios.PARMRK
+                line = termios.ECHO | termios.ECHONL | termios.ICANON | termios.ISIG | termios.IEXTEN
+                if not (iflag & translate or oflag & termios.OPOST or lflag & line) \
+                        and (cc[termios.VMIN], cc[termios.VTIME]) == (1, 0):
+                    return fd
+            os.close(fd)
+        print(f"warning: cannot use job server {path} (neither a fifo nor a terminal device in raw mode)",
+              file=sys.stderr)
+        return None
+
     def bail(self, *_):
         with self.lock:
             for t in self.held:
-                os.write(self.fd, t)
+                try:
+                    os.write(self.fd, t)
+                except OSError:  # a terminal whose server is gone
+                    break
             self.held.clear()
         os._exit(1)
 
     def acquire(self):
+        """The token to `release`: None is the implicit one (or no job server)."""
         with self.lock:
             if self.free_implicit:
                 self.free_implicit = False
                 return None
-        if self.fd is None:
-            return None
-        t = os.read(self.fd, 1)
+            if self.fd is None:
+                return None
+            gone = self.gone
+        if not gone:
+            try:
+                t = os.read(self.fd, 1)
+            except OSError:  # a terminal closed during the read; closed before it, it reads as ended
+                t = b""
+            with self.lock:
+                if t:
+                    self.held.append(t)
+                    return t
+                if not self.gone:
+                    self.gone = True
+                    print("warning: the job server is gone; going on with the implicit token only, "
+                          "one compiler at a time", file=sys.stderr)
         with self.lock:
-            self.held.append(t)
-        return t
+            while not self.free_implicit:
+                self.turn.wait()
+            self.free_implicit = False
+            return None
 
     def release(self, tok):
         if tok is None:
             with self.lock:
                 self.free_implicit = True
-        elif self.fd is not None:
+                self.turn.notify()
+        else:
             with self.lock:
                 self.held.remove(tok)
-            os.write(self.fd, tok)
+            try:
+                os.write(self.fd, tok)
+            except OSError:  # a terminal whose server is gone
+                pass
 
 
 def run(cmd):
