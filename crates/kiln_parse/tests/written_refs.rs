@@ -18347,12 +18347,8 @@ int f(tup<int, long>& t) { return h<0>(t); }
                 .collect();
             assert_eq!(deduce.len(), 1, "{label} compat {clang_compat}:\n{on}");
             let (kid, _) = deduce[0];
-            assert_eq!(
-                refs.subst_lookup_account(kid),
-                Some(1),
-                "{label} compat {clang_compat}:\n{on}"
-            );
-            assert_eq!(refs.subst_misses(kid), 1, "{label} compat {clang_compat}:\n{on}");
+            let account = (refs.subst_lookup_account(kid), refs.subst_misses(kid));
+            assert_eq!(account, (Some(1), 1), "{label} compat {clang_compat}:\n{on}");
             assert_eq!(
                 count_concrete_arrow_rows(&tu, &sm, kid),
                 expected_arrows.len(),
