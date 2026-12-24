@@ -373,14 +373,38 @@ int main() { S<D> s; return s.f() + s.g(&s); }
 #[test]
 fn a_new_first_name_on_the_current_instantiation() {
     for (label, body) in [
-        ("this", "template <class T> struct C : IB, $B { int f() { return this->In::IB::m(); } }; int g() { return C<int>().f(); }"),
-        ("star", "template <class T> struct C : IB, $B { int f() { return (*this).In::IB::m(); } }; int g() { return C<int>().f(); }"),
-        ("pointer", "template <class T> struct C : IB, $B { int f(C *p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }"),
-        ("written_out", "template <class T> struct C : IB, $B { int f(C<T> &r) { return r.In::IB::m(); } }; int g() { C<int> c; return c.f(c); }"),
-        ("temporary", "template <class T> struct C : IB, $B { int f() { return C().In::IB::m(); } }; int g() { return C<int>().f(); }"),
-        ("not_instantiated", "template <class T> struct C : IB, $B { int f() { return this->In::IB::m(); } };"),
-        ("nested", "template <class T> struct C { struct N : IB, $B { int f() { return this->In::IB::m(); } }; }; int g() { return C<int>::N().f(); }"),
-        ("local", "template <class T> int g() { struct L : IB, $B { int f() { return this->In::IB::m(); } } l; return l.f(); } int h() { return g<int>(); }"),
+        (
+            "this",
+            "template <class T> struct C : IB, $B { int f() { return this->In::IB::m(); } }; int g() { return C<int>().f(); }",
+        ),
+        (
+            "star",
+            "template <class T> struct C : IB, $B { int f() { return (*this).In::IB::m(); } }; int g() { return C<int>().f(); }",
+        ),
+        (
+            "pointer",
+            "template <class T> struct C : IB, $B { int f(C *p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }",
+        ),
+        (
+            "written_out",
+            "template <class T> struct C : IB, $B { int f(C<T> &r) { return r.In::IB::m(); } }; int g() { C<int> c; return c.f(c); }",
+        ),
+        (
+            "temporary",
+            "template <class T> struct C : IB, $B { int f() { return C().In::IB::m(); } }; int g() { return C<int>().f(); }",
+        ),
+        (
+            "not_instantiated",
+            "template <class T> struct C : IB, $B { int f() { return this->In::IB::m(); } };",
+        ),
+        (
+            "nested",
+            "template <class T> struct C { struct N : IB, $B { int f() { return this->In::IB::m(); } }; }; int g() { return C<int>::N().f(); }",
+        ),
+        (
+            "local",
+            "template <class T> int g() { struct L : IB, $B { int f() { return this->In::IB::m(); } } l; return l.f(); } int h() { return g<int>(); }",
+        ),
     ] {
         for base in ["HasAcme", "None"] {
             let src = first_names(&body.replace("$B", base));
