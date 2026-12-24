@@ -22048,8 +22048,12 @@ Over-reporting is acceptable; under-reporting is a defect.
     member template of a class template specialization (`pick<v<long>>::tt` as an argument) keeps no
     qualifier, so it is a part that cannot be enumerated. An explicit specialization reached that way
     counts (`kiln_ast::written_refs::variable_chosen_by_default`): its initializer is written, but the
-    default chose it. Not covered: the default arguments of a class or alias template that such a
-    constraint names (`requires (sizeof(A<long>) > 2)`).
+    default chose it. Not covered: a default written on a later redeclaration of the variable
+    template, when its value chooses an explicit specialization (WP-6281: the key is certified and
+    leads nowhere), a static data member of a class specialization whose initializer names nothing
+    that depends on the class's parameters by lookup (`static constexpr bool v = B;`, or `= isp_v<long>`;
+    WP-6281: the same), and the default arguments of a class or alias template that such a constraint
+    names (`requires (sizeof(A<long>) > 2)`).
   - *Default function arguments, default member initializers, enumerators, and exception
     specifications*: parsing each written part opens a nested extent beside its `PartRead` read scope
     (`Sema::begin_part_extent_reads` / `Sema::end_part_extent_reads`), draining queued base-choice

@@ -49495,6 +49495,43 @@ extern template const bool cb<unsigned long>;",
         // instantiated variable, and has no key to lead to: a constraint
         // that names one gets a satisfaction key for it.
         ("using S8 = SM<unsigned long>;", PARTIAL, "bool(S8::v)", sat, false, None),
+        // A member access names the variable as a plain name does: the key
+        // leads to the default argument that chose the type of `v`.
+        (
+            "struct A1 { char c; };
+struct A2 { char c[2]; };
+struct N {
+  template <class T, bool B = isp_v<T>> static const A1 v;
+  template <class T> static const A2 v<T, true>;
+};
+extern const N n;",
+            PARTIAL,
+            "sizeof(n.template v<unsigned long>.c) == 2",
+            sat,
+            true,
+            Some(CONSTRAINT_VAR),
+        ),
+        // A member template whose qualifier is lost, two classes below the
+        // specialization that the qualifier named.
+        (
+            "template <bool> struct pick { struct In { template <class T> struct s {}; }; };
+struct Z : pick<isp_v<unsigned long>>::In {};
+template <template <class> class X> struct TT {};",
+            PARTIAL,
+            "requires { typename TT<Z::s>; }",
+            sat,
+            false,
+            None,
+        ),
+        // A default argument that is written out is not read.
+        (
+            "template <class T, bool B = isp_v<T>> constexpr bool dv = !B;",
+            PARTIAL,
+            "dv<unsigned long, false>",
+            sat,
+            true,
+            None,
+        ),
     ] {
         for compat in [19, 22] {
             for size in [1, 8] {
@@ -49520,6 +49557,83 @@ template <class T> constexpr bool dc = __is_constructible(T);
                     .filter(|k| k.starts_with("var-init:"))
                     .collect();
                 assert_eq!(vars, Vec::from_iter(leads_to), "{ctx}");
+            }
+        }
+    }
+}
+
+/// WP-6281: what WP-5599 leaves as it was. A default template argument that
+/// is written on a later redeclaration of a variable template is not seen
+/// when the value of that default chooses an explicit specialization. The key
+/// of the partial specialization is then certified and leads nowhere, though
+/// the default decides the constraint. With the other value the default
+/// chooses the template itself, and the key leads to the default, or is
+/// charged if the default has no key. A change here is WP-6281's to make.
+#[test]
+fn wp6281_default_argument_on_a_later_redeclaration() {
+    for (default, certified) in [("isp_v<T>", true), ("isp_v<unsigned long>", false)] {
+        for compat in [19, 22] {
+            for (size, specialized) in [(8, true), (4, false)] {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T, bool B> extern const bool v;
+template <class T, bool B = {default}> constexpr bool v = false;
+template <> constexpr bool v<unsigned long, true> = true;
+template <class T, class C> struct F {{ static constexpr int x = 0; }};
+template <class T, class C> requires (v<unsigned long>) struct F<T *, C> {{
+  static constexpr int x = 1;
+}};
+static_assert(F<short *, char>::x == {});
+",
+                    i32::from(specialized)
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}:\n{unit}\n{}", w.dump);
+                let key = "partial:F<short *, char>";
+                assert_eq!(w.certified(key), Some(specialized || certified), "{ctx}");
+                assert_eq!(w.certified("sat:F<short, char>").is_none(), specialized, "{ctx}");
+                let leads = w.reaches(key, CONSTRAINT_VAR);
+                assert_eq!(leads, !specialized && certified, "{ctx}");
+            }
+        }
+    }
+}
+
+/// WP-6281: the same for a static data member of a class specialization
+/// whose initializer looks up nothing in a dependent scope. The member has no
+/// key, the satisfaction key is not charged for that, and it leads nowhere.
+#[test]
+fn wp6281_static_data_member_without_a_key() {
+    for (class, args) in [
+        ("template <bool B> struct SM { static constexpr bool v = B; };", "isp_v<unsigned long>"),
+        (
+            "template <class T> struct SM { static constexpr bool v = isp_v<unsigned long>; };",
+            "int",
+        ),
+    ] {
+        for compat in [19, 22] {
+            for (size, x) in [(8, 1), (4, 0)] {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+{class}
+using X0 = SM<{args}>;
+template <class T, class C> struct F {{ static constexpr int x = 0; }};
+template <class T, class C> requires (X0::v) struct F<T *, C> {{
+  static constexpr int x = 1;
+}};
+static_assert(F<short *, char>::x == {x});
+"
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}:\n{unit}\n{}", w.dump);
+                for key in ["partial:F<short *, char>", "sat:F<short, char>"] {
+                    assert_eq!(w.certified(key), Some(true), "{key} {ctx}");
+                    assert!(!w.reaches(key, CONSTRAINT_VAR), "{key} {ctx}");
+                }
             }
         }
     }
