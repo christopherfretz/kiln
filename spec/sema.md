@@ -7937,9 +7937,12 @@ a PCH snapshot is taken only then. Each entry has a kind:
 | kind | pushed by |
 |---|---|
 | `Unevaluated` | `enter_unevaluated`: the operand of `sizeof`, `alignof`, `noexcept`, `decltype`, `typeof` and `typeid`, a requires-expression's body, an expression trait; their substitution. `enter_constraint`: the constraint-expression of a concept, of a requires-clause and of a nested requirement where it is written |
-| `UnevaluatedList` | `enter_init_list`: the elements of a non-empty braced-init-list directly in an `Unevaluated` or `UnevaluatedList` context (C++11 and later), parsed or substituted, and the checks and fillers of a list that initializes an aggregate, an array, a vector or a scalar (clang's `UnevaluatedList`). A constructor called with the elements and the conversions of its arguments are outside it |
+| `UnevaluatedList` | `enter_init_list`: the elements of a non-empty braced-init-list directly in an `Unevaluated` or `UnevaluatedList` context (C++11 and later), parsed or substituted, and the checks and fillers of a list that initializes an aggregate, an array, a vector or a scalar (clang's `UnevaluatedList`). A constructor called with the elements and the conversions of its arguments are outside it. The operand of a `typeid` that is substituted there names only its variables again (`name_typeid_operand_again`), as clang; tests: expr.typeid/operand-in-unevaluated-list*.cpp. |
 | `ConstantEvaluated` | `enter_constant_expression`, `enter_template_argument`: a constant-expression ([expr.const]/22: a `static_assert`, an enumerator, an array bound in any type-id or declarator, a template argument, a noexcept-specifier, the condition of an `if constexpr`), evaluated even inside an unevaluated operand. `push_constant_evaluated`: a nested requirement whose satisfaction is being decided, and the read of `tuple_size<E>::value`; names there stay not odr-used inside an unevaluated operand |
 | `PotentiallyEvaluated` | `push_body_context`: a lambda body, an implicit definition, and every instantiation that goes through `in_inst_context`; nothing around it reaches in. `push_evaluated`: the implicit parts of a coroutine, a use through reflection, a shared operand evaluated at its use; still inside the constant-evaluated contexts around it |
+| `Initializer` | `enter_declaration_initializer`, for a declaration in an unevaluated operand of C++ (clang's `ActOnCXXEnterDeclInitializer`): the initializer of a variable, parsed or substituted, and the instantiated default member initializer of a local class. As in clang 22 and 19 it is not the initializer of a condition as it is parsed. The initializer of an init-capture is a subexpression of the lambda-expression ([intro.execution]/3) and evaluated only if that is; clang evaluates it as it is parsed, GCC does not. Evaluated; in a template definition it odr-uses no variable |
+| `UnusedInitializer` | `enter_default_arg`: a default argument or default member initializer declared in an unevaluated operand, as it is parsed, and a default argument as it is substituted (clang's `PotentiallyEvaluatedIfUsed`). Evaluated where it is used: what it needs for constant evaluation is instantiated at once, its other uses are recorded with it and made by each use (`queue_default_arg_uses`), also by a call outside the operand (`decltype([](int x = f<int>()) { return x; }) l; l();`) |
+| `OperandBound` | `enter_array_bound`, for the bound of an array type in an unevaluated operand or in a declaration there (elsewhere it enters `ConstantEvaluated`). As `ConstantEvaluated`, but in a template definition it odr-uses no variable: `sizeof(({ int a[v<int>]; 0; }))` does not instantiate `v<int>` before the template is |
 
 An entry also holds what the entries around it add to it, so a query reads
 the innermost entry only:
@@ -7964,6 +7967,13 @@ in `alignof`. A constraint is an unevaluated operand ([temp.pre]/9,
 braced-init-lists are needed, and what else a non-dependent atom needs is
 instantiated when its satisfaction is decided (spec/sema-templates.md
 §4.6).
+
+A declaration can stand in an unevaluated operand, in a statement expression
+or in the body of a lambda. Its initializer is a full-expression of its own
+too, and evaluated: in `sizeof(({ constexpr int n = v<int>; n; }))` the
+initializer of `v<int>` is instantiated, and `n` is a constant. Tests:
+tests/conformance/ext.gnu.stmt.expr/declaration-in-unevaluated-operand*.cpp
+(WP-5599).
 
 Where an expression is not evaluated but potentially constant evaluated
 (`in_unevaluated_constant`), a constexpr function that is named or called
@@ -9412,6 +9422,17 @@ an lvalue of type `const std::type_info`.
   `except.handle/variably-modified-type-info.cpp`).
 - A glvalue of polymorphic class type is potentially evaluated
   (`typeid_expr`, sema-class.md §5.1); other operands are unevaluated.
+  The operand is built before its kind is known, in an `Unevaluated`
+  context (§5.1), so `mark_typeid_operand_evaluated` makes its names
+  evaluated afterwards, in the context of the `typeid` (clang's
+  `TransformToPotentiallyEvaluated` builds them again there): a variable
+  that may be usable in constant expressions is instantiated then
+  (`static_assert(&typeid(v<int>) == &typeid(D))`, also in an array bound
+  inside an unevaluated operand). A `typeid` that is itself in an
+  unevaluated operand changes nothing; one in a constraint is evaluated,
+  and what it names is instantiated, when the satisfaction is decided.
+  Tests: tests/conformance/expr.typeid/polymorphic-operand-constant*.cpp
+  (WP-5599).
 - `-Wpotentially-evaluated-expression` (WP-219, `side_effects.rs`
   `check_typeid_side_effects`; in `-Wunevaluated-expression`): a
   potentially evaluated operand with possible side effects (as for

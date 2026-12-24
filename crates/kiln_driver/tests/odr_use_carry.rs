@@ -407,3 +407,27 @@ fn unevaluated_list_defines_for_constant_evaluation() {
     assert_eq!(row("D::~D()"), "odr-use unknown(trivial-destructor) - \"D::~D()\"");
     assert_eq!(row("U::U()"), "odr-use not-used - \"U::U()\"");
 }
+
+/// WP-5599: a call uses the default argument of a closure whose
+/// lambda-expression is in a `decltype`: the variable it reads is odr-used,
+/// the constant variable it names is not.
+#[test]
+fn default_argument_in_an_unevaluated_operand_uses_no_constant() {
+    let d = scratch("wp5599-operand-default-argument-odr-use");
+    std::fs::write(
+        d.join("arg.cpp"),
+        "template <class T> constexpr int constant = 5;\n\
+         template <class T> int variable = 5;\n\
+         int f() {\n\
+         decltype([](int x = constant<int> + variable<int>) { return x; }) l; return l(); }\n",
+    )
+    .unwrap();
+    let out = ok(&d, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-odr-uses", "arg.cpp"], &[]);
+    assert_eq!(out.stderr, "");
+    for row in [
+        "odr-use not-used - \"constant<int>\"",
+        "odr-use used default-arg \"variable<int>\" witness 4:37 in \"f()\"",
+    ] {
+        assert!(out.stdout.lines().any(|l| l == row), "no `{row}` in:\n{}", out.stdout);
+    }
+}

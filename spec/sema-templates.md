@@ -3784,7 +3784,21 @@ reports a dropped statement, part or declaration lookup.
     v<int>);` instantiates nothing. When the satisfaction of a
     non-dependent atom or nested requirement is decided, the variables and
     constexpr functions it names are instantiated, whether or not its
-    value needs them (`Sema::mark_shared_expr_referenced`). Satisfaction is
+    value needs them (`Sema::mark_shared_expr_referenced`). The atoms are
+    checked in order, so the second operand of `||` or `&&` counts only if
+    the first does not decide ([temp.constr.op]): `requires { requires true
+    || f<int>(); }` does not instantiate `f<int>`, but `requires
+    bool(true || f<int>())`, one atom, does. A requires-clause, a concept
+    and a constrained declaration substitute an atom only when it is checked
+    (`sat.rs`); a nested requirement is substituted as a whole, and
+    `Substituter::constraint_expr` and `Sema::note_shared_constraint` go
+    along its atoms by the same rule. All of them split a constraint with
+    `Sema::constraint_step`: at parentheses, `&&` and `||`; `!`, `?:` and a
+    concept-id are atoms. A first operand that is still
+    dependent decides nothing, and nothing the second names is instantiated
+    yet. Tests: expr.prim.req.nested/second-operand-not-needed*.cpp,
+    checked-operand-errors.cpp, expr.typeid/typeid-nested-requirement*.cpp.
+    Satisfaction is
     decided once for the arguments; a requires-expression that is not
     dependent is decided where it is written, also in a concept;
   - what is instantiated for the operand (a body or initializer whose type

@@ -411,6 +411,12 @@ impl Sema<'_, '_> {
         self.push_constant_expression(false)
     }
 
+    /// As [`Sema::enter_constant_expression`], for an array bound.
+    pub fn enter_array_bound(&mut self) -> EvalMark {
+        self.cleanup_marks.push(self.cleanup);
+        self.push_array_bound()
+    }
+
     /// As [`Sema::enter_constant_expression`], for a template-argument
     /// ([temp.arg]; clang's `EK_TemplateArgument`).
     pub fn enter_template_argument(&mut self) -> EvalMark {

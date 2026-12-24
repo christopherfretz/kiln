@@ -273,6 +273,11 @@ impl FnState {
     }
 }
 
+/// What [`Sema::enter_var_initializer`] changed, for
+/// [`Sema::exit_var_initializer`].
+type VarInitState =
+    (u32, u32, Option<DeclId>, Option<usize>, Option<usize>, Option<crate::eval_ctx::EvalMark>);
+
 impl Sema<'_, '_> {
     /// Assigns the next 0-based `Ast::local_index` (spec/ast.md §4.2; WP-4833)
     /// to a newly declared block-scope variable `v` iff:
@@ -1115,11 +1120,7 @@ impl Sema<'_, '_> {
     /// discarded statement for odr-use either (clang 19/20's
     /// `PotentiallyEvaluated` context without `InDiscardedStatement`,
     /// [`Sema::in_discarded_statement`]); a default-initialization is.
-    pub fn enter_var_initializer(
-        &mut self,
-        v: Option<DeclId>,
-        has_init: bool,
-    ) -> (u32, u32, Option<DeclId>, Option<usize>, Option<usize>) {
+    pub fn enter_var_initializer(&mut self, v: Option<DeclId>, has_init: bool) -> VarInitState {
         let keep_discarded = self.clang_compat >= 22;
         let (quiet, discarded) = self.func.as_mut().map_or((0, 0), |f| {
             let keep = if keep_discarded { f.discarded } else { 0 };
@@ -1130,20 +1131,16 @@ impl Sema<'_, '_> {
         let depr = std::mem::replace(&mut self.depr_init, v);
         let depr_level = has_init.then(|| self.begin_delayed_init_deprecation(v));
         let access_level = has_init.then(|| self.begin_delayed_init_access());
-        (quiet, discarded, depr, depr_level, access_level)
+        let eval = if has_init { self.enter_declaration_initializer() } else { None };
+        (quiet, discarded, depr, depr_level, access_level, eval)
     }
 
     /// After a variable's initializer.
     pub fn exit_var_initializer(
         &mut self,
-        (quiet, discarded, depr, depr_level, access_level): (
-            u32,
-            u32,
-            Option<DeclId>,
-            Option<usize>,
-            Option<usize>,
-        ),
+        (quiet, discarded, depr, depr_level, access_level, eval): VarInitState,
     ) {
+        self.exit_declaration_initializer(eval);
         if let Some(f) = self.func.as_mut() {
             f.rt_quiet = quiet;
             f.discarded = discarded;

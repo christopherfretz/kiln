@@ -2705,7 +2705,7 @@ impl Sema<'_, '_> {
         // Neither an unevaluated operand nor a discarded statement
         // ([stmt.if]/2) odr-uses `v`: only a variable usable in constant
         // expressions is instantiated there (clang `DoMarkVarDeclReferenced`).
-        let odr = !self.in_unevaluated() && !self.in_discarded_statement();
+        let odr = !self.in_unevaluated() && !self.in_discarded_statement() && !self.var_use_waits();
         // [expr.const]/21: `v` is needed for constant evaluation only
         // where the reference is potentially constant evaluated, which an
         // unevaluated operand is not whatever encloses it (clang
@@ -3502,19 +3502,24 @@ impl Sema<'_, '_> {
 
     /// Begins a potentially evaluated default argument. References in
     /// the argument itself are replayed only when a call uses it.
-    pub fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
+    ///
+    /// It is evaluated only where it is used
+    /// ([`Sema::enter_default_arg`]).
+    pub fn begin_default_arg_uses(&mut self) -> super::DefaultArgMark {
         let cur = self.func.as_ref().map(|s| s.decl);
-        self.inst.default_arg_uses.replace((cur, Vec::new()))
+        let uses = self.inst.default_arg_uses.replace((cur, Vec::new()));
+        super::DefaultArgMark { uses, eval: self.enter_default_arg() }
     }
 
     /// Ends a default argument, storing the uses with its converted
     /// expression if parsing and conversion succeeded.
     pub fn end_default_arg_uses(
         &mut self,
-        saved: Option<super::DefaultArgUses>,
+        saved: super::DefaultArgMark,
         arg: Option<kiln_ast::ExprId>,
     ) {
-        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
+        self.exit_declaration_initializer(saved.eval);
+        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved.uses);
         if let (Some(e), Some((_, uses))) = (arg, uses)
             && !uses.is_empty()
         {
@@ -3576,6 +3581,9 @@ impl Sema<'_, '_> {
         };
         for (f, at) in uses {
             self.mark_used_as(f, Some(at), kind);
+            if self.kind_of(f) == DeclKind::Var {
+                self.note_var_referenced(f, at);
+            }
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }
@@ -4178,6 +4186,10 @@ impl Substituter<'_, '_, '_> {
         let init =
             if ex.get(init).kind() == ExprKind::ExprWithCleanups { ex.operand(init) } else { init };
         self.sema.act_on_start_field_init(field);
+        // That of a local class is instantiated with the class, wherever the
+        // class is, and evaluated there (clang
+        // `InstantiateInClassInitializer`).
+        let eval = self.sema.enter_declaration_initializer();
         let style = self
             .sema
             .ast
@@ -4204,6 +4216,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.sema.act_on_failed_field_init(field);
         }
+        self.sema.exit_declaration_initializer(eval);
     }
 
     /// A member class is declared with its class; its definition is

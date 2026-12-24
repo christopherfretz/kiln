@@ -4948,7 +4948,7 @@ impl Parser<'_, '_> {
                 let mut size = None;
                 if !self.at(Punct::RSquare) {
                     // An array bound is manifestly constant-evaluated.
-                    let context = self.s.enter_constant_expression();
+                    let context = self.s.enter_array_bound();
                     size = self.parse_assignment_expr();
                     self.s.exit_constant_expression(size, context);
                     if size.is_none() {

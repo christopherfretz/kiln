@@ -573,6 +573,7 @@ impl Substituter<'_, '_, '_> {
         };
         let reads = self.sema.begin_written_var_init_reads(Some(v));
         let claimant = self.sema.enter_written_tl_claimant(v);
+        let eval = self.sema.enter_declaration_initializer();
         let i = self.initializer(init, style);
         self.sema.written_tl_claimant = claimant;
         let depth = self.sema.inst.stack.len();
@@ -587,6 +588,7 @@ impl Substituter<'_, '_, '_> {
                 Some(i) => s.act_on_init(v, i),
                 None => s.act_on_uninit(v),
             });
+            self.sema.exit_declaration_initializer(eval);
             self.sema.written_tl_claimant = claimant;
             self.sema.end_var_init_reads(reads, v);
             if let Some(ks) = var_init_key_scope {
@@ -637,8 +639,10 @@ impl Substituter<'_, '_, '_> {
                 self.sema.recover_err(&[], at)
             };
             self.sema.act_on_init(v, crate::init::Initializer::Expr(e));
+            self.sema.exit_declaration_initializer(eval);
             Ok(())
         } else {
+            self.sema.exit_declaration_initializer(eval);
             self.sema.end_var_init_reads(reads, v);
             if let Some(ks) = var_init_key_scope {
                 self.sema.key_scope_close_as(
@@ -2225,8 +2229,8 @@ impl Substituter<'_, '_, '_> {
         if fp != kiln_ast::fp::FpOverride::NONE {
             let _ = self.sema.ast.decls.cold.init_fp.insert(b, fp);
         }
-        let e = match self.sema.ast.exprs.get(def).kind() {
-            kiln_ast::expr::ExprKind::CXXDefaultArgExpr => return,
+        match self.sema.ast.exprs.get(def).kind() {
+            kiln_ast::expr::ExprKind::CXXDefaultArgExpr => {}
             // A deduction guide's placeholder ([`Sema::guide_default_placeholder`]):
             // another placeholder, of the substituted type.
             kiln_ast::expr::ExprKind::OpaqueValueExpr
@@ -2236,7 +2240,6 @@ impl Substituter<'_, '_, '_> {
                 let loc = self.sema.ast.exprs.get(def).loc();
                 let ph = self.sema.guide_default_placeholder(ty, loc);
                 let _ = self.sema.ast.decls.set_default_arg(b, ph);
-                return;
             }
             // `= {...}` with a dependent type or element: the list
             // as written, list-initializing the substituted type.
@@ -2249,13 +2252,20 @@ impl Substituter<'_, '_, '_> {
                 if let Ok(l) = self.init_list(def) {
                     self.sema.act_on_param_default_list(b, &l);
                 }
-                return;
             }
-            _ => self.expr(self.without_cleanups(def)),
-        };
-        if let Ok(e) = e {
-            // (A pattern's pack has no default argument to substitute.)
-            self.sema.act_on_param_default_arg(b, e, Loc::INVALID);
+            _ => {
+                let mark = self.sema.begin_operand_default_arg();
+                let e = self.expr(self.without_cleanups(def));
+                if let Ok(e) = e {
+                    // (A pattern's pack has no default argument to
+                    // substitute.)
+                    self.sema.act_on_param_default_arg(b, e, Loc::INVALID);
+                }
+                if let Some(mark) = mark {
+                    let arg = self.sema.ast.decls.param(b).and_then(|x| x.default_arg);
+                    self.sema.end_default_arg_uses(mark, arg);
+                }
+            }
         }
     }
 

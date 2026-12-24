@@ -9,6 +9,7 @@
 //! a potentially evaluated context.
 
 use crate::Sema;
+use crate::templ::DefaultArgMark;
 
 /// The kind of one evaluation context (clang's
 /// `ExpressionEvaluationContext`).
@@ -24,6 +25,17 @@ pub(crate) enum EvalCtxKind {
     /// evaluated, but potentially constant evaluated, as the narrowing
     /// check of the list may need their values ([expr.const]/21).
     UnevaluatedList,
+    /// The initializer of a declaration in an unevaluated operand,
+    /// evaluated.
+    Initializer,
+    /// A default argument or default member initializer there: evaluated
+    /// where it is used, so a use of a function or variable that is not
+    /// needed for constant evaluation waits for that
+    /// ([`Sema::defer_default_use`]).
+    UnusedInitializer,
+    /// An array bound written in an unevaluated operand or in a
+    /// declaration there: as [`Self::ConstantEvaluated`].
+    OperandBound,
 }
 
 /// One entry of [`EvalStack`], with what the enclosing entries add to it.
@@ -107,6 +119,12 @@ impl Sema<'_, '_> {
             .then(|| self.eval_ctxs.push(EvalCtx { kind: EvalCtxKind::UnevaluatedList, ..t }))
     }
 
+    /// Whether the innermost context is a braced-init-list in an unevaluated
+    /// operand.
+    pub(crate) fn in_unevaluated_list(&self) -> bool {
+        self.eval_ctxs.top().kind == EvalCtxKind::UnevaluatedList
+    }
+
     /// Leaves a context entered with [`Sema::enter_init_list`].
     pub fn exit_init_list(&mut self, mark: Option<EvalMark>) {
         if let Some(mark) = mark {
@@ -182,6 +200,77 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Enters the initializer of a declaration, with its conversions: a
+    /// full-expression ([intro.execution]/5) that is evaluated even where
+    /// the declaration is in an unevaluated operand
+    /// (`sizeof(({ constexpr int n = v<int>; n; }))`; clang's
+    /// `ActOnCXXEnterDeclInitializer`, C++ only).
+    pub fn enter_declaration_initializer(&mut self) -> Option<EvalMark> {
+        (self.in_operand_declaration() && !self.is_c())
+            .then(|| self.push_initializer(EvalCtxKind::Initializer))
+    }
+
+    /// Enters a default argument or default member initializer that is
+    /// declared in an unevaluated operand: it is evaluated only where it is
+    /// used (clang's `PotentiallyEvaluatedIfUsed`).
+    pub(crate) fn enter_default_arg(&mut self) -> Option<EvalMark> {
+        (self.in_operand_declaration() && !self.is_c())
+            .then(|| self.push_initializer(EvalCtxKind::UnusedInitializer))
+    }
+
+    /// Whether a declaration here is in an unevaluated operand, not in a
+    /// lambda body there: a closure can be called outside the operand.
+    fn in_operand_declaration(&self) -> bool {
+        let t = self.eval_ctxs.top();
+        t.unevaluated > 0
+            || matches!(t.kind, EvalCtxKind::Initializer | EvalCtxKind::UnusedInitializer)
+    }
+
+    /// Enters an array bound, a constant-expression
+    /// ([`Sema::enter_constant_expression`]).
+    pub(crate) fn push_array_bound(&mut self) -> EvalMark {
+        let kind = if self.in_operand_declaration() {
+            EvalCtxKind::OperandBound
+        } else {
+            EvalCtxKind::ConstantEvaluated
+        };
+        let constant = self.eval_ctxs.top().constant + 1;
+        self.eval_ctxs.push(EvalCtx { kind, unevaluated: 0, constant, template_arg: false })
+    }
+
+    fn push_initializer(&mut self, kind: EvalCtxKind) -> EvalMark {
+        self.eval_ctxs.push(EvalCtx { kind, unevaluated: 0, constant: 0, template_arg: false })
+    }
+
+    /// Whether a variable named here is not odr-used by the declaration in an
+    /// unevaluated operand that names it, although the expression is
+    /// evaluated: in a template definition ([temp.res.general]/6; clang's
+    /// `OdrUseContext::Dependent`), as the instantiation names it again, or
+    /// in a default argument, whose use does. The bound of an array declared
+    /// there need not be constant before the instantiation either.
+    pub(crate) fn var_use_waits(&self) -> bool {
+        match self.eval_ctxs.top().kind {
+            EvalCtxKind::Initializer | EvalCtxKind::OperandBound => self.in_template(),
+            EvalCtxKind::UnusedInitializer => true,
+            _ => false,
+        }
+    }
+
+    /// Begins a default argument that is substituted, if it is in an
+    /// unevaluated operand ([`Sema::begin_default_arg_uses`]).
+    pub(crate) fn begin_operand_default_arg(&mut self) -> Option<DefaultArgMark> {
+        self.in_operand_declaration().then(|| self.begin_default_arg_uses())
+    }
+
+    /// Leaves a context entered with
+    /// [`Sema::enter_declaration_initializer`] or
+    /// [`Sema::enter_default_arg`].
+    pub fn exit_declaration_initializer(&mut self, mark: Option<EvalMark>) {
+        if let Some(mark) = mark {
+            self.pop_eval_context(mark);
+        }
+    }
+
     /// Leaves the context that returned `mark`, and any its operand left
     /// open after an error.
     pub(crate) fn pop_eval_context(&mut self, mark: EvalMark) {
@@ -213,7 +302,10 @@ impl Sema<'_, '_> {
 
     /// Whether the innermost context is a constant-expression.
     pub(crate) fn in_constant_expression(&self) -> bool {
-        self.eval_ctxs.top().kind == EvalCtxKind::ConstantEvaluated
+        matches!(
+            self.eval_ctxs.top().kind,
+            EvalCtxKind::ConstantEvaluated | EvalCtxKind::OperandBound
+        )
     }
 
     /// Whether the expression being built is directly in the operand of
