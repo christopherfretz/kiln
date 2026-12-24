@@ -3,7 +3,9 @@
 // result inside it destroys nothing and the object that receives the value
 // still needs its own destruction. Braces and conditional arms of the same
 // class do not lose it and do not add a second one (WP-5995). A by-value
-// parameter that receives such a value is WP-6013.
+// parameter that receives such a value is WP-6013: the text asks for 0/1 in
+// the last two lines, kiln and clang never destroy the parameter
+// (docs/status/deviations.md).
 //@ expect: run
 //@ std: c++20
 //@ stdout: f(ce()) 0/1
@@ -16,6 +18,8 @@
 //@ stdout: variable ?: 1/1
 //@ stdout: variable ?: 0/1
 //@ stdout: by value, run-time arm 1/1
+//@ stdout: by value, consteval arm 0/0
+//@ stdout: v(ce()) 0/0
 extern "C" int printf(const char*, ...);
 int made, gone;
 struct M {
@@ -40,4 +44,7 @@ int main() {
   for (int i = 1; i >= 0; --i) { T("variable ?:", Y y = Y{i ? Y{M(3)} : ce()}) }
   bool k = true;
   T("by value, run-time arm", v({k ? Y{M(3)} : ce()}))
+  k = false;
+  T("by value, consteval arm", v({k ? Y{M(3)} : ce()}))
+  T("v(ce())", v(ce()))
 }
