@@ -1504,6 +1504,47 @@ fn corpus_keys_have_spelling_records() {
     assert!(items >= 5000, "only {items} spelling items were checked");
 }
 
+/// WP-5613: the name that failed has no entry, so the failed key of the
+/// attempt counts the miss and has no row for it.
+#[test]
+fn only_a_failed_key_that_counts_a_miss_covers_it() {
+    let text = "8:3-8:4  type  'T' -> T@8:1 in=f@8:9\n";
+    let gone = |at: &str| format!("spec-miss  {at} spec=f@8:9 frame=discarded-no-key\n");
+    let key = "f(int *) -> int template<type-parameter-0-0><int>#deduce/e1";
+    let counts = |rows: &str, misses: u32| {
+        let counted = format!("keys  key=deduce:{key} unaccounted-misses={misses}\n");
+        format!(
+            "{text}keys  key=deduce:{key} rows=0 {rows}\n{}",
+            if misses == 0 { "" } else { &counted }
+        )
+    };
+    let failed = counts("unaccounted=1 failed cert=0", 1);
+    let one = format!("{}{text}", gone("8:20"));
+    let two = format!("{}{}{text}", gone("8:20"), gone("8:30"));
+    assert_eq!(compare_keys_dump(&one, &failed), Ok(()));
+    assert_eq!(compare_keys_dump(&two, &counts("unaccounted=2 failed cert=0", 2)), Ok(()));
+    let refusal = |off: &str, on: &str| compare_keys_dump(off, on).unwrap_err();
+    // Never against a count of 0: a failed key that claims to be complete,
+    // one that is not failed, one of another template, or none.
+    for on in [
+        counts("unaccounted=0 failed cert=1", 0),
+        counts("unaccounted=1 cert=0", 1),
+        counts("unaccounted=1 rejected cert=0", 1),
+        failed.replace("deduce:f(", "deduce:g("),
+        failed.replace("deduce:f(", "alias:f("),
+        text.to_owned(),
+    ] {
+        let why = refusal(&one, &on);
+        assert!(why.starts_with("miss disappeared and no failed key of its owner"), "{why}\n{on}");
+    }
+    // Nor more of them than counted.
+    let why = refusal(&two, &failed);
+    assert!(why.starts_with("2 misses of one owner disappeared"), "{why}");
+    // The miss of a completed substitution is not one of a failed key.
+    let completed = one.replace("discarded-no-key", "keyless-frame");
+    assert!(refusal(&completed, &failed).starts_with("miss disappeared without a matching"));
+}
+
 /// Pin the comparison's exceptions using the dump format.
 #[test]
 fn keys_can_cover_only_a_matching_miss() {
@@ -1576,44 +1617,6 @@ fn keys_can_cover_only_a_matching_miss() {
     ] {
         assert!(compare_keys_dump(&member_off, &unrelated).is_err(), "{unrelated}");
     }
-
-    // WP-5613: the name that failed has no entry, so the failed key of the
-    // attempt counts the miss and has no row for it.
-    let text = "8:3-8:4  type  'T' -> T@8:1 in=f@8:9\n";
-    let gone = |at: &str| format!("spec-miss  {at} spec=f@8:9 frame=discarded-no-key\n");
-    let key = "f(int *) -> int template<type-parameter-0-0><int>#deduce/e1";
-    let counts = |rows: &str, misses: u32| {
-        let counted = format!("keys  key=deduce:{key} unaccounted-misses={misses}\n");
-        format!(
-            "{text}keys  key=deduce:{key} rows=0 {rows}\n{}",
-            if misses == 0 { "" } else { &counted }
-        )
-    };
-    let failed = counts("unaccounted=1 failed cert=0", 1);
-    let one = format!("{}{text}", gone("8:20"));
-    let two = format!("{}{}{text}", gone("8:20"), gone("8:30"));
-    assert_eq!(compare_keys_dump(&one, &failed), Ok(()));
-    assert_eq!(compare_keys_dump(&two, &counts("unaccounted=2 failed cert=0", 2)), Ok(()));
-    let refusal = |off: &str, on: &str| compare_keys_dump(off, on).unwrap_err();
-    // Never against a count of 0: a failed key that claims to be complete,
-    // one that is not failed, one of another template, or none.
-    for on in [
-        counts("unaccounted=0 failed cert=1", 0),
-        counts("unaccounted=1 cert=0", 1),
-        counts("unaccounted=1 rejected cert=0", 1),
-        failed.replace("deduce:f(", "deduce:g("),
-        failed.replace("deduce:f(", "alias:f("),
-        text.to_owned(),
-    ] {
-        let why = refusal(&one, &on);
-        assert!(why.starts_with("miss disappeared and no failed key of its owner"), "{why}\n{on}");
-    }
-    // Nor more of them than counted.
-    let why = refusal(&two, &failed);
-    assert!(why.starts_with("2 misses of one owner disappeared"), "{why}");
-    // The miss of a completed substitution is not one of a failed key.
-    let completed = one.replace("discarded-no-key", "keyless-frame");
-    assert!(refusal(&completed, &failed).starts_with("miss disappeared without a matching"));
 
     // WP-4979: a failed deduction key accounts for a still-dependent carry
     // with a `(dependent)` row when the same key records the bound lookup at
