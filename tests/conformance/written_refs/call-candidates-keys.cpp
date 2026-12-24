@@ -15,7 +15,7 @@ int g(...);
 int f1 = f(acme::E{});
 int g1 = g(acme::E{});
 
-// A default argument that was substituted already makes no new rows.
+// A default argument substituted again, a further `touch` declared: a second row.
 template <class T, class U = decltype(touch(T{}))> struct D {};
 D<acme::E> d1;
 
