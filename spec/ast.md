@@ -27548,7 +27548,8 @@ What a friend with a template head opens depends on what is known of it:
 - *It is bound to a declaration of which it is not itself one*: that
   declaration, whatever the qualifier is: a namespace, an ordinary class, a
   class template, a name that a using-declaration brings. A class template
-  is opened with its head and so with the copies of that head. An
+  is opened with its head and so with the copies of that head, but not its
+  partial specializations, which no friend can declare ([temp.friend]/8). An
   unqualified friend of a class template or of a function template opens in
   the same way if it is in a class template (also before that has an
   instance), and so does one that names a member template of an enclosing

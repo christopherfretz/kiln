@@ -66,6 +66,9 @@ pub(super) struct EnclosingIndex {
     /// Partial specializations whose arguments a friend repeats, and class
     /// templates whose friend does not tell which one it means.
     open_args: FxHashMap<DeclId, Open>,
+    /// The class templates that a friend class is bound to. It cannot declare
+    /// a partial specialization ([temp.friend]/8), so none of theirs is open.
+    open_bound: FxHashMap<DeclId, Open>,
     /// Out-of-class declarations without a record of a head they repeat.
     unrecorded: Vec<DeclId>,
     /// Members that a qualified friend or the explicit specialization of a
@@ -138,6 +141,7 @@ impl EnclosingIndex {
             + self.of_copy.capacity() * size_of::<((DeclId, u32), usize)>()
             + self.open.capacity() * size_of::<(DeclId, Open)>()
             + self.open_args.capacity() * size_of::<(DeclId, Open)>()
+            + self.open_bound.capacity() * size_of::<(DeclId, Open)>()
             + self.unrecorded.capacity() * size_of::<DeclId>()
             + self.open_members.capacity() * size_of::<(DeclId, Open)>()
     }
@@ -215,10 +219,11 @@ impl EnclosingIndex {
             RegionPart::Args | RegionPart::EnclosingArgs => &self.open_args,
             _ => &self.open,
         };
-        if self.open.is_empty() && by_primary.is_empty() {
+        if self.open.is_empty() && self.open_bound.is_empty() && by_primary.is_empty() {
             return None;
         }
-        self.open.get(&class).or_else(|| by_primary.get(&class)).copied().or_else(|| {
+        let of_class = [&self.open, by_primary, &self.open_bound];
+        of_class.into_iter().find_map(|open| open.get(&class)).copied().or_else(|| {
             let (_, partial) = ast.partial_spec_info(class)?;
             by_primary.get(&ast.first(partial.template)).copied()
         })
@@ -664,7 +669,7 @@ impl WrittenRefs {
             for d in [member, source].into_iter().filter(|_| !listed) {
                 out.open_members.entry(d).or_insert((fd, OpenWhy::NoRegion));
                 if ast.decls.get(d).kind() == DeclKind::ClassTemplate {
-                    out.open.entry(d).or_insert((fd, OpenWhy::NoRegion));
+                    out.open_bound.entry(d).or_insert((fd, OpenWhy::NoRegion));
                 }
             }
             // `friend void A<int>::g(U);` selects the instance's member,

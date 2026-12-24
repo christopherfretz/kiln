@@ -5064,6 +5064,23 @@ const REPEATED_BY_FRIENDS: &[(&str, &str, &str, &[&str])] = &[
             "incomplete(open-group(no-region))",
         ],
     ),
+    // A friend cannot declare a partial specialization ([temp.friend]/8), so
+    // the ones of the class that it opens stay complete: every compiler rejects
+    // `n::ok` at #1 or #2 alone and accepts it at both.
+    (
+        "friend_class_opens_no_partial",
+        "template<class T> requires (ok(T{})) struct A {};\n\
+         template<class T> requires (ok(T{}) && true) struct A<T*> { void m(); };\n\
+         template<class T> requires (ok(T{}) && true) void A<T*>::m() {}\n\
+         template<class V> class B { template<class T> requires (ok(T{})) friend struct ::A; };\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "complete part=Constraint[0] twins=#2 rows=0",
+            "complete part=EnclosingConstraint[0] twins=#1 rows=0",
+            "incomplete(uncovered(friend-template-decl)) part=Members[0] rows=0",
+        ],
+    ),
     // A library's form ([istreambuf.iterator] and its `copy_n` helper): the two
     // declarations of `g` pair, the friend in the class template is a third
     // one. With `g(A<int>{}, 1)` called, every compiler rejects `n::ok` at any
