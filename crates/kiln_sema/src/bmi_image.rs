@@ -296,7 +296,16 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template's defaulted comparisons to use the operators unqualified lookup
 /// finds at the `= default`: stored bodies, types and rows of an older image
 /// can name the operator argument-dependent lookup alone selected.
-pub const IMAGE_VERSION: u32 = 231;
+/// Version 238 (WP-5764) carries the definition-only routes of member-access
+/// qualifier components (`def_only`, after `formed`) in `refs`.
+/// Version 242 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Older images hold the earlier roots.
+/// Version 256 (WP-5556): constants that a source-location builtin inside a
+/// macro invocation went into (array bounds, template arguments, `constexpr`
+/// variables) are those of the invocation's last token. Older images hold
+/// those of its start and must replay.
+pub const IMAGE_VERSION: u32 = 256;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -7017,7 +7026,10 @@ impl Sema<'_, '_> {
         // The matches the records re-run are the unit's: their keys come
         // from the image (spec/ast.md §18.14.5).
         self.key_scopes.image_builds += 1;
+        // The records do not say where a class is written (spec/ast.md §6.1).
+        let mark = self.ast.image_mark();
         self.build_image_records(img, main, files);
+        self.ast.note_restored_from_image(mark);
         self.key_scopes.image_builds -= 1;
         if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
             let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);

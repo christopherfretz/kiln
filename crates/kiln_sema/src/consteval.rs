@@ -83,9 +83,9 @@ pub(crate) struct ImmPending {
     /// `EK_TemplateArgument` context; [`Sema::in_template_argument`]).
     template_arg: u32,
     /// The expression is a default argument or default member initializer
-    /// instantiated for a use in a discarded statement
-    /// ([`Sema::in_discarded_default`]).
-    discarded_default: bool,
+    /// being instantiated ([`Sema::instantiating_default`]); whether for a
+    /// use in a discarded statement ([`Sema::in_discarded_default`]).
+    default_inst: Option<bool>,
     /// The variable whose initializer the next full-expression is.
     var_init: Option<DeclId>,
     /// Its failed invocations are reported after its constant
@@ -445,13 +445,19 @@ impl Sema<'_, '_> {
     /// of `template<class T> constexpr int *p = &X<T>::m;` refers to an
     /// `X<int>::m` that nothing defines.)
     pub(crate) fn in_discarded_default(&self) -> bool {
-        self.imm.pending.discarded_default && self.func.is_none()
+        self.imm.pending.default_inst == Some(true) && self.func.is_none()
     }
 
-    /// Sets what [`Sema::in_discarded_default`] reads; returns the state
-    /// before.
-    pub(crate) fn set_discarded_default(&mut self, on: bool) -> bool {
-        std::mem::replace(&mut self.imm.pending.discarded_default, on)
+    /// Whether the expression being built is directly in a default argument
+    /// or default member initializer that is instantiated, for any use.
+    pub(crate) fn in_default_instantiation(&self) -> bool {
+        self.imm.pending.default_inst.is_some() && self.func.is_none()
+    }
+
+    /// Sets what [`Sema::in_default_instantiation`] and
+    /// [`Sema::in_discarded_default`] read; returns the state before.
+    pub(crate) fn set_default_instantiation(&mut self, to: Option<bool>) -> Option<bool> {
+        std::mem::replace(&mut self.imm.pending.default_inst, to)
     }
 
     /// Whether the expression being built is directly in a
@@ -520,7 +526,7 @@ impl Sema<'_, '_> {
         if !reset_context {
             self.imm.pending.const_eval = pending.const_eval;
             self.imm.pending.template_arg = pending.template_arg;
-            self.imm.pending.discarded_default = pending.discarded_default;
+            self.imm.pending.default_inst = pending.default_inst;
             pending.const_eval = 0;
             pending.template_arg = 0;
         }

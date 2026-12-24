@@ -12985,6 +12985,10 @@ impl Sema<'_, '_> {
     /// A class-key or `enum` followed by a name ([dcl.type.elab],
     /// [class.pre], [dcl.enum]). `scoped` is `EnumData::SCOPED[_STRUCT]`
     /// bits; `fixed` the enum-base. Returns the tag declaration.
+    ///
+    /// For a tag no text at the parser's place declares (what a substitution
+    /// makes): it joins no open class or statement (spec/ast.md §6.1
+    /// "Lexical lists"). The parser calls [`Sema::act_on_tag_qual`].
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -13000,7 +13004,8 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
     ) -> DeclId {
-        self.act_on_tag_impl(
+        let mark = self.open_lexical_none();
+        let d = self.act_on_tag_impl(
             keyword,
             name,
             qualifier,
@@ -13010,7 +13015,9 @@ impl Sema<'_, '_> {
             fixed,
             loc,
             TagRefMode::Normal,
-        )
+        );
+        self.close_lexical_class(mark);
+        d
     }
 
     /// [`Sema::act_on_tag`] with the tag's written nested-name-specifier
@@ -13451,7 +13458,13 @@ impl Sema<'_, '_> {
         if redefined || unnamed_template {
             h = h.flags(DeclFlags::INVALID); // ledger: born invalid
         }
-        h.lexical = Some(if qualifier.is_some() || self.is_c() { self.ctx } else { ctx });
+        h.lexical = Some(if self.is_c() {
+            self.c_written_context()
+        } else if qualifier.is_some() {
+            self.ctx
+        } else {
+            ctx
+        });
         if conflict {
             h.misc = h.misc.with_friend(FriendKind::Undeclared);
             h.flags = h.flags.with(DeclFlags::INVALID); // ledger: born invalid
@@ -13466,6 +13479,12 @@ impl Sema<'_, '_> {
             self.check_forward_ref_enum(prev, nloc);
         }
         let d = self.new_tag_decl(h, keyword, (scoped, fixed), prev, plain_ref);
+        // C's lists hold a tag where it is written, but at block scope.
+        if self.is_c() {
+            self.collect_stmt_tag(d, self.c_written_context());
+        } else {
+            self.place_written_tag(d);
+        }
         if plain_ref
             && !conflict
             && fixed.is_none()
@@ -15553,6 +15572,7 @@ impl Sema<'_, '_> {
         scope.first_decl = ns.index() + 1;
         self.scopes.push(scope);
         self.ctx = ns;
+        self.open_lexical_block(ns);
         ns
     }
 
@@ -15584,6 +15604,7 @@ impl Sema<'_, '_> {
     /// `}` of a namespace.
     pub fn act_on_finish_namespace(&mut self, ns: DeclId) {
         self.pop_namespace_visibility(ns, Loc::INVALID);
+        self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.lexical_ctx(ns).unwrap_or(self.ast.tu);
     }
@@ -15612,6 +15633,7 @@ impl Sema<'_, '_> {
         let ls = self.builder().linkage_spec(ctx, l, loc);
         self.scopes.push(Scope::new(ScopeKind::LinkageSpec, Some(ls)));
         self.ctx = ls;
+        self.open_lexical_block(ls);
         Some(ls)
     }
 
@@ -15623,6 +15645,7 @@ impl Sema<'_, '_> {
 
     /// The end of a linkage specification.
     pub fn act_on_finish_linkage_spec(&mut self, ls: DeclId) {
+        self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.get(ls).ctx().unwrap_or(self.ast.tu);
     }

@@ -3805,23 +3805,28 @@ impl Sema<'_, '_> {
     }
 
     /// Records the values of every source-location builtin for a use `e`
-    /// at `loc` in context `ctx` (clang `SourceLocExpr::EvaluateInContext`
-    /// with `getExpansionRange(Loc).getEnd()`, kiln's expansion location);
-    /// `location` builds the `__impl` object too.
+    /// at `loc` in context `ctx` (clang `SourceLocExpr::EvaluateInContext`);
+    /// the struct bit of `kinds_mask` builds the `__impl` object too. The
+    /// position is that of the last token of the outermost macro invocation
+    /// around `loc` (clang `getExpansionRange(Loc).getEnd()`; spec/ast.md
+    /// §5.8 "Position"). Contract sites and `std::meta::source_location_of`
+    /// follow GCC, which takes the invocation's start, and do not come here.
     fn record_source_loc(&mut self, e: ExprId, loc: Loc, ctx: DeclId, kinds_mask: u8) {
         use crate::ambient::PosChannel;
         use kiln_source::SourcePathUse;
         let location = kinds_mask & SRC_LOC_STRUCT_BIT != 0;
+        let trigraphs = self.lex_opts.is_some_and(|o| o.trigraphs);
+        let end = self.diags.sm().expansion_last_token_loc(loc, trigraphs);
         let current = self.func.as_ref().map(|s| s.decl);
         // The values stored on a default's pattern are provisional. A
         // call using it observes the caller's location instead.
         if self.inst.default_arg_uses.as_ref().is_none_or(|(owner, _)| *owner != current) {
             if location {
-                self.diags.sm().note_source_path_use(loc, SourcePathUse::SourceLocation);
+                self.diags.sm().note_source_path_use(end, SourcePathUse::SourceLocation);
             } else if kinds_mask & (1u8 << SourceLocKind::File as u8) != 0 {
-                self.diags.sm().note_source_path_use(loc, SourcePathUse::FileBuiltin);
+                self.diags.sm().note_source_path_use(end, SourcePathUse::FileBuiltin);
             } else if kinds_mask & (1u8 << SourceLocKind::FileName as u8) != 0 {
-                self.diags.sm().note_source_path_use(loc, SourcePathUse::FileNameBuiltin);
+                self.diags.sm().note_source_path_use(end, SourcePathUse::FileNameBuiltin);
             }
         }
         let mut channels = [PosChannel::Line; 4];
@@ -3851,7 +3856,7 @@ impl Sema<'_, '_> {
         // written by default, GCC 16.1's search-built path under
         // `gcc`; spec/reflection.md §3.9), then `-fmacro-prefix-map=`
         // applies (clang `SourceLocExpr::EvaluateInContext`).
-        let (file, line, column) = self.pos_read_presumed(loc, &channels[..nch]);
+        let (file, line, column) = self.pos_read_presumed(end, &channels[..nch]);
         let file_name = file.rsplit('/').next().unwrap_or(&file).to_owned();
         let record_fn_pos = location || (kinds_mask & (1u8 << SourceLocKind::Function as u8) != 0);
         let (plain, pretty) = if location {
@@ -3882,6 +3887,7 @@ impl Sema<'_, '_> {
             line,
             column,
             location,
+            // The use itself: an image's reader computes the values from it.
             at: loc,
             ctx,
         };
@@ -4327,8 +4333,28 @@ impl Sema<'_, '_> {
         let Some(init) = self.default_init_of(param) else {
             return 0;
         };
+        let kinds = self.srcloc_kinds_in(init);
+        self.srcloc.param_kinds.insert(param, kinds);
+        kinds
+    }
+
+    /// Whether `e`, a part of the default argument or default member
+    /// initializer being built, evaluates a source-location builtin: its
+    /// value is one of each use (WP-5556), not the one folded here.
+    pub(crate) fn differs_per_use(&mut self, e: ExprId) -> bool {
+        let current = self.func.as_ref().map(|s| s.decl);
+        // An instantiation holds no uses back, but in a discarded statement
+        // (WP-5852).
+        let built = self.in_default_instantiation()
+            || self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current);
+        built && self.srcloc_kinds_in(e) != 0
+    }
+
+    /// The source-location builtins evaluated in `e` (a mask of
+    /// `1 << kind`), through nested default arguments and initializers.
+    fn srcloc_kinds_in(&mut self, e: ExprId) -> u8 {
         let mut kinds = 0u8;
-        let mut stack = vec![init];
+        let mut stack = vec![e];
         while let Some(x) = stack.pop() {
             match self.ast.exprs.get(x).kind() {
                 ExprKind::SourceLocExpr => {
@@ -4345,7 +4371,6 @@ impl Sema<'_, '_> {
                 _ => self.ast.exprs.children_into(x, &self.ast.lists, &mut stack),
             }
         }
-        self.srcloc.param_kinds.insert(param, kinds);
         kinds
     }
 }

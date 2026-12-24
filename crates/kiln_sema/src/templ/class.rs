@@ -3603,7 +3603,7 @@ impl Sema<'_, '_> {
         discarded: bool,
         instantiate: impl FnOnce(&mut Self),
     ) {
-        let outer = self.set_discarded_default(discarded);
+        let outer = self.set_default_instantiation(Some(discarded));
         if discarded {
             let saved = self.begin_default_arg_uses();
             instantiate(self);
@@ -3614,7 +3614,7 @@ impl Sema<'_, '_> {
             instantiate(self);
             self.inst.default_arg_uses = saved;
         }
-        let _ = self.set_discarded_default(outer);
+        let _ = self.set_default_instantiation(outer);
     }
 
     /// Whether a use here of a default argument or default member

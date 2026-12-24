@@ -10003,7 +10003,8 @@ Tests: `tests/conformance/ext.gnu.builtins/` (`library-builtins-args`,
 
 **Source location.** Sema computes the values once, when it builds the
 `SourceLocExpr` (spec/ast.md §5.8): `LINE`/`COLUMN` from the presumed
-location, `FILE` as written (the default `-fkiln-source-path-style=clang`;
+location (in a macro invocation, of its last token: spec/ast.md §5.8
+"Position"), `FILE` as written (the default `-fkiln-source-path-style=clang`;
 GCC 16.1's simplified absolute path of an included file under `gcc`,
 spec/driver.md, WP-636), then `-fmacro-prefix-map=`, and `FILE_NAME` as
 its last path component,

@@ -948,6 +948,13 @@ pub fn kill_live_children_now() {
     }
 }
 
+/// How many children are in the table: a child runs, and can write a file, a
+/// moment before it is.
+#[cfg(test)]
+pub fn live_children() -> usize {
+    LIVE.lock().pids.len()
+}
+
 #[cfg(unix)]
 fn kill_group(pid: u32) {
     signal_group(pid, "KILL");
