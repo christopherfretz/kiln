@@ -16,6 +16,7 @@ use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
 
 use crate::Sema;
+use crate::templ::pack_empty::PackHit;
 
 /// The flags of one deduction step (clang's `TDF_*`, §6.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -151,9 +152,17 @@ pub(crate) struct NamedPacks {
     /// Whether an earlier parameter with an argument names one: the
     /// explicitly given pack may then have been deduced again.
     pub(crate) earlier: bool,
-    /// Whether a parameter pack that is not expanded yet comes before the
-    /// trailing one: the lengths are not checked then.
-    pub(crate) after_pack: bool,
+    /// Whether the arguments are known to be as many as the expanded
+    /// pattern has elements. False when the packs `packs` lists may not be
+    /// all, or when the length of one of them is not known.
+    pub(crate) proved: bool,
+    /// The first of the remaining arguments that belongs to the trailing
+    /// pack.
+    pub(crate) first: usize,
+    /// The remaining arguments whose pattern depends on no template
+    /// parameter, and that pattern: checked before the function type is
+    /// formed (CWG1391).
+    pub(crate) fixed: Vec<(usize, QualType)>,
     /// The packs left with an element that nothing deduces (`NULL`).
     pub(crate) incomplete: Vec<(u16, TemplateArg)>,
 }
@@ -186,6 +195,12 @@ pub struct DeducedArgs {
     /// as empty ([temp.deduct.type]/9; clang `PackDeductionScope::finish`).
     /// Partial ordering reads it ([temp.deduct.partial]/12).
     pub empty_expanded: Vec<u16>,
+    /// The packs among `empty_expanded` that such a pattern itself expands,
+    /// not one of an expansion inside it (`Q` of `Pair<Q, List<P...>>...`,
+    /// not `P`): their length is known to be 0. Read only while the call's
+    /// arguments are deduced ([`Sema::deduced_pack`]).
+    #[snap(skip)]
+    pub(crate) empty_packs: Vec<u16>,
     /// Deducing for the partial ordering of function templates
     /// ([temp.func.order]/3): `A` is the other template's transformed
     /// parameter type, so a template template parameter's template-id
@@ -401,6 +416,7 @@ impl DeducedArgs {
             expansions: false,
             pack_elem: None,
             empty_expanded: Vec::new(),
+            empty_packs: Vec::new(),
             ordering: false,
             converted_values: false,
             self_deduce: false,
@@ -533,6 +549,12 @@ impl Sema<'_, '_> {
                         let i = i as u16;
                         if !d.empty_expanded.contains(&i) {
                             d.empty_expanded.push(i);
+                        }
+                    }
+                    if !d.ordering {
+                        let (packs, known) = self.pattern_packs_named(pat, d.depth);
+                        if known {
+                            d.empty_packs.extend(packs);
                         }
                     }
                 }
@@ -838,7 +860,8 @@ impl Sema<'_, '_> {
     /// the arguments, and forming the type may be an error outside the
     /// immediate context (clang `PackDeductionScope::finish`, which cites
     /// the intent of [temp.inst]/9). An element that nothing deduces leaves
-    /// the pack in `named.incomplete`.
+    /// the pack in `named.incomplete`. `named.proved` stays set only if
+    /// every pack was compared.
     fn check_named_packs(
         &mut self,
         named: &mut NamedPacks,
@@ -852,14 +875,11 @@ impl Sema<'_, '_> {
             let given = explicit.filter(|x| x.0 == idx).map(|x| x.1);
             // The explicitly given pack of several keeps its elements, and
             // fewer arguments than it has elements never reach the pack.
+            let old = self.deduced_pack(idx, d);
             if given.is_some_and(|m| named.packs.len() > 1 || n < m) {
+                named.proved &= old.is_some_and(|x| x.len() == n);
                 continue;
             }
-            let old = match d.args.get(usize::from(idx)).map(TemplateArg::view) {
-                Some(ArgView::Pack(l)) => Some(self.ast.types.args(l).to_vec()),
-                None | Some(ArgView::Null) => None,
-                Some(_) => continue,
-            };
             // The common case, `A &&...`: the arguments deduced every element.
             if old.is_none() && per.iter().any(|x| x.0 == idx && x.1.len() == n) {
                 continue;
@@ -895,7 +915,10 @@ impl Sema<'_, '_> {
                     }
                     !holes || !named.earlier
                 }
-                Some(old) if d.aggregate && n < old.len() => true,
+                Some(old) if d.aggregate && n < old.len() => {
+                    named.proved = false;
+                    true
+                }
                 Some(old) => {
                     n == old.len()
                         && old
@@ -913,6 +936,50 @@ impl Sema<'_, '_> {
             }
         }
         Tdk::Success
+    }
+
+    /// The elements parameter pack `idx` has so far, if anything gave or
+    /// deduced it: none for a pack that only an expansion without elements
+    /// names (`List<P...>` against `List<>`).
+    pub(crate) fn deduced_pack(&self, idx: u16, d: &DeducedArgs) -> Option<Vec<TemplateArg>> {
+        match d.args.get(usize::from(idx)).map(TemplateArg::view) {
+            Some(ArgView::Pack(l)) => Some(self.ast.types.args(l).to_vec()),
+            _ => d.empty_packs.contains(&idx).then(Vec::new),
+        }
+    }
+
+    /// The parameter packs of depth `depth` that pack expansion pattern
+    /// `pat` expands, by index, in deduced contexts or not, and whether
+    /// these are all that decide its length: not with a pack of another
+    /// template, with one substituted already, or in a pattern that
+    /// [`Self::collect_arg_packs`] cannot see through (a lambda).
+    pub(crate) fn pattern_packs_named(&self, pat: TemplateArg, depth: u16) -> (Vec<u16>, bool) {
+        let (mut packs, mut known) = (Vec::new(), true);
+        let mut col = crate::templ::pack_empty::PackCollector::default();
+        self.collect_arg_packs(pat, Loc::INVALID, &mut col, 0);
+        let mut k = 0;
+        while k < col.hits.len() {
+            match col.hits[k] {
+                PackHit::TemplateParm { depth: at, index, .. } if at == depth => {
+                    if !packs.contains(&index) {
+                        packs.push(index);
+                    }
+                }
+                // A function parameter pack (`decltype(args)`) is as long
+                // as the packs of its own pattern.
+                PackHit::LocalPack { decl, .. } => {
+                    let ty = self.ast.decls.get(decl).ty();
+                    match ty.and_then(|t| crate::templ::pack::type_pattern(self, t)) {
+                        Some(p) => self.collect_type_packs(p, Loc::INVALID, &mut col, 0),
+                        None => known = false,
+                    }
+                }
+                PackHit::TemplateParm { .. } | PackHit::KeptOuter { .. } => known = false,
+            }
+            k += 1;
+        }
+        let known = known && !col.unknown && !packs.is_empty();
+        (packs, known)
     }
 
     /// Records a deduced pack for parameter `index` (a pack already

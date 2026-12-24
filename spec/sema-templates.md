@@ -6759,22 +6759,47 @@ type is kept.
      element type ([temp.arg.explicit]/7). A pattern without template
      params (`Drop<P>...` with `template<class> using Drop = int *`) gets
      the CWG1391 check for each element.
-     Every pack the pattern names, in deduced contexts or not, has one
-     element per remaining argument (`check_named_packs`, clang
-     `PackDeductionScope::finish`). If an earlier parameter deduced it
-     with another length, zero remaining arguments included, deduction
-     fails with `Inconsistent` before anything is substituted, so a
-     function type that would be a hard error is not formed. An element
-     that nothing deduces fails when the pack's turn comes in step 3 with
-     a `SubstitutionFailure` carrying `sema_deduced_incomplete_pack`. The
-     explicit pack of a pattern that names several packs is not checked
-     (§6.4), and no length is checked when a defaulted parameter before
-     the pack has no argument (clang; the arity then rejects the call).
-     Neither the lengths nor the CWG1391 conversions are checked here when
-     an unexpanded pack precedes the trailing one
-     (`g(List<P...>, typename Box<P>::type *..., typename Box<P>::type
-     *...)`): which arguments belong to which pack is known only from the
-     substituted function type, whose arity and conversions decide.
+     This holds only when the remaining arguments are proved to be as many
+     as the pattern has elements (`NamedPacks::proved`). Otherwise the
+     mismatch is the result, because forming the function type with a wrong
+     number may be a hard error.
+     The packs come from the walk pack expansion uses
+     (`collect_arg_packs`), which sees qualifiers (`Is<P>::value`, `P::n`),
+     type trait arguments, type transforms and dependent template names. A
+     function parameter pack counts as the packs of its own pattern. The
+     length is not proved when the pattern also has something this walk
+     does not see into (a lambda-expression, a statement expression, a
+     splice), a pack of another template or one substituted already.
+     `check_named_packs` compares each pack with the number of arguments
+     (clang `PackDeductionScope::finish`). If an earlier parameter deduced
+     it with another length, deduction fails with `Inconsistent` before
+     anything is substituted. A pack deduced as empty has the length 0
+     (`empty_packs`: only the packs an expansion without elements itself
+     expands, not those of an expansion inside it). An element that nothing
+     deduces fails when the pack's turn comes in step 3 with a
+     `SubstitutionFailure` carrying `sema_deduced_incomplete_pack`. The
+     explicit pack of a pattern that names several packs keeps its elements
+     (§6.4); with another number of arguments the length is not proved. No
+     length is checked when a defaulted parameter before the pack has no
+     argument (clang; the arity then rejects the call).
+     When unexpanded packs precede the trailing one
+     (`f(List<P...>, typename Box<P>::type *..., typename Box<P>::type
+     *...)`), the arguments left after the last parameter before them must
+     be as many as all these packs have elements together (`pack_lens`);
+     another number fails deduction with `Inconsistent`. With the right
+     number each pack takes as many arguments as it has elements, and is
+     then treated like a trailing one, the CWG1391 conversions of step 2
+     included. The split is not known when one of the lengths is not, when
+     a parameter that is no pack stands between the packs, or when a pack
+     was given explicitly and not extended; then every argument left must
+     match the trailing pattern.
+     Known limit: with no argument left for a pattern the walk does not see
+     into, no argument mismatches, and the function type is formed although
+     the pack may have elements. In
+     `typename Hard<List<P...>>::type f(List<P...>, typename
+     Box<decltype([] { return P(); })>::type *...)` the call `f(List<int>())`
+     is then an error if `Hard<List<int>>` is one; clang takes another
+     overload.
      Tests: `temp.deduct.call/p1-non-deduced-pack-*.cpp`.
    - **A P without template params.** It is not deduced. Its conversion
      is checked after deduction (CWG1391) and gives
@@ -7903,6 +7928,14 @@ guides.
    partial specializations), so the two packs' template-parameter
    indices need not coincide (WP-726,
    `tests/conformance/temp.func.order/p3-pack-expansion-other-index.cpp`).
+   A type that the pattern of a trailing function parameter pack does not
+   match takes no part when neither names a template parameter in a
+   deduced context ([temp.deduct.partial]/4) and the other direction does
+   not match either (`pair_not_used`; WP-5816): `const typename
+   Box<P>::type *...` does not make `f(List<P...>, ...)` ambiguous with
+   `f(List<T>, typename Box<T>::type *)`
+   (`tests/conformance/temp.func.order/non-deduced-pack-qualifiers.cpp`).
+   A mismatch of two parameters that are no packs still counts.
    A template parameter of the deduced template left without a value
    fails the deduction when the compared parameter types name it
    anywhere ([temp.deduct.partial]/12; clang `isAtLeastAsSpecializedAs`

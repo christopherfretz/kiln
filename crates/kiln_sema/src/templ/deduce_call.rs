@@ -1720,7 +1720,8 @@ impl Sema<'_, '_> {
                 // pack's pattern against each remaining argument; the
                 // elements given explicitly are not deduced.
                 let rest = &args[i..];
-                let r = self.deduce_trailing_pack(pat, &ptys[..pi - 1], skip, rest, &mut d);
+                let before = &ptys[..pi - 1];
+                let r = self.deduce_trailing_pack(pat, before, skip, rest, variadic, &mut d);
                 let named = match r {
                     Ok(named) => named,
                     Err(r) => {
@@ -1732,12 +1733,8 @@ impl Sema<'_, '_> {
                         return Err(DeductionFailure::new(r, d));
                     }
                 };
-                if !named.after_pack && !self.is_dependent_type(pat) {
-                    // Checked like a parameter that is not a pack; the
-                    // elements given explicitly are left to the candidate.
-                    let given = skip.filter(|x| named.packs == [x.0]).map_or(0, |x| x.1);
-                    nondeduced.extend((i..args.len()).skip(given).map(|k| (k, pat)));
-                }
+                // Checked like a parameter that is not a pack.
+                nondeduced.extend(named.fixed.iter().map(|&(k, p)| (i + k, p)));
                 incomplete = named.incomplete;
                 if self.has_deducible_params(pat, &d, true) {
                     // The explicit elements of a pack the pattern alone
@@ -1746,7 +1743,7 @@ impl Sema<'_, '_> {
                         Some((ep, m)) if self.pattern_packs(pat, &d).iter().all(|&x| x == ep) => m,
                         _ => 0,
                     };
-                    for (k, a) in rest.iter().enumerate().skip(fixed) {
+                    for (k, a) in rest.iter().enumerate().skip(named.first + fixed) {
                         if self.is_original_arg(a) {
                             originals.push((i + k, pat, self.adjusted_call_arg(pat, a, d.depth)));
                         }
@@ -1791,12 +1788,15 @@ impl Sema<'_, '_> {
                 originals.push((i, p, self.adjusted_call_arg(p, a, d.depth)));
             }
         }
-        // No argument is left for the trailing pack: a pack it names that
-        // an earlier parameter deduced must be empty too.
+        // No argument is left for the trailing pack and the packs before
+        // it: a pack they name that an earlier parameter deduced must be
+        // empty too.
         if call.is_some()
-            && pi + 1 == ptys.len()
-            && let Some(pat) = fn_pack
-            && let Err(r) = self.deduce_trailing_pack(pat, &ptys[..pi], skip, &[], &mut d)
+            && pi < ptys.len()
+            && ptys[pi..].iter().all(|&t| crate::templ::pack::type_pattern(self, t).is_some())
+            && let Some((&last, before)) = ptys.split_last()
+            && let Some(pat) = crate::templ::pack::type_pattern(self, last)
+            && let Err(r) = self.deduce_trailing_pack(pat, before, skip, &[], variadic, &mut d)
         {
             dscope.reject(explicit_args, DeductionStep::Deduce, 0);
             if let Some(prov) = d.provenance.as_deref_mut() {
@@ -2746,7 +2746,12 @@ impl Sema<'_, '_> {
         Err(f)
     }
 
-    fn has_deducible_params(&mut self, p: QualType, d: &DeducedArgs, pattern: bool) -> bool {
+    pub(crate) fn has_deducible_params(
+        &mut self,
+        p: QualType,
+        d: &DeducedArgs,
+        pattern: bool,
+    ) -> bool {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("has_deducible_params");
         let mut probe = DeducedArgs::new(d.depth, d.args.len());
@@ -2765,7 +2770,7 @@ impl Sema<'_, '_> {
     /// pattern is deducible (`Tup<int, Us...>`): deducing `p` against
     /// itself matches the expansion as a whole, so
     /// [`Self::has_deducible_params`] does not see its packs.
-    fn has_deducible_pack_expansion(&mut self, p: QualType, d: &DeducedArgs) -> bool {
+    pub(crate) fn has_deducible_pack_expansion(&mut self, p: QualType, d: &DeducedArgs) -> bool {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("has_deducible_pack_expansion");
         let args = match self.ast.types.canonical_view(p) {
@@ -2801,23 +2806,23 @@ impl Sema<'_, '_> {
     /// parameter in a deduced context takes no part in deduction, as for a
     /// parameter that is not a pack (`typename Box<P>::type *...` against
     /// `nullptr`): the conversion to each substituted element type checks
-    /// the argument. Gives the packs `pat` names.
+    /// the argument. That holds only when `rest` is known to have as many
+    /// arguments as `pat` has elements ([`NamedPacks::proved`]): with
+    /// another number no function type may be formed, so without the proof
+    /// the mismatch is the result. `variadic`: more arguments may match the
+    /// function's ellipsis. Gives the packs `pat` names.
     fn deduce_trailing_pack(
         &mut self,
         pat: QualType,
         before: &[QualType],
         explicit: Option<(u16, usize)>,
         rest: &[ArgInfo],
+        variadic: bool,
         d: &mut DeducedArgs,
     ) -> Result<NamedPacks, Tdk> {
         let depth = d.depth;
-        let packs: Vec<u16> = self
-            .unexpanded_packs(crate::templ::pack::PackOperand::Type(pat))
-            .into_iter()
-            .filter_map(|p| self.ast.template_parm(p))
-            .filter(|x| x.pack && x.depth == depth)
-            .map(|x| x.index)
-            .collect();
+        let n = rest.len();
+        let (packs, known) = self.pattern_packs_named(TemplateArg::ty(pat), depth);
         let earlier = explicit.is_some_and(|(i, _)| {
             before.iter().any(|&t| {
                 let mut used = vec![false; usize::from(i) + 1];
@@ -2826,31 +2831,134 @@ impl Sema<'_, '_> {
             })
         });
         // The arguments of `rest` include those of a pack before this one
-        // that is not expanded yet: which are whose is known only from the
-        // substituted function type.
-        let after_pack =
-            before.iter().any(|&t| crate::templ::pack::type_pattern(self, t).is_some());
-        let mut named = NamedPacks { packs, earlier, after_pack, incomplete: Vec::new() };
+        // that is not expanded yet: which are whose is known only if the
+        // parameters before both deduced every length.
+        let first_pack =
+            before.iter().position(|&t| crate::templ::pack::type_pattern(self, t).is_some());
+        let after_pack = first_pack.is_some();
+        let lens = first_pack.and_then(|k| self.pack_lens(&before[k..], pat, explicit, d));
+        let total = lens.iter().flatten().map(|x| x.1).sum::<usize>();
+        // The function type would have another number of parameters than
+        // the call has arguments (clang gives each pack before the trailing
+        // one its arguments and compares what is left).
+        if let Some(&(_, last)) = lens.as_ref().and_then(|x| x.last())
+            && !d.aggregate
+            && (n < total || n > total && !variadic)
+        {
+            let others = total - last;
+            let left = vec![TemplateArg::NULL; n.saturating_sub(others)];
+            let left = self.ast.types.arg_list(&left);
+            let first = packs.first().and_then(|&idx| self.deduced_pack(idx, d));
+            let first = self.ast.types.arg_list(&first.unwrap_or_default());
+            d.info.param = packs.first().copied();
+            d.info.first = Some(TemplateArg::pack(first));
+            d.info.second = Some(TemplateArg::pack(left));
+            return Err(Tdk::Inconsistent);
+        }
+        let mut named = NamedPacks {
+            packs,
+            earlier,
+            proved: known && !after_pack,
+            first: 0,
+            fixed: Vec::new(),
+            incomplete: Vec::new(),
+        };
+        if let Some(k) = first_pack
+            && let Some(lens) = lens
+            && total == n
+        {
+            // Each pack takes as many arguments as it has elements, and is
+            // then like a trailing one.
+            let mut at = 0;
+            for (p, len) in lens {
+                let own = &rest[at..at + len];
+                let x = self.deduce_trailing_pack(p, &before[..k], explicit, own, false, d)?;
+                named.fixed.extend(x.fixed.iter().map(|&(k, p)| (at + k, p)));
+                named.incomplete.extend(x.incomplete);
+                named.first = at;
+                at += len;
+            }
+            return Ok(named);
+        }
         let dependent = self.is_dependent_type(pat);
+        if !dependent && !after_pack {
+            // The elements given explicitly are left to the candidate.
+            let given = explicit.filter(|x| named.packs == [x.0]).map_or(0, |x| x.1);
+            named.fixed.extend((given..n).map(|k| (k, pat)));
+        }
         let mut deducible = None;
-        let n = rest.len();
+        // The first argument that does not match a pattern that deduces
+        // nothing.
+        let mut held = None;
         let check = (!after_pack).then_some(&mut named);
         let r = self.deduce_pack_elements_from(explicit, check, n, d, |s, k, d| {
-            if !dependent {
-                return Tdk::Success;
-            }
             let r = s.deduce_call_arg(pat, &rest[k], d);
             // Asked only on failure, as for a parameter that is not a pack.
             if r != Tdk::Success
                 && !*deducible.get_or_insert_with(|| {
-                    s.has_deducible_params(pat, d, true) || s.has_deducible_pack_expansion(pat, d)
+                    dependent
+                        && (s.has_deducible_params(pat, d, true)
+                            || s.has_deducible_pack_expansion(pat, d))
                 })
             {
+                held.get_or_insert((r, d.info));
                 return Tdk::Success;
             }
             r
         });
-        if r == Tdk::Success { Ok(named) } else { Err(r) }
+        if r != Tdk::Success {
+            return Err(r);
+        }
+        if let Some((r, info)) = held
+            && !named.proved
+        {
+            d.info = info;
+            return Err(r);
+        }
+        Ok(named)
+    }
+
+    /// The pattern of each of the function parameter packs `packs` and of
+    /// the trailing one after them, `last`, with the number of arguments it
+    /// takes, when the parameters before them deduced every pack the
+    /// patterns name. `None`
+    /// when a length is not known, also of a pack that was given explicitly
+    /// and may be longer (`explicit`), or when a parameter that is no pack
+    /// stands between them.
+    fn pack_lens(
+        &self,
+        packs: &[QualType],
+        last: QualType,
+        explicit: Option<(u16, usize)>,
+        d: &DeducedArgs,
+    ) -> Option<Vec<(QualType, usize)>> {
+        let mut lens = Vec::with_capacity(packs.len() + 1);
+        for &t in packs {
+            let p = crate::templ::pack::type_pattern(self, t)?;
+            lens.push((p, self.pattern_len(p, explicit, d)?));
+        }
+        lens.push((last, self.pattern_len(last, explicit, d)?));
+        Some(lens)
+    }
+
+    /// The number of elements of pack expansion pattern `pat`, for
+    /// [`Self::pack_lens`].
+    fn pattern_len(
+        &self,
+        pat: QualType,
+        explicit: Option<(u16, usize)>,
+        d: &DeducedArgs,
+    ) -> Option<usize> {
+        let (packs, known) = self.pattern_packs_named(TemplateArg::ty(pat), d.depth);
+        let mut len = None;
+        for idx in packs {
+            let n = self.deduced_pack(idx, d)?.len();
+            if explicit == Some((idx, n)) || len.is_some_and(|len| len != n) {
+                return None;
+            }
+            len = Some(n);
+        }
+        len.filter(|_| known)
     }
 
     /// The template parameter packs pack expansion pattern `p` names.

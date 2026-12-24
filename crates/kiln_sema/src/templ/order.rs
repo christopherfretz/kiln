@@ -1624,10 +1624,10 @@ impl Sema<'_, '_> {
         let (Some(pa), Some(pb)) = (self.ordering_types(a, sa), self.ordering_types(b, sb)) else {
             return false;
         };
-        if !self.fn_at_least_as_specialized(&pa, b, &pb) {
+        if !self.fn_at_least_as_specialized(a, &pa, b, &pb) {
             return false;
         }
-        if !self.fn_at_least_as_specialized(&pb, a, &pa) {
+        if !self.fn_at_least_as_specialized(b, &pb, a, &pa) {
             return true;
         }
         // [temp.deduct.partial]/9-10: deduction succeeded both ways; a
@@ -1881,7 +1881,7 @@ impl Sema<'_, '_> {
         Some(v)
     }
 
-    /// Whether the template with ordering types `pa` is at least as
+    /// Whether template `a` with ordering types `pa` is at least as
     /// specialized as function template `b` with ordering types `pb`:
     /// `b`'s parameters deduce from `pa`, whose template parameters
     /// stand for unique synthesized types ([temp.func.order]/3-4,
@@ -1893,9 +1893,11 @@ impl Sema<'_, '_> {
     /// remaining type of `pa`; a pack of `pa` matched by a parameter of
     /// `b` that is not a pack fails; a pack of `b` that is not trailing
     /// is a non-deduced context; a trailing pack of `pa` left over
-    /// matches nothing and succeeds.
+    /// matches nothing and succeeds. A type of `pa` that the trailing pack
+    /// of `b` does not match may take no part ([`Self::pair_not_used`]).
     fn fn_at_least_as_specialized(
         &mut self,
+        a: DeclId,
         pa: &[OrderingType],
         b: DeclId,
         pb: &[OrderingType],
@@ -1933,11 +1935,16 @@ impl Sema<'_, '_> {
             if pi + 1 != pb.len() {
                 continue;
             }
-            let rest: Vec<QualType> = pa[ai.min(pa.len())..].iter().map(|x| x.ty).collect();
+            let rest: Vec<OrderingType> = pa[ai.min(pa.len())..].to_vec();
             ai = pa.len();
-            let r = self.deduce_pack_elements_from(None, None, rest.len(), &mut d, |s, k, d| {
-                s.deduce(p.ty, rest[k], TdfFlags::NONE, d)
-            });
+            let r =
+                self.deduce_pack_elements_from(None, None, rest.len(), &mut d, |s, k, d| {
+                    match s.deduce(p.ty, rest[k].ty, TdfFlags::NONE, d) {
+                        Tdk::Success => Tdk::Success,
+                        _ if s.pair_not_used(a, rest[k], b, p.ty) => Tdk::Success,
+                        r => r,
+                    }
+                });
             if r != Tdk::Success {
                 ok = false;
                 break;
@@ -1969,6 +1976,27 @@ impl Sema<'_, '_> {
         }
         let failed = self.pop_sfinae_state().errors > 0;
         ok && !failed
+    }
+
+    /// [temp.deduct.partial]/4 for type `x` of template `a` that does not
+    /// match the pattern `p` of the trailing function parameter pack of
+    /// `b`: whether the two take no part in the ordering. They do not when
+    /// neither names a template parameter in a deduced context and `p`
+    /// does not match `x` either (`const typename Box<P>::type *...` and
+    /// `typename Box<T>::type *`). A type of `a` that is no pack never
+    /// matches a pack of `b` ([temp.deduct.type]/10).
+    fn pair_not_used(&mut self, a: DeclId, x: OrderingType, b: DeclId, p: QualType) -> bool {
+        let nothing = |s: &mut Self, t: DeclId, q: QualType, pack: bool| {
+            let d = DeducedArgs::new(s.template_param_depth(t), s.template_params(t).len());
+            !s.has_deducible_params(q, &d, pack) && !s.has_deducible_pack_expansion(q, &d)
+        };
+        if !nothing(self, b, p, true) || !nothing(self, a, x.ty, x.pack) {
+            return false;
+        }
+        let mut d = DeducedArgs::new(self.template_param_depth(a), self.template_params(a).len());
+        d.ordering = true;
+        d.pack_cur = Some(Vec::new());
+        !x.pack || self.deduce(x.ty, p, TdfFlags::NONE, &mut d) != Tdk::Success
     }
 
     /// Under `-fclang-compat=22`, verifies non-deduced dependent
