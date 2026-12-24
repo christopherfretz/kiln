@@ -43,7 +43,9 @@ template <class T> int z2(const Y<T> &);
 int z3(char *, float);
 template <class T> int z3(int, int, Y<T> *);
 int z4(char *, float);
-template <class T> int z4(Same<T> *, const T &, T &&, Y<int>);
+template <class T> int z4(T *, const T &, T &&, Y<int>);
+int z5(char *, float);
+template <class T> int z5(Same<T> *);
 struct M { static int s(float); static int s(double); template <class T> static int t(T, float, int); };
 }
 namespace u { using n::f; using n::f2; }
@@ -134,6 +136,7 @@ const NO_CANDIDATE_FITS: &[Form] = &[
     ("requires(T t, U u) { n::z2(u, t); }", "int *, X<int>", COUNTS),
     ("requires(T t, U u) { n::z3(u, t); }", "int *, X<int>", COUNTS),
     ("requires(T t, U u) { n::z4(u, t); }", "int *, X<int>", NONE),
+    ("requires(T t, U u) { n::z5(u, t); }", "int *, X<int>", COUNTS),
     // The row of a failed call of a class member does not say what was found.
     ("requires(T t, U u) { n::M::s(t); }", "int *, char *", COUNTS),
     // The failure is another one.
