@@ -794,15 +794,17 @@ bool k; C c; void *p;
 /// text, at both levels: in a function and in a template's pattern, which
 /// its instantiation shares or repeats.
 fn whole_text_in(places: &[&str], x: &str, std: kiln_lex::Std, at: &str) {
+    use std::fmt::Write;
     let missing = |places: &[&str], clang_compat: u32| {
         let mut src = TEMPORARIES.to_owned();
         for (i, place) in places.iter().enumerate() {
             let body = place.replace('@', x);
-            src.push_str(&format!(
+            let _ = write!(
+                src,
                 "auto plain{i}() {{ {body} }}\n\
                  template <class T> auto tmpl{i}(T) {{ {body} }}\n\
                  template auto tmpl{i}(int);\n"
-            ));
+            );
         }
         let opts = ParseOptions { clang_compat, std, ..ParseOptions::default() };
         let found: Vec<String> =
