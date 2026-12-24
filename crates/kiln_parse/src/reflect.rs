@@ -125,27 +125,20 @@ impl Parser<'_, '_> {
                     }
                 }
                 let mut r = res.ok()?;
-                // The whole overload set the name finds, not just the
-                // template classification picked ([over.over]/3).
-                if let TemplateIdRef::Overload(e) = r {
-                    let e = self.s.widen_function_template_id(e, name, qual.map(|q| q.ctx));
-                    if let Some(q) = qual {
-                        self.s.set_template_id_begin(e, operand, name_loc);
-                        self.s.set_template_id_qualifier(e, q.nns);
-                    }
-                    r = TemplateIdRef::Overload(e);
-                } else if let TemplateIdRef::Value(e) = r {
-                    if let NameClass::VarTemplate(d) = class {
-                        self.s.note_var_template_id_shadow(e, name, qual.map(|q| q.ctx), d);
-                    }
-                    if let Some(q) = qual {
-                        // A variable template-id keeps its qualifier as an
-                        // expression's does: `^^ns::v<T>` and `^^v<T>` are
-                        // different dependent operands, in the signature's
-                        // profile and its mangling (WP-1250).
-                        self.s.set_template_id_begin(e, operand, name_loc);
-                        self.s.set_template_id_qualifier(e, q.nns);
-                    }
+                let at = qual.map(|q| q.ctx);
+                if let TemplateIdRef::Overload(e) = &mut r {
+                    // The whole overload set the name finds, not just the
+                    // template classification picked ([over.over]/3).
+                    *e = self.s.widen_function_template_id(*e, name, at);
+                } else if let (TemplateIdRef::Value(e), NameClass::VarTemplate(d)) = (r, class) {
+                    self.s.note_var_template_id_shadow(e, name, at, d);
+                }
+                if let (TemplateIdRef::Overload(e) | TemplateIdRef::Value(e), Some(q)) = (r, qual) {
+                    // As an expression keeps its qualifier: `^^ns::v<T>` and
+                    // `^^v<T>` are different dependent operands, in the
+                    // signature's profile and its mangling (WP-1250).
+                    self.s.set_template_id_begin(e, operand, name_loc);
+                    self.s.set_template_id_qualifier(e, q.nns);
                 }
                 self.note_reflect_template_id(r, written, tid, name_loc);
                 let end = self.prev_end();
