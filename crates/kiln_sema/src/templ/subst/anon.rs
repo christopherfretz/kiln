@@ -273,9 +273,7 @@ impl Substituter<'_, '_, '_> {
             if cur.is_some() {
                 // A function type's GNU `noreturn` is the first
                 // declaration's; a later one is not merged into it.
-                nodes.retain(|(_, n)| {
-                    n.kind != AttrKind::NORETURN || n.syntax != kiln_ast::attr::AttrSyntax::Gnu
-                });
+                nodes.retain(|(_, n)| !n.is_gnu_noreturn());
             }
             if r == def {
                 taken.extend(nodes.iter().map(|&(_, n)| n));
@@ -391,6 +389,10 @@ impl Substituter<'_, '_, '_> {
     /// WP-818; `nodiscard`, `pure`, `const`, `cold`, ..., WP-837).
     /// Declaration ids are allocated in creation order, so the
     /// declarations compare with the instantiated member template by id.
+    /// Its function type is the declaration in the class's, so a GNU
+    /// `noreturn` of another declaration, part of that type, does not
+    /// apply (WP-4505); see [`Sema::drop_later_gnu_noreturn`] for the
+    /// other templates.
     /// spec/sema-templates.md "Attributes of a specialization".
     pub(crate) fn function_spec_attrs(&mut self, spec: DeclId, pat: DeclId) {
         let member = self
@@ -418,7 +420,7 @@ impl Substituter<'_, '_, '_> {
             }
             for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)) {
                 let n = ast.attrs.get(a);
-                if !have.contains(&n.kind) {
+                if !have.contains(&n.kind) && !(member.is_some() && n.is_gnu_noreturn()) {
                     if n.kind == AttrKind::ALLOC_ALIGN {
                         have.push(n.kind);
                         align.push((a, *n));

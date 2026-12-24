@@ -5936,7 +5936,9 @@ CWG2867 (they destroy the temporaries before the first `get`); GCC 16.1 does
   then for its `no_builtin` attribute `"no-builtins"` (wildcard) or
   `"no-builtin-<name>"` per name. Kiln reads the definition's attribute
   for every declaration of the function (`Cg::no_builtin_names`; clang
-  reads the declaration it emits, and only definitions may carry one).
+  reads the declaration it emits, and only definitions may carry one). An
+  explicit specialization has only its own, never the template's; an
+  instantiated member that is only declared has its pattern's (WP-4505).
 - **Call sites** (`Cg::call_size_attrs`: direct, indirect, virtual,
   constructor and destructor calls): `nobuiltin` under `-fno-builtin`
   (clang `!SimplifyLibCalls`) or when the callee's IR name is a

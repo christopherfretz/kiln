@@ -3197,9 +3197,11 @@ impl<'a> Cg<'a> {
     }
 
     /// The `no_builtin` attribute of function `d`, its names joined by
-    /// `,` (`*`: all of them): the definition's, else that of any
-    /// declaration (clang reads the declaration it emits; kiln the
-    /// definition's for every use, spec/codegen.md "no-builtin").
+    /// `,` (`*`: all of them): the definition's (clang reads the
+    /// declaration it emits; kiln the definition's for every use,
+    /// spec/codegen.md "no-builtin"). Without a definition, the one an
+    /// instantiated declaration has from its pattern's; an explicit
+    /// specialization of the member does not take that one (WP-4505).
     pub(crate) fn no_builtin_names(&self, d: DeclId) -> Option<&'a str> {
         let ast = self.ast;
         let of = |r: DeclId| {
@@ -3209,7 +3211,11 @@ impl<'a> Cg<'a> {
                 .find(|n| n.kind == kiln_ast::attr::AttrKind::NO_BUILTIN)
                 .map(|n| ast.symbols().as_str(kiln_source::symbol::Symbol::from_index(n.a)))
         };
-        ast.definition(d).and_then(of).or_else(|| ast.redecls_of(d).find_map(of))
+        match ast.definition(d) {
+            Some(def) => of(def),
+            None if self.is_member_explicit_spec(d) => None,
+            None => ast.redecls_of(d).find_map(of),
+        }
     }
 
     /// The function being emitted has a `no_builtin` attribute naming the

@@ -176,6 +176,8 @@ impl Sema<'_, '_> {
             x.from = info.template;
             x.point_of_instantiation = Loc::INVALID;
         });
+        // The record has it when the specialization does.
+        let _ = self.drop_later_gnu_noreturn(s);
         let lexical = h.lexical.unwrap_or(h.ctx);
         let (f, matched_params) = if info.kind == SpecKind::ExplicitSpecialization {
             (self.builder().function_spec_redecl(s, lexical, h.loc, ty, fspec), ListId::EMPTY)

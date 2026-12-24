@@ -979,6 +979,13 @@ impl AttrNode {
         matches!(self.syntax, AttrSyntax::Gnu) || self.flags & Self::GNU_SCOPED != 0
     }
 
+    /// True for a GNU `noreturn` (`__attribute__((noreturn))` or
+    /// `[[gnu::noreturn]]`): clang makes it part of the function type, not
+    /// an attribute of the declaration as `[[noreturn]]` and `_Noreturn`.
+    pub const fn is_gnu_noreturn(&self) -> bool {
+        self.kind.0 == AttrKind::NORETURN.0 && self.is_gnu_spelling()
+    }
+
     /// True for a `NODISCARD` node spelled `[[nodiscard]]` (C++ or C23),
     /// not `warn_unused_result` in any of its spellings (clang
     /// `isStandardAttributeSyntax() && !getScopeName()`).

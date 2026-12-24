@@ -1161,7 +1161,7 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let mut matches = Vec::new();
         for &ft in templates {
-            if let Ok(s) = self.deduce_decl(ft, None, ty, loc) {
+            if let Ok(s) = self.deduce_spec_match(ft, None, ty, false, loc) {
                 let sty = self.declared_fn_type(s).unwrap_or(QualType::ERROR);
                 if self.same_ignoring_exc_spec(sty, ty) {
                     matches.push(SpecMatch { spec: s, template: ft });
@@ -1182,6 +1182,56 @@ impl Sema<'_, '_> {
             1 => matches.pop(),
             _ => self.match_function_spec_in(templates, None, name, ty, false, loc),
         }
+    }
+
+    /// [`Self::deduce_decl`] for a declaration that names a specialization.
+    /// An explicit specialization or a friend declaration (`inst` false)
+    /// matches the template's first declaration (clang
+    /// `CheckFunctionTemplateSpecialization`: `FunTmpl->getFirstDecl()`),
+    /// so a specialization formed here does not have the GNU `noreturn`
+    /// of a later one; one that a use formed before keeps it (WP-4505).
+    fn deduce_spec_match(
+        &mut self,
+        ft: DeclId,
+        explicit: Option<ArgListId>,
+        ty: QualType,
+        inst: bool,
+        loc: Loc,
+    ) -> Result<DeclId, Box<crate::templ::deduce_call::DeductionFailure>> {
+        let before = self.decl_count();
+        let r = self.deduce_decl(ft, explicit, ty, loc);
+        if let Ok(s) = r
+            && !inst
+            && s.index() >= before
+        {
+            self.drop_later_gnu_noreturn(s);
+        }
+        r
+    }
+
+    /// Removes from function template specialization `spec`, not yet
+    /// written, a GNU `noreturn` that only a later declaration of the
+    /// template has ([`Substituter::function_spec_attrs`] takes it for an
+    /// instantiation), and returns it. The first declaration's stays: it
+    /// is part of the function type.
+    pub(crate) fn drop_later_gnu_noreturn(
+        &mut self,
+        spec: DeclId,
+    ) -> Option<kiln_ast::attr::AttrNode> {
+        let template = self.ast.spec_info(spec)?.1.template;
+        let pattern = self.pattern_of(self.inst_template(template))?;
+        let gnu = |d: DeclId| {
+            self.ast
+                .lists
+                .iter::<kiln_ast::AttrId>(self.ast.attrs.of_decl(d))
+                .find(|&a| self.ast.attrs.get(a).is_gnu_noreturn())
+        };
+        if gnu(pattern).is_some() {
+            return None;
+        }
+        let a = gnu(spec)?;
+        self.builder().remove_attr(spec, a);
+        Some(*self.ast.attrs.get(a))
     }
 
     /// How a candidate of an ambiguous explicit instantiation or
@@ -1236,7 +1286,7 @@ impl Sema<'_, '_> {
             // clang notes the template lookup found: its most recent
             // declaration (an out-of-line definition).
             let at = self.loc_of(self.ast.latest(ft));
-            match self.deduce_decl(ft, explicit, ty, loc) {
+            match self.deduce_spec_match(ft, explicit, ty, inst, loc) {
                 Ok(s) => {
                     let sty = self.declared_fn_type(s).unwrap_or(QualType::ERROR);
                     if self.same_ignoring_exc_spec(sty, ty) {
@@ -2163,6 +2213,12 @@ impl Sema<'_, '_> {
 
     /// Promotes the match to its written declaration. References and
     /// specialization keys already naming it retain the same identity.
+    /// It keeps the match's attributes except `no_builtin`, which belongs
+    /// to the template's definition alone (clang: not an
+    /// `InheritableAttr`; WP-4505). A GNU `noreturn` of a later declaration
+    /// is still there only when a use formed the match
+    /// ([`Self::deduce_spec_match`]): it becomes the declaration's own,
+    /// since the image reader, which forms the match again, cannot know.
     pub(crate) fn declare_first_function_spec(
         &mut self,
         spec: DeclId,
@@ -2174,7 +2230,20 @@ impl Sema<'_, '_> {
         let params = self.ast.decls.function(spec).map_or(ListId::EMPTY, |f| f.params);
         self.uninstantiated_exc.remove(&spec);
         self.drop_pattern_annotations(spec);
+        let noreturn = self.drop_later_gnu_noreturn(spec);
+        let no_builtin = self
+            .ast
+            .lists
+            .iter::<kiln_ast::AttrId>(self.ast.attrs.of_decl(spec))
+            .find(|&a| self.ast.attrs.get(a).kind == kiln_ast::attr::AttrKind::NO_BUILTIN);
+        if let Some(a) = no_builtin {
+            self.builder().remove_attr(spec, a);
+        }
         self.builder().declare_first_function_spec(spec, lexical, loc, ty, fspec);
+        if let Some(n) = noreturn {
+            let a = self.ast.attrs.push(n);
+            self.builder().append_attrs(spec, &[a]);
+        }
         params
     }
 
