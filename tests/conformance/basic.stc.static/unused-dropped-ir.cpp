@@ -1,0 +1,28 @@
+// [basic.stc.static]/2, [class.base.init]/9 (WP-5909): a variable nothing uses
+// is dropped when its initialization cannot do anything: a constant or a
+// plain read as default member initializer, or a call only in an operand
+// that is not selected. The last three are emitted: a volatile read and a
+// failed cast to a reference do something.
+//@ expect: ir
+//@ std: c++20
+//@ requires: clang>=22
+//@ args: -Wno-unused-variable
+int call();
+extern int plain;
+extern volatile int vol;
+struct Constant { int f = 3; };
+static Constant constant{};
+struct Read { int f = plain; };
+static Read read{};
+static auto capture = [i = plain] { return i; };
+static int generic = _Generic(1, int: plain, default: call());
+static int chosen = __builtin_choose_expr(1, plain, call());
+
+struct Volatile { int f = vol; };
+static Volatile kept_volatile{};
+struct Base { virtual ~Base(); };
+struct Derived : Base {};
+extern Base &base;
+static Derived &kept_cast = dynamic_cast<Derived &>(base);
+struct Call { int f = call(); };
+static Call kept_call{};

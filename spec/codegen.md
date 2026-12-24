@@ -210,7 +210,17 @@ clang's `CodeGenModule` pipeline:
    emitted at its `HandleTopLevelDecl` (clang `HasSideEffects` with
    possible effects: a call, and a read of a volatile glvalue,
    [intro.execution]/7, so LLVM's `static int AnchorDest = AnchorSource;`
-   with `extern volatile int AnchorSource;` is emitted; WP-801).
+   with `extern volatile int AnchorSource;` is emitted; WP-801). The
+   effects of the default member initializers, default arguments and
+   lambda captures an initializer uses are its own
+   ([basic.stc.static]/2, [class.base.init]/9; `G a{};` with
+   `struct G { int f = start(); };`), while an operand `_Generic` or
+   `__builtin_choose_expr` does not select has none (`Emit::
+   may_have_side_effects`, which also answers for the linkage-names query
+   and for which imported units have an initializer; WP-5909). Every call
+   counts, also one to a `const` or `pure` function, and so does a
+   statement expression: clang drops a variable initialized by such a
+   call, or by a statement expression without effects, and kiln keeps it.
 2. **Key-function vtables** (`emit_key_function_vtables`, clang
    `DefineUsedVTables` -> `HandleVTable`), together with those of
    explicitly instantiated classes, in one order: where the key function

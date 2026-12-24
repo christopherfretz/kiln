@@ -218,6 +218,9 @@ mod providers;
 #[path = "linkage_names/tls.rs"]
 mod tls;
 
+#[path = "linkage_names/unused_variables.rs"]
+mod unused_variables;
+
 #[path = "linkage_names/modules.rs"]
 mod modules;
 

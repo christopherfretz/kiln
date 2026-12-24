@@ -4,6 +4,7 @@ use kiln_ast::expr::{CastKind, ExprKind, ValueCategory};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{DeclId, ExprId};
+use kiln_source::fx::FxHashSet;
 
 use super::Emit;
 use crate::mangle;
@@ -161,7 +162,7 @@ impl Emit<'_> {
         let exprs = &ast.exprs;
         let mut stack = vec![e];
         // A field's initializer is shared by its uses: looked at once.
-        let mut fields: Vec<DeclId> = Vec::new();
+        let mut fields: FxHashSet<DeclId> = FxHashSet::default();
         while let Some(x) = stack.pop() {
             match exprs.get(x).kind() {
                 ExprKind::UnaryOperator if exprs.unary_op(x).is_inc_dec() => return true,
@@ -172,10 +173,9 @@ impl Emit<'_> {
                 }
                 ExprKind::CXXDefaultInitExpr => {
                     let field = exprs.default_init_field(x);
-                    if fields.contains(&field) {
+                    if !fields.insert(field) {
                         continue;
                     }
-                    fields.push(field);
                     match ast.decls.field(field).and_then(|f| f.init) {
                         Some(init) => stack.push(init),
                         None => return true,
