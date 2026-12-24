@@ -14329,7 +14329,10 @@ its `DependentScopeDeclRefExpr`, and every specialization that
 substitutes it has its entry (§18.9.4, `note_written_spec_reflect`) with
 the entity the operand's lookup finds there. For `^^T::M` without
 `typename`, where `M` is a type, the operand is ill-formed and the
-entry names `M`. An operand that fails in the immediate context of a
+entry names `M`. A template-id operand that fails in an instantiation
+(`^^TB<T>::template tf<T>` with an unsatisfied constraint or two viable
+templates; ill-formed) has only its dependent entry, as the same
+template-id behind `&`. An operand that fails in the immediate context of a
 substitution names nothing (§18.9.3): its entry is `(unresolved)`, and in
 a failed attempt it says what lookup found (`found`, §18.14.12). Member
 names of the current instantiation are resolved in the pattern, as the
@@ -14344,12 +14347,19 @@ certified (§18.14.11): one unaccounted miss stays, as for the type-id
 operand `^^typename T::M`. A key that needs only its type (`requires {
 ^^T::a; }`, `decltype(^^T::a)`) is. A deduction or a partial
 specialization that fails on the operand commits its `Failed` key with
-the operand's row (§18.14.12), as over the same name without `^^`; the
-row of a function template-id that names no specialization has the routes
-of its name's lookup, as the row of a failed call. An
-operand that failed and recorded nothing, or that names an overload set,
-which no row lists, charges the key a miss. A requirement that fails on
-the operand is not certified.
+the operand's row (§18.14.12), as over the same name without `^^`. In
+the row of a substitution, a function template-id that names no
+specialization has the routes of its name's lookup, as in the row of a
+failed call; a row written outside a substitution (`^^bf<int>`) has none,
+as that of `&bf<int>`. The key of a constraint that is unsatisfied for its
+operand (`sizeof(^^T::zz) > 0`) has the operand's row as well, but an
+`(unresolved)` row of a satisfaction key has no `found`: one inaccessible
+member, or one found by a using-declaration, reads there as no member
+does. An operand
+that names an overload set, which no row lists, charges the key a miss, in
+a failed attempt and in a constraint; so does a function template-id that
+names no specialization, and in a failed attempt an operand that recorded
+nothing. A requirement that fails on the operand is not certified.
 
 **Splices.** The operand of a splice is an ordinary constant expression,
 so `[: ^^X :]` has the entry of `^^X`, whatever the splice stands for: a
@@ -21965,8 +21975,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
   an overload candidate, a concept-id, an alias template-id, the operand of `^^` where a key's own
   pattern writes it (WP-5560; for a class template, which `^^C` does not specialize, what the head reads;
-  see below for what is not covered), and a typedef or alias written as a
-  nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it
+  `^^TT` reads the template that `TT` stands for; see below for what is not covered), and a typedef or
+  alias written as a nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it
   at the `::`; every typedef or alias in the component's sugar chain is read, and one named through a
   using-declaration charges too, though only the shadow is diagnosed for deprecation): an enumerator reads its enumeration (whose
   range gives its promoted type), a structured binding reads its decomposition variable (whose
