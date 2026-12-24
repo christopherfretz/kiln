@@ -53,7 +53,10 @@ impl Seen {
         self.reaches != 0 && !self.carried && !self.short
     }
 
-    /// Whether any evaluation of the scope came to the entry.
+    /// Whether any evaluation of the scope came to the entry. A second line
+    /// of defence for `later-requirement`: a stop is kept only for an
+    /// expression evaluated once ([`Sema::requirement_stops`]), and that
+    /// evaluation ended before the entries behind the stop.
     fn came(self) -> bool {
         self.reaches != 0 || self.credits != 0 || self.carried || self.short
     }
@@ -74,14 +77,14 @@ impl Sema<'_, '_> {
 
     /// Notes on the recording key scope that requires-expression `e` failed
     /// at the requirement that begins at `from` (none when that is not
-    /// known). `later`: where the next one begins, if everything from there
-    /// on was left out for that failure alone. `left`: requirements stand
-    /// behind it.
+    /// known). `stop`: the place in it that failed and where the next one
+    /// begins, if no supported compiler comes to anything from there on.
+    /// `left`: requirements stand behind it.
     pub(crate) fn note_skipped_requirements(
         &mut self,
         e: ExprId,
         from: Option<Loc>,
-        later: Option<Loc>,
+        stop: Option<Span>,
         left: bool,
     ) {
         if self.key_scopes.scopes.is_empty() {
@@ -90,7 +93,7 @@ impl Sema<'_, '_> {
         let Some(id) = self.written_key_scope() else { return };
         let events = &mut self.key_scopes.scopes[id.0 as usize].events;
         events.extend(from.map(ScopeEvent::SkipFrom));
-        events.extend(later.map(ScopeEvent::SkipLater));
+        events.extend(stop.map(ScopeEvent::SkipLater));
         events.push(ScopeEvent::Skipped(e, SkipReason::Unknown, left));
     }
 
@@ -104,53 +107,57 @@ impl Sema<'_, '_> {
         self.key_scopes.scopes[id.0 as usize].events.push(ScopeEvent::RequiresPassed(e));
     }
 
-    /// The requires-expressions of satisfaction key `s` that stopped at a
-    /// failed requirement with others behind it, each with the place where
-    /// that requirement begins and the place where the next one does.
-    /// Nothing from the second place on was substituted.
+    /// The requires-expressions of satisfaction key `s` that stopped, for
+    /// every supported compiler, at a failed requirement with others behind
+    /// it, each with the place that failed and the place where the next
+    /// requirement begins. Nothing from the second place on was substituted.
     ///
     /// None where that rests on more than one evaluation (the expression was
     /// substituted twice under the key), for a template inside another one
-    /// (its outer arguments are substituted first), inside a lambda, and in
-    /// a constraint with macro text, whose places cannot be compared.
+    /// (its outer arguments are substituted first), inside a lambda, and
+    /// where places cannot be compared: a name on record or a brace that a
+    /// macro writes, or names, braces and requirements that do not all stand
+    /// in one file.
     fn requirement_stops(&self, s: &KeyScope) -> FxHashMap<ExprId, Span> {
         let mut out: FxHashMap<ExprId, Option<Span>> = FxHashMap::default();
-        let (mut from, mut later) = (None, None);
+        let mut stop = None;
         for &ev in &s.events {
             let (e, stop) = match ev {
-                ScopeEvent::SkipFrom(at) => {
-                    from = Some(at);
-                    continue;
-                }
                 ScopeEvent::SkipLater(at) => {
-                    later = Some(at);
+                    stop = Some(at);
                     continue;
                 }
                 ScopeEvent::RequiresPassed(e) => (e, None),
-                ScopeEvent::Skipped(e, ..) => {
-                    (e, from.take().zip(later.take()).map(|(lo, hi)| Span { lo, hi }))
-                }
+                ScopeEvent::Skipped(e, ..) => (e, stop.take()),
                 _ => continue,
             };
             out.entry(e).and_modify(|x| *x = None).or_insert(stop);
         }
         let mut out: FxHashMap<ExprId, Span> =
             out.into_iter().filter_map(|(e, x)| Some((e, x?))).collect();
-        if out.is_empty() {
-            return out;
-        }
-        let refs = &self.ast.written_refs;
-        if s.kind != SubstKind::Satisfaction
+        if out.is_empty()
+            || s.kind != SubstKind::Satisfaction
             || self.in_enclosing_template(s.template)
             || self.in_enclosing_template(s.region_decl)
             || self.in_lambda(s.region_decl)
-            || self.region_names(s, |_, _| true).any(|x| !refs.get(x.0).range.lo.is_file())
         {
-            out.clear();
+            return FxHashMap::default();
         }
+        let refs = &self.ast.written_refs;
+        // The inclusion of a file that a place stands in: the file and
+        // where its text begins.
+        let home = |at: Loc| {
+            let (file, offset) = self.diags.sm().file_and_offset(at).filter(|_| at.is_file())?;
+            Some((file, at.to_raw().checked_sub(offset)?))
+        };
+        let names: Vec<Loc> =
+            self.region_names(s, |_, _| true).map(|x| refs.get(x.0).range.lo).collect();
         out.retain(|&e, stop| {
             let r = self.whole_range(e);
-            [r.lo, r.hi, stop.lo, stop.hi].iter().all(|p| p.is_file())
+            let first = home(r.lo);
+            let places = [r.hi, stop.lo, stop.hi];
+            first.is_some()
+                && places.iter().chain(&names).all(|&at| home(at) == first)
                 && r.lo <= stop.lo
                 && stop.lo < stop.hi
                 && stop.hi <= r.hi
@@ -630,21 +637,19 @@ impl Sema<'_, '_> {
                         (true, false) => reason,
                         // Behind the stop of a requires-expression inside
                         // the requirement that failed here.
-                        (false, false)
-                            if stop.is_some() && slot.0 == SkipReason::LaterRequirement =>
-                        {
-                            continue;
-                        }
+                        (false, false) if slot.0 == SkipReason::LaterRequirement => continue,
                         (false, _) => SkipReason::Unknown,
                     };
                 }
             }
             if let Some(stop) = stop {
-                let outside = |at: Loc| !settled.iter().any(|x| x.lo <= at && at <= x.hi);
                 let has = |names: &BTreeMap<WrittenRefId, (SkipReason, bool)>, later: bool| {
                     names.keys().any(|&w| {
                         let at = refs.get(w).range.lo;
-                        within(w) && outside(at) && stop.lo <= at && (stop.hi <= at) == later
+                        within(w)
+                            && is_outside(&settled, at)
+                            && stop.lo <= at
+                            && (stop.hi <= at) == later
                     })
                 };
                 // A parameter without a name on record in what is left of
@@ -658,7 +663,7 @@ impl Sema<'_, '_> {
                     let open = |w: WrittenRefId| {
                         let at = refs.get(w).range.lo;
                         within(w)
-                            && outside(at)
+                            && is_outside(&settled, at)
                             && (stop.hi <= at) == later
                             && (later || !done.iter().any(|d| d.lo <= at && at < d.hi))
                     };
@@ -688,7 +693,7 @@ impl Sema<'_, '_> {
                 let done = self.needed_by_lookups(s, &[e], Some(range), failure);
                 let open = |w: WrittenRefId| {
                     let at = refs.get(w).range.lo;
-                    !done.iter().any(|d| d.lo <= at && at < d.hi)
+                    is_outside(&settled, at) && !done.iter().any(|d| d.lo <= at && at < d.hi)
                 };
                 if let Some(at) = self.parameter_behind(
                     self.region_names(s, |_, _| true)
@@ -1673,6 +1678,11 @@ fn ends_a_pack(diag: DiagId) -> bool {
             | DiagId::sema_no_subscript_operator
             | DiagId::sema_no_call_operator
     )
+}
+
+/// Whether `at` stands in none of `settled`.
+fn is_outside(settled: &[Span], at: Loc) -> bool {
+    !settled.iter().any(|x| x.lo <= at && at <= x.hi)
 }
 
 /// Whether `diag` says that a call chose a deleted function.
