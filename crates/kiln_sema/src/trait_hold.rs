@@ -12,7 +12,8 @@
 //!
 //! - nothing is printed, and each step of the computation it was met in
 //!   (an instantiated *noexcept-specifier* or default member initializer,
-//!   an implicit exception specification) is put back as that step ends
+//!   an implicit exception specification, the definition of an implicit
+//!   member that an initializer needs) is put back as that step ends
 //!   ([`Sema::end_trait_step`]), so nothing formed later reads its result
 //!   and the next use computes and diagnoses it again;
 //! - the rest of the computation is not run
@@ -87,8 +88,9 @@ impl Sema<'_, '_> {
             return (r, false);
         }
         // What stays invalid failed silently, which `subst_failed` wants
-        // to know. No program is known to leave anything here: each step
-        // makes what it made invalid valid again.
+        // to know. That is a declaration local to what was thrown away (a
+        // parameter of a discarded closure); whatever a later use can name
+        // is valid again since its step ended.
         let silent = hold.pending.into_iter().filter(|p| self.is_invalid_decl(p.decl));
         self.subst_ledger.borrow_mut().confirmed.extend(silent);
         (r, true)
@@ -106,7 +108,9 @@ impl Sema<'_, '_> {
 
     /// Ends `step`, whose closures are numbered in `ctx`: true when an
     /// error was held during it, so that the caller puts back what it
-    /// computed. Its closures' numbers are given again then.
+    /// computed. Its closures' numbers are given again then. A step begun
+    /// after the held error stands: the hold does not reach it (in a
+    /// function's body, say), or its caller would not have begun it.
     pub(crate) fn end_trait_step(&mut self, step: TraitStep, ctx: Option<DeclId>) -> bool {
         if !step.open {
             return false;
@@ -129,9 +133,10 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the open trait hold covers an error raised now. One in the
-    /// trait's own SFINAE context answers the trait, as in clang; no
-    /// program is known that raises one there within an exception
-    /// specification's computation and outside its steps.
+    /// trait's own SFINAE context answers the trait, as in clang, also
+    /// within an exception specification's computation: a default member
+    /// initializer that is not parsed yet
+    /// (`temp.res.general/nothrow-trait-own-context.cpp`).
     pub(crate) fn trait_hold_covers(&self) -> bool {
         !self.sfinae_traps() && self.trait_hold_reaches()
     }
@@ -149,11 +154,15 @@ impl Sema<'_, '_> {
             .borrow()
             .as_ref()
             .is_some_and(|c| Some(c.serial) != h.capture && self.capture_holds(c));
+        // Only a computation begun by the trait counts, not one that needed
+        // the template which holds the trait (a generic lambda in a default
+        // member initializer): that one's result is not the trait's.
         let Some(first) =
             self.synth.iter().skip(h.synth).find(|c| c.kind == SynthKind::ExceptionSpec)
         else {
             return false;
         };
+        // The frames of the hold's own surroundings stay, whatever they are.
         !captured
             && self.inst.stack.frames.iter().enumerate().skip(h.frames).all(|(i, f)| {
                 matches!(f.kind, FrameKind::ExceptionSpec | FrameKind::Nsdmi)
