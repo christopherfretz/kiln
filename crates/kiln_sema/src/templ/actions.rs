@@ -44,6 +44,7 @@ pub struct SavedMemberQualifier {
     scope: Option<MemberScope>,
     chain: Option<NnsId>,
     array_element: bool,
+    own_arrow: bool,
     dependent: bool,
 }
 
@@ -338,6 +339,7 @@ impl Sema<'_, '_> {
         let scope_dep = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
         let chain = self.templ.member_dependent_chain.take();
         let array_element = std::mem::take(&mut self.written_walk_prov.member_array_element);
+        let own_arrow = std::mem::take(&mut self.written_walk_prov.member_own_arrow);
         let dep_member_qual =
             if prefix.is_none() { self.def_only_site(scope_dep, scope) } else { None };
         // The object's class is known, but an instantiation can find another
@@ -348,7 +350,7 @@ impl Sema<'_, '_> {
         };
         if prefix.is_none()
             && let Some(scope) = scope
-            && let Some(r) = self.member_qualifier_first(scope, name, loc)
+            && let Some(r) = self.member_qualifier_first(scope, own_arrow, name, loc)
         {
             self.written_walk_prov.nns_dep_member_first = dep_member_qual;
             if let (Some(c), Ok((_, n))) = (open_class, r)
@@ -485,6 +487,10 @@ impl Sema<'_, '_> {
         self.templ.member_dependent_chain = None;
         self.written_walk_prov.member_array_element =
             arrow && self.ast.types.is_array(bt) && self.ast.types.is_dependent(bt);
+        self.written_walk_prov.member_own_arrow = arrow
+            && self
+                .current_instantiation_record(bt)
+                .is_some_and(|r| self.is_current_object_class(self.ast.definition(r).unwrap_or(r)));
         self.templ.member_scope = obj.and_then(|o| {
             if let Some(r) = self.current_instantiation_record(o) {
                 Some(MemberScope::Class(self.ast.definition(r).unwrap_or(r)))
@@ -558,6 +564,7 @@ impl Sema<'_, '_> {
             scope: self.templ.member_scope.take(),
             chain: self.templ.member_dependent_chain.take(),
             array_element: std::mem::take(&mut self.written_walk_prov.member_array_element),
+            own_arrow: std::mem::take(&mut self.written_walk_prov.member_own_arrow),
             dependent: std::mem::take(&mut self.written_walk_prov.member_scope_dependent),
         }
     }
@@ -568,6 +575,7 @@ impl Sema<'_, '_> {
         self.templ.member_scope = saved.scope;
         self.templ.member_dependent_chain = saved.chain;
         self.written_walk_prov.member_array_element = saved.array_element;
+        self.written_walk_prov.member_own_arrow = saved.own_arrow;
         self.written_walk_prov.member_scope_dependent = saved.dependent;
     }
 
@@ -590,6 +598,7 @@ impl Sema<'_, '_> {
         self.templ.member_scope = None;
         self.templ.member_dependent_chain = None;
         self.written_walk_prov.member_array_element = false;
+        self.written_walk_prov.member_own_arrow = false;
         self.written_walk_prov.member_scope_dependent = false;
     }
 
@@ -599,11 +608,14 @@ impl Sema<'_, '_> {
     /// `::` is a dependent `name::` for a dependent object, and for a
     /// known class in which an instantiation can find it
     /// ([temp.dep.type]/5.4, [`Sema::object_class_can_gain_member`],
-    /// WP-5817; clang's `ActOnCXXNestedNameSpecifier`). `None` to use
-    /// ordinary lookup, `Err` after diagnosing.
+    /// WP-5817; clang's `ActOnCXXNestedNameSpecifier`). `own_arrow`: the
+    /// object is what the `operator->` of an object of the current
+    /// instantiation returns. `None` to use ordinary lookup, `Err` after
+    /// diagnosing.
     fn member_qualifier_first(
         &mut self,
         scope: MemberScope,
+        own_arrow: bool,
         name: Symbol,
         loc: Loc,
     ) -> Option<Result<(DeclId, NnsId), ()>> {
@@ -632,11 +644,12 @@ impl Sema<'_, '_> {
                 }
                 self.is_current_object_class(c)
             }
-            MemberScope::Dependent => false,
+            MemberScope::Dependent => own_arrow,
         };
         // A template name without arguments cannot be the qualifier: the
-        // instantiation's class is asked first, unless the object is of the
-        // current instantiation (as clang).
+        // instantiation's class is asked first, unless the object, or the `x`
+        // of `x->` with an `operator->`, is of the current instantiation (as
+        // clang).
         let found = self.lookup_name(name, LookupKind::Nested);
         let is_template = |&d: &DeclId| {
             matches!(

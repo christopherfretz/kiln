@@ -281,6 +281,7 @@ impl Sema<'_, '_> {
     pub(crate) fn is_current_object_class(&self, c: DeclId) -> bool {
         self.is_template_pattern_class(c)
             || self.encloses(c, self.ctx)
+            // The second half is a safeguard: no program is known that needs it.
             || self.in_declarator_scope_of(c) && !self.encloses_with_friends(c)
     }
 
@@ -402,6 +403,7 @@ impl Sema<'_, '_> {
     /// Whether `d` is a variable or data member declared with a type that
     /// [`Sema::is_plainly_written`].
     fn is_plainly_declared(&self, d: DeclId) -> bool {
+        // A safeguard: `is_plainly_written` already refuses a deduced type.
         let deduced =
             self.ast.decls.var(d).is_some_and(|v| v.spec.placeholder() != VarPlaceholder::None)
                 || self.ast.decls.written_decl_type(d).is_some();

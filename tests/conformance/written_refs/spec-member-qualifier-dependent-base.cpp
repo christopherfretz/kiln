@@ -28,3 +28,13 @@ int a = C<X1>().by_this() + C<X2>().by_this() + C<X1>().by_this();
 int b(C<X1> c, C<X2> d) { return c.two(&c) + d.two(&d) + c.data(c) + c.arrow(c) + c.lambda(); }
 int c = P<X1 *>().f();
 int d(X3 &x) { return object(x); }
+// Before an overloaded member or a member template the qualifier has the pattern's row
+// alone; the member has a row for each specialization all the same (WP-6263).
+struct O { int o(); int o(int); template <class V> int t(V); };
+struct XO : O { using A = O; };
+template <class T> struct S : T {
+  int over() { return this->A::o(); }
+  int deduced() { return this->A::t(0); }
+  int written() { return this->A::template t<int>(0); }
+};
+int e(S<XO> s) { return s.over() + s.deduced() + s.written(); }

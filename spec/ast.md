@@ -15450,7 +15450,13 @@ classification for the supported patterns.
   dependent type or of the current instantiation with a dependent base
   (`this->A::B::m()` with `A` in the base only), has a dependent pattern
   entry for each component and the member; every specialization adds a row
-  for each, one never instantiated none (WP-5817;
+  for each, one never instantiated none. Before an overloaded member
+  function or a member function template (`this->A::B::m(0)`,
+  `this->A::template m<int>()`) the components have no rows of a
+  specialization, only the member has: the rebuilt overload set does not
+  hold the qualifier. The same holds for an object of a dependent type
+  (`t.A::m(0)`). A key counts each such component as unaccounted and is
+  not certified (`cert=0`, §18.14); the rows are WP-6263 (WP-5817;
   `tests/conformance/written_refs/spec-member-qualifier-dependent-base.cpp`).
 - **The first component found again as the same entity.** When the open
   class has the name `N` and it names what the definition found (`l.B1::m()`
