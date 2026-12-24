@@ -1599,3 +1599,97 @@ fn friend_after_block_declaration_with_a_module_image() {
         }
     }
 }
+
+/// [basic.link]/8 (WP-5751): an importer's friend redeclares a function a
+/// module's block-scope declaration declared when both name one function: the
+/// friend of a class template of that module, instantiated in the importer,
+/// counts as the module's; a declaration in a linkage-specification is
+/// attached to no module. The call takes the block's assembler name.
+#[test]
+fn friend_after_block_declaration_of_an_imported_module() {
+    let dir = scratch("friend-after-block-import");
+    for (file, text) in [
+        (
+            "t.cppm",
+            "export module t;\nexport struct A {};\n\
+             export int other() { int hook(A) __asm__(\"lab\"); return hook(A()); }\n\
+             export template <class T> struct Set : A { friend int hook(T); };\n",
+        ),
+        ("ut.cpp", "import t;\nSet<A> s;\nint z = hook(s);\n"),
+        (
+            "g.cppm",
+            "export module g;\n\
+             extern \"C++\" { int other() { int hook(int) __asm__(\"lab\"); return hook(0); } }\n\
+             export struct A {};\n",
+        ),
+        (
+            "ug.cpp",
+            "import g;\nstruct S { friend int hook(int); };\nint hook(int);\nint z = hook(1);\n",
+        ),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (m, main) in [("t", "ut.cpp"), ("g", "ug.cpp")] {
+            let (cppm, pcm) = (format!("{m}.cppm"), format!("{m}.pcm"));
+            let (code, _, err) =
+                kiln(&dir, &["-std=c++20", compat, "--precompile", &cppm, "-o", &pcm]);
+            assert_eq!(code, 0, "{err}");
+            for file in [&pcm, &cppm] {
+                let import = format!("-fmodule-file={m}={file}");
+                let (code, out, err) = kiln(
+                    &dir,
+                    &["-std=c++20", compat, "-S", "-emit-llvm", "-o", "-", &import, main],
+                );
+                assert_eq!(code, 0, "{err}");
+                assert!(out.contains("call noundef i32 @lab("), "{compat} {file}\n{out}");
+            }
+        }
+    }
+}
+
+/// WP-5751: the friend in a class template's pattern is linked to the
+/// block-scope declaration as well, and checked against it without an
+/// instantiation; a qualified definition finds the friend an instantiation
+/// declared; a variable template's qualified definition does not take a
+/// block-scope variable for its declaration.
+#[test]
+fn block_declaration_before_template_heads() {
+    let dir = scratch("block-before-template-heads");
+    let pattern = "struct A {};\nvoid f() { int hook(A); }\n\
+                   template <class T> struct R { friend int hook(A); };\n";
+    std::fs::write(dir.join("p.cpp"), pattern).unwrap();
+    let rejected = [
+        (
+            "e.cpp",
+            "void f() { int h(int); }\n\
+             template <class T> struct S { friend int h(int) noexcept; };\n",
+            "2:42: error: exception specification in declaration does not match previous declaration",
+        ),
+        (
+            "d.cpp",
+            "namespace n { template <class T> struct S { friend int h(int); }; S<int> s; }\n\
+             long n::h(int) { return 1; }\n",
+            "2:9: error: functions that differ only in their return type cannot be overloaded",
+        ),
+        (
+            "v.cpp",
+            "namespace n { void f() { extern int v; } }\ntemplate <class T> int n::v = 1;\n",
+            "2:27: error: no member named 'v' in namespace 'n'",
+        ),
+    ];
+    for (file, text, _) in rejected {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let (code, out, err) =
+            kiln(&dir, &["-std=c++20", compat, "-fsyntax-only", "-fdump-ast=ids", "p.cpp"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(function_chains(&out, &["hook"]), ["-", "0"], "{out}");
+        for (file, _, want) in rejected {
+            let (code, _, err) = kiln(&dir, &["-std=c++20", compat, "-fsyntax-only", file]);
+            assert_eq!(code, 1, "{err}");
+            assert!(err.contains(&format!("{file}:{want}")), "{err}");
+        }
+    }
+}
