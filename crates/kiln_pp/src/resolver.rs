@@ -189,7 +189,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
     /// reads it before that test, as the condition of a `select`. That is
     /// right for the program, but the profile instrumentation adds each
     /// condition to a counter, and for `None` the field was never written
-    /// (docs/KNOWN_ISSUES.md "Profile counters").
+    /// (`docs/KNOWN_ISSUES.md` "Profile counters").
     #[inline(never)]
     fn record(&mut self, sm: &SourceManager, req: &IncludeRequest, r: Option<&ResolvedInclude>) {
         let next = matches!(req.kind, IncludeKind::IncludeNext | IncludeKind::HasIncludeNext);
