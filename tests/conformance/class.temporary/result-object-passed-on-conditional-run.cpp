@@ -49,7 +49,7 @@ void both(bool k) {
   T("Y{?:}", f(Y{k ? Y{} : mk()}))
   T("calls", f(Y{k ? mk() : mk()}))
   T("v({?:})", v({k ? Y{} : mk()}))
-  T("constructor", fc(C{k ? C{} : C{(C{})}}); vc({k ? C{} : C()}))
+  T("constructor", fc(C{k ? C{(C{})} : C{}}); vc({k ? C{} : C()}))
   T("nested", f(Y{k ? (k ? Y{Y{}} : mk()) : (Y{}, Y{(mk())})}))
   T("lvalue arm", Y y; f(Y{k ? y : Y{}}); v({k ? Y{} : y}))
   T("throw arm", try { f(Y{k ? Y{} : throw 1}); v({k ? throw 2 : mk()}); } catch (int) {})
