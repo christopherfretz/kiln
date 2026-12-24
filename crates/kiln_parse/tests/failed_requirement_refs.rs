@@ -105,3 +105,47 @@ void u() { g<A>(); }
         }
     }
 }
+
+/// §18.14.15: the check of the alias marks leaves out a name that an
+/// incomplete key lists as skipped, and only that one. `two` fails for `N`,
+/// `one` for `M`, so both keys are incomplete, each with another skipped name.
+/// Without its row for `one`, which it reached, the key of `N` is reported.
+#[test]
+fn an_alias_key_needs_no_mark_only_for_a_name_it_skipped() {
+    use kiln_ast::written_refs::SubstKind;
+    for reflect in ["^^", ""] {
+        let src = format!(
+            "\
+struct N {{ int one; int three; }};
+struct M {{ int two; int three; }};
+struct S {{ int one; int two; int three; }};
+template<class T> using A = decltype(sizeof(int[requires {{
+  {reflect}T::one;
+  {reflect}T::two;
+  {reflect}T::three;
+}} ? 1 : 2]));
+A<S> s; A<N> n; A<M> m;
+"
+        );
+        for level in [19, 22] {
+            let [recorded, damaged] = faults(level, &src, true, |sema| {
+                let refs = &sema.ast.written_refs;
+                let (id, entry) = refs
+                    .subst_keys()
+                    .filter(|&(id, k)| {
+                        k.kind == SubstKind::Alias && refs.subst_skipped_names(id).len() == 1
+                    })
+                    .find_map(|(id, _)| {
+                        let row = refs.subst_rows(id).iter().find(|r| r.entity.is_some())?;
+                        Some((id, row.entry))
+                    })
+                    .expect("the key of `N` holds a row for `one` and skipped `three`");
+                assert_eq!(sema.ast.written_refs.unbind_subst_rows(id, entry), 1);
+            });
+            assert_eq!(recorded, [], "{reflect} {level}");
+            let want = "incomplete Alias key for 'A' has an uncovered row without a alias mark";
+            let found = damaged.iter().any(|(line, m)| *line == 5 && m.contains(want));
+            assert!(found, "{reflect} {level}: {damaged:?}");
+        }
+    }
+}

@@ -20368,6 +20368,10 @@ Bound ordinary rows of a completed run without a key retain or receive
 the `Alias` mark, including when a memo replays those rows (WP-4658).
 Equal ordinary rows from different expansions share one entry. Its
 mark persists when any of those expansions leaves the binding unkeyed.
+The verifier wants the mark on a bound row of an entry that an incomplete
+key does not cover. It leaves out the entries the key lists as skipped
+(§18.14.15): the key did not reach them behind a name that failed, and the
+row is that of another argument (WP-6252).
 
 For `DefaultArg`, every completed substitution of a non-trivial
 dependent default template argument of a class, variable or alias

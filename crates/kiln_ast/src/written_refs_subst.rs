@@ -1427,6 +1427,17 @@ impl WrittenRefs {
         self.subst.index.remove(&SubstIdentity::new(kind, template, args, extra)).is_some()
     }
 
+    /// Takes the resolution from the rows of key `id` for name `entry`, as if
+    /// its substitution had lost them (for integration tests checking that the
+    /// verifier of the alias marks still sees such a key, WP-6252).
+    #[doc(hidden)]
+    pub fn unbind_subst_rows(&mut self, id: SubstKeyId, entry: WrittenRefId) -> usize {
+        let (start, len) = self.subst.keys[id.index()].rows;
+        let lo = start as usize;
+        let rows = self.subst.rows[lo..lo + len as usize].iter_mut();
+        rows.filter(|r| r.entry == entry).map(|r| (r.entity, r.flags) = (None, 0)).count()
+    }
+
     /// The rows of key `id`, in the order its substitution reached the
     /// names (§18.14.4).
     pub fn subst_rows(&self, id: SubstKeyId) -> &[SubstRef] {

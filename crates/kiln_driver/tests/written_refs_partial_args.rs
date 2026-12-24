@@ -1272,3 +1272,36 @@ inline D<N> dn(0); inline D<S> ds(0);
         dump_each_way("failed-requirement", &REFLECT, level, keys, &hdr);
     }
 }
+
+/// WP-6252 (spec/ast.md §18.14.15): an alias over a requires-expression where
+/// another name fails for each argument. The check of the alias's rows does
+/// not ask the key of one for a name that it skipped.
+#[test]
+fn an_alias_whose_names_fail_for_different_arguments_passes_the_checks() {
+    use std::fmt::Write as _;
+
+    let mut hdr = String::from(
+        "struct No {}; struct S { int a, b; using ty = S; }; struct A { int a; using ty = No; };\n\
+         struct B { int b; using ty = A; }; inline int use() { return 0; }\n",
+    );
+    let requirements = [
+        "^^T::ty::a;",
+        "^^T::a; ^^T::b;",
+        "^^T::b; ^^T::a;",
+        "T::ty::a;",
+        "T::a; T::b;",
+        "sizeof(T::a) + sizeof(T::b);",
+    ];
+    for (n, requirement) in requirements.iter().enumerate() {
+        write!(
+            hdr,
+            "namespace n{n} {{ template<class T> using X = int[requires {{ {requirement} }} ? 1 : 2];
+template<class T> struct D {{ X<T> x; }};
+inline X<S> s; inline X<No> n; inline X<A> a; inline X<B> b; inline D<S> ds; inline D<A> da; }}\n"
+        )
+        .unwrap();
+    }
+    for level in LEVELS {
+        dump_each_way("alias-failed-requirement", &REFLECT, level, true, &hdr);
+    }
+}

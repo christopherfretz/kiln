@@ -2602,7 +2602,13 @@ impl Sema<'_, '_> {
         }
         // An unlinked delegation can make the whole key incomplete. A
         // written row also needs its own evidence when the key missed it.
+        let skipped = refs.subst_skipped_names(id);
         for (entry, part, _) in refs.subst_unaccounted_region_entries(&self.ast, id) {
+            // This key never reached the name (it stands behind a failed
+            // requirement): the row is another key's (WP-6252).
+            if skipped.iter().any(|n| n.entry == Some(entry)) {
+                continue;
+            }
             let mut rows =
                 refs.specs_of(entry).filter(|(_, r)| self.ast.first(r.spec) == key.template);
             let Some((_, first)) = rows.next() else { continue };
