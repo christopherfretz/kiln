@@ -685,6 +685,8 @@ fn an_input_at_a_name_nothing_writes_is_no_error() {
         (true, &[("a.dwo", "a.cpp")], "-S -g -gsplit-dwarf a.cpp"),
         (true, &[("a.gcno", "a.cpp")], "-c a.cpp"),
         (true, &[("a.gcno", "a.cpp")], "-c --coverage -Xclang -disable-llvm-passes a.cpp"),
+        (true, &[("a.gcno", "a.cpp")], "-c -fprofile-arcs a.cpp"),
+        (true, &[("a.gcno", "a.cpp")], "-c --coverage -fprofile-arcs -fno-test-coverage a.cpp -o x.o"),
         // A link's object is a temporary; only a link writes a.out.
         (true, &[("b.o", "b.cpp")], "b.cpp -o app"),
         (false, &[("a.out", "h.h")], "h.h"),
@@ -722,16 +724,6 @@ fn an_input_at_a_name_nothing_writes_is_no_error() {
             .retain(|(name, _)| !line.ends_with(&format!("-o {name}")) || !name.ends_with("/i.h"));
         kiln(line);
         kept(&d, &before, line);
-    }
-    // No notes are asked for. `opt` fails here for another reason, with
-    // no link too.
-    if tools {
-        let d = linked("out-not-written", &[("a.gcno", "a.cpp")]);
-        let before = tree(&d);
-        let o = output(in_dir(Command::new(kilnpp()), &d).args(["-c", "-fprofile-arcs", "a.cpp"]));
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert!(!err.contains("it is the input file"), "{err}");
-        kept(&d, &before, "-fprofile-arcs");
     }
 }
 
@@ -776,6 +768,11 @@ fn an_input_at_the_name_a_job_writes_is_an_error() {
         (true, &[("a.dwo", "a.cpp")], "a.dwo", "a.cpp", "-c -g -gsplit-dwarf a.cpp", &[]),
         (true, &[("app-b.dwo", "b.cpp")], "app-b.dwo", "b.cpp", "-g -gsplit-dwarf b.cpp -o app", &[]),
         (true, &[], "/d.gcno", "d.gcno", "-S -emit-llvm -fprofile-arcs -ftest-coverage -x c++ d.gcno", &[]),
+        (true, &[("a.gcno", "a.cpp")], "/a.gcno", "a.cpp", "-c --coverage a.cpp", &[]),
+        (true, &[("x.gcno", "a.cpp")], "/x.gcno", "a.cpp", "-c -fprofile-arcs -ftest-coverage a.cpp -o x.o", &[]),
+        (true, &[("a.gcno", "a.cpp")], "/a.gcno", "a.cpp", "-S --coverage a.cpp", &[]),
+        (true, &[("b.gcno", "a.cpp")], "/b.gcno", "a.cpp", "-c --coverage a.cpp b.cpp", &["a.o", "a.gcno"]),
+        (true, &[("app-b.gcno", "b.cpp")], "/app-b.gcno", "b.cpp", "--coverage a.cpp b.cpp -o app", &["app-a.gcno"]),
         (true, &[("a.o", "a.cpp")], "a.o", "a.cpp", "-c -g -gz a.cpp", &[]),
         (true, &[("a.bc", "a.cpp")], "a.bc", "a.cpp", "-c -emit-llvm a.cpp", &[]),
         (true, &[("a.o", "a.cpp")], "a.o", "a.cpp", "-c -flto a.cpp", &[]),
@@ -790,7 +787,7 @@ fn an_input_at_the_name_a_job_writes_is_an_error() {
     for (_, links, out, input, line, made) in forms.iter().filter(|f| tools || !f.0) {
         let d = linked("out-written", links);
         // The notes file is absolute.
-        let abs = d.join(input).display().to_string();
+        let abs = format!("{}{out}", d.display());
         let out = if out.starts_with('/') { &abs } else { *out };
         refused(&d, line, out, input, || {
             output(in_dir(Command::new(kilnpp()), &d).args(words(line)))
@@ -827,3 +824,156 @@ fn the_statistics_log_and_the_scanner_leave_an_input_alone() {
         kept(&d, &before, line);
     }
 }
+
+/// The names of the files under `d`, in order.
+fn names(d: &Path) -> Vec<String> {
+    tree(d).into_iter().map(|(name, _)| name).collect()
+}
+
+/// A command, its outputs besides coverage files, the names (without
+/// `.gcno` / `.gcda`) of the coverage files, and the program to run: an
+/// output of the command, or `""` to link its outputs, or none.
+type Coverage =
+    (&'static str, &'static [&'static str], &'static [&'static str], Option<&'static str>);
+
+/// The files of a gcov compile and of a run (WP-6335), as clang 22 and 19
+/// name them, for `-fprofile-arcs` alone, `-ftest-coverage` alone (which
+/// kiln refuses), both, and `--coverage`: `.gcno` files only with the
+/// second, and the same counters, byte for byte, in every row. The runs
+/// are skipped where the profile runtime cannot be linked.
+#[test]
+fn the_files_of_each_coverage_flag() {
+    #[rustfmt::skip]
+    let rows: &[Coverage] = &[
+        ("-c a.cpp", &["a.o"], &["a"], Some("")),
+        ("-c a.cpp -o x.o", &["x.o"], &["x"], Some("")),
+        ("-S a.cpp", &["a.s"], &["a"], Some("")),
+        ("-S -emit-llvm a.cpp", &["a.ll"], &["a"], None),
+        ("-c -emit-llvm a.cpp", &["a.bc"], &["a"], None),
+        ("a.cpp -o app", &["app"], &["app-a"], Some("app")),
+        ("a.cpp", &["a.out"], &["a-a"], Some("a.out")),
+        ("-c a.cpp -o sub/x.o", &["sub/x.o"], &["sub/x"], Some("")),
+        ("a.cpp -o sub/app", &["sub/app"], &["sub/app-a"], Some("sub/app")),
+        ("-c a.cpp b.cpp", &["a.o", "b.o"], &["a", "b"], Some("")),
+        ("a.cpp b.cpp -o app", &["app"], &["app-a", "app-b"], Some("app")),
+        ("-fprofile-dir=pd -c a.cpp", &["a.o"], &["a"], Some("")),
+        ("-fprofile-dir=pd a.cpp b.cpp -o app", &["app"], &["app-a", "app-b"], Some("app")),
+        ("-dumpdir sub/q- -MD -c a.cpp", &["a.d", "a.o"], &["sub/q-a"], None),
+        ("-O2 -c a.cpp", &["a.o"], &["a"], Some("")),
+        ("-g -c a.cpp", &["a.o"], &["a"], Some("")),
+        ("-O2 -flto a.cpp b.cpp -o app", &["app"], &["app-a", "app-b"], Some("app")),
+        ("-flto=thin -c a.cpp", &["a.o"], &["a"], None),
+        ("-fprofile-update=atomic a.cpp -o app", &["app"], &["app-a"], Some("app")),
+        ("-fsanitize=address -c a.cpp", &["a.o"], &["a"], None),
+        ("-fprofile-instr-generate -c a.cpp", &["a.o"], &["a"], None),
+        // No pass runs, so nothing writes notes or counters.
+        ("-Xclang -disable-llvm-passes -S -emit-llvm a.cpp", &["a.ll"], &[], None),
+        ("-Xclang -disable-llvm-passes -c a.cpp", &["a.o"], &[], Some("")),
+        ("-E a.cpp -o a.i", &["a.i"], &[], None),
+        ("-fsyntax-only a.cpp", &[], &[], None),
+    ];
+    if !tools() {
+        return;
+    }
+    let mut runtime = true;
+    for (line, outputs, files, program) in rows {
+        let mut counters = Vec::new();
+        for flags in
+            ["-fprofile-arcs", "-ftest-coverage", "-fprofile-arcs -ftest-coverage", "--coverage"]
+        {
+            let what = format!("{flags} {line}");
+            let d = scratch::scratch("out-gcov");
+            std::fs::create_dir(d.join("sub")).unwrap();
+            std::fs::write(d.join("a.cpp"), COUNTED).unwrap();
+            std::fs::write(d.join("b.cpp"), "struct S { S() {} } s;\n").unwrap();
+            let kiln = |args: Vec<&str>| {
+                let o = output(in_dir(Command::new(kilnpp()), &d).args(args));
+                (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned())
+            };
+            // The new files, those with the extension `ext` apart.
+            let new = |ext: &str| -> (Vec<String>, Vec<String>) {
+                tree(&d)
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .filter(|n| n != "a.cpp" && n != "b.cpp")
+                    .partition(|n| !n.ends_with(ext))
+            };
+            let none = Vec::<String>::new();
+            let (code, err) = kiln([words(flags), words(line)].concat());
+            if flags == "-ftest-coverage" {
+                assert_eq!(code, Some(1), "{what}");
+                assert!(err.contains("is not supported by kiln"), "{what}: {err}");
+                assert_eq!(new(""), (none.clone(), none), "{what}");
+                continue;
+            }
+            let lib = |err: &str| err.contains("libclang_rt.profile");
+            if code != Some(0) && lib(&err) {
+                eprintln!("skipping {what}: no profile runtime");
+                runtime = false;
+                continue;
+            }
+            assert_eq!((code, err.as_str()), (Some(0), ""), "{what}");
+            let notes = flags != "-fprofile-arcs";
+            let named = |ext| files.iter().map(|f| format!("{f}{ext}")).collect::<Vec<_>>();
+            let gcno = if notes { named(".gcno") } else { none };
+            let made = outputs.iter().map(ToString::to_string).collect::<Vec<_>>();
+            assert_eq!(new(".gcno"), (made, gcno), "{what}");
+            let dir = std::fs::canonicalize(&*d).unwrap().display().to_string();
+            if let Ok(ir) = std::fs::read_to_string(d.join("a.ll")) {
+                let notes = match (notes, files.is_empty()) {
+                    (true, _) => format!("{dir}/a.gcno"),
+                    (false, false) => "/dev/null".to_owned(),
+                    (false, true) => String::new(),
+                };
+                let want = format!("!{{!\"{notes}\", !\"{dir}/a.gcda\", ");
+                assert!(ir.contains(&want), "{what}: no {want}");
+            }
+            let Some(program) = program.filter(|_| runtime) else { continue };
+            let program = if program.is_empty() {
+                let (code, err) = kiln([&["--coverage", "-o", "prog"], *outputs].concat());
+                if code != Some(0) && lib(&err) {
+                    eprintln!("skipping the runs: no profile runtime");
+                    runtime = false;
+                    continue;
+                }
+                assert_eq!((code, err.as_str()), (Some(0), ""), "{what}");
+                "prog"
+            } else {
+                program
+            };
+            let o = output(&mut in_dir(Command::new(d.join(program)), &d));
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!((o.status.code(), &*err), (Some(0), ""), "{what}");
+            // Under `-fprofile-dir=` the whole path is below the directory.
+            let mut gcda = named(".gcda");
+            if line.contains("-fprofile-dir=pd") {
+                gcda = gcda.iter().map(|f| format!("pd{dir}/{f}")).collect();
+            }
+            assert_eq!(new(".gcda").1, gcda, "{what}");
+            let bytes: Vec<_> = gcda.iter().map(|f| std::fs::read(d.join(f)).unwrap()).collect();
+            assert!(bytes.iter().all(|b| !b.is_empty()), "{what}");
+            counters.push((what, bytes));
+        }
+        for (what, bytes) in &counters {
+            assert!(*bytes == counters[0].1, "{what}: not the counters of {}", counters[0].0);
+        }
+    }
+    // clang does not know the option either.
+    let d = linked("out-gcov", &[]);
+    let line = "-fprofile-arcs -fprofile-note=n.gcno -c a.cpp";
+    let o = output(in_dir(Command::new(kilnpp()), &d).args(words(line)));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("unknown argument: '-fprofile-note=n.gcno'"), "{err}");
+}
+
+/// A program whose arcs run different numbers of times.
+const COUNTED: &str = "\
+int f(int x) {
+  int s = 0;
+  for (int i = 0; i < x; ++i)
+    if (i & 1) s += i; else s -= 1;
+  return s;
+}
+int main() { return f(10) == 20 ? 0 : 3; }
+";

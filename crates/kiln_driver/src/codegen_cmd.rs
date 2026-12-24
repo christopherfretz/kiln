@@ -871,13 +871,20 @@ fn cwd_text(a: &Args) -> String {
     a.work_dir.current().map(|d| d.display().to_string()).unwrap_or_default()
 }
 
+/// The notes file of a compile that wants none (`-fprofile-arcs` alone,
+/// WP-6335). `opt`'s [`GCOV_PASS`] always writes one, and clang's empty
+/// name is an error there. `opt` only opens the file and truncates it: a
+/// device stays. The link and the back end do not read the name.
+const NO_NOTES: &str = "/dev/null";
+
 /// The codegen coverage options of the compile of `input` (WP-941).
 fn coverage_options(a: &Args, input: &str) -> kiln_codegen::CoverageOptions {
     let c = &a.coverage;
     let gcov = c.gcov().then(|| {
         let (notes, data) = gcov_files(a, input);
+        let no_notes = if a.disable_llvm_passes { "" } else { NO_NOTES };
         (
-            if c.gcov_notes() { notes } else { String::new() },
+            if c.gcov_notes() { notes } else { no_notes.to_owned() },
             if c.gcov_data() { data } else { String::new() },
         )
     });

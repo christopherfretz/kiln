@@ -911,7 +911,7 @@ error; none is ignored.
 | flag | kiln |
 |---|---|
 | `--coverage` (`-coverage`) | gcov notes and counters: `-fprofile-arcs -ftest-coverage` |
-| `-f[no-]profile-arcs` | gcov counters (`.gcda`); `opt`'s pass writes the notes too |
+| `-f[no-]profile-arcs` | gcov counters (`.gcda`); without `-ftest-coverage` no notes file is written (WP-6335) |
 | `-f[no-]test-coverage` | gcov notes (`.gcno`); without counters, `drv_unsupported_flag` (`opt`'s gcov pass always writes both) |
 | `-fprofile-dir=<dir>` | the `.gcda` file goes under `<dir>` (clang's absolute-path join) |
 | `-fprofile-update=single\|atomic\|prefer-atomic` | atomic counter updates (`--gcov-atomic-counter`, `--instrprof-atomic-counter-update-all`); another value: `unsupported argument '<v>' to option '-fprofile-update='` |
@@ -941,10 +941,17 @@ into IR-level PGO instrumentation (`PGOInstrumentationGen`), whose
 - **Passes.** `opt` runs `insert-gcov-profiling` (gcov) and `instrprof`
   (counters) at `--passes-ep-pipeline-start`, as clang's
   `GCOVProfilerPass` and `InstrProfilingLoweringPass`, at every `-O`
-  level (`-O0` runs `default<O0>`). Under `-Xclang -disable-llvm-passes`
-  no pass runs: gcov leaves only `!llvm.gcov`, and InstrProf the
-  unlowered `llvm.instrprof.increment` calls (without
-  `@__llvm_profile_filename`, which the lowering creates).
+  level (`-O0` runs `default<O0>`). `opt`'s gcov pass has no option to
+  write no notes, and fails on the empty name clang gives them for
+  `-fprofile-arcs` alone, so kiln names `/dev/null` there (WP-6335):
+  `opt` opens and truncates the file, it does not replace it. The name
+  shows in the output of `-emit-llvm` and `-flto`, where clang's is
+  empty. The link and the back end do not read it; only a second gcov
+  pass over that output would (over clang's output it fails). Under
+  `-Xclang -disable-llvm-passes` no pass runs: gcov leaves only
+  `!llvm.gcov`, and InstrProf the unlowered `llvm.instrprof.increment`
+  calls (without `@__llvm_profile_filename`, which the lowering
+  creates).
 - **Mapping.** `-fcoverage-mapping` sets `CoverageOptions::mapping`
   and collects, through `kiln_pp::PpCallbacks`, the skipped groups and
   the macro invocations the mapping needs; codegen does the rest. The
@@ -957,7 +964,9 @@ into IR-level PGO instrumentation (`PGOInstrumentationGen`), whose
   the link fails with clang's "cannot find" error). Both gcov and InstrProf
   use the same runtime.
 
-Tests: `coverage_flags.rs` unit tests; `crates/kiln_driver/tests/codegen.rs`
+Tests: `coverage_flags.rs` unit tests; `the_files_of_each_coverage_flag` in
+`crates/kiln_driver/tests/output_paths.rs` (the files of a compile, the
+counters of a run); `crates/kiln_driver/tests/codegen.rs`
 `coverage_flags_rejected`, `coverage_mapping_end_to_end` (compile, run,
 `llvm-profdata merge`, `llvm-cov report/show` at `-fclang-compat=19` and
 `22` with that LLVM's tools); `tests/codegen/{gcov,instrprof,coverage}_*.cpp`

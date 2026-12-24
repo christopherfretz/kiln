@@ -2255,7 +2255,9 @@ with no coverage flag the IR is unchanged, byte for byte.
   module gets clang's `!llvm.gcov = !{!{!"<notes>.gcno", !"<data>.gcda",
   <cu>}}`; the counters and the notes are written by `opt`'s
   `insert-gcov-profiling` (clang `GCOVProfilerPass`), which finds lines
-  through debug locations. Without `-g` kiln therefore emits clang's
+  through debug locations. For counters without notes clang's notes name
+  is empty; kiln's is `/dev/null` when the pass runs (spec/driver.md
+  "Coverage flags"). Without `-g` kiln therefore emits clang's
   location-tracking-only debug information (`DebugInfoKind::
   LocTrackingOnly`: the compile unit with `emissionKind: NoDebug`,
   subprograms and statement/expression locations, no types or
