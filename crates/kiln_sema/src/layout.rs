@@ -259,6 +259,13 @@ impl Sema<'_, '_> {
         Some(align)
     }
 
+    /// The alignment of enumeration `ty` as its declarations give it now, for
+    /// `-Wenum-alignment-changed` alone. Not a layout query: nothing but the
+    /// warning depends on the answer, so no reader records it.
+    pub(crate) fn enum_align_for_warning(&self, ty: QualType) -> u64 {
+        kiln_abi::type_size_align(&self.ast, ty, &self.abi).align
+    }
+
     /// Immutable-receiver counterpart of [`Self::query_type_size_align`] for
     /// `&self` callers: records the exact same `(size, align)` + record layout
     /// digest into the current reader's `layout_digest` on EVERY call.

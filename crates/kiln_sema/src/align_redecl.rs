@@ -74,7 +74,7 @@ impl Sema<'_, '_> {
                 TypeView::Enum(d) if self.ast.definition(d).is_none() => {
                     let first = self.ast.first(d);
                     if !self.opaque_enum_uses.aligns.contains_key(&first) {
-                        let align = kiln_abi::type_size_align(&self.ast, t, &self.abi).align;
+                        let align = self.enum_align_for_warning(t);
                         self.opaque_enum_uses.aligns.insert(first, align);
                     }
                 }
@@ -103,7 +103,7 @@ impl Sema<'_, '_> {
         let first = self.ast.first(e);
         let Some(old) = self.opaque_enum_uses.aligns.remove(&first) else { return };
         let ty = self.tag_type(e);
-        let new = kiln_abi::type_size_align(&self.ast, ty, &self.abi).align;
+        let new = self.enum_align_for_warning(ty);
         if new == old {
             return;
         }
