@@ -18,9 +18,11 @@ cargo build --release -p kiln_driver
 cargo xtask test --compiler <release kiln++> tests/header-use
 ```
 
-`cargo xtask stress` runs them too, with the other stress suites. Use a
-release kiln: compiling them takes about 180 seconds of CPU time with one, and
-about 13 times as long with a debug build.
+`cargo xtask stress` runs them too, with the other stress suites. They add
+about 340 seconds of CPU time to it, 371 in all (release kiln, measured under
+load, libstdc++ 14). About half of that is clang, which compiles the programs
+as the oracle. Use a release kiln: a debug build compiles them about 13 times
+as slowly.
 
 **CI does not run this directory.** 15 more programs of the same set are in
 `tests/conformance/` as `<section>/gnu23-*.cpp`, and every CI run takes those.
