@@ -23534,7 +23534,10 @@ special-member, type-trait, and partial-specialization match attempts:
     home is open is `unswept:ambient`. Inside a template substitution with
     no collector and no performer, a key substituted while a class template's
     definition is replayed (its base clause or a member declaration) is
-    `class-definition`, any other `unswept:spec-replay`. Outside a
+    `class-definition`, any other `unswept:spec-replay`. (The nested
+    requirements of a requires-expression without a template parameter are
+    decided at its end in such a substitution; the performer there is the row
+    of each name as written, `Sema::note_shared_constant`, WP-5599.) Outside a
     substitution (an explicit specialization or instantiation head, a
     partial specialization's more-specialized check, a diagnostic's
     constraint check) it is `unswept:hook`, where an attempt would be

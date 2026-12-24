@@ -429,11 +429,16 @@ impl Sema<'_, '_> {
             };
             if let Some(d) = needed {
                 let loc = self.eloc(x);
-                if self.ast.decls.function(d).is_some() {
-                    self.define_for_constant_evaluation(d, loc);
-                } else if self.ast.decls.get(d).kind() == DeclKind::Var {
-                    self.note_var_referenced(d, loc);
-                }
+                // The keys made here belong to the name as written, though a
+                // substitution is open (spec/ast.md §18.14.12).
+                let place = self.expr_row_performer(x);
+                self.with_selection_place(place, |s| {
+                    if s.ast.decls.function(d).is_some() {
+                        s.define_for_constant_evaluation(d, loc);
+                    } else if s.ast.decls.get(d).kind() == DeclKind::Var {
+                        s.note_var_referenced(d, loc);
+                    }
+                });
             }
             self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
         }

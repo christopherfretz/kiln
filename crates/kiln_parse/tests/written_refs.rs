@@ -49277,7 +49277,7 @@ fn wp5599_constraint_part_decided_where_written() {
     // Whether the constraint's answer follows the variable's (else the
     // variable is named, and its value left out), and whether the key has a
     // variable's key to lead to (else it charges).
-    const FORMS: [(&str, bool, bool); 24] = [
+    const FORMS: [(&str, bool, bool); 25] = [
         ("requires { requires V; }", true, true),
         ("requires { requires bool(V); }", true, true),
         ("requires { requires (V); }", true, true),
@@ -49300,6 +49300,12 @@ fn wp5599_constraint_part_decided_where_written() {
         ("sizeof(T) > 0 && requires { requires V; }", true, true),
         ("(requires { requires V; } ? sizeof(T) : 0) > 0", true, true),
         ("requires { requires av<unsigned long>; }", true, true),
+        // In the body of a lambda.
+        (
+            "sizeof(decltype([] { if constexpr (V) return (char)1; else return 1; }())) == 1",
+            true,
+            true,
+        ),
         // A static data member's value has no key here.
         ("requires { requires SM<unsigned long>::v; }", true, false),
         ("sizeof(char[SM<unsigned long>::v + 1]) == 2", true, false),
@@ -49381,6 +49387,231 @@ template <class T> constexpr bool dc = __is_constructible(T);
                 });
                 assert_eq!(worlds[0] != worlds[1], flips, "{sat} {constraint} {compat}");
             }
+        }
+    }
+}
+
+/// WP-5599: what the satisfaction key's walk over a constraint as written
+/// charges, and what it leaves alone. Each row is there for one clause: with
+/// the clause removed, the row's key is certified, or charged, or leads
+/// nowhere, against what is written here.
+#[test]
+fn wp5599_constraint_walk_clauses() {
+    const PARTIAL: &str = "\
+template <class T, class C> struct F { F() = delete; };
+template <class T, class C> requires (W) struct F<T *, C> { F() {} };
+constexpr bool a = dc<F<short *, char>>;";
+    const TYPE_CONSTRAINT: &str = "\
+int use = isp_v<unsigned long>;
+template <W T> using A = T;
+A<int> a;";
+    let (sat, short) = ("sat:F<short, char>", "partial:F<short *, char>");
+    // What is declared before, the holder, the constraint, the key, whether
+    // it is certified, and the variable key it leads to.
+    for (decl, holder, constraint, key, certified, leads_to) in [
+        // A body that cannot be enumerated charges, though the declaration
+        // holds no constraint-expression that charges for it.
+        (
+            "",
+            TYPE_CONSTRAINT,
+            "CB<sizeof([] { asm(\"\"); return isp_v<unsigned long>; }) == 1>",
+            "sat:A<int>",
+            false,
+            Some(CONSTRAINT_VAR),
+        ),
+        // So does a type written deeper than the walk goes.
+        ("", TYPE_CONSTRAINT, "CB<sizeof(int DEEP) == 8>", "sat:A<int>", false, None),
+        (
+            "",
+            TYPE_CONSTRAINT,
+            "CB<isp_v<unsigned long> || true>",
+            "sat:A<int>",
+            true,
+            Some(CONSTRAINT_VAR),
+        ),
+        // Nothing has read a variable whose initializer still waits.
+        (
+            "",
+            PARTIAL,
+            "requires { [] { return !noexcept(isp_v<unsigned long>); }; }",
+            sat,
+            true,
+            None,
+        ),
+        // It waits where the walk is made and is decided after it, by the
+        // satisfaction check itself: the key gets its path from there.
+        ("", PARTIAL, "sizeof(T) == 2 && isp_v<unsigned long>", sat, true, Some(CONSTRAINT_VAR)),
+        ("", PARTIAL, "sizeof(T) == 2 + isp_v<unsigned long>", sat, true, Some(CONSTRAINT_VAR)),
+        (
+            "",
+            PARTIAL,
+            "requires { requires sizeof(T) == 2 + isp_v<unsigned long>; }",
+            sat,
+            true,
+            Some(CONSTRAINT_VAR),
+        ),
+        // The limit: named only, and instantiated by something else. The
+        // answer does not depend on the value: one path too many.
+        (
+            "int use = isp_v<unsigned long>;",
+            PARTIAL,
+            "requires { isp_v<unsigned long>; }",
+            sat,
+            true,
+            Some(CONSTRAINT_VAR),
+        ),
+        // A variable a body names charges also while it waits.
+        (
+            "template <class T> int nc = isp<T>::value;",
+            PARTIAL,
+            "requires { [] { return &nc<unsigned long>; }; }",
+            short,
+            false,
+            None,
+        ),
+        // A pattern without an initializer: there is nothing to wait for.
+        (
+            "template <class T> struct D { bool v = isp<T>::value; constexpr D() {} };
+template <class T> constexpr D<T> d;",
+            PARTIAL,
+            "true || d<unsigned long>.v",
+            sat,
+            false,
+            None,
+        ),
+        // Nor is there for an explicit instantiation declaration.
+        (
+            "template <class T> const bool cb = isp<T>::value;
+extern template const bool cb<unsigned long>;",
+            PARTIAL,
+            "bool(cb<unsigned long>)",
+            sat,
+            false,
+            Some("var-init:cb<unsigned long>"),
+        ),
+        // A static data member of a class template specialization is an
+        // instantiated variable, and has no key to lead to.
+        ("", PARTIAL, "bool(SM<unsigned long>::v)", sat, false, None),
+    ] {
+        for compat in [19, 22] {
+            for size in [1, 8] {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> struct SM {{ static constexpr bool v = isp<T>::value; }};
+template <class T, bool B> concept CB = B;
+template <class T> constexpr bool dc = __is_constructible(T);
+{decl}
+{}
+",
+                    holder.replace('W', constraint).replace("DEEP", &"*".repeat(130))
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("{key} compat={compat}:\n{unit}\n{}", w.dump);
+                assert_eq!(w.certified(key), Some(certified), "{ctx}");
+                let vars: Vec<&str> = w.keys[key]
+                    .1
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|k| k.starts_with("var-init:"))
+                    .collect();
+                assert_eq!(vars, Vec::from_iter(leads_to), "{ctx}");
+            }
+        }
+    }
+}
+
+/// WP-5753: what WP-5599 leaves as it was. A constraint that asks another
+/// concept, and one that calls a function whose default argument names the
+/// variable, have a certified key that does not lead to the variable, though
+/// the answer follows its value. A change here is WP-5753's to make.
+#[test]
+fn wp5753_constraint_through_a_concept_or_a_default_argument() {
+    for constraint in [
+        "CC<int>",
+        "!CC<int>",
+        "bool(CC<int>)",
+        "requires { requires CC<int>; }",
+        "requires { requires df(); }",
+    ] {
+        for compat in [19, 22] {
+            let satisfied = [1, 8].map(|size| {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+constexpr bool df(bool b = isp_v<unsigned long>) {{ return b; }}
+template <class T> concept CC = isp_v<unsigned long>;
+template <class T> concept Q = ({constraint});
+template <Q T> constexpr bool ff(T) {{ return true; }}
+constexpr bool ff(...) {{ return false; }}
+template <class T> constexpr bool g() {{ return ff(T()); }}
+constexpr bool a = g<int>();
+"
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("{constraint} compat={compat}:\n{}", w.dump);
+                assert_eq!(w.certified("sat:ff<int>"), Some(true), "{ctx}");
+                assert!(!w.reaches("sat:ff<int>", CONSTRAINT_VAR), "{ctx}");
+                let own = w
+                    .dump
+                    .lines()
+                    .find(|l| l.starts_with("keys  key=sat:ff@") && l.contains(" rows="));
+                !own.unwrap_or_else(|| panic!("{ctx}")).contains(" unsatisfied")
+            });
+            assert_ne!(satisfied[0], satisfied[1], "{constraint} {compat}");
+        }
+    }
+}
+
+/// WP-5599: a nested requirement instantiates the variables it names while
+/// the requires-expression is decided at its end, inside a substitution. The
+/// variable's key is placed at the name as written, whatever requirement or
+/// parameter stands between (spec/ast.md §18.14.12).
+#[test]
+fn wp5599_nested_requirement_places_the_variable_key() {
+    for (code, places) in [
+        ("bool b = requires { requires V<long>; };", &["long written:expr@3:30"][..]),
+        ("bool b = requires (int i) { requires V<long>; };", &["long written:expr@3:38"]),
+        (
+            "bool b = requires { requires V<long>; requires V<char>; };",
+            &["char written:expr@3:48", "long written:expr@3:30"],
+        ),
+        ("bool b = requires { [](int) {}; requires V<long>; };", &["long written:expr@3:42"]),
+        (
+            "bool b = requires { requires requires (int i) { i; requires V<long>; }; requires V<char>; };",
+            &["char written:expr@3:82", "long written:expr@3:61"],
+        ),
+        (
+            "template <class T> bool f() { return requires { requires V<long>; }; }",
+            &["long written:expr@3:58"],
+        ),
+        (
+            "template <class T> concept C = requires { requires V<long>; };",
+            &["long written:expr@3:52"],
+        ),
+    ] {
+        for compat in [19, 22] {
+            let unit = format!(
+                "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) >= 1; }};
+template <class T> constexpr bool V = isp<T>::value;
+{code}
+"
+            );
+            let w = ConstraintKeys::parse(&unit, compat);
+            let mut got: Vec<String> = w
+                .dump
+                .lines()
+                .filter_map(|l| l.strip_prefix("keys  key=var-init:V@")?.split_once(" place="))
+                .map(|(key, place)| {
+                    let ty = key.split_once('<').unwrap().1.trim_end_matches('>');
+                    format!("{ty} {}", place.replace("t.cpp:", ""))
+                })
+                .collect();
+            got.sort();
+            assert_eq!(got, places, "compat={compat}:\n{unit}\n{}", w.dump);
         }
     }
 }

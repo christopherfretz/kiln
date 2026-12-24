@@ -5651,12 +5651,15 @@ impl Sema<'_, '_> {
 
     /// Clears transient non-template expression-place maps once no function,
     /// template pattern, instantiation, synthesis, collector, or declared place
-    /// is open.
+    /// is open. An unevaluated operand keeps them: a requires-expression is
+    /// decided at its end, by its requirements in turn, and what one makes is
+    /// placed at the row of the name that needs it.
     pub(crate) fn clear_local_expr_places_if_idle(&mut self) {
         if (self.key_scopes.local_expr_rows.is_empty()
             && self.key_scopes.local_expr_types.is_empty()
             && self.key_scopes.pending_deductions.is_empty())
             || self.in_template()
+            || self.in_unevaluated()
             || self.func.is_some()
             || !self.fn_saved.is_empty()
             || !self.inst.stack.frames.is_empty()
@@ -14796,7 +14799,10 @@ impl Sema<'_, '_> {
     /// Whether variable `var` is a specialization, or a static data member
     /// of one, whose initializer is written but not instantiated: nothing
     /// can have read its value. The evaluation that needs it instantiates
-    /// it and accounts for the read under its own holder.
+    /// it and accounts for the read under its own holder. Everything else is
+    /// taken as read, which charges at most too much: an explicitly
+    /// instantiated or specialized variable, and one whose pattern has no
+    /// initializer either (its constructor makes the value).
     fn initializer_waits(&self, var: DeclId) -> bool {
         let pattern = match self.ast.spec_info(var) {
             Some((_, info)) if info.kind == SpecKind::ImplicitInstantiation => {
