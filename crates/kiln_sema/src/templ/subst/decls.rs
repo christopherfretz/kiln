@@ -12,10 +12,12 @@ use kiln_ast::decl::{
 use kiln_ast::ids::TemplateParamListId;
 use kiln_ast::names::DeclNameKind;
 use kiln_ast::types::{TagKeyword, TemplateArg, TypeFlags, TypeView};
+use kiln_ast::written_refs::{RegionPart, SkipReason};
 use kiln_ast::{AttrId, DeclHead, DeclId, QualType};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
+use super::friend_defaults::FriendDefaults;
 use super::{DeclOrPack, SubstFail, SubstResult, Substituter};
 use crate::declspec::{
     Chunk, DeclSpec, Declarator, DeclaratorContext, DefaultArg, ParamInfo, SpecialName,
@@ -733,6 +735,7 @@ impl Substituter<'_, '_, '_> {
         let written = self.signature_source_params(f);
         let mut out = Vec::with_capacity(params.len());
         for (i, (p, ap)) in params.iter().copied().zip(from).enumerate() {
+            self.at_param = u16::try_from(i).ok();
             let an = *self.sema.ast.decls.get(ap);
             let at = an.loc();
             let pd = self.sema.ast.decls.param(p).copied();
@@ -755,6 +758,7 @@ impl Substituter<'_, '_, '_> {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
                 let tys = match self.with_written_expr_scope(scope, |s| {
+                    s.pack.cut_reason = SkipReason::PackElement;
                     s.expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))
                 })? {
                     crate::templ::pack::Expansion::Elements(v) => v,
@@ -851,7 +855,7 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The parameters of function `f`.
-    fn params_of(&self, f: DeclId) -> Vec<DeclId> {
+    pub(super) fn params_of(&self, f: DeclId) -> Vec<DeclId> {
         let ast = &self.sema.ast;
         ast.decls
             .function(f)
@@ -1305,6 +1309,9 @@ impl Substituter<'_, '_, '_> {
                     None => self.friend_member_class(d, loc),
                 }
             };
+            let first = self.sema.ast.first(d);
+            dr.dependent_friend_class =
+                self.friend_class_dependent(form.map(|(n, _, _)| n), Some(first));
         }
         if matches!(
             self.sema.ast.decls.get(d).name().kind(),
@@ -1352,7 +1359,9 @@ impl Substituter<'_, '_, '_> {
             }
             // The pure-specifier: declared again so the instantiation is
             // created pure (`is_pure` is not a late bit; [class.abstract]/2).
-            if s.is_pure() {
+            // A friend declaration has no pure-specifier of its own: its
+            // bit is the one of the member it redeclares.
+            if s.is_pure() && friend.is_none() {
                 dr.pure = Some(loc);
             }
         }
@@ -1404,6 +1413,37 @@ impl Substituter<'_, '_, '_> {
         };
         if self.sema.ast.decls.function(f).is_none() {
             // Recovery declared something else (an invalid redeclaration).
+            return Ok(r);
+        }
+        // A friend whose substituted type deduced a specialization of a
+        // function template ([temp.friend]/1.3) declares nothing: the
+        // specialization keeps its own attributes, type and definition.
+        // Its exception specification is instantiated now and must agree
+        // ([except.spec]/4), as `instantiate_friend_spec` does for a
+        // template-id; not for a member of a class that depends on a
+        // template parameter (`declare_deduced_spec_friend`).
+        if friend.is_some() && self.sema.is_function_spec(f) {
+            if lazy_exc
+                && !dr.dependent_friend_class
+                && let Some(ty) = self.sema.declared_fn_type(f)
+            {
+                let exc = self.exc_spec(&p, d, loc)?;
+                let ty = self.sema.with_exc_spec(ty, exc);
+                let _ = self.sema.check_spec_exc_spec(f, ty, loc, None);
+            }
+            if self.sema.kind_of(f) == DeclKind::Function
+                && let Some(ty) = self.sema.declared_fn_type(f)
+            {
+                let written = |i: kiln_ast::types::FuncInfo| {
+                    let cc = Some(info.cc()).filter(|&c| c != kiln_ast::types::CallConv::Default);
+                    i.with_cc(cc.unwrap_or(i.cc()))
+                        .with_no_caller_saved_regs(info.no_caller_saved_regs())
+                        .with_sme(info.sme())
+                };
+                if let Some(ty) = self.sema.with_fn_info(ty, &written, false) {
+                    self.sema.check_spec_friend_cc(f, ty, loc);
+                }
+            }
             return Ok(r);
         }
         // A class-scope explicit specialization is defined by the pattern
@@ -1540,11 +1580,15 @@ impl Substituter<'_, '_, '_> {
             let args = self.args.clone();
             self.record_member_constraints(f, d, args, loc)?;
         }
+        let mut defaults = FriendDefaults::Accepted;
         if friend.is_some() {
             // [dcl.contract.func]/7 on the redeclaration it now is: a
             // parameter of dependent type was not checked on the pattern.
             self.sema.check_friend_post_params(f);
-            self.friend_definition(f, d);
+            defaults = self.check_friend_defaults(d, f);
+            if defaults != FriendDefaults::Redefined || !self.friend_defined_before(d, f) {
+                self.friend_definition(f, d);
+            }
         }
         // Defined in its class: inline before its body is instantiated.
         if fs.is_some_and(kiln_ast::decl::FnSpec::implicit_inline) {
@@ -1553,7 +1597,9 @@ impl Substituter<'_, '_, '_> {
                 .decls
                 .mark_function(f, kiln_ast::decl::FnSpec::new().with_implicit_inline(true));
         }
-        self.defer_default_args(d, f);
+        if defaults == FriendDefaults::Accepted {
+            self.defer_default_args(d, f);
+        }
         if local_exc {
             self.push_local_late(super::local::LocalLate::ExcSpec { pat: d, f });
         }
@@ -1572,10 +1618,37 @@ impl Substituter<'_, '_, '_> {
                 // pattern's `default` keyword.
                 let first = self.sema.ast.first(d);
                 let at = self.sema.special.cmp.default_loc.get(&first).map_or(loc, |&(_, l)| l);
+                self.map_cmp_lookups(f, d, loc);
                 self.sema.act_on_instantiated_defaulted(f, d, at);
             }
         }
         Ok(r)
+    }
+
+    /// The operator lookups captured at pattern comparison `d`'s
+    /// `= default` are instantiation `f`'s too ([class.compare.default]/1;
+    /// `Sema::cmp_lookups_of`). Where they name an operator declared in a
+    /// block of the pattern, `f` gets its own list, naming this
+    /// instantiation's declaration (clang `SubstDefaultedFunction`).
+    fn map_cmp_lookups(&mut self, f: DeclId, d: DeclId, loc: Loc) {
+        let (pfirst, first) = (self.sema.ast.first(d), self.sema.ast.first(f));
+        let Some(mut found) = self.sema.cmp_lookups_of(pfirst).map(<[_]>::to_vec) else { return };
+        let mut mapped = false;
+        for (t, x) in &mut found {
+            // Only the function, as clang: a using-declarator's shadow in
+            // a block is not a declaration of the instantiation.
+            let Some(own) = self.find_instantiated_decl(*t, loc).ok().filter(|n| n != t) else {
+                continue;
+            };
+            if *x == *t {
+                *x = own;
+            }
+            *t = own;
+            mapped = true;
+        }
+        if mapped {
+            let _ = self.sema.special.cmp.lookups.insert(first, found);
+        }
     }
 
     /// A friend defined in the class: its definition is instantiated
@@ -1838,6 +1911,7 @@ impl Substituter<'_, '_, '_> {
     /// `FinishTemplateArgumentDeduction`): parameters, return type and
     /// exception specification substituted, parameter types adjusted
     /// ([dcl.fct]/5), default arguments substituted.
+    #[expect(clippy::too_many_lines, reason = "one signature, substituted in clang order")]
     pub(crate) fn function_spec_signature(&mut self, pat: DeclId, spec: DeclId) -> SubstResult<()> {
         let loc = self.sema.ast.decls.get(pat).loc();
         let t = self.decl_ty(pat);
@@ -1858,10 +1932,21 @@ impl Substituter<'_, '_, '_> {
         let leading_ret = (!ret_trailing).then(|| {
             self.with_written_scope(ret_scope, |s| s.ret_ty(ret_pat, ret_raw, ret_loc_src))
         });
+        self.at_param = None;
         let (params, leading_ret) = match leading_ret {
-            Some(Err(e)) => (Err(e), None),
-            Some(Ok(r)) => (self.param_infos(pat), Some(r)),
-            None => (self.param_infos(pat), None),
+            Some(Err(e)) => {
+                self.sema.note_failed_part(RegionPart::ReturnType, 0);
+                (Err(e), None)
+            }
+            ret => {
+                let params = self.param_infos(pat);
+                if params.is_err()
+                    && let Some(i) = self.at_param
+                {
+                    self.sema.note_failed_part(RegionPart::ParamType, i);
+                }
+                (params, ret.and_then(Result::ok))
+            }
         };
         // [expr.prim.this]/3: no `this` in a static member function's
         // declaration, so an implicit member access in its substituted
@@ -1878,9 +1963,11 @@ impl Substituter<'_, '_, '_> {
         let sig = params.and_then(|params| {
             let ret = match leading_ret {
                 Some(r) => r,
-                None => {
-                    self.with_written_scope(ret_scope, |s| s.ret_ty(ret_pat, ret_raw, ret_loc_src))?
-                }
+                None => self
+                    .with_written_scope(ret_scope, |s| s.ret_ty(ret_pat, ret_raw, ret_loc_src))
+                    .inspect_err(|_| {
+                        self.sema.note_failed_part(RegionPart::ReturnType, 0);
+                    })?,
             };
             self.check_return_type(ret, loc)?;
             let ret_loc = self.sema.type_spec_locs.get(&pat).copied().unwrap_or(loc);
@@ -2100,59 +2187,56 @@ impl Substituter<'_, '_, '_> {
             }
             return;
         }
-        let params = |s: &Self, x: DeclId| -> Vec<DeclId> {
-            s.sema
-                .ast
-                .decls
-                .function(x)
-                .map(|fd| s.sema.ast.lists.iter::<DeclId>(fd.params).collect())
-                .unwrap_or_default()
-        };
-        let pp = params(self, pat);
-        let fp = params(self, f);
+        for (a, b) in self.paired_params(pat, f) {
+            let Some(src) = self.default_source(pat, a) else { continue };
+            self.sema.ast.decls.mark_default_arg_pending(b);
+            self.sema.inst.lazy_defaults.insert(b, src);
+        }
+    }
+
+    /// The parameters of pattern `pat`, each with the one of its
+    /// instantiation `f` it became.
+    pub(super) fn paired_params(&mut self, pat: DeclId, f: DeclId) -> Vec<(DeclId, DeclId)> {
+        let pp = self.params_of(pat);
+        let fp = self.params_of(f);
         // A pack expanded (to any length, none included): the parameters
         // around it pair up as `map_params` maps them, so an explicit
         // argument before an empty pack does not instantiate its
         // parameter's default ([temp.inst]/12; EnTT's `sort(Compare =
         // Compare{}, Args&&...)` with a lambda `Compare`).
-        let pairs = if pp.len() == fp.len() {
-            pp.iter().copied().zip(fp.iter().copied()).collect()
-        } else {
-            let saved: Vec<_> = pp.iter().map(|&a| (a, self.locals.get(&a).copied())).collect();
-            let pairs = self.param_pairs(&pp, &fp);
-            for (a, old) in saved {
-                match old {
-                    Some(v) => self.locals.insert(a, v),
-                    None => self.locals.remove(&a),
-                };
-            }
-            pairs
-        };
-        for (a, b) in pairs {
-            let src = if let Some(&src) = self.sema.inst.lazy_defaults.get(&a) {
-                src
-            } else if self.sema.unparsed_default_args.contains_key(&a) {
-                // A member template can be matched against its explicit
-                // specialization before class completion replays its default.
-                (pat, a)
-            } else if self.sema.image_texprs.pending_defaults.contains(&a) {
-                // A declaration image's parameter whose default comes with
-                // the image's bodies (WP-5040, `bmi_image/protoparams.rs`).
-                (pat, a)
-            } else {
-                match self.sema.ast.decls.param(a).and_then(|x| x.default_arg) {
-                    Some(def)
-                        if self.sema.ast.exprs.get(def).kind()
-                            != kiln_ast::expr::ExprKind::CXXDefaultArgExpr =>
-                    {
-                        (pat, a)
-                    }
-                    _ => continue,
-                }
-            };
-            self.sema.ast.decls.mark_default_arg_pending(b);
-            self.sema.inst.lazy_defaults.insert(b, src);
+        if pp.len() == fp.len() {
+            return pp.into_iter().zip(fp).collect();
         }
+        let saved: Vec<_> = pp.iter().map(|&a| (a, self.locals.get(&a).copied())).collect();
+        let pairs = self.param_pairs(&pp, &fp);
+        for (a, old) in saved {
+            match old {
+                Some(v) => self.locals.insert(a, v),
+                None => self.locals.remove(&a),
+            };
+        }
+        pairs
+    }
+
+    /// Where the default argument of parameter `a` of pattern `pat` comes
+    /// from, if it has one: a parameter whose default is itself pending
+    /// names the original pattern's.
+    pub(super) fn default_source(&self, pat: DeclId, a: DeclId) -> Option<(DeclId, DeclId)> {
+        if let Some(&src) = self.sema.inst.lazy_defaults.get(&a) {
+            return Some(src);
+        }
+        // A member template can be matched against its explicit
+        // specialization before class completion replays its default.
+        if self.sema.unparsed_default_args.contains_key(&a)
+            // A declaration image's parameter whose default comes with
+            // the image's bodies (WP-5040, `bmi_image/protoparams.rs`).
+            || self.sema.image_texprs.pending_defaults.contains(&a)
+        {
+            return Some((pat, a));
+        }
+        let def = self.sema.ast.decls.param(a)?.default_arg?;
+        (self.sema.ast.exprs.get(def).kind() != kiln_ast::expr::ExprKind::CXXDefaultArgExpr)
+            .then_some((pat, a))
     }
 
     /// The default arguments of local class member `f` (from pattern
@@ -2704,7 +2788,7 @@ impl Substituter<'_, '_, '_> {
     /// The definition of the function a friend definition instantiated
     /// as `f` redeclares, if there already is one: a declaration with a
     /// body, or another instantiated friend whose pattern has one.
-    fn friend_prior_definition(&self, f: DeclId) -> Option<DeclId> {
+    pub(super) fn friend_prior_definition(&self, f: DeclId) -> Option<DeclId> {
         if let Some(def) = self.sema.ast.definition(f)
             && def != f
         {
@@ -2861,6 +2945,22 @@ impl Substituter<'_, '_, '_> {
         Ok(last)
     }
 
+    /// Whether the friend written with `qualifier`, or without one naming
+    /// `member`, names a member of a class that depends on a template
+    /// parameter (`O<T>`, `O<T>::I`).
+    fn friend_class_dependent(
+        &self,
+        qualifier: Option<kiln_ast::NnsId>,
+        member: Option<DeclId>,
+    ) -> bool {
+        match qualifier {
+            Some(n) => self.sema.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT),
+            None => member
+                .and_then(|m| self.sema.declaring_class(m))
+                .is_some_and(|c| self.sema.in_dependent_class(c)),
+        }
+    }
+
     /// Adopts any prototype `ParmVar`s created while substituting a friend
     /// declaration's type (e.g., `decltype(p)` naming a pattern friend
     /// parameter) onto the instantiated `Friend` declaration (or `record` on
@@ -2927,12 +3027,20 @@ impl Substituter<'_, '_, '_> {
             if self.sema.in_dependent_class(c) { self.find_instantiated_decl(c, loc)? } else { c }
         };
         let cx = row.specs.constexpr_kind();
+        let dependent_class = self.friend_class_dependent(row.qualifier, row.entity);
         let res = if let Some(h) = head {
             // Its head keeps the pattern's parameters: equivalence does
             // not look at their depth.
             Some(self.sema.befriend_special_template(record, class, (kind, cx), ty, h, loc))
         } else {
-            self.sema.befriend_special_member(record, class, (kind, Some(cx)), ty, loc)
+            self.sema.befriend_special_member(
+                record,
+                class,
+                (kind, Some(cx)),
+                ty,
+                loc,
+                dependent_class,
+            )
         };
         self.adopt_subst_friend_params(after, record, res);
         Ok(res)
@@ -2973,6 +3081,53 @@ impl Substituter<'_, '_, '_> {
         // Its written name's row (spec/ast.md §18.9.4).
         if let Some(e) = errors {
             self.sema.note_written_spec_friend(d, r, e);
+        }
+        Ok(r)
+    }
+
+    /// What each specialization checks of the pattern's friend `d` that
+    /// names special member or function template specialization `f` of a
+    /// namespace or a non-dependent class: an exception specification that
+    /// depends on a template parameter ([except.spec]/4) and the access,
+    /// which this specialization may lack ([class.friend]/9).
+    fn recheck_bound_friend(&mut self, d: DeclId, f: DeclId, loc: Loc) -> SubstResult<()> {
+        use kiln_ast::types::{ExcSpec, NoexceptValue};
+        if let Some(ty) = self.sema.ast.decls.written_decl_type(d)
+            && self.sema.ast.types.is_function(ty)
+            && matches!(
+                self.sema.written_exc_spec(ty),
+                ExcSpec::DependentNoexcept(_)
+                    | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
+            )
+        {
+            let ty = self.ty(ty, loc)?;
+            self.sema.compare_friend_exc_spec(f, ty, loc);
+        }
+        self.sema.check_friend_spec_access(f, loc);
+        Ok(())
+    }
+
+    /// The pattern's friend `d` whose type deduced the function template
+    /// specialization `f` where it was written, matched and compared for
+    /// this specialization of the class.
+    fn deduced_spec_friend(&mut self, d: DeclId, f: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
+        let r = self.sema.instantiate_deduced_spec_friend(record, d, f, loc);
+        let r = r.ok_or(SubstFail)?;
+        match self.sema.ast.decls.friend_target(r) {
+            // Another function than the pattern was compared with.
+            FriendTarget::Decl(target) if target != f => {
+                let ty = self
+                    .sema
+                    .ast
+                    .decls
+                    .written_decl_type(d)
+                    .or_else(|| self.sema.declared_fn_type(f))
+                    .ok_or(SubstFail)?;
+                let ty = self.ty(ty, loc)?;
+                self.sema.compare_rematched_friend_exc(target, ty, loc);
+            }
+            _ => self.recheck_bound_friend(d, f, loc)?,
         }
         Ok(r)
     }
@@ -3039,12 +3194,20 @@ impl Substituter<'_, '_, '_> {
                 // `friend X<int>::X(int);` in a class template: matched to
                 // a member of a non-dependent class in the definition, so
                 // each specialization befriends the same member.
+                self.recheck_bound_friend(d, f, loc)?;
                 let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
                 let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(f));
                 self.sema.record_friend_binding(fd, rule, Some(f), false);
                 let first = self.sema.ast.first(f);
                 self.sema.push_friend(first);
                 Ok(Some(fd))
+            }
+            // `friend int N::f(A &);` that deduced a specialization of a
+            // function template where it was written. One with a template
+            // argument list (`friend int N::f<A>(A &);`) has a
+            // `Specialization` row and was handled above.
+            FriendTarget::Decl(f) if self.sema.is_function_spec(f) => {
+                self.deduced_spec_friend(d, f, loc).map(Some)
             }
             FriendTarget::Decl(f)
                 if matches!(self.sema.kind_of(f), DeclKind::Function | DeclKind::CXXMethod) =>
@@ -3079,6 +3242,8 @@ impl Substituter<'_, '_, '_> {
                     self.member_link(x, f);
                 }
                 self.check_member_friend_access(f, r, loc);
+                // Its written name's row (spec/ast.md §18.9.4).
+                self.sema.note_written_spec_deduced_friend(d, r);
                 Ok(Some(r))
             }
             // [class.friend]/2, /3: a friend is a class or a function. A

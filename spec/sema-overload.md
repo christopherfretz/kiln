@@ -1326,7 +1326,7 @@ old `ExprId` with `ParamFlags::INHERITED_DEFAULT`; giving one again is
 "redefinition of default argument" + "previous definition is here"; a
 parameter without a default after one with a default (after merging) is
 "missing default argument on parameter 'b'"; a block-scope redeclaration
-starts fresh (/4); friend declarations with defaults must be definitions;
+starts fresh in each block (/4; sema.md); friend declarations with defaults must be definitions;
 out-of-class members of class templates may not add defaults.
 A redeclaration of a function template may not add one ("default
 arguments cannot be added to a function template that has already been
@@ -1353,10 +1353,40 @@ that redeclares an earlier declaration is "friend declaration specifying
 a default argument must be the only declaration" (note at the previous
 declaration), one that declares the function first but is not a
 definition is "friend declaration specifying a default argument must be
-a definition" (`check_friend_default_args`, class/friend.rs; checked as
-written, not at instantiation); a later redeclaration of a function
+a definition" (`check_friend_default_args`, class/friend.rs, for the
+declaration as written); a later redeclaration of a function
 first declared by a friend declaration with a default argument is the
-first error at the later declaration's name. **Calls**:
+first error at the later declaration's name. Two limits, both without a
+diagnostic (docs/status/deviations.md): a friend that is not a
+definition and names a template specialization or a constructor (`friend
+int p<>(T, int = 1);`, `friend Z::Z(T, int = 1);`) does not reach that
+check, in a class or a class template (WP-5808); and an earlier declaration
+at block scope is not found as the declaration the friend redeclares, until
+WP-5751: with it the friend is rejected in a class, as in clang, and in a
+class template, as in g++; clang accepts the template.
+A friend of a class template redeclares an earlier declaration only once
+the class is instantiated, so its default arguments are checked again
+then (WP-5769; `Substituter::check_friend_defaults`,
+templ/subst/friend_defaults.rs), against the declaration before the
+friends made from the same pattern. For a friend function template:
+"default arguments cannot be added to a function template that has
+already been declared" at the parameter (note "previous template
+declaration is here"); a default argument the earlier declaration has
+too is "redefinition of default argument" there; for a defined friend
+function: "friend declaration specifying a default argument must be the
+only declaration" at the friend's name. The first two are clang's; clang
+accepts the last, a deviation (docs/status/deviations.md). Only the
+default arguments the friend specifies itself count: one it inherited
+from the declaration a qualified friend names is not added by the
+instantiation. A rejected friend takes no default argument from its
+pattern. The friend of a class template that is never instantiated is
+not compared with anything, nor is one attached to another module than
+the earlier declaration, which is an error of its own. Tests: `dcl.fct.default/friend-template-default-arg-*`,
+`friend-default-arg-instantiated*`, `friend-default-arg-redefinition-after-pack`,
+`friend-default-arg-nested-class`, `friend-default-arg-inherited-ok`,
+`friend-default-arg-only-declaration-run`, `friend-default-arg-uncompleted`,
+`friend-default-arg-reported-in-class`,
+`cpp.include/pch-friend-default-arg*`, and `modules_bmi.rs`. **Calls**:
 arity (§3.1) uses the called decl, i.e. the most recent visible
 redeclaration. `build_call_args` appends per missing argument a
 `CXXDefaultArgExpr` (parameter type, prvalue, `<<invalid sloc>>` in the
@@ -1860,7 +1890,8 @@ Where the code differs from (or details) the design above:
   ordinary calls since WP-1928, §2.2). A defaulted comparison is kept out of the candidate
   sets of its own subobject comparisons (`OverloadCandidateSet.exclude`).
   Those comparisons use the operator lookups captured at its
-  `= default`. Selecting a deleted defaulted comparison reports
+  `= default`, in a template instantiation the ones captured at the
+  pattern's (WP-5557). Selecting a deleted defaulted comparison reports
   `sema_ovl_deleted_comparison` (`object of type 'A' cannot be compared
   because its 'operator==' is implicitly deleted`) followed by the
   analyzer's notes (sema-class.md §4.12).

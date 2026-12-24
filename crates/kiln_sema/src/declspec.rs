@@ -851,6 +851,10 @@ pub struct Declarator {
     /// That nested-name-specifier as written (`A<T>::` of a
     /// [temp.friend]/5 friend `template<class T> friend void A<T>::f();`).
     pub qualifier_nns: Option<NnsId>,
+    /// In a specialization of a class template, a friend whose pattern
+    /// names a member of a class that depends on a template parameter
+    /// (`friend int O<T>::I::m(T);`).
+    pub dependent_friend_class: bool,
     /// Written-reference run of the class partial's template arguments in
     /// a qualified member declarator-id (§18.19). Recorded with keys on.
     pub partial_args_refs: Option<(u32, u32)>,
@@ -1232,6 +1236,7 @@ impl Declarator {
             name: None,
             qualifier: None,
             qualifier_nns: None,
+            dependent_friend_class: false,
             partial_args_refs: None,
             chunks: Vec::new(),
             returned_type_refs: Vec::new(),

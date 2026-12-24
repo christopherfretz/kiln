@@ -1672,7 +1672,7 @@ impl Sema<'_, '_> {
                             self.key_scope_set_spelling_root(key, t);
                         }
                     } else {
-                        self.key_scope_poison_missing_root(key);
+                        self.key_scope_note_missing_root(key);
                     }
                 } else {
                     self.check_skip_root_type(key, t);

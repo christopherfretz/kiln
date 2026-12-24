@@ -1,0 +1,85 @@
+spec-miss  18:39 spec=operator+@19:18 frame=discarded-no-key
+spec-miss  19:13 spec=operator+@19:18 frame=discarded-no-key
+spec-miss  38:39 spec=operator-@39:18 frame=discarded-no-key
+spec-miss  39:13 spec=operator-@39:18 frame=discarded-no-key
+11:17-11:18  type  'Z' -> Z@10:27 in=(anonymous)@11:20 how=injected
+12:17-12:18  type  'Z' -> Z@10:27 in=(anonymous)@12:20 how=injected
+11:31-11:35  nns  'acme' -> acme@8:11 in=h@11:15 routes=ord(::->acme@8:11)
+11:37-11:38  type  'Q' -> acme::Q@8:25 q=11:31 in=h@11:15 routes=qual(acme@8:11->acme::Q@8:25)
+12:36-12:40  nns  'acme' -> acme@8:11 in=h@12:15 routes=ord(::->acme@8:11)
+12:42-12:43  type  'Q' -> acme::Q@8:25 q=12:36 in=h@12:15 routes=qual(acme@8:11->acme::Q@8:25)
+14:8-14:9  template  'Z' -> Z@10:27 in=(anonymous)@14:16 routes=ord(::->Z@10:27)
+15:8-15:9  template  'Z' -> Z@10:27 in=(anonymous)@15:16 routes=ord(::->Z@10:27)
+16:17-16:18  spec-target  'Z' -> Z@10:27 in=Z@16:17
+17:32-17:36  template  'Sink' -> Sink@9:27 in=(anonymous)@17:41 routes=ord(::->Sink@9:27)
+17:43-17:44  type  'Q' -> acme::Q@8:25 in=(anonymous)@17:47 routes=ord(acme@8:11->acme::Q@8:25)
+17:49-17:50  template  'Z' -> Z@10:27 in=(anonymous)@17:57 routes=ord(::->Z@10:27)
+18:39-18:40  expr  'h' -> (dependent) in=operator+@19:18 held def=2+adl
+18:39-18:40  expr  'h' def=h@14:6
+18:39-18:40  expr  'h' def=h@15:6
+18:44-18:45  type  'T' -> T@18:17 in=operator+@19:18
+18:42-18:43  template  'Z' -> Z@10:27 in=operator+@19:18 routes=ord(::->Z@10:27)
+19:10-19:11  nns  'F' -> F@18:26 in=operator+@19:18
+19:13-19:17  type  'none' -> (dependent) q=19:10 in=operator+@19:18 dep-lookup=type-member
+19:33-19:34  type  'T' -> T@18:17 in=(anonymous)@19:35
+19:28-19:32  template  'Sink' -> Sink@9:27 in=(anonymous)@19:35 routes=ord(::->Sink@9:27)
+19:37-19:41  nns  'acme' -> acme@8:11 in=(anonymous)@19:47 routes=ord(::->acme@17:11)
+19:43-19:44  type  'Q' -> acme::Q@8:25 q=19:37 in=(anonymous)@19:47 routes=qual(acme@8:11->acme::Q@8:25)
+19:49-19:50  template  'Z' -> Z@10:27 in=(anonymous)@19:57 routes=ord(::->Z@10:27)
+20:39-20:40  type  'T' -> T@20:17 in=(anonymous)@20:41
+20:34-20:38  template  'Sink' -> Sink@9:27 in=(anonymous)@20:41 routes=ord(::->Sink@9:27)
+20:43-20:47  nns  'acme' -> acme@8:11 in=(anonymous)@20:53 routes=ord(::->acme@17:11)
+20:49-20:50  type  'Q' -> acme::Q@8:25 q=20:43 in=(anonymous)@20:53 routes=qual(acme@8:11->acme::Q@8:25)
+20:55-20:56  template  'Z' -> Z@10:27 in=(anonymous)@20:63 routes=ord(::->Z@10:27)
+24:15-24:19  template  'Sink' -> Sink@9:27 in=a@24:5 exp=24:9 routes=ord(::->Sink@9:27)
+24:30-24:31  expr  'h' -> h@14:6 in=a@24:5 exp=24:9 routes=ord(::->h@14:6)
+24:27-24:28  operator  '+' -> acme::operator+@17:22 in=a@24:5 exp=24:9 how=adl adl-ns=::,acme@8:11 adl-cls=Sink@9:27,Z@16:17,acme::Q@8:25 adl-bring=::<-Sink@9:27,Z@16:17;acme@8:11<-acme::Q@8:25 routes=adl-ns(acme@8:11->acme::operator+@17:22) search=operator+:member+unqualified+adl(acme::operator+@17:22,operator+@19:18,operator+@20:24) cand=ord(operator+@19:18,operator+@20:24)
+24:15-24:19  template  'Sink' -> Sink@9:27 in=a@24:5 exp=24:9 routes=ord(::->Sink@9:27)
+24:30-24:31  expr  'h' -> h@14:6 in=a@24:5 exp=24:9 routes=ord(::->h@14:6)
+24:27-24:28  operator  '+' -> acme::operator+@17:22 in=a@24:5 exp=24:9 how=adl adl-ns=::,acme@8:11 adl-cls=Sink@9:27,Z@16:17,acme::Q@8:25 adl-bring=::<-Sink@9:27,Z@16:17;acme@8:11<-acme::Q@8:25 routes=adl-ns(acme@8:11->acme::operator+@17:22) search=operator+:member+unqualified+adl(acme::operator+@17:22,operator+@19:18,operator+@20:24) cand=ord(operator+@19:18,operator+@20:24)
+28:17-28:18  type  'Y' -> Y@27:27 in=(anonymous)@28:20 how=injected
+29:17-29:18  type  'Y' -> Y@27:27 in=(anonymous)@29:20 how=injected
+28:31-28:35  nns  'acme' -> acme@8:11 in=g@28:15 routes=ord(::->acme@17:11)
+28:37-28:38  type  'Q' -> acme::Q@8:25 q=28:31 in=g@28:15 routes=qual(acme@8:11->acme::Q@8:25)
+29:36-29:40  nns  'acme' -> acme@8:11 in=g@29:15 routes=ord(::->acme@17:11)
+29:42-29:43  type  'Q' -> acme::Q@8:25 q=29:36 in=g@29:15 routes=qual(acme@8:11->acme::Q@8:25)
+31:8-31:9  template  'Y' -> Y@27:27 in=(anonymous)@31:16 routes=ord(::->Y@27:27)
+32:8-32:9  template  'Y' -> Y@27:27 in=(anonymous)@32:16 routes=ord(::->Y@27:27)
+33:17-33:18  spec-target  'Y' -> Y@27:27 in=Y@33:17
+35:15-35:19  template  'Sink' -> Sink@9:27 in=(anonymous)@35:24 routes=ord(::->Sink@9:27)
+35:26-35:27  type  'Q' -> acme::Q@8:25 in=(anonymous)@35:30 routes=ord(acme@8:11->acme::Q@8:25)
+35:32-35:33  template  'Y' -> Y@27:27 in=(anonymous)@35:40 routes=ord(::->Y@27:27)
+36:15-36:19  template  'Sink' -> Sink@9:27 in=(anonymous)@36:25 routes=ord(::->Sink@9:27)
+36:27-36:28  type  'Q' -> acme::Q@8:25 in=(anonymous)@36:31 routes=ord(acme@8:11->acme::Q@8:25)
+36:33-36:34  template  'Y' -> Y@27:27 in=(anonymous)@36:41 routes=ord(::->Y@27:27)
+38:39-38:40  expr  'g' -> (dependent) in=operator-@39:18 held def=2+adl
+38:39-38:40  expr  'g' def=g@31:6
+38:39-38:40  expr  'g' def=g@32:6
+38:44-38:45  type  'T' -> T@38:17 in=operator-@39:18
+38:42-38:43  template  'Y' -> Y@27:27 in=operator-@39:18 routes=ord(::->Y@27:27)
+39:10-39:11  nns  'F' -> F@38:26 in=operator-@39:18
+39:13-39:17  type  'none' -> (dependent) q=39:10 in=operator-@39:18 dep-lookup=type-member
+39:33-39:34  type  'T' -> T@38:17 in=(anonymous)@39:35
+39:28-39:32  template  'Sink' -> Sink@9:27 in=(anonymous)@39:35 routes=ord(::->Sink@9:27)
+39:37-39:41  nns  'acme' -> acme@8:11 in=(anonymous)@39:47 routes=ord(::->acme@34:11)
+39:43-39:44  type  'Q' -> acme::Q@8:25 q=39:37 in=(anonymous)@39:47 routes=qual(acme@8:11->acme::Q@8:25)
+39:49-39:50  template  'Y' -> Y@27:27 in=(anonymous)@39:57 routes=ord(::->Y@27:27)
+40:39-40:40  type  'T' -> T@40:17 in=(anonymous)@40:41
+40:34-40:38  template  'Sink' -> Sink@9:27 in=(anonymous)@40:41 routes=ord(::->Sink@9:27)
+40:43-40:47  nns  'acme' -> acme@8:11 in=(anonymous)@40:53 routes=ord(::->acme@34:11)
+40:49-40:50  type  'Q' -> acme::Q@8:25 q=40:43 in=(anonymous)@40:53 routes=qual(acme@8:11->acme::Q@8:25)
+40:55-40:56  template  'Y' -> Y@27:27 in=(anonymous)@40:63 routes=ord(::->Y@27:27)
+41:46-41:47  type  'T' -> T@41:17 in=minus@41:24
+41:41-41:45  template  'Sink' -> Sink@9:27 in=minus@41:24 routes=ord(::->Sink@9:27)
+41:54-41:55  expr  'g' -> (dependent) in=minus@41:24 def=2
+41:54-41:55  expr  'g' def=g@31:6
+41:54-41:55  expr  'g' def=g@32:6
+41:54-41:55  expr  'g' -> g@31:6 spec=minus<int>@41:24 routes=ord(::->g@31:6)
+41:54-41:55  expr  'g' -> g@31:6 spec=minus<long>@41:24 routes=ord(::->g@31:6)
+41:51-41:52  operator  '-' -> (dependent) in=minus@41:24 search=operator-:unqualified+per-instantiation(member,adl) def=2+adl
+41:51-41:52  operator  '-' def=operator-@39:18
+41:51-41:52  operator  '-' def=operator-@40:24
+41:51-41:52  operator  '-' -> acme::operator-@35:5 spec=minus<int>@41:24 how=adl adl-ns=::,acme@8:11 adl-cls=Sink@9:27,Y@33:17,acme::Q@8:25 adl-bring=::<-Sink@9:27,Y@33:17;acme@8:11<-acme::Q@8:25 routes=adl-ns(acme@8:11->acme::operator-@35:5) search=operator-:member+unqualified+adl(acme::operator-@35:5,acme::operator-@36:5,operator-@39:18,operator-@40:24)
+41:51-41:52  operator  '-' -> acme::operator-@36:5 spec=minus<long>@41:24 how=adl adl-ns=::,acme@8:11 adl-cls=Sink@9:27,Y@33:17,acme::Q@8:25 adl-bring=::<-Sink@9:27,Y@33:17;acme@8:11<-acme::Q@8:25 routes=adl-ns(acme@8:11->acme::operator-@36:5) search=operator-:member+unqualified+adl(acme::operator-@35:5,acme::operator-@36:5,operator-@39:18,operator-@40:24)
+42:9-42:14  expr  'minus' -> minus<int>@41:24 found=minus@41:24 in=b@42:5 adl-ns= routes=ord(::->minus@41:24)
+43:9-43:14  expr  'minus' -> minus<long>@41:24 found=minus@41:24 in=c@43:5 adl-ns= routes=ord(::->minus@41:24)

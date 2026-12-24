@@ -5838,6 +5838,166 @@ out-of-line definition that follows `A<int> a;` adds nothing to
 Tests: `tests/codegen/member_template_late_attrs.cpp` (IR),
 `dcl.attr.nodiscard/member-template-late-definition.cpp`.
 
+**Class templates and their member classes**
+(`Substituter::class_body_attrs`, `inherited_class_attrs`; WP-5800). A
+class specialization is instantiated from the definition of its pattern
+and has what the merge of the pattern's declarations up to that definition
+leaves on it (clang `mergeDeclAttributes`, then `InstantiateAttrs`), so
+`template<class T> struct __attribute__((packed)) S;` followed by a plain
+definition gives a packed `S<int>`. The chain is merged one declaration
+after the other, oldest first:
+
+- An attribute of the older declaration is inherited when the newer one
+  has none of its kind (`annotate`: none with the same string); its
+  dependent operands are substituted.
+- `aligned` / `alignas` (clang `mergeAlignedAttrs`,
+  `Sema::inherited_aligned_of_chain`): the strictest of the older
+  declaration's when it is stricter than all of the newer one's, and an
+  `alignas` when the newer one has none; nothing at a step where either
+  side has a dependent one. So `aligned(sizeof(T) * 8)` on the first
+  declaration alone does not align the specializations, as in clang.
+- Not merged: `visibility` and `type_visibility` (codegen reads the
+  pattern's), `mode`, `abi_tag` and `preferred_name` (read from the
+  template).
+
+An attribute of a declaration after the definition is dropped with
+clang's warning (spec/sema.md §4.5; not `packed` and `aligned` of a friend
+declaration, below), an `alignas` there is an error. The
+same holds for a member class, a member class template, a class first
+declared as a friend, and an explicit specialization of a member class or
+member class template (`template<> struct [[gnu::packed]] O<int>::M;`),
+whose own declarations are merged among themselves.
+
+*A friend declaration* of a class template, or of a class in a template, has a
+part in the merge as any other declaration has, wherever the definition stands
+(`Sema::merge_friend_attrs`). Its GNU `packed` and `aligned` count after the
+definition too, for each specialization instantiated after the friend, whether
+the friend's name is qualified or not
+(`Sema::friend_layout_counts_after_def`; g++), so that units with the friend
+before and after the definition agree, whatever other specializations they
+use. They go onto the definition; a specialization instantiated before has its
+own copy of the attributes and keeps its layout. A member class of a class
+template is instantiated by its own use, not with the class it is in. clang's
+warning (`sema_attribute_precede_definition`) comes once per attribute, if a
+class instantiated before goes without it. A class in the block of a templated
+function is instantiated with the whole block, so its friend's always
+count. `ms_struct` and `gcc_struct` after the definition are always dropped
+with that warning. The exceptions:
+
+- Its `aligned` counts only if no earlier declaration of the class has one: a
+  friend declaration grants access and does not restate the class's
+  alignment. This is the answer of clang and g++ alike for
+  `template<class T> struct __attribute__((aligned(64))) S;` before a friend
+  with a stricter `aligned(128)` or a dependent `aligned(sizeof(T))`: 64 for
+  both. A plain redeclaration in the friend's place gives clang's 128 and
+  the natural alignment. Two friends with different values give two units
+  that see them in different orders different layouts, so a friend's
+  `aligned` that is dropped and asks for another alignment is reported:
+  "attribute 'aligned' is already applied with different arguments"
+  (`sema_duplicate_attribute`, `-Wignored-attributes`), with a note at the
+  strictest earlier one. clang and g++ say nothing.
+- An earlier declaration with a *dependent* `aligned`, which no declaration
+  inherits (above), does not stop a friend's `aligned`. With one, a friend's
+  layout attributes count as in clang: not at namespace scope, nor for a
+  definition out of the class; for the next declaration in the class when the
+  friend declaration is in the member's own class
+  (`Sema::take_held_friend_attrs`); not after the definition. g++ inherits
+  the dependent `aligned`, and the friend's rule above would give neither
+  compiler's layout.
+- An unqualified friend that reaches a class template of an inline (or
+  unnamed) namespace nested in its own gives none of the attributes named in
+  the next item: clang drops them, and for g++ it declares another template.
+  Nor does one that reaches a template of another namespace through a
+  *using-declaration*, as in clang; g++ counts its `packed` and `aligned`
+  (docs/status/deviations.md).
+- A friend *template* declared in a templated class (a class template, a partial
+  specialization, or a class nested in one) gives no `packed`, `aligned`,
+  `ms_struct`, `gcc_struct`, `may_alias`, `unused`, `trivial_abi` or
+  `warn_unused_result`, as in clang. g++ does the same for an unqualified name
+  only: it counts the `packed` and `aligned` of a qualified one
+  (`friend struct __attribute__((packed)) ::S;`), whether the templated class
+  is instantiated or not (docs/status/deviations.md). An explicit
+  specialization is not a templated class, and a befriended member class
+  that is no template follows the rule.
+- The same attributes in a `[[...]]` between the class-key and the name give
+  nothing. clang rejects an attribute list there and g++ ignores it; kiln
+  accepts it (WP-5835). An `alignas` there is compared with the other
+  declarations' as in any redeclaration.
+- `trivial_abi` and `warn_unused_result`, which only clang has on a class, count
+  as in clang: not on a friend declaration at namespace scope that is not the
+  first one; on a friend of a member's own class for the next declaration in
+  that class (`Sema::take_held_friend_attrs`), so not for a definition out of
+  the class with none in between. On a friend of a class of the same block
+  `trivial_abi` counts; `warn_unused_result` does in clang, and is still
+  dropped here (WP-6008).
+
+No text decides. For the layout attributes, `may_alias` and `unused` clang's
+answer depends on where the definition stands, with the same declarations and
+without a warning: a definition in the friend's class or block has them, one at
+namespace scope or out of the class has not. g++ has them in both cases, and
+kiln with it
+(docs/status/deviations.md). A friend declaration of an ordinary class or an
+enumeration is not covered by this rule; where its layout attributes differ
+from clang and g++ is WP-6007. The kinds not named here, and all but the layout
+kinds of an ordinary class, are WP-6005.
+Tests: `dcl.attr.grammar/template-redecl-friend-*.cpp`.
+
+**Partial and explicit specializations of a class template** (and of a
+member class template) are not merged at all (`Ast::class_keeps_own_attrs`):
+each declaration keeps its own attributes, the definition's decide the
+layout and everything else, and no check compares them with an earlier or
+a later declaration's (clang `ActOnClassTemplateSpecialization` never calls
+`mergeDeclAttributes`); `deprecated` and `unavailable` are those of the
+latest declaration before the use. The readers go through `Ast::attr_redecls` /
+`attr_self_and_prev`. g++ ignores them on the earlier declarations too,
+with a warning.
+
+**Variable templates** (`Substituter::var_spec_attrs`; WP-5800). A
+specialization has the attributes of the *first* declaration of its
+pattern, the template's or the partial specialization's (clang
+`BuildVarTemplateInstantiation` instantiates `getFirstDecl()`; the
+exceptions for alignment are below): an
+`aligned`, `section`, `weak` or `used` that only the definition after an
+`extern` declaration has does nothing. A member variable template's
+specialization also gets those of the out-of-line definition when that is
+instantiated, over the first declaration's by kind, the strictest alignment
+of both (`Ast::var_spec_attr_decls`, `Sema::late_var_spec_attrs`; clang
+`InstantiateVariableDefinition`, `MergeVarDecl`). `used`, `retain` and
+`tls_model` are read from the same declarations by codegen
+(`Ast::emission_attr`); `used` and `retain` count only on a definition.
+
+`visibility` is not copied and does not follow these rules: codegen reads it from
+all declarations of the template (`kiln_ast::visibility`), also from one after
+the definition, which clang ignores (WP-6000). A partial specialization's own
+has no effect, as in clang, and the primary template's counts; clang rejects two
+that differ on its declarations, kiln does not (WP-6000).
+
+*Deviations* (`Sema::later_var_alignments`): alignment on a later
+declaration than the first of a namespace-scope variable template or a
+partial specialization of one, which clang ignores.
+
+- An `alignas` on the definition holds: a declaration that is not a
+  definition may leave it out ([dcl.align]), so
+  `template<class T> extern T v; template<class T> alignas(64) T v = T();`
+  has the alignment 64. g++ agrees for a partial specialization, not for the
+  template itself.
+- Of a partial specialization's GNU `aligned` attributes the strictest of
+  all declarations counts, as in g++, so the object is never less aligned
+  than one of its declarations asks. No text decides; code that relies on
+  the declaration would otherwise find an under-aligned object. For the
+  template itself the first declaration's alone counts, as in clang and g++.
+
+Only declarations seen before the specialization is formed count, in every
+compiler. A GNU `aligned` that a redeclaration adds after a definition
+without one is dropped with clang's warning, as for every entity
+(spec/sema.md §4.5; g++ applies it to a partial specialization). After a
+definition that has one, a stricter one counts for a partial specialization,
+as in g++ (clang: the first declaration's), and not for the template itself,
+as in every compiler. A partial or explicit specialization's `alignas` that differs
+from the definition's, or that the definition lacks, is an error, as in
+clang (g++ accepts both for a partial one).
+Tests: `tests/conformance/dcl.attr.grammar/template-redecl-*.cpp`.
+
 An explicit specialization ([temp.expl.spec]) is a declaration of its
 own: its attributes are checked and attached to it (`declare_explicit_spec`
 runs `check_decl_attrs` + `attach_attrs`), never taken from the primary
@@ -9995,7 +10155,8 @@ Tests: `tests/conformance/ext.gnu.builtins/` (`library-builtins-args`,
 
 **Source location.** Sema computes the values once, when it builds the
 `SourceLocExpr` (spec/ast.md §5.8): `LINE`/`COLUMN` from the presumed
-location, `FILE` as written (the default `-fkiln-source-path-style=clang`;
+location (in a macro invocation, of its last token: spec/ast.md §5.8
+"Position"), `FILE` as written (the default `-fkiln-source-path-style=clang`;
 GCC 16.1's simplified absolute path of an included file under `gcc`,
 spec/driver.md, WP-636), then `-fmacro-prefix-map=`, and `FILE_NAME` as
 its last path component,
@@ -10096,6 +10257,23 @@ WP-163):
 Tests: `temp.inst/lambda-body-substitution-notes.cpp` and
 `expr.prim.lambda/lambda-body-substitution-failure.cpp`. Both are
 strict-diags and generated from clang 22.
+
+A class that an implicit conversion sequence completes is given no point
+of instantiation (`Sema::require_complete_operand`). Its note, and the
+note of the match of its partial specializations, names the operand
+instead, as clang does (`InstFrame::operand`; WP-5769): where the operand
+begins for its own class and for a list's target class, its operator's or
+member's place (`Sema::expr_loc`) for the class another operand is
+converted to. Only diagnostics read that place (the note, and the frame of
+the diagnostic's record, spec/diag.md §10.6). A frame between that class
+and the error that has no place itself, such as a constructor template
+deduced for a conversion in the class's body, is not given the operand's:
+its note has none, where clang names the inner operand. Tests
+`temp.inst/*-by-conversion-note*.cpp`, and for the record
+`class_completed_for_a_conversion_is_requested_at_the_operand`,
+`drained_chain_through_a_class_requested_at_the_operand` and
+`only_the_completed_class_is_requested_at_the_operand` in
+`diag_subjects.rs`.
 
 A specialization in a note (and in the other diagnostics naming a
 specialization declaration: an ambiguous or late explicit
@@ -12242,7 +12420,7 @@ requires-clause scope.**
   class `A` declares no non-template `f` of that type but a member
   function template whose specialization the type deduces
   ([temp.friend]/1.2, [temp.deduct.decl]) befriends that one
-  specialization (`declare_member_template_spec_friend`); a matching
+  specialization (`declare_deduced_spec_friend`); a matching
   non-template member wins. A non-dependent friend specialization of a
   class member, with or without template arguments, is access-checked
   ([class.friend]/9), the "declared private here" note at the friend as
