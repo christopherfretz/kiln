@@ -55,7 +55,10 @@ panic and never silently wrong IR.
   not evaluated in a constant context again, whatever is defined after it,
   and the results are per variable where the instantiations of a template
   share an initializer (`Folds::get_var`; spec/ast.md §25.1, WP-5584;
-  `tests/codegen/static_init_late_definition.cpp`).
+  `tests/codegen/static_init_late_definition.cpp`). Nor is its re-fold taken
+  again: sema stored the value at the declaration (`Ast::folded_init`), or
+  marked the variable as dynamic (`Ast::is_init_final`), where clang re-folds
+  when it emits the variable (WP-5804, docs/status/deviations.md).
   A vector initializer is re-folded the same way (`tryEmitPrivate`
   evaluates it as an rvalue: `i4 gv = cv;` with `const i4 cv = {..}` is
   a static initializer; WP-453, §7w). An initializer list is re-folded
