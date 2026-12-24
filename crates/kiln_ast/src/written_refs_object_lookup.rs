@@ -287,7 +287,7 @@ pub(super) struct ObjectLookupTable {
     /// which the member access keeps through every substitution. `None` for
     /// a location two sites claim.
     members: FxHashMap<Loc, Option<WrittenRefId>>,
-    seen: FxHashSet<(WrittenRefId, ObjectLookup)>,
+    pub(super) seen: FxHashSet<(WrittenRefId, ObjectLookup)>,
 }
 
 impl ObjectLookupTable {

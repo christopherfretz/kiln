@@ -5156,7 +5156,7 @@ mod tests {
         let mut ast = new_ast();
         let tu = ast.tu;
         let refs = &mut ast.written_refs;
-        let at = |n: u32| kiln_source::Span::new(Loc::from_raw(n), Loc::from_raw(n + 1));
+        let at = |n: u32| Span::new(Loc::from_raw(n), Loc::from_raw(n + 1));
         let nns = WrittenRef { role: RefRole::Nns, range: at(10), ..entry(RefQualifier::NONE) };
         let object = DefOnlyObject {
             site: DefOnlySite::TemplatedClass,
