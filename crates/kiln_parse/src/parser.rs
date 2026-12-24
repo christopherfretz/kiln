@@ -1226,6 +1226,16 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.pos
     }
 
+    /// The token stream.
+    pub(crate) fn token_source(&self) -> std::cell::Ref<'_, TokenSource<'a, 'sm>> {
+        self.src.borrow()
+    }
+
+    /// The token stream, for its hash and window.
+    pub(crate) fn token_source_mut(&mut self) -> &mut TokenSource<'a, 'sm> {
+        self.src.get_mut()
+    }
+
     /// Whether the parser is replaying saved tokens.
     pub(crate) fn in_replay(&self) -> bool {
         !self.replay.is_empty()

@@ -15374,7 +15374,7 @@ impl Sema<'_, '_> {
                 .iter()
                 .filter(|&d| {
                     let k = self.ast.decls.get(d).kind();
-                    !is_tag_kind(k) && k != DeclKind::UsingShadow
+                    !is_tag_kind(k) && k != DeclKind::UsingShadow && self.module_redecl_candidate(d)
                 })
                 .collect()
         };

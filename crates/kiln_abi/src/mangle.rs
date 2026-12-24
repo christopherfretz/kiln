@@ -18,7 +18,7 @@ use kiln_ast::ids::{
     ArgListId, ConstValueId, DeclId, ExprId, QualType, ReflectionId, TemplateNameId,
     TemplateParamListId,
 };
-use kiln_ast::names::{DeclNameView, OverloadedOperator};
+use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{
     ArgView, BuiltinType, ExcSpec, ExprOperand, FuncProto, NoexceptValue, Quals, RefQual,
     TemplateName, TypeFlags, TypeOfOperand, TypeView, VectorKind,
@@ -3522,6 +3522,48 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         self.unqualified_untagged(d, v);
         self.write_abi_tags(d);
+        if let Some(n) = self.unit_twin(d) {
+            self.out.push('B');
+            self.source_name(&format!("u{n}"));
+        }
+    }
+
+    /// How many units declared an entity of the name of `d` with internal
+    /// linkage ([basic.link]/3) before the unit that declared `d`, which
+    /// has it too; `None` for none. The entities of an imported unit that
+    /// an importer emits (what an inline function calls) stand in one
+    /// object beside its own, and `static int f();` of each is another
+    /// function: `_ZL1fv` and `_ZL1fB2u1v`. No other object names one.
+    fn unit_twin(&self, d: DeclId) -> Option<usize> {
+        let ast = self.ast;
+        if !ast.modules.active || ast.modules.units.len() < 2 || !is_file_context(ast, d) {
+            return None;
+        }
+        // A specialization belongs to the unit that instantiated it.
+        let d = ast.spec_info(ast.first(d)).map_or(d, |(_, s)| s.template);
+        let n = ast.decls.get(d);
+        let name = n.name();
+        if name == DeclName::EMPTY {
+            return None;
+        }
+        let unit = |d: DeclId| ast.modules.owner(ast.first(d)).unit;
+        let own = unit(d);
+        let same = ast.lookup_local(n.ctx()?, name);
+        let mut before = Vec::new();
+        for o in same.iter().take_while(|&o| unit(o) != own) {
+            let u = unit(o);
+            if !before.contains(&u) && self.has_internal_linkage(o) {
+                before.push(u);
+            }
+        }
+        (!before.is_empty() && self.has_internal_linkage(d)).then_some(before.len())
+    }
+
+    /// Whether the namespace, class, function, variable or template of
+    /// these `d` has internal linkage.
+    fn has_internal_linkage(&self, d: DeclId) -> bool {
+        let p = self.ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+        has_internal_linkage(self.ast, self.ast.first(p))
     }
 
     /// <abi-tags> after the unqualified name of `d` (clang `writeAbiTags`,

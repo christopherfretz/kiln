@@ -7346,6 +7346,7 @@ impl Parser<'_, '_> {
                     });
                 self.s.act_on_function_definition_declarator(f);
                 let body_lo = self.loc();
+                self.module_before_body(f);
                 self.parse_function_definition(f, ctor);
                 self.ext_body(Some(f), body_lo);
             }

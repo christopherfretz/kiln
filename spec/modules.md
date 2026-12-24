@@ -386,12 +386,58 @@ resulting redeclarations. Re-parsing the same text
 in the *same* unit is never skipped, so genuine redefinitions are still
 diagnosed.
 
-The check compares positions and length, not the tokens: two expansions of
-the same text under different macro definitions with the same length would
-be merged. A mismatch falls back to finer records (a namespace block that
-differs is entered and its members checked one by one); a declaration that
-still differs is parsed and can then be a redefinition error, where real
-ODR merging would accept it. Both are documented deviations.
+**The tokens (WP-5893).** Two units can expand one text to different
+tokens of the same number (a macro, an `#if` inside the declaration), and
+then declare different things there. Each record therefore also holds a
+64-bit hash of its tokens after macro expansion: the kind and the spelling
+of each, in order, not its place. A declaration is passed over for a record
+with the same hash. (Nothing is stored in a module file; two different texts
+of the same number of tokens with the same hash, or a record made from a
+snapshot prefix, which has none, are treated as the same text.) Where
+the hashes differ (`Parser::text_differs`):
+
+- a namespace, a linkage specification or an export is entered, and its
+  declarations are checked one by one;
+- a declaration that no longer has any of the recorded names is parsed;
+- a function or a variable with internal linkage ([basic.link]/3), or one
+  attached to the recorded unit's named module and not exported, is another
+  entity in each unit and is parsed, and with it the internal declarations
+  that name it, which have the same text but another meaning;
+- so is a class, an enumeration, an alias or a template of these, if
+  everything in the recorded unit that names it is the unit's own too;
+- a function with external linkage in the global module is parsed if its
+  parameters, or for a template its template-head, return type or
+  constraints, are written differently ([basic.scope.scope]/3,
+  [temp.over.link]/6) and it has no default argument;
+- everything else is still taken for the recorded declaration: a function
+  of the global module that differs in its body, default arguments or
+  exception specification only, a variable, class or enumeration with
+  external linkage, a specialization, a member defined outside its class,
+  whatever names a declaration so taken, and in or after an imported header
+  unit, whose declarations are all visible here, all of the above but
+  another name.
+
+The last group is one entity with two definitions, ill-formed with no
+diagnostic required ([basic.def.odr]/15), except for these, where a unit
+uses the recorded meaning though its own differs: an internal class that a
+declaration with external linkage names, an internal declaration that was
+declared before with the same text, a declaration of a module's purview
+that the importer has before the import, a header unit's internal
+declaration, and a declaration whose text is the same but in which a name,
+or a pragma before it, means something else.
+
+Two consequences. A constant that a module file carries (§11.11) is known by
+its place, so none is used in a text whose tokens differ
+(`Sema::module_note_text_differs`). And one object can now hold internal
+entities of one name from several units (an inline function of the module
+that the importer emits calls the module's `static int f()`): the second
+unit's gets a suffix in the form of an ABI tag, `_ZL1fv` and `_ZL1fB2u1v`
+(`Mangler::unit_twin`). No other object names either.
+
+A mismatch in position or length falls back to finer records (a namespace
+block that differs is entered and its members checked one by one); a
+declaration that still differs is parsed and can then be a redefinition
+error, where real ODR merging would accept it: a documented deviation.
 
 **Merging by entity (WP-460).** Where the positions differ (another
 header path, an importer's GMF that declares the entity itself), the
@@ -1139,7 +1185,8 @@ files; dependency scanning and CMake are §11.9 (WP-982).
    serialised AST, §11.1). `--precompile` of a unit that is not an
    importable module unit is an error rather than a PCH (§11.6).
 2. Visibility is not enforced during template instantiation (§5).
-3. Cross-unit merging by source position and length, not by ODR (§6).
+3. Cross-unit merging by source position, length and token hash, not by ODR
+   (§6).
 4. (Retired: module initializers are emitted, §7.)
 5. `#include` is never translated into an import (§3).
 6. Attributes on module / import declarations are ignored (§3).

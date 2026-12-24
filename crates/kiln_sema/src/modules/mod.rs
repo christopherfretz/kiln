@@ -18,8 +18,10 @@ use crate::Sema;
 
 mod exposure;
 mod header_unit;
+mod same_text;
 use crate::lookup::{Found, LookupKind};
 use crate::scope::{Scope, ScopeKind};
+pub use same_text::{TextDecl, TextKind};
 
 /// A module or import directive, as the preprocessor parsed it
 /// (`kiln_pp::DirectiveKind`, converted by the parser).
@@ -238,7 +240,8 @@ pub struct PrefixKey {
     pub hi: u32,
 }
 
-/// True for a function or variable declared `static` at namespace scope,
+/// True for a function or variable declared `static` at namespace scope, a
+/// non-inline `const` variable there,
 /// or any declaration in an unnamed namespace ([basic.link]/3).
 fn internal(s: &Sema<'_, '_>, d: DeclId) -> bool {
     let ast = &s.ast;
@@ -259,7 +262,13 @@ fn internal(s: &Sema<'_, '_>, d: DeclId) -> bool {
         }
         _ => false,
     };
-    by_storage || anon_ns_of(s, first).is_some()
+    by_storage
+        || anon_ns_of(s, first).is_some()
+        // `const int n = 1;` (not the pattern of a variable template, which
+        // has no linkage of its own).
+        || (n.kind() == DeclKind::Var
+            && ast.described_template(first).is_none()
+            && ast.formal_linkage(first) == kiln_ast::linkage::Linkage::Internal)
 }
 
 /// The innermost unnamed namespace enclosing `d`.

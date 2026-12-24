@@ -29,6 +29,7 @@ use kiln_source::{FileId, Loc, Span};
 
 use crate::keywords::ALTERNATIVE_TOKENS;
 use crate::pragma::{PragmaCx, classify};
+use crate::same_text::{HOLD_MAX, TextLog, TextMark};
 use crate::token_table::TokenRow;
 
 /// A preprocessor event the parser acts on when it reaches the token
@@ -400,6 +401,12 @@ pub struct TokenSource<'a, 'sm> {
     /// each offset is popped once [`Event::EndPchPrefix`] has been queued
     /// for it.
     pch_replay_end_offsets: VecDeque<u32>,
+    /// The hash of the tokens passed, once modules are active
+    /// (spec/modules.md §6).
+    text: Option<Box<TextLog>>,
+    /// Consumed tokens from this one on are kept: the start of the
+    /// namespace-scope declaration being parsed, up to its body.
+    hold: usize,
 }
 
 impl std::fmt::Debug for TokenSource<'_, '_> {
@@ -438,6 +445,8 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             pragma_identifiers: Vec::new(),
             ns_rewrites: None,
             pch_replay_end_offsets,
+            text: None,
+            hold: usize::MAX,
         }
     }
 
@@ -621,12 +630,64 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         if self.keep_all {
             return;
         }
-        let keep_from = pos.saturating_sub(KEEP_BEHIND);
+        let mut keep_from = pos.saturating_sub(KEEP_BEHIND);
+        if self.hold < keep_from {
+            if keep_from - self.hold < HOLD_MAX {
+                keep_from = self.hold;
+            } else {
+                self.hold = usize::MAX;
+            }
+        }
         let n = keep_from.saturating_sub(self.base);
         if n >= RELEASE_BATCH && n < self.toks.len() {
+            if let Some(log) = &mut self.text {
+                log.advance(keep_from, self.base, &self.toks, self.pp.source_manager());
+            }
             self.toks.drain(..n);
             self.base += n;
         }
+    }
+
+    /// The tokens before `pos`, hashed (from the first call on).
+    pub(crate) fn text_mark(&mut self, pos: usize) -> TextMark {
+        let log = self.text.get_or_insert_with(|| Box::new(TextLog::at(pos)));
+        if log.before(pos) {
+            log.advance(pos, self.base, &self.toks, self.pp.source_manager());
+        }
+        log.mark()
+    }
+
+    /// The hash of the tokens `a..b`, which are in the window.
+    pub(crate) fn text_ahead(&self, a: usize, b: usize) -> Option<u64> {
+        Some(crate::same_text::text_of(self.window(a, b)?, self.pp.source_manager()))
+    }
+
+    /// The parser is to pass from the last token hashed to `to`, over the
+    /// tokens whose hash is `text`.
+    pub(crate) fn text_pass(&mut self, to: usize, text: u64) {
+        if let Some(log) = &mut self.text {
+            log.pass(to, text);
+        }
+    }
+
+    /// The identifiers passed ([`TextMark::ids`]).
+    pub(crate) fn text_ids(&self) -> &[Symbol] {
+        self.text.as_ref().map_or(&[], |log| &log.ids)
+    }
+
+    /// The tokens `a..b`, if the window holds them.
+    pub(crate) fn window(&self, a: usize, b: usize) -> Option<&[Token]> {
+        self.toks.get(a.checked_sub(self.base)?..b.checked_sub(self.base)?)
+    }
+
+    /// Where the tokens kept begin.
+    pub(crate) fn held(&self) -> usize {
+        self.hold
+    }
+
+    /// Keeps the consumed tokens from `pos` on (`usize::MAX`: none).
+    pub(crate) fn hold_from(&mut self, pos: usize) {
+        self.hold = pos;
     }
 
     /// The next pending event if it precedes token `pos` or an earlier one.

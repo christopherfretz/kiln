@@ -178,6 +178,10 @@ pub(crate) struct BmiState {
     tables: Vec<Table>,
     /// Evaluations answered from a table.
     hits: u64,
+    /// The texts that two units expand to different tokens
+    /// ([`Sema::module_note_text_differs`]): file and start, and the start
+    /// of the last token. No table answers for an expression in one.
+    pub(crate) differs: std::collections::BTreeMap<(FileId, u32), u32>,
     /// The main unit's declaration image is wanted
     /// ([`Sema::record_module_image`], spec/modules.md §11.11 "Part 2a").
     pub(crate) record_image: bool,
@@ -372,6 +376,15 @@ impl Sema<'_, '_> {
         let kind = kind_code(ctx)?;
         let sm = self.diags.sm();
         let begin = self.ast.begin_loc(e);
+        if table.is_some()
+            && !self.bmi.differs.is_empty()
+            && let Some((f, o)) = sm.offset_of(sm.expansion_loc(begin))
+            && let Some((&(g, _), &hi)) = self.bmi.differs.range(..=(f, o)).next_back()
+            && g == f
+            && o <= hi
+        {
+            return None;
+        }
         let bmi = &mut self.bmi;
         let mut file = |f: FileId| file_index(bmi, table, sm, f);
         let at = loc_key(sm, ctx.loc, &mut file)?;

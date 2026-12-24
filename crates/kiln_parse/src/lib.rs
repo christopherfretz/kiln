@@ -28,6 +28,7 @@ mod new_delete;
 mod parser;
 mod pragma;
 mod reflect;
+mod same_text;
 mod stmt;
 mod stmt_extents;
 mod templ;
