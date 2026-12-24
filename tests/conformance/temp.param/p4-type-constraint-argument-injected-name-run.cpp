@@ -29,6 +29,12 @@ template <> struct Holder<long> {
 struct Derived : Holder<long> {
   template <Fits<Holder> T> static int unused2(T);
 };
+// The template `Holder` of a later specialization of `Later`: an unused
+// constraint on it is no error either (kiln reads a type there, WP-6284).
+template <class Z> struct Later : Holder<Z> {
+  template <Fits<Later<Z *>::template Holder> T> static int unused(T);
+};
+Later<char> later;
 extern "C" int printf(const char *, ...);
 int main() {
   typedef Holder<char> H;

@@ -406,15 +406,18 @@ impl Sema<'_, '_> {
         //   template parameter ([temp.local]/1: in `template <> struct
         //   D<int>`, or inherited from `D<int>`), which is not made the
         //   template;
-        // - `A<U>::D` without `typename` for a constant, `D` also the name
-        //   of a class template in scope, which is read as a type.
+        // - `A<U>::D` without `typename` for a constant or a template
+        //   (`A<U>::template D`), `D` also the name of a class template
+        //   in scope, which is read as a type.
         let later = match a.view() {
             ArgView::Expr { expr, .. } => {
                 self.is_err_expr(expr)
                     || !self.constant_arg(a) && self.braced_template_arg(expr).is_some()
             }
             ArgView::Type(t) => match self.kind_of(p) {
-                DeclKind::TemplateTemplateParm => self.names_specialization_unspelled(t),
+                DeclKind::TemplateTemplateParm => {
+                    self.names_specialization_unspelled(t) || self.is_dependent_name_untyped(t)
+                }
                 DeclKind::NonTypeTemplateParm => self.is_dependent_name_untyped(t),
                 _ => false,
             },
