@@ -26456,7 +26456,7 @@ mean that the call uses what the definition context found
 
 **What the rows do not say.** It is a gap of the site, never `NotFound`:
 `NOT_KNOWN` (the class is incomplete, the object is reached through an
-overloaded `operator->`, or the first component is no plain name),
+overloaded `operator->` (WP-5875), or the first component is no plain name),
 `NO_SPECIALIZATION` (the lookup ran for a signature that is being deduced, an
 alias, a default argument or a constraint), `NO_ACCESS` (the member access
 could not be tied to the site) and `NOT_CARRIED` (a module image or its
@@ -26469,8 +26469,8 @@ substitution that failed stays.
 
 **Not covered.** A template-id as first component (`l.X<int>::m()`, with or
 without `template`) is a site, but its name is not looked up: an instantiated
-one has the gap `NOT_KNOWN` (WP-5874), which
-the queries read like any other gap.
+one has the gap `NOT_KNOWN` (WP-5874), which the queries read like any other
+gap.
 
 `l.decltype(e)::m()` names nothing that could be looked up and is no site.
 
