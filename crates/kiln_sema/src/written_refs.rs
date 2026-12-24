@@ -7,6 +7,7 @@
 mod declarative_verify;
 mod inst_verify;
 mod selection_verify;
+mod tag_text;
 mod template_id;
 pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
@@ -1568,6 +1569,10 @@ impl Sema<'_, '_> {
         let id = self.push_written_ref(range, entity, found, role, q, flags);
         self.written_walk_prov.in_elaborated_tag_ref = prev_elab;
         let id = id?;
+        if is_elab_tag {
+            let at = self.ast.written_refs.get(id).range.lo;
+            self.written_walk_prov.elaborated_tag_rows.insert(id, at);
+        }
         if flags == REF_UNRESOLVED
             && let Some((name, Some(_))) = lookup
         {
@@ -2409,7 +2414,7 @@ impl Sema<'_, '_> {
                 && !self.is_enclosing_spec_template(r.enclosing, key)
                 && !(r.role == RefRole::Type
                     && crate::lookup::is_tag_kind(key_kind)
-                    && Self::preceded_by_tag_keyword(sm, r.range.lo))
+                    && self.may_name_elaborated_tag(w, r.range.lo))
                 && !(r.role == RefRole::Nns && Self::preceded_by_member_access(sm, r.range.lo));
             if plain_ns_nonfn {
                 let at = sm.spelling_loc(r.range.lo);
@@ -5768,36 +5773,25 @@ impl Sema<'_, '_> {
         trimmed.ends_with('.') || trimmed.ends_with("->")
     }
 
-    /// True when the token immediately preceding `loc` in its spelling buffer
-    /// is a tag keyword (`struct`, `class`, `union`, or `enum`), used by
-    /// invariant P to distinguish elaborated-tag `Type` rows (`struct S *p;`)
-    /// from plain `Type` rows (WP-5497).
-    fn preceded_by_tag_keyword(sm: &SourceManager, loc: Loc) -> bool {
-        let sp = sm.spelling_loc(loc);
-        let Some((fid, off)) = sm.offset_of(sp) else { return false };
-        let src = sm.text(fid);
-        let prefix = src.get(..off as usize).unwrap_or("");
-        let mut s = prefix.as_bytes();
-        loop {
-            while let Some(&b) = s.last()
-                && b.is_ascii_whitespace()
-            {
-                s = &s[..s.len() - 1];
-            }
-            if s.ends_with(b"*/")
-                && let Some(pos) = s[..s.len() - 2].windows(2).rposition(|w| w == b"/*")
-            {
-                s = &s[..pos];
-                continue;
-            }
-            break;
+    /// Whether row `w`, a tag name at `at`, may be the name of an
+    /// elaborated-type-specifier (`struct S *p;`), which has no routes
+    /// (spec/ast.md §18.16.1). For a row of the unit itself, whether it is
+    /// one, as noted when it was recorded. A row carried in a PCH or module
+    /// image lost that: its source text decides, and where a macro or an
+    /// attribute hides the answer the row passes (WP-5689).
+    fn may_name_elaborated_tag(&self, w: WrittenRefId, at: Loc) -> bool {
+        let prov = &self.written_walk_prov;
+        let in_image = |&(lo, hi): &(u32, u32)| (lo as usize..hi as usize).contains(&w.index());
+        let carried = prov.first_own_row.is_none_or(|first| w.index() < first.index())
+            || self.ast.written_refs.image_entry_ranges().iter().any(in_image);
+        if !carried {
+            return prov.elaborated_tag_rows.get(&w) == Some(&at);
         }
-        let end = s.len();
-        let mut start = end;
-        while start > 0 && (s[start - 1].is_ascii_alphanumeric() || s[start - 1] == b'_') {
-            start -= 1;
-        }
-        matches!(&s[start..end], b"struct" | b"class" | b"union" | b"enum")
+        let sm = self.diags.sm();
+        // A name from a macro has no place in a file.
+        sm.offset_of(at)
+            .and_then(|(file, off)| sm.text(file).get(..off as usize))
+            .is_none_or(|text| tag_text::ends_with_tag_keyword(text) != Some(false))
     }
 
     /// The object when the component being recorded is a type name that
@@ -7189,6 +7183,7 @@ impl Sema<'_, '_> {
             _ => self.take_lookup_mark(written.hi),
         };
         let id = self.ast.written_refs.push_marked(r, w)?;
+        self.written_walk_prov.first_own_row.get_or_insert(id);
         #[cfg(debug_assertions)]
         if let Some(d) = entity
             && flags & REF_DEPENDENT == 0

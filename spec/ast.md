@@ -26219,6 +26219,9 @@ block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
 that are named through the enumeration (`E::a`), inside its own definition, or
 by class lookup through a member `using enum`, stay `NotInScope`.
+An elaborated-type-specifier is one however its keyword and name are written:
+a macro, a comment, or an attribute between or around them changes nothing in
+the row (WP-5689).
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -26275,6 +26278,20 @@ template specializations) — and every recorded failure row (`REF_UNRESOLVED`)
 of an unqualified/ADL call, operator, literal operator, or
 namespace-qualified lookup, as well as every in-scope token-less lookup
 row — has a route set.
+Whether a `Type` row is an elaborated-tag reference is not in the table. For
+the rows a unit records itself, the check uses what the parser noted when it
+recorded them, never the source text. A row carried in a PCH or module image
+has no such note, and the check reads the text before the name, past
+whitespace, comments, and directives (WP-5689):
+- the name stands in a file and after a tag keyword: the row needs no route
+  set;
+- the name stands in a file and after punctuation or another keyword that can
+  precede a type name: the row needs one, as in the unit that recorded it;
+- otherwise, that is when the name comes from a macro, or after an identifier
+  (which can be a macro's name), a `)`, or a `]` (which can end an attribute
+  or a macro's arguments): the row is not checked. Valid code must not stop
+  the reader, and a check in the unit that recorded the row decides it.
+
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
 are outside this invariant. A leading `::` on those keywords is part of
 the allocation or deallocation expression. An explicit operator name
@@ -26840,7 +26857,13 @@ specializations.
   dependent base; conformance golden `nested-class-member-routes.cpp`),
   `invariant_p_covers_successful_implicit_this_member_calls`, and PCH/BMI
   carriage in `wp4789_implicit_this_spec_routes_round_trip_through_pch` and
-  `wp4789_implicit_this_spec_routes_round_trip_through_bmi`);
+  `wp4789_implicit_this_spec_routes_round_trip_through_bmi`;
+  elaborated-tag references under invariant P (WP-5689):
+  `crates/kiln_driver/tests/plain_scope_routes.rs`
+  (`an_elaborated_tag_name_passes_invariant_p_however_it_is_written`,
+  `a_carried_elaborated_tag_name_passes_invariant_p`,
+  `a_unit_reports_every_plain_name_that_it_recorded_without_routes`,
+  `the_user_of_a_pch_reports_a_lost_route_only_where_the_text_settles_it`));
   `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
   ignored, the same over `<bits/stdc++.h>` or `KILN_REFS_TU` with the
   host's libstdc++; and
