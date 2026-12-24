@@ -390,7 +390,8 @@ fn a_class_or_an_array_from_an_image_is_evaluated_again() {
 /// declaration needs none, but an image does not hold the value of a class
 /// object, so its reader evaluates the whole chain. Reading `c0` stops at the
 /// limit and is not constant; that must not stay with the variables it went
-/// through, which are constant when they are read by themselves.
+/// through, which are constant when they are read by themselves. Each reads the
+/// next one twice, so evaluating them again at every read would not end.
 ///
 /// Without the image `k` is 1, as in clang. It becomes 1 here too once an
 /// image holds these values; the limit then needs another test.
@@ -401,7 +402,8 @@ fn a_chain_past_the_nesting_limit_leaves_its_members_constant() {
     let mut m = String::from("export module m;\nexport extern \"C++\" {\nstruct W { int x; };\n");
     m.push_str("inline constexpr W c600 = {1};\n");
     for i in (0..600).rev() {
-        writeln!(m, "inline constexpr W c{i} = {{c{}.x + 1}};", i + 1).unwrap();
+        let next = i + 1;
+        writeln!(m, "inline constexpr W c{i} = {{(c{next}.x + c{next}.x) / 2 + 1}};").unwrap();
     }
     m.push_str("}\n");
     std::fs::write(dir.join("m.cppm"), m).unwrap();

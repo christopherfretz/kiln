@@ -1206,8 +1206,10 @@ int r_g_n() {{ return g_n; }}
 #[test]
 fn nesting_limit_binary_dag_is_linear() {
     // 600-level binary DAG `const int& r_i = pick(r_{i-1}, r_{i-1});` read from
-    // capture-less lambdas must stay O(N) (not ~2^511) when hitting MAX_NESTING
-    // and must not leak static slots across repeated evaluations.
+    // capture-less lambdas must stay O(N) (not ~2^511) and must not leak static
+    // slots across repeated evaluations. The references are folded where they
+    // are declared, so MAX_NESTING is not reached here; it is in
+    // `late_definition_init` (`a_chain_past_the_nesting_limit_...`).
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
