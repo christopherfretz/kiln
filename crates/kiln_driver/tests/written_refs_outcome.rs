@@ -5358,3 +5358,98 @@ static_assert(sizeof(two<S>(0)) == 1 && sizeof(three<S>(0)) == 1);
         );
     });
 }
+
+/// `p.N::W<int>::~W<int>()` and `p.N::M::B::~B()` in a constraint and in a
+/// return type, where the lookup in the object's class fails, before the class
+/// gets the names and after: the answer changes, so the key of the first unit
+/// must name the `S::N` that the lookup searched and the name that failed in it
+/// (WP-6274). No row says something else about the same name.
+#[test]
+fn keys_name_the_class_scope_where_a_destructor_name_lookup_fails() {
+    let unit = |members: &str, ret: usize| {
+        format!(
+            r"
+template <class T> T dv() noexcept;
+namespace N {{
+struct B {{}};
+template <class> struct W {{}};
+namespace M {{ struct B {{}}; }}
+}}
+struct S {{ struct N {{ {members} }}; }};
+template <class T> requires (noexcept(dv<T &>().N::B::~B())) char (&last(int))[2];
+template <class T> char last(...);
+template <class T>
+requires (noexcept(dv<T &>().N::template W<int>::~W<int>())) char (&id(int))[2];
+template <class T> char id(...);
+template <class T> requires (noexcept(dv<T &>().N::M::B::~B())) char (&middle(int))[2];
+template <class T> char middle(...);
+template <class T> auto ret(int)
+    -> decltype(dv<T &>().N::template W<int>::~W<int>(), *(char (*)[2])0);
+template <class T> char ret(...);
+static_assert(sizeof(last<S>(0)) == {ret} && sizeof(id<S>(0)) == {ret});
+static_assert(sizeof(middle<S>(0)) == {ret} && sizeof(ret<S>(0)) == {ret});
+"
+        )
+    };
+    let after = "template <class> using W = S; typedef S B; struct M { typedef S B; };";
+    for level in ["22", "19"] {
+        let args = [format!("-fclang-compat={level}")];
+        for (members, size) in [("", 1), (after, 2)] {
+            let what = if size == 1 { "before" } else { "after" };
+            let name = format!("dtor_lookup_fails_{what}_{level}");
+            parse_with_keys_args(&name, &unit(members, size), &args, |fe| {
+                let ast = fe.ast;
+                let wr = &ast.written_refs;
+                let certified = wr.subst_certified(ast);
+                let name = |d| match ast.decls.get(d).name().as_ident() {
+                    Some(s) => s.as_str(ast.symbols()).to_owned(),
+                    None => String::new(),
+                };
+                let path = |d: Option<_>| {
+                    let mut path = d.map_or("(unresolved)".to_owned(), name);
+                    let mut up = d.and_then(|d| ast.semantic_parent(d));
+                    while let Some(p) = up.filter(|&p| !name(p).is_empty()) {
+                        path = format!("{}::{path}", name(p));
+                        up = ast.semantic_parent(p);
+                    }
+                    path
+                };
+                let rows = |kind, function: &str| {
+                    let (id, _) = wr
+                        .subst_keys()
+                        .find(|(_, k)| k.kind == kind && name(k.template) == function)
+                        .unwrap_or_else(|| panic!("no {kind:?} key of {function}"));
+                    let mut rows: Vec<_> = wr
+                        .subst_rows(id)
+                        .iter()
+                        .filter(|r| matches!(wr.get(r.entry).role, RefRole::Nns | RefRole::Type))
+                        .map(|r| {
+                            let range = wr.get(r.entry).range;
+                            let text = fe.sm.span_text(range).unwrap();
+                            (range.lo, format!("{text} -> {}", path(r.entity)))
+                        })
+                        .collect();
+                    rows.sort();
+                    rows.dedup();
+                    (certified[id.index()], rows.into_iter().map(|(_, r)| r).collect::<Vec<_>>())
+                };
+                let sat = |function| rows(SubstKind::Satisfaction, function);
+                let ded = |function| rows(SubstKind::Deduction, function);
+                if size == 1 {
+                    // `~Q` is looked up first.
+                    let want = |names: &[&str]| names.iter().map(|&s| s.to_owned()).collect();
+                    let n = "N -> S::N";
+                    assert_eq!(sat("last"), (true, want(&[n, "B -> (unresolved)"])));
+                    assert_eq!(sat("id"), (true, want(&[n, "W -> (unresolved)"])));
+                    assert_eq!(sat("middle"), (true, want(&[n, "M -> (unresolved)"])));
+                    assert_eq!(ded("ret").1, want(&[n, "W -> (unresolved)"]) as Vec<String>);
+                } else {
+                    for (_, rows) in [sat("last"), sat("id"), sat("middle"), ded("ret")] {
+                        assert_eq!(rows[0], "N -> S::N");
+                        assert!(rows.iter().all(|r| !r.ends_with("(unresolved)")), "{rows:?}");
+                    }
+                }
+            });
+        }
+    }
+}

@@ -20143,6 +20143,19 @@ impl Sema<'_, '_> {
         idx
     }
 
+    /// Accounts for a second visit of entry `w` that found nothing new: the row
+    /// that `scope` has for it stands for both. Without a row the visit stays
+    /// unaccounted.
+    pub(crate) fn key_scope_repeat_row(&mut self, scope: ScopeRef, w: WrittenRefId) {
+        let row = self
+            .key_scopes
+            .recording(scope)
+            .and_then(|s| s.rows.iter().rev().find(|r| r.entry == w).copied());
+        if let Some(row) = row {
+            self.key_scope_push(scope, row);
+        }
+    }
+
     pub(crate) fn note_key_scope_twin(
         &mut self,
         key: Option<ScopeRef>,
@@ -21821,14 +21834,20 @@ impl Sema<'_, '_> {
     /// (access failure, call-arity failure, or single-candidate overload
     /// failure). Leaves the scope's rows unchanged.
     pub(crate) fn note_written_attempt_failure(&mut self, w: WrittenRefId) {
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0 {
+            self.note_written_relooked_failure(w);
+        }
+    }
+
+    /// [`Self::note_written_attempt_failure`] for an entry that need not be
+    /// dependent: the destructor name `~Q` of `p->S::F::~Q()`, found in the
+    /// class of the object, which has another type (WP-6274).
+    pub(crate) fn note_written_relooked_failure(&mut self, w: WrittenRefId) {
         if !self.ast.written_refs.subst_keys_on()
             || !self.inst.stack.is_sfinae()
             || self.in_written_resolution_trial()
             || self.is_diag_capture_holding()
         {
-            return;
-        }
-        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
             return;
         }
         let Some(id) = self.written_key_owner() else { return };
