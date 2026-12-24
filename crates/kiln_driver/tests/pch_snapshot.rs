@@ -486,6 +486,25 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [class.temporary]/4, WP-5995. An inline function, a default argument
+    /// or a default member initializer in an older prefix destroys the
+    /// object of `Y{Y{}}` twice. A snapshot without the component (every
+    /// one before WP-5995) is not used.
+    #[test]
+    fn old_result_object_binding_replays() {
+        let d = built("old-result-object-binding", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "temporary result object binding", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            assert_eq!(note(&ok(&d, &args)), "not used: temporary result object binding differs");
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.

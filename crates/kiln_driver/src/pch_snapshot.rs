@@ -793,6 +793,13 @@ const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 const DEFAULTED_CMP_LOOKUP: &str = "defaulted comparison lookup";
 const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 
+/// The producer bound the result object of a prvalue once where an operand
+/// passes it on: `Y{Y{}}` destroys one object (WP-5995). The bodies, default
+/// arguments and default member initializers of an older snapshot destroy it
+/// twice; the snapshot schema is unchanged.
+const RESULT_OBJECT_BINDING: &str = "temporary result object binding";
+const RESULT_OBJECT_BINDING_POLICY: &str = "1";
+
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot
 /// without them; one that does not accepts either.
@@ -862,6 +869,7 @@ fn identity_and_list(
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DEFAULTED_CMP_LOOKUP, DEFAULTED_CMP_LOOKUP_POLICY.to_owned());
+        add(RESULT_OBJECT_BINDING, RESULT_OBJECT_BINDING_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
@@ -1255,6 +1263,11 @@ fn cxx_policy_difference(
                 DEFAULTED_CMP_LOOKUP,
                 DEFAULTED_CMP_LOOKUP_POLICY,
                 "defaulted comparison lookup differs",
+            ),
+            (
+                RESULT_OBJECT_BINDING,
+                RESULT_OBJECT_BINDING_POLICY,
+                "temporary result object binding differs",
             ),
             (
                 DESTRUCTOR_WRITTEN_TYPES,
