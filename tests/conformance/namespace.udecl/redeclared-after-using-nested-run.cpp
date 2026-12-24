@@ -1,10 +1,10 @@
-// [temp.nondep]/1, [temp.res.general]/6: while a call in a template is
+// [temp.nondep]/1, [temp.res.general]/2: while a call in a template is
 // substituted, its argument instantiates another template with a call of its
 // own. Each of the two sees the redeclarations its own form lets it see: a
-// call that does not depend, those before its template; a dependent one,
-// those before the instantiation. GCC 13, 14 and 16.1 give the same answers
+// call without a dependent name or argument, those before its template; one
+// with a dependent argument, those before the instantiation. GCC 13, 14 and 16.1 give the same answers
 // except for `d(0)`, which they look up again; clang 22 and 19 do not see
-// the default argument in the dependent calls (WP-5941).
+// the default argument in the latter (WP-5941).
 //@ expect: run
 //@ std: c++20
 //@ stdout: ok
@@ -41,7 +41,7 @@ template <class T> auto open(T t) {
   return t;
 }
 
-// The outer call does not depend: its argument is an int.
+// The outer call has no dependent argument: it is an int.
 template <class T> int fixed_open(T t) {
   D d;
   return d.m((void(open(t)), 0));
@@ -58,7 +58,7 @@ template <class T> struct Member : D {
   int fixed_open(T t) { return this->m((void(open(t)), 0)); }
   int unqualified(T t) { return m((void(open(t)), 0)); }
 };
-// The outer call depends.
+// The outer call has a dependent argument.
 template <class T> int open_fixed(T t) {
   D d;
   return d.m(fixed(t));

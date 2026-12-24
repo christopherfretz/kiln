@@ -1,5 +1,5 @@
 // [temp.nondep]/1, [stmt.ranged]/1: a range-based for statement in a
-// template whose range does not depend on the template's parameters is
+// template whose range has no dependent name is
 // formed again by the instantiation, with the member functions `begin` and
 // `end` the definition selected: here overloads that are better only with
 // the default argument added after the template. The iterator is a class,

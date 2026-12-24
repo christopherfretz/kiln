@@ -1,12 +1,14 @@
 // [namespace.udecl]/9 note 4, [over.match.viable]/2.3, [temp.dep.expr]:
 // a default argument that a redeclaration of a base's member adds, seen
-// through an older using-declaration from a template: by a call that does
-// not depend on the template's parameters when it precedes the template, by
-// a dependent one also when it precedes the instantiation only. So too
+// through an older using-declaration from a template: by any call
+// when it precedes the template, and by one with a dependent name or a
+// dependent argument also when it precedes the instantiation only. (With
+// only the argument dependent such a program is ill-formed, no diagnostic
+// required, [temp.res.general]/2.) So too
 // where the using-declaration itself is dependent (`using T::m;`) and its
 // class was instantiated before the redeclaration. GCC 13, 14 and 16.1
-// agree; clang 22 and 19 call the other overload. What a non-dependent call
-// does not see: redeclared-after-using-definition-run.cpp (WP-5941).
+// agree; clang 22 and 19 call the other overload. What other calls do
+// not see: redeclared-after-using-definition-run.cpp (WP-5941).
 //@ expect: run
 //@ skip(clang): clang does not see what a redeclaration adds after the using-declaration
 //@ stdout: ok

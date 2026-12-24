@@ -374,13 +374,23 @@ pub(crate) struct InstCall {
     pattern: kiln_ast::ExprId,
     /// Where it is written.
     at: kiln_source::Loc,
-    /// Whether it depends on a template parameter, once asked.
-    dependent: Option<bool>,
+    /// Whether its name or an argument is dependent, once asked.
+    dependence: Option<CallDependence>,
+}
+
+/// Whether the name or an argument of a template's call is dependent
+/// (spec/sema-overload.md §7 "In a template").
+#[derive(Clone, Copy, Debug)]
+enum CallDependence {
+    Dependent,
+    NotDependent,
+    /// None of the forms that are recognized as either.
+    Other,
 }
 
 impl InstCall {
     pub(crate) fn new(pattern: kiln_ast::ExprId, at: kiln_source::Loc) -> Self {
-        InstCall { pattern, at, dependent: None }
+        InstCall { pattern, at, dependence: None }
     }
 }
 
@@ -436,8 +446,8 @@ impl Sema<'_, '_> {
     /// `target` also when the entity is declared in more than one scope (an
     /// `extern "C"` function's in two namespaces): each has a set of
     /// default arguments of its own ([dcl.fct.default]/4). While a template
-    /// is instantiated, a function called by a call that does not depend on
-    /// the template's parameters is the newest one written before the call
+    /// is instantiated, a function called by a call with no dependent name
+    /// or argument is the newest one written before the call
     /// ([temp.nondep]/1), and one named outside of a call is `target`.
     ///
     /// Passed over: a declaration at block scope; one the current unit does
@@ -471,16 +481,18 @@ impl Sema<'_, '_> {
         if kind != DeclKind::CXXMethod && self.ast.redecls_of(target).any(elsewhere) {
             return target;
         }
-        let before = if kind == DeclKind::Var || self.inst.stack.is_empty() {
-            None
+        let (before, unknown) = if kind == DeclKind::Var || self.inst.stack.is_empty() {
+            (None, None)
         } else {
             match self.instantiated_call() {
-                Some((_, true)) => None,
-                Some((at, false)) => Some(at),
+                Some((_, CallDependence::Dependent)) => (None, None),
+                Some((at, CallDependence::NotDependent)) => (Some(at), None),
+                Some((at, CallDependence::Other)) => (None, Some(at)),
                 None => return target,
             }
         };
-        self.ast
+        let newest = self
+            .ast
             .redecls_of(target)
             .find(|&r| {
                 r == target && before.is_none()
@@ -490,7 +502,12 @@ impl Sema<'_, '_> {
                         && self.member_unit_visible(r)
                         && before.is_none_or(|at| self.written_before(r, at))
             })
-            .unwrap_or(target)
+            .unwrap_or(target);
+        // A name that is not dependent is looked up from the definition, a
+        // dependent one for the specialization ([temp.res.general]/1). A
+        // declaration written before the call is reachable from both, so it
+        // counts whichever kind the call is of.
+        if unknown.is_some_and(|at| !self.written_before(newest, at)) { target } else { newest }
     }
 
     /// The call the innermost instantiation is substituting.
@@ -520,17 +537,23 @@ impl Sema<'_, '_> {
     }
 
     /// The call of a template that is being instantiated here: where it is
-    /// written, and whether it depends on a template parameter.
-    fn instantiated_call(&self) -> Option<(kiln_source::Loc, bool)> {
+    /// written, and whether its name or an argument is dependent.
+    fn instantiated_call(&self) -> Option<(kiln_source::Loc, CallDependence)> {
         let mut c = self.inst_call()?;
-        let dependent = c.dependent.unwrap_or_else(|| {
+        let dependence = c.dependence.unwrap_or_else(|| {
             // The test looks names up itself.
             self.set_inst_call(None);
-            self.call_depends(c.pattern, 0)
+            if self.call_depends(c.pattern, 0) {
+                CallDependence::Dependent
+            } else if self.call_is_fixed(c.pattern, 0) {
+                CallDependence::NotDependent
+            } else {
+                CallDependence::Other
+            }
         });
-        c.dependent = Some(dependent);
+        c.dependence = Some(dependence);
         self.set_inst_call(Some(c));
-        Some((c.at, dependent))
+        Some((c.at, dependence))
     }
 
     /// Whether what the pattern's expression `e` calls or names depends on
@@ -622,6 +645,175 @@ impl Sema<'_, '_> {
                 _ => return false,
             }
         }
+    }
+
+    /// Whether the pattern's expression `e` is known not to depend on a
+    /// template parameter other than as the current instantiation: the
+    /// closed list of spec/sema-overload.md §7 "In a template".
+    fn call_is_fixed(&self, e: kiln_ast::ExprId, level: u32) -> bool {
+        use kiln_ast::expr::ExprKind;
+        let ex = &self.ast.exprs;
+        let n = ex.get(e);
+        if level > 64 {
+            return false;
+        }
+        let parts = ex.children(e, &self.ast.lists);
+        let fixed_parts = || parts.iter().all(|&c| self.call_is_fixed(c, level + 1));
+        if !self.expr_is_type_dependent(e) {
+            // GCC takes a call of the current instantiation's member and a
+            // compound literal for dependent, whatever their type.
+            return !(level > 0 && self.calls_instantiated_member(e))
+                && n.kind() != ExprKind::CompoundLiteralExpr
+                && fixed_parts();
+        }
+        let of_class = |e: kiln_ast::ExprId| self.is_dependent_class(self.ety(e));
+        let nns = self.ast.templates.expr_nns.get(e).copied();
+        let found_fixed = |ds: &[DeclId]| {
+            !ds.is_empty() && ds.iter().all(|&d| self.kind_of(d) != DeclKind::UnresolvedUsingValue)
+        };
+        match n.kind() {
+            ExprKind::CXXThisExpr => true,
+            // A call through an object of class type is an operator's. An
+            // argument has no type-dependent part, not even `this`.
+            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr if level == 0 => {
+                parts.split_first().is_none_or(|(&f, args)| {
+                    !of_class(f) && !args.iter().any(|&a| self.expr_is_type_dependent(a))
+                }) && fixed_parts()
+            }
+            ExprKind::ParenExpr => fixed_parts(),
+            ExprKind::UnaryOperator => !parts.iter().any(|&c| of_class(c)) && fixed_parts(),
+            ExprKind::DeclRefExpr
+            | ExprKind::MemberExpr
+            | ExprKind::ImplicitCastExpr
+            | ExprKind::CStyleCastExpr
+            | ExprKind::CXXFunctionalCastExpr
+            | ExprKind::CXXStaticCastExpr
+            | ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXUnresolvedConstructExpr => {
+                (self.type_is_fixed(self.ety(e)) || self.ast.types.is_function(self.ety(e)))
+                    && fixed_parts()
+            }
+            ExprKind::UnresolvedLookupExpr => {
+                found_fixed(&self.ast.unresolved_decls(e))
+                    && nns.is_none_or(|q| self.nns_is_fixed(q))
+            }
+            ExprKind::DependentScopeDeclRefExpr => {
+                <NnsId as kiln_ast::RawId>::from_raw(n.a()).is_some_and(|q| self.nns_is_fixed(q))
+            }
+            ExprKind::CXXDependentScopeMemberExpr => {
+                if !fixed_parts() || nns.is_some_and(|q| !self.nns_is_fixed(q)) {
+                    return false;
+                }
+                let known = self.ast.dependent_member_found(e);
+                if !known.is_empty() {
+                    return found_fixed(&known);
+                }
+                // None: an implicit `this`.
+                let Some(base) = <kiln_ast::ExprId as kiln_ast::RawId>::from_raw(n.a()) else {
+                    return true;
+                };
+                let qual = match nns {
+                    Some(q) => match self.nns_last_context(q) {
+                        Some(c) => Some(c),
+                        None => return true,
+                    },
+                    None => None,
+                };
+                let name = self.ast.dependent_member_name(e);
+                self.current_member_lookup(self.ety(base), n.aux() & 1 != 0, qual, name)
+                    .is_none_or(|f| found_fixed(&f.decls))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `e` calls a member function of a class that encloses the
+    /// template being instantiated.
+    fn calls_instantiated_member(&self, e: kiln_ast::ExprId) -> bool {
+        use kiln_ast::expr::ExprKind;
+        matches!(self.ast.exprs.get(e).kind(), ExprKind::CallExpr | ExprKind::CXXMemberCallExpr)
+            && kiln_ast::side_effects::callee_decl(&self.ast, e)
+                .and_then(|f| self.ast.decls.get(f).ctx())
+                .is_some_and(|c| {
+                    kiln_ast::assoc::is_class_kind(self.kind_of(c)) && self.is_instantiated_class(c)
+                })
+    }
+
+    /// Whether `t` is a class whose type is dependent.
+    fn is_dependent_class(&self, t: QualType) -> bool {
+        use kiln_ast::types::TypeView;
+        let t = self.ast.types.canonical(t);
+        self.ast.types.is_dependent(t)
+            && matches!(
+                self.ast.types.view(t.ty()),
+                TypeView::Record(_) | TypeView::TemplateSpecialization { .. }
+            )
+    }
+
+    /// Whether `t` is not dependent, or is the current instantiation
+    /// ([temp.dep.type]/1) or built from it by `*`, `&` or `[]`.
+    fn type_is_fixed(&self, t: QualType) -> bool {
+        use kiln_ast::types::TypeView;
+        if !self.ast.types.is_dependent(t) {
+            return true;
+        }
+        let mut t = self.ast.types.canonical(t);
+        loop {
+            t = match self.ast.types.view(t.ty()) {
+                TypeView::Record(d) => return self.is_instantiated_class(d),
+                TypeView::TemplateSpecialization { name, args, .. } => {
+                    return self.names_instantiated_class(name, args);
+                }
+                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => p,
+                _ => return false,
+            };
+        }
+    }
+
+    /// Whether the qualifier `q` names a namespace, a class that is not
+    /// dependent, or the current instantiation.
+    fn nns_is_fixed(&self, q: NnsId) -> bool {
+        match self.ast.types.nns_view(q) {
+            Nns::Identifier { .. } => false,
+            Nns::Type { ty, .. } => self.type_is_fixed(ty),
+            _ => true,
+        }
+    }
+
+    /// The template being instantiated and what encloses it, as written.
+    fn instantiated_contexts(&self) -> impl Iterator<Item = DeclId> + '_ {
+        let ast = &self.ast;
+        let entity = self.inst.stack.frames.last().map(|f| ast.first(f.entity));
+        std::iter::successors(entity.map(|e| kiln_ast::odr_uses::pattern_end(ast, e)), |&d| {
+            ast.decls.get(d).ctx()
+        })
+        .map(|d| ast.first(d))
+    }
+
+    /// Whether the class `class` encloses the template being instantiated.
+    fn is_instantiated_class(&self, class: DeclId) -> bool {
+        let class = self.ast.first(class);
+        self.instantiated_contexts().any(|d| d == class)
+    }
+
+    /// [`Self::is_instantiated_class`] for the class `name<args>`.
+    fn names_instantiated_class(
+        &self,
+        name: kiln_ast::ids::TemplateNameId,
+        args: kiln_ast::ids::ArgListId,
+    ) -> bool {
+        let ast = &self.ast;
+        let Some(tmpl) = ast.types.template_decl(name).map(|t| ast.first(t)) else { return false };
+        self.instantiated_contexts().any(|d| match ast.partial_spec_info(d) {
+            Some((_, p)) => {
+                ast.first(p.template) == tmpl
+                    && ast.types.canonical_args(p.args) == ast.types.canonical_args(args)
+            }
+            None => {
+                ast.described_template(d).is_some_and(|t| ast.first(t) == tmpl)
+                    && self.names_own_args(tmpl, args)
+            }
+        })
     }
 
     /// Whether `a` and `b` are declared in the same class or namespace.

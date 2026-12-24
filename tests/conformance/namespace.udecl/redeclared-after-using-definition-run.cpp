@@ -1,10 +1,10 @@
-// [temp.nondep]/1, [temp.res.general]/6: a member call in a template that
-// does not depend on the template's parameters calls what the definition
+// [temp.nondep]/1, [temp.res.general]/2: a member call in a template with
+// neither a dependent name nor a dependent argument calls what the definition
 // saw: a default argument that a redeclaration of the base's member adds
 // between the template and its instantiation is not used, also when the
 // member is found through a using-declaration. (Such a program is
 // ill-formed, no diagnostic required.) clang 22 and 19 and GCC 13, 14 and
-// 16.1 give the same answers. A dependent call:
+// 16.1 give the same answers. Other calls:
 // redeclared-after-using-instantiation-run.cpp (WP-5941).
 //@ expect: run
 //@ stdout: ok

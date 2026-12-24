@@ -1,5 +1,5 @@
-// [temp.nondep]/1, [temp.res.general]/6: a call that does not depend does
-// not use a default argument added after the template, also when the class
+// [temp.nondep]/1, [temp.res.general]/2: a call with neither a dependent name
+// nor a dependent argument does not use a default argument added after the template, also when the class
 // template has a using-declaration of its own, which its instantiation
 // makes again. `Alone` calls m(long), as in clang 22, 19 and GCC 13, 14,
 // 16.1. In `Beside` the call is ambiguous without the default argument, as

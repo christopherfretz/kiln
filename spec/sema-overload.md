@@ -1404,16 +1404,60 @@ own ([dcl.fct.default]/4), and which of them a call may use is open
 (WP-6071).
 
 **In a template** ([temp.nondep]/1; WP-5941): the lookup of some calls is
-repeated at instantiation. A call that does not depend on a template
-parameter takes the newest declaration written before it; a dependent
-call takes the newest one before the instantiation. The substitution
-records the call in the instantiation's frame (`InstCall`), `call_depends` decides, and a call
-it does not recognize counts as not dependent. An allocation function
-that is looked up again (`new (t) D`) keeps the declaration the
-using-declaration named. A variable that is looked up again (`d.al`) is
-read as it is at the instantiation, one that is not (`D::al`) as at the
-definition. What an imported module declares precedes all
-templates of the importing file. The same call without a
+repeated at instantiation. The substitution records the call in the
+instantiation's frame (`InstCall`), and what the lookup takes depends on
+the call:
+
+- A call with a dependent name ([temp.dep.type]/5: looked up for the
+  specialization) or a dependent argument takes the newest declaration
+  before the instantiation (`call_depends`). Where only the argument is
+  dependent (`D d; d.m(t)`), the program is ill-formed, no diagnostic
+  required ([temp.res.general]/2); kiln resolves such a call at the
+  instantiation, where the default argument is reachable, as GCC does.
+  Recognized: an operand whose type is a template parameter, a member
+  type of one, or a pointer, reference or array of these; a qualifier
+  that begins with a parameter (`T::`, `T::type::`); a dependent
+  using-declaration among what the name finds (`using T::m;`); a pack
+  expansion.
+- A call with neither takes the newest declaration written before it
+  (`call_is_fixed`). Its arguments are of the first kind, and every part
+  of what it calls is one of these, the closed list:
+  1. an expression that is not type-dependent ([temp.dep.expr]), with no
+     call of a member function of the current instantiation and no compound
+     literal in it (GCC takes both for dependent);
+  2. `this`, written or implied;
+  3. a name, a cast or a construction whose type is the current
+     instantiation ([temp.dep.type]/1: `X`, `X<T>`, and `X<T *>` in the
+     partial specialization `X<T *>`) or a pointer or reference to it
+     (`X x; x.m(0)`, `X<T>().m(0)`, `next->m(0)`,
+     `static_cast<X &>(*this).m(0)`), in parentheses and behind a built-in
+     unary operator (`(*this).m(0)`) too;
+  4. a qualifier that names the current instantiation, a class that is
+     not dependent, or a namespace (`X<T>::s(0)`, `this->B::m(0)`);
+  5. a name that lookup in the current instantiation finds, with no
+     dependent using-declaration among the results.
+- Any other call takes the newest declaration too when that is written
+  before the call: a name that is not dependent is looked up from the
+  definition, a dependent one for the specialization
+  ([temp.res.general]/1), and such a declaration is reachable from both.
+  Otherwise it takes the declaration the using-declaration named. Among
+  them: a member of another specialization, of the same template or of
+  another one (`N<T>::m(0)`, `N<T> n; n.m(0)`, `X<T *>::s(0)`), and of a
+  member class of the current instantiation (`R r; r.m(0)`); a variable
+  with a placeholder type (`auto p = this; p->m(0)`); an operator called
+  on the current instantiation (`(*this)(0)`); the result of another
+  call (`make().m(0)`, `this->m(k())`); a call with the argument `this`;
+  a conditional expression. A class instantiated after the redeclaration
+  names the redeclaration, so `N<T>::m(0)` sees its default argument, as
+  the text asks for a dependent name. Other dependent names keep the
+  older declaration, which is a fault (`auto d = t; d.m(0)`; open,
+  WP-6341).
+
+An allocation function that is looked up again (`new (t) D`) keeps the
+declaration the using-declaration named. A variable that is looked up
+again (`d.al`) is read as it is at the instantiation, one that is not
+(`D::al`) as at the definition. What an imported module declares precedes
+all templates of the importing file. The same call without a
 using-declaration is not covered: a redeclaration of a member reaches a
 non-dependent call in a template (open, WP-5948).
 
