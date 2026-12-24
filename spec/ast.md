@@ -18427,7 +18427,8 @@ names, qualifiers ignored: the class, enumeration or class template
 specialization, with its `template`; for an alias the alias, never its
 target; for an alias template specialization, which has no declaration,
 the alias template in both fields. `None` for `int`, `S *`, `S &`, arrays
-and function types.
+and function types, and for a dependent type that is no alias and not the
+injected-class-name: `T`, `typename T::x`, `TO<T>`.
 
 **Comparing with a row.** Every `DeclId` in an answer is an entity key
 (§4.4, "The entity key"). A row's `entity` and `found` are what lookup
@@ -18443,15 +18444,29 @@ entity while the reflection holds the template. Compare through
 `Ast::reflected_key(d)`, which looks through all of these, never the raw
 row id.
 
-The `entity` or `owner` of an answer computed in a template's own body
-from `std::meta::access_context::current()` is the template's pattern;
-pass both through `reflected_key` before comparing. `^^x` in a template is
-dependent and has no value there, but that scope is not dependent: in
-`template<class T> void ft(int p)` it is the pattern of `ft`, and the
-first of its `parameters_of` has that pattern as its `owner`. It is
-another reflection than `^^ft`, so the answer keeps the pattern. No other
-answer is changed by `reflected_key`. Below, `entity` and `owner` stand
-for the result:
+An answer computed in a template's own body from
+`std::meta::access_context::current()` can have the template's pattern, or
+a class template partial specialization, as its `entity` or `owner`. No
+`^^` gives either: in a template's body `^^ft` is the template, and `^^W`
+of the class's own name is dependent and has no value. That scope is not
+dependent: in `template<class T> void ft(int p)` it is the pattern of
+`ft`, and the first of its `parameters_of` has that pattern as its
+`owner`. It is another reflection than `^^ft`, so the answer keeps the
+pattern. A row names the template for both, so to compare an answer with a
+row pass its `entity` and `owner` through `reflected_key` as well. No
+other answer is changed by that.
+
+**Comparing two answers.** `reflected_key` is for a comparison with a row
+only. Two answers are compared with each other, and an answer is written,
+by their fields as they are, unmapped: `reflected_key` gives a class
+template and all its partial specializations one identity. With
+`template<class T> struct W : B`, `struct W<T *> : B` and
+`struct W<T &> : B2`, the first base of each is `Base(0)` of three
+different `owner`s, which `reflected_key` would make one; the same holds
+for the annotations of partial specializations. No row names a base or an
+annotation, so no row rule below maps the `owner` of either.
+
+In the row rules below, `entity` and `owner` stand for the mapped ones:
 
 - `Entity`: `entity == reflected_key(row.entity)`, and with a `template`
   also `template == reflected_key(row.found)`. A row that targets a
@@ -18475,7 +18490,9 @@ for the result:
   struct TO<T &> { TO *self; };`) names the template `TO` in this sense,
   not which partial specialization. The type of `self` is the pattern's or
   the partial specialization's own, and `type_entity` gives it that
-  template too, through the same lookup as `reflected_key`;
+  template too, through the same lookup as `reflected_key`. Two types are
+  compared with each other by `q`: two specializations of one alias
+  template have equal `type_entity`s, as do `S` and `const S`;
 - `Param(i)` of `owner`: each declaration of a function has its own
   `ParmVar`s and a row names one of them, so the way is from the row to
   the part: row entity `p` is that parameter when `decls.param(p).index`
@@ -18497,6 +18514,9 @@ properties are those of the redeclaration chain (`Ast::first`, §4.4).
 - A row on a constructor's or destructor's name (`using TO<int>::TO;`,
   `p->~TO()`) has that function as its entity and does not name the type.
   A destructor's name has a second row of role `Type` that does (§18.4).
+- An attribute before several declarators (`[[=1]] int a, b;`) is one
+  annotation. Its `owner` is the entity of the first declarator, also when
+  it is an element of `annotations_of(^^b)`.
 - Two refusals: `dms(m) == None` (a query while the parse runs, or a
   table a caller replaced), and an annotation with ordinal `None`: it is
   in no list, because an explicit specialization dropped or replaced the
