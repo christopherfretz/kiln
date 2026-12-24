@@ -34,7 +34,7 @@ use std::cell::{Cell, RefCell};
 use std::hash::Hash;
 
 use kiln_ast::DeclId;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::{FieldInfo, OTy, TyKind, Types};
 
@@ -129,6 +129,12 @@ pub(super) struct Work {
     /// Whether the type being interned is the pointee of a pointer or
     /// reference in a class being filled.
     pub(super) behind_pointer: bool,
+    /// Whether the entry being built is only named: the pointee of a
+    /// pointer or reference, of a class being filled or not.
+    pub(super) named: bool,
+    /// The classes only named so far whose first use by value the bridge
+    /// asked to be told of ([`crate::SemaBridge::awaits_layout_use`]).
+    pub(super) unused: FxHashSet<OTy>,
     /// The number of slots when the outermost class began to be filled: no
     /// walk has been through a younger one.
     pub(super) exposed: u32,

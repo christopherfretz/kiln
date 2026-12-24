@@ -504,6 +504,19 @@ pub trait SemaBridge {
     /// The layout of a complete record (via `kiln_abi`); `None` while the
     /// class is incomplete (no definition, or still being defined).
     fn ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout>;
+    /// [`Self::ensure_layout`] of a class only named behind a pointer or
+    /// reference: the type table fills in its entry, but nothing uses its
+    /// size yet (a warning about such uses must not count it, WP-5906).
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.ensure_layout(record)
+    }
+    /// Whether [`Self::ensure_layout`] is to be asked again for `record`,
+    /// so far only asked for with [`Self::layout_behind_pointer`], once an
+    /// object of the class is evaluated.
+    fn awaits_layout_use(&self, record: DeclId) -> bool {
+        let _ = record;
+        false
+    }
     /// `__builtin_is_corresponding_member` (`m2` is `Some`: whether the
     /// data members `m1` of class `s1` and `m2` of class `s2` correspond,
     /// [meta.member]/4) or `__builtin_is_pointer_interconvertible_with_class`

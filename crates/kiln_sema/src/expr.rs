@@ -8779,7 +8779,9 @@ impl Sema<'_, '_> {
                 if s.check_trait_operand(kind, ty, loc, range) {
                     s.note_vla_type_use(ty);
                     let st = s.size_type();
-                    s.builder().trait_of_type(kind, ty, st, loc, rparen)
+                    let e = s.builder().trait_of_type(kind, ty, st, loc, rparen);
+                    s.fix_opaque_enum_alignof(e, ty);
+                    e
                 } else {
                     s.recover_err(&[], loc)
                 }
@@ -8790,7 +8792,9 @@ impl Sema<'_, '_> {
             if s.check_trait_operand(kind, ty, loc, range) {
                 s.note_vla_type_use(ty);
                 let st = s.size_type();
-                s.builder().trait_of_type(kind, ty, st, loc, rparen)
+                let e = s.builder().trait_of_type(kind, ty, st, loc, rparen);
+                s.fix_opaque_enum_alignof(e, ty);
+                e
             } else {
                 s.recover_err(&[], loc)
             }
@@ -8889,7 +8893,9 @@ impl Sema<'_, '_> {
             self.capture_vla_operand(e, ty);
         }
         let st = self.size_type();
-        self.builder().trait_of_expr(kind, e, st, loc)
+        let x = self.builder().trait_of_expr(kind, e, st, loc);
+        self.fix_opaque_enum_alignof(x, ty);
+        x
     }
 
     /// clang `CheckUnaryExprOrTypeTraitOperand`'s `sizeof` warnings

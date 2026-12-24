@@ -16,6 +16,7 @@
 
 use kiln_ast::attr::{AttrKind, AttrSyntax};
 use kiln_ast::decl::DeclKind;
+use kiln_ast::expr::TraitKind;
 use kiln_ast::ids::RawId;
 use kiln_ast::types::TypeView;
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
@@ -93,6 +94,69 @@ impl Sema<'_, '_> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Whether `ty` is an enumeration whose definition is still to come, or
+    /// an array of one, `_Atomic` or a reference to one: one whose alignment
+    /// may differ after it.
+    fn is_opaque_enum(&self, ty: QualType) -> bool {
+        let mut t = ty;
+        loop {
+            t = match self.ast.types.canonical_view(t) {
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::IncompleteArray(x)
+                | TypeView::VariableArray { elem: x, .. }
+                | TypeView::Atomic(x)
+                | TypeView::LValueRef(x)
+                | TypeView::RValueRef(x) => x,
+                TypeView::Enum(d) => return self.ast.definition(d).is_none(),
+                _ => return false,
+            }
+        }
+    }
+
+    /// The new trait expression `e` with an operand of type `ty`: the value
+    /// of an `alignof` is that at the place where it is written, in code
+    /// emitted at the end of the translation unit and in one that imports it
+    /// too ([`kiln_ast::ExprArena::fix_alignof`]).
+    pub(crate) fn fix_opaque_enum_alignof(&mut self, e: ExprId, ty: QualType) {
+        if !matches!(self.ast.exprs.trait_kind(e), TraitKind::AlignOf | TraitKind::PreferredAlignOf)
+            || !self.is_opaque_enum(ty)
+            || self.ast.exprs.get(e).is_value_dependent()
+        {
+            return;
+        }
+        if let Some(v) = self.fold_int(e).and_then(|v| u64::try_from(v).ok())
+            && v.is_power_of_two()
+        {
+            self.ast.exprs.fix_alignof(e, v);
+        }
+    }
+
+    /// The operand `ty` of an alignment specifier at `loc` as an expression,
+    /// when its alignment may change later: `alignas(T)` is
+    /// `alignas(alignof(T))` ([dcl.align]/3), whose value is fixed here.
+    pub(crate) fn opaque_enum_alignas(
+        &mut self,
+        ty: QualType,
+        loc: Loc,
+        syntax: AttrSyntax,
+    ) -> Option<ExprId> {
+        if !self.is_opaque_enum(ty) {
+            return None;
+        }
+        let st = self.size_type();
+        let e = self.builder().trait_of_type(TraitKind::AlignOf, ty, st, loc, loc);
+        self.fix_opaque_enum_alignof(e, ty);
+        self.check_alignment_expr(e, loc, syntax)
+    }
+
+    /// [`Self::note_opaque_enum_use`] for the size of `ty`: that of an
+    /// enumeration, or of an array of one, does not depend on its alignment.
+    pub(crate) fn note_opaque_enum_size_use(&mut self, ty: QualType) {
+        if self.opaque_enum_uses.declared && !self.is_opaque_enum(ty) {
+            self.note_opaque_enum_use(ty);
         }
     }
 

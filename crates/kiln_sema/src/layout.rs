@@ -137,11 +137,21 @@ impl Sema<'_, '_> {
     /// reader's `layout_digest` on EVERY call (hit or miss).
     pub(crate) fn query_ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout> {
         let def = self.ast.definition(record).unwrap_or(record);
-        let has_layout = kiln_abi::ensure_layout(&mut self.ast, record, &self.abi).is_some();
-        if self.opaque_enum_uses.is_new(self.ast.first(def)) && has_layout {
+        if self.opaque_enum_uses.is_new(self.ast.first(def))
+            && kiln_abi::ensure_layout(&mut self.ast, record, &self.abi).is_some()
+        {
             let ty = self.tag_type(def);
             self.note_opaque_enum_use(ty);
         }
+        self.query_layout_behind_pointer(record)
+    }
+
+    /// [`Self::query_ensure_layout`] for the evaluator's entry of a class
+    /// only named behind a pointer: not a use of the alignment of an opaque
+    /// enumeration that the class holds (`-Wenum-alignment-changed`).
+    pub(crate) fn query_layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        let def = self.ast.definition(record).unwrap_or(record);
+        let has_layout = kiln_abi::ensure_layout(&mut self.ast, record, &self.abi).is_some();
         if self.ast.decl_extents.is_on() {
             if has_layout {
                 let first = self.ast.first(record);

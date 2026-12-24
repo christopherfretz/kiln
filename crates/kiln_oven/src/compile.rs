@@ -5055,6 +5055,11 @@ impl Compiler<'_> {
     fn trait_expr(&mut self, e: ExprId, dst: u32, ty: OTy) {
         let ast = self.ast();
         let kind = ast.exprs.trait_kind(e);
+        if let Some(v) = ast.exprs.fixed_alignof(e) {
+            let (w, s) = int_of(self.kind(ty)).unwrap_or((64, false));
+            self.konst(dst, crate::arith::canon(u128::from(v), w, s));
+            return;
+        }
         let q = if let Some(q) = ast.exprs.trait_type_arg(e) {
             q
         } else {

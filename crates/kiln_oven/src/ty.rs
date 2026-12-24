@@ -104,8 +104,11 @@ pub(crate) struct TyInfo {
     /// `Oven::const_path`, WP-1468).
     pub has_const: bool,
     /// Union subobjects at fixed offsets: `union_pos[upos.0..upos.1]`.
-    pub upos: (u32, u32),
-    /// The bytes `[lo, hi)` spanning every union subobject in `upos`
+    /// Always empty for an array ([`TyKind::Array`]), whose union
+    /// subobjects are its element's, repeated. Read through
+    /// [`Types::unions`] only, which knows both forms (WP-5906).
+    upos: (u32, u32),
+    /// The bytes `[lo, hi)` spanning every union subobject
     /// (`(0, 0)` without one; [`Types::union_hull`]): an access outside
     /// them crosses no union (WP-760).
     pub uhull: (u32, u32),
@@ -136,6 +139,42 @@ pub(crate) struct FieldInfo {
     pub konst: bool,
 }
 
+/// The union subobjects of an object ([`Types::unions`]), by offset: the
+/// list of the class at the end of its array types, once for each of the
+/// `left` elements still to come, `stride` bytes apart. A cursor, not an
+/// iterator, so that a walk may change the evaluator's memory.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Unions {
+    list: (u32, u32),
+    at: u32,
+    base: u64,
+    stride: u64,
+    left: u64,
+}
+
+impl Unions {
+    /// The next one's offset and type.
+    #[inline]
+    pub fn next(&mut self, types: &Types) -> Option<(u64, OTy)> {
+        if self.at == self.list.1 {
+            // An empty list has no element left.
+            if self.left <= 1 {
+                return None;
+            }
+            self.left -= 1;
+            self.base += self.stride;
+            self.at = self.list.0;
+        }
+        let (o, u) = types.union_pos[self.at as usize];
+        self.at += 1;
+        Some((self.base + o, u))
+    }
+
+    pub fn iter(mut self, types: &Types) -> impl Iterator<Item = (u64, OTy)> + '_ {
+        std::iter::from_fn(move || self.next(types))
+    }
+}
+
 /// The value class of a scalar type (how many registers, which ops).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Scal {
@@ -149,7 +188,7 @@ pub(crate) enum Scal {
 pub(crate) struct Types {
     pub infos: Vec<TyInfo>,
     pub fields: Vec<FieldInfo>,
-    pub union_pos: Vec<(u64, OTy)>,
+    union_pos: Vec<(u64, OTy)>,
     map: FxHashMap<QualType, OTy>,
     arrays: FxHashMap<(OTy, u64), OTy>,
     /// Declared constant arrays by (element, bound): arrays of
@@ -652,9 +691,25 @@ impl Types {
         }
     }
 
-    pub fn unions(&self, t: OTy) -> &[(u64, OTy)] {
-        let (a, b) = self.info(t).upos;
-        &self.union_pos[a as usize..b as usize]
+    /// The union subobjects of an object of type `t` at fixed offsets, by
+    /// offset. An array's are not stored: a bound says nothing of the
+    /// memory at hand while no object of the type exists (`U (*p)[1L <<
+    /// 40]`; WP-5906).
+    #[inline]
+    pub fn unions(&self, mut t: OTy) -> Unions {
+        let mut left = 1u64;
+        while let TyKind::Array { elem, n } = self.kind(t) {
+            left = left.saturating_mul(n);
+            t = elem;
+        }
+        let i = self.info(t);
+        let list = i.upos;
+        if list.0 == list.1 {
+            left = 0;
+        }
+        // Without an element, past the end of the list from the start.
+        let at = if left == 0 { list.1 } else { list.0 };
+        Unions { list, at, base: 0, stride: i.size, left }
     }
 
     /// The scalar class of `t`, if it is a scalar.
@@ -753,11 +808,27 @@ impl Types {
                     self.upgrade(bridge, slot, slot == t && !self.paths.work.behind_pointer);
                 }
             }
+            if !self.paths.work.unused.is_empty() && !self.paths.work.named {
+                self.use_layout(bridge, t);
+            }
             return t;
         }
         let t = self.build(bridge, c);
         self.map.insert(c, t);
         t
+    }
+
+    /// Tells the bridge that the class whose layout `t` has, only named so
+    /// far, is used by value.
+    #[cold]
+    #[inline(never)]
+    fn use_layout(&mut self, bridge: &mut dyn SemaBridge, t: OTy) {
+        let base = self.layout_base(bridge.ast(), t);
+        if self.paths.work.unused.remove(&base)
+            && let TyKind::Record { decl, .. } = self.kind(base)
+        {
+            let _ = bridge.ensure_layout(decl);
+        }
     }
 
     /// Whether `a` and `b` are the same type but for the qualifiers of
@@ -844,18 +915,16 @@ impl Types {
     }
 
     /// The entry of the array of `n` elements of `elem`, named `q`.
-    fn array_info(&mut self, q: QualType, elem: OTy, n: u64) -> TyInfo {
+    fn array_info(&self, q: QualType, elem: OTy, n: u64) -> TyInfo {
         let e = *self.info(elem);
-        let start = self.union_pos.len() as u32;
-        if e.has_union {
-            for i in 0..n {
-                for k in e.upos.0..e.upos.1 {
-                    let (o, u) = self.union_pos[k as usize];
-                    self.union_pos.push((i * e.size + o, u));
-                }
+        // Spans those of the first and of the last element.
+        let uhull = match n.checked_sub(1) {
+            Some(last) if e.uhull != (0, 0) => {
+                let hi = last.saturating_mul(e.size).saturating_add(u64::from(e.uhull.1));
+                (e.uhull.0, u32::try_from(hi).unwrap_or(u32::MAX))
             }
-        }
-        let end = self.union_pos.len() as u32;
+            _ => (0, 0),
+        };
         TyInfo {
             q,
             size: e.size.saturating_mul(n),
@@ -867,8 +936,8 @@ impl Types {
             has_mutable: e.has_mutable,
             has_volatile: e.has_volatile,
             has_const: e.has_const,
-            upos: (start, end),
-            uhull: self.union_hull(start, end),
+            upos: (0, 0),
+            uhull,
         }
     }
 
@@ -996,7 +1065,9 @@ impl Types {
             TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => {
                 let outer = self.paths.work.behind_pointer;
                 self.paths.work.behind_pointer = !self.paths.work.filling.is_empty();
+                let named = std::mem::replace(&mut self.paths.work.named, true);
                 let pointee = self.intern(bridge, p);
+                self.paths.work.named = named;
                 self.paths.work.behind_pointer = outer;
                 self.simple(c, pbytes, pbytes as u32, TyKind::Ptr(pointee))
             }
@@ -1102,6 +1173,8 @@ impl Types {
         if self.provisional.is_empty() {
             return;
         }
+        // An object of the class could not be made before.
+        let named = std::mem::replace(&mut self.paths.work.named, true);
         while i < done {
             let ast = bridge.ast();
             let r = ast.decls.completed_records()[i];
@@ -1110,6 +1183,7 @@ impl Types {
             }
             i += 1;
         }
+        self.paths.work.named = named;
     }
 
     /// The entry of `_Atomic(T)`, named `q`, over `T`'s entry `inner`.
@@ -1207,9 +1281,11 @@ impl Types {
             return;
         }
         self.paths.work.draining = true;
+        let named = std::mem::replace(&mut self.paths.work.named, true);
         while let Some(t) = self.paths.work.pending.pop() {
             self.upgrade(bridge, t, true);
         }
+        self.paths.work.named = named;
         self.paths.work.draining = false;
     }
 
@@ -1387,7 +1463,13 @@ impl Types {
             })
             .collect();
         let first = ast.first(d);
-        let Some(layout) = bridge.ensure_layout(def) else {
+        let unused = self.paths.work.named && bridge.awaits_layout_use(def);
+        let layout = if self.paths.work.named {
+            bridge.layout_behind_pointer(def)
+        } else {
+            bridge.ensure_layout(def)
+        };
+        let Some(layout) = layout else {
             // Unreachable: `incomplete` is `ensure_layout`'s rule.
             return self.provisional_slot(c, first, slot);
         };
@@ -1442,6 +1524,9 @@ impl Types {
             }
             None => self.simple(c, size, align.max(1), TyKind::Opaque),
         };
+        if unused {
+            self.paths.work.unused.insert(me);
+        }
         self.map.insert(c, me);
         self.paths.work.filling.push(me);
         if dsize < size && !union {
@@ -1471,10 +1556,7 @@ impl Types {
             has_mutable |= bi.has_mutable;
             has_volatile |= bi.has_volatile;
             has_const |= bi.has_const;
-            for k in bi.upos.0..bi.upos.1 {
-                let (o, u) = self.union_pos[k as usize];
-                upos.push((off + o, u));
-            }
+            upos.extend(self.unions(bty).iter(self).map(|(o, u)| (off + o, u)));
             fields.push(FieldInfo {
                 decl: rd,
                 ty: bty,
@@ -1498,10 +1580,7 @@ impl Types {
             has_const |= konst || fi.has_const;
             has_ptr |= fi.has_ptr || matches!(fi.kind, TyKind::Ptr(_) | TyKind::NullPtr);
             if fi.has_union {
-                for k in fi.upos.0..fi.upos.1 {
-                    let (o, u) = self.union_pos[k as usize];
-                    upos.push((bits / 8 + o, u));
-                }
+                upos.extend(self.unions(fty).iter(self).map(|(o, u)| (bits / 8 + o, u)));
             }
             match w {
                 Some(w) => fields.push(FieldInfo {
@@ -1593,10 +1672,7 @@ impl Types {
                 has_mutable |= vi.has_mutable;
                 has_volatile |= vi.has_volatile;
                 has_const |= vi.has_const;
-                for k in vi.upos.0..vi.upos.1 {
-                    let (o, u) = self.union_pos[k as usize];
-                    upos.push((off + o, u));
-                }
+                upos.extend(self.unions(vty).iter(self).map(|(o, u)| (off + o, u)));
                 fields.push(FieldInfo {
                     decl: vd,
                     ty: vty,

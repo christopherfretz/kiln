@@ -608,6 +608,9 @@ impl Oven {
     fn leaf_trait(&mut self, b: &mut dyn SemaBridge, e: ExprId) -> Option<u128> {
         let ast = b.ast();
         let kind = ast.exprs.trait_kind(e);
+        if let Some(v) = ast.exprs.fixed_alignof(e) {
+            return Some(u128::from(v));
+        }
         let q = match ast.exprs.trait_type_arg(e) {
             Some(q) => q,
             None if kind == TraitKind::SizeOf => {

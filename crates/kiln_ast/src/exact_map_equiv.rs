@@ -3404,6 +3404,7 @@ impl SemEquiv<'_> {
             }
             EK::UnaryExprOrTypeTraitExpr => {
                 if on.aux() != nn.aux()
+                    || ox.fixed_alignof(oe) != nx.fixed_alignof(ne)
                     || on.has(ExprFlags::ARG_IS_TYPE) != nn.has(ExprFlags::ARG_IS_TYPE)
                 {
                     return SigCheck::SignatureChanged;

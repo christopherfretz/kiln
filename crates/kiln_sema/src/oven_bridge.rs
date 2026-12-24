@@ -410,6 +410,14 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.query_ensure_layout(record)
     }
 
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.sema.query_layout_behind_pointer(record)
+    }
+
+    fn awaits_layout_use(&self, record: DeclId) -> bool {
+        self.sema.opaque_enum_uses.is_new(self.sema.ast.first(record))
+    }
+
     fn member_layout(
         &mut self,
         s1: QualType,

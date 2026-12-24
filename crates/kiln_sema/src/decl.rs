@@ -20123,7 +20123,12 @@ impl Sema<'_, '_> {
                 let e = self.check_alignment_expr(*e, loc, syntax)?;
                 a = e.raw();
             }
-            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => b = t.to_raw(),
+            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => {
+                match self.opaque_enum_alignas(*t, loc, syntax) {
+                    Some(e) => a = e.raw(),
+                    None => b = t.to_raw(),
+                }
+            }
             // The assumption as written; converted by
             // `act_on_attributed_stmt` once its statement is known.
             (AttrKind::ASSUME, Some(AttrArg::Expr(e))) => a = e.raw(),
