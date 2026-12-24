@@ -4,7 +4,7 @@
   static_assert(alignof(__VA_ARGS__) == align);                                \
   static_assert(__builtin_offsetof(__VA_ARGS__, i) == off)
 // Without an offset, which the size gives: `__builtin_offsetof` of a partial
-// specialization has a written-reference key without a place.
+// specialization has a written-reference key without a place (WP-5886).
 #define CHECK_PARTIAL(size, align, ...)                                        \
   static_assert(sizeof(__VA_ARGS__) == size);                                  \
   static_assert(alignof(__VA_ARGS__) == align)
