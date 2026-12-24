@@ -221,6 +221,9 @@ impl Parser<'_, '_> {
         // Opt-in: every static variable's initialization and destruction
         // kinds, once nothing more is instantiated (spec/ast.md §25).
         self.s.record_static_init_facts();
+        // No key can get a place any more: one without says so in its account
+        // (spec/ast.md §18.14.12, WP-5838), before the late charges read it.
+        self.s.mark_keys_without_a_place();
         // The written-ref keys that wait on a late charge are settled
         // once nothing more is parsed or instantiated (spec/ast.md
         // §18.14.11, WP-5121).
@@ -636,9 +639,7 @@ impl Parser<'_, '_> {
         }
         let rbrace = if self.at(Punct::RBrace) { end } else { Loc::INVALID };
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);
-        if self.ext_on() {
-            self.ext_namespace_rows(&opened, &name_spans, open, rbrace, begin);
-        }
+        self.ext_namespace_rows(&opened, &name_spans, open, rbrace, begin);
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);
         }
@@ -843,6 +844,9 @@ impl Parser<'_, '_> {
             self.lead_decl_attrs = outer;
             self.lead_decl_had_attrs = outer_had;
             self.lead_decl_other_attrs = outer_other;
+            if let Some(ls) = ls {
+                self.s.note_lexical_body(ls, loc, self.prev_lo());
+            }
         }
         self.ext_locus(ls, loc);
         self.ext_finish_one(ls, begin);

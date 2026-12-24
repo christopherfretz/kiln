@@ -3982,3 +3982,63 @@ void use() {
         );
     }
 }
+
+/// spec/ast.md §18.14.12 (WP-5838): the operand of `++` is completed where no
+/// place is recorded, so its partial match has a bare missing place, which
+/// charges its account. All its rows are there, so it does not open its own
+/// template, and the site inside the partial stays complete. Another charge,
+/// here that of a key that relies on it, does open the template of the key
+/// that has it: the concept answers `KeyAccount` at both of its sites. Clang
+/// 19 and 22 accept both programs.
+#[test]
+fn a_missing_place_opens_the_template_of_a_relying_key_only() {
+    let own = "template <class T> struct X { static constexpr bool v = true; using t = int; };\n\
+         template <class T, class U> struct F;\n\
+         template <class R> struct F<R(), typename X<R>::t> { int x; };\n\
+         struct T1 {};\n\
+         void g(F<T1(), int> *p) { ++p; }\n";
+    let relying = "template <class T> struct F;\n\
+         template <class R> struct F<R()> { static constexpr long n = 1; };\n\
+         struct T1 {};\n\
+         template <class T> concept K = F<T()>::n == 1;\n\
+         static_assert(K<T1>);\n\
+         void g(F<T1()> *p) { ++p; }\n";
+    let dir = scratch("selection-coverage-missing-place");
+    let relying_sites = |answer: &str| {
+        let line = format!("{answer} part=Constraint[0] rows=2");
+        vec![format!("coverage  4:40  {line}"), format!("coverage  4:42  {line}")]
+    };
+    for (file, source, want) in [
+        ("own.cpp", own, vec!["coverage  3:49  complete part=Args[0] rows=1".to_owned()]),
+        ("relying.cpp", relying, relying_sites("incomplete(key-account#1)")),
+    ] {
+        std::fs::write(dir.join(file), source).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            // No verifier: it reports the missing place as an error.
+            let run = |args: &[&str]| {
+                Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+                    .current_dir(&dir)
+                    .env_remove("KILN_VERIFY_WRITTEN_REFS")
+                    .args(["--target=x86_64-unknown-linux-gnu", "-std=c++20", compat])
+                    .args(args)
+                    .args(["-fsyntax-only", file])
+                    .output()
+                    .unwrap()
+            };
+            let out = run(&["-fkiln-dump-selection-coverage"]);
+            assert!(
+                out.status.success(),
+                "{compat} {file}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let coverage = String::from_utf8(out.stdout).unwrap();
+            let sites: Vec<_> =
+                coverage.lines().filter(|line| line.starts_with("coverage  ")).collect();
+            assert_eq!(sites, want, "{compat} {file}: {coverage}");
+            let dump = run(&["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"]).stdout;
+            let dump = String::from_utf8(dump).unwrap();
+            let charged = |line: &&str| line.ends_with(" unaccounted-place=1");
+            assert_eq!(dump.lines().filter(charged).count(), 1, "{compat} {file}: {dump}");
+        }
+    }
+}

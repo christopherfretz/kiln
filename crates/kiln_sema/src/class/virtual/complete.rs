@@ -27,7 +27,7 @@ impl Sema<'_, '_> {
     pub(crate) fn virtual_class_bits(&self, r: DeclId, mut bits: DefinitionBits) -> DefinitionBits {
         let mut own_virtual = false;
         let mut own_pure = false;
-        for m in self.ast.members(r) {
+        for m in self.ast.own_members(r) {
             if is_method_kind(self.ast.decls.get(m).kind()) && is_virtual(&self.ast, m) {
                 own_virtual = true;
                 own_pure |= is_pure(&self.ast, m);
@@ -186,8 +186,11 @@ impl Sema<'_, '_> {
     /// overriding one that is not, `-Woverloaded-virtual` and
     /// `-Winconsistent-missing-override`.
     fn report_overrides(&mut self, r: DeclId) {
-        let methods: Vec<DeclId> =
-            self.ast.members(r).filter(|&m| is_method_kind(self.ast.decls.get(m).kind())).collect();
+        let methods: Vec<DeclId> = self
+            .ast
+            .own_members(r)
+            .filter(|&m| is_method_kind(self.ast.decls.get(m).kind()))
+            .collect();
         let hidden_on = self.diags.is_enabled(DiagId::sema_hidden_overloaded_virtual);
         let mut any_override = false;
         let mut missing: Vec<DeclId> = Vec::new();
@@ -323,8 +326,10 @@ impl Sema<'_, '_> {
         }
         for m in self.ast.members(r) {
             let k = self.ast.decls.get(m).kind();
-            if is_method_kind(k) && overridden(&self.ast, m).next().is_some() {
-                out.push(m);
+            if is_method_kind(k) {
+                if self.ast.is_own_member(m) && overridden(&self.ast, m).next().is_some() {
+                    out.push(m);
+                }
             } else if k == DeclKind::CXXRecord && self.ast.definition(m) == Some(m) {
                 self.collect_overriders(m, depth + 1, out);
             }
@@ -367,7 +372,10 @@ impl Sema<'_, '_> {
             && self.may_have_key_function(r)
             && !self.ast.decls.cold.key_function.contains(r)
         {
-            let key = members.iter().copied().find(|&m| self.is_key_function_candidate(m));
+            let key = members
+                .iter()
+                .copied()
+                .find(|&m| self.ast.is_own_member(m) && self.is_key_function_candidate(m));
             if let Some(k) = key {
                 let _ = self.ast.decls.cold.key_function.insert(r, k);
             }

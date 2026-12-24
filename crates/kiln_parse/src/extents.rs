@@ -537,6 +537,7 @@ impl Parser<'_, '_> {
     /// The body of `d`, from `lo` to the last token consumed.
     pub(crate) fn ext_body(&mut self, d: Option<DeclId>, lo: Loc) {
         let Some(d) = d else { return };
+        self.s.note_lexical_body(d, lo, self.prev_lo());
         if !self.ext_on() {
             return;
         }
@@ -546,12 +547,13 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// The body of `d`, `body` (a late-parsed body's saved tokens).
-    pub(crate) fn ext_set_body(&mut self, d: Option<DeclId>, body: Span) {
-        if let Some(d) = d
-            && let Some(e) = self.ext_row(d)
-        {
-            e.body = body;
+    /// The body of `d`, from `first` to `last` (a late-parsed body's saved
+    /// tokens).
+    pub(crate) fn ext_set_body(&mut self, d: Option<DeclId>, first: Span, last: Span) {
+        let Some(d) = d else { return };
+        self.s.note_lexical_body(d, first.lo, last.lo);
+        if let Some(e) = self.ext_row(d) {
+            e.body = Span::new(first.lo, last.hi);
         }
     }
 

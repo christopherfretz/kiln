@@ -173,7 +173,7 @@ pub(crate) fn class_desc(ast: &Ast, def: DeclId) -> ClassDesc {
     let data = ast.decls.record(def);
     let defn = data.map_or(DefinitionBits::empty(), |r| r.defn);
     let has_virtual_fn = ast
-        .members(def)
+        .own_members(def)
         .any(|m| ast.decls.function(m).is_some_and(|f| f.spec.is_virtual() || f.spec.is_pure()));
     ClassDesc {
         is_union: data.is_some_and(|r| r.tag == TagKind::Union),
@@ -285,7 +285,7 @@ pub(crate) fn is_pod(
         }
     }
     let record_ty = ast.decls.get(def).ty();
-    for m in ast.members(def) {
+    for m in ast.own_members(def) {
         let node = ast.decls.get(m);
         let user = !node.has(DeclFlags::IMPLICIT);
         match node.kind() {
