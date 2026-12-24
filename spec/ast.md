@@ -28359,7 +28359,11 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
   indexed `#include`/`#embed` sites and cross-file macro invocation
   endpoints (`SourceManager::has_inclusion_or_embed_in`,
   `SourceManager::has_cross_file_macro_in`, O(log N) per query after one
-  linear scan). The interior check is conservative: any recorded inclusion
+  linear scan). The two indexes are separate, each with its own cursor: an
+  inclusion query, which ordinary compiles make too, tests only the kind of
+  each new expansion entry, and the macro endpoints are resolved on the
+  first cross-file macro query and brought up to date by each later one
+  (WP-5627). The interior check is conservative: any recorded inclusion
   inside `[start, end)` — including a zero-token `#include` that actually
   entered the file — returns `Err(FileRangeError::SpansFiles)`, whereas a
   skipped re-include (include guard or `#pragma once`) records no inclusion
@@ -28420,6 +28424,8 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
 
 Tests: `crates/kiln_source/src/manager.rs`
 (`range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros`,
+`cross_file_macros_are_indexed_only_when_asked`,
+`boundary_halves_agree_across_threads`,
 `file_matches_disk_enforces_path_identity_against_work_dir`),
 `crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
 nothing, set and share, `semi`/`prefix`, truncation, lambda names,
@@ -28443,6 +28449,9 @@ declarations and copies, no instantiation has one, and
 and `namespace_unclosed_eof_dumps_rbrace_none`, WP-3875),
 `crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`,
 verifying `namespace_defs()` round-trip and invariant),
+`crates/kiln_driver/src/snap_tests/range_boundaries.rs` (the cross-file
+macro index asked late in every mode, and never by an ordinary compile,
+WP-5627),
 `crates/kiln_driver/tests/modules_bmi.rs`
 (`image_decl_file_range_preserves_interior_errors_and_ok_controls`,
 `image_span_file_range_rejects_partial_records`,

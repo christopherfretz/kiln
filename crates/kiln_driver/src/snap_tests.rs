@@ -42,6 +42,7 @@ mod decl_used;
 mod definition_candidates;
 mod namespace_introductions;
 mod partial_arg_ranges;
+mod range_boundaries;
 mod using_declaration_routes;
 mod using_directive_openings;
 mod written_declared;
