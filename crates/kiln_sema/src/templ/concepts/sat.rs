@@ -1101,6 +1101,7 @@ impl Sema<'_, '_> {
         if self.has_errors_in(e) {
             return false;
         }
+        self.account_atom_variables(e);
         let loc = self.begin_loc(e);
         // Atomic constraints are manifestly constant-evaluated ([expr.const]/22,
         // [temp.constr.atomic]/3; clang `CheckConstraintSatisfaction`'s

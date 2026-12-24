@@ -50,6 +50,7 @@ pub use selcov::{
 mod spelling;
 #[path = "written_refs_subst.rs"]
 mod subst;
+pub use subst::instantiated_variable;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};

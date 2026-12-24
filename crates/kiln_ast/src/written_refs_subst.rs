@@ -47,7 +47,7 @@ fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
 /// static data member of a class specialization. A constraint that names one
 /// without a template parameter (`requires v<long>`) is satisfied by that
 /// variable's initializer, so its key has to lead there (WP-5599).
-fn instantiated_variable(ast: &crate::Ast, e: DeclId) -> bool {
+pub fn instantiated_variable(ast: &crate::Ast, e: DeclId) -> bool {
     ast.decls.get(e).kind() == DeclKind::Var
         && (ast.described_template(e).is_some()
             || ast.spec_info(e).map_or_else(

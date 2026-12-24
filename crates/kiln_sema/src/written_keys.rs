@@ -36,6 +36,7 @@ use kiln_ast::written_refs::{
     SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
     SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
     SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId, WrittenRefs,
+    instantiated_variable,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -13859,37 +13860,10 @@ impl Sema<'_, '_> {
                         } else {
                             closure.push(decl);
                         }
-                    } else if self.var_partial_selection_charges(decl, holder)
-                        // Rule S: a static data member reads what selected
-                        // its class's definition.
-                        || self.class_selection_missed(self.ast.semantic_parent(decl), true)
+                    } else if !(written && self.initializer_waits(decl))
+                        && self.variable_read_charges(e, holder, key_args, &mut delegated)
                     {
                         charge = Some(ExtentChargeEvent::VarInit);
-                    } else if !(written && self.initializer_waits(decl)) {
-                        match self.var_template_init_account(e, key_args) {
-                            VarInitAccount::Complete => {}
-                            VarInitAccount::Delegate(deleg) => {
-                                if !self.record_read_delegation(holder, deleg, &mut delegated)
-                                    && !self.reevaluate_trait_initializer(decl)
-                                    && !self.delegate_on_extent(holder, decl, deleg)
-                                {
-                                    charge = Some(ExtentChargeEvent::VarInit);
-                                } else if deleg.kind == SubstKind::Satisfaction
-                                    && self.ast.written_refs.subst_delegation_key(deleg).is_none()
-                                {
-                                    let node =
-                                        LateNode::Sat(self.ast.first(deleg.template), deleg.args);
-                                    if self.late_pending(node) {
-                                        self.late_read(node);
-                                    }
-                                }
-                            }
-                            VarInitAccount::Charge => {
-                                if !self.reevaluate_trait_initializer(decl) {
-                                    charge = Some(ExtentChargeEvent::VarInit);
-                                }
-                            }
-                        }
                     }
                 }
                 // (c) Call arm (including UserDefinedLiteral).
@@ -13994,6 +13968,126 @@ impl Sema<'_, '_> {
             && !self.is_shadow_repeat_holder(holder)
         {
             self.note_extent_miss(None, ev);
+        }
+    }
+
+    /// Accounts on `holder` for the value of the variable or enumerator that
+    /// `e` names: by a delegation to the key of its initializer (`teed` as
+    /// in [`Self::record_read_delegation`]), or by proving it. Whether the
+    /// read has to charge instead.
+    fn variable_read_charges(
+        &mut self,
+        e: ExprId,
+        holder: ExtentHolder,
+        key_args: Option<ArgListId>,
+        teed: &mut bool,
+    ) -> bool {
+        let decl = self.ast.exprs.decl(e);
+        if self.var_partial_selection_charges(decl, holder)
+            // Rule S: a static data member reads what selected its class's
+            // definition.
+            || self.class_selection_missed(self.ast.semantic_parent(decl), true)
+        {
+            return true;
+        }
+        match self.var_template_init_account(e, key_args) {
+            VarInitAccount::Complete => false,
+            VarInitAccount::Delegate(deleg) => {
+                if !self.record_read_delegation(holder, deleg, teed)
+                    && !self.reevaluate_trait_initializer(decl)
+                    && !self.delegate_on_extent(holder, decl, deleg)
+                {
+                    return true;
+                }
+                if deleg.kind == SubstKind::Satisfaction
+                    && self.ast.written_refs.subst_delegation_key(deleg).is_none()
+                {
+                    let node = LateNode::Sat(self.ast.first(deleg.template), deleg.args);
+                    if self.late_pending(node) {
+                        self.late_read(node);
+                    }
+                }
+                false
+            }
+            VarInitAccount::Charge => !self.reevaluate_trait_initializer(decl),
+        }
+    }
+
+    /// Accounts on the key that checks atomic constraint `atom` (as written)
+    /// for the variables whose value was read where the atom is written, and
+    /// not under the key (spec/ast.md §18.14.11 "Pattern bits", WP-5599). A
+    /// part without a template parameter is decided there once: a whole
+    /// requires-expression, an array bound, the elements of a braced list. What stays
+    /// for the key is an answer, or a type, that no longer names the
+    /// variable it came from, so the constant evaluation the key makes
+    /// cannot see it. The walk goes by what is written, not by the form that
+    /// holds it: it visits every part of the atom through
+    /// [`Self::constraint_operands`], evaluated or not. Each instantiated
+    /// variable a part names is a read, unless its initializer still waits
+    /// ([`Self::initializer_waits`]): then nothing has read it yet, and the
+    /// key accounts for it when it does. A part that cannot be enumerated
+    /// charges the key, as it charges the declaration
+    /// ([`Self::hold_constraint_expr`]).
+    pub(crate) fn account_atom_variables(&mut self, atom: ExprId) {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let holder = self.extent_holder();
+        if !matches!(holder, ExtentHolder::Key(_) | ExtentHolder::Attempt)
+            || self.is_shadow_repeat_holder(holder)
+        {
+            return;
+        }
+        let key_args = self.holder_own_args(holder);
+        let mut exprs = vec![atom];
+        let mut held = Vec::new();
+        let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
+        let mut nodes = 0usize;
+        loop {
+            while let Some(e) = exprs.pop() {
+                nodes += 1;
+                let node = self.ast.exprs.get(e);
+                let dependent = matches!(
+                    node.kind(),
+                    ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr
+                ) || node.is_instantiation_dependent()
+                    || node.is_type_dependent()
+                    || node.is_value_dependent();
+                if nodes > BODY_CLOSURE_BUDGET
+                    || !self.constraint_operands(e, dependent, &mut exprs, &mut held, &mut stmts)
+                {
+                    self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                    return;
+                }
+                exprs.append(&mut held);
+                if !matches!(node.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
+                    continue;
+                }
+                let decl = self.ast.exprs.decl(e);
+                let mut delegated = false;
+                if instantiated_variable(&self.ast, decl)
+                    && !self.initializer_waits(decl)
+                    && self.variable_read_charges(e, holder, key_args, &mut delegated)
+                {
+                    self.note_extent_miss_with(
+                        Some(e),
+                        ExtentChargeEvent::VarInit,
+                        !delegated,
+                        None,
+                    );
+                }
+            }
+            let Some(s) = stmts.pop() else { return };
+            nodes += 1;
+            if nodes > BODY_CLOSURE_BUDGET
+                || !self.stmt_decl_operands(s, &mut exprs)
+                || !self
+                    .body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen, &mut false)
+            {
+                self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                return;
+            }
         }
     }
 

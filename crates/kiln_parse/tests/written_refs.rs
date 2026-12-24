@@ -49265,6 +49265,126 @@ constexpr bool a = dc<P<int>>;",
     }
 }
 
+/// WP-5599: a part of a constraint without a template parameter is decided
+/// where it is written, not by the satisfaction check: a requires-expression
+/// is one answer there, and an array bound or a braced list leaves a type.
+/// The satisfaction key goes by the names written in it: whatever holds the
+/// variable, the key leads to the variable's key or is not certified. The
+/// two worlds differ in the variable's value, which flips the constraint.
+#[test]
+fn wp5599_constraint_part_decided_where_written() {
+    const V: &str = "isp_v<unsigned long>";
+    // Whether the constraint's answer follows the variable's (else the
+    // variable is named, and its value left out), and whether the key has a
+    // variable's key to lead to (else it charges).
+    const FORMS: [(&str, bool, bool); 24] = [
+        ("requires { requires V; }", true, true),
+        ("requires { requires bool(V); }", true, true),
+        ("requires { requires (V); }", true, true),
+        ("requires { requires !V; }", true, true),
+        ("requires { requires true && V; }", true, true),
+        ("requires { requires false || V; }", true, true),
+        ("requires { requires requires { requires V; }; }", true, true),
+        ("!requires { requires V; }", true, true),
+        ("bool(V)", true, true),
+        ("(V)", true, true),
+        ("!V", true, true),
+        ("true && V", true, true),
+        ("false || V", true, true),
+        ("sizeof(int{V}) == 4", false, true),
+        ("sizeof(char[V + 1]) == 2", true, true),
+        ("requires { requires sizeof(char[V + 1]) == 2; }", true, true),
+        ("__is_same(TB<V, int>, TB<true, int>)", true, true),
+        ("TB<V, int>::value", true, true),
+        ("requires { typename TB<V, int>::type; }", false, true),
+        ("sizeof(T) > 0 && requires { requires V; }", true, true),
+        ("(requires { requires V; } ? sizeof(T) : 0) > 0", true, true),
+        ("requires { requires av<unsigned long>; }", true, true),
+        // A static data member's value has no key here.
+        ("requires { requires SM<unsigned long>::v; }", true, false),
+        ("sizeof(char[SM<unsigned long>::v + 1]) == 2", true, false),
+    ];
+    // Who is constrained, and its satisfaction key.
+    let holders = [
+        (
+            "template <class T, class C> struct F { F() = delete; };
+template <class T, class C> requires (W) struct F<T *, C> { F() {} };
+constexpr bool a = dc<F<short *, char>>;",
+            "sat:F<short, char>",
+        ),
+        (
+            "template <class T> requires (W) struct P { P() {} };
+template <class T> constexpr bool has = requires { typename P<T>; };
+constexpr bool a = has<int>;",
+            "sat:P<int>",
+        ),
+        (
+            "template <class T> requires (W) constexpr bool ff(T) { return true; }
+constexpr bool ff(...) { return false; }
+template <class T> constexpr bool g() { return ff(T()); }
+constexpr bool a = g<int>();",
+            "sat:ff<int>",
+        ),
+        (
+            "template <class T> concept Q = (W);
+template <class T> constexpr bool g() { return Q<T>; }
+constexpr bool a = g<int>();",
+            "sat:Q<int>",
+        ),
+        (
+            "template <class T> requires (W) using A = T;
+template <class T> constexpr bool has = requires { typename A<T>; };
+constexpr bool a = has<int>;",
+            "sat:A<int>",
+        ),
+        (
+            "template <class T> constexpr bool q = false;
+template <class T> requires (W) constexpr bool q<T *> = true;
+constexpr bool a = q<short *>;",
+            "sat:q<short>",
+        ),
+    ];
+    for (form, flips, has_key) in FORMS {
+        let constraint = form.replace('V', V);
+        for (holder, sat) in holders {
+            for compat in [19, 22] {
+                // `isp_v<unsigned long>` is false, then true.
+                let worlds = [1, 8].map(|size| {
+                    let unit = format!(
+                        "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> constexpr auto av = isp<T>::value;
+template <class T> struct SM {{ static constexpr bool v = isp<T>::value; }};
+template <bool B, class T> struct TB {{ using type = T; static constexpr bool value = B; }};
+template <class T> constexpr bool dc = __is_constructible(T);
+{}
+",
+                        holder.replace('W', &constraint)
+                    );
+                    let w = ConstraintKeys::parse(&unit, compat);
+                    let ctx = format!("compat={compat}:\n{unit}\n{}", w.dump);
+                    assert_eq!(w.certified(sat), Some(has_key), "{sat} {ctx}");
+                    if has_key {
+                        let var = if form.contains("av<") {
+                            "var-init:av<unsigned long>"
+                        } else {
+                            CONSTRAINT_VAR
+                        };
+                        assert_eq!(w.certified(var), Some(true), "{var} {ctx}");
+                        assert!(w.reaches(sat, var), "{sat} {ctx}");
+                    }
+                    // The one satisfaction key of the constrained template.
+                    let own = format!("keys  key={}@", &sat[..sat.find('<').unwrap()]);
+                    let own = w.dump.lines().find(|l| l.starts_with(&own) && l.contains(" rows="));
+                    own.unwrap_or_else(|| panic!("{sat} {ctx}")).contains(" unsatisfied")
+                });
+                assert_eq!(worlds[0] != worlds[1], flips, "{sat} {constraint} {compat}");
+            }
+        }
+    }
+}
+
 /// WP-5599: every form of a constraint that names a variable specialization
 /// or a static data member without a template parameter, in three versions of
 /// the variable's value: false, true, and made true by an explicit
@@ -49610,8 +49730,8 @@ const WP5599_CONSTRAINT_FORMS: [(&str, [&str; 3]); 14] = [
     (
         "sizeof(char[isp_v<unsigned long> + 1]) == 2",
         [
-            "yes yes partial sat:F<short, char>",
-            "yes yes partial sat:F<short, char>",
+            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
             "no no partial! sat:F<short, char>!",
         ],
     ),
