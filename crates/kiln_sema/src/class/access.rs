@@ -7,6 +7,7 @@
 //! object's class ([class.protected]).
 
 use kiln_ast::decl::{Access, DeclKind, FriendKind};
+use kiln_ast::written_refs::{DefOnlySite, DependentBaseAnswer};
 use kiln_ast::{DeclId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -414,8 +415,8 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Whether an object of class `c` makes an unrooted member-access qualifier
-    /// after `.`/`->` dependent for route recording (WP-5523).
+    /// Why an object of class `c` makes an unrooted member-access qualifier
+    /// after `.`/`->` dependent for route recording (WP-5523, WP-5764).
     ///
     /// A concrete class (not declared in a dependent context) is never
     /// dependent. A templated class `c` is dependent unless all three hold:
@@ -426,7 +427,9 @@ impl Sema<'_, '_> {
     /// (iii) no base of `c` (directly or transitively) has a dependent type
     ///       (no look-through of member-class bases of the current
     ///       instantiation; any missing definition or depth cap fails closed).
-    pub(crate) fn member_class_is_dependent_qualifier_scope(&self, c: DeclId) -> bool {
+    ///
+    /// The first condition that fails names the site form.
+    pub(crate) fn member_class_def_only_site(&self, c: DeclId) -> Option<DefOnlySite> {
         let first = self.ast.first(c);
         let def_opt = self.ast.definition(c);
         let templated = self.ast.decls.get(first).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
@@ -434,13 +437,13 @@ impl Sema<'_, '_> {
                 self.ast.decls.get(d).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
             });
         if !templated {
-            return false;
+            return None;
         }
-        let Some(def) = def_opt else { return true };
+        let Some(def) = def_opt else { return Some(DefOnlySite::TemplatedClass) };
         if !self.encloses(c, self.ctx) && !self.in_declarator_scope_of(c) {
-            return true;
+            return Some(DefOnlySite::TemplatedClass);
         }
-        self.has_dependent_bases_fail_closed(def, 0)
+        self.has_dependent_bases_fail_closed(def, 0).then_some(DefOnlySite::DependentBase)
     }
 
     fn has_dependent_bases_fail_closed(&self, c: DeclId, depth: u32) -> bool {
@@ -459,6 +462,46 @@ impl Sema<'_, '_> {
                     .as_record(b.ty)
                     .is_some_and(|r| self.has_dependent_bases_fail_closed(r, depth + 1))
         })
+    }
+
+    /// Whether class `c` has a dependent base, itself or through a base, as
+    /// far as the text up to here says (spec/ast.md §18.16.9, WP-5764).
+    /// Unlike [`Self::has_dependent_bases_fail_closed`] it keeps "not known"
+    /// apart: no definition yet, a class still being defined (its bases are
+    /// recorded at the end of the base clause), an invalid class (a base can
+    /// have been dropped), or the depth cap. A dependent base anywhere is
+    /// `Yes` all the same.
+    pub(crate) fn dependent_base_answer(&self, c: DeclId, depth: u32) -> DependentBaseAnswer {
+        let Some(def) = self.ast.definition(c).filter(|_| depth <= 64) else {
+            return DependentBaseAnswer::Unknown;
+        };
+        let decl = self.ast.decls.get(def);
+        if !decl.has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
+            return DependentBaseAnswer::No;
+        }
+        let open = self
+            .ast
+            .decls
+            .record(def)
+            .is_none_or(|r| r.defn.contains(kiln_ast::decl::DefinitionBits::BEING_DEFINED));
+        let mut answer = if open || decl.has(kiln_ast::decl::DeclFlags::INVALID) {
+            DependentBaseAnswer::Unknown
+        } else {
+            DependentBaseAnswer::No
+        };
+        for b in self.ast.decls.bases(def, &self.ast.lists) {
+            let base = match self.ast.types.as_record(b.ty) {
+                _ if self.is_dependent_type(b.ty) => DependentBaseAnswer::Yes,
+                Some(r) => self.dependent_base_answer(r, depth + 1),
+                None => DependentBaseAnswer::Unknown,
+            };
+            match base {
+                DependentBaseAnswer::Yes => return base,
+                DependentBaseAnswer::Unknown => answer = base,
+                DependentBaseAnswer::No => {}
+            }
+        }
+        answer
     }
 
     /// The class containing the `j`th base-specifier of `p`, a path from
@@ -2215,4 +2258,101 @@ enum BaseUse {
     LambdaObject,
     /// The destructor of an inherited virtual base ([class.dtor]/13).
     DtorVbase,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::decl::{BaseSpec, DefinitionBits, TagKind};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::{TargetTypes, TypeContext};
+    use kiln_ast::written_refs::DependentBaseAnswer::{No, Unknown, Yes};
+    use kiln_ast::{Ast, DeclHead, DeclId};
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_source::{Loc, SourceManager, symbol::Interner};
+
+    use super::{Access, Sema};
+
+    /// A class: at depth 1 the pattern of a class template, whose type is
+    /// not dependent, at depth 2 a class in one, whose type is.
+    fn declared(s: &mut Sema<'_, '_>) -> DeclId {
+        s.ast.templates.pattern_next = s.ast.templates.dependent_depth == 1;
+        let head = DeclHead::new(s.ast.tu, DeclName::EMPTY, Loc::INVALID);
+        s.builder().record(head, TagKind::Struct, None)
+    }
+
+    fn opened(s: &mut Sema<'_, '_>, bases: &[DeclId]) -> DeclId {
+        let c = declared(s);
+        s.builder().begin_record_definition(c).unwrap();
+        let specs: Vec<BaseSpec> = bases
+            .iter()
+            .map(|&b| BaseSpec {
+                ty: s.ast.decls.get(b).ty().unwrap(),
+                loc: Loc::INVALID,
+                is_virtual: false,
+                access: Access::Public,
+                pack_expansion: false,
+            })
+            .collect();
+        s.ast.decls.set_bases(c, &specs, &mut s.ast.lists).unwrap();
+        c
+    }
+
+    fn class(s: &mut Sema<'_, '_>, bases: &[DeclId]) -> DeclId {
+        let c = opened(s, bases);
+        s.builder().complete_record_definition(c, DefinitionBits::COMPLETE);
+        c
+    }
+
+    /// The answer where a base further up is not known (spec/ast.md
+    /// §18.16.9, WP-5764): it is never `No`, and a dependent base beside it
+    /// is `Yes` in either order. No source gives a base like that: a base is
+    /// complete, or its type is dependent.
+    #[test]
+    fn dependent_base_answer_reads_every_base() {
+        let sm = SourceManager::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = TargetTypes::default();
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.clone()));
+        let mut sema = Sema::new(ast, &engine, target);
+        let s = &mut sema;
+        s.ast.templates.dependent_depth = 2;
+        let member = class(s, &[]);
+        s.ast.templates.dependent_depth = 1;
+        let plain = class(s, &[]);
+        let undefined = declared(s);
+        let open = opened(s, &[]);
+        let ty = |s: &Sema<'_, '_>, c| s.ast.decls.get(c).ty().unwrap();
+        assert!(s.is_dependent_type(ty(s, member)));
+        assert!(!s.is_dependent_type(ty(s, plain)) && !s.is_dependent_type(ty(s, undefined)));
+
+        for (base, want) in [(plain, No), (member, Yes), (undefined, Unknown), (open, Unknown)] {
+            let one = class(s, &[base]);
+            let two = class(s, &[plain, one]);
+            assert_eq!(s.dependent_base_answer(one, 0), want);
+            assert_eq!(s.dependent_base_answer(two, 0), want);
+            for bases in [[one, member], [member, one]] {
+                let both = class(s, &bases);
+                assert_eq!(s.dependent_base_answer(both, 0), Yes);
+            }
+        }
+        assert_eq!(s.dependent_base_answer(plain, 0), No);
+        assert_eq!(s.dependent_base_answer(undefined, 0), Unknown);
+        assert_eq!(s.dependent_base_answer(open, 0), Unknown);
+        let open_dependent = opened(s, &[member]);
+        assert_eq!(s.dependent_base_answer(open_dependent, 0), Yes);
+        let invalid = class(s, &[]);
+        s.ast.decls.set_flags(invalid, kiln_ast::decl::DeclFlags::INVALID);
+        assert_eq!(s.dependent_base_answer(invalid, 0), Unknown);
+
+        let mut chain = plain;
+        for _ in 0..70 {
+            chain = class(s, &[chain]);
+        }
+        assert_eq!(s.dependent_base_answer(chain, 0), Unknown);
+        s.ast.templates.dependent_depth = 0;
+        let concrete = class(s, &[]);
+        assert_eq!(s.dependent_base_answer(concrete, 0), No);
+    }
 }

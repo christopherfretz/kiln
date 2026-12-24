@@ -73,7 +73,8 @@
 101:13-101:15  nns  'fn' -> fn@92:11 in=f2@101:6 routes=ord(::->fn@100:11)
 101:17-101:18  type  'K' -> fn::K@93:8 q=101:13 in=f2@101:6 routes=qual(fn@92:11->fn::K@93:8)
 101:11-101:12  expr  'f' -> f<fn::K>@98:35 found=f@98:35 in=f2@101:6 adl-ns= routes=ord(::->f@98:35)
-keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 skipped-at=37:85 reason=parameter-only
 keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 fail=sema_ovl_no_viable_function_in_call at=37:45
 keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 place=tokenless:converting-ctor@39:31
 keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 place=tokenless:converting-ctor@41:31

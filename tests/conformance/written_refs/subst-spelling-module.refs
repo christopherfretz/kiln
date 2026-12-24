@@ -136,7 +136,7 @@ keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 rows=0 
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 place=written:template@spelling_mod.cppm:18:32
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 place=written:template@spelling_mod.cppm:19:32
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 root[0]=Id<A **>
-keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 spelling order-dependent arg[0]=written:A *
+keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 spelling arg[0]=written:A *
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0>#1 place=written:template@spelling_mod.cppm:17:42
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0>#1 root[0]=Id<T *>
@@ -163,6 +163,7 @@ keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> place=written:concept@19:29
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> root[0]=true
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> spelling arg[0]=written:Z
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> rows=1 unaccounted=1 cert=0
+keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> place=written:concept@19:15
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> root[0]=true
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> spelling arg[0]=written:Z

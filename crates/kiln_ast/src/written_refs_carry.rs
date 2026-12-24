@@ -24,9 +24,11 @@
 //! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
+//! | `pseudo_dtors` | state: the written qualifier and destroyed type's name of each qualified `CXXPseudoDestructorExpr` (§18.11.1, WP-5579) |
 //! | `formed.rows`, `formed.classes`, `formed.reasons` (as `formed_rows`, `formed_classes`, `formed_reasons`) | state: what each class or alias template-id row formed (§18.12.10 (b), WP-5450) |
 //! | `formed.max_decl` | rebuilt from `formed.classes` |
 //! | `udir_candidates`, `token_less_udir_candidates` | state: the candidate routes through using-directives of the ordinary lookups of non-dependent calls, operators and literal operators (§18.16.7, WP-5417); token-less ids follow the compaction |
+//! | `def_only` | state: the definition-only routes of member-access qualifier components (§18.16.9, WP-5764) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `proto_param_owners` | state: canonical text-owning declarations of function-prototype `ParmVar`s (§18.3.2, WP-4702) |
@@ -38,6 +40,7 @@
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.deduction_passed` (as `subst_deduction_passed`) | state: the `Deduction` step identities some attempt substituted without failure (§18.14.12, WP-5001), so that a consumer's failed attempt at one of them is `diverged` |
 //! | `subst.deduction_failed_regions` (as `subst_deduction_failed_regions`) | state: the regions the carried `Deduce`-step `Failed` keys failed in (§18.14.12, WP-5001), so that a consumer's pass contradicts a key only when it substituted one of them |
+//! | `subst.key_skips`, `subst.skipped_names`, `subst.key_exempt` (as `subst_key_skips`, `subst_skipped_names`, `subst_key_exempt`) | state: what each key skipped, could not record or reached at an exempt place (§18.14.11, §18.14.15, WP-5745) |
 //! | `subst.inst_caller_events` (as `subst_inst_caller_events`) | state: the attempt events each instantiation gave its caller, which a reuse gives its own (§18.9.3, WP-4987) |
 //! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges`, `subst.conserved_certified`, `subst.late_charges`, `subst.late_work` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `subst.class_reads` | not carried: filled at the end of each unit from sema's graph of waits, which is carried (§18.14.11, WP-5834) |
@@ -54,23 +57,26 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::formed::FormedTable;
 use super::made_by::MadeBy;
+use super::pseudo_dtor::{PseudoDtorLink, links_ok};
 use super::search::SearchTable;
+use super::skips::KeySkipRec;
 use super::template_id::TemplateIdTable;
 use super::{
     AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
     DeduceRegions, DeductionExtra, DeductionInput, DeductionInputId, DeductionParamInput,
-    DeductionParamKind, DelegationRole, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder,
-    FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KeySpelling,
-    KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete,
-    QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT,
-    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
-    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
-    RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace, SmallIds, SpecMiss, SpecRef,
-    SpecRefId, SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TemplateIdRecognition,
-    TokenLessCause, TokenLessId, TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec,
-    UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    DeductionParamKind, DefOnlyRoutes, DelegationRole, ExemptReach, ExtentChargeEvent,
+    ExtentDropDeclKind, ExtentDropHolder, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
+    InstReach, KeySpelling, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry,
+    PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD,
+    REF_DEPENDENT, REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK,
+    REF_FOLDED_OPERAND, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE,
+    RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind,
+    RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace,
+    SkippedName, SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD,
+    TOKEN_LESS_DEPENDENT, TemplateIdRecognition, TokenLessCause, TokenLessId, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -104,12 +110,19 @@ pub struct WrittenRefsSection {
     udir_candidates: Vec<(WrittenRefId, RouteSetId)>,
     /// The same for live token-less selections, by their carried ids.
     token_less_udir_candidates: Vec<(TokenLessId, RouteSetId)>,
+    /// The definition-only routes of member-access qualifier components,
+    /// strictly sorted by entry (§18.16.9, WP-5764).
+    def_only: Vec<(WrittenRefId, DefOnlyRoutes)>,
     unrecorded: Vec<Unrecorded>,
     leads: Vec<RefLead>,
     /// Companion destructor `Type` rows linked to their primary destructor
     /// `Member`/`Expr` rows, strictly sorted by `(companion, primary)` with
     /// `primary < companion` (§18.4, WP-4721).
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The written qualifier and destroyed type's name of each qualified
+    /// `CXXPseudoDestructorExpr`, strictly sorted by expression
+    /// (§18.11.1, WP-5579).
+    pub(super) pseudo_dtors: Vec<(ExprId, PseudoDtorLink)>,
     /// The class or alias template-id rows, one bit per row (bit `i` of
     /// word `i / 64`, no trailing zero word; §18.12.10 (b), WP-5450).
     formed_rows: Vec<u64>,
@@ -169,6 +182,13 @@ pub struct WrittenRefsSection {
     /// Sparse per-key reach-short runs (sorted by `SubstKeyId`, WP-4245 D8).
     subst_key_reach_short_spans: Vec<(SubstKeyId, (u32, u32))>,
     subst_key_reach_short: Vec<WrittenRefId>,
+    /// What each key skipped or could not record, sorted by key id, and the
+    /// pool of the skipped places, tiled by the records (§18.14.15, WP-5745).
+    subst_key_skips: Vec<(SubstKeyId, KeySkipRec)>,
+    subst_skipped_names: Vec<SkippedName>,
+    /// The keys each key reached at a place its certificate leaves out,
+    /// sorted by key id (§18.14.11, WP-5745).
+    subst_key_exempt: Vec<(SubstKeyId, Vec<ExemptReach>)>,
     /// Selection-place to key links, strictly sorted by `(place, key)`
     /// (§18.14.12, WP-4790, WP-4981).
     subst_place_attempts: Vec<(SelectionPlace, SubstKeyId)>,
@@ -295,8 +315,19 @@ fn groups_ok(s: &WrittenRefsSection) -> bool {
 }
 
 impl WrittenRefs {
+    /// The skip records by key id, and their pool in the same order.
+    fn skips_section(&self) -> (Vec<(SubstKeyId, KeySkipRec)>, Vec<SkippedName>) {
+        let mut records = sorted(&self.subst.key_skips);
+        let mut names = Vec::with_capacity(self.subst.skipped_names.len());
+        for (id, r) in &mut records {
+            r.lo = names.len() as u32;
+            names.extend_from_slice(self.subst_skipped_names(*id));
+        }
+        (records, names)
+    }
+
     #[allow(clippy::too_many_lines, reason = "packs all written-reference table sections")]
-    fn section(&self) -> WrittenRefsSection {
+    pub(super) fn section(&self) -> WrittenRefsSection {
         let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
         let mut token_less = Vec::with_capacity(self.token_less_len());
         let mut tl_remap = if self.subst.attempts_by_place.is_empty()
@@ -317,6 +348,7 @@ impl WrittenRefs {
                 }
             }
         }
+        let (subst_key_skips, subst_skipped_names) = self.skips_section();
         let mut subst_place_attempts = Vec::new();
         let mut subst_place_attempt_roles: Vec<DelegationRole> = Vec::new();
         if !self.subst.attempts_by_place.is_empty() {
@@ -416,9 +448,11 @@ impl WrittenRefs {
                 v.sort_unstable_by_key(|&(k, _)| k);
                 v
             },
+            def_only: self.def_only_entries().map(|(id, set)| (id, set.clone())).collect(),
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             dtor_companions: self.dtor_companions.clone(),
+            pseudo_dtors: self.pseudo_dtors.clone(),
             formed_rows: self.formed.rows.clone(),
             formed_classes: self.formed.classes.clone(),
             formed_reasons: self.formed.reasons.clone(),
@@ -456,6 +490,14 @@ impl WrittenRefs {
             subst_key_not_reached: self.subst.key_not_reached.clone(),
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
             subst_key_reach_short: self.subst.key_reach_short.clone(),
+            subst_key_skips,
+            subst_skipped_names,
+            subst_key_exempt: {
+                let mut keys: Vec<_> =
+                    self.subst.key_exempt.iter().map(|(&id, r)| (id, r.to_vec())).collect();
+                keys.sort_unstable_by_key(|&(id, _)| id);
+                keys
+            },
             subst_place_attempts,
             subst_place_attempt_roles,
             subst_deduction_inputs,
@@ -549,11 +591,16 @@ impl WrittenRefs {
             if k.kind == SubstKind::Deduction && (!slots.is_empty() || k.unaccounted().is_none()) {
                 return Err("a deduction key has a root or no account");
             }
+            // The slots after one that trapped an error but returned a result
+            // are substituted, so `Failed` can stand before or between the
+            // argument slots of a failed match (WP-5603).
+            let failed_ok =
+                |x: &RootSlot| x.tag == RootTag::Failed && k.outcome == SubstOutcome::Failed;
             if k.kind == SubstKind::PartialMatch
-                && slots.iter().skip_while(|x| x.tag == RootTag::Args).any(|x| {
-                    !matches!(x.tag, RootTag::Type | RootTag::NotReached)
-                        && (x.tag != RootTag::Failed || k.outcome != SubstOutcome::Failed)
-                })
+                && slots
+                    .iter()
+                    .skip_while(|x| x.tag == RootTag::Args || failed_ok(x))
+                    .any(|x| !matches!(x.tag, RootTag::Type | RootTag::NotReached) && !failed_ok(x))
             {
                 return Err(
                     "a partial specialization match's argument or parameter type slots are invalid",
@@ -691,6 +738,7 @@ impl WrittenRefs {
             return Err("a substitution key reach-short run out of order or out of range");
         }
         Self::check_subst_attempts(s)?;
+        Self::check_subst_skips(s)?;
         if !s.keys_on && !s.subst_place_attempts.is_empty() {
             return Err("selection attempt links present while substitution keys are off");
         }
@@ -929,6 +977,9 @@ impl WrittenRefs {
             deduction_passed: s.subst_deduction_passed.drain(..).collect(),
             deduction_failed_regions: s.subst_deduction_failed_regions.drain(..).collect(),
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
+            key_skips: s.subst_key_skips.drain(..).collect(),
+            skipped_names: std::mem::take(&mut s.subst_skipped_names),
+            key_exempt: s.subst_key_exempt.drain(..).map(|(id, r)| (id, r.into())).collect(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
             withheld_runs: 0,
@@ -970,11 +1021,49 @@ impl WrittenRefs {
             inst_caller_events,
             inst_caller_seen,
             spelling_dump: false,
+            entity_dump: false,
             rejected_attempt_links: Vec::new(),
             misheaded_attempt_links: Vec::new(),
             dangling_handovers: Vec::new(),
             written_rows_under_declared_performer: 0,
         })
+    }
+
+    /// What the keys skipped and left out (§18.14.15, §18.14.11): one record
+    /// a key, none of them empty, the records' runs tiling the pool, a charge
+    /// that the key's account and its counted places cover.
+    fn check_subst_skips(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let key = |id: SubstKeyId| s.subst_keys.get(id.index());
+        let mut end = 0usize;
+        if !s.subst_key_skips.windows(2).all(|w| w[0].0 < w[1].0)
+            || !s.subst_key_skips.iter().all(|&(id, r)| {
+                let lo = end;
+                end = end.saturating_add(r.len as usize);
+                let (Some(k), Some(names)) = (key(id), s.subst_skipped_names.get(lo..end)) else {
+                    return false;
+                };
+                r.lo as usize == lo
+                    && (r.len != 0 || r.unrecorded != 0)
+                    && k.unaccounted().is_none_or(|n| r.charged <= n)
+                    && usize::from(r.charged) <= names.iter().filter(|n| n.reason.counts()).count()
+            })
+            || end != s.subst_skipped_names.len()
+        {
+            return Err("a substitution key's skipped places out of order or out of range");
+        }
+        let entries = s.entries.len();
+        if !s.subst_skipped_names.iter().all(|n| n.entry.is_none_or(|e| e.index() < entries)) {
+            return Err("a skipped place past the table");
+        }
+        if !s.subst_key_exempt.windows(2).all(|w| w[0].0 < w[1].0)
+            || !s.subst_key_exempt.iter().all(|(id, r)| {
+                let mut seen = FxHashSet::default();
+                key(*id).is_some() && !r.is_empty() && r.iter().all(|&x| seen.insert(x))
+            })
+        {
+            return Err("a substitution key's exempt keys out of order, empty or repeated");
+        }
+        Ok(())
     }
 
     /// The sparse evidence of failed or divergent attempts. The common
@@ -1030,7 +1119,10 @@ impl WrittenRefs {
     /// The table a section decodes to, checked against itself (every
     /// entry, row and set id in range, every qualifier before the entry
     /// it qualifies), with recording `on`.
-    fn from_section(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
+    pub(super) fn from_section(
+        mut s: WrittenRefsSection,
+        on: bool,
+    ) -> Result<WrittenRefs, &'static str> {
         let mut subst = Self::subst_from_section(&mut s)?;
         let raw_spec_nodes = std::mem::take(&mut s.spec_nodes);
         if !raw_spec_nodes.iter().all(|&(_, id)| id.index() < s.entries.len()) {
@@ -1205,13 +1297,16 @@ impl WrittenRefs {
         Ok(())
     }
 
+    /// Whether entry `id` is a destructor name `~T`, by the carried leads.
+    fn section_has_tilde(s: &WrittenRefsSection, id: WrittenRefId) -> bool {
+        s.leads
+            .binary_search_by_key(&id, |l| l.entry)
+            .ok()
+            .is_some_and(|i| s.leads[i].tilde.is_valid())
+    }
+
     fn validate_dtor_companions(s: &WrittenRefsSection) -> Result<(), &'static str> {
-        let has_tilde = |id: WrittenRefId| {
-            s.leads
-                .binary_search_by_key(&id, |l| l.entry)
-                .ok()
-                .is_some_and(|i| s.leads[i].tilde.is_valid())
-        };
+        let has_tilde = |id| Self::section_has_tilde(s, id);
         let ok = s.dtor_companions.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1)
             && s.dtor_companions.iter().all(|&(companion, primary)| {
                 primary < companion
@@ -1228,6 +1323,23 @@ impl WrittenRefs {
             );
         }
         Ok(())
+    }
+
+    /// An entry with definition-only routes has no routes of its own
+    /// (§18.16.9, WP-5764).
+    fn validate_def_only(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let has_routes = |id: WrittenRefId| {
+            s.extra
+                .binary_search_by_key(&id, |&(k, _)| k)
+                .is_ok_and(|i| s.extra[i].1.routes.is_some())
+        };
+        let ok = s.def_only.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.def_only.iter().all(|(id, set)| {
+                id.index() < s.entries.len()
+                    && !has_routes(*id)
+                    && WrittenRefs::def_only_well_formed(set)
+            });
+        if ok { Ok(()) } else { Err("malformed definition-only routes") }
     }
 
     /// [`from_section`](Self::from_section) but the keyed table (left
@@ -1247,6 +1359,12 @@ impl WrittenRefs {
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
+        if !links_ok(&s.pseudo_dtors, &s.entries, |id| Self::section_has_tilde(&s, id)) {
+            return Err(
+                "a pseudo-destructor link out of order, out of range, or on an invalid written reference",
+            );
+        }
+        Self::validate_def_only(&s)?;
         let formed = FormedTable::from_section(
             std::mem::take(&mut s.formed_rows),
             std::mem::take(&mut s.formed_classes),
@@ -1339,6 +1457,7 @@ impl WrittenRefs {
             spec_ord_routes: s.spec_ord_routes.into_iter().collect(),
             udir_candidates: s.udir_candidates.into_iter().collect(),
             token_less_udir_candidates: s.token_less_udir_candidates.into_iter().collect(),
+            def_only: s.def_only.into_iter().collect(),
             found_rows: s.found_rows,
             found_sets: s.found_sets,
             found_decls: s.found_decls,
@@ -1350,6 +1469,7 @@ impl WrittenRefs {
             unrecorded: s.unrecorded,
             leads: s.leads,
             dtor_companions: s.dtor_companions,
+            pseudo_dtors: s.pseudo_dtors,
             formed,
             groups: s.groups,
             group_decls: s.group_decls,
@@ -1898,18 +2018,20 @@ impl Ast {
                 CallerEvent::Miss | CallerEvent::Inst(_, _) => None,
             })
         });
-        let deleg_ok = s.subst_delegations.iter().chain(edges).all(|d| match d.kind {
-            SubstKind::DefaultArg | SubstKind::NttpType => {
-                d.extra != 0 && d.extra as usize <= self.decls.len()
-            }
-            SubstKind::Satisfaction
-            | SubstKind::Alias
-            | SubstKind::PartialMatch
-            | SubstKind::BaseClause
-            | SubstKind::VarInit
-            | SubstKind::ConstexprBody => d.extra == 0,
-            SubstKind::Deduction => self.check_deduction_extra(d.template, d.deduction()),
-        });
+        let exempt = s.subst_key_exempt.iter().flat_map(|(_, r)| r.iter().map(|x| &x.target));
+        let deleg_ok =
+            s.subst_delegations.iter().chain(edges).chain(exempt).all(|d| match d.kind {
+                SubstKind::DefaultArg | SubstKind::NttpType => {
+                    d.extra != 0 && d.extra as usize <= self.decls.len()
+                }
+                SubstKind::Satisfaction
+                | SubstKind::Alias
+                | SubstKind::PartialMatch
+                | SubstKind::BaseClause
+                | SubstKind::VarInit
+                | SubstKind::ConstexprBody => d.extra == 0,
+                SubstKind::Deduction => self.check_deduction_extra(d.template, d.deduction()),
+            });
         if !deleg_ok {
             return Err("a substitution delegation payload out of range");
         }
@@ -1975,7 +2097,10 @@ impl Ast {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::written_refs::{DeductionStep, RefLookup, RefQualifier, RefRole};
+    use crate::written_refs::{
+        DeductionStep, DefOnlyObject, DefOnlyRoute, DefOnlySite, DependentBaseAnswer, RefLookup,
+        RefQualifier, RefRole, RouteState,
+    };
     use kiln_source::Span;
 
     fn entry(q: RefQualifier) -> WrittenRef {
@@ -3224,15 +3349,48 @@ mod tests {
         }
     }
 
+    type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
+
+    /// Validation failures of the table of accounts: region span out of
+    /// range, bad delegation span, zero foreign, out-of-range `outer_bound`
+    /// entry.
+    const ACCOUNT_CORRUPTIONS: &[Corrupt] = &[
+        ("region span hi > entries", |s| s.subst_region_spans[0].hi = 99),
+        ("region span lo > hi", |s| s.subst_region_spans[0].lo = 3),
+        ("delegation spans len mismatch", |s| s.subst_delegation_spans.clear()),
+        ("delegation roles len mismatch", |s| s.subst_delegation_roles.clear()),
+        ("foreign zero", |s| s.subst_key_foreign[0].1 = 0),
+        ("misses zero", |s| s.subst_key_misses[0].1 = 0),
+        ("outer_bound entry out of range", |s| {
+            s.subst_outer_bound_entries[0].entry = WrittenRefId::from_index(99);
+        }),
+        ("not_reached entry out of range", |s| {
+            s.subst_key_not_reached[0] = WrittenRefId::from_index(99);
+        }),
+        ("reach_short entry out of range", |s| {
+            s.subst_key_reach_short[0] = WrittenRefId::from_index(99);
+        }),
+        ("skipped entry out of range", |s| {
+            s.subst_skipped_names[0].entry = Some(WrittenRefId::from_index(99));
+        }),
+        ("skipped places of no key", |s| s.subst_key_skips.clear()),
+        ("a skip record of no key", |s| s.subst_key_skips[0].0 = SubstKeyId::from_index(99)),
+        ("a skip charge past the counted places", |s| s.subst_key_skips[0].1.charged = 2),
+        ("an exempt list that is empty", |s| s.subst_key_exempt[0].1.clear()),
+        ("an exempt key twice", |s| {
+            let x = s.subst_key_exempt[0].1[0];
+            s.subst_key_exempt[0].1.push(x);
+        }),
+    ];
+
     /// WP-4245: completeness account, regions, `outer_bound`, delegations,
     /// `not_reached`, and `reach_short` round-trip and are validated on restore.
     #[test]
     fn subst_account_round_trip_and_validation() {
         use crate::written_refs::{
-            OuterBoundEntry, REF_DEPENDENT, RegionPart, RegionSpan, SubstAccountCommit,
-            SubstDelegation, SubstKind as K, SubstOutcome as O,
+            ExemptReason, OuterBoundEntry, REF_DEPENDENT, RegionPart, RegionSpan, SkipCommit,
+            SkipReason, SubstAccountCommit, SubstDelegation, SubstKind as K, SubstOutcome as O,
         };
-        type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
 
         let tu = DeclId::new(ast_tu_index());
         let (mut ast, args) = with_args();
@@ -3257,6 +3415,10 @@ mod tests {
         let ob = OuterBoundEntry { entry: e1, spec: tu };
         ast.written_refs.set_outer_bound(tu, &[ob]);
         let deleg = SubstDelegation { kind: K::Alias, template: tu, args, extra: 0 };
+        let skipped = [
+            SkippedName::entry(e1, SkipReason::Conjunct),
+            SkippedName::operand(Loc::from_raw(9), SkipReason::ParameterOnly),
+        ];
         let key = ast
             .written_refs
             .commit_subst_with_account(
@@ -3279,9 +3441,12 @@ mod tests {
                     failure: None,
                     diverged: false,
                     reach_short: &[e0],
+                    skips: SkipCommit { names: &skipped, unrecorded: 1, charged: 1 },
                 },
             )
             .unwrap();
+        let exempt = [ExemptReach { target: deleg, reason: ExemptReason::StaticAssert }];
+        ast.written_refs.set_subst_exempt(key, &exempt);
         let bytes = put(&ast);
         let (mut back, _) = with_args();
         let mut rd = Reader::new(&bytes);
@@ -3296,27 +3461,11 @@ mod tests {
         assert_eq!(wr.subst_delegation_roles(key), &[DelegationRole::Produced]);
         assert_eq!(wr.subst_not_reached(key), &[e1]);
         assert_eq!(wr.subst_reach_short(key), &[e0]);
+        assert_eq!(wr.subst_skipped_names(key), &skipped);
+        assert_eq!((wr.subst_unrecorded(key), wr.subst_skip_charge(key)), (1, 1));
+        assert_eq!(&*wr.subst.key_exempt[&key], &exempt);
 
-        // Validation failures: region span out of range, bad delegation span,
-        // zero foreign, out-of-range outer_bound entry.
-        let cases: &[Corrupt] = &[
-            ("region span hi > entries", |s| s.subst_region_spans[0].hi = 99),
-            ("region span lo > hi", |s| s.subst_region_spans[0].lo = 3),
-            ("delegation spans len mismatch", |s| s.subst_delegation_spans.clear()),
-            ("delegation roles len mismatch", |s| s.subst_delegation_roles.clear()),
-            ("foreign zero", |s| s.subst_key_foreign[0].1 = 0),
-            ("misses zero", |s| s.subst_key_misses[0].1 = 0),
-            ("outer_bound entry out of range", |s| {
-                s.subst_outer_bound_entries[0].entry = WrittenRefId::from_index(99);
-            }),
-            ("not_reached entry out of range", |s| {
-                s.subst_key_not_reached[0] = WrittenRefId::from_index(99);
-            }),
-            ("reach_short entry out of range", |s| {
-                s.subst_key_reach_short[0] = WrittenRefId::from_index(99);
-            }),
-        ];
-        for (name, f) in cases {
+        for (name, f) in ACCOUNT_CORRUPTIONS {
             let mut sec = ast.written_refs.section();
             f(&mut sec);
             assert!(
@@ -3676,6 +3825,43 @@ mod tests {
             let mut rd = Reader::new(&bytes);
             assert!(back.get_written_refs(&mut rd, (true, true), 0).is_err(), "{slot:?}");
         }
+    }
+
+    /// §18.14.10: the slots after one that trapped an error but returned a
+    /// result are substituted, so on a failed match a
+    /// `Failed` slot can stand before, between and after the argument
+    /// slots and its parameter type slots (WP-5603); an argument slot
+    /// after a parameter type slot is still an error, and so is a
+    /// `Failed` slot of a match that succeeded.
+    #[test]
+    fn a_failed_slot_can_stand_before_an_argument_slot() {
+        use crate::written_refs::{SubstAccountCommit, SubstKind as K, SubstOutcome as O};
+        let tu = DeclId::new(ast_tu_index());
+        let int = RootSlot::ty(crate::types::BuiltinType::Int.qual_type());
+        let read = |outcome, slots: &dyn Fn(RootSlot) -> Vec<RootSlot>| {
+            let (mut ast, l) = with_args();
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            let failure = (outcome == O::Failed).then_some(SubstFail {
+                entry: None,
+                child: SubstFail::NO_CHILD,
+                reason: FailReason::MISMATCH,
+            });
+            let account = SubstAccountCommit { unaccounted: 0, failure, ..Default::default() };
+            let root = slots(RootSlot::args(l));
+            let t = &mut ast.written_refs;
+            t.commit_subst_with_account(K::PartialMatch, outcome, tu, l, 0, &[], &root, account)
+                .unwrap();
+            WrittenRefs::from_section(t.section(), true).map(|_| ())
+        };
+        let failed = RootSlot::FAILED;
+        let invalid =
+            Err("a partial specialization match's argument or parameter type slots are invalid");
+        let mixed = |a| vec![failed, a, failed, a, int, failed, int];
+        assert_eq!(read(O::Failed, &mixed), Ok(()));
+        assert_eq!(read(O::Substituted, &mixed), invalid);
+        assert_eq!(read(O::Substituted, &|a| vec![a, a, int]), Ok(()));
+        assert_eq!(read(O::Failed, &|a| vec![failed, int, a]), invalid);
     }
 
     /// §18.14.10: an unknown root slot tag (the one byte a not-reached
@@ -5019,6 +5205,121 @@ mod tests {
         let mut check_ast = new_ast();
         let mut rd = Reader::new(&oob_bytes);
         assert!(check_ast.get_written_refs(&mut rd, (true, true), 0).is_err());
+    }
+
+    /// No entry, recorded or read from a file, holds proven and
+    /// definition-only routes together (§18.16.9, WP-5764).
+    #[test]
+    fn def_only_routes_stay_apart_and_validate() {
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        let nns = WrittenRef { role: RefRole::Nns, ..entry(RefQualifier::NONE) };
+        let route = DefOnlyRoute { found: tu, scope: tu, steps: [QualStep::Udir(tu)].into() };
+        let set = DefOnlyRoutes {
+            site: DefOnlySite::DependentBase,
+            object_dependent_base: DependentBaseAnswer::Yes,
+            complete: true,
+            ambiguous: false,
+            routes: [route].into(),
+        };
+        refs.set_on(true);
+        let w = refs.push(nns).unwrap();
+        refs.set_on(false);
+        refs.set_def_only_routes(w, set.clone());
+        assert_eq!(refs.def_only_routes(w), None, "nothing is recorded when off");
+        refs.set_on(true);
+        refs.set_def_only_routes(w, set.clone());
+        // Definition-only routes never replace proven ones.
+        let proven = refs.push(nns).unwrap();
+        let rs = refs.intern_routes(&[], &[], ROUTES_COMPLETE);
+        refs.set_routes(proven, rs);
+        refs.set_def_only_routes(proven, set.clone());
+        assert_eq!(refs.def_only_routes(proven), None);
+        assert_eq!(refs.route_state(proven), RouteState::Complete);
+        let mark = refs.mark(ast.decls.len());
+        let refs = &mut ast.written_refs;
+        let gone = refs.push(nns).unwrap();
+        refs.set_def_only_routes(gone, set.clone());
+        refs.truncate(mark);
+        assert_eq!(refs.def_only_routes(gone), None);
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        assert_eq!(rd.remaining(), 0);
+        for refs in [&ast.written_refs, &back.written_refs] {
+            assert_eq!(refs.def_only_entries().collect::<Vec<_>>(), [(w, &set)]);
+            assert_eq!(refs.route_state(w), RouteState::NotInScope);
+            assert!(refs.routes(w).is_empty());
+        }
+
+        let refs = &ast.written_refs;
+        let refused = |f: &dyn Fn(&mut WrittenRefsSection)| {
+            let mut bad = refs.section();
+            f(&mut bad);
+            assert!(WrittenRefs::from_section(bad, true).is_err());
+        };
+        refused(&|s| s.def_only.push((WrittenRefId::from_index(9), set.clone())));
+        refused(&|s| s.def_only.push((w, set.clone())));
+        refused(&|s| s.def_only.push((proven, set.clone())));
+        refused(&|s| s.def_only[0].1.complete = false);
+    }
+
+    /// A stored site form or dependent-base answer that is none of the
+    /// known ones is refused, and the answer of a record without one is
+    /// `Unknown` (§18.16.9, WP-5764).
+    #[test]
+    fn def_only_enums_refuse_unknown_values() {
+        fn read<T: kiln_snap::Snap>(tag: u8) -> bool {
+            let mut bytes = vec![0; 8];
+            bytes[0] = tag;
+            T::get(&mut Reader::new(&bytes)).is_ok()
+        }
+        for tag in 0..=4 {
+            assert_eq!(read::<DefOnlySite>(tag), tag < 3, "{tag}");
+            assert_eq!(read::<DependentBaseAnswer>(tag), tag < 3, "{tag}");
+        }
+        assert_eq!(DependentBaseAnswer::default(), DependentBaseAnswer::Unknown);
+        assert!(DependentBaseAnswer::ALL.is_sorted());
+    }
+
+    /// Recording definition-only routes leaves the ids of the proven
+    /// routes' interned paths alone (§18.16.9, WP-5764).
+    #[test]
+    fn def_only_routes_intern_nothing() {
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        refs.set_on(true);
+        let nns = WrittenRef { role: RefRole::Nns, ..entry(RefQualifier::NONE) };
+        let w = refs.push(nns).unwrap();
+        let old = refs.intern_qual_steps(&[QualStep::Udir(tu)]);
+        let mark = refs.route_path_mark();
+        let d = DeclId::new(7);
+        let udir = refs.intern_udir_path(&[tu, d]);
+        let steps = [QualStep::Udir(tu), QualStep::Udir(d)];
+        let path = refs.intern_qual_steps(&steps);
+        let routes = [
+            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir, path } },
+            Route { found: tu, kind: RouteKind::Qualified { ns: tu, path: old } },
+        ];
+        let object = DefOnlyObject {
+            site: DefOnlySite::TemplatedClass,
+            dependent_base: DependentBaseAnswer::No,
+        };
+        refs.record_def_only_routes(w, object, mark, &routes, ROUTES_COMPLETE);
+        let set = refs.def_only_routes(w).unwrap();
+        assert_eq!((set.site, set.object_dependent_base), (object.site, object.dependent_base));
+        assert_eq!(*set.routes[0].steps, steps);
+        assert_eq!(*set.routes[1].steps, [QualStep::Udir(tu)]);
+        assert_eq!((refs.udir_chain_count(), refs.route_set_count()), (0, 0));
+        // The next proven route gets the ids it had without the entry.
+        assert_eq!(refs.intern_qual_steps(&[QualStep::Udir(tu)]), old);
+        assert_eq!(refs.intern_qual_steps(&[QualStep::Udir(d)]), path);
+        assert_eq!(refs.intern_udir_path(&[tu, d]), udir);
+        assert_eq!(refs.udir_path(&udir.unwrap()), [tu, d]);
     }
 
     #[test]

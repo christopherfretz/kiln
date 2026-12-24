@@ -9,8 +9,8 @@ use kiln_source::Span;
 
 use crate::args::{ArgError, Args};
 use crate::compiler_identity::{
-    CLANG_DRIVER_SUFFIXES, ClangDriverModeOption, CompilerFamily, CompilerIdentity, Fact,
-    UnknownReason, clang_driver_name, clang_program_mode, resolve_executable,
+    CLANG_DRIVER_SUFFIXES, ClangDriverModeOption, CommandProgram, CompilerFamily, CompilerIdentity,
+    Fact, UnknownReason, clang_driver_name, clang_program_mode,
 };
 
 /// The driver arguments relevant to Clang's configuration search.
@@ -189,19 +189,17 @@ fn explicit_option(args: &Args) -> Option<&str> {
     })
 }
 
-/// Diagnose an unsupported config before preparing any job.
-pub(crate) fn refuse(args: &Args, drv: &DiagEngine<'_>) -> bool {
+/// Diagnose an unsupported config before preparing any job. `program` is
+/// the program of `args`.
+pub(crate) fn refuse(args: &Args, program: &CommandProgram, drv: &DiagEngine<'_>) -> bool {
     let assessment = if let Some(option) = explicit_option(args) {
         Err(ClangConfigError::Option(option.to_owned()))
     } else {
-        let Ok(driver) = resolve_executable(&args.argv0, &args.command_directory, &args.env) else {
-            return false;
-        };
         // Ordinary Kiln invocations need only resolve their own path.
-        if std::env::current_exe().ok().as_ref() == Some(&driver.real) {
+        if program.real().is_err() || program.is_this_executable() {
             return false;
         }
-        let identity = args.compiler_identity_from_resolved(driver, None);
+        let identity = args.compiler_identity_of(program, None);
         args.clang_config_assessment(&identity)
     };
     let diagnostic = match assessment {
