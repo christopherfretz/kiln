@@ -29722,6 +29722,17 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   value from the fold there (clang `VarDecl::evaluateValue` evaluates
   again outside a constant context), so `const H h(1.0 / 0.0);` whose
   `constexpr` destructor reads a member is not registered.
+- **A virtual function that the evaluation calls.** A `constexpr` virtual
+  member of a class template specialization is instantiated for the
+  verdict when clang has it by then: its pattern was defined before the
+  first use of a vtable that holds it (clang
+  `MarkVirtualMembersReferenced`, `ConstexprOnly`). So with `template
+  <class T> struct D : B { constexpr int g() const override { return 5; }
+  };` the variable in `int v = call(D<int>());` is *constant*, and with
+  `g` defined after `v`, or between an object `D<int> d;` and `v`, it is
+  *dynamic*. The point of instantiation is that use of the vtable, as for
+  the members instantiated with the vtables at the end of the unit, and
+  nothing is charged to a key.
 - **A constant whose template gets its definition later.** The verdict
   needs the value of the constants that `e` reads. An instantiation that
   shares the non-dependent `e` with its pattern names them again

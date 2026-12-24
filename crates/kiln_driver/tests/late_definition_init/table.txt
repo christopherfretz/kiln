@@ -563,3 +563,17 @@ effect_member_pure_call | 20 | _ZL1v=global i32 10; early=global i32 0; init 1; 
 effect_capture | 10 | _ZL1l=global %class.anon zeroinitializer; early=global i32 0; init 2; guard 0 | k constant/trivial, early dynamic/trivial, l dynamic/trivial
 effect_capture_forms | 23 | _ZL2l1=global %class.anon zeroinitializer; _ZN1A2l3E=global %class.anon.1 zeroinitializer; _ZN1BIiE2l4E=global %class.anon.2 zeroinitializer; l2=global %class.anon.0 zeroinitializer; sum=global i32 0; init 4; guard 3 | sum constant/trivial, l1 dynamic/trivial, l2 dynamic/trivial, l3 dynamic/trivial, l4 dynamic/trivial
 effect_dynamic_cast_reference | 7 | _ZL1r=global ptr null; b=global %struct.B { ptr getelementptr inbounds inrange(-16, 16) ({ [4 x ptr] }, ptr @_ZTV1B, i32 0, i32 0, i32 2) }; handler=global %struct.Handler zeroinitializer; init 3; guard 0 | handler dynamic/trivial, b constant/registered, p dynamic/trivial, r dynamic/trivial
+# A virtual member of a class template specialization is instantiated for the verdict if its pattern is defined before the first use of the vtable.
+override_plain | 55 | early=global i32 0; v=global i32 5; init 1; guard 0 | early dynamic/trivial, v constant/trivial
+override_twice | 110 | early=global i32 0; v=global i32 5; w=global i32 5; init 1; guard 0 | early dynamic/trivial, v constant/trivial, w constant/trivial
+override_of_template_base | 55 | early=global i32 0; v=global i32 5; init 1; guard 0 | early dynamic/trivial, v constant/trivial
+override_of_base | 55 | early=global i32 0; v=global i32 5; init 1; guard 0 | early dynamic/trivial, v constant/trivial
+override_in_member | 55 | early=global i32 0; v=global i32 5; init 1; guard 0 | early dynamic/trivial, v constant/trivial
+override_nested | 55 | early=global i32 0; v=global i32 5; init 1; guard 0 | early dynamic/trivial, v constant/trivial
+override_conversion | 55 | early=global i32 0; v=global i32 5; init 1; guard 0 | early dynamic/trivial, v constant/trivial
+override_covariant | 22 | early=global i32 0; v=global i32 2; init 1; guard 0 | early dynamic/trivial, v constant/trivial
+override_destructor | 77 | early=global i32 0; v=global i32 7; init 1; guard 0 | early dynamic/trivial, v constant/trivial
+override_places | 220 | _ZN1N1vE=global i32 5; _ZN1N1wE=global i32 5; a=global [2 x i32] [i32 1, i32 5]; early=global i32 0; q=global %struct.Q { i32 5 }; init 1; guard 0 | early dynamic/trivial, v constant/trivial, w constant/trivial, q constant/trivial, a constant/trivial
+override_defined_later | 5 | early=global i32 0; v=global i32 0; init 2; guard 0 | early dynamic/trivial, v dynamic/trivial
+override_defined_between | 5 | d=global { ptr } { ptr getelementptr inbounds inrange(-16, 24) ({ [5 x ptr] }, ptr @_ZTV1DIiE, i32 0, i32 0, i32 2) }; early=global i32 0; v=global i32 0; init 2; guard 0 | early dynamic/trivial, d constant/constant, v dynamic/trivial
+override_not_called_virtually | 5 | early=global i32 0; v=global i32 0; init 2; guard 0 | early dynamic/trivial, v dynamic/trivial
