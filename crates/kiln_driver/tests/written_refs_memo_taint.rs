@@ -12,12 +12,15 @@
 //!   templates where `sat_cache` is bypassed), already-missed outer holders,
 //!   and class-scope `static_assert` primers preserve memo taint without
 //!   over-charging clean readers.
+//! - Each program runs with both forms of [`Miss`], so the memo bits and the
+//!   delegation to a constraint's own key are both pinned.
 //! - PCH snapshots carry both `sat_memo_miss` and `atom_memo_miss` across
 //!   prefix/consumer boundaries.
 #![forbid(unsafe_code)]
 
 mod scratch;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -79,6 +82,115 @@ fn find_alias_verdict(dump: &str, alias_name: &str) -> KeyVerdict {
     found.unwrap_or_else(|| panic!("missing alias key {alias_name} in dump:\n{dump}"))
 }
 
+/// Where the miss of a test's dirty concept is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Miss {
+    /// The concept selects a constructor at no token, as the programs below
+    /// are written. Its own key counts that, and a reader that delegates to
+    /// the key counts nothing itself.
+    InConcept,
+    /// The concept only asks about a type that was made with a miss. It has
+    /// no key, so nothing but the memo bit charges a reader.
+    InArgument,
+}
+
+const MISSES: [Miss; 2] = [Miss::InConcept, Miss::InArgument];
+
+impl Miss {
+    fn program(self, source: &str) -> String {
+        if self == Self::InConcept {
+            return source.to_owned();
+        }
+        const BASE: &str = "__is_base_of(Meta, T)";
+        let mut out = source
+            .replace("requires(T *p) { X(p).v; } && X((T *)nullptr).v == 1", BASE)
+            .replace("noexcept(PlainNoex((T *)nullptr))", BASE)
+            .replace(
+                "struct PickInt { using type = int; };",
+                "struct PickInt { using type = D6; };",
+            )
+            .replace("struct Big {};", "struct Big : TrB<long>::type {};");
+        for name in ["CmNoexNone", "ANone", "ABlk", "ABody", "ASup"] {
+            out = out.replace(&format!("{name}<int>"), &format!("{name}<D6>"));
+        }
+        out
+    }
+
+    /// Checks `reader`, whose count is `own` when the concept has a key and
+    /// one otherwise.
+    fn check(self, dump: &str, reader: &str, own: u32, context: &str) {
+        let keys = read_keys(dump);
+        let not_certified = |key: &String| keys.get(key).is_some_and(|k| !k.0.cert);
+        for (key, (verdict, to)) in &keys {
+            assert!(
+                !verdict.cert || !to.iter().any(not_certified),
+                "{context}: {key} is certified and delegates to a key that is not\n{dump}"
+            );
+        }
+        let prefix = format!("{reader}@");
+        let found: Vec<&String> = keys.keys().filter(|k| k.starts_with(&prefix)).collect();
+        assert_eq!(found.len(), 1, "{context}: {reader}: {found:?}\n{dump}");
+        let own = if self == Self::InConcept { own } else { 1 };
+        let want = KeyVerdict { unaccounted: own, cert: false };
+        assert_eq!(keys[found[0]].0, want, "{context}: {reader}\n{dump}");
+        if own > 0 {
+            return;
+        }
+        let mut reached = found;
+        let mut next = 0;
+        while let Some((_, to)) = reached.get(next).and_then(|k| keys.get(*k)) {
+            for key in to {
+                if !reached.contains(&key) {
+                    reached.push(key);
+                }
+            }
+            next += 1;
+        }
+        let counted = KeyVerdict { unaccounted: 1, cert: false };
+        assert!(
+            reached.iter().any(|k| {
+                k.starts_with("sat:") && keys.get(*k).is_some_and(|key| key.0 == counted)
+            }),
+            "{context}: {reader} reaches no counted constraint: {reached:?}\n{dump}"
+        );
+    }
+
+    /// Checks the keys of the concept `name`: each counts the miss, or there
+    /// is none.
+    fn check_concept(self, dump: &str, name: &str, context: &str) {
+        let prefix = format!("sat:{name}@");
+        let keys = read_keys(dump);
+        let found: Vec<KeyVerdict> =
+            keys.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, key)| key.0).collect();
+        let counted = KeyVerdict { unaccounted: 1, cert: false };
+        assert!(found.iter().all(|v| *v == counted), "{context}: {name}: {found:?}\n{dump}");
+        assert_eq!(found.is_empty(), self == Self::InArgument, "{context}: {name}\n{dump}");
+    }
+}
+
+/// The keys of a dump, each with its verdict and the keys it delegates to.
+fn read_keys(dump: &str) -> BTreeMap<String, (KeyVerdict, Vec<String>)> {
+    let mut keys = BTreeMap::new();
+    let mut edges = Vec::new();
+    for line in dump.lines().filter_map(|l| l.strip_prefix("keys  key=")) {
+        if let Some((key, to)) = line.split_once(" delegation=") {
+            edges.push((key, to));
+        } else if let Some((key, account)) = line.split_once(" rows=") {
+            let value = |name| account.split(' ').find_map(|word| word.strip_prefix(name));
+            let unaccounted = value("unaccounted=").unwrap().parse().unwrap_or(u32::MAX);
+            let verdict = KeyVerdict { unaccounted, cert: value("cert=") == Some("1") };
+            let _ = keys.insert(key.to_owned(), (verdict, Vec::new()));
+        }
+    }
+    for (key, to) in edges {
+        keys.get_mut(key)
+            .unwrap_or_else(|| panic!("no account of {key}\n{dump}"))
+            .1
+            .push(to.to_owned());
+    }
+    keys
+}
+
 const PRELUDE: &str = r"
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(SZ)); };
@@ -110,6 +222,8 @@ struct Case {
     dirty_body: &'static str,
     dirty_alias: &'static str,
     require_direct_miss: bool,
+    /// Whether the alias has no miss of its own when the concept has a key.
+    at_concept: bool,
     clean_body: &'static str,
     clean_alias: &'static str,
     extra_warm_primer: &'static str,
@@ -126,6 +240,7 @@ using k = A<int>;
 ",
         dirty_alias: "A",
         require_direct_miss: true,
+        at_concept: false,
         clean_body: r"
 template <class T> constexpr T v2c = CmC<D6C> ? 1 : 2;
 template <class T> using AC = IC<T, v2c<T>>;
@@ -149,6 +264,7 @@ using k = A<int>;
 ",
         dirty_alias: "A",
         require_direct_miss: true,
+        at_concept: false,
         clean_body: r"
 constexpr int nc = CmC<D6C> ? 1 : 2;
 template <class T> using AC = IC<int, nc + 0 * sizeof(T)>;
@@ -166,6 +282,7 @@ using k = A<int>;
 ",
         dirty_alias: "A",
         require_direct_miss: true,
+        at_concept: false,
         clean_body: r"
 template <class T> using AC = IC<int, (CmC<D6C> ? 1 : 2) + 0 * sizeof(T)>;
 using kc = AC<int>;
@@ -182,6 +299,7 @@ using k2 = A2<D6>;
 ",
         dirty_alias: "A2",
         require_direct_miss: true,
+        at_concept: true,
         clean_body: r"
 template <class T> using A2C = IC<int, CmC<T> ? 3 : 4>;
 using k2c = A2C<D6C>;
@@ -204,6 +322,7 @@ using k = Ret<U>;
 ",
         dirty_alias: "Ret",
         require_direct_miss: true,
+        at_concept: false,
         clean_body: r"
 using T6C = IC<int, CmC<D6C> ? 1 : 2>;
 struct UC { T6C f() const; };
@@ -224,6 +343,7 @@ using k = A<D6>;
 ",
         dirty_alias: "A",
         require_direct_miss: false,
+        at_concept: false,
         clean_body: r"
 template <class T> requires CmC<T> Meta f6c(T *);
 Other f6c(...);
@@ -244,6 +364,7 @@ using k = A<D6>;
 ",
         dirty_alias: "A",
         require_direct_miss: false,
+        at_concept: false,
         clean_body: r"
 template <class T> struct P7C { using type = Other; };
 template <CmC T> struct P7C<T> { using type = Meta; };
@@ -263,6 +384,7 @@ using k = A<D6>;
 ",
         dirty_alias: "A",
         require_direct_miss: false,
+        at_concept: false,
         clean_body: r"
 struct YC { template <class T> requires CmC<T> constexpr YC(T *); };
 template <class T> using AC = IC<bool, __is_constructible(YC, T *)>;
@@ -281,6 +403,7 @@ using k = A<D6>;
 ",
         dirty_alias: "A",
         require_direct_miss: false,
+        at_concept: true,
         clean_body: r"
 template <class T> concept Cm2C = CmC<T> && true;
 template <class T> using AC = IC<int, Cm2C<T> ? 1 : 2>;
@@ -299,6 +422,7 @@ using k = A<D6>;
 ",
         dirty_alias: "A",
         require_direct_miss: true,
+        at_concept: false,
         clean_body: r"
 template <class T> struct K10C { using type = IC<int, CmC<T> ? 1 : 2>; };
 template <class T> using AC = typename K10C<T>::type;
@@ -309,7 +433,7 @@ using kc = AC<D6C>;
     },
 ];
 
-fn check_holder_case(dir: &Path, compat: &str, sz: &str, c: &Case, warm: bool) {
+fn check_holder_case(dir: &Path, miss: Miss, compat: &str, sz: &str, c: &Case, warm: bool) {
     let mut src = String::from(PRELUDE);
     if warm {
         src.push_str(PRIMER_SAT);
@@ -318,13 +442,13 @@ fn check_holder_case(dir: &Path, compat: &str, sz: &str, c: &Case, warm: bool) {
     src.push_str(c.dirty_body);
     src.push_str(c.clean_body);
     let file = format!(
-        "{}_{}_{}_{}.cpp",
+        "{}_{miss:?}_{}_{}_{}.cpp",
         c.name,
         if warm { "warm" } else { "cold" },
         if sz.ends_with("long") { "long" } else { "int" },
         if compat.ends_with("22") { "22" } else { "19" },
     );
-    std::fs::write(dir.join(&file), &src).unwrap();
+    std::fs::write(dir.join(&file), miss.program(&src)).unwrap();
     let out = run_kiln(
         dir,
         &[
@@ -345,12 +469,10 @@ fn check_holder_case(dir: &Path, compat: &str, sz: &str, c: &Case, warm: bool) {
         "{file} ({compat} {sz} warm={warm}): dirty {} must not be certified, got {dirty:?}\n{}",
         c.dirty_alias, out.stdout
     );
-    if c.require_direct_miss {
-        assert_eq!(
-            dirty.unaccounted, 1,
-            "{file} ({compat} {sz} warm={warm}): dirty {} must have unaccounted=1, got {dirty:?}",
-            c.dirty_alias
-        );
+    miss.check_concept(&out.stdout, "Cm", &file);
+    if c.require_direct_miss || miss == Miss::InConcept {
+        let own = u32::from(!c.at_concept);
+        miss.check(&out.stdout, &format!("alias:{}", c.dirty_alias), own, &file);
     }
     assert_eq!(
         clean,
@@ -360,10 +482,10 @@ fn check_holder_case(dir: &Path, compat: &str, sz: &str, c: &Case, warm: bool) {
     );
 }
 
-fn check_two_key_orders(dir: &Path, compat: &str, sz: &str) {
+fn check_two_key_orders(dir: &Path, miss: Miss, compat: &str, sz: &str) {
     // Dependent concept-id across two keys in both permutations (`k1` then
     // `k2`, and `k2` then `k1`) with no variable involved; both keys must
-    // read `unaccounted=1, cert=0`.
+    // read `cert=0`, and `unaccounted=1` unless the concept has a key.
     let orders = [
         (
             "k1_then_k2",
@@ -395,11 +517,11 @@ using k1c = A1C<D6C>;
     for (tag, order) in orders {
         let src = format!("{PRELUDE}{order}");
         let file = format!(
-            "two_keys_{tag}_{}_{}.cpp",
+            "two_keys_{miss:?}_{tag}_{}_{}.cpp",
             if sz.ends_with("long") { "long" } else { "int" },
             if compat.ends_with("22") { "22" } else { "19" },
         );
-        std::fs::write(dir.join(&file), &src).unwrap();
+        std::fs::write(dir.join(&file), miss.program(&src)).unwrap();
         let out = run_kiln(
             dir,
             &[
@@ -413,12 +535,8 @@ using k1c = A1C<D6C>;
             ],
         );
         assert_eq!(out.code, 0, "{file}: {}", out.stderr);
-        for name in ["A1", "A2"] {
-            assert_eq!(
-                find_alias_verdict(&out.stdout, name),
-                KeyVerdict { unaccounted: 1, cert: false },
-                "{file}: {name} must read unaccounted=1 cert=0"
-            );
+        for name in ["alias:A1", "alias:A2"] {
+            miss.check(&out.stdout, name, 0, &file);
         }
         for name in ["A1C", "A2C"] {
             assert_eq!(
@@ -430,7 +548,7 @@ using k1c = A1C<D6C>;
     }
 }
 
-fn check_warm_ctor_trait(dir: &Path, compat: &str, sz: &str) {
+fn check_warm_ctor_trait(dir: &Path, miss: Miss, compat: &str, sz: &str) {
     // Constrained-constructor trait with both the concept and the
     // constructor's satisfaction pre-warmed before `A<D6>`.
     let ctor_warm2 = format!(
@@ -446,11 +564,11 @@ using kc = AC<D6C>;
 "
     );
     let file = format!(
-        "ctor_trait_warm2_{}_{}.cpp",
+        "ctor_trait_warm2_{miss:?}_{}_{}.cpp",
         if sz.ends_with("long") { "long" } else { "int" },
         if compat.ends_with("22") { "22" } else { "19" },
     );
-    std::fs::write(dir.join(&file), &ctor_warm2).unwrap();
+    std::fs::write(dir.join(&file), miss.program(&ctor_warm2)).unwrap();
     let out = run_kiln(
         dir,
         &[
@@ -480,13 +598,15 @@ fn memo_taint_order_independent_across_all_holders() {
     let dir = scratch("written-refs-memo-taint-order");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for sz in ["-DSZ=int", "-DSZ=long"] {
-            for c in CASES {
-                for warm in [false, true] {
-                    check_holder_case(&dir, compat, sz, c, warm);
+            for miss in MISSES {
+                for c in CASES {
+                    for warm in [false, true] {
+                        check_holder_case(&dir, miss, compat, sz, c, warm);
+                    }
                 }
+                check_two_key_orders(&dir, miss, compat, sz);
+                check_warm_ctor_trait(&dir, miss, compat, sz);
             }
-            check_two_key_orders(&dir, compat, sz);
-            check_warm_ctor_trait(&dir, compat, sz);
         }
     }
 }
@@ -565,14 +685,15 @@ using as2 = AfterSupAtom<D6>;
 fn memo_taint_atom_cache_multilevel_and_outer_holder_edges() {
     let dir = scratch("written-refs-memo-taint-atom-edges");
     let body = format!("{PRELUDE}{ATOM_EDGES_SNIPPET}");
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+    let runs = MISSES.map(|miss| [(miss, "-fclang-compat=19"), (miss, "-fclang-compat=22")]);
+    for (miss, compat) in runs.into_iter().flatten() {
         for sz in ["-DSZ=int", "-DSZ=long"] {
             let file = format!(
-                "atom_edges_{}_{}.cpp",
+                "atom_edges_{miss:?}_{}_{}.cpp",
                 if sz.ends_with("long") { "long" } else { "int" },
                 if compat.ends_with("22") { "22" } else { "19" },
             );
-            std::fs::write(dir.join(&file), &body).unwrap();
+            std::fs::write(dir.join(&file), miss.program(&body)).unwrap();
             let out = run_kiln(
                 &dir,
                 &[
@@ -603,16 +724,21 @@ fn memo_taint_atom_cache_multilevel_and_outer_holder_edges() {
                     out.stdout
                 );
             }
-            assert_eq!(
-                find_alias_verdict(&out.stdout, "PostSat"),
-                KeyVerdict { unaccounted: 1, cert: false },
-                "{file}: PostSat must read unaccounted=1 cert=0"
-            );
-            assert_eq!(
-                find_alias_verdict(&out.stdout, "AfterSupSat"),
-                KeyVerdict { unaccounted: 1, cert: false },
-                "{file}: AfterSupSat must read unaccounted=1 cert=0"
-            );
+            for concept in ["Cm2m", "CmSup"] {
+                miss.check_concept(&out.stdout, concept, &file);
+            }
+            for name in ["alias:PostSat", "alias:AfterSupSat"] {
+                miss.check(&out.stdout, name, 0, &file);
+            }
+            if miss == Miss::InConcept {
+                for name in ["AtomA1", "AtomA2", "PostAtom", "AfterSupAtom"] {
+                    miss.check(&out.stdout, &format!("alias:{name}"), 0, &file);
+                }
+                // These two have a miss of their own beside the concept's.
+                for name in ["alias:PreSat", "alias:PreAtom"] {
+                    miss.check(&out.stdout, name, 1, &file);
+                }
+            }
             for clean in ["AtomA1C", "AtomA2C", "CleanSupOwn"] {
                 assert_eq!(
                     find_alias_verdict(&out.stdout, clean),
@@ -657,10 +783,12 @@ using cac = ConsumerAtomC<D6C>;
 #[test]
 fn memo_taint_pch_carries_sat_and_atom_bits() {
     let dir = scratch("written-refs-memo-taint-pch");
-    std::fs::write(dir.join("p.h"), format!("{PRELUDE}{PCH_PREFIX_SNIPPET}")).unwrap();
     std::fs::write(dir.join("m.cpp"), PCH_CONSUMER_SNIPPET).unwrap();
 
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+    let runs = MISSES.map(|miss| [(miss, "-fclang-compat=19"), (miss, "-fclang-compat=22")]);
+    for (miss, compat) in runs.into_iter().flatten() {
+        let prefix = miss.program(&format!("{PRELUDE}{PCH_PREFIX_SNIPPET}"));
+        std::fs::write(dir.join("p.h"), prefix).unwrap();
         let made_out = Command::new(kilnpp())
             .args([
                 "-std=c++20",
@@ -729,6 +857,10 @@ fn memo_taint_pch_carries_sat_and_atom_bits() {
             let tv = find_alias_verdict(&textual.stdout, name);
             assert_eq!(rv, tv, "{compat}: {name} PCH verdict differed from textual");
             assert!(!rv.cert, "{compat}: {name} must not be certified after PCH restore");
+            for (how, out) in [("PCH", &restored), ("textual", &textual)] {
+                let context = format!("{miss:?} {compat} {how}");
+                miss.check(&out.stdout, &format!("alias:{name}"), 0, &context);
+            }
         }
         for name in ["ConsumerSatC", "ConsumerAtomC"] {
             let rv = find_alias_verdict(&restored.stdout, name);
@@ -796,7 +928,8 @@ static_assert(PsC<D6C *>::value || !PsC<D6C *>::value);
 #[test]
 fn memo_taint_var_template_and_trait_v_delegates() {
     let dir = scratch("written-refs-memo-taint-var-deleg");
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+    let runs = MISSES.map(|miss| [(miss, "-fclang-compat=19"), (miss, "-fclang-compat=22")]);
+    for (miss, compat) in runs.into_iter().flatten() {
         for sz in ["-DSZ=int", "-DSZ=long"] {
             for (tag, prime_sat, prime_vars) in [
                 ("cold", false, false),
@@ -813,11 +946,11 @@ fn memo_taint_var_template_and_trait_v_delegates() {
                 }
                 src.push_str(VAR_DELEGATE_USES);
                 let file = format!(
-                    "var_deleg_{tag}_{}_{}.cpp",
+                    "var_deleg_{miss:?}_{tag}_{}_{}.cpp",
                     if sz.ends_with("long") { "long" } else { "int" },
                     if compat.ends_with("22") { "22" } else { "19" },
                 );
-                std::fs::write(dir.join(&file), &src).unwrap();
+                std::fs::write(dir.join(&file), miss.program(&src)).unwrap();
                 let out = run_kiln(
                     &dir,
                     &[
@@ -831,13 +964,17 @@ fn memo_taint_var_template_and_trait_v_delegates() {
                     ],
                 );
                 assert_eq!(out.code, 0, "{file}: {}", out.stderr);
-                for dirty in ["AVw", "AIs", "APs"] {
-                    assert_eq!(
-                        find_alias_verdict(&out.stdout, dirty),
-                        KeyVerdict { unaccounted: 1, cert: false },
-                        "{file} ({compat} {sz} {tag}): {dirty} must read unaccounted=1 cert=0\n{}",
-                        out.stdout
-                    );
+                miss.check_concept(&out.stdout, "Cm", &file);
+                // A variable that computes the concept's answer itself is
+                // charged beside the concept.
+                let first = u32::from(!prime_sat);
+                for (dirty, own) in [
+                    ("alias:AVw", first),
+                    ("alias:AIs", 0),
+                    ("alias:APs", 1),
+                    ("base-clause:Ps", 0),
+                ] {
+                    miss.check(&out.stdout, dirty, own, &file);
                 }
                 for clean in ["AVwC", "AIsC", "ALayout"] {
                     assert_eq!(
@@ -847,12 +984,6 @@ fn memo_taint_var_template_and_trait_v_delegates() {
                         out.stdout
                     );
                 }
-                assert!(
-                    out.stdout.contains("keys  key=base-clause:Ps@")
-                        && out.stdout.contains("unaccounted=1 cert=0"),
-                    "{file} ({compat} {sz} {tag}): partial-trait Ps<D6 *> base-clause must charge\n{}",
-                    out.stdout
-                );
                 assert!(
                     out.stdout.lines().any(|l| {
                         l.starts_with("keys  key=base-clause:PsC@")
@@ -941,7 +1072,8 @@ using k_sup_own = CleanSupNoexOwn<SupNoex<int>>;
 #[test]
 fn memo_taint_probe_extents_none_blocked_repeat_and_suppressed() {
     let dir = scratch("written-refs-memo-taint-probes");
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+    let runs = MISSES.map(|miss| [(miss, "-fclang-compat=19"), (miss, "-fclang-compat=22")]);
+    for (miss, compat) in runs.into_iter().flatten() {
         for sz in ["-DSZ=int", "-DSZ=long"] {
             for warm in [false, true] {
                 let mut src = format!("{PRELUDE}{PROBE_EXTENTS_COMMON}");
@@ -951,12 +1083,12 @@ fn memo_taint_probe_extents_none_blocked_repeat_and_suppressed() {
                 }
                 src.push_str(PROBE_EXTENTS_USES);
                 let file = format!(
-                    "probes_{}_{}_{}.cpp",
+                    "probes_{miss:?}_{}_{}_{}.cpp",
                     if warm { "warm" } else { "cold" },
                     if sz.ends_with("long") { "long" } else { "int" },
                     if compat.ends_with("22") { "22" } else { "19" },
                 );
-                std::fs::write(dir.join(&file), &src).unwrap();
+                std::fs::write(dir.join(&file), miss.program(&src)).unwrap();
                 let out = run_kiln(
                     &dir,
                     &[
@@ -970,13 +1102,9 @@ fn memo_taint_probe_extents_none_blocked_repeat_and_suppressed() {
                     ],
                 );
                 assert_eq!(out.code, 0, "{file}: {}", out.stderr);
-                for dirty in ["ANone", "ABlk", "ABody", "ARep", "ASup"] {
-                    assert_eq!(
-                        find_alias_verdict(&out.stdout, dirty),
-                        KeyVerdict { unaccounted: 1, cert: false },
-                        "{file} ({compat} {sz} warm={warm}): {dirty} must read unaccounted=1 cert=0\n{}",
-                        out.stdout
-                    );
+                for holder in ["None", "Blk", "Body", "Rep", "Sup"] {
+                    miss.check_concept(&out.stdout, &format!("CmNoex{holder}"), &file);
+                    miss.check(&out.stdout, &format!("alias:A{holder}"), 0, &file);
                 }
                 assert_eq!(
                     find_alias_verdict(&out.stdout, "AClean"),

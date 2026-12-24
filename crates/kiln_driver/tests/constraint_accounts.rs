@@ -1078,7 +1078,9 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
         template<class T> struct X<T *> : B { char c[9]; struct M : B {}; };\n\
         template<class T> struct XB {}; struct DX : XB<int> {};\n\
         template<class T> auto local(T) { struct L : B {}; return L(); }\n\
+        template<class T> auto closure(T) { return [] {}; }\n\
         using L = decltype(local(1)); using XA = X<int *>; using XM = X<int>::M;\n\
+        using Z = decltype(closure(1));\n\
         template<class T> using I = T; inline X<char *> done;\n";
     let classes = [
         ("D", false),
@@ -1109,6 +1111,8 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
         ("template<class T> concept C = sizeof(T) == 8;", "X<int *> *", false),
         ("template<class T> concept C = !__is_empty(T);", "X<int *> *", false),
         ("template<class T> concept C = sizeof(T) > 8;", "X<int *> &", true),
+        // A closure made in a function template: only its context says so.
+        ("template<class T> concept C = sizeof(T) > 0;", "Z", true),
         // The second operand is the one that has to be complete.
         ("template<class T, class U> concept C = !__is_base_of(T, U);", "A, X<int *>", true),
         ("template<class T, class U> concept C = __is_base_of(U, T);", "DX, XB<int>", false),
@@ -1170,6 +1174,8 @@ fn a_conversion_or_a_destruction_selects_for_a_class_only() {
         ("requires(T t) { bool(t); }", "int", "", false),
         ("requires(T t) { bool(t); }", "P", "", false),
         ("requires(T t) { bool(t); }", "D", "", true),
+        // An array counts, although converting it selects no function.
+        ("requires(T &t) { bool(t); }", "int[2]", "", true),
         ("requires(T t) { T(); }", "int", "", false),
         ("requires(T &&t) { static_cast<T &&>(t); }", "D", "", false),
         ("requires(T &&t) { static_cast<T &&>(t); }", "X<int>", "", false),
@@ -1384,6 +1390,30 @@ fn a_trait_that_converts_to_a_base_counts() {
         ("Any<T> && __is_convertible(T, void *)", "D<X> *", true, false),
     ];
     trait_cases("converts", types, &cases, None);
+}
+
+/// The row of `type` names the member, not the class behind it: the trait
+/// completes `D<X>`, whose base another definition of `Tr` changes.
+#[test]
+fn a_trait_that_completes_a_member_type_counts() {
+    let types = "struct E {}; struct B {}; struct X {};\n\
+        #ifdef FLIP\n\
+        template<class T> struct Tr { using type = E; };\n\
+        #else\n\
+        template<class T> struct Tr { using type = B; };\n\
+        #endif\n\
+        template<class T> struct D : Tr<T>::type {}; struct P : B {};\n\
+        struct HoldsD { using type = D<X>; }; struct HoldsP { using type = P; };\n";
+    let cases = [
+        ("__is_base_of(B, typename T::type)", "HoldsD", true, true),
+        ("__is_convertible(typename T::type *, B *)", "HoldsD", true, true),
+        // This counts too much: `P` is not made from a template, but the
+        // check does not look at the type that a member names.
+        ("__is_base_of(B, typename T::type)", "HoldsP", true, false),
+        // The form of the type completes nothing.
+        ("__is_class(typename T::type)", "HoldsD", false, false),
+    ];
+    trait_cases("member", types, &cases, None);
 }
 
 /// Known gap, WP-5834: only a trait written in the constraint itself counts.

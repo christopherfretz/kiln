@@ -18593,12 +18593,16 @@ static_assert(ca1::value == 1 && ca2::value == 1 && ca8::value == 1 && pre == 2 
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
-/// The `alias:` and `partial:` key lines of a written-refs dump (their
-/// accounts and their printed delegations), source positions removed.
+/// The `alias:`, `partial:` and `sat:Cw` key lines of a written-refs dump
+/// (their accounts and their printed delegations), source positions removed.
 fn subst_child_lines(dump: &str) -> Vec<String> {
     let mut out: Vec<String> = dump
         .lines()
-        .filter(|l| l.starts_with("keys  key=alias:") || l.starts_with("keys  key=partial:"))
+        .filter(|l| {
+            ["alias:", "partial:", "sat:Cw"]
+                .iter()
+                .any(|k| l.starts_with(&format!("keys  key={k}")))
+        })
         .filter(|l| l.contains(" rows=") || l.contains(" delegation="))
         .map(|l| {
             let mut s = String::new();
@@ -18647,19 +18651,25 @@ struct D6 : Pick<noexcept(W<long>()), Meta, Other>::type {};
 template <class U> struct Wrap { using type = D6; };
 template <class U> struct WrapC { using type = Meta; };
 template <class U> concept Cw = __is_base_of(Meta, typename U::type);
+template <class U> concept CwK = __is_class(typename U::type);
 template <class T, class = void> struct PX { static constexpr int value = 2; };
 template <class T> struct PX<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T, class = void> struct PXW { static constexpr int value = 2; };
 template <class T> struct PXW<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T, class = void> struct PXC { static constexpr int value = 2; };
 template <class T> struct PXC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PXK { static constexpr int value = 2; };
+template <class T> struct PXK<T, typename EI<CwK<WrapC<T>>, void>::type> { static constexpr int value = 1; };
 static_assert(PXW<int>::value == 2);
 template <class T, class = void> struct PF { static constexpr int value = 2; };
 template <class T> struct PF<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T, class = void> struct PFC { static constexpr int value = 2; };
 template <class T> struct PFC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PFK { static constexpr int value = 2; };
+template <class T> struct PFK<T, typename EI<CwK<WrapC<T>>, void>::type> { static constexpr int value = 1; };
 template <class T> IC<int, PF<T>::value> fd(T);
 template <class T> IC<int, PFC<T>::value> fdc(T);
+template <class T> IC<int, PFK<T>::value> fdk(T);
 ";
 
 /// spec/ast.md §18.14.11: an alias template that selects a partial
@@ -18670,6 +18680,11 @@ template <class T> IC<int, PFC<T>::value> fdc(T);
 /// as one file, and the clean twin stays complete. A partial specialization
 /// selected by a successful deduction in the consumer (placed at the alias's
 /// call row) is delegated to the same way.
+///
+/// `AP2C` and `AFC` are over-charged: the trait of `Cw` completes `Meta`,
+/// which no template makes, but the rule for a trait in a constraint does not
+/// look at the type that a member names. `AP2K` and `AFK` are the clean twins
+/// of the same two forms: `__is_class` completes nothing.
 #[test]
 fn subst_child_charges_carry_through_pch_and_bmi() {
     let dir = scratch("subst-child-charges-carry");
@@ -18681,11 +18696,14 @@ template <class T> using AAC = IC<int, HAC<T>::value>;
 template <class T> using AP2 = IC<int, PX<T>::value>;
 template <class T> using AW2 = IC<int, PXW<T>::value>;
 template <class T> using AP2C = IC<int, PXC<T>::value>;
+template <class T> using AP2K = IC<int, PXK<T>::value>;
 static_assert(AA<long>::value == 1 && AW<long>::value == 1 && AAC<long>::value == 1);
 static_assert(AP2<int>::value == 2 && AW2<int>::value == 2 && AP2C<int>::value == 1);
 template <class T> using AF = IC<int, decltype(fd(T()))::value + 0>;
 template <class T> using AFC = IC<int, decltype(fdc(T()))::value + 0>;
+template <class T> using AFK = IC<int, decltype(fdk(T()))::value + 0>;
 static_assert(AF<int>::value == 2 && AFC<int>::value == 1);
+static_assert(AP2K<int>::value == 1 && AFK<int>::value == 1);
 ";
     std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
     std::fs::write(dir.join("h.h"), shared).unwrap();
@@ -18718,13 +18736,20 @@ static_assert(AF<int>::value == 2 && AFC<int>::value == 1);
         "keys  key=partial:HW<long, void> rows=3 unaccounted=1",
         "keys  key=alias:AP2<int> delegation=partial:PX<int, void>",
         "keys  key=alias:AW2<int> delegation=partial:PXW<int, void>",
-        "keys  key=alias:AP2C<int> rows=1 unaccounted=0",
+        "keys  key=alias:AP2C<int> rows=1 unaccounted=1",
+        "keys  key=alias:AP2C<int> delegation=partial:PXC<int, void>",
+        "keys  key=partial:PXC<int, void> delegation=sat:Cw<WrapC<int>>",
+        "keys  key=partial:PFC<int, void> delegation=sat:Cw<WrapC<int>>",
+        "keys  key=sat:Cw<WrapC<int>> rows=1 unaccounted=1",
+        "keys  key=alias:AP2K<int> rows=1 unaccounted=0",
         "keys  key=alias:AF<int> delegation=partial:PF<int, void>",
-        "keys  key=alias:AFC<int> rows=3 unaccounted=0",
+        "keys  key=alias:AFC<int> rows=3 unaccounted=1",
+        "keys  key=alias:AFC<int> delegation=partial:PFC<int, void>",
+        "keys  key=alias:AFK<int> rows=3 unaccounted=0",
     ] {
         assert!(one.iter().any(|l| no_cert(l) == want), "{want}: {one:#?}");
     }
-    for clean in ["AAC<long>", "AP2C<int>", "AFC<int>"] {
+    for clean in ["AAC<long>", "AP2K<int>", "AFK<int>"] {
         let edge = format!("keys  key=alias:{clean} delegation=");
         assert!(!one.iter().any(|l| l.starts_with(&edge)), "{one:#?}");
     }
@@ -18988,6 +19013,10 @@ static_assert(hw_chain_h_A<int>::value == want);
 /// carried bit: every consumer key is charged in both size twins and
 /// certified in the clean twin, at compat 19 and 22, the same verdict as
 /// one whole unit, through a PCH, a module image and a module replay.
+///
+/// `plain` is over-charged: the trait of `Cw` completes `D6C`, which no
+/// template makes, but the rule for a trait in a constraint does not look at
+/// the type that a member names. In `clean` the trait completes nothing.
 #[test]
 fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
     let twins = [
@@ -18996,7 +19025,13 @@ fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
             "long",
             HOLDER_WARM_DECLS.replace("sizeof(T) == sizeof(int)", "sizeof(T) == sizeof(long)"),
         ),
-        ("clean", HOLDER_WARM_DECLS.replace("using Hold = D6;", "using Hold = D6C;")),
+        ("plain", HOLDER_WARM_DECLS.replace("using Hold = D6;", "using Hold = D6C;")),
+        (
+            "clean",
+            HOLDER_WARM_DECLS
+                .replace("using Hold = D6;", "using Hold = D6C;")
+                .replace("Cw = __is_base_of(Meta, ", "Cw = __is_class("),
+        ),
     ];
     let verdicts = |dump: &str| -> Vec<String> {
         let mut v: Vec<String> = dump
