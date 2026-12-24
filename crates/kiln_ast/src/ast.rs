@@ -2975,6 +2975,43 @@ impl Ast {
             && self.decls.function(self.exprs.constructor(e)).is_some_and(|f| f.spec.is_trivial())
     }
 
+    /// Whether initializer `e` is an initializer list to clang's
+    /// `ConstExprEmitter`, which emits it element by element: also one whose
+    /// elements create temporaries (`ExprWithCleanups`) and, for a class
+    /// object, one written with the class name (`H{..}`, a cast), before
+    /// C++17 copied by an elidable trivial constructor.
+    pub fn is_emitted_by_element(&self, mut e: ExprId) -> bool {
+        if self.types.as_record(self.exprs.get(e).ty()).is_none() {
+            while self.exprs.get(e).kind() == ExprKind::ExprWithCleanups {
+                e = self.exprs.operand(e);
+            }
+            return self.exprs.get(e).kind() == ExprKind::InitListExpr;
+        }
+        loop {
+            e = match self.exprs.get(e).kind() {
+                ExprKind::InitListExpr => return true,
+                ExprKind::ParenExpr
+                | ExprKind::ExprWithCleanups
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::CXXStaticCastExpr
+                | ExprKind::CStyleCastExpr => self.exprs.operand(e),
+                ExprKind::CXXConstructExpr => {
+                    let trivial = self
+                        .decls
+                        .function(self.exprs.constructor(e))
+                        .is_some_and(|f| f.spec.is_trivial());
+                    match self.elidable_copy_source(e) {
+                        Some(x) if trivial => x,
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            };
+        }
+    }
+
     /// GNU: the initializer of the flexible array member that the list
     /// `init` of a static object gives elements (WP-1286). The Oven builds
     /// the object without them; they are folded on their own, and code

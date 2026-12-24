@@ -134,6 +134,14 @@ pub(crate) struct RunState {
     /// (`int g;`, `extern int g;`) do not set this. Cleared alongside
     /// [`Oven::provisional`] in [`Oven::clear_provisional_globals`].
     pub has_provisional_const: bool,
+    /// The references a fold reads through their noted value
+    /// (`Oven::bind_unknown`): forgotten around the initializer of another
+    /// variable and after the operand of a `__builtin_constant_p` in a
+    /// strict evaluation.
+    pub lax_refs: Vec<u32>,
+    /// A strict evaluation that decides how a static variable is
+    /// initialized named such a reference ([`crate::Oven::static_init`]).
+    pub noted_ref: bool,
     /// Nested global initializations in progress.
     pub nesting: u32,
     /// Number of times a nested variable initialization was declined at
@@ -267,6 +275,14 @@ pub(crate) struct RunState {
     /// (WP-3772): memo lookups require verified entries, and `pending_rej`
     /// isolates per-call `FoldFlags`.
     pub checking: bool,
+    /// The run is a checked silent fold's own evaluation
+    /// (`Oven::try_fold_checked`, `fold_rvalue_checked`,
+    /// `fold_manifest_checked`): it reports what a `__builtin_constant_p`
+    /// conditional relied on too, which the compiler's evaluations forget
+    /// ([`crate::Oven::drop_fold_notes`]). False in the initializer of a
+    /// variable it reads, whose flags are kept for every reader. Part of
+    /// the memo key (WP-5584).
+    pub keep_notes: bool,
     /// Behaviours a checked evaluation rejects that this run relied on
     /// (spec/oven.md "Checked silent folds", WP-3772).
     pub rejected: crate::FoldFlags,
@@ -298,6 +314,7 @@ impl RunState {
             + self.pending_rej.capacity()
             + self.overflows.capacity() * size_of::<(u32, i128)>()
             + self.thaw_globals.capacity() * size_of::<u32>()
+            + self.lax_refs.capacity() * size_of::<u32>()
             + self.thaw_lets.capacity() * size_of::<DeclId>()
             + self.thaw_consts.capacity() * size_of::<kiln_ast::ConstValueId>()
             + set(&self.provisional_set)
@@ -763,9 +780,12 @@ fn unsized_extent(
 /// [`Oven::ptr_add_op`] refused: no constant expression, but a fold goes on,
 /// trusting the index (clang `LValueDesignator::adjustIndex`, the `CCEDiag`
 /// `note_constexpr_unsized_array_indexed`). An access through the result still
-/// fails. Not memoized: the bound may come later.
+/// fails. Not memoized: the bound may come later. The strict evaluation of
+/// a static variable that is not folded again otherwise goes on too
+/// (`extension`), and its result is noted, not constant.
 #[cold]
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn unsized_add(
     types: &mut Types,
     mem: &Memory,
@@ -774,8 +794,9 @@ fn unsized_add(
     raw: u64,
     i: i128,
     elem: OTy,
+    extension: bool,
 ) -> Option<u64> {
-    if run.fold == 0 {
+    if run.fold == 0 && !extension {
         return None;
     }
     let (start, n, cur) = unsized_extent(types, mem, b, raw, elem)?;
@@ -786,8 +807,15 @@ fn unsized_add(
     let off = new.checked_mul(types.size(elem))?.checked_add(start)?;
     let off = u32::try_from(off).ok()?;
     run.impure += 1;
-    if run.fold == 1 {
-        run.rejected |= crate::FoldFlags::NON_CONSTANT_OP;
+    match run.fold {
+        0 => run.rejected |= crate::FoldFlags::FOLD_EXTENSION,
+        1 => run.rejected |= crate::FoldFlags::NON_CONSTANT_OP,
+        _ => {}
+    }
+    if extension {
+        // The second evaluation of a reference's initializer
+        // ([`Oven::refold_var_init`]) is a fold: a fold reads that value.
+        run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
     }
     Some(Ptr::with_off(raw, u64::from(off), n == Some(new)))
 }
@@ -1307,6 +1335,9 @@ impl Oven {
         self.run.silent = silent;
         self.run.fold = fold;
         (self.run.lax, self.mem.lax) = lax;
+        if !lax.0 {
+            self.forget_lax_refs();
+        }
         self.run.cev_warn = cev_warn;
         self.run.const_context = const_context;
         self.run.plain = plain;
@@ -3027,6 +3058,12 @@ impl Oven {
                 }
                 pc += 4;
             }
+            Op::Cce if aux == cce::UNSIZED => {
+                if self.run.lax {
+                    fail!(Fault::Trap(arg!(2) as u32));
+                }
+                pc += 4;
+            }
             Op::Cce => {
                 if self.run.fold == 0 {
                     fail!(Fault::Trap(arg!(2) as u32));
@@ -3263,10 +3300,13 @@ impl Oven {
             }
             // A call's result can depend on the evaluation context
             // (`__builtin_is_constant_evaluated` in a callee): the context
-            // is part of the key, with the plain bit (consteval blocks).
-            let func =
-                callee | u32::from(self.run.const_context) << 31 | u32::from(self.plain()) << 30;
-            let mut key = MemoKey { func, args: [0; MAX_ARGS] };
+            // is part of the key, with the plain bit (consteval blocks) and
+            // whether the call reports what its folds relied on.
+            let func_ctx = callee
+                | u32::from(self.run.const_context) << 31
+                | u32::from(self.plain()) << 30
+                | u32::from(self.run.keep_notes) << 29;
+            let mut key = MemoKey { func_ctx, args: [0; MAX_ARGS] };
             for (i, p) in f.params.iter().enumerate() {
                 key.args[i] = self.regs[nb + p.reg as usize];
             }
@@ -3688,7 +3728,8 @@ impl Oven {
         let raw = ptr as u64;
         let p = self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(ptr)).or_else(|f| {
             let i = Self::ptr_add_index(v, aux);
-            unsized_add(&mut self.types, &self.mem, &mut self.run, b, raw, i, elem).ok_or(f)
+            let ext = self.fold_float_ub;
+            unsized_add(&mut self.types, &self.mem, &mut self.run, b, raw, i, elem, ext).ok_or(f)
         })?;
         Ok(u128::from(p) | udesig::desig_bits(ptr))
     }
@@ -4214,7 +4255,7 @@ impl Oven {
     }
 
     /// A pointer into a variable that is an array of unknown bound here.
-    fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
+    pub(crate) fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
         self.alloc_any(Ptr::decode(raw)).is_some_and(|a| {
             self.types.kind(a.ty) == TyKind::Opaque
                 && matches!(

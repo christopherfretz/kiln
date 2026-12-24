@@ -51,6 +51,13 @@
 //! it drops the unused variables, whose recorded word `dynamic` is right,
 //! and records `early-static` for the others where `dynamic` is right. The
 //! two `*_extern` programs, whose variable is always emitted, are right.
+//!
+//! The `waiting_*` rows are objects of each kind of type that wait for the end
+//! of the unit, the `effect_*` rows what counts as a side effect, which keeps
+//! a variable from waiting, the `override_*` rows virtual members of class
+//! template specializations, the `array_later_*` rows reads of an array
+//! whose bound comes later, and the `mark_by_*` rows the ways to reach a
+//! function without naming it in an expression.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -400,6 +407,26 @@ fn reads_of_a_noted_reference() {
     }
 }
 
+/// A constant expression does not divide by zero, whatever a
+/// `__builtin_constant_p` beside the division answers.
+#[test]
+fn noted_values_in_constant_expressions() {
+    let dir = scratch::scratch("late_definition_init_noted");
+    let src = dir.join("a.cpp").to_str().unwrap().to_owned();
+    for text in [
+        "constexpr int c = __builtin_constant_p(1.0 / 0.0) + (1.0 / 0.0 > 1 ? 3 : 4);\n",
+        "constexpr int f(double x) {\n  int r = __builtin_constant_p(x / 0.0);\n  \
+         double y = x / 0.0;\n  return r + (y > 1);\n}\nconstexpr int d = f(1);\n",
+    ] {
+        std::fs::write(&src, text).unwrap();
+        for level in LEVELS {
+            let o = kiln(&[level, "-fsyntax-only", &src]).output().unwrap();
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert!(err.contains("must be initialized by a constant expression"), "{text}{err}");
+        }
+    }
+}
+
 /// The two members of `shared_init_two_members` share an initializer. A read
 /// of the first through an object, which is not constant-initialized, loads
 /// it as in clang; the second reads as its value.
@@ -422,36 +449,67 @@ fn reads_through_an_object() {
     }
 }
 
-/// The clang of each level inlines `g` and reads the constant `p` without a
-/// guard; either object file can give the program its `p`, so kiln's holds
-/// the constant too.
-#[test]
-fn linked_with_an_object_of_clang() {
-    let dir = scratch::scratch("late_definition_init_link");
+/// Links kiln's object of `a` with clang's of `b`, at each level, in both
+/// orders, and runs the program, which exits with `want`.
+fn linked(name: &str, a: &str, b: &str, want: i32) {
+    let dir = scratch::scratch(name);
     let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
-    let class = "constexpr int f();\nstruct P { int n; };\n\
-                 inline P *g() { static P p = P{f()}; return &p; }\n\
-                 constexpr int f() { return 10; }\n";
-    let (a, b, x) = (file("a.cpp"), file("b.cpp"), file("x"));
-    std::fs::write(&a, format!("{class}int side() {{ return 0; }}\nP *(*keep)() = g;\n")).unwrap();
-    std::fs::write(&b, format!("{class}int side();\nint main() {{ return g()->n + side(); }}\n"))
-        .unwrap();
+    let (a_src, b_src, x) = (file("a.cpp"), file("b.cpp"), file("x"));
+    std::fs::write(&a_src, a).unwrap();
+    std::fs::write(&b_src, b).unwrap();
     for (level, clang) in LEVELS.into_iter().zip(["clang++-22", "clang++-19"]) {
         if Command::new(clang).arg("--version").output().is_err() {
             eprintln!("skipping: {clang} not found");
             continue;
         }
         let (ours, theirs) = (file("a.o"), file("b.o"));
-        output(&[level, "-c", &a, "-o", &ours]);
+        output(&[level, "-O1", "-c", &a_src, "-o", &ours]);
         let ok = |args: &[&str]| {
             assert!(Command::new(clang).args(args).status().unwrap().success(), "{clang} {args:?}");
         };
-        ok(&["-O1", "-c", &b, "-o", &theirs]);
+        ok(&["-std=c++20", "-w", "-O1", "-c", &b_src, "-o", &theirs]);
         for order in [[&ours, &theirs], [&theirs, &ours]] {
             ok(&[order[0], order[1], "-o", &x]);
-            assert_eq!(Command::new(&x).status().unwrap().code(), Some(10), "{level} {order:?}");
+            let got = Command::new(&x).status().unwrap().code();
+            assert_eq!(got, Some(want), "{level} {order:?}");
         }
     }
+}
+
+/// The clang of each level inlines `g` and reads the constant `p` without a
+/// guard; either object file can give the program its `p`, so kiln's holds
+/// the constant too.
+#[test]
+fn linked_with_an_object_of_clang() {
+    let class = "constexpr int f();\nstruct P { int n; };\n\
+                 inline P *g() { static P p = P{f()}; return &p; }\n\
+                 constexpr int f() { return 10; }\n";
+    linked(
+        "late_definition_init_link",
+        &format!("{class}int side() {{ return 0; }}\nP *(*keep)() = g;\n"),
+        &format!("{class}int side();\nint main() {{ return g()->n + side(); }}\n"),
+        10,
+    );
+}
+
+/// The same for objects of other types that wait for the end of the unit:
+/// arrays of class objects, complex, atomic and vector scalars. Each way
+/// round: kiln's object only uses them, or has the `main` that reads them.
+#[test]
+fn waiting_objects_linked_with_an_object_of_clang() {
+    let header = "constexpr int f();\n\
+                  struct F { int d; constexpr F() : d(f()) {} };\n\
+                  typedef int V __attribute__((vector_size(16)));\n\
+                  inline F *g() { static F a[2]; return a; }\n\
+                  inline _Complex double *gz() { static _Complex double a = f(); return &a; }\n\
+                  inline int *ga() { static _Atomic int a = f(); return (int *)&a; }\n\
+                  inline V *gv() { static V a = {1, f()}; return &a; }\n\
+                  constexpr int f() { return 10; }\n\
+                  #define SUM (g()[1].d + (int)__real__ *gz() + *ga() + (*gv())[1])\n";
+    let uses = format!("{header}int use() {{ return SUM; }}\n");
+    let main = format!("{header}int use();\nint main() {{ return SUM + use(); }}\n");
+    linked("late_definition_init_link_uses", &uses, &main, 80);
+    linked("late_definition_init_link_main", &main, &uses, 80);
 }
 
 /// An initializer the walk gives up on has the mark: one with a reflection,

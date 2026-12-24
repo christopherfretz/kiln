@@ -334,6 +334,53 @@ fn decl_lambda(ast: &kiln_ast::Ast, mut e: ExprId) -> Option<ExprId> {
     }
 }
 
+/// Whether lvalue `e` is an element of an array of unknown bound, reached
+/// from the array itself (`a[i]`, `*(a + i)`) and not through a pointer or a
+/// reference: clang's `SubobjectDesignator::isMostDerivedAnUnsizedArray`.
+/// The bound counts as unknown where the expression was written, whatever
+/// completed the array since. A member of such an element (`a[1].x`) is none.
+/// Nor is a flexible array member's, whose decay has its own rule.
+fn unsized_element(ast: &kiln_ast::Ast, mut e: ExprId) -> bool {
+    let exprs = &ast.exprs;
+    // Whether `e` is the pointer to the element, not the element.
+    let mut pointer = false;
+    loop {
+        e = skip_parens(ast, e);
+        let n = exprs.get(e);
+        match n.kind() {
+            ExprKind::ArraySubscriptExpr if !pointer => {
+                let [a, b] = exprs.operands(e);
+                let a_is_ptr = ast.types.is_pointer(exprs.get(a).ty());
+                (e, pointer) = (if a_is_ptr { a } else { b }, true);
+            }
+            ExprKind::UnaryOperator if exprs.unary_op(e) == UnaryOp::Deref && !pointer => {
+                (e, pointer) = (exprs.operand(e), true);
+            }
+            ExprKind::UnaryOperator if exprs.unary_op(e) == UnaryOp::AddrOf && pointer => {
+                (e, pointer) = (exprs.operand(e), false);
+            }
+            ExprKind::BinaryOperator
+                if pointer && matches!(exprs.binary_op(e), BinaryOp::Add | BinaryOp::Sub) =>
+            {
+                let [a, b] = exprs.operands(e);
+                e = if ast.types.is_pointer(exprs.get(a).ty()) { a } else { b };
+            }
+            k if k.is_cast() => match exprs.cast_kind(e) {
+                CastKind::NoOp => e = exprs.operand(e),
+                CastKind::ArrayToPointerDecay if pointer => {
+                    let array = skip_parens(ast, exprs.operand(e));
+                    let ty = exprs.get(array).ty();
+                    return matches!(ast.types.canonical_view(ty), TypeView::IncompleteArray(_))
+                        && !(exprs.get(array).kind() == ExprKind::MemberExpr
+                            && ast.decls.field(exprs.decl(array)).is_some());
+                }
+                _ => return false,
+            },
+            _ => return false,
+        }
+    }
+}
+
 pub(crate) fn skip_parens(ast: &kiln_ast::Ast, mut e: ExprId) -> ExprId {
     loop {
         match ast.exprs.get(e).kind() {
@@ -1952,6 +1999,18 @@ impl<'a> Compiler<'a> {
         }
         self.trap_loc(at, msg.to_owned());
         true
+    }
+
+    /// Before a scalar is read from lvalue `op`: a lax fold has no value if
+    /// `op` is an element of an array of unknown bound itself
+    /// ([`unsized_element`]).
+    pub(crate) fn unsized_read(&mut self, op: ExprId) {
+        if unsized_element(self.b.ast(), op) {
+            let at = self.begin(op);
+            let msg = "read of element of array without known bound is not allowed in a constant expression";
+            let t = self.trap_index(at, msg.to_owned());
+            self.emit_loc(Op::Cce, cce::UNSIZED, &[0, 0, t], at);
+        }
     }
 
     fn reg(&mut self) -> u32 {
@@ -5891,6 +5950,7 @@ impl Compiler<'_> {
                         p
                     }
                 };
+                self.unsized_read(op);
                 let at = self.sites_len();
                 self.load(p, ty, ak::READ, op, dst);
                 let begin = self.begin(op);

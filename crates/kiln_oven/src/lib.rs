@@ -852,6 +852,9 @@ pub struct Oven {
     /// (`Oven::try_fold_checked`, `fold_rvalue_checked`,
     /// `fold_manifest_checked`; WP-3772).
     checking_next: bool,
+    /// That evaluation reports to a caller of a checked silent fold, not to
+    /// the compiler: [`vm::RunState::keep_notes`] (WP-5584).
+    keep_notes_next: bool,
     /// Whether any static global allocation carries [`mem::flags::UNVERIFIED_INIT`]
     /// from an unchecked `eval_var_init` and must be verified before a checked
     /// silent fold runs (transient; zero heap/push cost in normal compiles,
@@ -1093,6 +1096,7 @@ impl Oven {
             host: host::Host::default(),
             cxx_year: 2026,
             checking_next: false,
+            keep_notes_next: false,
             has_unverified_vars: false,
             last_rejected: FoldFlags::NONE,
             type_rej_cache: ((0, 0), FxHashMap::default()),
@@ -1900,10 +1904,12 @@ impl Oven {
         }
         let mark = self.trial_mark();
         let saved = std::mem::replace(&mut self.checking_next, true);
+        self.keep_notes_next = true;
         let host = self.host_enter(HostMode::Silent);
         let (r, c) = self.eval_ctx(bridge, e, None, true, false, true);
         self.host_leave(host);
         self.checking_next = saved;
+        self.keep_notes_next = false;
         let v = r.ok();
         if v.is_none() {
             self.reclaim_failed(mark);
@@ -2231,13 +2237,24 @@ impl Oven {
             None
         };
         let host = self.host_enter(HostMode::Speculative);
-        let (r, c) = self.eval_ctx(bridge, e, var, true, false, true);
+        self.run.noted_ref = false;
+        let (mut r, mut c) = self.eval_ctx(bridge, e, var, true, false, true);
+        // A reference that clang only notes: the initializer has a value if
+        // it has one with a lax read of the reference.
+        let mut noted = false;
+        if r.is_err() && !refolds && self.run.noted_ref {
+            (self.run.lax, self.mem.lax) = (true, true);
+            r = self.eval_ctx(bridge, e, var, true, false, true).0;
+            (self.run.lax, self.mem.lax) = (false, false);
+            noted = r.is_ok();
+            c.rejected |= FoldFlags::FOLD_EXTENSION;
+        }
         self.host_leave(host);
         if let Some(prev) = saved_checking {
             self.checking_next = prev;
         }
         self.last_rejected = c.rejected;
-        let noted = r.is_ok() && self.is_noted(c.rejected);
+        noted |= r.is_ok() && self.is_noted(c.rejected);
         let r = if noted { Err(EvalFailure::silent(FailKind::NotConstant)) } else { r };
         let folds = fallback && (refolds || noted);
         let r = match r {
@@ -2291,8 +2308,7 @@ impl Oven {
     ) -> Option<ConstValueId> {
         let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes);
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
-        self.fold_notes =
-            bridge.ast().exprs.get(e).kind() != kiln_ast::expr::ExprKind::InitListExpr;
+        self.fold_notes = !bridge.ast().is_emitted_by_element(e);
         // A lax read counts too, which only a checked run records.
         let checking = self.checking_next;
         self.checking_next |= self.fold_notes;
@@ -2689,7 +2705,9 @@ impl Oven {
         policy: FoldPolicy,
     ) -> Option<FoldValue> {
         let mark = self.trial_mark();
+        self.keep_notes_next = true;
         let (r, c) = self.eval_ctx(bridge, e, None, true, false, false);
+        self.keep_notes_next = false;
         let v = r.ok();
         if v.is_none() {
             self.reclaim_failed(mark);
@@ -2734,8 +2752,12 @@ impl Oven {
 
     /// Leaves the fold of a `__builtin_constant_p` conditional that began
     /// when nothing clang notes was relied on: clang's `FoldConstant` drops
-    /// the notes made in it, so what it relied on does not count.
+    /// the notes made in it, so what it relied on does not count. A checked
+    /// silent fold reports it all the same ([`vm::RunState::keep_notes`]).
     pub(crate) fn drop_fold_notes(&mut self) {
+        if self.run.keep_notes {
+            return;
+        }
         let keep = !self.noted_kinds().0;
         self.run.rejected = FoldFlags(self.run.rejected.0 & keep);
         self.mem.restore_rejected(self.mem.save_rejected() & keep);
@@ -2862,6 +2884,7 @@ impl Oven {
         self.run.potential = std::mem::take(&mut self.potential_next);
         self.run.contracts_off = std::mem::take(&mut self.contracts_off_next);
         self.run.checking = std::mem::take(&mut self.checking_next);
+        self.run.keep_notes = std::mem::take(&mut self.keep_notes_next);
         self.mem.set_checking(self.run.checking);
         self.run.rejected = FoldFlags::NONE;
         self.mem.clear_rejected();
@@ -2906,6 +2929,7 @@ impl Oven {
         self.run.plain = false;
         self.run.fold_outer = false;
         self.run.checking = false;
+        self.run.keep_notes = false;
         self.mem.set_checking(false);
         self.run.rejected = FoldFlags::NONE;
         self.mem.clear_rejected();
@@ -2981,6 +3005,7 @@ impl Oven {
             self.run.charge_var_init,
             self.run.var_limit,
             self.run.checking,
+            self.run.keep_notes,
             self.mem.check_mask,
             self.run.rejected,
         );
@@ -3011,6 +3036,7 @@ impl Oven {
         self.run.charge_var_init = false;
         self.run.var_limit = None;
         self.run.checking = std::mem::take(&mut self.checking_next);
+        self.run.keep_notes = std::mem::take(&mut self.keep_notes_next);
         self.mem.set_checking(self.run.checking);
         self.run.rejected = FoldFlags::NONE;
         self.mem.clear_rejected();
@@ -3066,6 +3092,7 @@ impl Oven {
             self.run.charge_var_init,
             self.run.var_limit,
             self.run.checking,
+            self.run.keep_notes,
             self.mem.check_mask,
             self.run.rejected,
         ) = run;
