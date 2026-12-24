@@ -21564,7 +21564,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   (`template <class T> constexpr T v = __is_trivially_copyable(Q<HT>);`, whatever the variable's type),
   or that reads an exception specification (`template <class U> constexpr int wv =
   __is_nothrow_constructible(U);`, for a plain class `X`, whatever the type of the variable that
-  reads `wv<X>`). A non-dependent member initializer of a class template's constructor (or of a
+  reads `wv<X>`). The exception specification of an explicit specialization
+  (`template <> struct Cs<long> { Cs(); };`) is not covered either (WP-5834) when it is read through a
+  concept (`concept NC = noexcept(U());` or `requires { { U() } noexcept; }`, read as `NC<Cs<long>>`),
+  through `__is_nothrow_constructible(Cs<long>)`, whatever the variable's type, or by
+  `noexcept(Cs<long>())` written directly in the initializer of a variable of type `int`; the direct
+  form in a variable of dependent type is charged.
+  A non-dependent member initializer of a class template's constructor (or of a
   constructor template) that is not instantiated yet when a key evaluates it is not covered either
   (WP-5866: `template <class V> struct Z { V i; constexpr Z() : i(wv<W>) {} };` read as `Z<int>().i` by an
   alias template or by a variable of type `int`; a variable of dependent type, a read in the body, and
@@ -22586,11 +22592,17 @@ Over-reporting is acceptable; under-reporting is a defect.
     constraint has no lookup and no substitution of its own to record,
     and a miss its check does make (an exception specification
     instantiated by `noexcept(U())` for `U = W<long>`) is the reader's own,
-    so the absent line hides nothing: for
-    `template <class U> concept NC = noexcept(U());` the reader of `NC<X>`
-    is complete, the reader of `NC<W<long>>` is charged, and
-    `concept NW = noexcept(W<U>())`, whose region names a template,
-    commits `sat:NW<long>` with its own miss (WP-5824). A `Constraint` region containing a would-be-dependent
+    not the absent key's: for
+    `template <class U> concept NC = noexcept(U());` over a plain class `X`,
+    which the reader's own row names, the reader of `NC<X>` is complete; the
+    reader of `NC<W<long>>` is charged when the check instantiates the
+    specification from the template; and `concept NW = noexcept(W<U>())`,
+    whose region names a template, commits `sat:NW<long>` with its own miss
+    (WP-5824). Known gap (WP-5834): when `W<long>` is an explicit
+    specialization, the check instantiates nothing and makes no miss, so the
+    reader of `NC<W<long>>` is `cert=1` although its value follows the
+    specialization's exception specification and no row or key names the
+    specialization (§18.14.11). A `Constraint` region containing a would-be-dependent
     entry cannot establish triviality. An unlinked delegation counts as
     unaccounted.
     Because a delegation target can be committed after its caller (for example

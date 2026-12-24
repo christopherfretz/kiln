@@ -7,14 +7,14 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 690  unswept:spec-replay 2
 written-rows-under-declared-performer=42
-extent-charges: a=368 b=303 c=278 d=454 e=69 f=15 g=3754 h=43 i=1485 j=80
-extent-drops: none=2063 blocked=530 repeat=46  by-decl: ns=2021 class=11 class-tmpl=28 fn=253 fn-tmpl=8 var=293 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
+extent-charges: a=368 b=305 c=278 d=454 e=69 f=15 g=3754 h=43 i=1487 j=80
+extent-drops: none=2065 blocked=530 repeat=46  by-decl: ns=2023 class=11 class-tmpl=28 fn=253 fn-tmpl=8 var=293 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=654 reason=20 cycle=0 dead=0
 operand-rows: made=3193 unkeyed=41 unattributed=0
 discarded-only: keys=524 roots=776 more=3 unplaced=3
-kind=alias keys=2215 complete=895 certified=869 no-account=0 rows=1620 unkeyed=14 failed=61 rejected=0 diverged=3
+kind=alias keys=2231 complete=909 certified=883 no-account=0 rows=1620 unkeyed=14 failed=61 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 1319  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 1321  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=561 complete=232 certified=221 no-account=0 rows=522 unkeyed=0
@@ -1217,6 +1217,8 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=p_crtp_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=q_cpartial_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=r_rec_A
+  kind=alias unaccounted=1 no-account=0 tus=1 template=s1::R4
+  kind=alias unaccounted=1 no-account=0 tus=1 template=s2::R4
   kind=alias unaccounted=1 no-account=0 tus=1 template=s_over_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=t_adl_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=t_ctor_req_A

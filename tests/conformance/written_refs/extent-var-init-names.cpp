@@ -7,8 +7,8 @@
 //
 // One namespace a row: `aNN` has no earlier use, `bNN` has one (`earlier`).
 // `R` reads the variable of type `T`, `Q` its twin of type `int`. The value
-// follows the exception specification of `Cl<long>`'s constructor, or of the
-// plain class `X`, which no row names.
+// follows an exception specification: that of `Cl<long>`'s constructor, which
+// no row names, or that of the plain class `X`.
 // Section 1: 01 to 09 vary the initializer of the named variable, 11 to 27
 // the way to name it. Section 2: a concept-id and a lambda over a plain class.
 // Section 3: the kinds of variable, and a concept as the reader.
@@ -16,8 +16,8 @@
 // Every `R`, `Q` and `C` of sections 1 to 4 is `cert=0`, with its own count.
 // Section 5: with nothing to charge the reader stays complete, after an
 // earlier use or not.
-// Section 6 is a known gap (WP-5834): a class-property trait over a plain
-// class, for a variable of type `int` too. The rows expect today's `cert=1`.
+// Section 6 is a known gap (WP-5834): a class-property trait, and what an
+// explicit specialization's `noexcept` decides. It expects today's `cert=1`.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-names.refs
@@ -876,3 +876,74 @@ template <class T> using R62 = I<v62<T>>;
 using r62 = R62<int>;
 static_assert(r51::n == 1 && r52::n == 1 && r53::n == 1 && r54::n == 2 && r55::n == 1);
 static_assert(q55::n == 1 && r61::n == 2 && r62::n == 2);
+
+// Known gap (WP-5834), one program in two versions, `s1` and `s2`. They differ
+// in the exception specification of the explicit specialization `Cl<long>`,
+// which no row or key names. The values differ (2 and 1), and every reader is
+// `cert=1` in both: through a concept (`R1`, `Q1`), a compound requirement
+// (`R2`, `Q2`), a trait (`R3`, `Q3`), and read directly by a variable of type
+// `int` (`Q4`). The direct read by a variable of type `T` is charged (`R4`).
+namespace s1 {
+template <class V> struct Cl { Cl() noexcept(sizeof(V) == 8); };
+template <> struct Cl<long> { Cl(); };
+template <class U> concept NC = noexcept(U());
+template <class U> concept NR = requires { { U() } noexcept; };
+template <class T> constexpr T v1 = NC<Cl<long>> ? 1 : 2;
+template <class T> using R1 = I<v1<T>>;
+using r1 = R1<int>;
+template <class T> constexpr int i1 = NC<Cl<long>> ? 1 : 2;
+template <class T> using Q1 = I<i1<T>>;
+using q1 = Q1<int>;
+template <class T> constexpr T v2 = NR<Cl<long>> ? 1 : 2;
+template <class T> using R2 = I<v2<T>>;
+using r2 = R2<int>;
+template <class T> constexpr int i2 = NR<Cl<long>> ? 1 : 2;
+template <class T> using Q2 = I<i2<T>>;
+using q2 = Q2<int>;
+template <class T> constexpr T v3 = __is_nothrow_constructible(Cl<long>) ? 1 : 2;
+template <class T> using R3 = I<v3<T>>;
+using r3 = R3<int>;
+template <class T> constexpr int i3 = __is_nothrow_constructible(Cl<long>) ? 1 : 2;
+template <class T> using Q3 = I<i3<T>>;
+using q3 = Q3<int>;
+template <class T> constexpr T v4 = noexcept(Cl<long>()) ? 1 : 2;
+template <class T> using R4 = I<v4<T>>;
+using r4 = R4<int>;
+template <class T> constexpr int i4 = noexcept(Cl<long>()) ? 1 : 2;
+template <class T> using Q4 = I<i4<T>>;
+using q4 = Q4<int>;
+static_assert(r1::n == 2 && r2::n == 2 && r3::n == 2 && r4::n == 2);
+static_assert(q1::n == 2 && q2::n == 2 && q3::n == 2 && q4::n == 2);
+}
+namespace s2 {
+template <class V> struct Cl { Cl() noexcept(sizeof(V) == 8); };
+template <> struct Cl<long> { Cl() noexcept; };
+template <class U> concept NC = noexcept(U());
+template <class U> concept NR = requires { { U() } noexcept; };
+template <class T> constexpr T v1 = NC<Cl<long>> ? 1 : 2;
+template <class T> using R1 = I<v1<T>>;
+using r1 = R1<int>;
+template <class T> constexpr int i1 = NC<Cl<long>> ? 1 : 2;
+template <class T> using Q1 = I<i1<T>>;
+using q1 = Q1<int>;
+template <class T> constexpr T v2 = NR<Cl<long>> ? 1 : 2;
+template <class T> using R2 = I<v2<T>>;
+using r2 = R2<int>;
+template <class T> constexpr int i2 = NR<Cl<long>> ? 1 : 2;
+template <class T> using Q2 = I<i2<T>>;
+using q2 = Q2<int>;
+template <class T> constexpr T v3 = __is_nothrow_constructible(Cl<long>) ? 1 : 2;
+template <class T> using R3 = I<v3<T>>;
+using r3 = R3<int>;
+template <class T> constexpr int i3 = __is_nothrow_constructible(Cl<long>) ? 1 : 2;
+template <class T> using Q3 = I<i3<T>>;
+using q3 = Q3<int>;
+template <class T> constexpr T v4 = noexcept(Cl<long>()) ? 1 : 2;
+template <class T> using R4 = I<v4<T>>;
+using r4 = R4<int>;
+template <class T> constexpr int i4 = noexcept(Cl<long>()) ? 1 : 2;
+template <class T> using Q4 = I<i4<T>>;
+using q4 = Q4<int>;
+static_assert(r1::n == 1 && r2::n == 1 && r3::n == 1 && r4::n == 1);
+static_assert(q1::n == 1 && q2::n == 1 && q3::n == 1 && q4::n == 1);
+}
