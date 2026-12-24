@@ -716,7 +716,7 @@ int main() {
         )
         .unwrap();
         for level in ["-fclang-compat=22", "-fclang-compat=19"] {
-            let base = ["-std=c++20", level, "-Wno-enum-alignment-changed", "-o", "t"];
+            let base = ["-std=c++20", level, "-o", "t"];
             ok(&d, &[&base[..], &["-include", "h.h", "t.cpp"]].concat());
             assert!(Command::new(d.join("t")).status().unwrap().success(), "{level} text");
             ok(&d, &["-std=c++20", level, "-x", "c++-header", "h.h", "-o", "h.pch"]);
