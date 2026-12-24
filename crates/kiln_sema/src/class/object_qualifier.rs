@@ -438,7 +438,7 @@ impl Sema<'_, '_> {
                     let t = &self.ast.types;
                     let is_index = |i| !t.is_pointer(self.ety(i)) && !t.is_array(self.ety(i));
                     let (array, index) = if is_index(a) { (b, a) } else { (a, b) };
-                    if t.is_dependent(self.ety(index)) {
+                    if !self.is_settled_index(index) {
                         return false;
                     }
                     array
@@ -448,13 +448,53 @@ impl Sema<'_, '_> {
                     None => return false,
                 },
                 ExprKind::MemberExpr
-                    if self.is_declared_with_type(ex.decl(e)) && self.is_member_of_current(e) =>
+                    if self.is_declared_with_type(ex.decl(e))
+                        && (self.is_member_of_current(e) || self.is_member_of_anonymous(e)) =>
                 {
                     ex.operand(e)
                 }
                 _ => return false,
             };
         }
+    }
+
+    /// Whether the member access `e` names a member of an anonymous union or
+    /// structure, which is a member of the class or block around it.
+    fn is_member_of_anonymous(&self, e: ExprId) -> bool {
+        let class = self.ast.types.as_record(self.ety(self.ast.exprs.operand(e)));
+        class.is_some_and(|c| self.ast.is_anonymous_record(c))
+    }
+
+    /// Whether the index `i` of an element has a type for clang that is not
+    /// `<dependent type>`. kiln has the type of some for which clang has not:
+    /// a member of a member class, a call of a member function, `auto`.
+    fn is_settled_index(&self, i: ExprId) -> bool {
+        let ex = &self.ast.exprs;
+        let t = &self.ast.types;
+        !t.is_dependent(self.ety(i))
+            && match ex.get(i).kind() {
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr | ExprKind::UnaryOperator => {
+                    self.is_settled_index(ex.operand(i))
+                }
+                ExprKind::BinaryOperator => {
+                    ex.operands(i).into_iter().all(|o| self.is_settled_index(o))
+                }
+                ExprKind::ConditionalOperator => {
+                    ex.cond_arms(i).into_iter().all(|o| self.is_settled_index(o))
+                }
+                ExprKind::MemberExpr => {
+                    !t.is_dependent(self.ety(ex.operand(i))) || self.is_member_of_current(i)
+                }
+                ExprKind::DeclRefExpr => self
+                    .ast
+                    .decls
+                    .var(ex.decl(i))
+                    .is_none_or(|v| v.spec.placeholder() == VarPlaceholder::None),
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr => false,
+                _ => true,
+            }
     }
 
     /// Whether `d` is a variable or data member whose type is not deduced and

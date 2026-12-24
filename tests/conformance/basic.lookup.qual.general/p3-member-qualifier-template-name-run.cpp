@@ -5,7 +5,7 @@
 //@ expect: run
 //@ stdout: 50 50 50 50 50
 //@ stdout: 51 52 53
-//@ stdout: 13 times 50
+//@ stdout: 15 times 50
 extern "C" int printf(const char *, ...);
 struct B2 { int m() { return 50; } };
 struct B3 { int n(int i) { return 50 + i; } };
@@ -54,12 +54,17 @@ template <class T> struct C : T {
   int auto_(C &c) { auto &d = c; return d->A::m(); }
   int decltype_(C &c) { decltype(c) d = c; return d->A::m(); }
   int element(C *c) { return c[sizeof(T) * 0 + T().zero()]->A::m(); }
+  struct I { int i; };
+  int index(C *c) { I i{0}; return c[i.i]->A::m(); }
+  int index_call(C *c) { return c[index_()]->A::m(); }
+  int index_() { return 0; }
   int sum(C *c) { return (*(c + 0))->A::m(); }
   int lambda(C &c) { return [&]() -> C & { return c; }()->A::m(); }
   int statement(C &c) { return __extension__({ c.self(); })->A::m(); }
   int all() {
     int v[] = {other({r}), parens({r}), call(), call_on(r), comma(r), conditional(r), address(r),
-               auto_(r), decltype_(r), element(this), sum(this), lambda(r), statement(r)};
+               auto_(r), decltype_(r), element(this), index(this), index_call(this), sum(this),
+               lambda(r), statement(r)};
     int n = 0;
     for (int i : v) n += i == 50;
     return n;
