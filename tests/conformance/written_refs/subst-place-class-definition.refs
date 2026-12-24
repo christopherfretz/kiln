@@ -81,7 +81,8 @@ keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> rows=
 keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> delegation=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
 keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> place=written:template@43:9
 keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> root[0]=is_constructible_impl<lib::P, lib::P>
-keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 skipped-at=34:54 reason=parameter-only
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 fail=sema_typename_nested_not_found at=34:42
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=tokenless:selected-ctor@28:28 in=mini::holder<lib::P>::holder<lib::P, void>@28:12

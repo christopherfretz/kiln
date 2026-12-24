@@ -74,11 +74,13 @@ keys  key=alias:C3@23:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:C3@23:26<char> place=written:template@27:12
 keys  key=alias:C3@23:26<char> made=tokenless:23:49  builtin-conversion -> (builtin) in=C3@23:26 spec=C3@23:26 how=builtin
 keys  key=alias:C3@23:26<char> root[0]=IC<long, lc::fc() + 0 * sizeof(char)>
-keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 skipped-at=late_charge_body_mod.cppm:4:58 reason=needs-failed-operand
 keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 fail=sema_undeclared_var_use at=late_charge_body_mod.cppm:4:54
 keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 place=written:expr@late_charge_body_mod.cppm:6:30
 keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 discarded-only=candidate:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0>@late_charge_body_mod.cppm:4:35 for=written:expr@late_charge_body_mod.cppm:6:30@late_charge_body_mod.cppm:6:30
-keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 rows=1 unaccounted=0 failed behind-failure=1 cert=1
+keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 skipped-at=late_charge_body_mod.cppm:11:58 reason=needs-failed-operand
 keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 fail=sema_undeclared_var_use at=late_charge_body_mod.cppm:11:54
 keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 place=written:expr@19:15
 keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 place=written:expr@late_charge_body_mod.cppm:13:30
