@@ -540,6 +540,7 @@ const FROM_A_BODY: &[Form] = &[
     ("auto g() -> auto { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
     ("auto *g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
     ("auto &g() { static int a[$E]; return a; }", "int u() { return g()[0]; }"),
+    ("int a[2];\nauto &g() { return (int (&)[$E])a; }", "int u() { return g()[0]; }"),
     ("decltype(auto) g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
     ("K auto g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
     ("K auto *g() { return (int (*)[$E])nullptr; }", "void *u() { return g(); }"),
