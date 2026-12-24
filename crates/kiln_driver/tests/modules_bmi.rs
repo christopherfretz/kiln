@@ -2143,6 +2143,221 @@ fn kind2_older_image_replays_capsule() {
     }
 }
 
+/// Writes the module file `from` again as `to`, as another build of kiln
+/// would have written it: only the stored build identity differs.
+fn as_another_build(d: &Path, from: &str, to: &str) {
+    use kiln_pp::bmi;
+    let mut c = bmi::read(&std::fs::read(d.join(from)).unwrap()).unwrap();
+    assert_eq!(Some(c.build.as_str()), kiln_driver::version::build_id(), "{from}");
+    c.build = "0".repeat(32);
+    std::fs::write(d.join(to), bmi::write(&c)).unwrap();
+}
+
+/// WP-5749: a module file another build of kiln wrote is refused whichever
+/// way it is found, with the compiler at the same path: named, on a
+/// prebuilt path, through the path another module file recorded, as a
+/// header unit and as the input; with a declaration image and with carried
+/// constants only.
+#[test]
+fn module_file_of_another_build_is_refused() {
+    let d = scratch("another-build");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    write("a.cppm", "export module a;\nexport inline constexpr int k = 7;\n");
+    write("b.cppm", "export module b;\nexport import a;\nexport constexpr int j = k + 1;\n");
+    write("hu.h", "inline constexpr int h = 5;\n");
+    write("ua.cpp", "import a;\nstatic_assert(k == 7);\n");
+    write("ub.cpp", "import b;\nstatic_assert(k + j == 15);\n");
+    write("uh.cpp", "import \"hu.h\";\nstatic_assert(h == 5);\n");
+    std::fs::create_dir(d.join("pre")).unwrap();
+    let mine = kiln_driver::version::build_id().expect("a test build knows its sources");
+    let refused = |args: &[&str], file: &str| {
+        let o = kiln(&d, args);
+        assert_eq!(o.code, 1, "{args:?}: {}", o.stderr);
+        let want = format!(
+            "fatal error: module file '{file}' was written by another build of kiln ({}); \
+             this is build {mine}: build the module file again\n",
+            "0".repeat(32)
+        );
+        assert!(o.stderr.contains(&want), "{args:?}: {}", o.stderr);
+        assert_eq!(o.stderr.matches("error: ").count(), 1, "{args:?}: {}", o.stderr);
+    };
+    for flags in [&["-fkiln-bmi-image"][..], &[]] {
+        let run = |rest: &[&str]| ok(&d, &[flags, rest].concat());
+        let with = |rest: &[&'static str]| [flags, rest].concat();
+        run(&["--precompile", "a.cppm", "-o", "a.pcm"]);
+        run(&["--precompile", "-fmodule-file=a=a.pcm", "b.cppm", "-o", "b.pcm"]);
+        run(&["-fmodule-header", "hu.h", "-o", "hu.pcm"]);
+        let named = with(&["-fsyntax-only", "-fmodule-file=a=a.pcm", "ua.cpp"]);
+        let through = with(&["-fsyntax-only", "-fmodule-file=b=b.pcm", "ub.cpp"]);
+        let prebuilt = with(&["-fsyntax-only", "-fprebuilt-module-path=pre", "ua.cpp"]);
+        let header = with(&["-fsyntax-only", "-fmodule-file=hu.pcm", "uh.cpp"]);
+        let input = with(&["-S", "-emit-llvm", "-o", "-", "a.pcm"]);
+        std::fs::copy(d.join("a.pcm"), d.join("pre/a.pcm")).unwrap();
+        for args in [&named, &through, &prebuilt, &header, &input] {
+            ok(&d, args);
+        }
+        as_another_build(&d, "a.pcm", "a.pcm");
+        as_another_build(&d, "hu.pcm", "hu.pcm");
+        as_another_build(&d, "pre/a.pcm", "pre/a.pcm");
+        refused(&named, "a.pcm");
+        refused(&through, "a.pcm");
+        refused(&prebuilt, "pre/a.pcm");
+        refused(&header, "hu.pcm");
+        refused(&input, "a.pcm");
+    }
+}
+
+/// WP-5749: the data kiln reads when it runs can be another at every run
+/// (`KILN_RESOURCE_DIR`, `-resource-dir`). A module file's text is read with
+/// its writer's predefined macros, so a kiln whose data gives others
+/// refuses it as another build's, with an image and without one, for every
+/// kind of file. The same data in another directory is the same, options
+/// that change macros are none of it, and another standard keeps its own
+/// message.
+#[test]
+fn module_file_of_other_predefined_macros_is_refused() {
+    let d = scratch("other-predefines");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    let target = "x86_64-unknown-linux-gnu";
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource/predefines");
+    for std in ["c++23", "c++26"] {
+        let name = format!("{target}.{std}.txt");
+        let text = std::fs::read_to_string(source.join(&name)).unwrap();
+        let older =
+            text.replace("__cpp_deleted_function 202403L", "__cpp_deleted_function 200000L");
+        assert_ne!(older, text);
+        for (dir, text) in [("new", &text), ("copy", &text), ("old", &older)] {
+            std::fs::create_dir_all(d.join(dir).join("predefines")).unwrap();
+            std::fs::write(d.join(dir).join("predefines").join(&name), text).unwrap();
+        }
+    }
+    let value = "__cpp_deleted_function >= 202403L ? 1 : 0";
+    write("m.cppm", &format!("export module m;\nexport constexpr int v = {value};\n"));
+    write("h.h", &format!("inline constexpr int v = {value};\n"));
+    for (name, v) in [("0", 0), ("1", 1)] {
+        write(&format!("u{name}.cpp"), &format!("import m;\nstatic_assert(v == {v});\n"));
+        write(&format!("h{name}.cpp"), &format!("import \"h.h\";\nstatic_assert(v == {v});\n"));
+    }
+    let target = format!("--target={target}");
+    let run = |dir: &str, args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(["-std=c++26", &target])
+            .args(args)
+            .env("KILN_RESOURCE_DIR", d.join(dir))
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }
+    };
+    let good = |dir: &str, args: &[&str]| {
+        let o = run(dir, args);
+        assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{dir} {args:?}");
+    };
+    let mine = kiln_driver::version::build_id().expect("a test build knows its sources");
+    let refused = |o: &Out, file: &str| {
+        assert_eq!(o.code, 1, "{file}: {}", o.stderr);
+        let start = format!(
+            "fatal error: module file '{file}' was written by another build of kiln \
+             ({mine}, predefined macros "
+        );
+        assert!(o.stderr.contains(&start), "{}", o.stderr);
+        let this = format!("); this is build {mine}, predefined macros ");
+        assert!(o.stderr.contains(&this), "{}", o.stderr);
+        assert_eq!(o.stderr.matches("error: ").count(), 1, "{}", o.stderr);
+    };
+    for image in [&["-fkiln-bmi-image"][..], &[]] {
+        let with = |rest: &[&str]| -> Vec<String> {
+            image.iter().chain(rest).map(|&a| a.to_owned()).collect()
+        };
+        let build = |dir: &str| {
+            let a = with(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+            good(dir, &a.iter().map(String::as_str).collect::<Vec<_>>());
+            let a = with(&["-fmodule-header", "h.h", "-o", "h.pcm"]);
+            good(dir, &a.iter().map(String::as_str).collect::<Vec<_>>());
+            let pcm = std::fs::read(d.join("m.pcm")).unwrap();
+            let c = kiln_pp::bmi::read(&pcm).unwrap();
+            let held = c.sections.iter().any(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE);
+            assert_eq!(held, !image.is_empty());
+        };
+        for (writer, same, other, v) in [("old", "old", "new", "0"), ("new", "copy", "old", "1")] {
+            build(writer);
+            let (u, h) = (format!("u{v}.cpp"), format!("h{v}.cpp"));
+            let named = with(&["-fsyntax-only", "-fmodule-file=m=m.pcm", &u]);
+            let header = with(&["-fsyntax-only", "-fmodule-file=h.pcm", &h]);
+            let input = with(&["-S", "-emit-llvm", "-o", "x.ll", "m.pcm"]);
+            for (args, file) in [(&named, "m.pcm"), (&header, "h.pcm"), (&input, "m.pcm")] {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                good(same, &args);
+                refused(&run(other, &args), file);
+                // The option instead of the variable.
+                refused(&run(same, &[&["-resource-dir", other], &args[..]].concat()), file);
+            }
+        }
+        // The data is the same, the macros are not.
+        build("new");
+        for option in ["-O2", "-DX=1", "-U__cpp_deleted_function", "-ffast-math", "-mavx2"] {
+            let quiet = "-Wno-builtin-macro-redefined";
+            let a = with(&[option, quiet, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u1.cpp"]);
+            good("copy", &a.iter().map(String::as_str).collect::<Vec<_>>());
+        }
+        for dir in ["new", "old"] {
+            let a = with(&["-std=c++23", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u1.cpp"]);
+            let o = run(dir, &a.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(o.code, 1, "{}", o.stderr);
+            assert!(o.stderr.contains("built with '-std=c++26'"), "{}", o.stderr);
+            assert!(!o.stderr.contains("another build"), "{}", o.stderr);
+        }
+    }
+}
+
+/// WP-5749: why another build's module file is refused, not replayed from
+/// its text with its results dropped: the text is preprocessed with what
+/// the writer recorded. An older value of a predefined macro and a lookup
+/// the writer did not record both answer wrongly, without a message.
+#[test]
+fn the_text_of_another_builds_module_file_is_not_enough() {
+    use kiln_pp::bmi;
+    let d = scratch("another-build-text");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    write("opt.h", "\n");
+    write(
+        "m.cppm",
+        "module;\n#if __has_include(\"opt.h\")\n#define HAS 1\n#else\n#define HAS 0\n#endif\n\
+         export module m;\nexport constexpr int macro = __cpp_constexpr >= 202306L;\n\
+         export constexpr int has = HAS;\n",
+    );
+    write("right.cpp", "import m;\nstatic_assert(macro == 1 && has == 1);\n");
+    write("macro.cpp", "import m;\nstatic_assert(macro == 0 && has == 1);\n");
+    write("lookup.cpp", "import m;\nstatic_assert(macro == 1 && has == 0);\n");
+    ok(&d, &["-std=c++26", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut c = bmi::read(&std::fs::read(d.join("m.pcm")).unwrap()).unwrap();
+    // The text and the logs alone.
+    c.sections.clear();
+    let import = |c: &bmi::Capsule, main: &str| {
+        std::fs::write(d.join("m.pcm"), bmi::write(c)).unwrap();
+        kiln(&d, &["-std=c++26", "-fsyntax-only", "-fmodule-file=m=m.pcm", main])
+    };
+    let mut older = c.clone();
+    let at = older.predefines.find("#define __cpp_constexpr ").unwrap();
+    let end = at + older.predefines[at..].find('\n').unwrap();
+    older.predefines.replace_range(at..end, "#define __cpp_constexpr 201907L");
+    let mut fewer = c.clone();
+    fewer.includes.clear();
+    for (c, main) in [(&c, "right.cpp"), (&older, "macro.cpp"), (&fewer, "lookup.cpp")] {
+        let o = import(c, main);
+        assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{main}");
+        let mut other = c.clone();
+        other.build = "0123456789ab".to_owned();
+        let o = import(&other, main);
+        assert_eq!(o.code, 1, "{main}: {}", o.stderr);
+        assert!(o.stderr.contains("written by another build of kiln"), "{main}: {}", o.stderr);
+    }
+}
+
 /// A damaged image section behind a valid checksum is the corrupt-file
 /// error (or, for a flip that still decodes, at worst a different
 /// module), never a panic.
