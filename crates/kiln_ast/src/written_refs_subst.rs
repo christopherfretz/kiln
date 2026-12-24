@@ -1064,8 +1064,9 @@ impl WrittenRefs {
     }
 
     /// The reliance graph [`Self::subst_certified`] propagates over: each
-    /// committed key's own verdict (its account is zero and every
-    /// delegation with no committed target is trivial), indexed by
+    /// committed key's own verdict (its account is zero, every delegation
+    /// with no committed target is trivial, and no link of it was dropped by
+    /// the head check: [`PlaceIncomplete::Misheaded`]), indexed by
     /// [`SubstKeyId::index`], with `relies(r, t)` called for every key `r`
     /// that relies on key `t` (a delegation, or an attempt at its
     /// selection place). A key is certified when no key it reaches,
@@ -1078,7 +1079,8 @@ impl WrittenRefs {
         let mut own = vec![false; self.subst.keys.len()];
         for (id, k) in self.subst_keys() {
             let i = id.index();
-            let mut ok = k.unaccounted() == Some(0);
+            let mut ok = k.unaccounted() == Some(0)
+                && self.subst.key_place_incomplete.get(&id) != Some(&PlaceIncomplete::Misheaded);
             for &d in self.subst_delegations(id) {
                 match self.subst_delegation_key(d) {
                     Some(t) => relies(i, t.index()),
@@ -1699,9 +1701,9 @@ impl WrittenRefs {
         }
     }
 
-    /// Records a link rejected because the linked row's location disagreed
-    /// with the performer's head location (`KILN_VERIFY_WRITTEN_REFS=1`;
-    /// §18.14.12), failing closed to [`PlaceIncomplete::Unplaced`].
+    /// Records a link dropped because the row's location disagreed with the
+    /// performer's head location (§18.14.12), failing closed to
+    /// [`PlaceIncomplete::Misheaded`].
     pub fn note_misheaded_attempt(
         &mut self,
         place: SelectionPlace,
@@ -1716,10 +1718,10 @@ impl WrittenRefs {
             return;
         }
         self.subst.misheaded_attempt_links.push((place, key, head, row_loc));
-        self.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+        self.note_place_incomplete(key, PlaceIncomplete::Misheaded);
     }
 
-    /// Links rejected by the verifier head check (`(place, key, head, row_loc)`).
+    /// Links dropped by the head check (`(place, key, head, row_loc)`).
     #[inline]
     pub fn misheaded_attempt_links(&self) -> &[(SelectionPlace, SubstKeyId, Loc, Loc)] {
         &self.subst.misheaded_attempt_links
@@ -1908,7 +1910,7 @@ impl WrittenRefs {
 
     /// Marks key `key` (any kind; WP-4981) as `PLACE_INCOMPLETE` with
     /// `reason` (§18.14.12, WP-4790), keeping the strongest severity
-    /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide <
+    /// (`Misheaded < Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide <
     /// ClassDefinition`)
     /// so an exemption never hides a stronger reason.
     pub fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
@@ -4231,14 +4233,14 @@ impl WrittenRefs {
         for (id, k) in self.subst_keys() {
             if let Some(reason) = self.subst_place_incomplete(id) {
                 if k.kind.is_selection_attempt() {
-                    counts[reason as usize] += 1;
+                    counts[reason.rank()] += 1;
                 } else if let Some(i) = SubstKind::ALL.iter().position(|&x| x == k.kind) {
-                    other[i][reason as usize] += 1;
+                    other[i][reason.rank()] += 1;
                 }
             }
         }
         for reason in PlaceIncomplete::ALL {
-            let n = counts[reason as usize];
+            let n = counts[reason.rank()];
             if n != 0 {
                 let label = reason.reason_spelling().unwrap_or("unplaced");
                 let _ = writeln!(out, "census-place-incomplete {label} {n}");
@@ -4246,7 +4248,7 @@ impl WrittenRefs {
         }
         for (kind, row) in SubstKind::ALL.into_iter().zip(&other) {
             for reason in PlaceIncomplete::ALL {
-                let n = row[reason as usize];
+                let n = row[reason.rank()];
                 if n != 0 {
                     let label = reason.reason_spelling().unwrap_or("unplaced");
                     let _ = writeln!(

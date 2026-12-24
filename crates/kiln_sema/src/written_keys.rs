@@ -4099,8 +4099,9 @@ impl Sema<'_, '_> {
 
     /// The checked sink in `kiln_sema` (WP-4790): routes solely by `a.home`,
     /// never reads `selection_home()`, checks the performer's head location
-    /// against the linked row under `KILN_VERIFY_WRITTEN_REFS=1`, and flags
-    /// keys with `performer.unswept_reason()` when `performer` carries no row.
+    /// against the linked row in every mode (so the table does not depend on
+    /// the verifier, WP-5067), and flags keys with
+    /// `performer.unswept_reason()` when `performer` carries no row.
     fn sink_attempt(&mut self, performer: Performer, a: NotedAttempt) {
         let place = performer.place();
         let owner = match a.home {
@@ -4151,8 +4152,12 @@ impl Sema<'_, '_> {
             self.note_unplaced_key(a.key, performer.unswept_reason());
             return;
         };
-        if self.key_scopes.verified_inst_patterns.is_some()
-            && self.is_attempt_key(a.key)
+        // The check is a second opinion only where the row was found without a
+        // position (by expression or declaration id). A row found by type and
+        // position (`typename A<T>::type` written twice) shares that position
+        // with its head: were the wrong occurrence chosen, both would be wrong
+        // together and the check would pass (WP-5067).
+        if self.is_attempt_key(a.key)
             && let Some(row_loc) =
                 self.ast.written_refs.selection_place_head_mismatch(place, performer.head())
         {
@@ -27391,8 +27396,11 @@ mod tests {
 
     /// Negative test: sinking an attempt through a `Performer` whose row
     /// location disagrees with `performer.head` records a misheaded link,
-    /// fails closed to `PlaceIncomplete::Unplaced`, and fails
-    /// `KILN_VERIFY_WRITTEN_REFS=1` with `"misheaded link"`.
+    /// fails closed to `PlaceIncomplete::Misheaded` and is never certified, in
+    /// every mode (so the table does not depend on the verifier, WP-5067), and
+    /// fails `KILN_VERIFY_WRITTEN_REFS=1` with `"misheaded link"`. A key with
+    /// the same account whose link agrees keeps its place and its certificate,
+    /// and no weaker reason noted later hides the dropped link.
     #[test]
     fn misheaded_link_fails_closed_and_fails_verifier() {
         use kiln_ast::QualType;
@@ -27403,76 +27411,107 @@ mod tests {
         };
         use kiln_source::Span;
 
-        with_diagnostics(|s, sink| {
-            s.set_verify_written_refs(true);
-            let f = s.diags.sm().add_virtual("mishead.cpp", "a b c".to_owned()).unwrap();
-            let lo = |off| s.diags.sm().loc(f, off);
-            let tu = s.ast.tu;
+        let mut tables = Vec::new();
+        for verify in [false, true] {
+            with_diagnostics(|s, sink| {
+                s.set_verify_written_refs(verify);
+                let f = s.diags.sm().add_virtual("mishead.cpp", "a b c".to_owned()).unwrap();
+                let lo = |off| s.diags.sm().loc(f, off);
+                let tu = s.ast.tu;
 
-            let row_loc = lo(0);
-            let wrong_head = lo(2);
-            let w0 = s
-                .ast
-                .written_refs
-                .push(WrittenRef {
-                    range: Span::new(lo(0), lo(1)),
-                    entity: Some(tu),
-                    found: None,
-                    enclosing: None,
-                    qualifier: RefQualifier::NONE,
-                    role: RefRole::Expr,
-                    flags: 0,
-                    extra_flags: 0,
-                    how: RefLookup::None,
-                })
-                .expect("written_refs on");
-            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
-            let k_mis = s
-                .ast
-                .written_refs
-                .commit_subst_with_account(
-                    SubstKind::Deduction,
-                    SubstOutcome::Rejected,
-                    tu,
-                    args,
-                    DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode(),
-                    &[],
-                    &[],
-                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
-                )
-                .expect("commit");
+                let row_loc = lo(0);
+                let wrong_head = lo(2);
+                let w0 = s
+                    .ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(lo(0), lo(1)),
+                        entity: Some(tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Expr,
+                        flags: 0,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("written_refs on");
+                let commit = |s: &mut Sema<'_, '_>, ty: QualType| {
+                    let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+                    s.ast
+                        .written_refs
+                        .commit_subst_with_account(
+                            SubstKind::Deduction,
+                            SubstOutcome::Rejected,
+                            tu,
+                            args,
+                            DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode(),
+                            &[],
+                            &[],
+                            SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                        )
+                        .expect("commit")
+                };
+                let k_mis = commit(s, QualType::INT);
+                let k_ok = commit(s, QualType::LONG);
+                let good = crate::performer::Performer::written_expr(w0, row_loc);
+                assert!(s.push_attempt_collector());
+                s.note_selection_attempt_key(k_ok);
+                let buf = s.pop_attempt_collector();
+                s.attach_selection_attempts(good, buf);
 
-            // Link `w0` (at offset 0) with a performer whose head is offset 2.
-            let misheaded = crate::performer::Performer::written_expr(w0, wrong_head);
-            assert!(s.push_attempt_collector());
-            s.note_selection_attempt_key(k_mis);
-            let buf = s.pop_attempt_collector();
-            s.attach_selection_attempts(misheaded, buf);
+                // Link `w0` (at offset 0) with a performer whose head is offset 2.
+                let misheaded = crate::performer::Performer::written_expr(w0, wrong_head);
+                assert!(s.push_attempt_collector());
+                s.note_selection_attempt_key(k_mis);
+                let buf = s.pop_attempt_collector();
+                s.attach_selection_attempts(misheaded, buf);
 
-            assert_eq!(
-                s.ast.written_refs.misheaded_attempt_links().len(),
-                1,
-                "expected 1 misheaded link recorded"
-            );
-            assert!(
-                s.ast.written_refs.subst_attempt_places(k_mis).is_empty(),
-                "misheaded link must not be attached"
-            );
-            assert_eq!(
-                s.ast.written_refs.subst_place_incomplete(k_mis),
-                Some(PlaceIncomplete::Unplaced),
-                "misheaded link must fail closed to Unplaced"
-            );
+                assert_eq!(
+                    s.ast.written_refs.misheaded_attempt_links().len(),
+                    1,
+                    "expected 1 misheaded link recorded"
+                );
+                assert!(
+                    s.ast.written_refs.subst_attempt_places(k_mis).is_empty(),
+                    "misheaded link must not be attached"
+                );
+                assert_eq!(
+                    s.ast.written_refs.subst_place_incomplete(k_mis),
+                    Some(PlaceIncomplete::Misheaded),
+                    "misheaded link must fail closed to Misheaded"
+                );
+                assert_eq!(s.ast.written_refs.subst_attempt_places(k_ok).len(), 1);
+                let cert = s.ast.written_refs.subst_certified(s.ast);
+                assert!(!cert[k_mis.index()], "a key with a dropped link is not certified");
+                assert!(cert[k_ok.index()], "the same account with its link is certified");
+                for weaker in PlaceIncomplete::ALL {
+                    s.ast.written_refs.note_place_incomplete(k_mis, weaker);
+                }
+                assert_eq!(
+                    s.ast.written_refs.subst_place_incomplete(k_mis),
+                    Some(PlaceIncomplete::Misheaded),
+                    "no other reason hides the dropped link"
+                );
+                tables.push((
+                    s.ast.written_refs.sorted_place_incomplete(),
+                    s.ast.written_refs.misheaded_attempt_links().len(),
+                    cert,
+                ));
 
-            s.report_written_ref_faults();
-            let diags = sink.take();
-            assert!(
-                diags.iter().any(|d| d.message.contains("misheaded link")),
-                "verifier must report 'misheaded link', got: {diags:?}"
-            );
-            assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].2, wrong_head);
-            assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].3, row_loc);
-        });
+                if verify {
+                    s.report_written_ref_faults();
+                    let diags = sink.take();
+                    assert!(
+                        diags.iter().any(|d| d.message.contains("misheaded link")),
+                        "verifier must report 'misheaded link', got: {diags:?}"
+                    );
+                }
+                assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].2, wrong_head);
+                assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].3, row_loc);
+            });
+        }
+        assert_eq!(tables[0], tables[1], "the table must not depend on the verifier");
     }
 
     /// WP-4981 / WP-5123 (spec/ast.md §18.14.12 "Places of the other key
@@ -27628,7 +27667,7 @@ mod tests {
             assert!(s.ast.written_refs.subst_attempt_places(k_token).is_empty());
             assert_eq!(
                 s.ast.written_refs.subst_place_incomplete(k_token),
-                Some(PlaceIncomplete::Unplaced)
+                Some(PlaceIncomplete::Misheaded)
             );
 
             // 2. Mutated performer copying `head` from the wrong row bypasses

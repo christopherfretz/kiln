@@ -392,8 +392,8 @@ pub struct SubstKeyOutcome {
 /// - [`Self::Unplaced`]: not `InOutcome`, and either carries its own
 ///   [`PlaceIncomplete`] mark (regardless of existing attachments), fails
 ///   closed with zero owners, or is reachable via `Produced` attachments from
-///   an `Unplaced` seed. When reached only by propagation, carries the minimum
-///   `PlaceIncomplete` discriminant among all reaching `Unplaced` seeds.
+///   an `Unplaced` seed. When reached only by propagation, carries the
+///   strongest `PlaceIncomplete` reason among all reaching `Unplaced` seeds.
 /// - [`Self::EvidenceOnly`]: everything else (attempt-only attachments without
 ///   `PlaceIncomplete`, keys reachable only through `Attempt` edges/holders,
 ///   and unreachable cycles without `PlaceIncomplete`).
@@ -507,10 +507,10 @@ impl SubstOutcomeIndex {
         }
 
         // Second pass (Unknown / Unplaced least fixed point, O(V + E)):
-        // Bucket non-InOutcome Unknown seeds by PlaceIncomplete discriminant
-        // and drain each bucket in ascending discriminant order so every
-        // reached non-InOutcome key receives the minimum reaching
-        // PlaceIncomplete discriminant without revisiting any edge.
+        // Bucket non-InOutcome Unknown seeds by PlaceIncomplete severity rank
+        // and drain each bucket in ascending rank order so every reached
+        // non-InOutcome key receives the strongest reaching PlaceIncomplete
+        // reason without revisiting any edge.
         let mut unknown_buckets: [Vec<SubstKeyId>; PlaceIncomplete::ALL.len()] =
             std::array::from_fn(|_| Vec::new());
         for (i, list) in raw_owners.iter().enumerate() {
@@ -522,15 +522,15 @@ impl SubstOutcomeIndex {
                 .subst_place_incomplete(id)
                 .or_else(|| list.is_empty().then_some(PlaceIncomplete::Unplaced));
             if let Some(pi) = seed_pi {
-                unknown_buckets[pi as usize].push(id);
+                unknown_buckets[pi.rank()].push(id);
             }
         }
         let mut reached_unknown: Vec<Option<PlaceIncomplete>> = vec![None; n];
-        for (disc, seeds) in unknown_buckets.into_iter().enumerate() {
+        for (rank, seeds) in unknown_buckets.into_iter().enumerate() {
             if seeds.is_empty() {
                 continue;
             }
-            let pi = PlaceIncomplete::ALL[disc];
+            let pi = PlaceIncomplete::ALL[rank];
             for seed in seeds {
                 if reached_unknown[seed.index()].is_none() {
                     reached_unknown[seed.index()] = Some(pi);

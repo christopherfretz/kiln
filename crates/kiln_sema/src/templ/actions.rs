@@ -549,6 +549,16 @@ impl Sema<'_, '_> {
                                         .then_some(f)
                                 });
                             let n = self.nns_component(None, ctx, spelled);
+                            // Without its own occurrence the component would
+                            // take the nearest other one (WP-5067).
+                            if self
+                                .ast
+                                .types
+                                .nns_flags(n)
+                                .intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                            {
+                                self.note_written_loc(WrittenKey::Nns(n), loc);
+                            }
                             (ctx, n)
                         },
                     );
@@ -565,6 +575,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let n = self.ast.types.nns(Nns::Identifier { prefix: None, name });
+        self.note_written_loc(WrittenKey::Nns(n), loc);
         Some(Ok((self.decltype_scope_marker(), n)))
     }
 
@@ -626,17 +637,21 @@ impl Sema<'_, '_> {
     /// `prefix X<args>::` where the template-id named type `ty` of
     /// template `tmpl` ([temp.res.general]/2): the current instantiation
     /// (its pattern, [temp.dep.type]/1), a dependent marker, or the
-    /// instantiated specialization ([temp.inst]/2).
+    /// instantiated specialization ([temp.inst]/2). `kw` is the component's
+    /// `template` keyword, if written, and `name_loc` the template's name.
     pub fn act_on_nested_name_template_id(
         &mut self,
         prefix: Option<NnsId>,
         tmpl: DeclId,
         ty: QualType,
-        template_kw: bool,
-        loc: Loc,
+        kw: Option<Loc>,
+        name_loc: Loc,
         require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
-        let n = self.ast.types.nns(Nns::Type { prefix, ty, template_kw });
+        // The component begins at its `template` keyword, if any (clang's
+        // last-qualifier-name location).
+        let loc = kw.unwrap_or(name_loc);
+        let n = self.ast.types.nns(Nns::Type { prefix, ty, template_kw: kw.is_some() });
         // A dependent `X<args>::` is completed at instantiation; its point
         // of instantiation is where the template-id was written (§5.8,
         // clang `RequireCompleteDeclContext`'s last qualifier name; clang
@@ -644,8 +659,10 @@ impl Sema<'_, '_> {
         if self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             let at = if self.clang_compat >= 22 { self.nns_start.unwrap_or(loc) } else { loc };
             self.note_written_loc(WrittenKey::Nns(n), at);
-            if at != loc && loc.is_valid() {
-                self.templ.nns_component_locs.insert((n, at), loc);
+            // The component's row is at its name, which is neither the
+            // specifier's begin nor the `template` keyword (WP-5067).
+            if at != name_loc && name_loc.is_valid() {
+                self.templ.nns_component_locs.insert((n, at), name_loc);
             }
         }
         if let Some(p) = self.current_instantiation(tmpl, ty) {

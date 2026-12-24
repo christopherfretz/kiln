@@ -1728,7 +1728,9 @@ impl Writer<'_, '_, '_> {
         }
         for kidx in parent_omitted {
             let r = incomplete.entry(kidx).or_insert(PlaceIncomplete::ParentOmitted as u8);
-            *r = (*r).min(PlaceIncomplete::ParentOmitted as u8);
+            // The stronger reason by severity, not by tag (`Misheaded`).
+            let old = PlaceIncomplete::from_u8_fail_closed(*r);
+            *r = old.min(PlaceIncomplete::ParentOmitted) as u8;
         }
         let mut incomplete: Vec<(u32, u8)> = incomplete.into_iter().collect();
         incomplete.sort_unstable_by_key(|&(k, _)| k);
@@ -8615,7 +8617,9 @@ mod tests {
     /// WP-5087: a key whose `Subst` parent is left out of the image (here
     /// the parent's row names a declaration the image does not carry)
     /// imports with `ParentOmitted`, never silently unplaced; a child whose
-    /// parent is carried keeps its place.
+    /// parent is carried keeps its place. A child with a dropped link keeps
+    /// `Misheaded`, which outranks the lost parent, and is not certified on
+    /// either side (WP-5067).
     #[test]
     #[allow(clippy::too_many_lines, reason = "producer, writer, encode and importer round trip")]
     fn a_key_whose_parent_is_left_out_imports_with_parent_omitted() {
@@ -8703,14 +8707,20 @@ mod tests {
         let sibling = sibling.unwrap();
         t.restore_selection_attempt_link(SelectionPlace::Subst(lost), orphan);
         t.restore_selection_attempt_link(SelectionPlace::Subst(kept), sibling);
+        let dropped = t.commit_subst(SubstKind::PartialMatch, ok, a, int, 0, &[], &[]).unwrap();
+        t.restore_selection_attempt_link(SelectionPlace::Subst(lost), dropped);
+        t.note_place_incomplete(dropped, PlaceIncomplete::Misheaded);
+        let cert = producer.ast.written_refs.subst_certified(&producer.ast);
+        assert!(!cert[dropped.index()]);
 
         let mut writer = Writer::new(&producer, main, false).unwrap();
         let mut st = super::super::Pass::default();
         writer.one(a, &mut st).unwrap();
         writer.refs_section().unwrap();
         let written = table(&mut writer.img);
-        assert_eq!(written.keys.len(), 3, "the parent with an uncarried row is left out");
+        assert_eq!(written.keys.len(), 4, "the parent with an uncarried row is left out");
         assert!(written.place_incomplete.contains(&(1, PlaceIncomplete::ParentOmitted as u8)));
+        assert!(written.place_incomplete.contains(&(3, PlaceIncomplete::Misheaded as u8)));
         (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
         let bytes = encode(&writer.img);
         assert!(decode(&bytes).is_ok());
@@ -8739,6 +8749,9 @@ mod tests {
         let sibling = ct.subst_key_of(SubstKind::PartialMatch, ca, long, 0).unwrap();
         assert_eq!(ct.subst_attempt_places(sibling), &[SelectionPlace::Subst(kept)]);
         assert_eq!(ct.subst_place_incomplete(sibling), None);
+        let dropped = ct.subst_key_of(SubstKind::PartialMatch, ca, int, 0).unwrap();
+        assert_eq!(ct.subst_place_incomplete(dropped), Some(PlaceIncomplete::Misheaded));
+        assert!(!ct.subst_certified(&consumer.ast)[dropped.index()]);
     }
 
     #[test]

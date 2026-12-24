@@ -48956,3 +48956,267 @@ template int use_dep<S>(int);
         }
     }
 }
+
+/// WP-5067 (spec/ast.md §18.14.12 "head agreement"): programs whose attempt
+/// was tried at a qualifier component written with `template`, or at the
+/// first component of a member access's qualifier that is also written
+/// elsewhere. `@` stands before each component a `PartialMatch` key must have
+/// a place at.
+const WP5067_PROGRAMS: [(&str, &str); 14] = [
+    (
+        "template keyword, member class template",
+        "template <class A> struct O2 {
+  template <class U, bool B = sizeof(A) == 1> struct W { typedef long type; };
+  template <class U> struct W<U, true> { typedef char type; };
+};
+template <class T> struct By { typedef typename O2<T>::template @W<int>::type type; };
+By<char> b1;
+",
+    ),
+    (
+        "template keyword, variable template",
+        "template <class...> using void_t = void;
+template <class T> struct C {
+  template <class U, class = void> struct X { static constexpr int v = 0; };
+  template <class U> struct X<U, void_t<typename U::t>> { static constexpr int v = 1; };
+};
+template <class T, class U> constexpr int all = C<T>::template @X<U>::v;
+inline int x = all<int, int>;
+",
+    ),
+    (
+        "template keyword, constraint satisfied",
+        "struct K { static constexpr bool k = true; };
+template <class O> struct M {
+  template <class T> struct c3 { static constexpr int n = 0; };
+  template <class T> requires (T::k) struct c3<T *> { static constexpr int n = 1; };
+};
+template <class M> constexpr int use() { return M::template @c3<K *>::n; }
+static_assert(use<M<int>>() == 1);
+",
+    ),
+    (
+        "template keyword, constraint not satisfied",
+        "struct K { static constexpr bool k = false; };
+template <class O> struct M {
+  template <class T> struct c3 { static constexpr int n = 0; };
+  template <class T> requires (T::k) struct c3<T *> { static constexpr int n = 1; };
+};
+template <class M> constexpr int use() { return M::template @c3<K *>::n; }
+static_assert(use<M<int>>() == 0);
+",
+    ),
+    (
+        "function, then through an object",
+        "template <class T, bool B = true> struct E;
+template <class T> struct E<T, true> { int g(); };
+template <class T> struct C : E<T> {
+  using eh = E<T>;
+  int f(C &x) { return @eh::g() + x.@eh::g(); }
+};
+template struct C<int>;
+",
+    ),
+    (
+        "through an object, then alone",
+        "template <class T, bool B = true> struct E;
+template <class T> struct E<T, true> { int g(); };
+template <class T> struct C : E<T> {
+  using eh = E<T>;
+  int f(C &x) { return x.@eh::g()+eh::g(); }
+};
+template struct C<int>;
+",
+    ),
+    (
+        "data member, then through an object",
+        "template <class T, bool B = true> struct E;
+template <class T> struct E<T, true> { int m; };
+template <class T> struct C : E<T> {
+  using eh = E<T>;
+  int f(C &x) { return @eh::m + x.@eh::m; }
+};
+template struct C<int>;
+",
+    ),
+    (
+        "data member, then through a pointer",
+        "template <class T, bool B = true> struct E;
+template <class T> struct E<T, true> { int m; };
+template <class T> struct C : E<T> {
+  using eh = E<T>;
+  int f(C *p) { return @eh::m + p->@eh::m; }
+};
+template struct C<int>;
+",
+    ),
+    (
+        "data member, then through this",
+        "template <class T, bool B = true> struct E;
+template <class T> struct E<T, true> { int m; };
+template <class T> struct C : E<T> {
+  using eh = E<T>;
+  int f() { return @eh::m + this->@eh::m; }
+};
+template struct C<int>;
+",
+    ),
+    (
+        "static member, then a function through an object",
+        "template <class T, bool B = true> struct E;
+template <class T> struct E<T, true> { static int s; int g(); };
+template <class T> struct C : E<T> {
+  using eh = E<T>;
+  int f(C &x) { return @eh::s + x.@eh::g(); }
+};
+template struct C<int>;
+",
+    ),
+    (
+        "member type, then through an object",
+        "template <class T, bool B = true> struct E;
+template <class T> struct E<T, true> { typedef int N; int m; };
+template <class T> struct C : E<T> {
+  using eh = E<T>;
+  int f(C &x) { return sizeof(typename eh::N) + x.@eh::m; }
+};
+template struct C<int>;
+",
+    ),
+    (
+        "statement, then through a parenthesized object",
+        "template <class T, bool B = true> struct E;
+template <class T> struct E<T, true> { int g(); };
+template <class T> struct C : E<T> {
+  using eh = E<T>;
+  int f() { @eh::g(); return (*this).@eh::g(); }
+};
+template struct C<int>;
+",
+    ),
+    (
+        "call arguments, alone and through an object",
+        "template <int N, class T, bool B = __is_empty(T)> struct H;
+template <int N, class T> struct H<N, T, true> { T &get(); };
+struct F {};
+void swap(F &, F &);
+template <class T> struct X : H<1, T> {
+  using ebo = H<1, T>;
+  void s(X &x) { swap(@ebo::get(), x.@ebo::get()); }
+};
+template struct X<F>;
+",
+    ),
+    (
+        "both causes in one expression",
+        "template <class T> struct O {
+  template <class U, bool B = true> struct E;
+  template <class U> struct E<U, true> { int m; };
+};
+template <class T> struct C : O<T>::template E<T> {
+  using eh = typename O<T>::template E<T>;
+  int f(C &x) { return @eh::m + x.@eh::m; }
+};
+template struct C<int>;
+",
+    ),
+];
+
+/// WP-5067: every program of [`WP5067_PROGRAMS`] has no refused link, a place
+/// at each marked component, and one and the same table with and without
+/// `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp5067_qualifier_component_places() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+
+    for (label, marked) in WP5067_PROGRAMS {
+        let mut src = String::new();
+        let mut want = Vec::new();
+        for (l, line) in marked.lines().enumerate() {
+            let mut col = 1;
+            for c in line.chars() {
+                if c == '@' {
+                    want.push(format!("@{}:{col}", l + 1));
+                } else {
+                    src.push(c);
+                    col += 1;
+                }
+            }
+            src.push('\n');
+        }
+        assert!(!want.is_empty(), "{label}: no marked component");
+        for compat in [19, 22] {
+            let [plain, verified] = [false, true].map(|verify| {
+                let (tu, _, dump) = parse_written_refs_checked("wp5067.cpp", &src, compat, verify);
+                let refs = &tu.ast.written_refs;
+                let at = format!("{label} compat {compat} verify={verify}:\n{dump}");
+                assert!(refs.misheaded_attempt_links().is_empty(), "{at}");
+                let mut partials = 0usize;
+                for (id, key) in refs.subst_keys() {
+                    if key.kind != SubstKind::PartialMatch {
+                        continue;
+                    }
+                    partials += 1;
+                    assert!(
+                        matches!(
+                            refs.subst_place_incomplete(id),
+                            None | Some(PlaceIncomplete::UnrecordedSelection)
+                        ),
+                        "{at}"
+                    );
+                }
+                assert_ne!(partials, 0, "{at}");
+                for w in &want {
+                    assert!(
+                        dump.lines().any(|l| {
+                            l.starts_with("keys  key=partial:")
+                                && l.contains(" place=spec-entry:")
+                                && l.contains(&format!("{w} in="))
+                        }),
+                        "no PartialMatch place {w} in {at}"
+                    );
+                }
+                dump
+            });
+            assert_eq!(plain, verified, "{label} compat {compat}: the table depends on the mode");
+        }
+    }
+}
+
+/// WP-5067: the satisfaction key of a constrained partial specialization
+/// chosen at `M::template c3<K *>::`, by outcome: its place and its account.
+#[test]
+fn wp5067_constrained_partial_satisfaction_key() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind, SubstOutcome};
+
+    for (label, src) in WP5067_PROGRAMS {
+        let want = match label {
+            "template keyword, constraint satisfied" => SubstOutcome::Substituted,
+            "template keyword, constraint not satisfied" => SubstOutcome::Unsatisfied,
+            _ => continue,
+        };
+        let src = src.replace('@', "");
+        for compat in [19, 22] {
+            for verify in [false, true] {
+                let (tu, _, dump) = parse_written_refs_checked("wp5067s.cpp", &src, compat, verify);
+                let refs = &tu.ast.written_refs;
+                let at = format!("{label} compat {compat} verify={verify}:\n{dump}");
+                let sat: Vec<_> =
+                    refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Satisfaction).collect();
+                let [(id, key)] = sat[..] else { panic!("one satisfaction key: {at}") };
+                assert_eq!(key.outcome, want, "{at}");
+                assert_eq!(
+                    refs.subst_place_incomplete(id),
+                    Some(PlaceIncomplete::UnsweptSpecReplay),
+                    "{at}"
+                );
+                assert!(
+                    dump.lines().any(|l| l.starts_with("keys  key=sat:")
+                        && l.contains(" unaccounted=0")
+                        && l.ends_with(" cert=1")),
+                    "{at}"
+                );
+            }
+        }
+    }
+}

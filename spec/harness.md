@@ -647,8 +647,8 @@ and prints the run's totals as `written-ref-keys-sweep census (files=N):
 of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
 `--shard`, in six shards on GitHub. The run fails (WP-4790, WP-4965):
 
-- in any run, on an `unplaced` key or an `unswept:*` reason the harness
-  does not know;
+- in any run, on an `unplaced` key, on a `misheaded` key (WP-5067) or on an
+  `unswept:*` reason the harness does not know;
 - in a run of tests under `tests/conformance` (sharded, filtered or not):
   on a total above the host architecture's ceiling in
   `tests/written_refs_census/unswept-ratchet.txt` (the section

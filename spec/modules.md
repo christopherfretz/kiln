@@ -5422,8 +5422,8 @@ a key of any kind (spec/ast.md §18.14.12). Each `place_incomplete` record is a
 `(key_idx:u32, reason:u8)` pair (`0 = Unplaced`, `1 = UnsweptTypeHead`,
 `2 = UnsweptSpecReplay`, `3 = UnsweptHook`, `4 = UnsweptAmbient`,
 `5 = UnrecordedSelection`, `6 = ConstEval`, `7 = DeductionGuide`,
-`8 = ClassDefinition` since version 190; any unknown reason byte fails closed
-to `Unplaced`), for a key of any kind since version 190.
+`8 = ClassDefinition` since version 190, `10 = Misheaded` since WP-5067; any
+unknown reason byte fails closed to `Unplaced`), for a key of any kind since version 190.
 The reader validates bounds, non-empty `keys_on`, strictly increasing sorted
 order with no duplicates, a key index in range (before version 190 an attempt
 key kind, `Deduction`/`PartialMatch`), and

@@ -798,6 +798,16 @@ mod tests {
         assert_eq!(t.subst_place_incomplete(k[7]), Some(PlaceIncomplete::ParentOmitted));
         assert_eq!(PlaceIncomplete::ParentOmitted.reason_spelling(), Some("parent-omitted"));
         assert_eq!(PlaceIncomplete::from_u8(9), Some(PlaceIncomplete::ParentOmitted));
+        // Every reason has its place in the severity order and its wire tag;
+        // `Misheaded` (tag 10) outranks all others (WP-5067).
+        for (rank, r) in PlaceIncomplete::ALL.into_iter().enumerate() {
+            assert_eq!(r.rank(), rank);
+            assert_eq!(PlaceIncomplete::from_u8(r as u8), Some(r));
+        }
+        assert_eq!(PlaceIncomplete::Misheaded as u8, 10);
+        assert_eq!(PlaceIncomplete::ALL.iter().min(), Some(&PlaceIncomplete::Misheaded));
+        assert_eq!(PlaceIncomplete::Misheaded.reason_spelling(), Some("misheaded"));
+        assert!(!PlaceIncomplete::Misheaded.is_exempt());
     }
 
     /// A cycle `ka <-> kb` where `ka` also reaches a construct through `kc`:

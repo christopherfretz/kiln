@@ -22905,7 +22905,13 @@ special-member, type-trait, and partial-specialization match attempts:
     `PatternNode` entries (`pattern_heads`) and dependent NNS component token
     locations (`Templates::nns_component_locs`) across PCH and BMI so
     replayed `Spec` / `SpecEntry` performers carry the exact pattern head
-    `Loc` without reading from any row. For dependent operator entries
+    `Loc` without reading from any row. A template-id component's row and
+    head are at the template's name, also when the component is written with
+    `template` (`O<T>::template W<int>::`), whose type is located at the
+    keyword (WP-5067). The first component of a member access's qualifier
+    (`x.eh::m`) has an occurrence of its own like every other component;
+    without one it would take the nearest other `eh::` (WP-5067). For
+    dependent operator entries
     (`PatternNode::Oper(e, slot)`), `push_written_dependent_oper` records the
     written operator token's start location in `pattern_heads` at parse time
     (including dependent calls, subscripts, `->`, unary/binary operators, and
@@ -23157,12 +23163,12 @@ special-member, type-trait, and partial-specialization match attempts:
   carries a per-key completeness mark read via
   `WrittenRefs::subst_place_incomplete(key) -> Option<PlaceIncomplete>` (and
   printed in the dump as `place=unplaced` or `place=unplaced reason=<reason>`).
-  `PlaceIncomplete` variants are ordered strictly by precedence (lower numeric
-  tag wins on merge; any unknown reason byte read from a PCH or BMI image fails
-  closed to `Unplaced`):
-  1. `Unplaced` (tag `0`, dump `place=unplaced`): no performer was open, a link
-     was rejected by the sink, or a head check failed (`"misheaded link"`).
-     Fails `KILN_VERIFY_WRITTEN_REFS=1`.
+  `PlaceIncomplete` variants are ordered strictly by precedence (on merge
+  `Misheaded` wins over every other reason, then the lower numeric tag; any
+  unknown reason byte read from a PCH or BMI image fails closed to
+  `Unplaced`):
+  1. `Unplaced` (tag `0`, dump `place=unplaced`): no performer was open, or a
+     link was rejected by the sink. Fails `KILN_VERIFY_WRITTEN_REFS=1`.
   2. `UnsweptTypeHead` (tag `1`, dump `place=unplaced reason=unswept:type-head`):
      a type-headed construct whose type specifier did not hand over a handle.
   3. `UnsweptSpecReplay` (tag `2`, dump `place=unplaced reason=unswept:spec-replay`):
@@ -23219,6 +23225,15 @@ special-member, type-trait, and partial-specialization match attempts:
      it drops the `Subst(outer)` link, and the importer when a `place_attempts`
      tag-`3` link names a parent key that did not import. The child's chain
      is cut, so it proves nothing (see "Nested attempts and made-by links").
+  11. `Misheaded` (tag `10`, dump `place=unplaced reason=misheaded`, WP-5067):
+     the head check refused a link of this attempt key, so one of its places
+     is missing from the list. It is set in every mode, so the keys do not
+     depend on `KILN_VERIFY_WRITTEN_REFS=1`, and it is the strongest reason: no
+     other reason noted before or after hides that a link was dropped. The key
+     is never certified (`subst_certified` is false and the dump prints
+     `cert=0`), whatever its account says and however many other places it
+     has. It is a producer defect, so it fails `KILN_VERIFY_WRITTEN_REFS=1`,
+     and the keys sweep fails on any count.
 
   Every `Deduction` or `PartialMatch` key where `subst_place_incomplete(key)`
   is `Some(_)` (carrying `PLACE_INCOMPLETE` for any reason — including
@@ -23271,7 +23286,7 @@ special-member, type-trait, and partial-specialization match attempts:
   `place=unplaced` (for `Unplaced`) or `place=unplaced reason=<reason>` (for
   `unswept:type-head`, `unswept:spec-replay`, `unswept:hook`,
   `unswept:ambient`, `unrecorded-selection`, `const-eval`,
-  `deduction-guide`, `class-definition`, or `parent-omitted`) when
+  `deduction-guide`, `class-definition`, `parent-omitted`, or `misheaded`) when
   `subst_place_incomplete(key)` is `Some(_)`. Since WP-5087 a key block also
   prints one `keys  key=<header> made=<row>` line per template-keyed row the
   key made (see "Nested attempts and made-by links"), after its places.
@@ -23281,7 +23296,7 @@ special-member, type-trait, and partial-specialization match attempts:
   (over `Deduction` and `PartialMatch` keys only), per kind and reason
   `census-subst-place-incomplete <kind> <reason> <count>` counts over the
   other kinds (WP-4981; reported by the keys sweep, not ratcheted, any
-  `unplaced` failing it),
+  `unplaced` or `misheaded` failing it),
   `census-written-rows-under-declared-performer <count>`, and (WP-5087)
   `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>`,
   `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`, and (WP-5107)
@@ -23305,10 +23320,16 @@ special-member, type-trait, and partial-specialization match attempts:
   `fault_no_boundary` test hook); (3) **head agreement**: whenever `sink_attempt`
   links a `Performer` with a concrete place, the linked row's location must
   equal `performer.head`; any mismatch records a `"misheaded link"`, refuses
-  the link, marks the key `PLACE_INCOMPLETE(Unplaced)`, and fails verification
+  the link and marks the key `PLACE_INCOMPLETE(Misheaded)`, in every mode
+  since WP-5067, and fails verification
   (a key of another kind than `Deduction` or `PartialMatch` is instead
-  refused with the performer's unswept reason in every mode, see "Places of
-  the other key kinds" below);
+  refused with the performer's unswept reason, also in every mode, see
+  "Places of the other key kinds" below). The check compares two independent
+  facts only when the row was found by an expression or a declaration. A row
+  found by its type and a position (a nested-name-specifier component, a
+  type name) takes its head from the same position, so the check cannot see
+  that the position itself is another occurrence of the same type: a wrong
+  choice there is a wrong place with no message (WP-5067);
   (4) zero dangling `expr_attempts` hand-overs at home exit or end-of-TU; and
   (5) completeness (every committed key, of every kind since WP-4981, has
   either at least one linked selection place with no `Unplaced` flag, or an
@@ -23345,8 +23366,8 @@ special-member, type-trait, and partial-specialization match attempts:
     site's attempts are only keys of other kinds, they are marked
     `unswept:hook` and no row is made (`shed_non_attempt_keys`). A key whose
     declared performer's row is not at the performer's head is refused with
-    the performer's unswept reason in every mode (an attempt is refused
-    `Unplaced` only under `KILN_VERIFY_WRITTEN_REFS=1`). A key that
+    the performer's unswept reason (an attempt is refused `Misheaded`), in
+    every mode. A key that
     closes in a home entered without a boundary while a collector of another
     home is open is `unswept:ambient`. Inside a template substitution with
     no collector and no performer, a key substituted while a class template's

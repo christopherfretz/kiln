@@ -3857,10 +3857,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         loc: Loc,
         require_complete: bool,
     ) -> Result<(DeclId, NnsId), ()> {
-        let template_kw = kw.is_some();
-        // The component begins at its `template` keyword, if any (clang's
-        // last-qualifier-name location).
-        let head = kw.unwrap_or(loc);
         let dep_prefix = qual.is_some_and(|(c, _)| self.s.is_dependent_ctx(c));
         let prefix_nns = qual.map(|q| q.1);
         Ok(match (class, qual) {
@@ -3883,14 +3879,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     return Err(());
                 };
                 self.s
-                    .act_on_nested_name_template_id(
-                        prefix_nns,
-                        d,
-                        ty,
-                        template_kw,
-                        head,
-                        require_complete,
-                    )
+                    .act_on_nested_name_template_id(prefix_nns, d, ty, kw, loc, require_complete)
                     .ok_or(())?
             }
             (_, Some((c, pn))) if dep_prefix || class == NameClass::Dependent => {
@@ -3903,14 +3892,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     loc,
                 );
                 self.s
-                    .act_on_nested_name_template_id(
-                        Some(pn),
-                        c,
-                        ty,
-                        template_kw,
-                        head,
-                        require_complete,
-                    )
+                    .act_on_nested_name_template_id(Some(pn), c, ty, kw, loc, require_complete)
                     .ok_or(())?
             }
             _ => {

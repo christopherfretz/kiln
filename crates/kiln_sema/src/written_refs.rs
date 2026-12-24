@@ -2980,10 +2980,11 @@ impl Sema<'_, '_> {
                     emit_err(
                         at,
                         format!(
-                            "key {} ({:?}, {:?}) is marked PLACE_INCOMPLETE (unplaced)",
+                            "key {} ({:?}, {:?}) is marked PLACE_INCOMPLETE ({})",
                             id.index(),
                             k.kind,
-                            k.outcome
+                            k.outcome,
+                            reason.reason_spelling().unwrap_or("unplaced")
                         ),
                     );
                 }

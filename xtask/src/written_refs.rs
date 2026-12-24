@@ -134,7 +134,7 @@ pub(crate) struct CensusReport {
     pub dependent_no_account_commits: u64,
     pub failed_run_no_remark: u64,
     /// Counts of `PLACE_INCOMPLETE` keys grouped by reason label
-    /// (`unplaced`, `unswept:*`, `unrecorded-selection`, `const-eval`, `deduction-guide`).
+    /// (`misheaded`, `unplaced`, `unswept:*`, `unrecorded-selection`, `const-eval`, `deduction-guide`).
     pub place_incomplete_by_reason: BTreeMap<String, u64>,
     /// Counts of `PLACE_INCOMPLETE` keys of another kind than an attempt
     /// (`Alias`, `DefaultArg`, `Satisfaction`, `NttpType`; WP-4981), grouped
@@ -204,6 +204,10 @@ const RATCHETED_PLACE_INCOMPLETE_REASONS: [&str; 5] = [
     "unrecorded-selection",
 ];
 
+/// `PLACE_INCOMPLETE` reason labels that are a defect in every run: a key
+/// without a place, and a link dropped by the head check (WP-5067).
+pub(crate) const DEFECT_PLACE_INCOMPLETE_REASONS: [&str; 2] = ["unplaced", "misheaded"];
+
 /// Committed per-suite ceilings for `unswept:*` and `unrecorded-selection`
 /// place-incomplete keys.
 ///
@@ -220,7 +224,7 @@ const RATCHETED_PLACE_INCOMPLETE_REASONS: [&str; 5] = [
 /// - A count may only stay equal or fall; rising above the ceiling fails.
 /// - An unlisted reason with observed count > 0 fails (implicit ceiling 0).
 /// - A listed reason with ceiling 0 fails (a kind that reaches zero must be removed).
-/// - Any observed `unplaced` key (> 0) always fails.
+/// - Any observed `unplaced` or `misheaded` key (> 0) always fails.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UnsweptRatchet {
     pub suites: BTreeMap<String, BTreeMap<String, u64>>,
@@ -336,9 +340,11 @@ impl UnsweptRatchet {
     }
 
     fn push_unplaced(suite: &str, rep: &CensusReport, errs: &mut Vec<String>) {
-        let unplaced = rep.place_incomplete_by_reason.get("unplaced").copied().unwrap_or(0);
-        if unplaced != 0 {
-            errs.push(format!("{suite}: observed {unplaced} `unplaced` key(s) (must be 0)"));
+        for reason in DEFECT_PLACE_INCOMPLETE_REASONS {
+            let n = rep.place_incomplete_by_reason.get(reason).copied().unwrap_or(0);
+            if n != 0 {
+                errs.push(format!("{suite}: observed {n} `{reason}` key(s) (must be 0)"));
+            }
         }
         errs.extend(unattributed_nested_errs(suite, rep));
     }
@@ -3149,6 +3155,12 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let perrs = parsed.check_suite("libstdcxx-cxx23", &unplaced);
         assert_eq!(perrs.len(), 1);
         assert!(perrs[0].contains("unplaced"));
+        // So does a link dropped by the head check (WP-5067).
+        let mut misheaded = rep.clone();
+        misheaded.place_incomplete_by_reason.insert("misheaded".to_owned(), 1);
+        let merrs = parsed.check_suite("libstdcxx-cxx23", &misheaded);
+        assert_eq!(merrs.len(), 1);
+        assert!(merrs[0].contains("misheaded"));
 
         // Listed kind reaching 0 fails full check (must be removed from ratchet)
         // while partial (sharded/filtered) check allows 0.

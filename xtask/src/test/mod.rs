@@ -840,7 +840,7 @@ fn resolve_gcc(
 /// The written-ref keys sweep's ratchet (spec/harness.md "Keys-sweep
 /// ratchet"): prints the census line into `text` and returns the
 /// failures. A run that swept nothing is not checked, unless it is the
-/// unsharded, unfiltered conformance run. `unplaced` must be 0 in any run;
+/// unsharded, unfiltered conformance run. `unplaced` and `misheaded` must be 0 in any run;
 /// a run under `tests/conformance` also checks the host architecture's
 /// suite ceilings in [`crate::written_refs::UNSWEPT_RATCHET_FILE`] (the
 /// whole suite only when unsharded and unfiltered, else as a partial run)
@@ -912,9 +912,13 @@ fn keys_sweep_ratchet(
         np[0], np[1], np[2], np[3], or[0], or[1], or[2]
     );
     // A non-attempt key kind (`Alias`, `DefaultArg`, `Satisfaction`,
-    // `NttpType`) left `unplaced` is a defect in every run (WP-4981).
+    // `NttpType`) left `unplaced` is a defect in every run (WP-4981), as is
+    // a link dropped by the head check (WP-5067).
     for (kind_reason, n) in &rep.subst_place_incomplete {
-        if kind_reason.ends_with(" unplaced") {
+        if crate::written_refs::DEFECT_PLACE_INCOMPLETE_REASONS
+            .iter()
+            .any(|r| kind_reason.split_once(' ').is_some_and(|(_, reason)| reason == *r))
+        {
             errs.push(format!(
                 "written-ref-keys-sweep: observed {n} `{kind_reason}` key(s) (must be 0)"
             ));
@@ -926,11 +930,13 @@ fn keys_sweep_ratchet(
         matches!(r.status, runner::Status::Fail | runner::Status::Error | runner::Status::Killed)
     });
     if !is_under_conf {
-        let unplaced = rep.place_incomplete_by_reason.get("unplaced").copied().unwrap_or(0);
-        if unplaced != 0 {
-            errs.push(format!(
-                "written-ref-keys-sweep: observed {unplaced} `unplaced` key(s) (must be 0)"
-            ));
+        for reason in crate::written_refs::DEFECT_PLACE_INCOMPLETE_REASONS {
+            let n = rep.place_incomplete_by_reason.get(reason).copied().unwrap_or(0);
+            if n != 0 {
+                errs.push(format!(
+                    "written-ref-keys-sweep: observed {n} `{reason}` key(s) (must be 0)"
+                ));
+            }
         }
         // A nested key with a cyclic or dead `Subst` chain, or a
         // template-keyed row with neither a maker nor a mark (WP-5087);

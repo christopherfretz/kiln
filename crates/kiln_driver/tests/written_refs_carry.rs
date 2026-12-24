@@ -20631,3 +20631,80 @@ export void noninline_check() {
         assert_eq!(bmi_rep.value, Some(true), "{compat}: BMI closure did not execute");
     }
 }
+
+/// WP-5067: the two `_M_swap` functions of libstdc++'s `<unordered_map>`
+/// (`_Hash_code_base` and `_Hashtable_base`), each of which writes one
+/// `_Hashtable_ebo_helper` alias alone and then in the qualifier of a member
+/// access. The partial's key has a place at both, and no link is refused.
+#[cfg(target_os = "linux")]
+fn libstdcxx_unordered_map_swap_places(class: &str, alias: &str) {
+    let d = scratch(&format!("wp5067-unordered-map{class}"));
+    std::fs::write(
+        d.join("t.cpp"),
+        "#include <unordered_map>\n\
+         typedef std::unordered_map<int, int> M;\n\
+         void f(M &a, M &b) { a.swap(b); }\n",
+    )
+    .unwrap();
+    for std in ["-std=c++20", "-std=c++23"] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out = kiln(
+                &d,
+                &[
+                    std,
+                    "-stdlib=libstdc++",
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "t.cpp",
+                ],
+            );
+            if out.stderr.contains("'unordered_map' file not found")
+                && std::env::var_os("KILN_REQUIRE_GCC").is_none()
+            {
+                eprintln!("Skipping {std} {compat}: libstdc++ headers are unavailable");
+                continue;
+            }
+            assert_eq!(out.code, 0, "{std} {compat}:\n{}", out.stderr);
+            // The written components, from the table's own rows.
+            let name = format!("  nns  '{alias}' ");
+            let home = format!(" in=std::__detail::{class}::_M_swap@");
+            let at: Vec<&str> = out
+                .stdout
+                .lines()
+                .filter(|l| l.contains(&name) && l.contains(&home) && !l.contains(" spec="))
+                .filter_map(|l| l.split_once('-').map(|(lo, _)| lo))
+                .collect();
+            assert_eq!(at.len(), 2, "{std} {compat}: {class}::_M_swap writes {alias} at {at:?}");
+            let keys: Vec<&str> = out
+                .stdout
+                .lines()
+                .filter(|l| {
+                    l.starts_with("keys  key=partial:std::__detail::_Hashtable_ebo_helper@")
+                })
+                .collect();
+            for at in at {
+                assert!(
+                    keys.iter().any(|l| l.contains(&format!(" place=spec-entry:nns@{at} in="))),
+                    "{std} {compat}: no place at {at} in\n{}",
+                    keys.join("\n")
+                );
+            }
+            assert!(!keys.iter().any(|l| l.ends_with(" place=unplaced")), "{}", keys.join("\n"));
+            assert!(!out.stdout.contains("reason=misheaded"), "{std} {compat}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn libstdcxx_hash_code_base_swap_places() {
+    libstdcxx_unordered_map_swap_places("_Hash_code_base", "__ebo_hash");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn libstdcxx_hashtable_base_swap_places() {
+    libstdcxx_unordered_map_swap_places("_Hashtable_base", "_EqualEBO");
+}

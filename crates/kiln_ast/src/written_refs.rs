@@ -2298,9 +2298,10 @@ struct SubstTable {
     /// mismatch or stale/invalid attempt home (transient, never carried;
     /// verified under `KILN_VERIFY_WRITTEN_REFS=1`).
     rejected_attempt_links: Vec<(Option<SelectionPlace>, SubstKeyId, AttemptOwner)>,
-    /// Links rejected by the sink because the linked row's location disagreed
-    /// with the performer's head location (transient, never carried;
-    /// verified under `KILN_VERIFY_WRITTEN_REFS=1`).
+    /// Links dropped by the sink, in every mode, because the row's location
+    /// disagreed with the performer's head location (transient, never
+    /// carried: the key's [`PlaceIncomplete::Misheaded`] is; reported under
+    /// `KILN_VERIFY_WRITTEN_REFS=1`).
     misheaded_attempt_links: Vec<(SelectionPlace, SubstKeyId, Loc, Loc)>,
     /// Unconsumed hand-over attempt keys left when a home ended (transient,
     /// never carried; verified under `KILN_VERIFY_WRITTEN_REFS=1`).
@@ -2780,14 +2781,15 @@ pub enum SelectionPlace {
 ///
 /// Any key with `PLACE_INCOMPLETE` (or with no linked place) proves nothing,
 /// and a difference in it is a real change. Ordered from strongest to weakest
-/// severity (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide`)
-/// so an exemption never masks a non-exempt placement failure, an unswept site,
-/// or an unrecorded-selection key.
+/// severity (`Misheaded < Unplaced < Unswept* < UnrecordedSelection < ConstEval <
+/// DeductionGuide`; [`Self::rank`], not the wire tag) so an exemption never
+/// masks a non-exempt placement failure, an unswept site, or an
+/// unrecorded-selection key.
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub enum PlaceIncomplete {
-    /// Non-exempt: a link was rejected by the sink owner check, was misheaded,
-    /// or reached no selection place. Fails `KILN_VERIFY_WRITTEN_REFS=1`.
+    /// Non-exempt: a link was rejected by the sink owner check, or reached no
+    /// selection place. Fails `KILN_VERIFY_WRITTEN_REFS=1`.
     Unplaced = 0,
     /// Unswept: a type-headed construct whose type specifier did not hand over its row.
     UnsweptTypeHead = 1,
@@ -2815,11 +2817,31 @@ pub enum PlaceIncomplete {
     /// left out of a module image or did not import: its chain of places
     /// is cut, so it proves nothing (§18.14.12, WP-5087).
     ParentOmitted = 9,
+    /// Non-exempt: an attempt's link was dropped because the row found for it
+    /// is not at the performer's own head token (§18.14.12, WP-5067). The key
+    /// is not certified ([`WrittenRefs::subst_certified`]). Outranks every
+    /// other reason, so that none of them hides the dropped link. Fails
+    /// `KILN_VERIFY_WRITTEN_REFS=1`.
+    Misheaded = 10,
+}
+
+impl PartialOrd for PlaceIncomplete {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PlaceIncomplete {
+    /// By severity, strongest first ([`Self::rank`]).
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank().cmp(&other.rank())
+    }
 }
 
 impl PlaceIncomplete {
-    /// All variants in severity order.
-    pub const ALL: [Self; 10] = [
+    /// All variants in severity order (`ALL[r.rank()] == r`).
+    pub const ALL: [Self; 11] = [
+        Self::Misheaded,
         Self::Unplaced,
         Self::UnsweptTypeHead,
         Self::UnsweptSpecReplay,
@@ -2831,6 +2853,17 @@ impl PlaceIncomplete {
         Self::ClassDefinition,
         Self::ParentOmitted,
     ];
+
+    /// The place of this reason in the severity order (0 the strongest): the
+    /// wire tag, except that [`Self::Misheaded`] comes before all others.
+    #[inline]
+    #[must_use]
+    pub const fn rank(self) -> usize {
+        match self {
+            Self::Misheaded => 0,
+            r => r as usize + 1,
+        }
+    }
 
     /// Decodes a wire discriminant from an image (`None` for unknown bytes).
     #[must_use]
@@ -2846,6 +2879,7 @@ impl PlaceIncomplete {
             7 => Some(Self::DeductionGuide),
             8 => Some(Self::ClassDefinition),
             9 => Some(Self::ParentOmitted),
+            10 => Some(Self::Misheaded),
             _ => None,
         }
     }
@@ -2862,11 +2896,11 @@ impl PlaceIncomplete {
     }
 
     /// True when this reason is accepted by `KILN_VERIFY_WRITTEN_REFS=1`
-    /// (everything except non-exempt [`Self::Unplaced`]).
+    /// (everything except [`Self::Unplaced`] and [`Self::Misheaded`]).
     #[inline]
     #[must_use]
     pub const fn is_exempt(self) -> bool {
-        !matches!(self, Self::Unplaced)
+        !matches!(self, Self::Unplaced | Self::Misheaded)
     }
 
     /// True when this reason is one of the four `unswept:*` site kinds.
@@ -2882,7 +2916,7 @@ impl PlaceIncomplete {
         )
     }
 
-    /// Optional dump `reason=<...>` suffix (`None` for non-exempt `Unplaced`).
+    /// Optional dump `reason=<...>` suffix (`None` for `Unplaced`).
     #[must_use]
     pub const fn reason_spelling(self) -> Option<&'static str> {
         match self {
@@ -2896,6 +2930,7 @@ impl PlaceIncomplete {
             Self::DeductionGuide => Some("deduction-guide"),
             Self::ClassDefinition => Some("class-definition"),
             Self::ParentOmitted => Some("parent-omitted"),
+            Self::Misheaded => Some("misheaded"),
         }
     }
 }
