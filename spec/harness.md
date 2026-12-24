@@ -2544,7 +2544,7 @@ the control (spec/landed/harness/WP-1148.md).
 manual / M4-gate check.
 
 `cargo xtask ci [--quick] [--oracle-only] [--step <steps>] [--shard K/N]
-[--unit-group <group>]` is the merge gate (`docs/AGENTS.md` rule 3). It
+[--unit-group <group>] [--guard-kiln <kiln++>] [--bless <reason>]` is the merge gate (`docs/AGENTS.md` rule 3). It
 runs, stopping at the first failing step:
 
 0. five in-process lints, each listing every problem it finds:
@@ -2684,6 +2684,24 @@ if the first fails, so one cannot hide the other:
    x86_64-gated test or an architecture-dependent count) meets only the
    `x86_64` suite ceilings. Selected by
    `--step kiln`, takes the same `--shard`; `--oracle-only` skips it.
+
+`--step oven-guard` (WP-5867, `xtask/src/oven_guard.rs`) is no part of a
+`ci` without `--step`: it needs valgrind and a second, optimized build. It
+runs eight `bench/oven` programs (`oven_guard::PROGRAMS`) with a `release`
+`kiln++` under callgrind and compares the instruction count of the process
+and the Oven's `peak-arena` with
+`bench/baselines/oven-guard-<arch>.txt`; a figure more than 1 % above or
+below the recorded one fails, as do a program without a row, a row without
+a program, a program that does not compile, a missing valgrind and a
+`--guard-kiln` binary whose `kiln-build-profile=` text (`kiln_driver`'s
+`src/main.rs`) names another profile or is missing. An architecture
+without a file passes with a warning and prints the file it would record.
+The `kiln++` it measures is kept in `<target>/oven-guard` under the hash of
+the compiler's sources, the profile and rustc, and built only when that
+changes. `--bless "<reason>"` records the figures and appends the reason to
+the file's history; it is a usage error (exit 2) without a reason, beside
+another step, or with `CI` set. What to do about a failure is in
+docs/VALIDATION.md "Constant-evaluation guard".
 
 `ci` then prints one line per corpus run, `xtask ci: corpus (<run>): <line>`,
 where `<line>` is the run's summary line ("Output"), `skipped (<reason>)`, or

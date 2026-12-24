@@ -1093,6 +1093,81 @@ instructions with the flag off, measured on `bench/frontend` and small
 are in spec/codegen.md §5.5 "Cost", WP-1586). It is re-measured by hand
 whenever kind 2's hash changes.
 
+### Constant-evaluation guard
+
+`cargo xtask ci --step oven-guard` (WP-5867) fails when constant
+evaluation gets more than 1 % more expensive. `cargo xtask bench` judges
+times, at 5 %, and runs by hand; a change to the interpreter loop
+(`crates/kiln_oven/src/vm.rs`) can cost every program a few percent
+without failing anything else. The step runs eight `bench/oven` programs
+that include no header under callgrind and compares instruction counts and
+the Oven's own peak memory with `bench/baselines/oven-guard-<arch>.txt`.
+Counts do not depend on the load of the host, so one run is enough.
+Seven of the eight carry the gate; `builtins-strlen` is compared too, but a
+loss in the interpreter loop moves it by little more than the margin, and
+the printed table says so.
+
+- **It failed above the ceiling.** Run the step on the parent commit too.
+  If the cost is real, find it with `valgrind --tool=callgrind` and
+  `callgrind_annotate` on the program named. If it is meant, record it with
+  `cargo xtask ci --step oven-guard --bless "<reason>"` in the same pull
+  request; the reason becomes a line of the file's history.
+- **It failed below the lower bound.** The change is a gain. Lower the
+  baseline in the same pull request, with the same command: a ceiling that
+  is not lowered no longer notices the next loss.
+- **The runner moved, not the compiler.** The step prints its valgrind,
+  glibc, rustc, processor and glibc tunables, and marks each that differs
+  from the recorded one with `CHANGED`. All programs moving by about the
+  same amount beside such a mark points to the runner; the parent commit
+  then fails the same way, and the baseline is recorded again with that as
+  the reason.
+
+#### Drift from earlier changes
+
+The step can fail on a change that cost little or nothing itself, because
+several earlier ones each lost less than 1 % and the sum crossed the
+ceiling. The parent commit then fails too, or is close to the ceiling, with
+no line marked `CHANGED`. That pull request does not re-record on its own
+account: `--bless` would turn a real loss into the new baseline, and the
+last to arrive would have signed for it.
+
+1. Find the last record: `git log -1 --format=%h --
+   bench/baselines/oven-guard-<arch>.txt`.
+2. List the merges since then that touch the compiler: `git log
+   --first-parent --oneline <record>..HEAD -- crates resource Cargo.toml
+   Cargo.lock rust-toolchain.toml`.
+3. For each, and for its parent where that is not on the list, build the
+   compiler in a worktree of that commit (`cargo build --release -p
+   kiln_driver --bin kiln`) and measure it from the failing head, with the
+   same programs and baseline: `cargo xtask ci --step oven-guard
+   --guard-kiln <that worktree's target>/release/kiln`. The counts of two
+   neighbours give what the later one cost. With a long list, measure the
+   middle first. A commit from before WP-5867 is refused: its binary does
+   not name its profile.
+4. Put the commits with their figures into the pull request. The
+   maintainer who lands it decides: record the sum, with those commits as
+   the reason, or send one of them back.
+
+The baseline has one line per program, so two heads that both re-record
+edit the same lines. A head that re-records merges `main` first. If the
+file conflicts, it takes `main`'s version whole and runs `--bless` again,
+which keeps `main`'s history lines and adds its own.
+
+The step builds `kiln++` in the `release` profile and refuses a binary of
+any other: the change it was made for cost the eight programs 1 to 6 % in
+`release`, showed nothing in `dev` and looked like a small gain in
+`harness`. It fails when valgrind is missing. On an architecture
+without a recorded file it passes with a warning and prints the file to
+commit.
+
+A `cargo xtask ci` without `--step` does not run it and says so: it guards
+only where a job names it.
+
+What it does not see: a loss in evaluator paths the eight programs do not
+run (the native `char_traits` and `min`/`max` paths, some builtins), one
+that needs `-fclang-compat=19`, written-reference keys or a precompiled
+header, and memory outside the abstract memory of the evaluation.
+
 ## Release candidates
 
 Every tag is preceded by the release gate: the release archive, both

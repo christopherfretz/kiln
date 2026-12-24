@@ -5,7 +5,7 @@
 //! to the release candidate's commit, version and `kiln++`.
 
 mod manifest;
-mod record;
+pub mod record;
 #[cfg(test)]
 mod tests;
 

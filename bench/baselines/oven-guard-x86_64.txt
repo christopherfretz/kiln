@@ -1,0 +1,18 @@
+# Baseline of `cargo xtask ci --step oven-guard` (docs/VALIDATION.md
+# "Constant-evaluation guard"). Written by
+# `cargo xtask ci --step oven-guard --bless "<reason>"`; do not edit by hand.
+setup profile: release
+setup valgrind: valgrind-3.24.0
+setup glibc: glibc 2.41
+setup rustc: rustc 1.95.0 (59807616e 2026-04-14)
+setup cpu: AMD EPYC 9555P 64-Core Processor
+setup tunables: glibc.cpu.x86_rep_movsb_threshold=1000000000:glibc.cpu.x86_rep_stosb_threshold=1000000000
+program table-nohdr: instructions 902704602 peak-bytes 65536
+program virtual-dispatch: instructions 268639026 peak-bytes 2176
+program churn-tree: instructions 476623070 peak-bytes 98280
+program soa: instructions 1251787654 peak-bytes 73736
+program trial-rollback: instructions 776674740 peak-bytes 320
+program builtins-strlen: instructions 88726300 peak-bytes 2048
+program ops-mix: instructions 489170668 peak-bytes 256
+program reflect-nohdr: instructions 218956558 peak-bytes 29
+history: 2026-12-24 first record

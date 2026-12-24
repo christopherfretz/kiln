@@ -20,6 +20,7 @@
 //!   the git work tree (a source archive unpacked inside some other
 //!   repository must not take that repository's commit). Without git, or
 //!   outside a work tree, nothing is recorded and the build goes on.
+//! - Records the cargo profile as `KILN_BUILD_PROFILE`, for `src/main.rs`.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
@@ -30,6 +31,7 @@ fn main() {
     #[cfg(unix)]
     link_kilnpp();
     git_sha();
+    build_profile();
 }
 
 #[cfg(unix)]
@@ -51,6 +53,15 @@ fn link_kilnpp() {
             let _ = std::os::unix::fs::symlink("kiln", &link);
         }
     }
+}
+
+/// The profile's name is the directory cargo builds it in (`debug` for
+/// `dev`): cargo tells a build script only `debug` or `release`.
+fn build_profile() {
+    let out = std::env::var_os("OUT_DIR").map(PathBuf::from).unwrap_or_default();
+    // <target>/<profile>/build/kiln_driver-<hash>/out
+    let name = out.ancestors().nth(3).and_then(Path::file_name).unwrap_or_default();
+    println!("cargo:rustc-env=KILN_BUILD_PROFILE={}", name.to_string_lossy());
 }
 
 /// A short commit id: 7 to 40 hex digits.

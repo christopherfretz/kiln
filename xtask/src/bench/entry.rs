@@ -345,6 +345,12 @@ fn canonical(p: &Path) -> Result<PathBuf, String> {
 /// "Reflection shapes").
 const EXPLICIT_ONLY: &[&str] = &["reflect"];
 
+/// Files of `bench/oven` that a walk leaves out, so they too run only when
+/// named: programs of `ci --step oven-guard` (`crate::oven_guard`) that no
+/// clang compiles (reflection; exceptions in constant evaluation), which
+/// would fail a run with `--compare-with clang++-22`.
+const EXPLICIT_ONLY_OVEN: &[&str] = &["ops-mix.cpp", "reflect-nohdr.cpp"];
+
 fn walk(bench_root: &Path, dir: &Path, all: bool, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
     entries.sort_by_key(fs::DirEntry::file_name);
@@ -362,7 +368,9 @@ fn walk(bench_root: &Path, dir: &Path, all: bool, out: &mut Vec<PathBuf>) -> std
             if !reserved && !skipped && name != "Inputs" {
                 walk(bench_root, &path, false, out)?;
             }
-        } else if path.extension().is_some_and(|x| x == "cpp") {
+        } else if path.extension().is_some_and(|x| x == "cpp")
+            && !(dir == bench_root.join("oven") && EXPLICIT_ONLY_OVEN.contains(&name.as_ref()))
+        {
             out.push(path);
         }
     }
@@ -383,6 +391,24 @@ pub fn source_hash(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The two guard programs clang does not compile run only when named.
+    #[test]
+    fn a_walk_leaves_out_the_guard_programs() {
+        let root = crate::util::repo_root();
+        let bench = root.join("bench");
+        let ids = |input: &str| -> Vec<String> {
+            let found = discover(&root, &bench, &[bench.join(input)], None).unwrap();
+            found.into_iter().map(|e| e.id).collect()
+        };
+        for walked in ["", "oven"] {
+            let ids = ids(walked);
+            assert!(ids.iter().any(|i| i == "oven/soa"), "{ids:?}");
+            assert!(!ids.iter().any(|i| i == "oven/ops-mix" || i == "oven/reflect-nohdr"));
+        }
+        assert_eq!(ids("oven/ops-mix.cpp"), ["oven/ops-mix"]);
+        assert!(EXPLICIT_ONLY_OVEN.iter().all(|f| bench.join("oven").join(f).is_file()));
+    }
 
     fn errs(src: &str) -> Vec<String> {
         parse_spec(src).expect_err("expected errors").into_iter().map(|e| e.to_string()).collect()
