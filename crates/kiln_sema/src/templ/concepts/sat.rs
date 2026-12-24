@@ -113,6 +113,9 @@ impl Sema<'_, '_> {
             let sat = s.satisfy(c, &[e], &levels, args, loc, Some(key));
             s.inst.concepts.checking.pop();
             let hard_err = !sat.ok && sat.records.is_empty();
+            if sat.ok {
+                s.note_formed_owner(c, args, loc);
+            }
             let id = s.inst.concepts.push(sat);
             // Clang 22 caches hard-error satisfaction once a diagnostic was
             // printed; clang 19 re-checks on each use. Never cache a hard error

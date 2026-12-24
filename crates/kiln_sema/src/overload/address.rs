@@ -641,6 +641,7 @@ impl Sema<'_, '_> {
             .arg_list_flags(explicit)
             .intersects(kiln_ast::types::TypeFlags::DEPENDENT_INSTANTIATION)
         {
+            self.count_unresolved_template_id(explicit, self.ast.exprs.get(ule).loc());
             return (None, false);
         }
         let loc = self.ast.exprs.get(ule).loc();

@@ -42,6 +42,7 @@ mod search;
 #[path = "written_refs_selcov.rs"]
 mod selcov;
 pub use selcov::instantiation::{InstantiationStatus, InstantiationUnknown, InstantiationVerdict};
+pub use selcov::requires::{shape_alias_uses, shape_arg_list};
 pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,

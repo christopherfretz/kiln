@@ -2030,7 +2030,10 @@ impl Substituter<'_, '_, '_> {
             .and_then(|x| x.qualifier)
             .or_else(|| self.sema.ovl.members.get(&e).and_then(|m| m.nns));
         let qual = match q {
-            Some(q) => Some(self.member_qualifier(e, q, base, arrow, loc)?),
+            Some(q) => {
+                self.sema.count_member_qualifier(q, orig_base, base, arrow, loc);
+                Some(self.member_qualifier(e, q, base, arrow, loc)?)
+            }
             None => None,
         };
         let orig_name = name;
@@ -2167,6 +2170,7 @@ impl Substituter<'_, '_, '_> {
             Some(q) => {
                 let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                 let saved_nns = self.take_failed_nns();
+                self.sema.count_member_qualifier(q, orig_base, base, arrow, at);
                 let relooked = if self.relook_applies(relook, base, arrow) {
                     match self.relook_member_root(q, base, arrow, at) {
                         Ok(v) => v,
@@ -3716,7 +3720,17 @@ impl Substituter<'_, '_, '_> {
     /// `base`; failures inside a requirement poison the key scope
     /// (fail-closed, WP-4254).
     fn pseudo_destructor_expr(&mut self, e: ExprId, base: ExprId, loc: Loc) -> SubstResult<ExprId> {
-        let (_, arrow, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
+        let (pattern, arrow, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
+        if let Some(&q) = self.sema.ast.templates.expr_nns.get(e) {
+            self.sema.count_member_qualifier(q, pattern, base, arrow, loc);
+        } else if let Some(&(t, _)) = self.sema.ast.templates.pseudo_dtor_first.get(e) {
+            let first = self.sema.shape_first_type(t);
+            self.sema.count_member_first(first, pattern, base, arrow, loc);
+        } else if self.sema.ast.exprs.pseudo_destructor_qualified(e) {
+            // `p->T::~T()`: the first component names the destroyed type.
+            let first = self.sema.shape_first_type(destroyed);
+            self.sema.count_member_first(first, pattern, base, arrow, loc);
+        }
         let qualified = self.sema.ast.exprs.pseudo_destructor_qualified(e);
         let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
         // `p->~N()` whose `N` named no type at the definition: it is looked

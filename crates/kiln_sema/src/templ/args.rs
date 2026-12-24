@@ -322,6 +322,11 @@ impl Sema<'_, '_> {
         if r.is_err() {
             self.discard_resolved_nttp_exprs(written);
         }
+        if let Ok(c) = &r
+            && self.kind_of(tmpl) != DeclKind::Concept
+        {
+            self.note_formed_owner(tmpl, c.canonical, loc);
+        }
         r
     }
 

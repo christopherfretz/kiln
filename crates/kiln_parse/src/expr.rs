@@ -2120,9 +2120,11 @@ impl Parser<'_, '_> {
         let mut link = RefQualifier::NONE;
         let qual = if self.at_member_qualifier(template_kw) {
             self.s.begin_member_qualifier(e, arrow);
+            let at = self.loc();
             let q = self.parse_nested_name_nns();
             self.s.end_member_qualifier();
             let Ok(q) = q else { return None };
+            self.s.count_written_member_qualifier(e, arrow, q.map(|q| q.nns), at);
             if q.is_some() {
                 link = self.nns_link;
             }
@@ -2424,6 +2426,7 @@ impl Parser<'_, '_> {
             let q = self.parse_nested_name_upto(Some(first_at - 1));
             self.s.end_member_qualifier();
             let q = q.ok()?;
+            self.s.count_written_member_qualifier(e, arrow, q.map(|q| q.nns), loc);
             if self.pos() + 1 != first_at {
                 return None;
             }
@@ -2436,6 +2439,9 @@ impl Parser<'_, '_> {
             None
         };
         let dep_member_obj = qual.is_none() && self.s.is_dependent_member_object(e, arrow);
+        if qual.is_none() {
+            self.s.count_written_destructor_first(e, arrow, self.loc());
+        }
         let (first, fl, first_ty) = self.parse_pseudo_dtor_first(qual, cc, link, dep_member_obj)?;
         self.bump();
         let tl = self.bump().span.lo;

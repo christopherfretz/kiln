@@ -650,6 +650,7 @@ impl Sema<'_, '_> {
         if m.implicit && self.is_static_method(d) {
             if let Some(targs) = m.targs {
                 self.note_folded_template_args(targs, loc);
+                self.count_shared_template_id(targs, loc, None);
                 self.discard_resolved_nttp_exprs_in_list(targs);
             }
             let e = self.build_decl_ref_qualified(d, loc, shadow, m.nns);

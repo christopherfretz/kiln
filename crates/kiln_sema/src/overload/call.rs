@@ -1160,7 +1160,10 @@ impl Sema<'_, '_> {
             if let Some(targs) = explicit_targs {
                 match self.ast.exprs.get(e).kind() {
                     ExprKind::MemberExpr => self.keep_member_template_args(e, targs),
-                    ExprKind::DeclRefExpr => self.note_folded_template_args(targs, loc),
+                    ExprKind::DeclRefExpr => {
+                        self.note_folded_template_args(targs, loc);
+                        self.count_shared_template_id(targs, loc, Some(e));
+                    }
                     _ => self.discard_resolved_nttp_exprs_in_list(targs),
                 }
             }

@@ -676,6 +676,7 @@ impl Sema<'_, '_> {
         self.probe_named_extent(tmpl);
         self.templ.conv_done = None;
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        self.count_shape_alias(conv.sugared, loc);
         // The template-id's spelling (spec/ast.md §18.14.13): how many
         // converted arguments it wrote, and whether substitution formed it.
         let conv_spelling = self.templ.conv_done.filter(|c| c.template == tmpl);

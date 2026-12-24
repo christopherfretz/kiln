@@ -13,7 +13,7 @@ mod evidence;
 #[path = "written_refs_instantiation.rs"]
 pub(super) mod instantiation;
 #[path = "written_refs_selcov_req.rs"]
-mod requires;
+pub(super) mod requires;
 
 use std::fmt::Write as _;
 

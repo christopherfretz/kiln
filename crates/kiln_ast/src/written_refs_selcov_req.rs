@@ -1048,3 +1048,56 @@ pub(super) fn classify_requires_entries(
     }
     in_requires
 }
+
+/// Count probe (not for merging): the uses of alias templates written in
+/// function declaration `d`'s return and parameter types, of which an
+/// argument is instantiation-dependent and not dependent. `(alias use, all
+/// other arguments are free of template parameters)`.
+pub fn shape_alias_uses(ast: &Ast, d: DeclId) -> Vec<(TypeId, bool)> {
+    let mut w = ReqWalk::new(ast);
+    if let Some(t) = ast.decls.written_decl_type(d) {
+        w.push_qual(t);
+    }
+    if let Some(t) = ast.decls.get(d).ty() {
+        w.push_qual(t);
+    }
+    if let Some(f) = ast.decls.function(d) {
+        for p in ast.lists.iter::<DeclId>(f.params) {
+            if let Some(t) = ast.decls.written_decl_type(p).or_else(|| ast.decls.get(p).ty()) {
+                w.push_qual(t);
+            }
+            if let Some(t) = ast.decls.param(p).and_then(|x| x.original_ty) {
+                w.push_qual(t);
+            }
+        }
+    }
+    w.drain();
+    let mut out: Vec<(TypeId, bool)> = w
+        .types
+        .iter()
+        .filter_map(|&t| match ast.types.view(t) {
+            TypeView::TemplateSpecialization { args, alias: true, .. }
+                if shape_arg_list(ast, args) =>
+            {
+                let dep = crate::types::TypeFlags::DEPENDENT;
+                Some((t, !ast.types.arg_list_flags(args).contains(dep)))
+            }
+            _ => None,
+        })
+        .collect();
+    out.sort_by_key(|x| x.0.raw());
+    out
+}
+
+/// Whether an argument of `args` is instantiation-dependent, not dependent.
+pub fn shape_arg_list(ast: &Ast, args: ArgListId) -> bool {
+    use crate::types::TypeFlags;
+    ast.types.args(args).iter().any(|&a| match a.view() {
+        ArgView::Pack(l) => shape_arg_list(ast, l),
+        _ => {
+            let f = ast.types.arg_flags(a);
+            f.contains(TypeFlags::INSTANTIATION_DEPENDENT)
+                && !f.intersects(TypeFlags::DEPENDENT | TypeFlags::UNEXPANDED_PACK)
+        }
+    })
+}
