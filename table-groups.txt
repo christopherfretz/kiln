@@ -1,0 +1,142 @@
+## g1-block-between-fn-asm
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: lab:GLOBAL:DEFAULT:.text
+    clang-22, clang-19: _Z1fv:GLOBAL:DEFAULT:.text
+## g1-block-between-fn-constructor
+    kiln-22, kiln-19: _Z1fv:GLOBAL:DEFAULT:.text arr=.init_array
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text
+## g1-block-between-fn-destructor
+    kiln-22, kiln-19: _Z1fv:GLOBAL:DEFAULT:.text arr=.fini_array
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text
+## g1-block-between-fn-section
+    kiln-22, kiln-19: _Z1fv:GLOBAL:DEFAULT:sec_a
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text
+## g1-block-between-fn-used
+    kiln-22, kiln-19, clang-22, clang-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text
+## g1-block-between-fn-visibility
+    kiln-22, kiln-19: _Z1fv:GLOBAL:HIDDEN:.text
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text
+## g1-block-between-fn-weak
+    kiln-22, kiln-19: _Z1fv:WEAK:DEFAULT:.text
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text
+## g1-block-between-var-section
+    kiln-22, kiln-19: v:GLOBAL:DEFAULT:sec_a
+    clang-22, clang-19: v:GLOBAL:DEFAULT:.data
+    g++-13, g++-14, g++-16.1: error: section attribute cannot be specified for local variables
+## g1-block-between-var-tls_model
+    kiln-22, kiln-19: _ZTW1v:WEAK:HIDDEN:.text v:GLOBAL:DEFAULT:.tdata tls=GOTTPOFF
+    clang-22, clang-19: _ZTW1v:WEAK:HIDDEN:.text v:GLOBAL:DEFAULT:.tdata tls=TLSGD
+    g++-13, g++-14, g++-16.1: v:GLOBAL:DEFAULT:.tdata tls=TLSGD
+## g1-block-between-var-visibility
+    kiln-22, kiln-19: v:GLOBAL:HIDDEN:.data
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: v:GLOBAL:DEFAULT:.data
+## g1-block-between-var-weak
+    kiln-22, kiln-19: v:WEAK:DEFAULT:.data
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: v:GLOBAL:DEFAULT:.data
+## g1-run-constructor
+    kiln-22, kiln-19: prints ['f runs before main', 'main']
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: prints ['main']
+## g2-friend-between-constructor
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text arr=.init_array
+    clang-22, clang-19: _Z1fv:GLOBAL:DEFAULT:.text
+## g2-friend-between-destructor
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text arr=.fini_array
+    clang-22, clang-19: _Z1fv:GLOBAL:DEFAULT:.text
+## g2-friend-between-gnu_inline
+    kiln-22, kiln-19, clang-22, clang-19, g++-13, g++-14, g++-16.1: _Z1fv:WEAK:DEFAULT:.text
+## g2-friend-between-section
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:sec_a
+    clang-22, clang-19: _Z1fv:GLOBAL:DEFAULT:.text
+## g2-friend-between-visibility
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:HIDDEN:.text
+    clang-22, clang-19: _Z1fv:GLOBAL:DEFAULT:.text
+## g2-friend-between-weak
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: _Z1fv:WEAK:DEFAULT:.text
+    clang-22, clang-19: _Z1fv:GLOBAL:DEFAULT:.text
+## g3-after-definition-block-var-visibility
+    kiln-22, kiln-19: v:GLOBAL:HIDDEN:.data
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: v:GLOBAL:DEFAULT:.data
+## g3-after-definition-fn-asm
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: lab:GLOBAL:DEFAULT:.text
+    clang-22, clang-19: _Z1fv:GLOBAL:DEFAULT:.text
+## g3-after-definition-fn-section
+    kiln-22, kiln-19, clang-22, clang-19: _Z1fv:GLOBAL:DEFAULT:.text
+    g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:sec_a
+## g3-after-definition-fn-weak
+    kiln-22, kiln-19, clang-22, clang-19: _Z1fv:GLOBAL:DEFAULT:.text
+    g++-13, g++-14, g++-16.1: _Z1fv:WEAK:DEFAULT:.text
+## g3-after-definition-var-visibility
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: v:GLOBAL:HIDDEN:.data
+    clang-22, clang-19: v:GLOBAL:DEFAULT:.data
+## g4-var-template-section
+    kiln-22, kiln-19: _Z1vIiE:WEAK:DEFAULT:.data
+    clang-22, clang-19: _Z1vIiE:WEAK:DEFAULT:sec_a
+    g++-13: _Z1vIiE:UNIQUE:DEFAULT:.data
+    g++-14, g++-16.1: _Z1vIiE:UNIQUE:DEFAULT:sec_a
+## g4-var-template-visibility
+    kiln-22, kiln-19, clang-22, clang-19: _Z1vIiE:WEAK:HIDDEN:.data
+    g++-13, g++-14, g++-16.1: _Z1vIiE:UNIQUE:HIDDEN:.data
+## g4-var-template-weak
+    kiln-22, kiln-19, clang-22, clang-19: _Z1vIiE:WEAK:DEFAULT:.data
+    g++-13, g++-14, g++-16.1: _Z1vIiE:UNIQUE:DEFAULT:.data
+## g5-class-template-member-fn-constructor
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: _ZN1SIiE1fEv:WEAK:DEFAULT:.text
+    clang-22, clang-19: _ZN1SIiE1fEv:WEAK:DEFAULT:.text arr=.init_array.200
+## g5-class-template-member-fn-section
+    kiln-22, kiln-19, g++-13: _ZN1SIiE1fEv:WEAK:DEFAULT:.text
+    clang-22, clang-19, g++-14, g++-16.1: _ZN1SIiE1fEv:WEAK:DEFAULT:sec_a
+## g5-class-template-member-fn-visibility
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: _ZN1SIiE1fEv:WEAK:HIDDEN:.text
+    clang-22, clang-19: _ZN1SIiE1fEv:WEAK:DEFAULT:.text
+## g5-class-template-member-fn-weak
+    kiln-22, kiln-19, clang-22, clang-19, g++-13, g++-14, g++-16.1: _ZN1SIiE1fEv:WEAK:DEFAULT:.text
+## g5-class-template-static-member-section
+    kiln-22, kiln-19: _ZN1SIiE1vE:WEAK:DEFAULT:.data
+    clang-22, clang-19: _ZN1SIiE1vE:WEAK:DEFAULT:sec_a
+    g++-13: _ZN1SIiE1vE:UNIQUE:DEFAULT:.data
+    g++-14, g++-16.1: _ZN1SIiE1vE:UNIQUE:DEFAULT:sec_a
+## g6-explicit-inst-constructor-200-later
+    kiln-22, kiln-19: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.init_array.12
+    clang-22, clang-19: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.init_array.200
+    g++-13, g++-14, g++-16.1: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.init_array.00200
+## g6-explicit-inst-constructor-200
+    kiln-22, kiln-19: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.init_array.1
+    clang-22, clang-19: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.init_array.200
+    g++-13, g++-14, g++-16.1: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.init_array.00200
+## g6-explicit-inst-constructor
+    kiln-22, kiln-19: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.init_array.0
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.init_array
+## g6-explicit-inst-destructor-200
+    kiln-22, kiln-19: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.fini_array.1
+    clang-22, clang-19: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.fini_array.200
+    g++-13, g++-14, g++-16.1: _Z1fIiEvv:WEAK:DEFAULT:.text arr=.fini_array.00200
+## g6-run-order
+    kiln-22, kiln-19: prints ['200', '150']
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: prints ['150', '200']
+## g7-declaration-retain
+    kiln-22, kiln-19: v:GLOBAL:DEFAULT:.data+R
+    clang-22, clang-19, g++-13, g++-14, g++-16.1: v:GLOBAL:DEFAULT:.data
+## g7-declaration-used
+    kiln-22, kiln-19, g++-13, g++-14: _ZN12_GLOBAL__N_11vE:LOCAL:DEFAULT:.data
+    clang-22, clang-19: (no symbol)
+    g++-16.1: _ZN12_GLOBAL__N_1L1vE:LOCAL:DEFAULT:.data
+## g7-static-member-retain
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: _ZN1S1vE:GLOBAL:DEFAULT:.data+R
+    clang-22, clang-19: _ZN1S1vE:GLOBAL:DEFAULT:.data
+## g8-explicit-inst-gnu_inline
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: (no symbol)
+    clang-22, clang-19: _Z1fIiEvv:WEAK:DEFAULT:.text
+## g8-member-of-class-template-gnu_inline
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: (no symbol)
+    clang-22, clang-19: _ZN1SIiE1fEv:WEAK:DEFAULT:.text
+## g8-template-gnu_inline
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: (no symbol)
+    clang-22, clang-19: _Z1fIiEvv:WEAK:DEFAULT:.text
+## g8-template-implicit-use-gnu_inline
+    kiln-22, kiln-19, clang-22, clang-19, g++-13, g++-14, g++-16.1: _Z1fIiEvv:GLOBAL:DEFAULT:UND
+## g9-block-first-internal_linkage
+    kiln-22, kiln-19: _Z1fv:LOCAL:DEFAULT:.text
+    clang-22, clang-19: _ZL1fv:LOCAL:DEFAULT:.text
+    g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text
+## g10-friend-first-asm
+    kiln-22, kiln-19, g++-13, g++-14, g++-16.1: _Z1fv:GLOBAL:DEFAULT:.text
+    clang-22, clang-19: lab:GLOBAL:DEFAULT:.text

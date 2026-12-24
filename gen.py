@@ -1,0 +1,40 @@
+P={}
+S='__attribute__((section("sec_a")))'; W='__attribute__((weak))'; V='__attribute__((visibility("hidden")))'; C='__attribute__((constructor))'; D='__attribute__((destructor))'
+G='__attribute__((gnu_inline))'
+for n,a in (('section',S),('weak',W),('visibility',V),('constructor',C),('destructor',D),('used','__attribute__((used))')):
+    P['g1-block-between-fn-'+n]=f'void f();\nvoid blk() {{ {a} void f(); }}\nvoid f() {{}}\n'
+for n,a in (('section',S),('weak',W),('visibility',V)):
+    P['g1-block-between-var-'+n]=f'extern int v;\nvoid blk() {{ {a} extern int v; }}\nint v = 1;\n'
+P['g1-block-between-var-tls_model']='extern thread_local int v;\nvoid blk() { __attribute__((tls_model("initial-exec"))) extern thread_local int v; }\nthread_local int v = 1;\nint *use() { return &v; }\n'
+P['g1-block-between-fn-asm']='void f();\nvoid blk() { void f() __asm__("lab"); }\nvoid f() {}\n'
+for n,a in (('section',S),('weak',W),('visibility',V),('constructor',C),('destructor',D)):
+    P['g2-friend-between-'+n]=f'void f();\nstruct Q {{ friend {a} void f(); }};\nvoid f() {{}}\n'
+P['g2-friend-between-gnu_inline']=f'inline void f();\nstruct Q {{ friend {G} void f(); }};\ninline void f() {{}}\nvoid use() {{ f(); }}\n'
+P['g3-after-definition-var-visibility']=f'extern int v;\nint v = 1;\n{V} extern int v;\n'
+P['g3-after-definition-block-var-visibility']=f'int v = 1;\nvoid blk() {{ {V} extern int v; }}\n'
+P['g3-after-definition-fn-asm']='void f() {}\nvoid f() __asm__("lab");\n'
+P['g3-after-definition-fn-section']=f'void f() {{}}\n{S} void f();\n'
+P['g3-after-definition-fn-weak']=f'void f() {{}}\n{W} void f();\n'
+P['g4-var-template-section']=f'template<class T> {S} int v = 1;\nint *use() {{ return &v<int>; }}\n'
+P['g4-var-template-weak']=f'template<class T> {W} int v = 1;\nint *use() {{ return &v<int>; }}\n'
+P['g4-var-template-visibility']=f'template<class T> {V} int v = 1;\nint *use() {{ return &v<int>; }}\n'
+P['g5-class-template-member-fn-section']=f'template<class T> struct S {{ void f(); }};\ntemplate<class T> {S} void S<T>::f() {{}}\ntemplate struct S<int>;\n'
+P['g5-class-template-static-member-section']=f'template<class T> struct S {{ static int v; }};\ntemplate<class T> {S} int S<T>::v = 1;\ntemplate struct S<int>;\n'
+P['g5-class-template-member-fn-weak']=f'template<class T> struct S {{ void f(); }};\ntemplate<class T> {W} void S<T>::f() {{}}\ntemplate struct S<int>;\n'
+P['g5-class-template-member-fn-visibility']=f'template<class T> struct S {{ void f(); }};\ntemplate<class T> {V} void S<T>::f() {{}}\ntemplate struct S<int>;\n'
+P['g5-class-template-member-fn-constructor']=f'template<class T> struct S {{ static void f(); }};\ntemplate<class T> __attribute__((constructor(200))) void S<T>::f() {{}}\ntemplate struct S<int>;\n'
+for n,a in (('constructor',C),('constructor-200','__attribute__((constructor(200)))'),('destructor-200','__attribute__((destructor(200)))')):
+    P['g6-explicit-inst-'+n]=f'template<class T> void f() {{}}\ntemplate {a} void f<int>();\n'
+P['g6-run-order']='extern "C" int puts(const char *);\ntemplate<class T> void f() { puts("200"); }\ntemplate __attribute__((constructor(200))) void f<int>();\n__attribute__((constructor(150))) void g() { puts("150"); }\nint main() {}\n'
+P['g6-explicit-inst-constructor-200-later']='int a = 1, b = 2, c = 3; int g(int x) { return x + 4 + 5 + 6; }\n'+P['g6-explicit-inst-constructor-200']
+P['g1-run-constructor']='#include <cstdio>\nvoid f();\nvoid blk() { __attribute__((constructor)) void f(); }\nvoid f() { std::puts("f runs before main"); }\nint main() { std::puts("main"); }\n'
+P['g7-declaration-used']='namespace {\n__attribute__((used)) extern int v;\nint v = 1;\n}\n'
+P['g7-declaration-retain']='__attribute__((retain)) extern int v;\nint v = 1;\n'
+P['g7-static-member-retain']='struct S { __attribute__((retain)) static int v; };\nint S::v = 1;\n'
+P['g8-template-gnu_inline']=f'template<class T> {G} inline void f() {{}}\ntemplate void f<int>();\n'
+P['g8-member-of-class-template-gnu_inline']=f'template<class T> struct S {{ {G} inline void f() {{}} }};\ntemplate struct S<int>;\n'
+P['g8-explicit-inst-gnu_inline']=f'template<class T> inline void f() {{}}\ntemplate {G} void f<int>();\n'
+P['g8-template-implicit-use-gnu_inline']=f'template<class T> {G} inline void f() {{}}\nvoid use() {{ f<int>(); }}\n'
+P['g9-block-first-internal_linkage']='void blk() { __attribute__((internal_linkage)) void f(); }\nvoid f() {}\nvoid use() { f(); }\n'
+P['g10-friend-first-asm']='struct Q { friend void f() __asm__("lab"); };\nvoid f() {}\n'
+for n,s in P.items(): open(n+'.cpp','w').write(s)

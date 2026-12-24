@@ -1,0 +1,145 @@
+program                                    kiln22    clang22   kiln19    clang19   g++13     g++14     g++16    
+section.fn.block-in-member-fn.prior        yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-in-member-fn.no-prior     yes       yes       yes       yes       no        no        no       
+section.fn.block-in-member-fn.after-definition no        no        no        no        no        no        no       
+section.fn.block-in-member-fn-no-use.prior yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-in-member-fn-no-use.no-prior yes       yes       yes       yes       no        no        no       
+section.fn.block-in-member-fn-no-use.after-definition no        no        no        no        no        no        no       
+section.fn.block-in-lambda.prior           yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-in-lambda.no-prior        yes       yes       yes       yes       no        no        no       
+section.fn.block-in-lambda.after-definition no        no        no        no        no        no        no       
+section.fn.block-in-lambda-no-use.prior    yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-in-lambda-no-use.no-prior yes       yes       yes       yes       no        no        no       
+section.fn.block-in-lambda-no-use.after-definition no        no        no        no        no        no        no       
+section.fn.block-in-nested-block-no-use.prior yes       no        yes       no        no        no        no        DIFF22 DIFF19
+section.fn.block-in-nested-block-no-use.no-prior yes       yes       yes       yes       no        no        no       
+section.fn.block-in-nested-block-no-use.after-definition no        no        no        no        no        no        no       
+section.fn.ns-ctl.prior                    yes       yes       yes       yes       yes       yes       yes      
+section.fn.ns-ctl.no-prior                 yes       yes       yes       yes       yes       yes       yes      
+section.fn.ns-ctl.after-definition         no        no        no        no        yes       yes       yes      
+section.var.block-in-member-fn.prior       yes       no        yes       no        rej       rej       rej       DIFF22 DIFF19
+section.var.block-in-member-fn.no-prior    yes       yes       yes       yes       rej       rej       rej      
+section.var.block-in-member-fn.after-definition no        no        no        no        rej       rej       rej      
+section.var.block-in-member-fn-no-use.prior yes       no        yes       no        rej       rej       rej       DIFF22 DIFF19
+section.var.block-in-member-fn-no-use.no-prior yes       yes       yes       yes       rej       rej       rej      
+section.var.block-in-member-fn-no-use.after-definition no        no        no        no        rej       rej       rej      
+section.var.block-in-lambda.prior          yes       no        yes       no        rej       rej       rej       DIFF22 DIFF19
+section.var.block-in-lambda.no-prior       yes       yes       yes       yes       rej       rej       rej      
+section.var.block-in-lambda.after-definition no        no        no        no        rej       rej       rej      
+section.var.block-in-lambda-no-use.prior   yes       no        yes       no        rej       rej       rej       DIFF22 DIFF19
+section.var.block-in-lambda-no-use.no-prior yes       yes       yes       yes       rej       rej       rej      
+section.var.block-in-lambda-no-use.after-definition no        no        no        no        rej       rej       rej      
+section.var.block-in-nested-block-no-use.prior yes       no        yes       no        rej       rej       rej       DIFF22 DIFF19
+section.var.block-in-nested-block-no-use.no-prior yes       yes       yes       yes       rej       rej       rej      
+section.var.block-in-nested-block-no-use.after-definition no        no        no        no        rej       rej       rej      
+section.var.ns-ctl.prior                   yes       yes       yes       yes       yes       yes       yes      
+section.var.ns-ctl.no-prior                yes       yes       yes       yes       yes       yes       yes      
+section.var.ns-ctl.after-definition        no        no        no        no        yes       yes       yes      
+weak.fn.block-in-member-fn.prior           yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-in-member-fn.no-prior        yes       yes       yes       yes       yes       yes       yes      
+weak.fn.block-in-member-fn.after-definition no        no        no        no        no        no        no       
+weak.fn.block-in-member-fn-no-use.prior    yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-in-member-fn-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+weak.fn.block-in-member-fn-no-use.after-definition no        no        no        no        no        no        no       
+weak.fn.block-in-lambda.prior              yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-in-lambda.no-prior           yes       yes       yes       yes       yes       yes       yes      
+weak.fn.block-in-lambda.after-definition   no        no        no        no        no        no        no       
+weak.fn.block-in-lambda-no-use.prior       yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-in-lambda-no-use.no-prior    yes       yes       yes       yes       yes       yes       yes      
+weak.fn.block-in-lambda-no-use.after-definition no        no        no        no        no        no        no       
+weak.fn.block-in-nested-block-no-use.prior yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.fn.block-in-nested-block-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+weak.fn.block-in-nested-block-no-use.after-definition no        no        no        no        no        no        no       
+weak.fn.ns-ctl.prior                       yes       yes       yes       yes       yes       yes       yes      
+weak.fn.ns-ctl.no-prior                    yes       yes       yes       yes       yes       yes       yes      
+weak.fn.ns-ctl.after-definition            no        no        no        no        yes       yes       yes      
+weak.var.block-in-member-fn.prior          yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block-in-member-fn.no-prior       yes       yes       yes       yes       yes       yes       yes      
+weak.var.block-in-member-fn.after-definition no        no        no        no        no        no        no       
+weak.var.block-in-member-fn-no-use.prior   yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block-in-member-fn-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+weak.var.block-in-member-fn-no-use.after-definition no        no        no        no        no        no        no       
+weak.var.block-in-lambda.prior             yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block-in-lambda.no-prior          yes       yes       yes       yes       yes       yes       yes      
+weak.var.block-in-lambda.after-definition  no        no        no        no        no        no        no       
+weak.var.block-in-lambda-no-use.prior      yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block-in-lambda-no-use.no-prior   yes       yes       yes       yes       yes       yes       yes      
+weak.var.block-in-lambda-no-use.after-definition no        no        no        no        no        no        no       
+weak.var.block-in-nested-block-no-use.prior yes       no        yes       no        no        no        no        DIFF22 DIFF19
+weak.var.block-in-nested-block-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+weak.var.block-in-nested-block-no-use.after-definition no        no        no        no        no        no        no       
+weak.var.ns-ctl.prior                      yes       yes       yes       yes       yes       yes       yes      
+weak.var.ns-ctl.no-prior                   yes       yes       yes       yes       yes       yes       yes      
+weak.var.ns-ctl.after-definition           no        no        no        no        yes       yes       yes      
+hidden.fn.block-in-member-fn.prior         yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block-in-member-fn.no-prior      yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.block-in-member-fn.after-definition no        no        no        no        no        no        no       
+hidden.fn.block-in-member-fn-no-use.prior  yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block-in-member-fn-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.block-in-member-fn-no-use.after-definition no        no        no        no        no        no        no       
+hidden.fn.block-in-lambda.prior            yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block-in-lambda.no-prior         yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.block-in-lambda.after-definition no        no        no        no        no        no        no       
+hidden.fn.block-in-lambda-no-use.prior     yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block-in-lambda-no-use.no-prior  yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.block-in-lambda-no-use.after-definition no        no        no        no        no        no        no       
+hidden.fn.block-in-nested-block-no-use.prior yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.fn.block-in-nested-block-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.block-in-nested-block-no-use.after-definition no        no        no        no        no        no        no       
+hidden.fn.ns-ctl.prior                     yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.ns-ctl.no-prior                  yes       yes       yes       yes       yes       yes       yes      
+hidden.fn.ns-ctl.after-definition          no        no        no        no        yes       yes       yes      
+hidden.var.block-in-member-fn.prior        yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-in-member-fn.no-prior     yes       yes       yes       yes       yes       yes       yes      
+hidden.var.block-in-member-fn.after-definition yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-in-member-fn-no-use.prior yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-in-member-fn-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+hidden.var.block-in-member-fn-no-use.after-definition yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-in-lambda.prior           yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-in-lambda.no-prior        yes       yes       yes       yes       yes       yes       yes      
+hidden.var.block-in-lambda.after-definition yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-in-lambda-no-use.prior    yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-in-lambda-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+hidden.var.block-in-lambda-no-use.after-definition yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-in-nested-block-no-use.prior yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.block-in-nested-block-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+hidden.var.block-in-nested-block-no-use.after-definition yes       no        yes       no        no        no        no        DIFF22 DIFF19
+hidden.var.ns-ctl.prior                    yes       yes       yes       yes       yes       yes       yes      
+hidden.var.ns-ctl.no-prior                 yes       yes       yes       yes       yes       yes       yes      
+hidden.var.ns-ctl.after-definition         yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-member-fn.prior            yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-member-fn.no-prior         yes       yes       yes       yes       yes       yes       yes      
+asm.fn.block-in-member-fn.after-definition yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-member-fn-no-use.prior     yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-member-fn-no-use.no-prior  yes       yes       yes       yes       yes       yes       yes      
+asm.fn.block-in-member-fn-no-use.after-definition yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-lambda.prior               yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-lambda.no-prior            yes       yes       yes       yes       yes       yes       yes      
+asm.fn.block-in-lambda.after-definition    yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-lambda-no-use.prior        yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-lambda-no-use.no-prior     yes       yes       yes       yes       yes       yes       yes      
+asm.fn.block-in-lambda-no-use.after-definition yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-nested-block-no-use.prior  yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.block-in-nested-block-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+asm.fn.block-in-nested-block-no-use.after-definition yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.fn.ns-ctl.prior                        yes       yes       yes       yes       yes       yes       yes      
+asm.fn.ns-ctl.no-prior                     yes       yes       yes       yes       yes       yes       yes      
+asm.fn.ns-ctl.after-definition             yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-member-fn.prior           yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-member-fn.no-prior        yes       yes       yes       yes       yes       yes       yes      
+asm.var.block-in-member-fn.after-definition yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-member-fn-no-use.prior    yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-member-fn-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+asm.var.block-in-member-fn-no-use.after-definition yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-lambda.prior              yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-lambda.no-prior           yes       yes       yes       yes       yes       yes       yes      
+asm.var.block-in-lambda.after-definition   yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-lambda-no-use.prior       yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-lambda-no-use.no-prior    yes       yes       yes       yes       yes       yes       yes      
+asm.var.block-in-lambda-no-use.after-definition yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-nested-block-no-use.prior yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.block-in-nested-block-no-use.no-prior yes       yes       yes       yes       yes       yes       yes      
+asm.var.block-in-nested-block-no-use.after-definition yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
+asm.var.ns-ctl.prior                       yes       yes       yes       yes       yes       yes       yes      
+asm.var.ns-ctl.no-prior                    yes       yes       yes       yes       yes       yes       yes      
+asm.var.ns-ctl.after-definition            yes       no        yes       no        yes       yes       yes       DIFF22 DIFF19
