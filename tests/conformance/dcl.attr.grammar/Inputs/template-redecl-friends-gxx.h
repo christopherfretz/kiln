@@ -28,6 +28,21 @@ extern "C++" { template <class T> struct Linkage; }
 struct FL { template <class T> friend struct PACKED Linkage; };
 template <class T> struct Linkage { char c; T i; };
 CHECK(Linkage<int>, 5, 1);
+// Nor is a namespace another one where it is reopened.
+namespace reopened { template <class T> struct S; }
+namespace reopened {
+struct F { template <class T> friend struct PACKED S; };
+}
+namespace reopened { template <class T> struct S { char c; T i; }; }
+CHECK(reopened::S<int>, 5, 1);
+// The name is qualified, and the declaration before is another class's friend.
+namespace befriended {
+template <class T> struct S;
+struct F { template <class T> friend struct S; };
+}
+struct FQ { template <class T> friend struct PACKED befriended::S; };
+namespace befriended { template <class T> struct S { char c; T i; }; }
+CHECK(befriended::S<int>, 5, 1);
 template <class T> struct OuterTemplate {
   struct M;
   friend struct PACKED M;
@@ -121,6 +136,94 @@ CHECK(Named<char>, 8, 4);
 CHECK(Named<char *>, 8, 4);
 struct F8 { template <class T> friend struct PACKED Named; };
 CHECK(Named<int>, 5, 1);
+
+// After an instantiation: the specializations instantiated before stay as they
+// are, those instantiated later have the attribute. clang drops it for all of
+// them (the number of the plain struct); g++: the numbers here.
+template <class T> struct Split { char c; T i; };
+template <class T> struct SplitQualified { char c; T i; };
+template <class T> struct SplitAligned { char c; T i; };
+template <class T> struct SplitAlignedQualified { char c; T i; };
+struct Holds : Split<int> { SplitQualified<int> m; };
+void takes(int = sizeof(SplitAligned<int>));
+extern template struct SplitAlignedQualified<int>;
+extern Split<long long> *notYet;
+// Complete, and nothing has asked for the layout.
+inline char reads(Split<char16_t> *p) { return p->c; }
+struct F12 {
+  template <class T> friend struct PACKED Split;
+  template <class T> friend struct PACKED ::SplitQualified;
+  template <class T> friend struct ALIGNED(64) SplitAligned;
+  template <class T> friend struct ALIGNED(64) ::SplitAlignedQualified;
+};
+CHECK(Holds, 16, 4);
+CHECK(Split<int>, 8, 4);
+CHECK(Split<char16_t>, 4, 2);
+CHECK(Split<long long>, 9, 1);
+CHECK(Split<short>, 3, 1);
+CHECK(SplitQualified<int>, 8, 4);
+CHECK(SplitQualified<short>, 3, 1);
+CHECK(SplitAligned<int>, 8, 4);
+CHECK(SplitAligned<short>, 64, 64);
+CHECK(SplitAlignedQualified<int>, 8, 4);
+CHECK(SplitAlignedQualified<short>, 64, 64);
+// A second friend between two instantiations.
+struct F13 { template <class T> friend struct ALIGNED(32) Split; };
+CHECK(Split<int>, 8, 4);
+CHECK(Split<short>, 3, 1);
+CHECK(Split<long>, 32, 32);
+static_assert(__builtin_offsetof(Split<long>, i) == 1);
+// A member class template.
+struct SplitOuter {
+  template <class T> struct S { char c; T i; };
+  struct G;
+};
+CHECK(SplitOuter::S<int>, 8, 4);
+struct SplitOuter::G { template <class T> friend struct PACKED S; };
+CHECK(SplitOuter::S<int>, 8, 4);
+CHECK(SplitOuter::S<short>, 3, 1);
+
+// The friend of a member class is in a class defined out of the template. The
+// member class of a specialization is instantiated by its own use, not with the
+// enclosing class. clang: 8, 4 and 4, 2.
+template <class U> struct Member { struct M { char c; U i; }; struct G; };
+template <class U> struct Member<U>::G { friend struct PACKED M; };
+CHECK(Member<int>::M, 5, 1);
+CHECK(Member<short>::M, 3, 1);
+template <class U> struct MemberSplit {
+  struct M { char c; U i; };
+  struct A { char c; U i; };
+  struct G;
+};
+CHECK(MemberSplit<int>::M, 8, 4);
+CHECK(MemberSplit<int>::A, 8, 4);
+MemberSplit<long long> enclosing;
+template <class U> struct MemberSplit<U>::G {
+  friend struct PACKED M;
+  friend struct ALIGNED(64) A;
+};
+MemberSplit<short>::G instantiatedFriend;
+CHECK(MemberSplit<int>::M, 8, 4);
+CHECK(MemberSplit<int>::A, 8, 4);
+CHECK(MemberSplit<long long>::M, 9, 1);
+CHECK(MemberSplit<short>::M, 3, 1);
+CHECK(MemberSplit<short>::A, 64, 64);
+// A member class of a member class, and of a member class template.
+template <class U> struct Nested {
+  struct N { struct M { char c; U i; }; struct G; };
+  template <class V> struct T { struct M { char c; V i; }; struct G; };
+};
+CHECK(Nested<int>::N::M, 8, 4);
+CHECK(Nested<int>::T<int>::M, 8, 4);
+template <class U> struct Nested<U>::N::G { friend struct PACKED M; };
+template <class U> template <class V> struct Nested<U>::T<V>::G {
+  friend struct PACKED M;
+};
+CHECK(Nested<int>::N::M, 8, 4);
+CHECK(Nested<short>::N::M, 3, 1);
+CHECK(Nested<int>::T<int>::M, 8, 4);
+CHECK(Nested<int>::T<short>::M, 3, 1);
+CHECK(Nested<short>::T<int>::M, 5, 1);
 
 // Neither compiler's answer (docs/status/deviations.md): the friend's
 // attribute as in g++, the others merged as in clang.
