@@ -2,6 +2,8 @@
 // kiln and clang take different places (docs/status/deviations.md).
 #include <cstdio>
 #include <source_location>
+#include <typeinfo>
+#line 5
 #define ID(...) __VA_ARGS__
 using SL = std::source_location;
 struct P { unsigned l, c; };
@@ -75,6 +77,23 @@ struct New {
 template <class T> static P call_plain() { return fn(); }
 template <class T> static P subscript_split() { return fn
   [0]; }
+template <class T> static P subscript_variable() { P a = fn
+  [0]; return a; }
+// An array member that the list leaves out, in an initializer written
+// directly in a default argument, and one element of it that it leaves out.
+#line 240
+struct In { P p = loc(); };
+struct Elements { In v[2]; };
+constexpr P left_out(P p = Elements{}.v[1].p) { return p; }
+constexpr P left_out_list(Elements e = {}) { return e.v[1].p; }
+constexpr P left_out_element(P p = Elements{{{}}}.v[1].p) { return p; }
+struct LeftOut { P p = Elements{}.v[1].p; };
+// The operand of typeid, a glvalue of polymorphic type.
+struct Base { virtual ~Base() {} } static base;
+struct Derived : Base {} static derived;
+static Base &pick(P p) { return p.l < 300 ? base : static_cast<Base &>(derived); }
+struct Type { bool use = typeid(pick(loc())) == typeid(Derived); };
+static bool type(bool use = typeid(pick(loc())) == typeid(Derived)) { return use; }
 static void place(const char *name, P p) { std::printf("%s %u:%u\n", name, p.l, p.c); }
 static void literals_and_new() {
   struct Local { P p = ((const P[1]){ loc() })[0]; };
@@ -99,6 +118,12 @@ static void literals_and_new() {
   ID( new (memory) New[2]   );   place("placement array macro", New::at_array);
   place("call without macro", call_plain<int>());
   place("split subscript", subscript_split<int>());
+  place("split subscript variable", subscript_variable<int>());
+  ROW(left out, P, left_out(), v)
+  ROW(left out list, P, left_out_list(), v)
+  ROW(left out element, P, left_out_element(), v)
+  ROW(left out member, LeftOut, LeftOut{}, v.p)
+  std::printf("typeid %d %d\n", Type{}.use, type());
 }
 #line 47
 int main() {

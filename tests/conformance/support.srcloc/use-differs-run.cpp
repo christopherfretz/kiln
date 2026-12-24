@@ -1,7 +1,7 @@
 // [support.srcloc.cons]/2, [intro.execution]/3, spec/ast.md §5.8
-// "Position" (a)-(e) (WP-5556): the places where kiln takes the use of a
-// default argument or default member initializer (or the end of a macro
-// invocation) and clang or GCC another place, as docs/status/deviations.md
+// "Position" (a)-(g) (WP-5556, WP-6073): the places where kiln takes the
+// use of a default argument or default member initializer (or the end of a
+// macro invocation) and clang or GCC another place, as docs/status/deviations.md
 // lists them, with their neighbours where the compilers agree. Each row
 // is the constant and the run-time value, line:column.
 //@ expect: run
@@ -45,4 +45,10 @@
 //@ stdout: placement array macro 317:29
 //@ stdout: call without macro 230:51
 //@ stdout: split subscript 232:3
+//@ stdout: split subscript variable 234:3
+//@ stdout: left out 321:33 321:33
+//@ stdout: left out list 322:43 322:43
+//@ stdout: left out element 323:49 323:49
+//@ stdout: left out member 324:47 324:47
+//@ stdout: typeid 1 1
 #include "Inputs/use-differs.h"

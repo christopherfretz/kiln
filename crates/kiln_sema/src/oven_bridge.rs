@@ -878,6 +878,19 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         r
     }
 
+    /// The value of integer `e`, part of the default argument or default
+    /// member initializer used by `at` (a use with source-location values),
+    /// at that use, if constant evaluation and codegen's fold
+    /// ([`Oven::fold_rvalue_in`]) agree on it. Silent.
+    pub(crate) fn const_int_at(&mut self, e: ExprId, at: ExprId) -> Option<i128> {
+        let ctx = EvalContext::new(kiln_oven::EvalKind::Other, self.begin_loc(e));
+        let v = self.eval_const_at(e, ctx, Some(at)).ok()?;
+        let v = self.const_int(v)?;
+        let folded =
+            self.with_oven(None, EvalRoot::RequiredNoted, |oven, b| oven.fold_rvalue_in(b, e, at))?;
+        (self.const_int(folded) == Some(v)).then_some(v)
+    }
+
     /// Clears [`Oven::host_failed`] (with a handler, and the Oven in).
     fn clear_host_call_failed(&mut self) {
         if self.host_calls

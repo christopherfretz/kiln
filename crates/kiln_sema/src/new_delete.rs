@@ -2744,6 +2744,110 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether an element of type `elem` that the initializer of an array
+    /// new-expression leaves out can be initialized: from `{}`
+    /// ([dcl.init.aggr]/5), value-initialized for a parenthesized one
+    /// (`paren`, [dcl.init.general]/16.5). Not for a class whose default
+    /// constructor is missing, deleted, inaccessible or, for `{}`, explicit.
+    fn can_init_omitted_element(&mut self, elem: QualType, paren: bool, at: Loc) -> bool {
+        if self.ast.types.as_record(self.base_element(elem)).is_none() {
+            return true;
+        }
+        let r = self.in_constraint_trial(at, |s| {
+            let expr_mark = s.ast.exprs.len();
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let e = if paren { s.paren_value_init(elem, at) } else { s.filler(elem, at) };
+                s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                !s.is_err_expr(e)
+            })
+        });
+        matches!(r, Some((true, Ok(()))))
+    }
+
+    /// The constructors that `u`, a use of `p`'s default argument or
+    /// default member initializer, would call only for elements that no
+    /// array new-expression in it leaves out: the bound holds a source
+    /// location, and its value for this use ([`Sema::const_int_at`]) is not
+    /// larger than the list (WP-6073). None where the place of the use is
+    /// not known yet: inside another default argument or default member
+    /// initializer, and in a template.
+    pub(crate) fn unbuilt_element_ctors(&mut self, u: ExprId, p: DeclId) -> Vec<DeclId> {
+        let mut unbuilt = Vec::new();
+        if self.ast.exprs.source_loc_values(u).is_none()
+            || self.in_template()
+            || self.in_default_init()
+        {
+            return unbuilt;
+        }
+        let Some(root) = self.default_use_root(u, p) else { return unbuilt };
+        let mut needed = Vec::new();
+        let mut stack = vec![root];
+        while let Some(x) = stack.pop() {
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+            match self.ast.exprs.get(x).kind() {
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    needed.push(self.ast.exprs.constructor(x));
+                }
+                ExprKind::CXXNewExpr => {
+                    let new = *self.ast.exprs.new_extra(x);
+                    let (Some(bound), Some(init)) = (new.array_size, new.init) else { continue };
+                    let Some((len, filler)) = self.runtime_array_list(init) else { continue };
+                    if self.srcloc_kinds_in(bound) == 0
+                        || self.const_int_at(bound, u).is_none_or(|n| n > len as i128)
+                    {
+                        continue;
+                    }
+                    // The list without its filler, and the other operands.
+                    stack.retain(|&k| k != init);
+                    stack.extend(self.array_list_inits(init));
+                    self.constructors_in(filler, &mut unbuilt);
+                }
+                _ => {}
+            }
+        }
+        unbuilt.retain(|f| !needed.contains(f));
+        unbuilt
+    }
+
+    /// The elements written in the list `e` of an array new-expression.
+    fn array_list_inits(&self, e: ExprId) -> Vec<ExprId> {
+        let l = match self.ast.exprs.get(e).kind() {
+            ExprKind::CXXParenListInitExpr => self.ast.exprs.paren_list_inits(e),
+            _ => self.ast.exprs.init_list_inits(e),
+        };
+        self.ast.lists.iter(l).collect()
+    }
+
+    /// The number of elements written in the list `e` of an array
+    /// new-expression, and the initializer of those it leaves out.
+    fn runtime_array_list(&self, e: ExprId) -> Option<(usize, ExprId)> {
+        let x = &self.ast.exprs;
+        let filler = match x.get(e).kind() {
+            ExprKind::CXXParenListInitExpr => x.paren_list_filler(e),
+            ExprKind::InitListExpr => x.init_list(e).array_filler,
+            _ => None,
+        }?;
+        Some((self.array_list_inits(e).len(), filler))
+    }
+
+    /// The constructors that `e` calls.
+    fn constructors_in(&self, e: ExprId, out: &mut Vec<DeclId>) {
+        let mut stack = vec![e];
+        while let Some(x) = stack.pop() {
+            if matches!(
+                self.ast.exprs.get(x).kind(),
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
+            ) {
+                out.push(self.ast.exprs.constructor(x));
+            }
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+        }
+    }
+
     /// The semantic initializer of a new-expression ([expr.new]/23) and,
     /// for `new T[]{...}`, the bound the initializer gives.
     #[allow(clippy::too_many_lines, reason = "one arm per form of new-initializer")]
@@ -2760,17 +2864,18 @@ impl Sema<'_, '_> {
         // bound that holds a source location (`new int[SL::current().line()]
         // {1, 2}`) is another one in each use: the list is built, with its
         // filler, as for a runtime bound (WP-5556). As in clang the bound
-        // where it is written still limits the list. A class that has no
-        // default constructor for the filler keeps the list of that bound.
-        let base = self.base_element(elem);
+        // where it is written still limits the list. A class whose left-out
+        // elements cannot be initialized keeps the list of that bound, which
+        // is valid when the list has an element for each (WP-6073).
         if let Some(n) = const_bound
             && matches!(first, Some((Some(bound), _)) if self.differs_per_use(bound))
             && !matches!(&init, NewInit::None)
             && !matches!(&init, NewInit::Paren(v, ..) if v.is_empty())
-            && self.ast.types.as_record(base).is_none_or(|r| self.has_default_ctor_cheap(r))
+            && self.can_init_omitted_element(elem, matches!(&init, NewInit::Paren(..)), at)
         {
-            let (e, completed) =
-                self.new_initializer(elem, array_form, first, None, init.clone(), at)?;
+            let (e, completed) = self.deferring_to_init_use(|s| {
+                s.new_initializer(elem, array_form, first, None, init.clone(), at)
+            })?;
             let len = e.and_then(|e| self.ast.types.array_size(self.ast.exprs.get(e).ty()));
             if len.is_none_or(|len| len <= n) {
                 return Ok((e, completed));

@@ -416,7 +416,7 @@ impl Sema<'_, '_> {
     /// in an unevaluated operand (clang's `CheckCXXDefaultArgExpr`).
     pub(crate) fn replay_shared_unevaluated_defaults(&mut self, e: ExprId) {
         for p in self.deferred_default_args_in(e) {
-            self.queue_default_arg_uses(p);
+            self.queue_default_arg_uses(p, None);
         }
     }
 

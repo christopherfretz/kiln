@@ -1198,6 +1198,7 @@ impl Collect<'_> {
                 };
                 roots.extend(init.map(|(d, u)| (d, at.or(u))));
             }
+            // Only the order the uses are visited in: no value depends on it.
             roots[first..].reverse();
         }
     }

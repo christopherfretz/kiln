@@ -528,8 +528,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// failed partial match, also before an argument slot, and carries the
 /// `->` row of a failed member access. Earlier snapshots hold the old roots.
 /// Version 370 (WP-5749) has two new diagnostic ids (`DiagId`'s schema
-/// hash).
-pub(crate) const FORMAT_VERSION: u32 = 370;
+/// hash). Version 388 (WP-6073) adds the transient field
+/// `Sema::substituted_init`, which is not written.
+pub(crate) const FORMAT_VERSION: u32 = 388;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

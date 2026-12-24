@@ -697,7 +697,7 @@ impl Sema<'_, '_> {
     /// is exempt ([expr.const]/16; clang rebuilds the initializer there).
     pub(crate) fn note_default_use(&mut self, e: ExprId, decl: DeclId, loc: Loc) {
         self.probe_default_part_extent(decl);
-        self.queue_default_arg_uses(decl);
+        self.queue_default_arg_uses(decl, Some(e));
         // A default argument's temporaries belong to the full-expression
         // of the call (clang `CheckCXXDefaultArgExpr`'s
         // `setExprNeedsCleanups`; [intro.execution]/5).
@@ -825,7 +825,7 @@ impl Sema<'_, '_> {
 
     /// The default argument of parameter `decl`, or the default member
     /// initializer of field `decl`.
-    fn default_root(&self, decl: DeclId) -> Option<ExprId> {
+    pub(crate) fn default_root(&self, decl: DeclId) -> Option<ExprId> {
         self.ast
             .decls
             .param(decl)
@@ -890,7 +890,7 @@ impl Sema<'_, '_> {
 
     /// The expression use `u` of `decl` stands for (its rebuilt copy,
     /// else the shared default argument or initializer).
-    fn default_use_root(&self, u: ExprId, decl: DeclId) -> Option<ExprId> {
+    pub(crate) fn default_use_root(&self, u: ExprId, decl: DeclId) -> Option<ExprId> {
         match self.ast.exprs.get(u).kind() {
             ExprKind::CXXDefaultArgExpr => self.ast.default_arg_expr(u),
             ExprKind::CXXDefaultInitExpr => self.ast.default_init_expr(u),
