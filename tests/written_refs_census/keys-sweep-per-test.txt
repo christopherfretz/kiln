@@ -73,6 +73,7 @@ tests/conformance/class.copy.ctor/libstdcxx-string-copy.cpp unrecorded-selection
 tests/conformance/class.ctor/constexpr-structor-volatile-subobject-ok.cpp unrecorded-selection=399
 tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx17.cpp unrecorded-selection=1
 tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx20.cpp unrecorded-selection=1
+tests/conformance/class.friend/friend-spec-constexpr-instantiated.cpp unrecorded-selection=1
 tests/conformance/class.local/member-body-after-tuple-binding-run.cpp unrecorded-selection=3
 tests/conformance/class.spaceship/deduce.cpp unrecorded-selection=3
 tests/conformance/class.static.data/run-static-member-def-default-init-access.cpp unrecorded-selection=1
