@@ -54,7 +54,7 @@ static_assert(sizeof(dtor<SN>(0)) == 1);
 // In a parameter type and a default argument.
 template <class T> int param(decltype(dv<T *>()->A::size) *);
 template <class T> char param(...);
-static_assert(sizeof(param<S>(nullptr)) == 1);
+static_assert(sizeof(param<S>(0)) == 1);
 template <class T, class = decltype(dv<T *>()->A::size)> int dflt(int);
 template <class T> char dflt(...);
 static_assert(sizeof(dflt<S>(0)) == 1);
