@@ -298,9 +298,14 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
+/// Version 242 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Older images hold the earlier roots.
 /// Version 254 (WP-5691) records the class heads that out-of-class member
-/// declarations repeat as region spans (`RegionPart::Enclosing*`) in
-/// `refs`. An older image would answer that a class head has no copies.
+/// declarations repeat (`RegionPart::Enclosing*`) and the constraints of
+/// abbreviated function templates (`RegionPart::AbbreviatedConstraint`) as
+/// region spans in `refs`. An older image would answer that a class head
+/// has no copies.
 pub const IMAGE_VERSION: u32 = 254;
 
 /// "None" in an index or offset field.
