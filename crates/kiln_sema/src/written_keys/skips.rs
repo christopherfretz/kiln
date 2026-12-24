@@ -433,14 +433,13 @@ impl Sema<'_, '_> {
             && (names.values().any(|(_, counted)| !counted)
                 || s.events.iter().any(|e| matches!(e, ScopeEvent::Skipped(..))))
         {
-            self.lookups_around_failure(s, failure)
+            self.operators_around_failure(s, failure)
         } else {
             FxHashSet::default()
         };
         let needs_failed = |w: WrittenRefId| {
             let r = refs.get(w);
-            matches!(r.role, RefRole::Operator | RefRole::Expr)
-                && around.contains(&(r.range.lo, r.role == RefRole::Operator))
+            r.role == RefRole::Operator && around.contains(&r.range.lo)
         };
         let mut left: FxHashSet<WrittenRefId> = FxHashSet::default();
         for (&w, slot) in &mut names {
@@ -1273,18 +1272,15 @@ impl Sema<'_, '_> {
         r
     }
 
-    /// The lookups that cannot take place without the operand that failed:
-    /// the operator tokens (`true`) and the unqualified names called
-    /// (`false`) of every expression with the failure of `s` inside one of
-    /// its operands or arguments, at any depth. A closed list of
+    /// The operator tokens whose lookup cannot take place without the
+    /// operand that failed: those of every expression with the failure of
+    /// `s` inside one of its operands, at any depth. A closed list of
     /// expressions: a failure inside a lambda, a statement expression or a
     /// requires-expression does not end what is around it. Empty when the
-    /// place of the failure is not known for certain.
-    fn lookups_around_failure(
-        &self,
-        s: &KeyScope,
-        failure: Option<SubstFail>,
-    ) -> FxHashSet<(Loc, bool)> {
+    /// place of the failure is not known for certain. (The name of a call
+    /// around the failure is not among them: it was looked up at the
+    /// definition, and the account counts it.)
+    fn operators_around_failure(&self, s: &KeyScope, failure: Option<SubstFail>) -> FxHashSet<Loc> {
         let mut out = FxHashSet::default();
         let refs = &self.ast.written_refs;
         let at = failure.and_then(|f| match f.entry {
@@ -1306,22 +1302,21 @@ impl Sema<'_, '_> {
             r.lo <= at && at < r.hi.max(r.lo.with_offset(1))
         };
         let mut seen: FxHashSet<ExprId> = FxHashSet::default();
-        // An expression around the failure, with the lookups outside it. A
+        // An expression around the failure, with the operators outside it. A
         // root can be part of another: the outer one comes first.
         roots.retain(|&e| holds(e));
         roots.sort_by_key(|&e| {
             let r = self.whole_range(e);
             (r.lo, std::cmp::Reverse(r.hi))
         });
-        let mut work: Vec<(ExprId, Vec<(Loc, bool)>)> =
+        let mut work: Vec<(ExprId, Vec<Loc>)> =
             roots.into_iter().rev().map(|e| (e, Vec::new())).collect();
         while let Some((e, mut around)) = work.pop() {
             if !seen.insert(e) {
                 continue;
             }
             let n = exprs.get(e);
-            let kids = exprs.children(e, lists);
-            let mut inner: Vec<ExprId> = kids.clone();
+            let mut inner: Vec<ExprId> = exprs.children(e, lists);
             self.ast.expr_written_exprs(e, &mut inner);
             inner.retain(|&k| holds(k));
             if inner.is_empty() {
@@ -1332,16 +1327,9 @@ impl Sema<'_, '_> {
                 ExprKind::BinaryOperator
                 | ExprKind::CompoundAssignOperator
                 | ExprKind::UnaryOperator
-                | ExprKind::CXXOperatorCallExpr => around.push((n.loc(), true)),
-                ExprKind::CallExpr => {
-                    if let Some(&f) = kids.first()
-                        && !holds(f)
-                        && exprs.get(f).kind() == ExprKind::UnresolvedLookupExpr
-                    {
-                        around.push((self.whole_range(f).lo, false));
-                    }
-                }
-                ExprKind::ParenExpr
+                | ExprKind::CXXOperatorCallExpr => around.push(n.loc()),
+                ExprKind::CallExpr
+                | ExprKind::ParenExpr
                 | ExprKind::ConditionalOperator
                 | ExprKind::BinaryConditionalOperator
                 | ExprKind::ArraySubscriptExpr

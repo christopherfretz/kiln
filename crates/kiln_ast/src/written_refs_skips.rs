@@ -61,9 +61,8 @@ pub enum SkipReason {
     /// `const`, `volatile`, pointers and references around it. It names no
     /// entity and instantiates nothing, so it is listed and not counted.
     ParameterOnly = 14,
-    /// The lookup of an operator, or of the unqualified name of a call, with
-    /// the recorded failure inside one of its operands or arguments: without
-    /// that operand there is nothing to look up for.
+    /// The lookup of an operator with the recorded failure inside one of its
+    /// operands: without that operand there is nothing to look up for.
     NeedsFailedOperand = 15,
 }
 
