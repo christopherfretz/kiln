@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -304,16 +305,21 @@ fn before_the_first_commit() {
 }
 
 /// Git 2.45 and later can keep refs in tables. An older one cannot read
-/// such a repository at all.
+/// such a repository at all: only then there is nothing to test, and the
+/// line that says so goes to the handle, past the harness's capture.
 #[test]
 fn tables_of_refs() {
     let t = Tmp::new("reftable");
     let r = t.0.join("r");
     std::fs::create_dir(&r).unwrap();
-    if !git(&r, &["init", "-q", "--ref-format=reftable"]).output().unwrap().status.success() {
-        eprintln!("skipped: this git has no reftable format");
+    let version = run(&r, &["version"]);
+    let mut n = version.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u32>().ok());
+    if (n.next(), n.next()) < (Some(2), Some(45)) {
+        let line = format!("skipped: tables_of_refs: {version} has no reftable format\n");
+        let _ = std::io::stderr().write_all(line.as_bytes());
         return;
     }
+    run(&r, &["init", "-q", "--ref-format=reftable"]);
     commit(&r);
     moves(&r, "commit", || commit(&r));
     moves(&r, "reset", || {
@@ -348,10 +354,18 @@ fn no_repository_of_its_own() {
 
 #[test]
 fn kiln_git_sha() {
-    let (_t, r) = Tmp::repo("given");
+    let (t, r) = Tmp::repo("given");
     let mut n = 0;
-    let given = git_commit(&r, Some(" 0a1b2c3\n"), &mut |_| n += 1);
-    assert_eq!((given.as_deref(), n), (Some("0a1b2c3"), 0));
+    // It wins in kiln's own repository with another `HEAD`, inside another
+    // repository, and without one; and nothing is watched.
+    let inside = r.join("archive");
+    let none = t.0.join("none");
+    for dir in [&r, &inside, &none] {
+        std::fs::create_dir_all(dir).unwrap();
+        let given = git_commit(dir, Some(" 0a1b2c3\n"), &mut |_| n += 1);
+        assert_eq!((given.as_deref(), n), (Some("0a1b2c3"), 0), "{}", dir.display());
+    }
+    assert_ne!(read(&r).0.unwrap()[..7], *"0a1b2c3");
     // One that is no commit id is not taken.
     for bad in ["", "main", "0a1b2c", "0a1b2c3g"] {
         assert!(!valid_sha(bad), "{bad}");

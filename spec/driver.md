@@ -4580,8 +4580,8 @@ and `codegen`.
   ```
 
   The `Build:` line is always the last (WP-5749): the first 12 digits of
-  the build identity ("Build identity") and `GIT_SHA` when it is known, or
-  `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
+  the build identity ("Build identity") and `GIT_SHA`, or `(unknown)` when
+  the build found no commit (WP-6076); without an identity `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
   (WP-1016) names the installation "LLVM discovery"
   selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
   22)`. It never says `clang version` (the identity rule, "Identity").
@@ -4635,11 +4635,12 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
   is 7-40 hex digits, else `git rev-parse --short=12 HEAD` when the
   workspace is the root of a git work tree (a source archive unpacked
   inside another repository does not take that repository's commit),
-  else none; a build without git or `.git` records nothing and succeeds.
+  else none, which `--version` and a crash report call `unknown`; a build
+  without git or `.git` succeeds. `$KILN_GIT_SHA` wins in each case.
   The commit is right after each commit, checkout, reset, merge, rebase
   or other update of `HEAD`, and a build without one runs no script and
   compiles nothing ("When the commit is read" below; WP-6076).
-  `long_version()` is `<v> (<sha>)`. The identity text is "Identity"
+  `long_version()` is `<v> (<sha>)` or `<v> (unknown)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
 
 ### When the commit is read
@@ -4669,7 +4670,9 @@ in the next build.
 
 `git` is asked about the repository the sources are in: `GIT_DIR`,
 `GIT_WORK_TREE` and `GIT_COMMON_DIR` do not count, which a hook of
-another repository has set. Not seen until something else runs the script: a source tree that
+another repository has set. So a checkout of kiln whose git directory only
+these variables name has no commit of its own: such a build sets
+`KILN_GIT_SHA`. Not seen until something else runs the script: a source tree that
 becomes a git repository (or in which git starts to work) after the
 build, and a symbolic ref between `HEAD` and the branch that is pointed
 at another branch.

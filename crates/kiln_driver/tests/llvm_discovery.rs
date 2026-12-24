@@ -69,7 +69,10 @@ fn version_names_the_selected_llvm() {
     // The build identity comes last, its digest cut to 12 digits; `-v` has
     // it in full (spec/driver.md "Build identity").
     let build = kiln_driver::version::build_id().unwrap();
-    assert!(lines[lines.len() - 1].starts_with(&format!("Build: {}", &build[..12])), "{out}");
+    let commit = kiln_driver::version::GIT_SHA.unwrap_or("unknown");
+    let last = lines[lines.len() - 1];
+    assert!(last.starts_with(&format!("Build: {}", &build[..12])), "{out}");
+    assert!(last.ends_with(&format!(" ({commit})")), "{out}");
     assert!(!out.contains(&build[..13]), "{out}");
     assert!(!out.contains("clang version"), "{out}");
     let o = kiln(&d, Some(&d.join("llvm")), &["-v"]);
