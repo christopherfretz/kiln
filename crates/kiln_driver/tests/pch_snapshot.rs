@@ -697,14 +697,20 @@ static_assert(alignof(typename [: saved :]) == 16);
     /// WP-4696, WP-4712, WP-4986: an older satisfaction-key policy can carry
     /// misses that policy 13 accounts for (pure dependent values and bases,
     /// `BaseClause` substitution keys) even when the layout and schema match.
+    /// One of policy 14 can certify a key whose constraint has a trait that
+    /// completes a specialization (`sat:Fo<int>`): policy 15 counts that
+    /// (WP-5645).
     #[test]
     fn old_satisfaction_key_policy_replays() {
         let d = scratch("old-satisfaction-key-policy");
-        std::fs::write(
-            d.join("h.h"),
+        let header = concat!(
             include_str!("../../../tests/conformance/written_refs/subst-pure-dependent-values.cpp"),
-        )
-        .unwrap();
+            "template<class T> struct Y { T t; };\n\
+             template<class T> concept C = sizeof(T) > 0;\n\
+             template<class T> concept Fo = C<T> && !__is_empty(Y<T>);\n\
+             inline constexpr bool q = Fo<int>;\n"
+        );
+        std::fs::write(d.join("h.h"), header).unwrap();
         std::fs::write(d.join("t.cpp"), "").unwrap();
         let keys = "-fkiln-written-ref-keys";
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
@@ -727,6 +733,10 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let replayed = ok(&d, &args);
                 assert_eq!(note(&replayed), "not used: written-reference satisfaction keys differ");
                 assert!(replayed.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replayed.stderr);
+                let mut fo = replayed.stdout.lines().filter(|l| l.contains("key=sat:Fo@"));
+                let key = fo.find(|l| l.contains("<int> rows="));
+                let key = key.unwrap_or_else(|| panic!("{}", replayed.stdout));
+                assert!(key.contains(" unaccounted=1 ") && key.ends_with(" cert=0"), "{key}");
                 assert_eq!(restored.stdout, replayed.stdout);
             }
         }

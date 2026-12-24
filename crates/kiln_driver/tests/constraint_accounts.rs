@@ -2671,6 +2671,40 @@ fn a_guides_key_counts_a_selection_without_a_token() {
     }
 }
 
+/// The side of a `||` that is not evaluated has no row and is counted, in a
+/// guide's key as in the constructor's own key and a function template's:
+/// the output names it. Where both sides are evaluated each key is certified.
+#[test]
+fn a_guides_key_counts_the_side_that_is_not_evaluated() {
+    let source = "struct Y { static constexpr bool k = true; };\n\
+        struct N { static constexpr bool k = false; };\n\
+        template<class T> struct S { template<class U> S(T, U) requires (T::k || U::k) {} };\n\
+        template<class T, class U> void Fn(T, U) requires (T::k || U::k) {}\n\
+        S a{Y(), Y()}; S b{N(), Y()};\nvoid g() { Fn(Y(), Y()); Fn(N(), Y()); }\n";
+    let dir = scratch("constraint-accounts-guide-side");
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    let skipped = "rows=1 unaccounted=1 cert=0";
+    let both = "rows=2 unaccounted=0 cert=1";
+    for level in ["22", "19"] {
+        let text = dump(&dir, "c++20", level, &[], "a.cpp");
+        for (of, args, expected) in [
+            ("deduction guide", "<Y, Y>", skipped),
+            ("S<Y>::S", "<Y>", skipped),
+            ("Fn", "<Y, Y>", skipped),
+            ("deduction guide", "<N, Y>", both),
+            ("S<N>::S", "<Y>", both),
+            ("Fn", "<N, Y>", both),
+        ] {
+            let head = format!("{args} {expected};");
+            let found = keys(&text, of);
+            let key = found.iter().find(|k| k.starts_with(&head));
+            let key = key.unwrap_or_else(|| panic!("{of}, level {level}: no `{head}`\n{text}"));
+            let named = key.matches("unaccounted-silent=expr 'k'").count();
+            assert_eq!(named, usize::from(expected == skipped), "{of}, level {level}: {key}");
+        }
+    }
+}
+
 /// The guide of a member class template names its own parameters where the
 /// constructor names those of the class template. `sizeof` of such a
 /// constant parameter selects like that of a parameter of a class template
@@ -2729,6 +2763,41 @@ fn a_member_class_templates_guide_judges_its_own_parameters() {
                 for key in found {
                     assert!(key.split(';').next().unwrap().ends_with(account), "{what}: {key}");
                 }
+            }
+        }
+    }
+}
+
+/// A clause that only takes the size of such a parameter has no name to give
+/// it a row. Where the size is that of a specialization, the guide's key has
+/// to be there and count it, as a function template's in the same class does.
+#[test]
+fn a_guides_key_counts_the_size_of_its_own_parameter() {
+    let types = "struct X {};\ntemplate<class T> struct Box { int i = 0; };\n\
+        struct Y { using t = Box<int>; };\nstruct Z { using t = int; };\n";
+    for (parm, outer, counted) in [
+        ("O N = O{}", "Box<int>", true),
+        ("Box<O> N = Box<O>{}", "int", true),
+        ("typename O::t N = typename O::t{}", "Y", true),
+        ("O N = O{}", "X", false),
+        ("typename O::t N = typename O::t{}", "Z", false),
+    ] {
+        let source = format!(
+            "{types}template<class O> struct M {{\n\
+             template<class T, {parm}> struct I {{ I(T) requires (sizeof(N) != 0) {{}} }};\n\
+             template<class T, {parm}> static void F(T) requires (sizeof(N) != 0) {{}} }};\n\
+             M<{outer}>::I i{{X()}};\nvoid g() {{ M<{outer}>::F(X()); }}\n"
+        );
+        let dir = scratch("constraint-accounts-guide-size");
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        for level in ["22", "19"] {
+            let text = dump(&dir, "c++20", level, &[], "a.cpp");
+            for of in ["deduction guide", "::F"] {
+                let found = keys(&text, of);
+                let what = format!("{of}: {parm}, {outer}, level {level}");
+                assert_eq!(found.len(), usize::from(counted), "{what}\n{text}");
+                let open = |k: &String| k.contains(" rows=0 unaccounted=1 cert=0");
+                assert!(found.iter().all(open), "{what}: {found:?}");
             }
         }
     }

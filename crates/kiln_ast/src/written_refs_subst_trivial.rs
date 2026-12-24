@@ -60,6 +60,14 @@ pub(super) fn constraints_can_select(
     let mut seen = 0;
     while let Some(e) = work.pop() {
         seen += 1;
+        if ast.exprs.get(e).kind() == ExprKind::SubstNonTypeTemplateParmExpr
+            && std::env::var_os("KILN_SHOW").is_some()
+        {
+            let pat = ast.template_info(d).and_then(|i| i.pattern).unwrap_or(d);
+            eprintln!("SUBSTNODE d={:?}/{:?} implicit={} key={:?} guide={}", ast.decls.get(d).kind(),
+                ast.decls.get(pat).kind(), ast.decls.get(pat).flags().contains(DeclFlags::IMPLICIT),
+                ast.decls.get(key.template).kind(), is_implicit_guide(ast, d));
+        }
         if seen > MAX_EXPRS || expr_can_select(ast, e, &args, named) {
             return true;
         }
@@ -164,6 +172,7 @@ pub(super) fn is_abbreviated_or_lambda(ast: &Ast, d: DeclId) -> bool {
 /// ([over.match.class.deduct]/1), whose account is as new as those of
 /// [`is_abbreviated_or_lambda`] (WP-5685).
 pub(super) fn is_implicit_guide(ast: &Ast, d: DeclId) -> bool {
+    if crate::mutant::kiln_mut("guide-rule") { return false; }
     ast.template_info(d).and_then(|i| i.pattern).is_some_and(|p| {
         let p = ast.decls.get(p);
         p.kind() == DeclKind::CXXDeductionGuide && p.flags().contains(DeclFlags::IMPLICIT)
@@ -326,6 +335,9 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
         },
         // The guide of a member class template names its own constant
         // parameter where the constructor names the class template's.
+        ExprKind::SubstNonTypeTemplateParmExpr if crate::mutant::kiln_mut("arm-none") => true,
+        ExprKind::SubstNonTypeTemplateParmExpr if crate::mutant::kiln_mut("arm-never") => false,
+        ExprKind::SubstNonTypeTemplateParmExpr if crate::mutant::kiln_mut("arm-type") => known(ast, n.ty(), args) < Known::Finished,
         ExprKind::SubstNonTypeTemplateParmExpr => {
             known(ast, n.ty(), args) < Known::Finished
                 && constant_parameter(ast, e).is_none_or(|p| args.get(p) < Known::Finished)
@@ -479,7 +491,7 @@ fn known(ast: &Ast, mut t: QualType, args: &Arguments) -> Known {
             }
             // The guide of a member class template names its own parameter
             // where the constructor names the class template's.
-            TypeView::SubstTemplateTypeParm { replacement, .. } => replacement,
+            TypeView::SubstTemplateTypeParm { replacement, .. } if !crate::mutant::kiln_mut("arm-typeparm") => replacement,
             TypeView::Decltype { expr, .. } => {
                 let mut e = expr;
                 while ast.exprs.get(e).kind() == ExprKind::ParenExpr {
@@ -513,7 +525,7 @@ fn constant_parameter(ast: &Ast, mut e: ExprId) -> Option<(u32, u32)> {
     loop {
         e = match ast.exprs.get(e).kind() {
             ExprKind::ParenExpr => ast.exprs.operand(e),
-            ExprKind::SubstNonTypeTemplateParmExpr => ast.exprs.subst_replacement(e),
+            ExprKind::SubstNonTypeTemplateParmExpr if !crate::mutant::kiln_mut("arm-through") => ast.exprs.subst_replacement(e),
             _ => break,
         };
     }

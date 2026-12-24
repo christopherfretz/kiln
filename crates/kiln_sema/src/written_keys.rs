@@ -2620,7 +2620,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let region = self.written_key_pattern_region(d, SubstKind::Satisfaction);
-            let Some(region) = region else { return };
+            let Some(region) = region else { if kiln_ast::mutant::kiln_mut("repeat") { continue } return };
             let written = self.ast.written_refs.subst_region_spans(region);
             spans.extend(written.iter().filter(|s| s.part.belongs_to(SubstKind::Satisfaction)));
         }
@@ -19330,16 +19330,17 @@ impl Sema<'_, '_> {
     fn committed_region_decl(&self, s: &KeyScope, account: &KeyAccount) -> Option<DeclId> {
         // `member_constraints` is about the check of constraints: a key of
         // another kind answers for a region of its own.
-        if s.kind == SubstKind::Satisfaction && account.unaccounted == SUBST_NO_ACCOUNT {
+        if s.kind == SubstKind::Satisfaction && (account.unaccounted == SUBST_NO_ACCOUNT || kiln_ast::mutant::kiln_mut("f3-account")) {
             let pattern = match self.inst.concepts.member_constraints.get(&s.template) {
                 Some(&(pattern, _)) => Some(pattern),
+                None if kiln_ast::mutant::kiln_mut("conversion") => None,
                 None => self.lambda_conversion_call_template(s.template),
             };
             // An entry can name its own template, as `associated_constraints`
             // allows for: that is the default, not another declaration.
             if let Some(pattern) = pattern
                 && pattern != s.template
-                && self.written_key_pattern_region(pattern, s.kind).is_some()
+                && (self.written_key_pattern_region(pattern, s.kind).is_some() || kiln_ast::mutant::kiln_mut("f3-region"))
             {
                 return Some(pattern);
             }
