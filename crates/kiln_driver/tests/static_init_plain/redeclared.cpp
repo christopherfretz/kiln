@@ -94,7 +94,7 @@ template <class T> const int V::v;
 int a6 = V::v<int>;                                       //= a6 yes
 // Explicit instantiation. No compiler runs code; that of the member is a
 // declaration of it without the initializer.
-template <class T> struct I { static const int k = 3; };
+template <class T> struct I { static const int k = 3; };  //= k yes
 template <class T> const int I<T>::k;
 template struct I<int>;
 template const int I<long>::k;
