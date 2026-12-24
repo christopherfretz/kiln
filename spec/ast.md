@@ -12682,9 +12682,9 @@ storage (`fix_const_int_init`: a namespace-scope one, an out-of-line
 static data member definition, `const int S::y = 2;`), and in C++ any
 other variable of static or thread storage (`settle_static_init`,
 WP-5584, §25.1) and any automatic `const` non-volatile object or reference
-(`settle_automatic`, WP-5804) whose initializer is not a scalar literal. The
-check
-runs where the initializer is: at the declaration, or, for a member of a
+(`settle_automatic`, WP-5804) whose initializer is not a scalar literal; one
+that relied on an out-of-range enumeration value is not constant at compat >=
+22, as for a static variable (§25.1). The check runs where the initializer is: at the declaration, or, for a member of a
 class template specialization or a variable template specialization,
 when the initializer is instantiated (at its first use, at the end of
 the translation unit, or by an evaluation session's on-demand read). So

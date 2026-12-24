@@ -753,7 +753,7 @@ pays nothing for it.
 
       | Case | Site(s) | Disposition |
       |---|---|---|
-      | Out-of-range unscoped enum conversion (`[expr.static.cast]/10`, WP-394) | `vm.rs` (`Op::EnumCheck`), `value.rs` (`resolve_var*`, `eval_var_init`), `compile.rs` (`bi::NOTE_REJECTED` for compat-19 `Ast::eval_rejected`) | **Reported** (`FoldFlags::ENUM_RANGE`) at compat 19 and 22 |
+      | Out-of-range unscoped enum conversion (`[expr.static.cast]/10`, WP-394) | `vm.rs` (`Op::EnumCheck`), `value.rs` (`resolve_var*`, `eval_var_init`), `compile.rs` (`bi::NOTE_REJECTED` for compat-19 `Ast::eval_rejected`) | **Reported** (`FoldFlags::ENUM_RANGE`) at compat 19 and 22; a variable not constant for this reason at compat 22 is read as the value folded at its declaration, which reports `LAX_READ` only (spec/ast.md §25.1) |
       | `reinterpret_cast` and equivalent pointer/integer/bitcast/lvalue-bitcast casts continued in fold mode (`[expr.const]/5.15`), including compat-19 `(void*)&fn` | `vm.rs` (`Op::Cce`, `bi::NOTE_REJECTED`), `compile.rs:5420,5590,6489`, `compile/wide.rs:282` | **Reported** (`FoldFlags::NON_CONSTANT_OP`, outside `Op::Fold`) at compat 19 and 22 |
       | Compat-19 null dereference (`&*null`), null member access (`&(*null).m`, `&(null->*mp)`), and past-the-end reference binding (`RefChk`) | `compile.rs:6372,6709,7652`, `compile/mptr.rs:106`, `vm.rs` (`Op::Field`, `Op::MpAddr`, `Op::RefChk`) | **Reported** (`FoldFlags::NON_CONSTANT_OP`) at compat 19; **already a failure in silent mode** at compat 22 |
       | Non-constexpr C library functions folded in C++ (`strlen`, `memcmp`, `strchr`, `memcpy`, WP-940) | `vm.rs` (`Op::Cce`), `compile.rs:8095` | **Reported** (`FoldFlags::NON_CONSTANT_OP`) |

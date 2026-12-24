@@ -2232,7 +2232,8 @@ impl Oven {
     /// host call was refused (a definition never calls the handler,
     /// spec/host-calls.md §4) or the evaluations were nested too deeply for
     /// the native stack, so a read evaluates `e`. A step, depth or memory
-    /// limit is a verdict: not constant. Silent; not recorded.
+    /// limit is a verdict: not constant. Records the reliance flags of a
+    /// constant in [`Oven::last_rejected`]. Silent; not recorded.
     pub fn automatic_init_folds(
         &mut self,
         bridge: &mut dyn SemaBridge,
@@ -2246,11 +2247,27 @@ impl Oven {
         // initialized (clang evaluates another automatic one outside a
         // constant context, WP-3742): its value is that of the fold.
         let usable = reference || value::var_info(bridge.ast(), var).usable;
+        // The flags of variables read are inherited (compat < 22), as in
+        // `fold_constant_init`.
+        let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
+        if track_c19 && self.has_unverified_vars {
+            let base = self.nested_frame_base();
+            self.verify_unchecked_vars(bridge, base);
+        }
+        let checking = self.checking_next;
+        self.checking_next |= track_c19;
         let host = self.host_enter(HostMode::Silent);
-        let value =
-            usable.then(|| self.eval_ctx(bridge, e, Some(var), true, false, true).0.ok()).flatten();
+        self.last_rejected = FoldFlags::NONE;
+        let value = usable.then(|| {
+            let (r, c) = self.eval_ctx(bridge, e, Some(var), true, false, true);
+            self.last_rejected = c.rejected;
+            // One that relied on a rejected behaviour is not a constant
+            // initializer at compat >= 22 (WP-3787).
+            r.ok().filter(|_| self.clang_compat < 22 || c.rejected.is_empty())
+        });
         self.host_leave(host);
-        let verdict = match value {
+        self.checking_next = checking;
+        let verdict = match value.flatten() {
             Some(c) => Some(AutomaticInit::Constant(c)),
             None if self.host.refused || self.run.nesting_hits != hits0 => None,
             None => {

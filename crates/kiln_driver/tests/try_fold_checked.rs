@@ -332,8 +332,10 @@ int f_bad_via() { return bad_via; }
 int f_bad_via_then_call() { return bad_via + read_bad_via(); }
 int f_read_bad_via() { return read_bad_via(); }
 ";
+    // C++23: at compat 22 `read_bad_via` reads a variable whose verdict is "not
+    // constant", an error before C++23 ("never produces a constant expression").
     for compat in [19, 22] {
-        let (mut ast, interner) = parse_ast_compat(src, Std::Cxx20, compat, false);
+        let (mut ast, interner) = parse_ast_compat(src, Std::Cxx23, compat, false);
         let mut oven = Oven::new(kiln_oven::Budget::default());
         oven.set_clang_compat(compat);
 
@@ -403,8 +405,8 @@ fn assert_global_cache_and_memo_cases(
     // succeeds and `try_fold_checked` reports `ENUM_RANGE`.
     // At compat 22 (WP-3787), `fix_const_int_init` records `NotConstant`
     // (matching clang 22), so strict `try_fold` declines while lax
-    // `fold_rvalue` folds and `fold_rvalue_checked` reports
-    // `LAX_READ | ENUM_RANGE`.
+    // `fold_rvalue` reads the value folded at the declaration
+    // (spec/ast.md §25.1) and `fold_rvalue_checked` reports `LAX_READ`.
     for name in ["f_bad_const", "f_bad_via"] {
         let e = return_expr_of(ast, interner, name);
         let mut bridge = ClientBridge { ast, cxx_year: 2020 };
@@ -432,8 +434,8 @@ fn assert_global_cache_and_memo_cases(
                 let fv = oven.fold_rvalue_checked(&mut bridge, e, FoldPolicy::Report).unwrap();
                 assert_eq!(scalar_int(bridge.ast, fv.value), Some(5));
                 assert!(
-                    fv.flags.contains(FoldFlags::LAX_READ | FoldFlags::ENUM_RANGE),
-                    "{name} round {round} expected LAX_READ|ENUM_RANGE, got {:?} (compat={compat})",
+                    fv.flags.contains(FoldFlags::LAX_READ),
+                    "{name} round {round} expected LAX_READ, got {:?} (compat={compat})",
                     fv.flags
                 );
                 assert_eq!(oven.fold_rvalue_checked(&mut bridge, e, FoldPolicy::Strict), None);
@@ -463,8 +465,9 @@ fn assert_global_cache_and_memo_cases(
         let fv = oven.fold_rvalue_checked(&mut bridge, e_only, FoldPolicy::Report).unwrap();
         assert_eq!(scalar_int(bridge.ast, fv.value), Some(5));
         assert!(
-            fv.flags.contains(FoldFlags::LAX_READ | FoldFlags::ENUM_RANGE),
-            "read_bad_via must report LAX_READ|ENUM_RANGE (compat={compat}), got {:?}",
+            // The value folded at the declaration (spec/ast.md §25.1).
+            fv.flags.contains(FoldFlags::LAX_READ),
+            "read_bad_via must report LAX_READ (compat={compat}), got {:?}",
             fv.flags
         );
     }
@@ -575,11 +578,13 @@ int f_leak() { return make_leak(); }
             assert_eq!(fv_d.flags, FoldFlags::LAX_READ);
             assert_eq!(oven.fold_rvalue_checked(&mut bridge, e_d, FoldPolicy::Strict), None);
 
-            // Lax read of variable whose initializer also relied on ENUM_RANGE reports BOTH.
+            // Lax read of a variable whose initializer also relied on ENUM_RANGE.
             let fv_oob = oven.fold_rvalue_checked(&mut bridge, e_oob, FoldPolicy::Report).unwrap();
             assert_eq!(scalar_int(bridge.ast, fv_oob.value), Some(5));
             assert!(fv_oob.flags.contains(FoldFlags::LAX_READ));
-            assert!(fv_oob.flags.contains(FoldFlags::ENUM_RANGE));
+            // At compat 22 it reads the value folded at the declaration, which
+            // holds no flags; `Strict` declines on the read itself.
+            assert_eq!(fv_oob.flags.contains(FoldFlags::ENUM_RANGE), compat < 22);
             assert_eq!(oven.fold_rvalue_checked(&mut bridge, e_oob, FoldPolicy::Strict), None);
 
             // Refolded non-constant variable reports LAX_READ.

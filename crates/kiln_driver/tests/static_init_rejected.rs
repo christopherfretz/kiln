@@ -97,6 +97,31 @@ fn enum_range() {
     all_words("enum_range.cpp", LEVELS[1], "e_", 18, StaticInit::Constant);
 }
 
+/// An automatic variable, and a constant expression that reads it.
+#[test]
+fn automatic() {
+    assert_eq!(output("automatic.cpp", LEVELS[0]), "7 7 7 1 7 7 27");
+    assert_eq!(output("automatic.cpp", LEVELS[1]), "99 99 99 99 99 99 199");
+    let dir = scratch::scratch("static_init_rejected_automatic");
+    let src = dir.join("t.cpp");
+    for (level, accepted) in LEVELS.into_iter().zip([false, true]) {
+        for function in ["void f()", "constexpr void f()", "template <int> void f()"] {
+            let text = format!(
+                "enum E {{ A, B }};\nconstexpr int via(int v) {{ return E(v); }}\n\
+                 {function} {{ const int g = via(5); static_assert(g == 5); }}\n\
+                 void h() {{ {}(); }}\n",
+                if function.starts_with("template") { "f<0>" } else { "f" }
+            );
+            std::fs::write(&src, text).unwrap();
+            let o = command(&[level, "-fsyntax-only", src.to_str().unwrap()]).output().unwrap();
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.success(), accepted, "{level} {function}: {err}");
+            let text = "static assertion expression is not an integral constant expression";
+            assert_eq!(err.contains(text), !accepted, "{level} {function}: {err}");
+        }
+    }
+}
+
 #[test]
 fn float_ub() {
     for level in LEVELS {

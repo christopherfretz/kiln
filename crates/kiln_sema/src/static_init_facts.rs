@@ -209,7 +209,7 @@ impl Sema<'_, '_> {
             Some(AutomaticInit::Constant(c)) => {
                 // Its value too is that of the declaration.
                 let rej = self.last_eval_rejected();
-                if (self.clang_compat < 22 || rej == 0) && self.ast.decls.begin_eval(v).is_ok() {
+                if self.ast.decls.begin_eval(v).is_ok() {
                     self.ast.decls.finish_eval(v, Some(c));
                     self.note_var_eval_rejected(v, rej);
                 }

@@ -92,6 +92,15 @@ impl SemaBridge for ClientBridge<'_> {
 }
 
 fn with_sema<R>(src: &str, std: Std, f: impl FnOnce(&mut Sema<'_, '_>) -> R) -> R {
+    with_sema_compat(src, std, ParseOptions::default().clang_compat, f)
+}
+
+fn with_sema_compat<R>(
+    src: &str,
+    std: Std,
+    clang_compat: u32,
+    f: impl FnOnce(&mut Sema<'_, '_>) -> R,
+) -> R {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -101,7 +110,7 @@ fn with_sema<R>(src: &str, std: Std, f: impl FnOnce(&mut Sema<'_, '_>) -> R) -> 
     let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
     pp.enter_main_file(file);
     let target = Target::for_arch(Arch::X86_64);
-    let opts = ParseOptions { std, gnu: true, ..ParseOptions::default() };
+    let opts = ParseOptions { std, gnu: true, clang_compat, ..ParseOptions::default() };
     let (mut sema, _) = parse_preprocessed_retained(
         pp,
         Arc::clone(&interner),
@@ -411,9 +420,8 @@ int r_chain() {{ return const_chained(); }}
             assert_modes_int(sema, e, Some(nm), Some(mf), name);
         }
 
-        // Explicitly verify §3.4 item 2: if a block-scope `const int` already
-        // carries a recorded `VarEvalState::Value`, the compiler materializes
-        // that recorded value directly.
+        // Explicitly verify §3.4 item 2: a block-scope `const int` that
+        // carries a recorded `VarEvalState::Value` materializes that value.
         let n_decl = local_var_decl(&sema.ast, "nm_pair", "n");
         let recorded = sema
             .ast
@@ -424,12 +432,11 @@ int r_chain() {{ return const_chained(); }}
                 bits: IntBits::from_u128(32, 13),
             })
             .expect("intern int");
-        let _ = sema.ast.decls.begin_eval(n_decl);
-        sema.ast.decls.finish_eval(n_decl, Some(recorded));
-        assert!(matches!(
+        // Recorded at its declaration (spec/ast.md §25.1).
+        assert_eq!(
             sema.ast.decls.var(n_decl).map(|v| v.eval.state()),
-            Some(VarEvalState::Value(_))
-        ));
+            Some(VarEvalState::Value(recorded))
+        );
         let e = fn_return_expr(&sema.ast, "r_nm");
         assert_modes_int(sema, e, Some(1302), Some(1301), "r_nm with recorded const int");
     });
@@ -804,11 +811,9 @@ int r_large() {{ return loop_const_locals(200); }}
             static_large, static_small,
             "static_bytes must be constant across loop bounds (small={static_small}, large={static_large})"
         );
-        // Trial cost (work(200) >= 200 steps) must be charged once to r_small.
-        assert!(
-            steps_small >= 200,
-            "trial steps must be charged to try_fold (got steps_small={steps_small})"
-        );
+        // `c` was evaluated at its declaration (spec/ast.md §25.1): work(200)
+        // is not charged to the fold.
+        assert!(steps_small < 200, "settled initializer charged to try_fold ({steps_small})");
         // Extra 198 iterations must not re-run work(200) (~39,600 steps).
         let extra = steps_large.saturating_sub(steps_small);
         assert!(
@@ -844,184 +849,65 @@ int r_spend_then_const() {{ return spend_then_const(); }}
         let e_spend = fn_return_expr(&sema.ast, "r_spend_then_const");
         let work400: i128 = (0..400).sum();
 
-        // Tight budget: caller spends ~300 steps, trial needs ~400 -> combined
-        // > 600 must fail try_fold (not succeed and not fall back to 0).
-        // Then, on the SAME Oven, calling r_const() directly (~400 <= 600) must
-        // still succeed (limit failure must not poison the cached state).
+        // Tight budget: caller spends ~300 steps; the ~400 of `c`'s initializer
+        // were spent at its declaration (spec/ast.md §25.1), not here.
         {
             let budget = Budget { steps: 600, ..Budget::default() };
             let mut oven = Oven::new(budget);
             let mut b = ClientBridge { ast: &mut sema.ast };
-            assert_eq!(
-                oven.try_fold(&mut b, e_spend),
-                None,
-                "enclosing + trial steps exceeding budget must fail try_fold"
-            );
+            let v = oven.try_fold(&mut b, e_spend).and_then(|v| scalar_int(&b.ast.consts, v));
+            assert_eq!(v, Some(work400), "a fold must not charge the settled initializer");
             let v = oven.try_fold(&mut b, e_const).and_then(|v| scalar_int(&b.ast.consts, v));
-            assert_eq!(
-                v,
-                Some(work400),
-                "step-limit failure on trial must not poison subsequent try_fold"
-            );
+            assert_eq!(v, Some(work400));
         }
 
-        // Default budget: first try_fold charges trial once (>= 400 steps),
-        // second try_fold on the same Oven hits the cache (< 50 steps).
+        // Default budget: neither fold runs the initializer.
         {
             let mut oven = Oven::new(Budget::default());
             let mut b = ClientBridge { ast: &mut sema.ast };
             let v1 = oven.try_fold(&mut b, e_const).and_then(|v| scalar_int(&b.ast.consts, v));
             assert_eq!(v1, Some(work400));
             let steps1 = oven.stats().jobs().steps;
-            assert!(steps1 >= 400, "first try_fold must charge trial steps (got {steps1})");
+            assert!(steps1 < 50, "first try_fold must not run the initializer (got {steps1})");
 
             let v2 = oven.try_fold(&mut b, e_const).and_then(|v| scalar_int(&b.ast.consts, v));
             assert_eq!(v2, Some(work400));
             let steps2 = oven.stats().jobs().steps - steps1;
-            assert!(steps2 < 50, "cached second try_fold must not re-run trial (got {steps2})");
+            assert!(steps2 < 50, "second try_fold must not run the initializer (got {steps2})");
         }
     });
 }
 
+/// A chain of 512 `const` variables needs no nested evaluation: each is
+/// folded at its declaration (spec/ast.md §25.1), so a read of the first
+/// gives the value however long the chain is, and no read reaches the limit
+/// on nested evaluations.
 #[test]
-#[allow(clippy::too_many_lines)]
-fn const_local_nesting_limit_does_not_poison_shallow_context() {
-    std::thread::Builder::new()
-        .name("const_local_nesting".into())
-        .stack_size(256 << 20)
-        .spawn(|| {
-            // Build a chain of 512 nested non-constexpr `const` initializers so
-            // that the innermost initializer runs at `nesting == MAX_NESTING`
-            // (512) in a non-manifest context (via `refold_var_init`), where
-            // `leaf()` hits the nesting limit. Then evaluate `leaf()` at
-            // nesting 0 — both in the same `try_fold` and in a subsequent
-            // `try_fold` on the same `Oven`.
-            let mut src = format!(
-                r"{STD_ICE_PRELUDE}
+fn const_chain_is_folded_at_its_declarations() {
+    let mut src = format!(
+        r"{STD_ICE_PRELUDE}
 int dyn_v = 1;
 constexpr int leaf() {{
     const int n = std::is_constant_evaluated() ? 13 : 17;
     return n;
 }}
-// Indirect nesting-limit failure: `k` is a local `const int` (NotEvaluated in
-// sema, plain initializer so no CONST_LOCAL on `k`). At depth 511, `n`'s
-// eval_var_init runs at depth 512 and reading `k` via Op::GlobalAddr hits
-// MAX_NESTING.
-constexpr int leaf_indirect() {{
-    const int k = 13;
-    const int n = std::is_constant_evaluated() ? k : 17;
-    return n;
-}}
-// Fails manifest init (reads dyn_v), then refold_var_init runs non-manifestly
-// at nesting == 512 (for c511) and 511 (for c510_ind).
-const int c511 = std::is_constant_evaluated() ? dyn_v : leaf();
-const int c510_ind = std::is_constant_evaluated() ? dyn_v : leaf_indirect();
+const int c600 = std::is_constant_evaluated() ? dyn_v : leaf();
 "
-            );
-            // c0 -> c1 -> ... -> c510 -> c511: at c511's refold, nesting == 512.
-            for i in (0..511).rev() {
-                let _ = writeln!(src, "const int c{i} = c{};", i + 1);
-            }
-            // d0 -> d1 -> ... -> d509 -> c510_ind: at c510_ind's refold,
-            // nesting == 511, so leaf_indirect's `n` runs eval_var_init at
-            // nesting == 512 and reading `k` hits MAX_NESTING.
-            src.push_str("const int d509 = c510_ind;\n");
-            for i in (0..509).rev() {
-                let _ = writeln!(src, "const int d{i} = d{};", i + 1);
-            }
-            src.push_str(
-                r"
-int r_trigger_direct() { return c0; }
-int r_trigger_indirect() { return d0; }
-int r_leaf() { return leaf(); }
-int r_leaf_indirect() { return leaf_indirect(); }
-int r_same_eval_direct() { return (void)__builtin_constant_p(c0), leaf(); }
-int r_same_eval_indirect() { return (void)__builtin_constant_p(d0), leaf_indirect(); }
-",
-            );
-
-            with_sema(&src, Std::Cxx23, |sema| {
-                // Case 1: direct MAX_NESTING hit in separate fold, then shallow try_fold.
-                {
-                    let e_trig = fn_return_expr(&sema.ast, "r_trigger_direct");
-                    let e_leaf = fn_return_expr(&sema.ast, "r_leaf");
-                    let mut oven = Oven::new(Budget::default());
-                    let mut b = ClientBridge { ast: &mut sema.ast };
-                    let deep =
-                        oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
-                    assert_eq!(
-                        deep, None,
-                        "direct MAX_NESTING cutoff must fail fold (NotConstant), not return wrong ambient 17"
-                    );
-                    let static_after_first = oven.stats().totals().static_bytes;
-                    let deep2 =
-                        oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
-                    assert_eq!(deep2, None);
-                    assert_eq!(
-                        oven.stats().totals().static_bytes,
-                        static_after_first,
-                        "retrying after direct MAX_NESTING cutoff must not leak static slots"
-                    );
-                    let v =
-                        oven.try_fold(&mut b, e_leaf).and_then(|v| scalar_int(&b.ast.consts, v));
-                    assert_eq!(v, Some(13), "direct MAX_NESTING must not poison leaf()");
-                }
-                // Case 2: indirect MAX_NESTING hit (at depth 511 -> 512) in separate fold.
-                {
-                    let e_trig = fn_return_expr(&sema.ast, "r_trigger_indirect");
-                    let e_leaf = fn_return_expr(&sema.ast, "r_leaf_indirect");
-                    let mut oven = Oven::new(Budget::default());
-                    let mut b = ClientBridge { ast: &mut sema.ast };
-                    let deep =
-                        oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
-                    assert_eq!(
-                        deep, None,
-                        "indirect MAX_NESTING cutoff must fail fold (NotConstant), not return wrong ambient 17"
-                    );
-                    let static_after_first = oven.stats().totals().static_bytes;
-                    let deep2 =
-                        oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
-                    assert_eq!(deep2, None);
-                    assert_eq!(
-                        oven.stats().totals().static_bytes,
-                        static_after_first,
-                        "retrying after indirect MAX_NESTING cutoff must not leak static slots"
-                    );
-                    let v =
-                        oven.try_fold(&mut b, e_leaf).and_then(|v| scalar_int(&b.ast.consts, v));
-                    assert_eq!(v, Some(13), "indirect MAX_NESTING must not poison leaf_indirect()");
-                    assert_eq!(
-                        oven.stats().totals().static_bytes,
-                        static_after_first,
-                        "shallow re-resolution after indirect MAX_NESTING must reuse static slots"
-                    );
-                }
-                // Case 3: direct & indirect MAX_NESTING hit followed by shallow call in the SAME try_fold.
-                {
-                    let e_same = fn_return_expr(&sema.ast, "r_same_eval_direct");
-                    let mut oven = Oven::new(Budget::default());
-                    let mut b = ClientBridge { ast: &mut sema.ast };
-                    let v =
-                        oven.try_fold(&mut b, e_same).and_then(|v| scalar_int(&b.ast.consts, v));
-                    assert_eq!(v, Some(13), "same-eval direct MAX_NESTING must not poison leaf()");
-                }
-                {
-                    let e_same = fn_return_expr(&sema.ast, "r_same_eval_indirect");
-                    let mut oven = Oven::new(Budget::default());
-                    let mut b = ClientBridge { ast: &mut sema.ast };
-                    let v =
-                        oven.try_fold(&mut b, e_same).and_then(|v| scalar_int(&b.ast.consts, v));
-                    assert_eq!(
-                        v,
-                        Some(13),
-                        "same-eval indirect MAX_NESTING must not poison leaf_indirect()"
-                    );
-                }
-            });
-        })
-        .expect("spawn nesting test thread")
-        .join()
-        .expect("nesting test panicked");
+    );
+    for i in (0..600).rev() {
+        let _ = writeln!(src, "const int c{i} = c{};", i + 1);
+    }
+    src.push_str("int r_chain() { return c0; }\nint r_leaf() { return leaf(); }\n");
+    with_sema(&src, Std::Cxx23, |sema| {
+        let e_chain = fn_return_expr(&sema.ast, "r_chain");
+        let e_leaf = fn_return_expr(&sema.ast, "r_leaf");
+        let mut oven = Oven::new(Budget::default());
+        let mut b = ClientBridge { ast: &mut sema.ast };
+        for e in [e_chain, e_leaf] {
+            let v = oven.fold_rvalue(&mut b, e).and_then(|v| scalar_int(&b.ast.consts, v));
+            assert_eq!(v, Some(13));
+        }
+    });
 }
 
 #[test]
@@ -1229,7 +1115,7 @@ constexpr int f_enum_const() {{
 int r_enum_const() {{ return f_enum_const(); }}
 "
     );
-    with_sema(&src, Std::Cxx23, |sema| {
+    with_sema_compat(&src, Std::Cxx23, 19, |sema| {
         let e = fn_return_expr(&sema.ast, "r_enum_const");
         // At compat 19, `const int n` constant-initializes to 99 with ENUM_RANGE
         // reliance; verify unchecked-then-checked Oven verifies cached
@@ -1255,6 +1141,9 @@ int r_enum_const() {{ return f_enum_const(); }}
                 "Strict must decline on ENUM_RANGE reliance"
             );
         }
+    });
+    with_sema_compat(&src, Std::Cxx23, 22, |sema| {
+        let e = fn_return_expr(&sema.ast, "r_enum_const");
         // At compat 22, out-of-range enum conversion rejects constant init of `n`
         // (WP-3787), so `CONST_LOCAL` falls back to ambient and returns 7 cleanly.
         {
