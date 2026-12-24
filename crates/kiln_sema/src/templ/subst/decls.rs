@@ -1415,6 +1415,37 @@ impl Substituter<'_, '_, '_> {
             // Recovery declared something else (an invalid redeclaration).
             return Ok(r);
         }
+        // A friend whose substituted type deduced a specialization of a
+        // function template ([temp.friend]/1.3) declares nothing: the
+        // specialization keeps its own attributes, type and definition.
+        // Its exception specification is instantiated now and must agree
+        // ([except.spec]/4), as `instantiate_friend_spec` does for a
+        // template-id; not for a member of a class that depends on a
+        // template parameter (`declare_deduced_spec_friend`).
+        if friend.is_some() && self.sema.is_function_spec(f) {
+            if lazy_exc
+                && !dr.dependent_friend_class
+                && let Some(ty) = self.sema.declared_fn_type(f)
+            {
+                let exc = self.exc_spec(&p, d, loc)?;
+                let ty = self.sema.with_exc_spec(ty, exc);
+                let _ = self.sema.check_spec_exc_spec(f, ty, loc, None);
+            }
+            if self.sema.kind_of(f) == DeclKind::Function
+                && let Some(ty) = self.sema.declared_fn_type(f)
+            {
+                let written = |i: kiln_ast::types::FuncInfo| {
+                    let cc = Some(info.cc()).filter(|&c| c != kiln_ast::types::CallConv::Default);
+                    i.with_cc(cc.unwrap_or(i.cc()))
+                        .with_no_caller_saved_regs(info.no_caller_saved_regs())
+                        .with_sme(info.sme())
+                };
+                if let Some(ty) = self.sema.with_fn_info(ty, &written, false) {
+                    self.sema.check_spec_friend_cc(f, ty, loc);
+                }
+            }
+            return Ok(r);
+        }
         // A class-scope explicit specialization is defined by the pattern
         // class's (CWG 727; clang's member specialization info of a
         // function template specialization): its definition is
@@ -1522,16 +1553,6 @@ impl Substituter<'_, '_, '_> {
                 self.sema.ast.decls.set_ty(f, t);
                 self.sema.unparsed_exc.insert(f);
             }
-        } else if dr.dependent_friend_class && self.sema.ast.spec_info(f).is_some() {
-            // Not compared (`declare_member_template_spec_friend`).
-        } else if lazy_exc && friend.is_some() && self.sema.ast.spec_info(f).is_some() {
-            // The friend names a specialization of a member function
-            // template by its type (`friend int B::m(T) noexcept(E);`):
-            // its own specification is instantiated now and compared with
-            // the specialization's ([except.spec]/5), as
-            // `instantiate_friend_spec` does for a template-id.
-            let ty = self.ty(t, loc)?;
-            let _ = self.sema.check_spec_exc_spec(f, ty, loc, None);
         } else if lazy_exc {
             let first = self.sema.ast.first(f);
             if first == f {
@@ -3066,9 +3087,9 @@ impl Substituter<'_, '_, '_> {
 
     /// What each specialization checks of the pattern's friend `d` that
     /// names special member or function template specialization `f` of a
-    /// non-dependent class: an exception specification that depends on a
-    /// template parameter ([except.spec]/4) and the access, which this
-    /// specialization may lack ([class.friend]/9).
+    /// namespace or a non-dependent class: an exception specification that
+    /// depends on a template parameter ([except.spec]/4) and the access,
+    /// which this specialization may lack ([class.friend]/9).
     fn recheck_bound_friend(&mut self, d: DeclId, f: DeclId, loc: Loc) -> SubstResult<()> {
         use kiln_ast::types::{ExcSpec, NoexceptValue};
         if let Some(ty) = self.sema.ast.decls.written_decl_type(d)
@@ -3084,6 +3105,31 @@ impl Substituter<'_, '_, '_> {
         }
         self.sema.check_friend_spec_access(f, loc);
         Ok(())
+    }
+
+    /// The pattern's friend `d` whose type deduced the function template
+    /// specialization `f` where it was written, matched and compared for
+    /// this specialization of the class.
+    fn deduced_spec_friend(&mut self, d: DeclId, f: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
+        let r = self.sema.instantiate_deduced_spec_friend(record, d, f, loc);
+        let r = r.ok_or(SubstFail)?;
+        match self.sema.ast.decls.friend_target(r) {
+            // Another function than the pattern was compared with.
+            FriendTarget::Decl(target) if target != f => {
+                let ty = self
+                    .sema
+                    .ast
+                    .decls
+                    .written_decl_type(d)
+                    .or_else(|| self.sema.declared_fn_type(f))
+                    .ok_or(SubstFail)?;
+                let ty = self.ty(ty, loc)?;
+                self.sema.compare_rematched_friend_exc(target, ty, loc);
+            }
+            _ => self.recheck_bound_friend(d, f, loc)?,
+        }
+        Ok(r)
     }
 
     /// A friend declaration of the pattern ([temp.friend]).
@@ -3156,12 +3202,16 @@ impl Substituter<'_, '_, '_> {
                 self.sema.push_friend(first);
                 Ok(Some(fd))
             }
+            // `friend int N::f(A &);` that deduced a specialization of a
+            // function template where it was written. One with a template
+            // argument list (`friend int N::f<A>(A &);`) has a
+            // `Specialization` row and was handled above.
+            FriendTarget::Decl(f) if self.sema.is_function_spec(f) => {
+                self.deduced_spec_friend(d, f, loc).map(Some)
+            }
             FriendTarget::Decl(f)
                 if matches!(self.sema.kind_of(f), DeclKind::Function | DeclKind::CXXMethod) =>
             {
-                if self.sema.is_function_spec(f) {
-                    self.recheck_bound_friend(d, f, loc)?;
-                }
                 let ctx = DeclaratorContext::Member;
                 // [temp.friend]/9: a non-template friend with a
                 // requires-clause (only a templated class has one) declares
@@ -3192,6 +3242,8 @@ impl Substituter<'_, '_, '_> {
                     self.member_link(x, f);
                 }
                 self.check_member_friend_access(f, r, loc);
+                // Its written name's row (spec/ast.md §18.9.4).
+                self.sema.note_written_spec_deduced_friend(d, r);
                 Ok(Some(r))
             }
             // [class.friend]/2, /3: a friend is a class or a function. A

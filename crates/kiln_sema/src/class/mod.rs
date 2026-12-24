@@ -32,7 +32,7 @@ pub(crate) use r#virtual::VtableUse;
 
 use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, FnSpec, TagKind};
 use kiln_ast::expr::ExprKind;
-use kiln_ast::types::ExcSpec;
+use kiln_ast::types::{ExcSpec, NoexceptValue};
 use kiln_ast::written_refs::RefRole;
 use kiln_ast::{AttrId, DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
@@ -628,7 +628,7 @@ impl Sema<'_, '_> {
             spec,
             ExcSpec::Deferred(_)
                 | ExcSpec::DependentNoexcept(_)
-                | ExcSpec::NoexceptExpr { value: kiln_ast::types::NoexceptValue::Dependent(_), .. }
+                | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
         );
         if (!self.in_template() || !dependent && !self.ast.types.is_dependent(nty))
             && let Some(target) = target_decl

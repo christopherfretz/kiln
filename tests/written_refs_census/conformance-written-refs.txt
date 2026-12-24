@@ -1,4 +1,4 @@
-files=591
+files=592
 spec-misses=125
 spec-misses by frame:  instantiation 14  keyless-frame 2  committed-repeat 11  discarded-no-key 98
 withheld-run=944
@@ -6,7 +6,7 @@ inert-key-commits=23
 dependent-no-account-commits=0
 failed-run-no-remark=3
 place-incomplete:  unrecorded-selection 719  unswept:spec-replay 2
-written-rows-under-declared-performer=42
+written-rows-under-declared-performer=52
 extent-charges: a=379 b=181 c=266 d=392 e=70 f=18 g=3612 h=47 i=1657 j=80
 extent-drops: none=2328 blocked=445 repeat=48  by-decl: ns=2278 class=11 class-tmpl=28 fn=251 fn-tmpl=8 var=218 var-tmpl=0 alias=27 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=658 reason=20 cycle=0 dead=0

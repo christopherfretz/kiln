@@ -314,6 +314,71 @@ WP-5928, `class.friend/friend-spec-constexpr-{instantiated,uninstantiated}.cpp`,
 `class.friend/friend-explicit-spec-constexpr-class-template-run.cpp`,
 `class.friend/friend-nonspec-constexpr-redecl.cpp`).
 
+A qualified friend function declaration without a template argument list
+([temp.friend]/1; WP-5992, WP-4031) names, in this order: a non-template
+function of the qualifier's class or namespace with the friend's type; else
+the specialization of a function template that the type deduces, as an
+explicit specialization's does ([temp.deduct.decl],
+`declare_deduced_spec_friend`); else nothing, "does not match any
+declaration". Lookup is the qualified declarator's
+(`qualified_ns_friend_templates`): inline namespaces and templates that only
+a friend declaration introduced are seen, using-directives and the templates
+that a using-declaration names are not. A non-template function that a
+using-declaration names is seen: with the friend's parameter types it is the
+error "cannot befriend target of using declaration", as in clang. In a
+namespace that holds also beside a matching template of the namespace's own;
+in a class kiln then takes the class's own template, where clang gives the
+error (WP-6175). The friend defines nothing; it is checked as every friend that
+names a specialization (below) and, for a namespace, for another calling
+convention and `= 0`. Only that specialization gets access. An attribute after
+the declarator-id appertains to the function ([dcl.meaning.general]/1), so the
+friend need not be a definition ([dcl.attr.grammar]/7); it has no effect on the
+specialization.
+
+Of several templates that match, the most specialized one is chosen; without
+one, the friend is the error "ambiguously refers to more than one function
+template" alone. kiln orders them by their parameters and constraints: the
+return type takes no part in the choice yet, except between conversion
+function templates, though [temp.deduct.partial]/3.3 orders by the whole
+function type (WP-6164). So kiln accepts the first friend below and befriends
+`f<int, A>`, where clang and GCC report an ambiguity, and reports each of the
+others as ambiguous, where clang and GCC accept it:
+
+```cpp
+struct A { int z; };
+namespace n1 {
+template <class R, class T> R f(T &);
+template <class... T> int f(T...);
+}
+class S1 { friend int n1::f(A &); };  // accepted, should be an error
+namespace n2 {
+template <class R, class T> R f(T &);
+template <class T> int f(T &);
+}
+class S2 { friend int n2::f(A &); };  // rejected, should be accepted
+template <class U> class S3 { friend int n2::f(S3 &); };
+S3<int> s;                            // rejected, should be accepted
+namespace n4 {
+template <class To, class Fr> To cast(const Fr &);
+template <class Fr> int cast(const Fr &);
+}
+class S4 { friend int ::n4::cast(const S4 &); };  // rejected likewise
+```
+
+In a class template, a friend whose type depends on the class's parameters
+is matched for each specialization of the class, among the functions and
+templates declared by then. One whose type does not is matched at the
+definition, and an error is given there without an instantiation; for a
+namespace it is matched again in each specialization
+(`instantiate_deduced_spec_friend`), and its exception specification compared
+with the function found there, for a class the member's specialization
+stays the friend. GCC 13, 14 and 16.1 accept the friends of a class template
+that name a specialization this way. In a namespace they give it no access; as
+a member of a class GCC 13 gives access to that specialization, and to no
+other, and GCC 14 and 16.1 give none. Tests:
+`temp.friend/qualified-friend-deduced-specialization-*.cpp`,
+`temp.friend/qualified-friend-class-and-class-template-{run,denied}.cpp`.
+
 A friend that names a function template specialization, by a template-id or by
 deduction, is checked further, whatever its specifiers
 (`check_friend_spec_written`, `check_friend_spec_access`; WP-5928):

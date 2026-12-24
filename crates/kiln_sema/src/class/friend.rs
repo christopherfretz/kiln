@@ -15,9 +15,12 @@ use kiln_source::Loc;
 
 use super::friend_form::friend_decl_specs;
 use crate::Sema;
+use crate::decl::NsFriendTemplates;
 use crate::declspec::{DeclSpec, Declarator, DefaultArg, SpecialName};
 use crate::local_friend::LocalFriendMember;
 use crate::lookup::{Found, LookupKind};
+use crate::overload::redecl::NewFn;
+use crate::templ::funcs::SpecMiss;
 use crate::templ::pack::PackOperand;
 
 /// Which special member a friend of a class template's pattern names
@@ -49,11 +52,12 @@ struct SpecialFriendChecks {
 }
 
 /// Outcome of attempting to match `friend R A::f(params)` against a
-/// member function template specialization of `A`.
-enum MemberTemplateSpecFriend {
-    /// No member function template specialization matched (fall through).
+/// specialization of a function template of the class or namespace `A`.
+enum TemplateSpecFriend {
+    /// No function template specialization matched (fall through).
     NoMatch,
-    /// Matched a specialization, but the friend was an ill-formed definition.
+    /// Ill-formed and diagnosed: a definition, an ambiguous match, or an
+    /// exception specification that differs.
     Rejected,
     /// Matched and befriended the specialization.
     Matched(DeclId),
@@ -1769,17 +1773,10 @@ impl Sema<'_, '_> {
         if head.is_none()
             && let Some(class) = d.qualifier
         {
-            match self.declare_member_template_spec_friend(
-                record,
-                ds,
-                d,
-                ty,
-                d.fn_decl_name(name),
-                class,
-            ) {
-                MemberTemplateSpecFriend::Matched(fd) => return Some(fd),
-                MemberTemplateSpecFriend::Rejected => return None,
-                MemberTemplateSpecFriend::NoMatch => {}
+            match self.declare_deduced_spec_friend(record, ds, d, ty, d.fn_decl_name(name), class) {
+                TemplateSpecFriend::Matched(fd) => return Some(fd),
+                TemplateSpecFriend::Rejected => return None,
+                TemplateSpecFriend::NoMatch => {}
             }
         }
         if head.is_some() {
@@ -2316,6 +2313,22 @@ impl Sema<'_, '_> {
         missing && error
     }
 
+    /// [except.spec]/4: the exception specification of `ty`, the type of a
+    /// friend at `loc`, against the one of the function `target`, a
+    /// specialization or not, that an instantiation matched the friend to
+    /// ([`Self::instantiate_deduced_spec_friend`]).
+    pub(crate) fn compare_rematched_friend_exc(&mut self, target: DeclId, ty: QualType, loc: Loc) {
+        if self.is_function_spec(target) {
+            let _ = self.check_spec_exc_spec(target, ty, loc, None);
+            return;
+        }
+        self.resolve_exc_for_type(target, loc);
+        if let Some(pty) = self.declared_fn_type(target) {
+            let name = self.decl_name(target);
+            let _ = self.check_special_redecl_exc((target, pty, ty), false, (loc, &name, None));
+        }
+    }
+
     /// [dcl.constexpr]/1: a friend redeclaring function, function template, or
     /// special member `target` with the `constexpr` or `consteval` specifier
     /// `cx` agrees with it; an implicitly-declared or defaulted member that is
@@ -2559,7 +2572,8 @@ impl Sema<'_, '_> {
                 _ => self.function_templates_in(&found),
             };
             if !candidates.is_empty() {
-                target = self.match_function_spec_quiet(&candidates, name, ty, at).map(|m| m.spec);
+                target =
+                    self.match_function_spec_quiet(&candidates, name, ty, at).ok().map(|m| m.spec);
             }
         }
         target.ok_or((found, name))
@@ -3192,57 +3206,78 @@ impl Sema<'_, '_> {
         Some(fd)
     }
 
-    /// `friend void A::f(int);` where `A::f` declares no non-template
-    /// member of that type but a member function template whose
-    /// specialization the type deduces ([temp.friend]/1.2,
+    /// `friend void A::f(int);` where the class or namespace `A` declares
+    /// no non-template function `f` the friend redeclares but a function
+    /// template whose specialization the type deduces ([temp.friend]/1.3,
     /// [temp.deduct.decl]): only that specialization becomes the friend.
-    /// A matching non-template member wins (the ordinary path, `None`),
-    /// as does a dependent class or type (matched per instantiation) and
-    /// a template-id (`declare_friend_spec`). No match: `None`, and the
-    /// ordinary path reports that the friend matches nothing.
-    fn declare_member_template_spec_friend(
+    /// A matching non-template function wins (the ordinary path,
+    /// `NoMatch`), as does a dependent class or type (matched per
+    /// instantiation) and a template-id (`declare_friend_spec`). No match:
+    /// `NoMatch`, and the ordinary path reports that the friend matches
+    /// nothing.
+    fn declare_deduced_spec_friend(
         &mut self,
         record: DeclId,
         ds: &DeclSpec,
         d: &Declarator,
         ty: QualType,
         name: DeclName,
-        class: DeclId,
-    ) -> MemberTemplateSpecFriend {
+        scope: DeclId,
+    ) -> TemplateSpecFriend {
         if d.spec_id.is_some()
-            || self.kind_of(class) != DeclKind::CXXRecord
-            || self.is_dependent_ctx(class)
+            || self.is_dependent_ctx(scope)
             || self.ast.types.is_dependent(ty)
             || !self.ast.types.is_function(ty)
         {
-            return MemberTemplateSpecFriend::NoMatch;
+            return TemplateSpecFriend::NoMatch;
         }
-        let Some(def) = self.ast.definition(class) else {
-            return MemberTemplateSpecFriend::NoMatch;
+        let class = match self.kind_of(scope) {
+            DeclKind::CXXRecord => match self.ast.definition(scope) {
+                Some(def) => Some(def),
+                None => return TemplateSpecFriend::NoMatch,
+            },
+            DeclKind::Namespace | DeclKind::TranslationUnit => None,
+            _ => return TemplateSpecFriend::NoMatch,
         };
-        let found: Vec<DeclId> = self.ast.lookup_local(def, name).iter().collect();
-        let templates = self.function_templates_in(&found);
-        if templates.is_empty()
-            || found.iter().any(|&c| {
+        let templates = if let Some(def) = class {
+            let found: Vec<DeclId> = self.ast.lookup_local(def, name).iter().collect();
+            if found.iter().any(|&c| {
                 self.kind_of(c) != DeclKind::FunctionTemplate
                     && self.ast.described_template(c).is_none()
                     && self
                         .declared_fn_type(c)
                         .is_some_and(|cty| self.same_ignoring_exc_spec(cty, ty))
-            })
-        {
-            return MemberTemplateSpecFriend::NoMatch;
+            }) {
+                return TemplateSpecFriend::NoMatch;
+            }
+            self.function_templates_in(&found)
+        } else if ds.invalid || d.invalid {
+            Vec::new()
+        } else {
+            let new = self.friend_new_fn(ty, d);
+            match self.qualified_ns_friend_templates(scope, name, new) {
+                NsFriendTemplates::Templates(t) => t,
+                NsFriendTemplates::Function(_) | NsFriendTemplates::Using(..) => Vec::new(),
+            }
+        };
+        if templates.is_empty() {
+            return TemplateSpecFriend::NoMatch;
         }
         let loc = d.name_loc();
         if let Some(l) = ds.constinit {
             self.error(DiagId::sema_constinit_non_var, l);
         }
-        let Some(m) = self.match_function_spec_quiet(&templates, name, ty, loc) else {
-            return MemberTemplateSpecFriend::NoMatch;
+        let m = match self.match_function_spec_quiet(&templates, name, ty, loc) {
+            Ok(m) => m,
+            Err(SpecMiss::None) => return TemplateSpecFriend::NoMatch,
+            Err(SpecMiss::Ambiguous) => {
+                self.templ.cur = None;
+                return TemplateSpecFriend::Rejected;
+            }
         };
         if self.reject_friend_spec_def(d, loc) {
             self.templ.cur = None;
-            return MemberTemplateSpecFriend::Rejected;
+            return TemplateSpecFriend::Rejected;
         }
         let spec = m.spec;
         let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
@@ -3250,15 +3285,22 @@ impl Sema<'_, '_> {
         // of a class that depends on a template parameter
         // (docs/status/deviations.md).
         let compared = !d.dependent_friend_class;
+        if class.is_none() {
+            // The type depends on nothing here, so neither does the
+            // specialization, in a class template's pattern either.
+            self.resolve_exception_spec(spec, loc);
+        }
         if !self.check_friend_spec_written(ds, d, Some(spec))
             || compared
                 && d.late_noexcept.is_none()
                 && !self.check_spec_exc_spec(spec, ty, loc, fix_at)
         {
             self.templ.cur = None;
-            return MemberTemplateSpecFriend::Rejected;
+            return TemplateSpecFriend::Rejected;
         }
-        if d.late_noexcept.is_some() && !self.in_template() {
+        if class.is_none() {
+            self.check_spec_friend_declarator(spec, ty, d);
+        } else if d.late_noexcept.is_some() && !self.in_template() {
             // Compared once replayed (`act_on_friend_exception_spec`).
             self.resolve_exception_spec(spec, loc);
         }
@@ -3274,7 +3316,82 @@ impl Sema<'_, '_> {
         }
         let (row, spec_locs) = self.friend_form_of(FriendFormKind::Function, ds, d, name);
         self.record_friend_form(fd, row, spec_locs);
-        MemberTemplateSpecFriend::Matched(fd)
+        TemplateSpecFriend::Matched(fd)
+    }
+
+    /// What declarator `d` (type `ty`) of a friend that names the
+    /// specialization `spec` of a namespace's function template may not
+    /// write beside what `check_friend_spec_written` reports: another
+    /// calling convention and a pure-specifier ([class.mem.general]/1).
+    fn check_spec_friend_declarator(&mut self, spec: DeclId, ty: QualType, d: &Declarator) {
+        self.check_spec_friend_cc(spec, ty, d.name_loc());
+        if d.pure.is_some() && self.inst.stack.is_empty() {
+            self.error(DiagId::sema_pure_friend, d.name_loc());
+        }
+    }
+
+    /// The calling convention of a friend's type `ty`, written at `loc`,
+    /// against that of the specialization `spec` it names (clang
+    /// `MergeFunctionDecl`, whose note is at the friend).
+    pub(crate) fn check_spec_friend_cc(&mut self, spec: DeclId, ty: QualType, loc: Loc) {
+        if let Some(sty) = self.declared_fn_type(spec) {
+            let _ = self.merge_cc_noted(ty, sty, spec, loc, Some(loc));
+        }
+    }
+
+    /// The friend `pattern` of a class template's pattern, written
+    /// without a template-id and bound where it was written to the
+    /// function template specialization `spec`
+    /// ([`Self::declare_deduced_spec_friend`]), for the specialization
+    /// `record` being instantiated. A member of a class is the same
+    /// function. In a namespace the friend is matched again: a function
+    /// or template declared since the definition may be what it names now
+    /// (clang matches it in each instantiation too).
+    pub(crate) fn instantiate_deduced_spec_friend(
+        &mut self,
+        record: DeclId,
+        pattern: DeclId,
+        spec: DeclId,
+        loc: Loc,
+    ) -> Option<DeclId> {
+        let ty = self.ast.decls.written_decl_type(pattern).or_else(|| self.declared_fn_type(spec));
+        let scope = self
+            .ast
+            .decls
+            .friend_form_row(pattern)
+            .and_then(|r| r.qualifier)
+            .and_then(|n| self.nns_last_context(n))
+            .filter(|&q| self.kind_of(q) != DeclKind::CXXRecord);
+        let mut target = spec;
+        if let (Some(q), Some(ty)) = (scope, ty) {
+            let name = self.ast.decls.get(spec).name();
+            let new = NewFn::plain(ty);
+            target = match self.qualified_ns_friend_templates(q, name, new) {
+                NsFriendTemplates::Templates(t) => {
+                    self.match_function_spec_in(&t, None, name, ty, false, loc)?.spec
+                }
+                NsFriendTemplates::Function(f)
+                    if self
+                        .declared_fn_type(f)
+                        .is_some_and(|fty| self.same_ignoring_exc_spec(fty, ty)) =>
+                {
+                    f
+                }
+                NsFriendTemplates::Function(f) => {
+                    let msg = self.diag(DiagId::sema_ovl_diff_return_type, loc);
+                    let msg = self.note_prev(msg, f, false);
+                    self.emit(msg);
+                    return None;
+                }
+                NsFriendTemplates::Using(s, t) => {
+                    self.emit_friend_using_target(s, t, loc);
+                    return None;
+                }
+            };
+        }
+        let fd = self.befriend_spec(record, target, loc);
+        self.record_friend_binding(fd, FriendBindingRule::Qualified, Some(target), false);
+        Some(fd)
     }
 
     /// [`Self::check_friend_constexpr_redecl`] of a friend written with
