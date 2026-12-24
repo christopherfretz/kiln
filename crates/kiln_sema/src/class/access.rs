@@ -1224,16 +1224,43 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether `c` checks a constructor or destructor an expression selects
+    /// without naming it (`C(1)`, the end of a temporary;
+    /// [`Sema::special_member_access_on`]). Such a member is never
+    /// reflected in an alias template, so `repeat` with `reflected` stands
+    /// for this; neither has its own effect then.
+    fn is_selection(&self, c: &AccessCheck) -> bool {
+        let special = [DeclKind::CXXConstructor, DeclKind::CXXDestructor];
+        c.repeat && c.reflected && special.contains(&self.kind_of(c.member))
+    }
+
+    /// Records check `c`, passed only speculatively in `ec`, for each
+    /// instantiation.
+    fn defer_access(&mut self, ec: &EffectiveContext, c: AccessCheck) {
+        // In a requires-expression's requirements the check is redone, as
+        // a substitution failure, wherever the requires-expression is
+        // evaluated: never as a hard error of the enclosing entity (clang's
+        // dependent diagnostics of the `RequiresExprBodyDecl`).
+        if let Some(again) = self.requires_access_replay.as_mut() {
+            *again = true;
+        } else if let Some(body) = self.requires_body_ctx() {
+            self.dependent_access.entry(body).or_default().push(c);
+        } else if let Some(k) = self.dependent_access_key(ec) {
+            self.dependent_access.entry(k).or_default().push(c);
+        }
+    }
+
     fn run_access_check(&mut self, c: AccessCheck) -> bool {
         self.run_access_check_in(c, false)
     }
 
     fn run_access_check_in(&mut self, c: AccessCheck, per_instantiation: bool) -> bool {
+        let selection = self.is_selection(&c);
         let t = self.injected_target(c.member, c.naming_class);
         let Some(mut t) = t.or_else(|| self.member_target(c.member, c.object_class)) else {
             return true;
         };
-        if c.reflected {
+        if c.reflected && !selection {
             t.instance_member = false;
         }
         let naming = self.ast.definition(c.naming_class).unwrap_or(c.naming_class);
@@ -1246,18 +1273,7 @@ impl Sema<'_, '_> {
             // each instantiation of the innermost function or class
             // ([`Sema::replay_dependent_access`]).
             if self.speculative_friend.take() {
-                // In a requires-expression's requirements the check is
-                // redone, as a substitution failure, wherever the
-                // requires-expression is evaluated: never as a hard
-                // error of the enclosing entity (clang's dependent
-                // diagnostics of the `RequiresExprBodyDecl`).
-                if let Some(again) = self.requires_access_replay.as_mut() {
-                    *again = true;
-                } else if let Some(body) = self.requires_body_ctx() {
-                    self.dependent_access.entry(body).or_default().push(c);
-                } else if let Some(k) = self.dependent_access_key(&ec) {
-                    self.dependent_access.entry(k).or_default().push(c);
-                }
+                self.defer_access(&ec, c);
             }
             return true;
         }
@@ -1270,13 +1286,18 @@ impl Sema<'_, '_> {
             return false;
         }
         let name = self.decl_name(c.member);
-        let msg = self
-            .diag(DiagId::sema_access_member, c.loc)
-            .arg(name)
-            .arg(u8::from(unpriv == Access::Protected))
-            .arg(self.ty_arg(self.tag_type(t.declaring)));
+        let prot = u8::from(unpriv == Access::Protected);
+        let ty = self.ty_arg(self.tag_type(t.declaring));
+        let ctor = self.kind_of(c.member) == DeclKind::CXXConstructor;
+        // [`Sema::special_member_access_on`]'s texts, of an expression the
+        // instantiation shares with its pattern.
+        let msg = match selection {
+            true if ctor => self.diag(DiagId::sema_access_ctor, c.loc).arg(prot).arg(ty),
+            true => self.diag(DiagId::sema_temp_dtor_access, c.loc).arg(ty).arg(prot),
+            false => self.diag(DiagId::sema_access_member, c.loc).arg(name).arg(prot).arg(ty),
+        };
         let msg = self.access_path_notes(msg, &ec, &t, naming);
-        let msg = if c.repeat {
+        let msg = if c.repeat && !selection {
             msg.allow_duplicate()
         } else if per_instantiation {
             msg.per_instantiation()
@@ -1375,10 +1396,32 @@ impl Sema<'_, '_> {
         let t = self.member_target(m, Some(object))?;
         let ec = self.effective_context();
         let unpriv = self.unprivileged_access(naming, t.declaring, t.decl_access);
-        if self.is_accessible(&ec, &t, naming, unpriv) {
+        self.speculative_friend.set(false);
+        let accessible = self.is_accessible(&ec, &t, naming, unpriv);
+        if accessible && !self.speculative_friend.take() {
             return None;
         }
+        // Accepted only speculatively: checked again in each instantiation,
+        // which may share the expression and not come here
+        // ([`Sema::run_access_check_in`] words the error then).
         let msg = mk(self, unpriv == Access::Protected);
+        let loc = msg.loc();
+        if accessible {
+            let c = AccessCheck {
+                member: m,
+                naming_class: naming,
+                object_class: Some(object),
+                loc,
+                repeat: true,
+                reflected: true,
+            };
+            self.defer_access(&ec, c);
+            return None;
+        }
+        // Not repeated by the replay.
+        if let Some(k) = self.dependent_access_key(&ec) {
+            self.access_failed.insert((m, loc, k));
+        }
         Some(self.access_path_notes(msg, &ec, &t, naming))
     }
 
