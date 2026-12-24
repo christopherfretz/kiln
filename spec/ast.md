@@ -20276,9 +20276,7 @@ type, the header uses the written-reference position format, including
 macro locations when applicable. Numbers for closures in default
 arguments follow instantiation order. Enclosing template specializations
 include their canonical arguments. A friend defined in a class carries the
-defining class, including its canonical arguments in a specialization. A copy of a requires-expression
-that waits for its levels prints them after its requirements, `[levels <Y>]`
-(spec/types.md §12.1). The verifier checks that the printed headers of committed
+defining class, including its canonical arguments in a specialization. The verifier checks that the printed headers of committed
 keys are unique. Every key prints, after the entries,
 in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with

@@ -2612,11 +2612,6 @@ impl<'a> AstNames<'a> {
                     out.push_str("; ");
                 }
                 out.push('}');
-                if (self.key || self.subst_key_args)
-                    && let Some(levels) = exprs.requires_levels(e)
-                {
-                    self.requires_levels(&levels, out);
-                }
             }
             ExprKind::CXXFoldExpr => {
                 let op = crate::expr::BinaryOp::from_u8(n.aux()).map_or("?", |o| o.spelling());
@@ -2767,32 +2762,6 @@ impl<'a> AstNames<'a> {
             }
             _ => out.push_str("..."),
         }
-    }
-
-    /// What tells a copy of a requires-expression that waits for its
-    /// levels from its pattern and from other copies (WP-5676): `[levels
-    /// <n::Y>, -]`, the arguments of each level (`-` for one that stays),
-    /// then the instantiated local variables and the pack element.
-    fn requires_levels(&self, levels: &crate::expr::RequiresLevels, out: &mut String) {
-        let types = &self.ast.types;
-        out.push_str(" [levels ");
-        for (i, a) in types.args(levels.args).iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            match a.view() {
-                ArgView::Pack(l) => write_arg_list_canonical(types, self, l, out),
-                _ => out.push('-'),
-            }
-        }
-        for v in self.ast.lists.iter::<DeclId>(levels.locals) {
-            out.push_str("; ");
-            self.write_key_decl(v, out);
-        }
-        if let Some((i, n)) = levels.pack {
-            let _ = write!(out, "; element {i} of {n}");
-        }
-        out.push(']');
     }
 
     /// The name and explicit template arguments of dependent name
