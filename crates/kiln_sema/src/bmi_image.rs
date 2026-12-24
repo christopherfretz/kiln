@@ -315,7 +315,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 261 (WP-5745) carries what a substitution key skipped
 /// (§18.14.15) and what its certificate leaves out (§18.14.11), behind two
 /// more key flags.
-pub const IMAGE_VERSION: u32 = 261;
+/// Version 270 (WP-6272) keeps the layout. The triviality bits of a class
+/// and of its implicit copy and move members are clang's: a member whose
+/// call for a base or member finds no viable function is not trivial. Older
+/// images hold it as trivial, so a class with a `const` member of class type
+/// can be trivially copyable there.
+pub const IMAGE_VERSION: u32 = 270;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

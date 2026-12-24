@@ -1259,8 +1259,7 @@ impl Sema<'_, '_> {
         if self.is_scalar_or_vector(e) || self.ast.types.is_sizeless(e) || self.is_mfp8(e) {
             return true;
         }
-        // [class.prop]/1 by eligible members ([special]/6), not clang's
-        // `TRIVIALLY_COPYABLE` bit (spec/sema-class.md §4.7.3).
+        // [class.prop]/1 as clang decides it (spec/sema-class.md §4.7.3).
         match self.defined_record(e) {
             Some(r) => self.is_trivially_copyable_class(r),
             None => false,

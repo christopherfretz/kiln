@@ -6,8 +6,8 @@
 // trivial one even next to a non-trivial or deleted overload (clang
 // `HasTrivialSpecialMembers` / `hasNonTrivial*`, WP-1109). Oracle-checked:
 // clang++-19 and clang++-22 agree. clang counts a deleted member as
-// eligible, so `__is_trivial(N)`, `__is_pod(A)` and the traits of `DD` differ from the
-// text ([special]/6); they are in trivially-copyable-matrix-text.cpp.
+// eligible, so `__is_trivial(N)` and `__is_pod(A)` differ from the text
+// ([special]/6); they are in trivially-copyable-matrix-text.cpp and -gcc.cpp.
 //@ args: -Wno-deprecated-builtins
 //@ strict-diags
 

@@ -1,17 +1,19 @@
 // The trivially copyable / trivial matrix (WP-1452), part 1: the answers
-// the standard text, clang 19/22 and GCC 16.1 all agree on. [special]/6:
+// clang 19/22 and GCC 16.1 agree on; the wording says the same but for the
+// block "Not by the wording". [special]/6:
 // a deleted special member, or one whose constraints are unsatisfied or
 // that is less constrained than another, is not eligible. [class.prop]/1:
 // trivially copyable = at least one eligible copy/move constructor or
 // assignment operator, each eligible one trivial, and a trivial,
 // non-deleted destructor. [class.prop]/2: trivial = trivially copyable
-// with one or more eligible default constructors, all trivial.
+// with one or more eligible default constructors, all trivial. kiln
+// decides "trivially copyable" as clang does (WP-6272).
 // [depr.meta.types]/4: POD = trivial and standard-layout. The
 // expression-based traits ([meta.unary.prop]: overload resolution selects
 // the member) and the legacy `__has_trivial_*` (GCC's documented
 // semantics) do not depend on eligibility. The classes are in
 // Inputs/trivially-copyable-classes.h; the rows where an implementation
-// differs from the text are in trivially-copyable-matrix-{clang,gcc,text}.cpp
+// differs are in trivially-copyable-matrix-{clang,gcc,text}.cpp
 // (docs/status/deviations.md). `__has_trivial_destructor` stands for the
 // legacy traits: a deleted destructor is trivial for it.
 //@ oracle: gcc
@@ -29,6 +31,17 @@ static_assert(!TC(V)); static_assert(!TC(UP)); static_assert(TC(OMA));
 static_assert(TC(PD)); static_assert(TC(Mut)); static_assert(TC(DB));
 static_assert(TC(UC)); static_assert(TC(N)); static_assert(TC(NDV));
 static_assert(TC(DCopyDefMove));
+
+// Not by the wording: the copy and move members, or the destructor, are all
+// deleted and hence not eligible, and yet every compiler counts them, as
+// trivial. `U2`: the deleted copy constructor counts as non-trivial.
+static_assert(TC(AllDel)); static_assert(TC(AllDel4));
+static_assert(TC(DelDtor)); static_assert(TC(K2<true>));
+static_assert(TC(B9)); static_assert(TC(M9)); static_assert(TC(OnlyMoveDel));
+static_assert(!TC(U2)); static_assert(!TRIV(U2)); static_assert(!POD(U2));
+static_assert(TRIV(AllDel4)); static_assert(TRIV(DelDtor));
+static_assert(TRIV(B9)); static_assert(TRIV(M9)); static_assert(POD(AllDel4));
+static_assert(POD(DelDtor)); static_assert(POD(B9)); static_assert(POD(M9));
 
 // TRIV: __is_trivial(T) ([class.prop]/2)
 static_assert(TRIV(I)); static_assert(TRIV(E)); static_assert(!TRIV(CV));

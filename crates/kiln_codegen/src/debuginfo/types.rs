@@ -783,28 +783,6 @@ impl<'a> Cg<'a> {
         k == DebugInfoKind::Constructor && self.di_can_home(rd)
     }
 
-    /// clang's `isTrivial()` differs from [class.prop]/1 for a class with a
-    /// non-mutable member (or array) of const or volatile class type: its
-    /// implicit copy (or move) member selects no member of the subobject
-    /// (`findTrivialSpecialMember`), so clang counts it non-trivial even
-    /// though it is deleted and not eligible. For `DIFlagNonTrivial` only;
-    /// the type traits follow the standard (docs/status/deviations.md).
-    fn di_clang_cv_class_member(&self, def: DeclId) -> bool {
-        let ast = self.ast;
-        ast.decls.members(def).any(|m| {
-            let n = ast.decls.get(m);
-            let (DeclKind::Field, Some(mut q)) = (n.kind(), n.ty()) else { return false };
-            if ast.decls.field(m).is_some_and(kiln_ast::decl::FieldData::is_mutable) {
-                return false;
-            }
-            let cv = ast.types.effective_quals(q);
-            while let Some(e) = ast.types.element(q) {
-                q = e;
-            }
-            (cv.is_const() || cv.is_volatile()) && ast.types.as_record(q).is_some()
-        })
-    }
-
     /// clang `hasExplicitMemberDefinition`: a method of the class was
     /// instantiated from a member function the class template defines
     /// (and is not explicitly specialized).
@@ -908,9 +886,7 @@ impl<'a> Cg<'a> {
         } else {
             "DIFlagTypePassByReference"
         }];
-        if !(bits.contains(B::TRIVIAL_DEFAULT_CTOR) && bits.contains(B::TRIVIALLY_COPYABLE))
-            || self.di_clang_cv_class_member(def)
-        {
+        if !(bits.contains(B::TRIVIAL_DEFAULT_CTOR) && bits.contains(B::TRIVIALLY_COPYABLE)) {
             flags.push("DIFlagNonTrivial");
         }
         if bits.contains(B::ANONYMOUS) {
@@ -1067,7 +1043,7 @@ impl<'a> Cg<'a> {
         let mut flags = vec!["DIFlagFwdDecl"];
         let bits = self.class_bits(rd);
         let def = self.class_def(rd);
-        if def.is_none_or(|d| self.di_clang_cv_class_member(d))
+        if def.is_none()
             || !(bits.contains(B::TRIVIAL_DEFAULT_CTOR) && bits.contains(B::TRIVIALLY_COPYABLE))
         {
             flags.push("DIFlagNonTrivial");

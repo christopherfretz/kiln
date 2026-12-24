@@ -1420,9 +1420,9 @@ Readers use the one clang uses:
   copy/move and `TRIVIAL_DTOR`" (`with_trivially_copyable`), counting a
   deleted member as eligible. Debug info, the `buildMemcpyForAssignmentOp`
   shortcut, defaulted comparisons, codegen and the constant evaluator's
-  `memcpy` read it. The traits do not: `__is_trivially_copyable`,
-  `__is_trivial` and `__is_pod` follow [class.prop]/1-2 by eligible
-  members (§4.7.3).
+  `memcpy` read it, and `__is_trivially_copyable` too (WP-6272);
+  `__is_trivial` and `__is_pod` add an eligible trivial default
+  constructor (§4.7.3).
 - clang's `isCXX11PODType` (`Sema::is_pod_type`, the `va_arg` non-POD
   warning and the `__has_trivial_*` / `__has_nothrow_*` POD shortcut) and
   debug info's `DIFlagNonTrivial` read `TRIVIAL_DEFAULT_CTOR` and
@@ -1741,8 +1741,9 @@ virtual. `tests/conformance/class.virtual/requires-clause.cpp`.
 A special member function is eligible if it is not deleted, its
 constraints are satisfied, and no other special member of the same kind
 with the same parameter-type-list is more constrained. The class bits
-(§4.3) keep clang's model, in which a deleted member stays eligible; the
-standard's predicates do not (§4.7.3). `select_eligible_special_members` (class/special/
+(§4.3) keep clang's model, in which a deleted member stays eligible;
+"trivially copyable" follows it, "trivial" and "implicit-lifetime" ask for
+eligible constructors (§4.7.3). `select_eligible_special_members` (class/special/
 prospective.rs) runs at `}` right after destructor selection (§4.7.1), for
 every non-dependent class (so per class template instantiation), and marks
 each ineligible user-declared constructor and assignment operator
@@ -1773,58 +1774,85 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
 `class.default.ctor/eligible-ctor-side-effects-run.cpp`,
 `tests/codegen/abi_matrix_eligible.cpp`.
 
-#### 4.7.3 Trivially copyable and trivial classes ([class.prop]/1-2; WP-1452)
-`Sema::is_eligible_special` (class/special/eligible.rs) is the one
-eligibility test: not deleted and not `FnSpec::not_selected` (so the
-constraints and "more constrained" of §4.7.2, and the selected
-destructor of §4.7.1). `eligible_specials(r, k)` applies it to the
-declared members of kind `k` and, when none is declared, to the implicit
-one the class would declare, which is deleted only when the class bits
-say so (`known_deleted`; an implicit copy or move member whose deletion
-needs overload resolution is declared at `}`, and a deleted implicit
-assignment operator is recorded in `deleted_implicit` even while its
-class is finishing, so classes containing it see it as not simple). It
-returns whether there is an eligible member, whether all are trivial and
-whether one is.
-- **Trivially copyable** (`is_trivially_copyable_class`, the
-  `__is_trivially_copyable` trait, `std::meta::is_trivially_copyable_type`,
-  `__builtin_bit_cast`, the atomic builtins, `__builtin_clear_padding`,
-  `has_unique_object_representations`): at least one eligible copy/move
-  constructor or assignment operator, every eligible one trivial, and a
-  trivial, non-deleted destructor. A class whose four copy/move members
-  are all deleted (a `volatile` or `const volatile` member of class type,
-  a base or member of such a class, explicit `= delete`s) is not
-  trivially copyable, nor is one with a deleted destructor; a deleted
-  non-trivial member (`T(const T&, ...) = delete` beside `T(T&&) =
-  default`, a union whose variant member has a non-trivial copy
-  constructor but trivial assignments) does not count.
+#### 4.7.3 Trivially copyable and trivial classes ([class.prop]/1-2; WP-1452, WP-6272)
+- **Trivially copyable** (`is_trivially_copyable_class`) is decided as clang
+  of the level does, not by the wording. [class.prop]/1 asks for at least
+  one *eligible* copy or move constructor or assignment operator, all of
+  them trivial, and a trivial, non-deleted destructor; by [special]/6 a
+  deleted member is not eligible. For clang and kiln a deleted member counts
+  by its triviality. The reason is the ABI: libstdc++'s `std::function`
+  stores a trivially copyable callable in place and any other on the heap,
+  in inline functions that object files of different compilers share. The
+  class bits (`TRIVIAL_*`, `NONTRIVIAL_*`, `TRIVIALLY_COPYABLE`) hold the
+  answer, which is:
+  1. The destructor is trivial (deleted or not).
+  2. The class has no non-trivial copy or move constructor or assignment
+     operator. Members that §4.7.2 rules out (constraints, a more
+     constrained one) do not count; without any trivial copy constructor
+     (copy assignment operator) the class has a non-trivial one.
+  3. A copy or move member is trivial if it is not user-provided, has the
+     form of an implicit one, the class has no virtual function or virtual
+     base, and each call it makes for a base or a class-type member is trivial, also
+     when the member is deleted (`selected_all_trivial`,
+     `subobject_call_trivial`; clang `findTrivialSpecialMember`):
+     - a copy member's call is not trivial if the subobject's class has no
+       trivial copy member of the kind, and otherwise trivial for a `const`
+       member, without overload resolution;
+     - else overload resolution decides: the triviality of the selected
+       function, deleted or not; ambiguous counts as trivial; **no viable
+       function counts as non-trivial** (`missing_member_counts_trivial`).
+     The implicit move assignment operator of `struct { const E e; }` has no
+     viable function, so the class is not trivially copyable, for any `E`.
+     A class that holds such a class is, when `E` is: a deleted implicit
+     move member does not take part in overload resolution, and the copy
+     member's `const` rule applies.
+  4. A closure type has no implicit move assignment operator
+     ([expr.prim.lambda.closure]/13), so a captured `const` object counts
+     like any other, by its class.
+- All readers take this one answer: `__is_trivially_copyable`,
+  `std::meta::is_trivially_copyable_type`, `__builtin_bit_cast`, the atomic
+  builtins, `__builtin_clear_padding`, the constant evaluator's `memcpy`,
+  code generation, debug info (`DIFlagNonTrivial`) and the note that
+  explains a failed `is_trivially_copyable` requirement. Where a byte copy
+  replaces a call (a defaulted copy or assignment), the called member's own
+  triviality decides.
 - **Trivial** (`is_trivial_class`, `__is_trivial`): trivially copyable and
-  one or more eligible default constructors, all trivial. Whether the
-  implicit default constructor is deleted ([class.default.ctor]/2: a
-  reference or const member without initializer, a subobject without a
-  usable default constructor) needs overload resolution, so the trait
-  declares it first (`ensure_implicit`). `T() = delete` alone leaves no
-  eligible default constructor; `N(...) = delete; N() = default;` is
-  trivial.
+  one or more eligible default constructors ([class.prop]/2, [special]/6),
+  all trivial. `Sema::is_eligible_special` (class/special/eligible.rs) is
+  the eligibility test: not deleted and not `FnSpec::not_selected` (§4.7.2,
+  and the selected destructor of §4.7.1). `eligible_specials(r, k)` applies
+  it to the declared members of kind `k` and, when none is declared, to the
+  implicit one the class would declare, which is deleted only when the
+  class bits say so (`known_deleted`). Whether the implicit default
+  constructor is deleted ([class.default.ctor]/2: a reference or const
+  member without initializer, a subobject without a usable default
+  constructor) needs overload resolution, so the trait declares it first
+  (`ensure_implicit`). `T() = delete` alone leaves no eligible default
+  constructor; `N(...) = delete; N() = default;` is trivial.
 - **POD** (`__is_pod`): [depr.meta.types]/4, trivial and standard-layout.
 - **Implicit-lifetime** (spec/sema-templates.md §9.1,
   `__builtin_is_implicit_lifetime`): some eligible constructor is trivial,
-  by the same function.
-- Not changed: the expression-based traits (`__is_trivially_constructible`,
-  `__is_trivially_assignable`, `__is_trivially_destructible`, which select
-  by overload resolution), the legacy `__has_trivial_*` (§4.3, GCC's
-  documented semantics), `__is_literal_type`, and argument passing:
-  [class.temporary]/3 and Itanium C++ ABI §3.1.2.3 "non-trivial for the
-  purposes of calls" (`kiln_abi::call::can_pass_in_registers`, from the
-  `*_FOR_CALL` bits) is a different predicate. A class whose copy and move
-  constructors are all deleted is passed indirectly, whatever its
-  assignment operators.
-Where clang 19/22 and GCC 16.1 differ from the text:
-docs/status/deviations.md. Tests:
+  by `eligible_specials`.
+- Not decided here: the expression-based traits
+  (`__is_trivially_constructible`, `__is_trivially_assignable`,
+  `__is_trivially_destructible`, which select by overload resolution),
+  `__is_literal_type`, and argument passing: [class.temporary]/3 and Itanium
+  C++ ABI §3.1.2.3 "non-trivial for the purposes of calls"
+  (`kiln_abi::call::can_pass_in_registers`, from the `*_FOR_CALL` bits) is a
+  different predicate. A class whose copy and move constructors are all
+  deleted is passed indirectly, whatever its assignment operators, and one
+  that is not trivially copyable because of its assignment operators is
+  passed in registers.
+Where the wording and GCC differ: docs/status/deviations.md. Tests:
+`class.prop/trivially-copyable-table.cpp` (all forms),
+`class.prop/trivially-copyable-const-member.cpp` (the forms where clang and
+the wording differ), `class.prop/trivially-copyable-const-capture-cxx*.cpp`,
+`class.prop/trivially-copyable-const-member-function-run.cpp`,
 `class.prop/trivially-copyable-matrix*.cpp`,
 `class.prop/no-eligible-copy-not-trivially-copyable.cpp`,
-`class.prop/const-class-member-trivially-copyable.cpp` (WP-1445),
-`tests/codegen/abi_matrix_trivially_copyable.cpp`.
+`tests/codegen/abi_matrix_trivially_copyable.cpp`, and
+`crates/kiln_driver/tests/trivially_copyable_objects.rs`, which links
+objects of two compilers and of two language standards.
 
 ### 4.8 Destruction of variables
 Sema does not insert destructor calls for named objects: a variable, parameter

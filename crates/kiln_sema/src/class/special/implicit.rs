@@ -1477,9 +1477,8 @@ impl Sema<'_, '_> {
     /// Whether the implicit copy/move `k` of class `d`, which needs
     /// overload resolution, is trivial ([class.copy.ctor]/11,
     /// [class.copy.assign]/9; clang `SpecialMemberIsTrivial`): no virtual
-    /// functions or bases, and the member selected for each direct base
-    /// and class-type field is trivial. A failed selection does not make
-    /// it non-trivial (the member is deleted then, as clang).
+    /// functions or bases, and [`Sema::subobject_call_trivial`] for each
+    /// direct base and class-type field.
     fn selected_all_trivial(&mut self, d: DeclId, k: SpecialKind, const_arg: bool) -> bool {
         let bits = self.defn_bits(d);
         if bits.contains(DefinitionBits::POLYMORPHIC)
@@ -1489,11 +1488,12 @@ impl Sema<'_, '_> {
         }
         let arg = if const_arg { Quals::CONST } else { Quals::NONE };
         let bases: Vec<BaseSpec> = self.ast.decls.bases(d, &self.ast.lists).copied().collect();
-        // (class, argument quals, object quals, field), as `walk_subobjects`.
-        let mut subs: Vec<(DeclId, Quals, Quals, Option<DeclId>)> = bases
+        // (class, field quals, argument quals, object quals, field), as
+        // `walk_subobjects`.
+        let mut subs: Vec<(DeclId, Quals, Quals, Quals, Option<DeclId>)> = bases
             .iter()
             .filter_map(|b| self.base_class(b))
-            .map(|c| (c, arg, Quals::NONE, None))
+            .map(|c| (c, Quals::NONE, arg, Quals::NONE, None))
             .collect();
         for f in self.special_fields(d) {
             let Some(t) = self.ast.decls.get(f).ty() else { continue };
@@ -1504,22 +1504,55 @@ impl Sema<'_, '_> {
             let Some(c) = self.element_class(elem) else { continue };
             let q = self.ast.types.effective_quals(elem) & Quals::CV;
             let rhs = if const_arg && !self.field_is_mutable(f) { q | Quals::CONST } else { q };
-            subs.push((c, rhs, if k.is_assign() { q } else { Quals::NONE }, Some(f)));
+            subs.push((c, q, rhs, if k.is_assign() { q } else { Quals::NONE }, Some(f)));
         }
-        subs.into_iter().all(|(c, rhs, lhs, field)| {
-            let sel = if let Some(f) = field {
-                self.with_field_selection_place(f, |s| s.select_special(c, k, rhs, lhs))
-            } else {
-                let place = self.base_type_performer(d, c);
-                self.with_selection_place(place, |s| s.select_special(c, k, rhs, lhs))
-            };
-            match sel {
-                Selected::Found(m) | Selected::Deleted(m) => {
-                    self.ast.decls.function(m).is_some_and(|x| x.spec.is_trivial())
-                }
-                _ => true,
+        subs.into_iter()
+            .all(|(c, q, rhs, lhs, field)| self.subobject_call_trivial(d, k, c, q, rhs, lhs, field))
+    }
+
+    /// Whether the copy/move `k` of class `d` calls a trivial member for its
+    /// base or class-type field (`field`) of class `c` with qualifiers `q`
+    /// (clang `findTrivialSpecialMember`). `rhs` and `lhs` qualify the
+    /// source and the object of that call.
+    ///
+    /// A copy member decides from the bits of `c` alone where they suffice:
+    /// `c` without a trivial copy member gives none, and for a `const` field
+    /// of a class with one no overload resolution is done. Otherwise the
+    /// selected member decides, deleted or not. An ambiguous selection
+    /// counts as trivial; for no viable member see
+    /// [`Sema::missing_member_counts_trivial`].
+    #[allow(clippy::too_many_arguments, reason = "one subobject, taken apart by the caller")]
+    fn subobject_call_trivial(
+        &mut self,
+        d: DeclId,
+        k: SpecialKind,
+        c: DeclId,
+        q: Quals,
+        rhs: Quals,
+        lhs: Quals,
+        field: Option<DeclId>,
+    ) -> bool {
+        if matches!(k, SpecialKind::CopyCtor | SpecialKind::CopyAssign) {
+            if !self.has_trivial(c, k) {
+                return false;
             }
-        })
+            if q == Quals::CONST {
+                return true;
+            }
+        }
+        let sel = if let Some(f) = field {
+            self.with_field_selection_place(f, |s| s.select_special(c, k, rhs, lhs))
+        } else {
+            let place = self.base_type_performer(d, c);
+            self.with_selection_place(place, |s| s.select_special(c, k, rhs, lhs))
+        };
+        match sel {
+            Selected::Found(m) | Selected::Deleted(m) => {
+                self.ast.decls.function(m).is_some_and(|x| x.spec.is_trivial())
+            }
+            Selected::Ambiguous => true,
+            Selected::Missing => self.missing_member_counts_trivial(c, k, q),
+        }
     }
 
     /// Declares the implicit special member `k` of class `r` (clang

@@ -67,8 +67,10 @@ ABI_SHAPE_PRVALUE(RR)
 ABI_SHAPE_PRVALUE(DCopyDefMove)
 
 // No eligible copy or move constructor (each is deleted, or ineligible as
-// `K2<true>`'s unconstrained one): passed indirectly. All of these but
-// `OMA` and `U2` are also not trivially copyable.
+// `K2<true>`'s unconstrained one): passed indirectly, although `AllDel`,
+// `AllDel4`, `B9`, `M9`, `OnlyMoveDel`, `OMA` and `K2<true>` are trivially
+// copyable (WP-6272). `C1` and `CVM` above are the reverse: not trivially
+// copyable and passed in registers.
 struct C5 { volatile I i; };
 struct CV { const volatile I i; };
 struct Arr { C5 a[2]; };
@@ -87,7 +89,6 @@ struct AllDel4 {
 struct B9 : AllDel4 {};
 struct M9 { AllDel4 m; };
 struct OnlyMoveDel { long a; OnlyMoveDel(OnlyMoveDel &&) = delete; };
-// Trivially copyable through its (trivial, eligible) move assignment.
 struct OMA { long a; OMA &operator=(OMA &&) = default; };
 // A variant member with a non-trivial copy constructor deletes the
 // union's copy and move constructors; its assignments stay trivial.

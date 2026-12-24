@@ -7,7 +7,8 @@
 // const-default-constructible, [class.default.ctor]/2.4) has no eligible
 // default constructor and is not trivial. GCC 16.1 follows the standard on
 // the second part only, clang 19/22 on the first part only (for their own
-// reason, see const-class-member-trivially-copyable.cpp), so neither is the
+// reason: a deleted member that finds no function to call counts as
+// non-trivial, trivially-copyable-const-member.cpp), so neither is the
 // oracle (docs/status/deviations.md). Found by WP-1445, fixed by WP-1452.
 //@ skip(clang): clang 19/22 count the deleted default constructor of T1, C2, C9 as eligible
 //@ skip(gcc): GCC 16.1 makes a class whose copy/move operations are all deleted trivially copyable
