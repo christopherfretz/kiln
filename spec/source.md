@@ -222,18 +222,18 @@ Inclusion chains (WP-6058, `src/manager/inclusions.rs`):
 - `InclusionRoot::MainFile`: the last file is the run's main file.
   `CommandLine(Loc)`: an `-include` or `-imacros` entered it; the location
   is the header name in the predefines buffer. That line of the predefines
-  is not an entry of the chain. `PrecompiledHeader`: it is the main header
-  of the PCH whose snapshot was restored (`precompiled_header_name`), which
-  a run that reads the header as text enters by such a line. `Unknown`:
-  none of these is known.
+  is not an entry of the chain. The header of a PCH ends there too: the
+  snapshot is written over an empty main file whose predefines include it
+  (spec/pch.md). `Unknown`: none of these is known.
 - The preprocessor tells the manager what the ranges do not hold:
   `set_main_file`, `add_command_line_buffer` (the predefines buffer of the
   run, a restored PCH's, and the one entered after it),
-  `set_precompiled_header` (by the driver, before the main file), `set_inclusion_directive`
-  (the `#` of the directive that entered an inclusion range) and
-  `note_own_range_entry` (a directive or import entered a buffer in its
-  own range: location space ran out, or a header unit or module unit; a
-  chain that stops there is `Unknown`). This state belongs to one run: it
+  `set_inclusion_directive` (the `#` of the directive that entered an
+  inclusion range) and `note_own_range_entry` (a directive or import
+  entered a buffer in its own range: location space ran out, or a header
+  unit or module unit; a chain that stops there is `Unknown`). A main file
+  that a restored prefix has read too is `Unknown` when the prefix may have
+  run out of location space. This state belongs to one run: it
   is in no snapshot, and a restored manager starts without it.
 - A range restored from a PCH snapshot or a module file's image has no
   recorded `#`. It is read back from the line before the header name when
@@ -246,8 +246,9 @@ Inclusion chains (WP-6058, `src/manager/inclusions.rs`):
   cut there, and the buffer stays unread: it does not become one of the
   `lazy_fallbacks`, so asking for a chain reports nothing and cannot fail
   a compile.
-- A chain that stops in a module file's unit ends `Unknown`; so does a location in a virtual buffer that is not
-  the main file, and an invalid one.
+- A chain that stops in a module file's unit ends `Unknown`; so does a
+  location in a virtual buffer that is not the main file, and an invalid
+  one.
 
 File kinds (clang `SrcMgr::CharacteristicKind`, WP-063):
 - `FileKind { User, System, ExternCSystem }` (ordered; `is_system()`).

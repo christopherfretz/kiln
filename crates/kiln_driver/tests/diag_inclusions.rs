@@ -263,9 +263,10 @@ fn the_third_of_five_entries() {
     }
 }
 
-/// A header reached through two parents, a guarded header that includes
-/// itself, a directive in a macro-named include, `#include_next` and
-/// `#import`: always the entry that holds the caret.
+/// A header reached through two parents, a header that includes itself
+/// through two directives or the same one, line markers, a header named by
+/// a macro, `#include_next` and `#import`: always the entry that holds the
+/// caret.
 #[test]
 fn ways_to_enter_a_file() {
     let s = Scratch::new(
@@ -281,6 +282,16 @@ fn ways_to_enter_a_file() {
                  #define N 2\n#include \"self.h\"\n#else\nint r = missing;\n#endif\n",
             ),
             ("self.cpp", "#define N 0\n#include \"self.h\"\n"),
+            // The same directive twice.
+            (
+                "loop.h",
+                "#ifndef A1\n#define A1\n#elif !defined A2\n#define A2\n#else\n\
+                 #define LAST int l = missing;\nLAST\n#endif\n#ifndef LAST\n\
+                 #include \"loop.h\"\n#endif\n",
+            ),
+            ("loop.cpp", "#include \"loop.h\"\n"),
+            // Line markers claim an entry that is none.
+            ("marked.cpp", "# 1 \"gen.c\"\n# 1 \"t.h\" 1\nint m = missing;\n# 2 \"gen.c\" 2\n"),
             ("named.cpp", "#define H \"p2.h\"\n#define G(x) x\n#include H\n"),
             ("called.cpp", "#define G(x) x\n#include G(\"p2.h\")\n"),
             ("spliced.cpp", "/* a\n */ # /* b */ include \\\n \"p2.h\"\n"),
@@ -296,6 +307,8 @@ fn ways_to_enter_a_file() {
         for (args, want) in [
             (&["parents.cpp"][..], "p2.h:2 < parents.cpp:2 < main"),
             (&["self.cpp"], "self.h:8 < self.h:4 < self.cpp:2 < main"),
+            (&["loop.cpp"], "loop.h:10 < loop.h:10 < loop.cpp:1 < main"),
+            (&["marked.cpp"], "main"),
             (&["named.cpp"], "p2.h:2 < named.cpp:3 < main"),
             (&["called.cpp"], "p2.h:2 < called.cpp:2 < main"),
             (&["spliced.cpp"], "p2.h:2 < spliced.cpp:2 < main"),
@@ -457,6 +470,9 @@ fn a_forced_include_is_a_known_end() {
     }
 }
 
+/// A file's name, its text in the run, and whether the overlay gives it.
+type File<'a> = (&'a str, &'a str, bool);
+
 /// Edited files given as an overlay: the chain is that of the text that was
 /// loaded, never compared with the disk. The overlay is on the includer, on
 /// the file with the error, on the main file, on all three, and on an
@@ -470,8 +486,6 @@ fn an_overlay_is_the_text() {
     let edited_main = MAIN.replace("#include", "// a line\n#include");
     let edited_table = format!("// first\n{TABLE}");
     let at = |text: &str| u32::try_from(text.find("#include").unwrap()).unwrap();
-    // The name, its text in the run, and whether the overlay gives it.
-    type File<'a> = (&'a str, &'a str, bool);
     let cases: [([File<'_>; 3], bool); 6] = [
         ([("h.h", &edited_h, true), ("table.def", TABLE, false), ("main.cpp", MAIN, false)], true),
         ([("h.h", H, false), ("table.def", &edited_table, true), ("main.cpp", MAIN, false)], true),
@@ -610,9 +624,8 @@ fn through_a_precompiled_header() {
     }
 }
 
-/// The header of a PCH compiled as a main file with that PCH: its locations
-/// can be of either entry, so its end is one of the two or unknown, never a
-/// wrong claim. The consumer that also includes the header has both.
+/// The header of a PCH entered again, by an `#include` of the consumer and
+/// as the consumer's main file: each location has the end of its own entry.
 #[test]
 fn the_header_of_a_pch_entered_again() {
     let s = Scratch::new(
@@ -625,6 +638,8 @@ fn the_header_of_a_pch_entered_again() {
             let a = [level, road, "-include-pch", "p.pch", "use.cpp"];
             let want = [["command_line pch.h", "use.cpp:2 < main_file"]];
             assert_eq!(s.json_chains(&a), want, "{a:?}");
+            let a = [level, road, "-include-pch", "p.pch", "-x", "c++", "pch.h"];
+            assert_eq!(s.json_chains(&a), [["command_line pch.h", "main_file"]], "{a:?}");
         }
     }
 }
@@ -689,7 +704,7 @@ fn through_a_module() {
             .map(|d| d.notes.iter().find(|n| n.message.contains("candidate")).unwrap())
             .map(|n| s.chain(n))
             .collect();
-        assert_eq!(notes, [format!("{} < unknown", what), "unknown".to_owned()], "{args:?}");
+        assert_eq!(notes, [format!("{what} < unknown"), "unknown".to_owned()], "{args:?}");
     };
     for level in LEVELS {
         for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2"] {

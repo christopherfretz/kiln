@@ -11,7 +11,7 @@
 
 use std::sync::PoisonError;
 
-use super::{FileRange, SourceManager};
+use super::{FILE_SPACE_END, FileRange, SourceManager};
 use crate::fx::FxHashSet;
 use crate::loc::{FileId, Loc};
 
@@ -22,9 +22,6 @@ pub(super) struct UnitEntry {
     main: Option<FileId>,
     /// The buffers holding the command line's `-include`s and `-imacros`.
     command_line: Vec<FileId>,
-    /// The main header of the precompiled header this run restored, and its
-    /// name as an `-include` of it has it.
-    precompiled: Option<(FileId, Box<str>)>,
     /// Buffers entered in their own range by something that is not the
     /// command line: a chain that stops there says nothing.
     own_range: FxHashSet<FileId>,
@@ -41,10 +38,6 @@ pub enum InclusionRoot {
     /// At an `-include` or `-imacros` of the command line: the location of
     /// its header name in the buffer that holds the command line.
     CommandLine(Loc),
-    /// At the main header of the precompiled header the command line names
-    /// ([`SourceManager::precompiled_header_name`]), which a run without
-    /// the snapshot enters like an `-include`.
-    PrecompiledHeader,
     /// Unknown: the chain may go on.
     Unknown,
 }
@@ -59,20 +52,6 @@ impl SourceManager {
     /// this run's `-include`s and `-imacros`.
     pub fn add_command_line_buffer(&self, file: FileId) {
         self.unit_entry.write().unwrap_or_else(PoisonError::into_inner).command_line.push(file);
-    }
-
-    /// Says that `file` is the main header of the precompiled header whose
-    /// snapshot this run restored. `name` is what the run would give to
-    /// `-include` if it read the header as text instead.
-    pub fn set_precompiled_header(&self, file: FileId, name: &str) {
-        self.unit_entry.write().unwrap_or_else(PoisonError::into_inner).precompiled =
-            Some((file, name.into()));
-    }
-
-    /// The name given to [`Self::set_precompiled_header`].
-    pub fn precompiled_header_name(&self) -> Option<String> {
-        let u = self.unit_entry.read().unwrap_or_else(PoisonError::into_inner);
-        u.precompiled.as_ref().map(|(_, name)| name.to_string())
     }
 
     /// Says that a directive or an import entered `file` in the buffer's
@@ -146,13 +125,15 @@ impl SourceManager {
         if r.start != self.file(r.file).start() || u.own_range.contains(&r.file) {
             return InclusionRoot::Unknown;
         }
-        if u.main == Some(r.file) {
-            let entered_here = !self.is_snapshot_prefix_loc(start) && !self.is_partial_entry(start);
-            return if entered_here { InclusionRoot::MainFile } else { InclusionRoot::Unknown };
-        }
-        match &u.precompiled {
-            Some((file, _)) if *file == r.file => InclusionRoot::PrecompiledHeader,
-            _ => InclusionRoot::Unknown,
+        // A main file that the restored prefix had read too shares its own
+        // range with the prefix only if an inclusion of it there found no
+        // location space left: not when it would fit even now.
+        let shared = self.is_snapshot_prefix_loc(start)
+            && u64::from(self.restored_file_end) + u64::from(r.len) + 1 > FILE_SPACE_END;
+        if u.main == Some(r.file) && !shared && !self.is_partial_entry(start) {
+            InclusionRoot::MainFile
+        } else {
+            InclusionRoot::Unknown
         }
     }
 

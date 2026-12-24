@@ -756,7 +756,7 @@ fn cpp_include_inclusion_ranges_alias_the_buffer() {
 // first, and an end that is the main file only when the manager was told.
 #[test]
 fn cpp_include_chain_and_where_it_ends() {
-    use InclusionRoot::{CommandLine, MainFile, PrecompiledHeader, Unknown};
+    use InclusionRoot::{CommandLine, MainFile, Unknown};
     let sm = SourceManager::new();
     let main = sm.add_virtual("main.cpp", "\n #include \"mid.h\"\n#include X\n".into()).unwrap();
     let mid = sm.add_virtual("mid.h", "#include \"h\"\n# /**/ include \"h\"\n".into()).unwrap();
@@ -795,15 +795,12 @@ fn cpp_include_chain_and_where_it_ends() {
     assert_eq!(sm.inclusion_chain(below), (vec![forced], CommandLine(sm.loc(pre, 9))));
     assert_eq!(sm.inclusion_chain(sm.loc(pre, 0)), (vec![], Unknown));
 
-    // The header of a restored precompiled header, and a chain cut below it.
-    let pch = sm.add_virtual("p.h", "#include \"h\"\n# /**/ include \"h\"\n".into()).unwrap();
-    let whole = include(h, sm.loc(pch, 9));
-    let cut = include(h, sm.loc(pch, 28));
-    assert_eq!(sm.inclusion_chain(whole), (vec![sm.loc(pch, 0)], Unknown));
-    sm.set_precompiled_header(pch, "dir/p.h");
-    assert_eq!(sm.inclusion_chain(whole), (vec![sm.loc(pch, 0)], PrecompiledHeader));
+    // Below a buffer in its own range, and a chain cut before it.
+    let own = sm.add_virtual("p.h", "#include \"h\"\n# /**/ include \"h\"\n".into()).unwrap();
+    let whole = include(h, sm.loc(own, 9));
+    let cut = include(h, sm.loc(own, 28));
+    assert_eq!(sm.inclusion_chain(whole), (vec![sm.loc(own, 0)], Unknown));
     assert_eq!(sm.inclusion_chain(cut), (vec![], Unknown));
-    assert_eq!(sm.precompiled_header_name().as_deref(), Some("dir/p.h"));
 
     // A file in its own range, a lost entry of the main file, no location.
     assert_eq!(sm.inclusion_chain(sm.loc(h, 0)), (vec![], Unknown));

@@ -5,7 +5,10 @@
 
 mod common;
 
-use kiln_pp::{MemoryResolver, PrintOptions};
+use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+use kiln_lex::{Interner, Std};
+use kiln_pp::{MemoryResolver, PpOptions, Preprocessor, PrintOptions, print_preprocessed};
+use kiln_source::{InclusionRoot, SourceManager};
 
 /// [cpp.include]/2
 #[test]
@@ -634,4 +637,40 @@ main
 "#,
         &[],
     );
+}
+
+/// [cpp.include]: a file entered when no location space is left for an
+/// inclusion is read in its buffer's own range. Its chain is cut: it does
+/// not end in the main file (spec/source.md "Inclusion chains", WP-6058).
+#[test]
+fn include_without_location_space_has_an_unknown_chain() {
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", "#error first\n#include \"a.h\"\n".into()).unwrap();
+    // Leave room for the header's buffer, not for its inclusion too.
+    let header = format!("#error second\n{}\n", " ".repeat(9_000));
+    let big = sm.add_virtual("big", " ".repeat((1 << 20) - 1)).unwrap();
+    let small = sm.add_virtual("small", " ".repeat(1023)).unwrap();
+    let mut next = sm.loc(small, 0).to_raw() + 1024;
+    let room = |next: u32| (1u32 << 31) - next;
+    while room(next) > (1 << 20) + 13_000 {
+        next = sm.add_inclusion(big, sm.loc(main, 0)).unwrap().to_raw() + (1 << 20);
+    }
+    while room(next) > 14_000 {
+        next = sm.add_inclusion(small, sm.loc(main, 0)).unwrap().to_raw() + 1024;
+    }
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx26));
+    pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("a.h", &header)));
+    pp.enter_main_file(main);
+    print_preprocessed(&mut pp, PrintOptions::default(), &mut String::new());
+    drop(pp);
+    let got: Vec<_> =
+        sink.take().iter().map(|d| (d.message.clone(), sm.inclusion_chain(d.span.lo))).collect();
+    let want = [
+        ("first".to_owned(), (vec![], InclusionRoot::MainFile)),
+        ("second".to_owned(), (vec![], InclusionRoot::Unknown)),
+    ];
+    assert_eq!(got, want);
 }

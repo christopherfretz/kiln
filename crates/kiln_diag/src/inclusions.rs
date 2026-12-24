@@ -66,11 +66,6 @@ pub(crate) fn inclusions_of(sm: &SourceManager, loc: Loc) -> (Vec<PhysicalLoc>, 
             Some(header) => InclusionEnd::CommandLine { header },
             None => InclusionEnd::Unknown,
         },
-        // The same answer as a run that reads the header as text.
-        InclusionRoot::PrecompiledHeader => match sm.precompiled_header_name() {
-            Some(header) => InclusionEnd::CommandLine { header },
-            None => InclusionEnd::Unknown,
-        },
         InclusionRoot::Unknown => InclusionEnd::Unknown,
     };
     (out, end)
