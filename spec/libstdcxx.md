@@ -144,9 +144,8 @@ Unit tests in `xtask/src/libstdcxx/*.rs`, with the fixture include tree
   without a directory of the host.
 - `run.rs`: the shared flags with and without the optional ones, as run and
   as the page shows them; the command that asks for the library's version;
-  outcome
-  classification, error counting, path shortening, crash keys, memory kills,
-  timeouts.
+  outcome classification, error counting, path shortening, crash keys,
+  memory kills, timeouts.
 - `report.rs`: percentiles, the summary line, page rendering (rows, the
   reference-rejects column, clusters excluding reference-rejected headers),
   per-standard region splicing.

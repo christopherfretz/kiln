@@ -52,7 +52,7 @@ as slowly.
   programs are added after WP-5928.
 - The parallel mode (`<parallel/...>`) has none: most of its headers include
   `omp.h`, which g++ has in a directory of its own. Kiln searches as clang
-  does and does not find it there.
+  does and does not find it there (WP-6089).
 - `<experimental/contract>` has none either: GCC 16.1 no longer has the header.
 - Clang rejects 19 of the 164 programs of the set. Most need the extended
   floating-point types (`std::float16_t` and the others), which it does not
