@@ -97,6 +97,19 @@ pub struct VariableStartup {
     pub decl: DeclId,
     /// How it is initialized.
     pub init: StaticInit,
+    /// A mark beside [`Constant`](StaticInit::Constant), false with every
+    /// other word: Kiln gives the variable its value before the program
+    /// starts, but decided so at the end of the unit, where definitions
+    /// count that its first point of instantiation did not see. **Another
+    /// compiler may run code for it at start-up**, and a reader that asks
+    /// what holds for every compiler takes the variable as undecided.
+    ///
+    /// After a parse without the option the call marks every *constant*
+    /// that was decided at the end of the unit; with the option on only
+    /// those whose initializer can reach something that came later. So the
+    /// call's marks are a superset of the option's, and every other field
+    /// is equal.
+    pub late: bool,
     /// How it is destroyed; `None` when that was not decided.
     pub destruction: Option<StaticDestruction>,
 }
@@ -233,9 +246,9 @@ pub fn static_init_facts(em: Emit<'_>, dtors: StaticDestructors) -> StaticInitFa
         .decls
         .ids()
         .filter_map(|decl| {
-            let StaticInitFact { init, destruction } =
+            let StaticInitFact { init, late, destruction } =
                 ast.decls.var(decl)?.spec.static_init_fact()?;
-            Some(VariableStartup { decl, init, destruction })
+            Some(VariableStartup { decl, init, late, destruction })
         })
         .collect();
     let start_order = start_order(em, dtors, &variables);
@@ -866,7 +879,7 @@ mod tests {
     /// steps [`STATIC_INIT_FACTS_VERSION`] and adds a line.
     const SHAPES: &[&str] = &[
         "pubstructStaticInitFacts{pubversion:u32,pubvariables:Vec<VariableStartup>,pubstart_order:Vec<StartEntry>,}\
-        pubstructVariableStartup{pubdecl:DeclId,pubinit:StaticInit,pubdestruction:Option<StaticDestruction>,}\
+        pubstructVariableStartup{pubdecl:DeclId,pubinit:StaticInit,publate:bool,pubdestruction:Option<StaticDestruction>,}\
         pubstructStartEntry{pubdecl:DeclId,pubphase:StartPhase,pubemission:StartEmission,}\
         pubenumStartPhase{Prioritized(u32),Unordered,Ordered,PerThread,}\
         pubenumStartEmission{Always,IfUsed,Undecided,}\

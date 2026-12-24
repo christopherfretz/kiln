@@ -30060,13 +30060,30 @@ uses it up. The answer (`kiln_abi::startup`) is owned:
 | list | holds |
 |---|---|
 | `version` | `STATIC_INIT_FACTS_VERSION`; it steps when a list, a field or a variant is added or changes its meaning |
-| `variables` | a row (declaration, initialization, destruction) for each variable of §25.2, by ascending declaration |
+| `variables` | a row (declaration, initialization, the mark `late`, destruction) for each variable of §25.2, by ascending declaration |
 | `start_order` | an entry (declaration, group, emission) for each variable that needs code at start-up, in the order Kiln starts them |
 
 **One recording.** The call runs `Sema::record_static_init_facts`, the
 recording of §25.2, on the state sema had at the end of the unit
 (`FinishedSema::record_static_init_facts`). With the option on the facts
 are recorded already, and nothing is evaluated.
+
+**The mark `late` (§25.1).** The call's `late` is a superset of the
+option's; equal on every other field. The option rules the mark out where
+the initializer reaches nothing that came after the variable's first point
+of instantiation. That needs the place of every first use, which is
+recorded during the parse, and only with the option on. Without that
+record the call marks every *constant* of a variable whose initialization
+was decided at the end of the unit: `template <class T> struct Y { static
+int m; }; template <class T> int Y<T>::m = 5; int y = Y<int>::m;` is
+marked by the call and not by the option. With the option on the call
+gives the option's marks. An ordinary C++ parse keeps one thing for this,
+the set of the variables of static or thread storage duration decided at
+the end of the unit (`kiln_sema` `static_init_mark.rs`). It is empty until
+then, so a precompiled header has none, and it keeps neither a snapshot
+nor a query session from being made. A reader that ignores the mark takes
+*constant* as "no compiler runs code for it at start-up"; for a marked
+variable that is known of Kiln and clang alone.
 
 **Guarantees.**
 
@@ -30158,7 +30175,8 @@ come from it is that the native stack is exhausted; it stands directly
 after the last diagnostic of the parse.
 
 Tests: `crates/kiln_driver/tests/startup_facts.rs` (the call against the
-option over the corpus, the order against the emitted IR, the refusals,
+option over the corpus, a variable both mark and one only the call marks,
+a query session and a snapshot of a unit with such variables, the order against the emitted IR, the refusals,
 the guarantees, planted differences for the check of §25.6),
 `crates/kiln_driver/src/front_end/parsed_unit.rs` (the option on evaluates
 nothing; a unit without its state; the examples that must not compile),

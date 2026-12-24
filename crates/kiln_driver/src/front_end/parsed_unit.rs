@@ -87,7 +87,9 @@ impl<'sm> ParsedUnit<'_, 'sm> {
     ///
     /// The facts are those of [`static_init_facts`], recorded by the same
     /// code. With the option on they are recorded already, and nothing is
-    /// evaluated again.
+    /// evaluated again. Without it one field can differ: the call's
+    /// [`late`](super::VariableStartup::late) is a superset of the
+    /// option's; equal on every other field.
     ///
     /// - Every declaration in the answer existed before the call and is a
     ///   variable, or a redeclaration of one, that the tree already showed.

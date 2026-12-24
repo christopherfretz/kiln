@@ -146,7 +146,11 @@ impl FinishedSema<'_, '_> {
     /// Records the static-initialization facts of `ast`, the finished unit
     /// this state was taken from, with its evaluator `oven`: the recording
     /// the end of the unit runs when the option is on (spec/ast.md §25.2),
-    /// on the same state. The state is used up; `ast.static_init_facts` is
+    /// on the same state. Only the mark
+    /// [`late`](kiln_ast::static_init::StaticInitFact::late) can differ: it
+    /// is set wherever that recording sets it, and also where what the
+    /// parse did not record would have ruled it out (§25.7). The state is
+    /// used up; `ast.static_init_facts` is
     /// on afterwards.
     pub fn record_static_init_facts(self, ast: &mut Ast, oven: &mut kiln_oven::Oven) {
         let mut s = self.sema;
@@ -156,6 +160,7 @@ impl FinishedSema<'_, '_> {
         s.ast.static_init_facts = true;
         // As at the end of the unit, after its last instantiation.
         s.inst.at_end_of_tu = true;
+        s.vis_namespaces.needs.without_record();
         s.record_static_init_facts();
         std::mem::swap(&mut s.ast, ast);
         if let Some(o) = s.oven.take() {
