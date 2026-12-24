@@ -158,7 +158,7 @@ line says otherwise; `sizeof`, and the offset of `i` where it differs.
 |---|---|---|---|
 | plain, `ms_struct` friend, `packed` definition of `{ char a : 4; int b : 4; char z; }`; the same with `packed` on an earlier declaration or on another friend, for an ordinary class (also before WP-5800), and with an `aligned` on any of them, where the offset of `z` is 8, 1 and 5 (kiln and clang: `ms_struct` ignores `packed`, so clang has 12 too for a definition in the friend's class) | 12 | 2 | 6 |
 | `aligned(16)`, `ms_struct` friend, `aligned(32)` definition, the same struct: offset of `z` | 32, 8 | 32, 1 | 16, 8 |
-| plain, `packed` or `ms_struct` friend, dependent `aligned(sizeof(T) * 8)`, plain definition; also with `aligned(sizeof(T))`. (With the dependent one *before* the friend kiln is as clang.) `packed`: | 5, 1 | 8, 4 | 32, 1 |
+| plain, `packed` or `ms_struct` friend, dependent `aligned(sizeof(T) * 8)`, plain definition; also with `aligned(sizeof(T))`, and with `packed` or `aligned(32)` on the definition. (With the dependent one *before* the friend kiln is as clang.) `packed`: | 5, 1 | 8, 4 | 32, 1 |
 | `aligned(16)`, `packed` friend, `aligned(32)` definition; also the friend after that definition (GCC takes the first `aligned`, clang the strictest) | 32, 1 | 32, 4 | 16, 1 |
 | `aligned(16)`, `aligned(64)` friend, `aligned(32)` definition in the friend's class or block | 32 | 64 | 16 |
 | dependent `aligned(sizeof(T) * 8)`, `aligned(64)` friend, plain definition of a class in the block of a function template; also with `aligned(16)` before the dependent one (GCC 16), and with `packed` or `aligned(32)` on the definition | 8 | 64 | 32 |
