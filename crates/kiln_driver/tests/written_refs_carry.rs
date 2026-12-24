@@ -20861,3 +20861,75 @@ fn a_reader_of_a_key_with_a_bare_missing_place_is_charged_once() {
         }
     }
 }
+
+/// spec/ast.md §18.14.12 (WP-5838), "At the end of the unit": two keys with
+/// neither a place nor a reason. Before C++26 the hidden range variable of a
+/// `template for` over a tuple-like temporary is no constant (P2686), and
+/// that way out of the statement marks none of its keys. The end of the unit
+/// marks and charges them, with the self-check of the dump and without it. In
+/// C++26 the program is accepted and both keys have a reason.
+#[test]
+fn a_key_that_no_site_marks_is_charged_at_the_end_of_the_unit() {
+    let src = "namespace std {\n\
+         template <class T> struct tuple_size;\n\
+         template <unsigned long I, class T> struct tuple_element;\n\
+         }\n\
+         template <class T> struct Tup { T a; };\n\
+         template <class T> struct std::tuple_size<Tup<T>> {\n\
+         static constexpr unsigned long value = 1;\n\
+         };\n\
+         template <unsigned long I, class T>\n\
+         struct std::tuple_element<I, Tup<T>> { using type = T; };\n\
+         template <unsigned long I, class T>\n\
+         constexpr T &&get(Tup<T> &&t) { return static_cast<T &&>(t.a); }\n\
+         void f() { template for (constexpr auto &&x : Tup<int>{1}) {} }\n";
+    let dir = scratch("wp5838-end-of-unit");
+    std::fs::write(dir.join("t.cpp"), src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (std, charged) in [("-std=c++23", true), ("-std=c++26", false)] {
+            let what = format!("{compat} {std}");
+            let run = |dump: &str| {
+                let target = "--target=x86_64-unknown-linux-gnu";
+                let keys = "-fkiln-written-ref-keys";
+                kiln(&dir, &[target, std, compat, keys, dump, "-fsyntax-only", "t.cpp"])
+            };
+            let o = run("-fkiln-dump-written-refs");
+            assert_eq!(o.code, i32::from(charged), "{what}: {}", o.stderr);
+            assert_eq!(
+                o.stderr.contains("constexpr variable '[__u]' must be initialized by a constant"),
+                charged,
+                "{what}: {}",
+                o.stderr
+            );
+            assert_eq!(
+                o.stderr.matches("is marked PLACE_INCOMPLETE (unplaced)").count(),
+                if charged { 2 } else { 0 },
+                "{what}: {}",
+                o.stderr
+            );
+            for (name, args) in
+                [("std::tuple_size", "<Tup<int>>"), ("std::tuple_element", "<0UL, Tup<int>>")]
+            {
+                let want = if charged {
+                    vec![
+                        format!("{args} rows=0 unaccounted=1 cert=0"),
+                        format!("{args} place=unplaced"),
+                        format!("{args} unaccounted-place=1"),
+                    ]
+                } else {
+                    vec![
+                        format!("{args} rows=0 unaccounted=0 cert=1"),
+                        format!("{args} place=unplaced reason=unrecorded-selection"),
+                    ]
+                };
+                assert_eq!(wp5838_lines(&o.stdout, name), want, "{what}:\n{}", o.stdout);
+            }
+            let census = run("-fkiln-dump-written-ref-census").stdout;
+            assert_eq!(
+                census.contains("census-place-incomplete unplaced 2\n"),
+                charged,
+                "{what}:\n{census}"
+            );
+        }
+    }
+}
