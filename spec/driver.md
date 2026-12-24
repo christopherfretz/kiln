@@ -4655,11 +4655,11 @@ gives them.
 
 | Case | Watched |
 |---|---|
-| always | `HEAD`: a checkout, a commit on a detached `HEAD` |
+| always, except with `reftable` | `HEAD`: a checkout, a commit on a detached `HEAD` |
 | the branch has a file (`refs/heads/<branch>`) | the file; `git pack-refs` and `git gc` remove it, which runs the script once more |
 | the branch is only in `packed-refs` | `packed-refs`, and the branch's reflog (`logs/refs/heads/<branch>`), to which git appends each update from any work tree |
 | only in `packed-refs`, without a reflog, or no commit yet | `packed-refs` if there is one, and the nearest directory above the branch's file |
-| the `reftable` format | `reftable/tables.list` of the work tree and of the repository |
+| the `reftable` format | only `reftable/tables.list` of the work tree and of the repository; its `HEAD` file never changes |
 
 The reflog is the branch's and not `HEAD`'s, which does not record an
 update of the branch from another work tree. A directory is also shared: a
