@@ -1460,6 +1460,24 @@ impl Sema<'_, '_> {
         self.require_complete_silent_as(q, loc, true)
     }
 
+    /// As [`Sema::require_complete_silent`] for an implicit conversion
+    /// sequence, which gives the class no point of instantiation: the
+    /// notes of an error in it name the operand's place, `at`.
+    pub(crate) fn require_complete_operand(
+        &mut self,
+        q: QualType,
+        at: impl FnOnce(&Self) -> Loc,
+    ) -> bool {
+        let Some(r) = self.undefined_spec(q) else {
+            return self.require_complete_silent(q, Loc::INVALID);
+        };
+        let at = at(self);
+        let outer = self.cand_scratch.completing.replace((r, at));
+        let complete = self.require_complete_silent(q, Loc::INVALID);
+        self.cand_scratch.completing = outer;
+        complete
+    }
+
     fn require_complete_silent_as(&mut self, q: QualType, loc: Loc, reads_bases: bool) -> bool {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, false);
@@ -4545,7 +4563,12 @@ impl Substituter<'_, '_, '_> {
                 self.function_decl(m, DeclaratorContext::Member, None)?
             }
             DeclKind::UnresolvedUsingTypename => return self.member_using_typename(m, loc),
-            DeclKind::Typedef | DeclKind::TypeAlias => self.typedef_decl(m)?,
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                let mark = self.sema.begin_member_alias();
+                let alias = self.typedef_decl(m);
+                self.sema.end_member_alias(mark);
+                alias?
+            }
             DeclKind::StaticAssert => {
                 self.static_assert_decl(m)?;
                 return Ok(None);
@@ -4617,10 +4640,15 @@ impl Substituter<'_, '_, '_> {
                 self.member_explicit_class_spec(m)?
             }
             DeclKind::CXXRecord => self.member_class_decl(m)?,
-            DeclKind::ClassTemplate
-            | DeclKind::FunctionTemplate
-            | DeclKind::VarTemplate
-            | DeclKind::TypeAliasTemplate => self.member_template(m)?,
+            DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate => {
+                self.member_template(m)?
+            }
+            DeclKind::TypeAliasTemplate => {
+                let mark = self.sema.begin_member_alias();
+                let alias = self.member_template(m);
+                self.sema.end_member_alias(mark);
+                alias?
+            }
             // No other kind is in a class's member list
             // ([class.mem.general]/1): namespace-scope declarations
             // (`TranslationUnit`, `Namespace`, `NamespaceAlias`,

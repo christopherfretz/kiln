@@ -168,6 +168,9 @@ keys  key=partial:hasv@28:15<S, void> place=written:expr@29:15
 keys  key=partial:hasv@28:15<S, void> root[0]=S
 keys  key=partial:hasv@28:15<S, void> root[1]=decltype((void)(...(dv<S>())))
 keys  key=partial:out<S, void>::in@38:10<No, void> rows=2 unaccounted=1 failed cert=0
+keys  key=partial:out<S, void>::in@38:10<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:out<S, void>::in@38:10<No, void> skipped-reason=unknown:1
+keys  key=partial:out<S, void>::in@38:10<No, void> skipped-at=38:59 reason=unknown
 keys  key=partial:out<S, void>::in@38:10<No, void> fail=sema_ovl_no_viable_object_call at=38:78
 keys  key=partial:out<S, void>::in@38:10<No, void> delegation=deduce:out<S, void>::(lambda #1)::operator()(type-parameter-1-0 *) const -> decltype(function-parameter-0-0:type-parameter-1-0 *->size) template<type-parameter-1-0><No>#signature/e0
 keys  key=partial:out<S, void>::in@38:10<No, void> place=written:nns@43:23
@@ -176,6 +179,9 @@ keys  key=partial:out<S, void>::in@38:10<No, void> root[0]=No
 keys  key=partial:out<S, void>::in@38:10<No, void> root[1]=failed
 keys  key=partial:out<S, void>::in@38:10<No, void> unaccounted-silent=38:59 member 'size'
 keys  key=partial:out<S, void>::in@38:10<S, void> rows=2 unaccounted=1 cert=0
+keys  key=partial:out<S, void>::in@38:10<S, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:out<S, void>::in@38:10<S, void> skipped-reason=unknown:1
+keys  key=partial:out<S, void>::in@38:10<S, void> skipped-at=38:59 reason=unknown
 keys  key=partial:out<S, void>::in@38:10<S, void> place=written:nns@42:23
 keys  key=partial:out<S, void>::in@38:10<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:out<S, void>::in@38:10<S, void> root[0]=S

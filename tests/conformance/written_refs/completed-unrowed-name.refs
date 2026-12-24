@@ -50,6 +50,10 @@
 30:15-30:16  expr  'f' -> f<S>@29:34 found=f@29:34 in=static_assert@30:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->f@29:34),adl-ns(::->f@29:34)
 30:17-30:18  type  'S' -> S@11:8 in=static_assert@30:1 routes=ord(::->S@11:8)
 keys  key=alias:al@13:26<S> rows=2 unaccounted=3 cert=0
+keys  key=alias:al@13:26<S> skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=alias:al@13:26<S> skipped-reason=unknown:2
+keys  key=alias:al@13:26<S> skipped-at=13:72 reason=unknown
+keys  key=alias:al@13:26<S> skipped-at=13:84 reason=unknown
 keys  key=alias:al@13:26<S> place=subst:partial:P@27:27<S, void>
 keys  key=alias:al@13:26<S> place=written:expr@30:15
 keys  key=alias:al@13:26<S> place=written:template@14:1
@@ -60,6 +64,10 @@ keys  key=alias:al@13:26<S> unaccounted-silent=13:84 type 'nope'
 keys  key=alias:al@13:26<S> unaccounted-silent=13:72 operator '->'
 keys  key=alias:al@13:26<S> unaccounted-misses=1
 keys  key=default:def@18:8<S>#1 rows=2 unaccounted=3 cert=0
+keys  key=default:def@18:8<S>#1 skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=default:def@18:8<S>#1 skipped-reason=unknown:2
+keys  key=default:def@18:8<S>#1 skipped-at=17:71 reason=unknown
+keys  key=default:def@18:8<S>#1 skipped-at=17:83 reason=unknown
 keys  key=default:def@18:8<S>#1 place=written:template@19:1
 keys  key=default:def@18:8<S>#1 made=spec:17:62-17:64 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=def@18:8 adl-ns= routes=ord(::->dv@10:22)
 keys  key=default:def@18:8<S>#1 root[0]=decltype(sizeof(int[1]))
@@ -67,6 +75,10 @@ keys  key=default:def@18:8<S>#1 unaccounted-silent=17:83 type 'nope'
 keys  key=default:def@18:8<S>#1 unaccounted-silent=17:71 operator '->'
 keys  key=default:def@18:8<S>#1 unaccounted-misses=1
 keys  key=nttp-type:par@22:8<S>#1 rows=2 unaccounted=3 cert=0
+keys  key=nttp-type:par@22:8<S>#1 skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=nttp-type:par@22:8<S>#1 skipped-reason=unknown:2
+keys  key=nttp-type:par@22:8<S>#1 skipped-at=21:61 reason=unknown
+keys  key=nttp-type:par@22:8<S>#1 skipped-at=21:73 reason=unknown
 keys  key=nttp-type:par@22:8<S>#1 place=written:template@23:1
 keys  key=nttp-type:par@22:8<S>#1 made=spec:21:52-21:54 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=par@22:8 adl-ns= routes=ord(::->dv@10:22)
 keys  key=nttp-type:par@22:8<S>#1 root[0]=decltype(sizeof(int[1]))
@@ -74,6 +86,7 @@ keys  key=nttp-type:par@22:8<S>#1 unaccounted-silent=21:73 type 'nope'
 keys  key=nttp-type:par@22:8<S>#1 unaccounted-silent=21:61 operator '->'
 keys  key=nttp-type:par@22:8<S>#1 unaccounted-misses=1
 keys  key=partial:P@27:27<S, void> rows=0 unaccounted=0 cert=0
+keys  key=partial:P@27:27<S, void> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=partial:P@27:27<S, void> delegation=alias:al@13:26<S>
 keys  key=partial:P@27:27<S, void> place=written:nns@28:15
 keys  key=partial:P@27:27<S, void> place=unplaced reason=unrecorded-selection

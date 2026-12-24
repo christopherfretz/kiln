@@ -31,11 +31,13 @@ spec-miss  29:57 spec=al@29:26 frame=instantiation
 30:22-30:24  template  'al' -> al@29:26 in=static_assert@30:1 routes=ord(::->al@29:26)
 30:39-30:43  type  'info' -> info@10:7 in=static_assert@30:1 routes=ord(::->info@10:7)
 keys  key=sat:both@19:82<S> rows=0 unaccounted=1 cert=0
+keys  key=sat:both@19:82<S> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:both@19:82<S> place=written:expr@20:15
 keys  key=sat:both@19:82<S> root[0]=... != ...
 keys  key=sat:both@19:82<S> root[1]=ok(...)
 keys  key=sat:both@19:82<S> unaccounted-misses=1
 keys  key=sat:value@16:63<S> rows=0 unaccounted=1 cert=0
+keys  key=sat:value@16:63<S> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:value@16:63<S> place=written:expr@17:15
 keys  key=sat:value@16:63<S> root[0]=... != ...
 keys  key=sat:value@16:63<S> unaccounted-misses=1

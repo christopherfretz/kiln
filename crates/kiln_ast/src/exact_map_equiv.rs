@@ -3984,7 +3984,7 @@ const ALL_LAYOUT_ATTR_KINDS: [AttrKind; 7] = [
 fn record_layout_pod_bits(ast: &Ast, def: DeclId) -> u8 {
     use crate::decl::Defaulted;
     let mut bits = u8::from(ast.closure_lambda(def).is_some());
-    for m in ast.members(def) {
+    for m in ast.own_members(def) {
         let node = ast.decls.get(m);
         if ast.decls.function(m).is_some_and(|f| f.spec.is_virtual() || f.spec.is_pure()) {
             bits |= 1 << 1;

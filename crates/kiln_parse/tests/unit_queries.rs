@@ -2797,6 +2797,7 @@ fn associated_entities_pack_expansion_bmi_roundtrip() {
         let mut ppo = kiln_pp::PpOptions::new(opts.std);
         ppo.parser_pragmas = true;
         ppo.modules = Some(kiln_pp::ModuleOptions {
+            build: "test".to_owned(),
             module_files: files,
             record,
             image: true,

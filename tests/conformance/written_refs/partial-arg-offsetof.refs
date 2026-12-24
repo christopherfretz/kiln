@@ -26,7 +26,20 @@
 33:17-33:18  type  'S' -> S@11:8 in=static_assert@33:1 routes=ord(::->S@11:8)
 33:15-33:16  nns  'Q' -> Q@28:41 in=static_assert@33:1 routes=ord(::->Q@28:41)
 33:21-33:22  expr  'v' -> Q<S>::v@31:24 q=33:15 in=static_assert@33:1
+keys  key=partial:P@15:27<No, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:P@15:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:P@15:27<No, void> skipped-reason=unknown:1
+keys  key=partial:P@15:27<No, void> skipped-at=15:69 reason=unknown
+keys  key=partial:P@15:27<No, void> fail=sema_no_member
+keys  key=partial:P@15:27<No, void> not-reached=after-failure at=15:69
+keys  key=partial:P@15:27<No, void> place=written:nns@19:15
+keys  key=partial:P@15:27<No, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@15:27<No, void> root[0]=No
+keys  key=partial:P@15:27<No, void> root[1]=failed
 keys  key=partial:P@15:27<S, void> rows=0 unaccounted=1 cert=0
+keys  key=partial:P@15:27<S, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:P@15:27<S, void> skipped-reason=unknown:1
+keys  key=partial:P@15:27<S, void> skipped-at=15:69 reason=unknown
 keys  key=partial:P@15:27<S, void> place=written:nns@18:15
 keys  key=partial:P@15:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@15:27<S, void> root[0]=S
@@ -38,6 +51,10 @@ keys  key=partial:Q@30:8<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Q@30:8<S, void> root[0]=S
 keys  key=partial:Q@30:8<S, void> root[1]=decltype((void)...)
 keys  key=partial:V@24:15<S, void> rows=0 unaccounted=2 cert=0
+keys  key=partial:V@24:15<S, void> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=partial:V@24:15<S, void> skipped-reason=unknown:2
+keys  key=partial:V@24:15<S, void> skipped-at=24:57 reason=unknown
+keys  key=partial:V@24:15<S, void> skipped-at=24:62 reason=unknown
 keys  key=partial:V@24:15<S, void> place=written:expr@25:15
 keys  key=partial:V@24:15<S, void> root[0]=S
 keys  key=partial:V@24:15<S, void> root[1]=decltype((void)...)

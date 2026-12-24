@@ -139,6 +139,8 @@ pub(crate) fn expand_driver_args(
     argv: &[String],
     work_dir: &kiln_source::WorkDir,
 ) -> Result<DriverArgs, RspError> {
+    // The compiler's name decides the quoting, not a launcher's.
+    let argv0 = crate::args::split_launcher(argv0, argv).map_or(argv0, |(compiler, _)| compiler);
     // Even an explicit POSIX override leaves CL-mode line markers and
     // environment injection that the GCC-compatible driver cannot replay.
     if has_response_file(argv) && (windows_quoting(argv0, argv) || clang_cl_mode(argv0, argv)) {

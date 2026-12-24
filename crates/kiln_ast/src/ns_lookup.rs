@@ -9583,7 +9583,7 @@ fn entity_decl(r: NsRef) -> Option<DeclId> {
 
 /// True when declaration `d` (or its template pattern) is a friend
 /// declaration.
-pub(crate) fn is_friend_decl(ast: &Ast, d: DeclId) -> bool {
+pub fn is_friend_decl(ast: &Ast, d: DeclId) -> bool {
     ast.decls.get(d).misc().friend() != FriendKind::None
         || ast
             .template_info(d)

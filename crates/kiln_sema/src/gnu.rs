@@ -394,6 +394,9 @@ impl Sema<'_, '_> {
         for step in &steps {
             let add = match *step {
                 OffsetofStep::Offset(b) => Some(b),
+                // Another one in each use of a default member initializer
+                // or default argument (WP-5556).
+                OffsetofStep::Index { index, .. } if self.differs_per_use(index) => None,
                 OffsetofStep::Index { index, elem_size } => {
                     self.fold_int(index).map(|v| (v as u64).wrapping_mul(elem_size))
                 }

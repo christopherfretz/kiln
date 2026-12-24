@@ -10,7 +10,9 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, NnsId, TemplateNameId};
 use kiln_ast::types::{ArgView, ExcSpec, RefQual, TemplateArg, TemplateName, TypeFlags, TypeView};
-use kiln_ast::written_refs::{DeduceRegion, DeduceRegions, DeductionStep, FailReason, SubstKind};
+use kiln_ast::written_refs::{
+    DeduceRegion, DeduceRegions, DeductionStep, FailReason, SkipReason, SubstKind,
+};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -950,6 +952,7 @@ impl Sema<'_, '_> {
                     // expansion is retained, not a length conflict.
                     sub.partial_pack = partial;
                     let r = sub.with_written_scope(scope, |sub| {
+                        sub.pack.cut_reason = SkipReason::PackElement;
                         sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                     });
                     sub.partial_pack = None;
@@ -958,6 +961,7 @@ impl Sema<'_, '_> {
                     continue;
                 }
                 let e = sub.with_written_scope(scope, |sub| {
+                    sub.pack.cut_reason = SkipReason::PackElement;
                     sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                 });
                 match e.map_err(failed_in(fail_at, params))? {

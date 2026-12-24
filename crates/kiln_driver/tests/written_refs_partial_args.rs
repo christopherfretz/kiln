@@ -173,7 +173,8 @@ inline int use() { return P<S>::v + P<int>::v; }
             if keys {
                 let rows = [
                     "keys  key=partial:P@hdr.h:3:27<S, void> rows=0 unaccounted=1 cert=0",
-                    "keys  key=partial:P@hdr.h:3:27<int, void> rows=0 unaccounted=1 failed cert=0",
+                    // With the written `T`, which no row shows (WP-5745).
+                    "keys  key=partial:P@hdr.h:3:27<int, void> rows=0 unaccounted=2 failed cert=0",
                 ];
                 assert_eq!(lines(&dump, " rows="), rows, "{level}:\n{dump}");
             }
@@ -263,7 +264,8 @@ inline int use() { return f<int>(0); }
         assert_eq!(keys.len(), 1, "{level}:\n{dump}");
         assert!(keys[0].starts_with("keys  key=deduce:f(int) -> int "), "{level}: {}", keys[0]);
         assert!(
-            keys[0].ends_with("/e1 rows=2 unaccounted=1 failed cert=0"),
+            // The name, and the `->` and the last `nope` no row shows (WP-5745).
+            keys[0].ends_with("/e1 rows=2 unaccounted=3 failed cert=0"),
             "{level}: {}",
             keys[0]
         );
@@ -290,7 +292,8 @@ inline int use() { return R<S>::v + R<int>::v; }
         &[],
         &[
             "keys  key=partial:R@hdr.h:3:27<S, void> rows=0 unaccounted=1 cert=0",
-            "keys  key=partial:R@hdr.h:3:27<int, void> rows=0 unaccounted=1 failed cert=0",
+            // With both written `T`s, which no row shows (WP-5745).
+            "keys  key=partial:R@hdr.h:3:27<int, void> rows=0 unaccounted=3 failed cert=0",
         ],
     );
 }
@@ -314,7 +317,8 @@ inline int use() { return f<S>(0) + f<S>(0); }
         assert_eq!(keys.len(), 1, "{level}:\n{dump}");
         assert!(keys[0].starts_with("keys  key=deduce:f(int) -> "), "{level}:\n{dump}");
         assert!(
-            keys[0].ends_with("#signature/e1 rows=3 unaccounted=1 failed cert=0"),
+            // The name, and the `->` and the last `nope` no row shows (WP-5745).
+            keys[0].ends_with("#signature/e1 rows=3 unaccounted=3 failed cert=0"),
             "{level}:\n{dump}"
         );
     }
@@ -465,8 +469,12 @@ fn a_signature_formed_inside_another_keeps_its_closures() {
 /// same answer for one, two and three calls.
 #[test]
 fn the_key_of_an_attempt_that_makes_a_closure() {
-    const THIN: Option<&str> = Some("#signature/e0 rows=0 unaccounted=1 failed cert=0");
-    const FULL: Option<&str> = Some("#signature/e0 rows=2 unaccounted=1 failed cert=0");
+    // The name counts one; the rest is the text without a row (WP-5745): all
+    // of the operand, or its `->` and last `nope`.
+    const THIN: Option<&str> =
+        Some("#signature/e0 rows=0 unaccounted=6 failed parameter-only=1 cert=0");
+    const FULL: Option<&str> =
+        Some("#signature/e0 rows=2 unaccounted=3 failed parameter-only=1 cert=0");
     // A name without a row, and the same without a closure.
     let lost = "sizeof(int[requires { dv<T *>()->T::nope::~nope(); } ? 1 : -1])";
     let cases = [
@@ -566,12 +574,22 @@ inline int use() {{ return (int)al<S>() + D<S>::v + N1<S, 1>::v + P<S>::v; }}
 
 /// The shared key keeps the first attempt's content. A later attempt with
 /// another outcome or failure marks it `diverged` (spec/ast.md §18.14.12), as
-/// for `h`, which has no closure; an equal one does not. The first attempt can
+/// for `h`, which has no closure; an equal one does not. `h` also counts the
+/// written names behind its failure (§18.14.15). The first attempt can
 /// be in the snapshot or the module file and the second after it.
 #[test]
 fn a_shared_key_is_diverged_by_a_different_attempt_only() {
     const EQUAL: &str = "rows=1 unaccounted=0 failed cert=1";
     const DIVERGED: &str = "rows=1 unaccounted=1 diverged failed cert=0";
+    // The accounts of `h` with written names behind its failure: before and
+    // after the second attempt.
+    const BEHIND: [&str; 2] =
+        ["rows=1 unaccounted=2 failed cert=0", "rows=1 unaccounted=3 diverged failed cert=0"];
+    // The first of them is in the operand that failed.
+    const BEHIND_CALL: [&str; 2] = [
+        "rows=1 unaccounted=1 failed behind-failure=1 cert=0",
+        "rows=1 unaccounted=2 diverged failed behind-failure=1 cert=0",
+    ];
     let cases = [
         // The class is completed in between: fails, then succeeds.
         ("pass", "", "p->nope", "struct S { int nope; };", DIVERGED),
@@ -615,12 +633,18 @@ inline int early() {{ return f(s) + h(s); }}
         let between = format!("namespace N {{ {between} }}");
         let late = "inline int late() { return f(s) + h(s); }";
         let main = "int main() { return early() + late(); }\n";
+        let [h_one, h_account] = match name {
+            "other" => BEHIND,
+            "adl-other" => BEHIND_CALL,
+            _ => [EQUAL, account],
+        };
         for level in LEVELS {
             let test = format!("wp5613-diverged-{name}");
-            let check = |dump: &str, account: &str| {
+            let check = |dump: &str, accounts: [&str; 2]| {
                 let rows = lines(dump, " rows=");
                 assert_eq!(rows.len(), 2, "{name} {level}:\n{dump}");
-                for (row, key) in rows.iter().zip(["deduce:f<N::S>(", "deduce:h("]) {
+                let keys = ["deduce:f<N::S>(", "deduce:h("];
+                for ((row, key), account) in rows.iter().zip(keys).zip(accounts) {
                     assert!(row["keys  key=".len()..].starts_with(key), "{name} {level}: {row}");
                     assert!(
                         row.ends_with(&format!("#signature/e0 {account}")),
@@ -632,9 +656,9 @@ inline int early() {{ return f(s) + h(s); }}
                 dump_split(&format!("{test}-{part}"), &["-std=c++20"], level, true, hdr, main)
             };
             let one = "int main() { return early(); }\n";
-            check(&run("one", &hdr, one), EQUAL);
-            check(&run("in", &format!("{hdr}{between}\n{late}\n"), main), account);
-            check(&run("split", &hdr, &format!("{between}\n{late}\n{main}")), account);
+            check(&run("one", &hdr, one), [EQUAL, h_one]);
+            check(&run("in", &format!("{hdr}{between}\n{late}\n"), main), [account, h_account]);
+            check(&run("split", &hdr, &format!("{between}\n{late}\n{main}")), [account, h_account]);
         }
     }
 }
@@ -949,7 +973,9 @@ fn a_failed_reflected_name_in_a_nested_attempt_leaves_the_outer_key() {
                     let row = lines(&dump, &format!("keys  key={key}"));
                     let row: Vec<_> = row.iter().filter(|r| r.contains(" rows=")).collect();
                     assert_eq!(row.len(), 1, "{file} {level} {key}:\n{dump}");
-                    assert!(row[0].contains(" failed cert=0"), "{file} {level}: {}", row[0]);
+                    // `behind-failure=1` between them for `q`'s `t` (WP-5745).
+                    let account = row[0].split_once(" failed ").map_or("", |(_, a)| a);
+                    assert!(account.ends_with("cert=0"), "{file} {level}: {}", row[0]);
                 }
             }
         }

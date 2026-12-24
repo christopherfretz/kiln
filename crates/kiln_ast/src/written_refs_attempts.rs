@@ -332,8 +332,9 @@ impl Ast {
         {
             return x;
         }
-        // The members of a closure are made in one order, except the implicit
-        // ones, which are of another kind than the call operator.
+        // The call operator (its template in a generic lambda) is made first
+        // of its kind. The static invoker and an implicit assignment operator
+        // can be of the same kind, but are made after it.
         let same = |s: &Self, c: DeclId| -> Vec<DeclId> {
             s.members(c).filter(|&m| s.decls.get(m).kind() == kind).collect()
         };
