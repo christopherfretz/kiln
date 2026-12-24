@@ -195,11 +195,18 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Ends the default member initializer of `field`.
+    /// Ends the default member initializer of `field`. At the end of an
+    /// outermost one the marks of the variables retired in it go.
     pub(crate) fn end_odr_dmi(&mut self, field: DeclId) {
         let f = self.ast.first(field);
-        if self.odr_dmi.last().is_some_and(|&(x, ..)| x == f) {
-            self.odr_dmi.pop();
+        let Some(&(x, .., marks)) = self.odr_dmi.last() else { return };
+        if x != f {
+            return;
+        }
+        self.odr_dmi.pop();
+        if self.odr_dmi.is_empty() {
+            let decls = &self.ast.decls;
+            self.ast.odr_uses.forget_dmi_marks(marks, |d| decls.var_is_retired(d));
         }
     }
 
@@ -411,14 +418,15 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Forgets the odr-use records of `vars`, local variables sema retires.
+    /// Forgets the odr-use records of `vars`, local variables sema retires;
+    /// [`Sema::end_odr_dmi`] forgets the marks in a default member
+    /// initializer.
     /// None waits as a pattern witness ([`Sema::queue_odr_pattern_var`]): a
     /// template definition expands no statement and builds no such body.
     pub(crate) fn forget_odr_uses(&mut self, vars: &[DeclId]) {
         if self.ast.odr_uses.is_on() {
-            let dmi = self.odr_dmi.first().map(|&(.., marks)| marks);
             for &v in vars {
-                self.ast.odr_uses.forget(v, dmi);
+                self.ast.odr_uses.forget(v);
             }
         }
     }

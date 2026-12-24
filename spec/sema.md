@@ -14761,8 +14761,9 @@ template-declaration or explicit instantiation and gets clang's errors
   variable that sema made for it (the for-range-declaration, which the
   source wrote, keeps its initializer). `__b`, the variable of `++b`,
   never has one and is retired too. Its odr-use records go too
-  (`Sema::forget_odr_uses`; those made in the default member initializers
-  being analysed included), with the uses that wait for the end of a
+  (`Sema::forget_odr_uses`; those made in a default member initializer at
+  the end of the outermost one, `Sema::end_odr_dmi`, in one pass over the
+  marks made in it), with the uses that wait for the end of a
   full-expression (`Sema::forget_queued_odr_uses`; a discarded body's are
   gone with the body's own queue), and none is made later: a member's
   default argument marks what it names again at each call that uses it
