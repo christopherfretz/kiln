@@ -4314,7 +4314,7 @@ impl Sema<'_, '_> {
 
     /// The default argument of parameter `d` or the default member
     /// initializer of field `d`.
-    fn default_init_of(&self, d: DeclId) -> Option<ExprId> {
+    pub(crate) fn default_init_of(&self, d: DeclId) -> Option<ExprId> {
         match self.ast.decls.param(d) {
             Some(p) => p.default_arg,
             None => self.ast.decls.field(d).and_then(|f| f.init),
@@ -4343,8 +4343,11 @@ impl Sema<'_, '_> {
     /// value is one of each use (WP-5556), not the one folded here.
     pub(crate) fn differs_per_use(&mut self, e: ExprId) -> bool {
         let current = self.func.as_ref().map(|s| s.decl);
-        self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current)
-            && self.srcloc_kinds_in(e) != 0
+        // An instantiation holds no uses back, but in a discarded statement
+        // (WP-5852).
+        let built = self.in_default_instantiation()
+            || self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current);
+        built && self.srcloc_kinds_in(e) != 0
     }
 
     /// The source-location builtins evaluated in `e` (a mask of

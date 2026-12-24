@@ -12235,7 +12235,16 @@ impl Sema<'_, '_> {
             self.with_selection_place(Some(param_place), |s| s.mark_callee_destroyed_param(p, pty));
         }
         self.check_abstract_signature(f);
-        self.begin_function_body(f, ret);
+        self.begin_nested_body(f, ret);
+        // A member function's body written in a local class.
+        let discarded = self
+            .fn_saved
+            .last()
+            .and_then(|s| s.func.as_ref())
+            .is_some_and(|f| f.discarded > 0 || f.in_discarded_class);
+        if let Some(f) = &mut self.func {
+            f.in_discarded_class = discarded;
+        }
         // A generic lambda's call operator instantiated later: `this` is
         // the enclosing one, not the closure's ([expr.prim.this]/2).
         let this_ty = if self.is_lambda_call_op(f) {

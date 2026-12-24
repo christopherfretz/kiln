@@ -259,6 +259,38 @@ fn inline_and_variable_templates() {
     );
 }
 
+/// A variable that a default member initializer names through another
+/// initializer has the fact of its start where the object file starts it
+/// (WP-5852); from clang 22 one in a discarded statement is only declared:
+/// the object has none, and the fact is that of a variable without a start.
+#[test]
+fn started_by_a_nested_default_initializer() {
+    let src = "int f();\n\
+               template <int> int nsdmi = f();\n\
+               template <int> int arg = f();\n\
+               template <int> int discarded = f();\n\
+               template <class T> struct G { int g = nsdmi<sizeof(T)>; };\n\
+               template <class T> int gd(T, int = arg<sizeof(T)>) { return 0; }\n\
+               template <class T> int d(T, int = discarded<sizeof(T)>) { return 0; }\n\
+               struct S { G<int> a{}; int b = gd(1); };\n\
+               struct D { int a = [] { if constexpr (false) { d(1); } return 0; }(); };\n";
+    for (compat, starts) in [("-fclang-compat=22", false), ("-fclang-compat=19", true)] {
+        let (_dir, got) = facts(src, &[compat]);
+        assert_eq!(got.get("nsdmi"), Some(&fact(Dynamic, Trivial)), "{compat}: {got:?}");
+        assert_eq!(got.get("arg"), Some(&fact(Dynamic, Trivial)), "{compat}: {got:?}");
+        let init = if starts { Dynamic } else { Constant };
+        assert_eq!(got.get("discarded"), Some(&fact(init, Trivial)), "{compat}: {got:?}");
+        let (_dir, ir) = same_ir(src, &[compat]);
+        let globals: Vec<&str> = ["5nsdmi", "3arg", "9discarded"]
+            .into_iter()
+            .filter(|n| ir.contains(&format!("@_Z{n}ILi4EE = ")))
+            .collect();
+        let want: &[&str] =
+            if starts { &["5nsdmi", "3arg", "9discarded"] } else { &["5nsdmi", "3arg"] };
+        assert_eq!(globals, want, "{compat}");
+    }
+}
+
 /// An evaluation that hits a budget gives no verdict: not evaluated, and
 /// why; code generation then decides on its own.
 #[test]

@@ -82,6 +82,10 @@ pub(crate) struct ImmPending {
     /// template-argument being parsed, 0 outside one (clang's
     /// `EK_TemplateArgument` context; [`Sema::in_template_argument`]).
     template_arg: u32,
+    /// The expression is a default argument or default member initializer
+    /// being instantiated ([`Sema::instantiating_default`]); whether for a
+    /// use in a discarded statement ([`Sema::in_discarded_default`]).
+    default_inst: Option<bool>,
     /// The variable whose initializer the next full-expression is.
     var_init: Option<DeclId>,
     /// Its failed invocations are reported after its constant
@@ -432,6 +436,30 @@ impl Sema<'_, '_> {
         self.imm.pending.template_arg = saved;
     }
 
+    /// Whether the expression being built is directly in a default argument
+    /// or default member initializer that is instantiated for a use in a
+    /// discarded statement ([`Sema::instantiating_default`]): not in a
+    /// function, nor in what else is instantiated for it. A variable
+    /// template's initializer is instantiated once for all its uses, so
+    /// what it names is used even then. (clang 22 discards it: a later use
+    /// of `template<class T> constexpr int *p = &X<T>::m;` refers to an
+    /// `X<int>::m` that nothing defines.)
+    pub(crate) fn in_discarded_default(&self) -> bool {
+        self.imm.pending.default_inst == Some(true) && self.func.is_none()
+    }
+
+    /// Whether the expression being built is directly in a default argument
+    /// or default member initializer that is instantiated, for any use.
+    pub(crate) fn in_default_instantiation(&self) -> bool {
+        self.imm.pending.default_inst.is_some() && self.func.is_none()
+    }
+
+    /// Sets what [`Sema::in_default_instantiation`] and
+    /// [`Sema::in_discarded_default`] read; returns the state before.
+    pub(crate) fn set_default_instantiation(&mut self, to: Option<bool>) -> Option<bool> {
+        std::mem::replace(&mut self.imm.pending.default_inst, to)
+    }
+
     /// Whether the expression being built is directly in a
     /// template-argument: not in a constant-expression, lambda body or
     /// other nested context inside it.
@@ -498,6 +526,7 @@ impl Sema<'_, '_> {
         if !reset_context {
             self.imm.pending.const_eval = pending.const_eval;
             self.imm.pending.template_arg = pending.template_arg;
+            self.imm.pending.default_inst = pending.default_inst;
             pending.const_eval = 0;
             pending.template_arg = 0;
         }

@@ -964,14 +964,10 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let mut constexpr_ok = self.defaulted_is_constexpr(class, k, has_const_param);
-        // CWG1358: a defaulted member of an instantiation stays constexpr
-        // (clang `isTemplateInstantiation`); kiln keeps the virtual-base
-        // rule there.
+        // An instantiation is no exception: only a member declared
+        // `constexpr` stays so (CWG1358, clang `isTemplateInstantiation`).
+        let constexpr_ok = self.defaulted_is_constexpr(class, k, has_const_param);
         let instantiated = self.ast.instantiated_from(f).is_some();
-        if instantiated && (k.is_assign() || !self.vbases_forbid_constexpr(bits)) {
-            constexpr_ok = true;
-        }
         let spec = self.fn_spec(f);
         let checked = match self.std {
             s if s >= kiln_lex::Std::Cxx20 => true,

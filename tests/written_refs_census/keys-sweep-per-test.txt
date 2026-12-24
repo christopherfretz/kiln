@@ -508,9 +508,16 @@ tests/conformance/temp.friend/p9-constraint-on-enclosing-distinct.cpp unrecorded
 tests/conformance/temp.func.order/p12-undeduced-used-in-non-deduced-context.cpp unrecorded-selection=29
 tests/conformance/temp.func.order/p3-pack-expansion-other-index.cpp unrecorded-selection=31
 tests/conformance/temp.func.order/p4004-probe.cpp unrecorded-selection=3
+tests/conformance/temp.inst/discarded-default-init-start-run.cpp unrecorded-selection=4
+tests/conformance/temp.inst/discarded-generic-lambda-start-run.cpp unrecorded-selection=5
 tests/conformance/temp.inst/layout-specialization-names.cpp unrecorded-selection=1
 tests/conformance/temp.inst/member-elaborated-qualifier-nested-run.cpp unswept:spec-replay=1
 tests/conformance/temp.inst/member-elaborated-qualifier-specialization-run.cpp unrecorded-selection=2
+tests/conformance/temp.inst/nested-default-init-between-uses-run.cpp unrecorded-selection=6
+tests/conformance/temp.inst/nested-default-init-header-unit-run.cpp unrecorded-selection=7
+tests/conformance/temp.inst/nested-default-init-module-run.cpp unrecorded-selection=11
+tests/conformance/temp.inst/nested-default-init-pch-run.cpp unrecorded-selection=7
+tests/conformance/temp.inst/nested-default-init-starts-run.cpp unrecorded-selection=26
 tests/conformance/temp.inst/partial-match-recursive-request-incomplete.cpp unrecorded-selection=1
 tests/conformance/temp.inst/static-member-def-from-template-variant-storage.cpp unswept:spec-replay=1 unrecorded-selection=8
 tests/conformance/temp.local/injected-name-pack-expansion-args.cpp unrecorded-selection=2

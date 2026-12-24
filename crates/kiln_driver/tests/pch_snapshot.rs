@@ -508,6 +508,67 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [temp.inst]/11, WP-5852. A prefix can carry the uses of a default
+    /// member initializer first instantiated inside another one: without
+    /// the policy its variable was never queued, so nothing started it.
+    #[test]
+    fn old_default_initializer_uses_replay() {
+        let d = scratch("old-default-initializer-uses");
+        std::fs::write(
+            d.join("h.h"),
+            "int f();\n\
+             template <class T> int v = f();\n\
+             template <class T> struct G { int i = v<T>; };\n\
+             struct S { G<int> a{}; };\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let name = "default initializer uses";
+        let old = with_identity_component(&pch, name, Some("0"));
+        let missing = with_identity_component(&pch, name, None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            for (bytes, said) in [
+                (&pch, USED),
+                (&old, "not used: default initializer uses differ"),
+                (&missing, "not used: default initializer uses differ"),
+            ] {
+                std::fs::write(&path, bytes).unwrap();
+                let mut args = vec!["-std=c++20", "-S", "-emit-llvm", "-O0", "-o", "-", "-v"];
+                args.extend(flags);
+                args.extend(["-include-pch", "h.pch", "t.cpp"]);
+                let o = ok(&d, &args);
+                assert_eq!(note(&o), said);
+                assert!(o.stdout.contains("@_Z1vIiE = "), "{}", o.stdout);
+            }
+        }
+    }
+
+    /// [stmt.if]/2, WP-5852: the uses that a chain of default member
+    /// initializers holds back are stored once each, so a prefix whose chain
+    /// a discarded statement uses first is no larger than one where it is
+    /// used later. With every mention kept, 22 levels take 50 MB.
+    #[test]
+    fn held_back_default_initializer_uses_stay_small() {
+        let d = scratch("held-back-default-initializer-uses");
+        let size = |discarded: bool| {
+            let first = if discarded { "if constexpr (false) S<22>{};" } else { "" };
+            let text = format!(
+                "template <int N> int f();\n\
+                 template <int N> struct S {{ int a = S<N - 1>{{}}.a + f<N>(); }};\n\
+                 template <> struct S<0> {{ int a = 0; }};\n\
+                 inline int u() {{ {first} return S<22>{{}}.a; }}\n"
+            );
+            std::fs::write(d.join("h.h"), text).unwrap();
+            ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            std::fs::metadata(d.join("h.pch")).unwrap().len()
+        };
+        let (live, held) = (size(false), size(true));
+        assert!(held < live + 64 * 1024, "{held} bytes, {live} without the discarded use");
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.
