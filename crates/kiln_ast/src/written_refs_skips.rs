@@ -67,11 +67,26 @@ pub enum SkipReason {
     /// The lookup of an operator with the recorded failure inside one of its
     /// operands: without that operand there is nothing to look up for.
     NeedsFailedOperand = 15,
+    /// No skipped place: a type trait whose evaluation gave the key a counted
+    /// miss, a class it completed above all ([`Self::is_miss`]).
+    MissInTrait = 16,
+    /// No skipped place: an expression whose value the key read and that has
+    /// no key of its own ([`Self::is_miss`]).
+    MissInValue = 17,
+    /// No skipped place: a requirement of a requires-expression whose check
+    /// gave the key a counted miss ([`Self::is_miss`]).
+    MissInRequirement = 18,
+    /// No skipped place: an atomic constraint whose check gave the key a
+    /// counted miss ([`Self::is_miss`]).
+    MissInConstraint = 19,
+    /// No skipped place, and never stored: the template of a key with a
+    /// counted miss that has none of the places above ([`Self::is_miss`]).
+    MissInKey = 20,
 }
 
 impl SkipReason {
     /// Every reason, by discriminant.
-    pub const ALL: [SkipReason; 16] = [
+    pub const ALL: [SkipReason; 21] = [
         Self::Unknown,
         Self::PackElement,
         Self::Conjunct,
@@ -88,6 +103,11 @@ impl SkipReason {
         Self::RestOfDeclaration,
         Self::ParameterOnly,
         Self::NeedsFailedOperand,
+        Self::MissInTrait,
+        Self::MissInValue,
+        Self::MissInRequirement,
+        Self::MissInConstraint,
+        Self::MissInKey,
     ];
 
     /// The reason of discriminant `b`.
@@ -100,7 +120,29 @@ impl SkipReason {
     /// behind a recorded failure that ends the substitution for every
     /// supported compiler ([`Self::is_behind_failure`]).
     pub const fn counts(self) -> bool {
-        !matches!(self, Self::ParameterOnly) && !self.is_behind_failure()
+        !matches!(self, Self::ParameterOnly) && !self.is_behind_failure() && !self.is_miss()
+    }
+
+    /// Whether the word belongs to a counted miss (`unaccounted-misses`) and
+    /// not to a skipped place: where a result was read whose own lookups are
+    /// not all on record (spec/ast.md §18.14.15, "Where a miss stands"). The
+    /// miss is in the key's account already.
+    pub const fn is_miss(self) -> bool {
+        matches!(
+            self,
+            Self::MissInTrait
+                | Self::MissInValue
+                | Self::MissInRequirement
+                | Self::MissInConstraint
+                | Self::MissInKey
+        )
+    }
+
+    /// Whether the word of a counted miss names only the part of the pattern
+    /// it was taken in. It gives way to a word for what was read at the same
+    /// position.
+    pub const fn is_miss_part(self) -> bool {
+        matches!(self, Self::MissInValue | Self::MissInRequirement | Self::MissInConstraint)
     }
 
     /// Whether the word says that the place stands behind a failure the key
@@ -129,11 +171,17 @@ impl SkipReason {
             Self::RestOfDeclaration => "rest-of-declaration",
             Self::ParameterOnly => "parameter-only",
             Self::NeedsFailedOperand => "needs-failed-operand",
+            Self::MissInTrait => "miss-in-trait",
+            Self::MissInValue => "miss-in-value",
+            Self::MissInRequirement => "miss-in-requirement",
+            Self::MissInConstraint => "miss-in-constraint",
+            Self::MissInKey => "miss-in-key",
         }
     }
 }
 
-/// One written place a key skipped.
+/// One written place a key skipped, or the place of a counted miss
+/// ([`SkipReason::is_miss`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SkippedName {
     /// The pattern entry; `None` for a skipped operand without a dependent
@@ -160,7 +208,7 @@ impl SkippedName {
 /// What a committing key hands to the table: its skipped places, once each.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SkipCommit<'a> {
-    /// The skipped places.
+    /// The skipped places, then the places of the counted misses.
     pub names: &'a [SkippedName],
     /// The names that were looked up and left no row.
     pub unrecorded: u32,
@@ -255,6 +303,7 @@ impl WrittenRefs {
         if skips.is_empty() {
             return;
         }
+        debug_assert!(skips.names.is_sorted_by_key(|n| n.reason.is_miss()), "misses go last");
         let pool = &mut self.subst.skipped_names;
         let lo = u32::try_from(pool.len()).expect("skipped-name table exhausted");
         let len = u32::try_from(skips.names.len()).expect("skipped-name table exhausted");
@@ -305,6 +354,31 @@ impl WrittenRefs {
 
     /// The places key `id` itself skipped.
     pub fn subst_skipped_names(&self, id: SubstKeyId) -> &[SkippedName] {
+        let places = self.subst_key_places(id);
+        &places[..places.partition_point(|n| !n.reason.is_miss())]
+    }
+
+    /// Where the counted misses of key `id` (`unaccounted-misses`) stand:
+    /// the places its run could tell, or else the template with
+    /// [`SkipReason::MissInKey`]. Empty exactly for a key without a counted
+    /// miss.
+    pub fn subst_miss_places(&self, ast: &crate::Ast, id: SubstKeyId) -> Vec<SkippedName> {
+        if self.subst_misses(id) == 0 {
+            return Vec::new();
+        }
+        let places = self.subst_key_places(id);
+        let known = &places[places.partition_point(|n| !n.reason.is_miss())..];
+        if known.is_empty() {
+            let at = ast.decls.get(self.subst_key(id).template).loc();
+            vec![SkippedName::operand(at, SkipReason::MissInKey)]
+        } else {
+            known.to_vec()
+        }
+    }
+
+    /// The stored places of key `id`: [`Self::subst_skipped_names`], then
+    /// those of its counted misses.
+    pub fn subst_key_places(&self, id: SubstKeyId) -> &[SkippedName] {
         self.subst.key_skips.get(&id).map_or(&[], |r| {
             &self.subst.skipped_names[r.lo as usize..r.lo as usize + r.len as usize]
         })

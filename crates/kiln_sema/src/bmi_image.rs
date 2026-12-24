@@ -315,7 +315,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 261 (WP-5745) carries what a substitution key skipped
 /// (§18.14.15) and what its certificate leaves out (§18.14.11), behind two
 /// more key flags.
-pub const IMAGE_VERSION: u32 = 261;
+/// Version 269 (WP-6254) carries where the counted misses of a key stand,
+/// behind its skipped places (§18.14.15): five more reason values.
+pub const IMAGE_VERSION: u32 = 269;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

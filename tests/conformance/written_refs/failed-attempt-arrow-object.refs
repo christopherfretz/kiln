@@ -991,6 +991,7 @@ keys  key=partial:FtHas@176:27<S, void> root[0]=S
 keys  key=partial:FtHas@176:27<S, void> root[1]=failed
 keys  key=partial:FtHas@176:27<S, void> unaccounted-silent=176:57 operator '->'
 keys  key=partial:FtHas@176:27<S, void> unaccounted-misses=1
+keys  key=partial:FtHas@176:27<S, void> miss-at=176:27 reason=miss-in-key
 keys  key=partial:FtNs@149:27<S, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:FtNs@149:27<S, void> fail=sema_member_reference_needs_call at=149:62
 keys  key=partial:FtNs@149:27<S, void> place=written:nns@150:29
@@ -1078,6 +1079,7 @@ keys  key=partial:Rq@167:27<Fs, false> place=unplaced reason=unrecorded-selectio
 keys  key=partial:Rq@167:27<Fs, false> root[0]=Fs
 keys  key=partial:Rq@167:27<Fs, false> root[1]=requires { }
 keys  key=partial:Rq@167:27<Fs, false> unaccounted-misses=1
+keys  key=partial:Rq@167:27<Fs, false> miss-at=167:33 reason=miss-in-value
 keys  key=partial:RqHas@187:27<Fs, false> rows=2 unaccounted=2 cert=0
 keys  key=partial:RqHas@187:27<Fs, false> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=partial:RqHas@187:27<Fs, false> place=written:nns@188:15
@@ -1086,6 +1088,7 @@ keys  key=partial:RqHas@187:27<Fs, false> root[0]=Fs
 keys  key=partial:RqHas@187:27<Fs, false> root[1]=requires { }
 keys  key=partial:RqHas@187:27<Fs, false> unaccounted-silent=187:52 operator '->'
 keys  key=partial:RqHas@187:27<Fs, false> unaccounted-misses=1
+keys  key=partial:RqHas@187:27<Fs, false> miss-at=187:36 reason=miss-in-value
 keys  key=partial:Sf@134:27<Fs, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:Sf@134:27<Fs, void> fail=sema_member_reference_needs_call at=134:56
 keys  key=partial:Sf@134:27<Fs, void> place=written:nns@145:16
@@ -1131,6 +1134,7 @@ keys  key=partial:SfHas@174:27<Fs, void> root[0]=Fs
 keys  key=partial:SfHas@174:27<Fs, void> root[1]=failed
 keys  key=partial:SfHas@174:27<Fs, void> unaccounted-silent=174:57 operator '->'
 keys  key=partial:SfHas@174:27<Fs, void> unaccounted-misses=1
+keys  key=partial:SfHas@174:27<Fs, void> miss-at=174:27 reason=miss-in-key
 keys  key=partial:SfTm@142:27<Fs, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:SfTm@142:27<Fs, void> fail=sema_member_reference_needs_call at=142:67
 keys  key=partial:SfTm@142:27<Fs, void> place=written:nns@145:83
@@ -1172,6 +1176,7 @@ keys  key=sat:DtObjSat@58:37<NoArrow, long> place=written:concept@59:37
 keys  key=sat:DtObjSat@58:37<NoArrow, long> made=spec:58:59-58:61 expr 'dv' -> dv<NoArrow &>@11:22 found=dv@11:22 spec=DtObjSat@58:37 adl-ns= routes=ord(::->dv@11:22)
 keys  key=sat:DtObjSat@58:37<NoArrow, long> root[0]=requires { }
 keys  key=sat:DtObjSat@58:37<NoArrow, long> unaccounted-misses=1
+keys  key=sat:DtObjSat@58:37<NoArrow, long> miss-at=58:59 reason=miss-in-requirement
 keys  key=sat:DtSat@57:37<int, long> rows=2 unaccounted=2 unsatisfied cert=0
 keys  key=sat:DtSat@57:37<int, long> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:DtSat@57:37<int, long> skipped-reason=unknown:1
@@ -1181,6 +1186,7 @@ keys  key=sat:DtSat@57:37<int, long> made=spec:57:56-57:58 expr 'dv' -> dv<int *
 keys  key=sat:DtSat@57:37<int, long> made=spec:57:65-57:67 operator '->' -> (builtin) spec=DtSat@57:37 how=builtin routes=none
 keys  key=sat:DtSat@57:37<int, long> root[0]=requires { }
 keys  key=sat:DtSat@57:37<int, long> unaccounted-misses=1
+keys  key=sat:DtSat@57:37<int, long> miss-at=57:56 reason=miss-in-requirement
 keys  key=sat:FnSat@96:28<M> rows=5 unaccounted=0 unsatisfied cert=1
 keys  key=sat:FnSat@96:28<M> place=written:concept@98:16
 keys  key=sat:FnSat@96:28<M> made=spec:96:47-96:49 expr 'dv' -> dv<M *>@11:22 found=dv@11:22 spec=FnSat@96:28 adl-ns= routes=ord(::->dv@11:22)

@@ -754,12 +754,14 @@ keys  key=alias:OkAl@178:26<S> made=spec:178:46-178:48 expr 'dv' -> dv<S *>@10:2
 keys  key=alias:OkAl@178:26<S> made=spec:178:55-178:57 operator '->' -> (builtin) spec=OkAl@178:26 how=builtin routes=none
 keys  key=alias:OkAl@178:26<S> root[0]=B<requires { }>
 keys  key=alias:OkAl@178:26<S> unaccounted-misses=1
+keys  key=alias:OkAl@178:26<S> miss-at=178:35 reason=miss-in-value
 keys  key=alias:OkAlStar@179:26<S> rows=3 unaccounted=1 cert=0
 keys  key=alias:OkAlStar@179:26<S> place=written:template@181:1
 keys  key=alias:OkAlStar@179:26<S> made=spec:179:51-179:52 operator '*' -> (builtin) spec=OkAlStar@179:26 how=builtin routes=none
 keys  key=alias:OkAlStar@179:26<S> made=spec:179:52-179:54 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=OkAlStar@179:26 adl-ns= routes=ord(::->dv@10:24)
 keys  key=alias:OkAlStar@179:26<S> root[0]=B<requires { }>
 keys  key=alias:OkAlStar@179:26<S> unaccounted-misses=1
+keys  key=alias:OkAlStar@179:26<S> miss-at=179:39 reason=miss-in-value
 keys  key=base-clause:E@166:30<pack<>...> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:E@166:30<pack<>...> place=subst:sat:E<pack<>...>::h@168:73<E<pack<>...> *>
 keys  key=base-clause:E@166:30<pack<>...> place=subst:sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>>
@@ -773,10 +775,12 @@ keys  key=base-clause:OkBase@186:27<S> rows=3 unaccounted=1 cert=0
 keys  key=base-clause:OkBase@186:27<S> place=written:template@188:1
 keys  key=base-clause:OkBase@186:27<S> root[0]=B<requires { }>
 keys  key=base-clause:OkBase@186:27<S> unaccounted-misses=1
+keys  key=base-clause:OkBase@186:27<S> miss-at=186:38 reason=miss-in-value
 keys  key=base-clause:OkBaseStar@187:27<S> rows=3 unaccounted=1 cert=0
 keys  key=base-clause:OkBaseStar@187:27<S> place=written:template@189:1
 keys  key=base-clause:OkBaseStar@187:27<S> root[0]=B<requires { }>
 keys  key=base-clause:OkBaseStar@187:27<S> unaccounted-misses=1
+keys  key=base-clause:OkBaseStar@187:27<S> miss-at=187:42 reason=miss-in-value
 keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 skipped-reason=unknown:1
@@ -798,12 +802,14 @@ keys  key=default:OkDflt@182:67<S>#1 made=spec:182:40-182:42 expr 'dv' -> dv<S *
 keys  key=default:OkDflt@182:67<S>#1 made=spec:182:49-182:51 operator '->' -> (builtin) spec=OkDflt@182:67 how=builtin routes=none
 keys  key=default:OkDflt@182:67<S>#1 root[0]=false
 keys  key=default:OkDflt@182:67<S>#1 unaccounted-misses=1
+keys  key=default:OkDflt@182:67<S>#1 miss-at=182:29 reason=miss-in-value
 keys  key=default:OkDfltStar@183:69<S>#1 rows=3 unaccounted=1 cert=0
 keys  key=default:OkDfltStar@183:69<S>#1 place=written:template@185:1
 keys  key=default:OkDfltStar@183:69<S>#1 made=spec:183:41-183:42 operator '*' -> (builtin) spec=OkDfltStar@183:69 how=builtin routes=none
 keys  key=default:OkDfltStar@183:69<S>#1 made=spec:183:42-183:44 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=OkDfltStar@183:69 adl-ns= routes=ord(::->dv@10:24)
 keys  key=default:OkDfltStar@183:69<S>#1 root[0]=false
 keys  key=default:OkDfltStar@183:69<S>#1 unaccounted-misses=1
+keys  key=default:OkDfltStar@183:69<S>#1 miss-at=183:29 reason=miss-in-value
 keys  key=nttp-type:Nttp@102:56<No>#1 rows=3 unaccounted=1 failed cert=0
 keys  key=nttp-type:Nttp@102:56<No>#1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=nttp-type:Nttp@102:56<No>#1 skipped-reason=unknown:1
@@ -1123,6 +1129,7 @@ keys  key=partial:Req@125:27<S, false> place=unplaced reason=unrecorded-selectio
 keys  key=partial:Req@125:27<S, false> root[0]=S
 keys  key=partial:Req@125:27<S, false> root[1]=requires { }
 keys  key=partial:Req@125:27<S, false> unaccounted-misses=1
+keys  key=partial:Req@125:27<S, false> miss-at=125:34 reason=miss-in-value
 keys  key=partial:Req@125:27<S, true> rows=3 unaccounted=2 failed cert=0
 keys  key=partial:Req@125:27<S, true> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:Req@125:27<S, true> skipped-reason=unknown:1
@@ -1133,12 +1140,14 @@ keys  key=partial:Req@125:27<S, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:Req@125:27<S, true> root[0]=S
 keys  key=partial:Req@125:27<S, true> root[1]=requires { }
 keys  key=partial:Req@125:27<S, true> unaccounted-misses=1
+keys  key=partial:Req@125:27<S, true> miss-at=125:34 reason=miss-in-value
 keys  key=partial:ReqStar@129:27<S, false> rows=3 unaccounted=1 cert=0
 keys  key=partial:ReqStar@129:27<S, false> place=written:nns@130:15
 keys  key=partial:ReqStar@129:27<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:ReqStar@129:27<S, false> root[0]=S
 keys  key=partial:ReqStar@129:27<S, false> root[1]=requires { }
 keys  key=partial:ReqStar@129:27<S, false> unaccounted-misses=1
+keys  key=partial:ReqStar@129:27<S, false> miss-at=129:38 reason=miss-in-value
 keys  key=partial:Star@37:27<No, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:Star@37:27<No, void> fail=sema_no_member at=37:64
 keys  key=partial:Star@37:27<No, void> place=written:nns@39:16

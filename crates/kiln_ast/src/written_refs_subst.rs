@@ -3615,6 +3615,21 @@ impl WrittenRefs {
         l
     }
 
+    /// The lines that say where the counted misses of a key stand.
+    fn dump_miss_lines(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+        key: &str,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        for m in self.subst_miss_places(ast, id) {
+            let (at, word) = (pos(m.at), m.reason.spelling());
+            let _ = writeln!(out, "keys  {key} miss-at={at} reason={word}");
+        }
+    }
+
     /// The `keys` block (§18.14.6, WP-4245 §5.5), after the entries: per key
     /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>][ parameter-only=<p>][ behind-failure=<b>] cert=<0|1>`
     /// (`unaccounted=?` when no account is available; `cert` the consumer's
@@ -3712,6 +3727,7 @@ impl WrittenRefs {
                     let misses = self.subst_misses(id);
                     if misses != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-misses={misses}");
+                        self.dump_miss_lines(ast, id, &key, pos, &mut body);
                     }
                     let remainder = usize::from(count).saturating_sub(
                         named

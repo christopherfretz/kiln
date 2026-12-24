@@ -365,21 +365,25 @@ keys  key=alias:A1@40:26<char> place=written:template@48:12
 keys  key=alias:A1@40:26<char> made=tokenless:40:46  builtin-conversion -> (builtin) in=A1@40:26 spec=A1@40:26 how=builtin
 keys  key=alias:A1@40:26<char> root[0]=IC<long, fb1() + 0 * sizeof(char)>
 keys  key=alias:A1@40:26<char> unaccounted-misses=1
+keys  key=alias:A1@40:26<char> miss-at=40:26 reason=miss-in-key
 keys  key=alias:A1@40:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:A1@40:26<int> place=written:template@57:13
 keys  key=alias:A1@40:26<int> made=tokenless:40:46  builtin-conversion -> (builtin) in=A1@40:26 spec=A1@40:26 how=builtin
 keys  key=alias:A1@40:26<int> root[0]=IC<long, fb1() + 0 * sizeof(int)>
 keys  key=alias:A1@40:26<int> unaccounted-misses=1
+keys  key=alias:A1@40:26<int> miss-at=40:26 reason=miss-in-key
 keys  key=alias:A2@76:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:A2@76:26<char> place=written:template@84:12
 keys  key=alias:A2@76:26<char> made=tokenless:76:46  builtin-conversion -> (builtin) in=A2@76:26 spec=A2@76:26 how=builtin
 keys  key=alias:A2@76:26<char> root[0]=IC<long, fb2() + 0 * sizeof(char)>
 keys  key=alias:A2@76:26<char> unaccounted-misses=1
+keys  key=alias:A2@76:26<char> miss-at=76:26 reason=miss-in-key
 keys  key=alias:A2@76:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:A2@76:26<int> place=written:template@93:13
 keys  key=alias:A2@76:26<int> made=tokenless:76:46  builtin-conversion -> (builtin) in=A2@76:26 spec=A2@76:26 how=builtin
 keys  key=alias:A2@76:26<int> root[0]=IC<long, fb2() + 0 * sizeof(int)>
 keys  key=alias:A2@76:26<int> unaccounted-misses=1
+keys  key=alias:A2@76:26<int> miss-at=76:26 reason=miss-in-key
 keys  key=alias:A3@108:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:A3@108:26<char> place=written:template@116:12
 keys  key=alias:A3@108:26<char> made=tokenless:108:46  builtin-conversion -> (builtin) in=A3@108:26 spec=A3@108:26 how=builtin
@@ -401,6 +405,7 @@ keys  key=alias:A5@172:26<char> place=written:template@175:12
 keys  key=alias:A5@172:26<char> made=tokenless:172:46  builtin-conversion -> (builtin) in=A5@172:26 spec=A5@172:26 how=builtin
 keys  key=alias:A5@172:26<char> root[0]=IC<long, fb5() + 0 * sizeof(char)>
 keys  key=alias:A5@172:26<char> unaccounted-misses=1
+keys  key=alias:A5@172:26<char> miss-at=172:26 reason=miss-in-key
 keys  key=alias:A6@189:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:A6@189:26<char> place=written:template@192:12
 keys  key=alias:A6@189:26<char> made=tokenless:189:46  builtin-conversion -> (builtin) in=A6@189:26 spec=A6@189:26 how=builtin
@@ -410,11 +415,13 @@ keys  key=alias:B1@41:26<char> place=written:template@49:12
 keys  key=alias:B1@41:26<char> made=tokenless:41:44  builtin-conversion -> (builtin) in=B1@41:26 spec=B1@41:26 how=builtin
 keys  key=alias:B1@41:26<char> root[0]=IC<long, vb1 + 0 * sizeof(char)>
 keys  key=alias:B1@41:26<char> unaccounted-misses=1
+keys  key=alias:B1@41:26<char> miss-at=41:26 reason=miss-in-key
 keys  key=alias:B2@77:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:B2@77:26<char> place=written:template@85:12
 keys  key=alias:B2@77:26<char> made=tokenless:77:44  builtin-conversion -> (builtin) in=B2@77:26 spec=B2@77:26 how=builtin
 keys  key=alias:B2@77:26<char> root[0]=IC<long, vb2 + 0 * sizeof(char)>
 keys  key=alias:B2@77:26<char> unaccounted-misses=1
+keys  key=alias:B2@77:26<char> miss-at=77:26 reason=miss-in-key
 keys  key=alias:B3@109:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:B3@109:26<char> place=written:template@117:12
 keys  key=alias:B3@109:26<char> made=tokenless:109:44  builtin-conversion -> (builtin) in=B3@109:26 spec=B3@109:26 how=builtin
@@ -428,6 +435,7 @@ keys  key=alias:B5@173:26<char> place=written:template@176:12
 keys  key=alias:B5@173:26<char> made=tokenless:173:44  builtin-conversion -> (builtin) in=B5@173:26 spec=B5@173:26 how=builtin
 keys  key=alias:B5@173:26<char> root[0]=IC<long, vb5 + 0 * sizeof(char)>
 keys  key=alias:B5@173:26<char> unaccounted-misses=1
+keys  key=alias:B5@173:26<char> miss-at=173:40 reason=miss-in-value
 keys  key=alias:B6@190:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:B6@190:26<char> place=written:template@193:12
 keys  key=alias:B6@190:26<char> made=tokenless:190:44  builtin-conversion -> (builtin) in=B6@190:26 spec=B6@190:26 how=builtin
@@ -437,11 +445,13 @@ keys  key=alias:C1@42:26<char> place=written:template@50:12
 keys  key=alias:C1@42:26<char> made=tokenless:42:46  builtin-conversion -> (builtin) in=C1@42:26 spec=C1@42:26 how=builtin
 keys  key=alias:C1@42:26<char> root[0]=IC<long, fc1() + 0 * sizeof(char)>
 keys  key=alias:C1@42:26<char> unaccounted-misses=1
+keys  key=alias:C1@42:26<char> miss-at=42:26 reason=miss-in-key
 keys  key=alias:C2@78:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:C2@78:26<char> place=written:template@86:12
 keys  key=alias:C2@78:26<char> made=tokenless:78:46  builtin-conversion -> (builtin) in=C2@78:26 spec=C2@78:26 how=builtin
 keys  key=alias:C2@78:26<char> root[0]=IC<long, fc2() + 0 * sizeof(char)>
 keys  key=alias:C2@78:26<char> unaccounted-misses=1
+keys  key=alias:C2@78:26<char> miss-at=78:26 reason=miss-in-key
 keys  key=alias:C3@110:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:C3@110:26<char> place=written:template@118:12
 keys  key=alias:C3@110:26<char> made=tokenless:110:46  builtin-conversion -> (builtin) in=C3@110:26 spec=C3@110:26 how=builtin
@@ -455,22 +465,27 @@ keys  key=alias:C5@174:26<char> place=written:template@177:12
 keys  key=alias:C5@174:26<char> made=tokenless:174:46  builtin-conversion -> (builtin) in=C5@174:26 spec=C5@174:26 how=builtin
 keys  key=alias:C5@174:26<char> root[0]=IC<long, fc5() + 0 * sizeof(char)>
 keys  key=alias:C5@174:26<char> unaccounted-misses=1
+keys  key=alias:C5@174:26<char> miss-at=174:26 reason=miss-in-key
 keys  key=alias:D1@46:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:D1@46:26<char> place=written:template@55:12
 keys  key=alias:D1@46:26<char> root[0]=IC<bool, Q1<char>>
 keys  key=alias:D1@46:26<char> unaccounted-misses=1
+keys  key=alias:D1@46:26<char> miss-at=46:26 reason=miss-in-key
 keys  key=alias:D1@46:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:D1@46:26<int> place=written:template@58:13
 keys  key=alias:D1@46:26<int> root[0]=IC<bool, Q1<int>>
 keys  key=alias:D1@46:26<int> unaccounted-misses=1
+keys  key=alias:D1@46:26<int> miss-at=46:26 reason=miss-in-key
 keys  key=alias:D2@82:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:D2@82:26<char> place=written:template@91:12
 keys  key=alias:D2@82:26<char> root[0]=IC<bool, Q2<char>>
 keys  key=alias:D2@82:26<char> unaccounted-misses=1
+keys  key=alias:D2@82:26<char> miss-at=82:26 reason=miss-in-key
 keys  key=alias:D2@82:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:D2@82:26<int> place=written:template@94:13
 keys  key=alias:D2@82:26<int> root[0]=IC<bool, Q2<int>>
 keys  key=alias:D2@82:26<int> unaccounted-misses=1
+keys  key=alias:D2@82:26<int> miss-at=82:26 reason=miss-in-key
 keys  key=alias:D3@114:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:D3@114:26<char> place=written:template@123:12
 keys  key=alias:D3@114:26<char> root[0]=IC<bool, Q3<char>>
@@ -488,21 +503,25 @@ keys  key=alias:F1@47:26<char> place=written:template@56:13
 keys  key=alias:F1@47:26<char> made=spec:47:40-47:43 expr 'ft1' -> ft1<char>@39:35 found=ft1@39:35 spec=F1@47:26 adl-ns= routes=ord(::->ft1@39:35)
 keys  key=alias:F1@47:26<char> root[0]=IC<long, ft1(char{})>
 keys  key=alias:F1@47:26<char> unaccounted-misses=1
+keys  key=alias:F1@47:26<char> miss-at=47:26 reason=miss-in-key
 keys  key=alias:F1@47:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:F1@47:26<int> place=written:template@59:13
 keys  key=alias:F1@47:26<int> made=spec:47:40-47:43 expr 'ft1' -> ft1<int>@39:35 found=ft1@39:35 spec=F1@47:26 adl-ns= routes=ord(::->ft1@39:35)
 keys  key=alias:F1@47:26<int> root[0]=IC<long, ft1(int{})>
 keys  key=alias:F1@47:26<int> unaccounted-misses=1
+keys  key=alias:F1@47:26<int> miss-at=47:26 reason=miss-in-key
 keys  key=alias:F2@83:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:F2@83:26<char> place=written:template@92:13
 keys  key=alias:F2@83:26<char> made=spec:83:40-83:43 expr 'ft2' -> ft2<char>@73:35 found=ft2@73:35 spec=F2@83:26 adl-ns= routes=ord(::->ft2@73:35)
 keys  key=alias:F2@83:26<char> root[0]=IC<long, ft2(char{})>
 keys  key=alias:F2@83:26<char> unaccounted-misses=1
+keys  key=alias:F2@83:26<char> miss-at=83:26 reason=miss-in-key
 keys  key=alias:F2@83:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:F2@83:26<int> place=written:template@95:13
 keys  key=alias:F2@83:26<int> made=spec:83:40-83:43 expr 'ft2' -> ft2<int>@73:35 found=ft2@73:35 spec=F2@83:26 adl-ns= routes=ord(::->ft2@73:35)
 keys  key=alias:F2@83:26<int> root[0]=IC<long, ft2(int{})>
 keys  key=alias:F2@83:26<int> unaccounted-misses=1
+keys  key=alias:F2@83:26<int> miss-at=83:26 reason=miss-in-key
 keys  key=alias:F3@115:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:F3@115:26<char> place=written:template@124:13
 keys  key=alias:F3@115:26<char> made=spec:115:40-115:43 expr 'ft3' -> ft3<char>@107:35 found=ft3@107:35 spec=F3@115:26 adl-ns= routes=ord(::->ft3@107:35)
@@ -524,11 +543,13 @@ keys  key=alias:K1@45:26<char> place=written:template@53:12
 keys  key=alias:K1@45:26<char> made=tokenless:45:49  builtin-conversion -> (builtin) in=K1@45:26 spec=K1@45:26 how=builtin
 keys  key=alias:K1@45:26<char> root[0]=IC<long, S1{}.k() + 0 * sizeof(char)>
 keys  key=alias:K1@45:26<char> unaccounted-misses=1
+keys  key=alias:K1@45:26<char> miss-at=45:26 reason=miss-in-key
 keys  key=alias:K2@81:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:K2@81:26<char> place=written:template@89:12
 keys  key=alias:K2@81:26<char> made=tokenless:81:49  builtin-conversion -> (builtin) in=K2@81:26 spec=K2@81:26 how=builtin
 keys  key=alias:K2@81:26<char> root[0]=IC<long, S2{}.k() + 0 * sizeof(char)>
 keys  key=alias:K2@81:26<char> unaccounted-misses=1
+keys  key=alias:K2@81:26<char> miss-at=81:26 reason=miss-in-key
 keys  key=alias:K3@113:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:K3@113:26<char> place=written:template@121:12
 keys  key=alias:K3@113:26<char> made=tokenless:113:49  builtin-conversion -> (builtin) in=K3@113:26 spec=K3@113:26 how=builtin
@@ -542,11 +563,13 @@ keys  key=alias:L1@43:26<char> place=written:template@51:12
 keys  key=alias:L1@43:26<char> made=tokenless:43:46  builtin-conversion -> (builtin) in=L1@43:26 spec=L1@43:26 how=builtin
 keys  key=alias:L1@43:26<char> root[0]=IC<long, fl1() + 0 * sizeof(char)>
 keys  key=alias:L1@43:26<char> unaccounted-misses=1
+keys  key=alias:L1@43:26<char> miss-at=43:26 reason=miss-in-key
 keys  key=alias:L2@79:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:L2@79:26<char> place=written:template@87:12
 keys  key=alias:L2@79:26<char> made=tokenless:79:46  builtin-conversion -> (builtin) in=L2@79:26 spec=L2@79:26 how=builtin
 keys  key=alias:L2@79:26<char> root[0]=IC<long, fl2() + 0 * sizeof(char)>
 keys  key=alias:L2@79:26<char> unaccounted-misses=1
+keys  key=alias:L2@79:26<char> miss-at=79:26 reason=miss-in-key
 keys  key=alias:L3@111:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:L3@111:26<char> place=written:template@119:12
 keys  key=alias:L3@111:26<char> made=tokenless:111:46  builtin-conversion -> (builtin) in=L3@111:26 spec=L3@111:26 how=builtin
@@ -560,11 +583,13 @@ keys  key=alias:M1@44:26<char> place=written:template@52:12
 keys  key=alias:M1@44:26<char> made=tokenless:44:48  builtin-conversion -> (builtin) in=M1@44:26 spec=M1@44:26 how=builtin
 keys  key=alias:M1@44:26<char> root[0]=IC<long, S1::m() + 0 * sizeof(char)>
 keys  key=alias:M1@44:26<char> unaccounted-misses=1
+keys  key=alias:M1@44:26<char> miss-at=44:26 reason=miss-in-key
 keys  key=alias:M2@80:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:M2@80:26<char> place=written:template@88:12
 keys  key=alias:M2@80:26<char> made=tokenless:80:48  builtin-conversion -> (builtin) in=M2@80:26 spec=M2@80:26 how=builtin
 keys  key=alias:M2@80:26<char> root[0]=IC<long, S2::m() + 0 * sizeof(char)>
 keys  key=alias:M2@80:26<char> unaccounted-misses=1
+keys  key=alias:M2@80:26<char> miss-at=80:26 reason=miss-in-key
 keys  key=alias:M3@112:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:M3@112:26<char> place=written:template@120:12
 keys  key=alias:M3@112:26<char> made=tokenless:112:48  builtin-conversion -> (builtin) in=M3@112:26 spec=M3@112:26 how=builtin

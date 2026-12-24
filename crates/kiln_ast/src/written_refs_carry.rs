@@ -320,7 +320,7 @@ impl WrittenRefs {
         let mut names = Vec::with_capacity(self.subst.skipped_names.len());
         for (id, r) in &mut records {
             r.lo = names.len() as u32;
-            names.extend_from_slice(self.subst_skipped_names(*id));
+            names.extend_from_slice(self.subst_key_places(*id));
         }
         (records, names)
     }
@@ -1044,6 +1044,7 @@ impl WrittenRefs {
                     && (r.len != 0 || r.unrecorded != 0)
                     && k.unaccounted().is_none_or(|n| r.charged <= n)
                     && usize::from(r.charged) <= names.iter().filter(|n| n.reason.counts()).count()
+                    && names.is_sorted_by_key(|n| n.reason.is_miss())
             })
             || end != s.subst_skipped_names.len()
         {

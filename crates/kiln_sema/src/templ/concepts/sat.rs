@@ -747,8 +747,23 @@ impl Sema<'_, '_> {
     /// result is ill-formed NDR, [temp.constr.atomic]/3). An evaluation
     /// that emitted an error, or whose arguments are dependent, is not
     /// cached, so its diagnostics are not lost on a later hit.
-    #[allow(clippy::too_many_lines, reason = "one cache probe, evaluation and commit sequence")]
     fn sat_atom(
+        &mut self,
+        entity: DeclId,
+        e: ExprId,
+        levels: &MultiLevelArgs,
+        recs: &mut Vec<SatRecord>,
+        roots: &mut Option<Vec<RootSlot>>,
+    ) -> bool {
+        let watch = self.miss_watch();
+        let ok = self.sat_atom_unwatched(entity, e, levels, recs, roots);
+        self.end_miss_watch(watch, SkipReason::MissInConstraint, |s| s.begin_loc(e));
+        ok
+    }
+
+    /// [`Self::sat_atom`] without the place of a miss.
+    #[allow(clippy::too_many_lines, reason = "one cache probe, evaluation and commit sequence")]
+    fn sat_atom_unwatched(
         &mut self,
         entity: DeclId,
         e: ExprId,

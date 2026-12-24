@@ -22050,7 +22050,8 @@ no key when it names nothing.
   vertex per hand-off, linear in the unit however long a chain of readers is. At the end of the unit
   one pass, linear in the keys, their delegations and the graph's edges, finds every key that is not
   certified (on its own account, through a delegation, or through its own wait), and charges each
-  waiting key that reaches such a key other than itself one miss (`unaccounted-misses`), exactly as an
+  waiting key that reaches such a key other than itself one miss (`unaccounted-misses`, with a place:
+  §18.14.15), exactly as an
   eager read of a set bit would have charged it; a wait that never receives a charge costs nothing, so
   the readers stay certified. The verdict is therefore the same whichever comes first in the unit,
   the read or the late charge. A PCH prefix does not settle (the unit that includes it does); the
@@ -25513,7 +25514,8 @@ wrongly where that is wrong (**Known false certificates**, point 3).
 where they are found (a candidate left out of a trial at level 22 is not:
 **Known false certificates**, point 5). A skipped operand of a constraint is
 `unknown` when the constraint can be substituted with the arguments of an
-enclosing template first (a friend, a member of a templated class).
+enclosing template first (a friend, a member of a templated class): there g++
+or clang substitutes it, and the value of a program can depend on it.
 
 **A skipped operand of a constraint counts**, although no compiler checks it
 once the operand to its left decides. It stays part of the normal form of the
@@ -25521,7 +25523,29 @@ constraint, and normal forms order the candidates ([temp.constr.order]): a
 change of a concept named only there can make another overload, partial
 specialization or member the more constrained one, in every compiler, and no
 row and no other key shows it, because the comparison itself leaves no record.
-It counts wherever it stands, also where nothing is compared.
+It counts wherever it stands, also where nothing is compared. What the count
+protects is only a clause that holds as a whole, `(A<T> && B<T>) || D<T>`
+beside a competitor.
+
+**`conjunct-after-unsatisfied`** says that no supported compiler substitutes
+any part of the operand for this key. It is given at namespace scope and in
+concepts only, never for `&&` inside one atomic constraint, and not for an
+operand with a fold, with a part that depends on no parameter, or written by
+a macro. Three names that depend on no parameter are allowed in it, because
+naming them instantiates nothing: a parameter of a requires-expression of a
+builtin type or a pointer to one, an enumerator of a complete enumeration
+that is not a member of a class template (however it is found), and that
+enumeration's name; with a parameter of another non-dependent type, an
+enumeration that is only declared (`enum E : int;`) or one of a class
+template, or a class written in front of the enumerator, the operand stays
+`unknown`. An argument that a concept-id hands to the conjunction is no part of
+the operand: in `C2<T, typename Inj<T>::type>` with `C2 = A<T> && Any<U>`
+clang and kiln substitute the argument before they check `C2`, and its lookup
+is on the key of the clause it is written in. In a nested requirement
+(`requires { requires A<T> && B<T>; }`) kiln itself instantiates the right
+side of a false `&&`, which the other compilers do not: such an operand has
+no word, it stays `unknown` and counts. The word alone does not name the
+false operand (WP-6273).
 
 **`rest-of-declaration`** says that g++ 13, 14 and 16.1 and clang 19 and 22
 stop at the failure and leave the place alone, as kiln does. It is given
@@ -25568,6 +25592,43 @@ that is no class) by a program whose skipped text is a hard error when
 evaluated
 (`crates/kiln_driver/tests/written_ref_skips.rs`).
 
+**Where a miss stands (WP-6254).** A counted miss (`unaccounted-misses`,
+§18.14.11) says that the key read a result whose own lookups are not all on
+record. Each key with one says where, in one or more lines behind the count:
+
+```
+keys  key=<text> unaccounted-misses=<n>
+keys  key=<text> miss-at=<position> reason=<word>
+```
+
+| Word | Position |
+|---|---|
+| `miss-in-trait` | the type trait whose evaluation gave the key the miss, above all by a class it completed (`__is_convertible_to(T, const K<int> &)` completes `K<int>`) |
+| `miss-in-value` | an expression whose value the key read, with no key of its own for the evaluation |
+| `miss-in-requirement` | the start of the requirement whose check gave the miss, when nothing inside it has one of the words above |
+| `miss-in-constraint` | the start of the atomic constraint whose check gave it, in the same way |
+| `miss-in-key` | the name of the key's template, as in the key's text: none of the places above is known |
+
+- **A key with a counted miss has at least one such line, and a key without
+  one has none.** So a certificate that a miss refuses never ends at a key
+  that says nothing.
+- A word says in which part of the pattern the miss was taken, not which
+  class or value has the open lookups. `miss-in-key` also stands for a charge
+  that reached the key at the end of the unit.
+- One word for a read, the most specific one that fits. `miss-in-value`,
+  `miss-in-requirement` and `miss-in-constraint` name only a part of the
+  pattern: they are left out at a position that has another word.
+- The number of lines is not the number of misses: a position is printed once
+  with a word, and more than one miss can stand behind it. A key can have a
+  second miss without a line of its own.
+- A miss is no skipped place. It is in none of the numbers of this section,
+  is not in `subst_skipped_names`, and changes no certificate. A reader asks
+  `subst_miss_places`.
+- Only positions in the file of the key's template that no macro writes are
+  given, so text, a PCH, both kinds of module file and an image print the same
+  lines. Places are stored behind the skipped places of the key;
+  `miss-in-key` is computed for each call and never stored.
+
 **The entities** (`subst_key_entities`, computed for each call): the
 template as written; every declaration its arguments name, at any depth,
 with the classes and functions around it; the files with a declaration of
@@ -25596,8 +25657,9 @@ with a skipped place has one more line:
 keys  key=<text> entities files=[<string>,...] namespaces=[<string>,...] complete=<0|1>
 ```
 
-**Carriage.** A PCH snapshot (`FORMAT_VERSION = 390`) and a module image
-(`IMAGE_VERSION = 261`) carry with each key its skipped places, the
+**Carriage.** A PCH snapshot (`FORMAT_VERSION = 400`) and a module image
+(`IMAGE_VERSION = 269`) carry with each key its skipped places, the places
+of its counted misses, the
 `unrecorded` count, the part of the stored account that stands for skipped
 places, and the keys its certificate leaves out (§18.14.11). In the snapshot
 the records are sorted by key and their runs tile the pool in that order. The

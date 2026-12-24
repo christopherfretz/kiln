@@ -439,6 +439,7 @@ struct WalkStep {
 pub(crate) struct TraitReads {
     mark: usize,
     holder: HolderStamp,
+    watch: Option<skips::MissWatch>,
     #[cfg(debug_assertions)]
     audited: bool,
 }
@@ -779,6 +780,9 @@ pub(crate) enum ScopeEvent {
     /// An entry an element of a pack expansion was not substituted for,
     /// because an earlier place failed (§18.14.15).
     Cut(WrittenRefId, SkipReason),
+    /// Where the scope took a counted miss (§18.14.15): a place for its
+    /// `miss-at=` line, when `misses` is above 0 at the close.
+    MissAt(Loc, SkipReason),
 }
 
 /// How an attempt-capable key scope ended.
@@ -7216,6 +7220,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::MissAt(..)
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -9089,9 +9094,14 @@ impl Sema<'_, '_> {
             self.key_scopes.audit_bases.push(self.key_scopes.extents.len() as u32);
             kiln_ast::trait_read_audit::arm();
         }
+        let watch = match holder {
+            HolderStamp::Key(id, _) => self.miss_watch_of(KeyScopeId(id)),
+            _ => None,
+        };
         Some(TraitReads {
             mark,
             holder,
+            watch,
             #[cfg(debug_assertions)]
             audited,
         })
@@ -9137,8 +9147,7 @@ impl Sema<'_, '_> {
         if !audit_log.is_empty() {
             self.audit_trait_reads(&reads, audit_log, loc);
         }
-        #[cfg(not(debug_assertions))]
-        let _ = loc;
+        self.end_miss_watch(r.watch, SkipReason::MissInTrait, |_| loc);
     }
 
     /// The drain of a read scope (WP-5055 §3.3): maps `reads` to first
@@ -19609,8 +19618,9 @@ impl Sema<'_, '_> {
             };
             if let Some(d) = linked {
                 delegs.push(d);
-            } else if s.misses == 0 {
-                s.misses = 1;
+            } else {
+                s.events.push(ScopeEvent::MissAt(self.begin_loc(expr), SkipReason::MissInValue));
+                s.misses = s.misses.max(1);
             }
         }
         for d in delegs {
@@ -19710,8 +19720,11 @@ impl Sema<'_, '_> {
             };
             if let Some(d) = linked {
                 delegs.push(d);
-            } else if !s.has_miss() {
-                s.misses = 1;
+            } else {
+                s.events.push(ScopeEvent::MissAt(self.begin_loc(expr), SkipReason::MissInValue));
+                if !s.has_miss() {
+                    s.misses = 1;
+                }
             }
         }
         if self.collect_row_binding_delegations(s, &mut delegs) && !s.has_miss() {
@@ -19953,6 +19966,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::MissAt(..)
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -21690,6 +21704,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)
+            | ScopeEvent::MissAt(..)
             | ScopeEvent::Twin(_, _)
             | ScopeEvent::TokenLessTwin(_, _) => None,
         };

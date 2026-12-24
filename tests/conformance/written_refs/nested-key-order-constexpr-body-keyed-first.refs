@@ -44,6 +44,7 @@ keys  key=base-clause:W@25:26<int> delegation=deduce:g(int) -> typename type-par
 keys  key=base-clause:W@25:26<int> place=written:nns@26:16
 keys  key=base-clause:W@25:26<int> root[0]=IC<bool, cf<int>(Tag{})>
 keys  key=base-clause:W@25:26<int> unaccounted-misses=1
+keys  key=base-clause:W@25:26<int> miss-at=25:39 reason=miss-in-value
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=15:46
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@23:18 in=cf<int>@22:34

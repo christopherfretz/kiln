@@ -61,6 +61,7 @@ keys  key=alias:A1@20:26<char> place=written:template@24:12
 keys  key=alias:A1@20:26<char> made=tokenless:20:49  builtin-conversion -> (builtin) in=A1@20:26 spec=A1@20:26 how=builtin
 keys  key=alias:A1@20:26<char> root[0]=IC<long, lb::fb() + 0 * sizeof(char)>
 keys  key=alias:A1@20:26<char> unaccounted-misses=1
+keys  key=alias:A1@20:26<char> miss-at=20:26 reason=miss-in-key
 keys  key=alias:A3@22:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:A3@22:26<char> place=written:template@26:12
 keys  key=alias:A3@22:26<char> made=tokenless:22:49  builtin-conversion -> (builtin) in=A3@22:26 spec=A3@22:26 how=builtin
@@ -70,6 +71,7 @@ keys  key=alias:C1@21:26<char> place=written:template@25:12
 keys  key=alias:C1@21:26<char> made=tokenless:21:49  builtin-conversion -> (builtin) in=C1@21:26 spec=C1@21:26 how=builtin
 keys  key=alias:C1@21:26<char> root[0]=IC<long, lb::fc() + 0 * sizeof(char)>
 keys  key=alias:C1@21:26<char> unaccounted-misses=1
+keys  key=alias:C1@21:26<char> miss-at=21:26 reason=miss-in-key
 keys  key=alias:C3@23:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:C3@23:26<char> place=written:template@27:12
 keys  key=alias:C3@23:26<char> made=tokenless:23:49  builtin-conversion -> (builtin) in=C3@23:26 spec=C3@23:26 how=builtin

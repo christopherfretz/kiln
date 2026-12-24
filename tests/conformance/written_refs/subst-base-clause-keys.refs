@@ -252,6 +252,7 @@ keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> place=subst:default:HoldAdl@95:58<adl_ns::S>#1
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> root[0]=BoolBase<call_adl(adl_ns::S{})>
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> unaccounted-misses=1
+keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> miss-at=94:51 reason=miss-in-value
 keys  key=base-clause:NestedValBase@38:26<Final> rows=2 unaccounted=0 cert=1
 keys  key=base-clause:NestedValBase@38:26<Final> delegation=base-clause:EmptyBase@25:26<Final>
 keys  key=base-clause:NestedValBase@38:26<Final> place=subst:default:HoldNestedVal@39:58<Final>#1

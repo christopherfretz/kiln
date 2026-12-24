@@ -789,6 +789,7 @@ keys  key=alias:AA@94:26<long> place=written:nns@104:15
 keys  key=alias:AA@94:26<long> made=spec:94:46-94:51 expr 'value' -> HA<long>::value@88:24 spec=AA@94:26
 keys  key=alias:AA@94:26<long> root[0]=IC<int, HA<long>::value>
 keys  key=alias:AA@94:26<long> unaccounted-misses=1
+keys  key=alias:AA@94:26<long> miss-at=94:26 reason=miss-in-key
 keys  key=alias:AAC2@97:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:AAC2@97:26<long> delegation=alias:AAC@95:26<long>
 keys  key=alias:AAC2@97:26<long> place=written:nns@104:71
@@ -804,6 +805,7 @@ keys  key=alias:AD@115:26<long> place=written:nns@116:63
 keys  key=alias:AD@115:26<long> made=spec:115:53-115:58 expr 'value' -> HB<long>::value@111:24 spec=AD@115:26
 keys  key=alias:AD@115:26<long> root[0]=IC<int, ((void)HB<long>::value , 1)>
 keys  key=alias:AD@115:26<long> unaccounted-misses=1
+keys  key=alias:AD@115:26<long> miss-at=115:26 reason=miss-in-key
 keys  key=alias:AE@98:26<long> rows=3 unaccounted=1 cert=0
 keys  key=alias:AE@98:26<long> delegation=partial:HA@87:27<long, void>
 keys  key=alias:AE@98:26<long> place=written:expr@105:24
@@ -812,6 +814,7 @@ keys  key=alias:AE@98:26<long> made=spec:98:56-98:58 operator '==' -> (builtin) 
 keys  key=alias:AE@98:26<long> made=spec:98:75-98:79 type 'type' -> EI<true, IC<int, 1>>::type@36:47 spec=AE@98:26
 keys  key=alias:AE@98:26<long> root[0]=typename EI<HA<long>::value == 1, IC<int, 1>>::type
 keys  key=alias:AE@98:26<long> unaccounted-misses=1
+keys  key=alias:AE@98:26<long> miss-at=98:26 reason=miss-in-key
 keys  key=alias:AEC@99:26<long> rows=3 unaccounted=0 cert=1
 keys  key=alias:AEC@99:26<long> place=written:expr@105:50
 keys  key=alias:AEC@99:26<long> made=spec:99:52-99:57 expr 'value' -> HAC<long>::value@92:24 spec=AEC@99:26
@@ -826,6 +829,7 @@ keys  key=alias:AF@155:26<int> made=spec:155:58-155:63 expr 'value' -> IC<int, 2
 keys  key=alias:AF@155:26<int> made=spec:155:64-155:65 operator '+' -> (builtin) spec=AF@155:26 how=builtin routes=none
 keys  key=alias:AF@155:26<int> root[0]=IC<int, decltype(fd(int()))::value + 0>
 keys  key=alias:AF@155:26<int> unaccounted-misses=1
+keys  key=alias:AF@155:26<int> miss-at=155:26 reason=miss-in-key
 keys  key=alias:AFC@156:26<int> rows=3 unaccounted=0 cert=1
 keys  key=alias:AFC@156:26<int> place=written:nns@174:32
 keys  key=alias:AFC@156:26<int> made=spec:156:49-156:52 expr 'fdc' -> fdc<int>@154:43 found=fdc@154:43 spec=AFC@156:26 adl-ns= routes=ord(::->fdc@154:43)
@@ -840,6 +844,7 @@ keys  key=alias:AG@167:26<int> made=spec:167:58-167:63 expr 'value' -> IC<int, 2
 keys  key=alias:AG@167:26<int> made=spec:167:64-167:65 operator '+' -> (builtin) spec=AG@167:26 how=builtin routes=none
 keys  key=alias:AG@167:26<int> root[0]=IC<int, decltype(fs(int()))::value + 0>
 keys  key=alias:AG@167:26<int> unaccounted-misses=1
+keys  key=alias:AG@167:26<int> miss-at=167:26 reason=miss-in-key
 keys  key=alias:AGC@168:26<int> rows=3 unaccounted=0 cert=1
 keys  key=alias:AGC@168:26<int> place=written:nns@174:67
 keys  key=alias:AGC@168:26<int> made=spec:168:49-168:52 expr 'fsc' -> fsc<int>@165:70 found=fsc@165:70 spec=AGC@168:26 adl-ns= routes=ord(::->fsc@165:70)
@@ -853,6 +858,7 @@ keys  key=alias:AH@173:26<int> made=spec:173:58-173:63 expr 'value' -> IC<int, 2
 keys  key=alias:AH@173:26<int> made=spec:173:64-173:65 operator '+' -> (builtin) spec=AH@173:26 how=builtin routes=none
 keys  key=alias:AH@173:26<int> root[0]=IC<int, decltype(fh(int()))::value + 0>
 keys  key=alias:AH@173:26<int> unaccounted-misses=1
+keys  key=alias:AH@173:26<int> miss-at=173:26 reason=miss-in-key
 keys  key=alias:AJ@190:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:AJ@190:26<int> delegation=partial:PJ@187:27<int, void>
 keys  key=alias:AJ@190:26<int> place=written:nns@228:15
@@ -861,6 +867,7 @@ keys  key=alias:AJ@190:26<int> made=spec:190:58-190:63 expr 'value' -> IC<int, 2
 keys  key=alias:AJ@190:26<int> made=spec:190:64-190:65 operator '+' -> (builtin) spec=AJ@190:26 how=builtin routes=none
 keys  key=alias:AJ@190:26<int> root[0]=IC<int, decltype(gj(int()))::value + 0>
 keys  key=alias:AJ@190:26<int> unaccounted-misses=1
+keys  key=alias:AJ@190:26<int> miss-at=190:26 reason=miss-in-key
 keys  key=alias:AK@195:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:AK@195:26<int> delegation=partial:PK@192:27<int, void>
 keys  key=alias:AK@195:26<int> place=written:nns@228:32
@@ -869,6 +876,7 @@ keys  key=alias:AK@195:26<int> made=spec:195:58-195:63 expr 'value' -> IC<int, 2
 keys  key=alias:AK@195:26<int> made=spec:195:64-195:65 operator '+' -> (builtin) spec=AK@195:26 how=builtin routes=none
 keys  key=alias:AK@195:26<int> root[0]=IC<int, decltype(gk(int()))::value + 0>
 keys  key=alias:AK@195:26<int> unaccounted-misses=1
+keys  key=alias:AK@195:26<int> miss-at=195:26 reason=miss-in-key
 keys  key=alias:AL2@222:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:AL2@222:26<int> place=written:nns@229:49
 keys  key=alias:AL2@222:26<int> made=spec:222:58-222:61 expr 'get' -> Box2<int>::get@221:46 spec=AL2@222:26
@@ -876,6 +884,7 @@ keys  key=alias:AL2@222:26<int> made=spec:222:66-222:71 expr 'value' -> IC<int, 
 keys  key=alias:AL2@222:26<int> made=spec:222:72-222:73 operator '+' -> (builtin) spec=AL2@222:26 how=builtin routes=none
 keys  key=alias:AL2@222:26<int> root[0]=IC<int, decltype(Box2<int>::get())::value + 0>
 keys  key=alias:AL2@222:26<int> unaccounted-misses=1
+keys  key=alias:AL2@222:26<int> miss-at=222:26 reason=miss-in-key
 keys  key=alias:AL@217:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:AL@217:26<int> delegation=partial:PL@215:27<int, void>
 keys  key=alias:AL@217:26<int> place=written:nns@229:32
@@ -884,6 +893,7 @@ keys  key=alias:AL@217:26<int> made=spec:217:64-217:69 expr 'value' -> IC<int, 2
 keys  key=alias:AL@217:26<int> made=spec:217:70-217:71 operator '+' -> (builtin) spec=AL@217:26 how=builtin routes=none
 keys  key=alias:AL@217:26<int> root[0]=IC<int, decltype(Box<int>::get())::value + 0>
 keys  key=alias:AL@217:26<int> unaccounted-misses=1
+keys  key=alias:AL@217:26<int> miss-at=217:26 reason=miss-in-key
 keys  key=alias:AM2@227:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:AM2@227:26<int> place=written:nns@230:32
 keys  key=alias:AM2@227:26<int> made=spec:227:49-227:51 expr 'fm' -> fm<int>@225:42 found=fm@225:42 spec=AM2@227:26 adl-ns= routes=ord(::->fm@225:42)
@@ -891,6 +901,7 @@ keys  key=alias:AM2@227:26<int> made=spec:227:59-227:64 expr 'value' -> IC<int, 
 keys  key=alias:AM2@227:26<int> made=spec:227:65-227:66 operator '+' -> (builtin) spec=AM2@227:26 how=builtin routes=none
 keys  key=alias:AM2@227:26<int> root[0]=IC<int, decltype(fm(int()))::value + 0>
 keys  key=alias:AM2@227:26<int> unaccounted-misses=1
+keys  key=alias:AM2@227:26<int> miss-at=227:26 reason=miss-in-key
 keys  key=alias:AM@226:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:AM@226:26<int> delegation=partial:PM@224:27<int, void>
 keys  key=alias:AM@226:26<int> place=written:nns@230:15
@@ -899,12 +910,14 @@ keys  key=alias:AM@226:26<int> made=spec:226:58-226:63 expr 'value' -> IC<int, 2
 keys  key=alias:AM@226:26<int> made=spec:226:64-226:65 operator '+' -> (builtin) spec=AM@226:26 how=builtin routes=none
 keys  key=alias:AM@226:26<int> root[0]=IC<int, decltype(fm(int()))::value + 0>
 keys  key=alias:AM@226:26<int> unaccounted-misses=1
+keys  key=alias:AM@226:26<int> miss-at=226:26 reason=miss-in-key
 keys  key=alias:AP2@132:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AP2@132:26<int> delegation=partial:PX@121:27<int, void>
 keys  key=alias:AP2@132:26<int> place=written:nns@138:15
 keys  key=alias:AP2@132:26<int> made=spec:132:47-132:52 expr 'value' -> PX<int>::value@120:67 spec=AP2@132:26
 keys  key=alias:AP2@132:26<int> root[0]=IC<int, PX<int>::value>
 keys  key=alias:AP2@132:26<int> unaccounted-misses=1
+keys  key=alias:AP2@132:26<int> miss-at=132:26 reason=miss-in-key
 keys  key=alias:AP2C@133:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:AP2C@133:26<int> place=written:nns@138:33
 keys  key=alias:AP2C@133:26<int> made=spec:133:49-133:54 expr 'value' -> PXC<int>::value@124:24 spec=AP2C@133:26
@@ -921,6 +934,7 @@ keys  key=alias:AW2@134:26<int> place=written:nns@138:52
 keys  key=alias:AW2@134:26<int> made=spec:134:47-134:52 expr 'value' -> PS<int>::value@51:67 spec=AW2@134:26
 keys  key=alias:AW2@134:26<int> root[0]=IC<int, PS<int>::value>
 keys  key=alias:AW2@134:26<int> unaccounted-misses=1
+keys  key=alias:AW2@134:26<int> miss-at=134:26 reason=miss-in-key
 keys  key=alias:AW2C@135:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:AW2C@135:26<int> place=written:nns@138:70
 keys  key=alias:AW2C@135:26<int> made=spec:135:49-135:54 expr 'value' -> PSC<int>::value@55:24 spec=AW2C@135:26
@@ -932,6 +946,7 @@ keys  key=alias:AZ2@136:26<int> made=spec:136:47-136:52 expr 'value' -> PY<int>:
 keys  key=alias:AZ2@136:26<int> made=spec:136:53-136:54 operator '+' -> (builtin) spec=AZ2@136:26 how=builtin routes=none
 keys  key=alias:AZ2@136:26<int> root[0]=IC<int, PY<int>::value + 0>
 keys  key=alias:AZ2@136:26<int> unaccounted-misses=1
+keys  key=alias:AZ2@136:26<int> miss-at=136:26 reason=miss-in-key
 keys  key=alias:AZ2C@137:26<int> rows=2 unaccounted=0 cert=1
 keys  key=alias:AZ2C@137:26<int> place=written:nns@139:33
 keys  key=alias:AZ2C@137:26<int> made=spec:137:49-137:54 expr 'value' -> PYC<int>::value@130:24 spec=AZ2C@137:26
@@ -944,6 +959,7 @@ keys  key=alias:FL@74:26<long> place=subst:partial:HF@76:27<long, void>
 keys  key=alias:FL@74:26<long> made=spec:74:50-74:55 expr 'value' -> SN<long>::value@72:24 spec=FL@74:26
 keys  key=alias:FL@74:26<long> made=spec:74:56-74:58 operator '==' -> (builtin) spec=FL@74:26 how=builtin routes=none
 keys  key=alias:FL@74:26<long> unaccounted-misses=1
+keys  key=alias:FL@74:26<long> miss-at=74:26 reason=miss-in-key
 keys  key=alias:FV2@79:26<long> rows=3 unaccounted=1 cert=0
 keys  key=alias:FV2@79:26<long> place=subst:partial:HV2@81:27<long, void>
 keys  key=alias:FV2@79:26<long> made=spec:79:51-79:56 expr 'value' -> SV<long>::value@66:53 spec=FV2@79:26
@@ -951,12 +967,14 @@ keys  key=alias:FV2@79:26<long> made=spec:79:57-79:59 operator '==' -> (builtin)
 keys  key=alias:FV2@79:26<long> made=spec:79:70-79:74 type 'type' -> EI<true, void>::type@36:47 spec=FV2@79:26
 keys  key=alias:FV2@79:26<long> root[0]=typename EI<SV<long>::value == 2, void>::type
 keys  key=alias:FV2@79:26<long> unaccounted-misses=1
+keys  key=alias:FV2@79:26<long> miss-at=79:44 reason=miss-in-value
 keys  key=alias:FV@67:26<long> rows=3 unaccounted=1 failed cert=0
 keys  key=alias:FV@67:26<long> fail=sema_typename_nested_not_found at=67:69
 keys  key=alias:FV@67:26<long> place=subst:partial:HV@69:27<long, void>
 keys  key=alias:FV@67:26<long> made=spec:67:50-67:55 expr 'value' -> SV<long>::value@66:53 spec=FV@67:26
 keys  key=alias:FV@67:26<long> made=spec:67:56-67:58 operator '==' -> (builtin) spec=FV@67:26 how=builtin routes=none
 keys  key=alias:FV@67:26<long> unaccounted-misses=1
+keys  key=alias:FV@67:26<long> miss-at=67:43 reason=miss-in-value
 keys  key=alias:K2@44:26<int> rows=0 unaccounted=0 cert=0
 keys  key=alias:K2@44:26<int> delegation=sat:Cw@43:28<Wrap<int>>
 keys  key=alias:K2@44:26<int> place=written:template@46:12
@@ -972,6 +990,7 @@ keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 place=spec:expr@167:48 in=AG@167:26
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0>@163:69 for=spec:expr@167:48 in=AG@167:26@167:48
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
+keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 miss-at=163:69 reason=miss-in-key
 keys  key=default:DO@205:61<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:DO@205:61<int>#1 delegation=partial:PO@202:27<int, void>
 keys  key=default:DO@205:61<int>#1 place=written:nns@228:69
@@ -979,6 +998,7 @@ keys  key=default:DO@205:61<int>#1 made=spec:205:37-205:39 expr 'go' -> go<int>@
 keys  key=default:DO@205:61<int>#1 made=spec:205:47-205:52 expr 'value' -> IC<int, 2>::value@30:56 spec=DO@205:61 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
 keys  key=default:DO@205:61<int>#1 root[0]=2
 keys  key=default:DO@205:61<int>#1 unaccounted-misses=1
+keys  key=default:DO@205:61<int>#1 miss-at=205:61 reason=miss-in-key
 keys  key=default:DS@48:56<int>#1 rows=0 unaccounted=0 cert=0
 keys  key=default:DS@48:56<int>#1 delegation=sat:Cw@43:28<Wrap<int>>
 keys  key=default:DS@48:56<int>#1 place=written:nns@50:15
@@ -992,6 +1012,7 @@ keys  key=default:SN@71:85<long>#1 place=subst:alias:FL@74:26<long>
 keys  key=default:SN@71:85<long>#1 made=spec:71:56-71:60 type 'type' -> TrB<long>::type@33:39 spec=SN@71:85
 keys  key=default:SN@71:85<long>#1 root[0]=2
 keys  key=default:SN@71:85<long>#1 unaccounted-misses=1
+keys  key=default:SN@71:85<long>#1 miss-at=71:85 reason=miss-in-key
 keys  key=partial:EI@36:27<true, IC<int, 1>> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@36:27<true, IC<int, 1>> place=spec:expr@168:49 in=AGC@168:26
 keys  key=partial:EI@36:27<true, IC<int, 1>> place=subst:alias:AE@98:26<long>
@@ -1016,6 +1037,7 @@ keys  key=partial:HA@87:27<long, void> place=subst:alias:AE@98:26<long>
 keys  key=partial:HA@87:27<long, void> root[0]=long
 keys  key=partial:HA@87:27<long, void> root[1]=typename EI<SV<long>::value == 2, void>::type
 keys  key=partial:HA@87:27<long, void> unaccounted-misses=1
+keys  key=partial:HA@87:27<long, void> miss-at=87:27 reason=miss-in-key
 keys  key=partial:HAC@91:27<long, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:HAC@91:27<long, void> place=subst:alias:AAC@95:26<long>
 keys  key=partial:HAC@91:27<long, void> place=subst:alias:AEC@99:26<long>
@@ -1026,6 +1048,7 @@ keys  key=partial:HB@110:27<long, void> place=subst:alias:AD@115:26<long>
 keys  key=partial:HB@110:27<long, void> root[0]=long
 keys  key=partial:HB@110:27<long, void> root[1]=typename EI<SV<long>::value == 2, void>::type
 keys  key=partial:HB@110:27<long, void> unaccounted-misses=1
+keys  key=partial:HB@110:27<long, void> miss-at=110:27 reason=miss-in-key
 keys  key=partial:HF@76:27<long, void> rows=0 unaccounted=0 failed cert=0
 keys  key=partial:HF@76:27<long, void> fail=child child=alias:FL@74:26<long>
 keys  key=partial:HF@76:27<long, void> delegation=alias:FL@74:26<long>
@@ -1041,6 +1064,7 @@ keys  key=partial:HP@211:27<int, void> place=unplaced reason=unrecorded-selectio
 keys  key=partial:HP@211:27<int, void> root[0]=int
 keys  key=partial:HP@211:27<int, void> root[1]=failed
 keys  key=partial:HP@211:27<int, void> unaccounted-misses=1
+keys  key=partial:HP@211:27<int, void> miss-at=211:27 reason=miss-in-key
 keys  key=partial:HV2@81:27<long, void> rows=0 unaccounted=0 cert=0
 keys  key=partial:HV2@81:27<long, void> delegation=alias:FV2@79:26<long>
 keys  key=partial:HV2@81:27<long, void> place=written:nns@82:15
@@ -1182,6 +1206,7 @@ keys  key=sat:CN@200:28<int> made=spec:200:52-200:57 expr 'value' -> IC<int, 2>:
 keys  key=sat:CN@200:28<int> made=spec:200:58-200:60 operator '==' -> (builtin) spec=CN@200:28 how=builtin routes=none
 keys  key=sat:CN@200:28<int> root[0]=decltype(gn(int()))::value == 1
 keys  key=sat:CN@200:28<int> unaccounted-misses=1
+keys  key=sat:CN@200:28<int> miss-at=200:33 reason=miss-in-constraint
 keys  key=sat:Cw@43:28<Wrap<int>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Cw@43:28<Wrap<int>> place=subst:alias:K2@44:26<int>
 keys  key=sat:Cw@43:28<Wrap<int>> place=subst:default:DS@48:56<int>#1
@@ -1203,6 +1228,7 @@ keys  key=sat:Cw@43:28<Wrap<int>> place=subst:sat:SS@58:28<int>
 keys  key=sat:Cw@43:28<Wrap<int>> made=spec:43:64-43:68 type 'type' -> Wrap<int>::type@41:40 spec=Cw@43:28
 keys  key=sat:Cw@43:28<Wrap<int>> root[0]=__is_base_of(Meta, typename Wrap<int>::type)
 keys  key=sat:Cw@43:28<Wrap<int>> unaccounted-misses=1
+keys  key=sat:Cw@43:28<Wrap<int>> miss-at=43:33 reason=miss-in-trait
 keys  key=sat:Cw@43:28<WrapC<int>> rows=1 unaccounted=0 cert=1
 keys  key=sat:Cw@43:28<WrapC<int>> place=subst:alias:K2C@45:26<int>
 keys  key=sat:Cw@43:28<WrapC<int>> place=subst:default:DSC@49:57<int>#1

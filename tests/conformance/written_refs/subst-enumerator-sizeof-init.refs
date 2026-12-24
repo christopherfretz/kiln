@@ -104,18 +104,22 @@ keys  key=base-clause:UseBoxCap@40:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBoxCap@40:27<char> place=written:template@41:1
 keys  key=base-clause:UseBoxCap@40:27<char> root[0]=Probe<char, BoxCap<char>::cap>
 keys  key=base-clause:UseBoxCap@40:27<char> unaccounted-misses=1
+keys  key=base-clause:UseBoxCap@40:27<char> miss-at=40:27 reason=miss-in-key
 keys  key=base-clause:UseBoxCap@40:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBoxCap@40:27<int> place=written:template@42:1
 keys  key=base-clause:UseBoxCap@40:27<int> root[0]=Probe<int, BoxCap<int>::cap>
 keys  key=base-clause:UseBoxCap@40:27<int> unaccounted-misses=1
+keys  key=base-clause:UseBoxCap@40:27<int> miss-at=40:27 reason=miss-in-key
 keys  key=base-clause:UseCall@53:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCall@53:27<char> place=written:template@54:1
 keys  key=base-clause:UseCall@53:27<char> root[0]=Probe<char, Call<char>::cap>
 keys  key=base-clause:UseCall@53:27<char> unaccounted-misses=1
+keys  key=base-clause:UseCall@53:27<char> miss-at=53:27 reason=miss-in-key
 keys  key=base-clause:UseCap@16:27<Box<int>> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCap@16:27<Box<int>> place=written:template@43:1
 keys  key=base-clause:UseCap@16:27<Box<int>> root[0]=Probe<Box<int>, Cap<Box<int>>::cap>
 keys  key=base-clause:UseCap@16:27<Box<int>> unaccounted-misses=1
+keys  key=base-clause:UseCap@16:27<Box<int>> miss-at=16:27 reason=miss-in-key
 keys  key=base-clause:UseCap@16:27<Late> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseCap@16:27<Late> place=written:template@34:1
 keys  key=base-clause:UseCap@16:27<Late> root[0]=Probe<Late, Cap<Late>::cap>
@@ -132,10 +136,12 @@ keys  key=base-clause:UseChain@47:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseChain@47:27<char> place=written:template@48:1
 keys  key=base-clause:UseChain@47:27<char> root[0]=Probe<char, Chain<char>::b>
 keys  key=base-clause:UseChain@47:27<char> unaccounted-misses=1
+keys  key=base-clause:UseChain@47:27<char> miss-at=47:27 reason=miss-in-key
 keys  key=base-clause:UseFixed@64:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseFixed@64:27<char> place=written:template@65:1
 keys  key=base-clause:UseFixed@64:27<char> root[0]=Probe<char, Fixed<char>::cap>
 keys  key=base-clause:UseFixed@64:27<char> unaccounted-misses=1
+keys  key=base-clause:UseFixed@64:27<char> miss-at=64:27 reason=miss-in-key
 keys  key=base-clause:UseNext@24:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseNext@24:27<char> place=written:template@25:1
 keys  key=base-clause:UseNext@24:27<char> root[0]=Probe<char, Next<char>::b>
@@ -146,6 +152,7 @@ keys  key=base-clause:UseSibling@59:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseSibling@59:27<char> place=written:template@60:1
 keys  key=base-clause:UseSibling@59:27<char> root[0]=Probe<char, Sibling<char>::a>
 keys  key=base-clause:UseSibling@59:27<char> unaccounted-misses=1
+keys  key=base-clause:UseSibling@59:27<char> miss-at=59:27 reason=miss-in-key
 keys  key=constexpr-body:sz@51:44<char> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:sz@51:44<char> place=spec:expr@52:47 in=Call<char>@52:27
 keys  key=constexpr-body:sz@51:44<char> place=spec:expr@58:65 in=Sibling<char>@58:27

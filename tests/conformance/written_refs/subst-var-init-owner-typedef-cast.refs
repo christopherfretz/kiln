@@ -736,11 +736,13 @@ keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> made=spec:105:94-105:98 typ
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> place=unplaced reason=class-definition
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> unaccounted-misses=1
+keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> miss-at=105:48 reason=miss-in-value
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> made=spec:105:94-105:98 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=OuterN<Thrower>::m_t@105:28
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> place=unplaced reason=class-definition
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> unaccounted-misses=1
+keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> miss-at=105:48 reason=miss-in-value
 keys  key=alias:id_t@41:26<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=alias:id_t@41:26<unsigned char> made=spec:41:60-41:64 type 'type' -> Cond<true, unsigned char, unsigned char>::type@14:61 spec=id_t@41:26
 keys  key=alias:id_t@41:26<unsigned char> place=unplaced reason=class-definition
@@ -754,11 +756,13 @@ keys  key=alias:nx_t@74:26<NoThrow> made=spec:74:93-74:97 type 'type' -> Cond<tr
 keys  key=alias:nx_t@74:26<NoThrow> place=unplaced reason=class-definition
 keys  key=alias:nx_t@74:26<NoThrow> root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=alias:nx_t@74:26<NoThrow> unaccounted-misses=1
+keys  key=alias:nx_t@74:26<NoThrow> miss-at=74:47 reason=miss-in-value
 keys  key=alias:nx_t@74:26<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=alias:nx_t@74:26<Thrower> made=spec:74:93-74:97 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=nx_t@74:26
 keys  key=alias:nx_t@74:26<Thrower> place=unplaced reason=class-definition
 keys  key=alias:nx_t@74:26<Thrower> root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=alias:nx_t@74:26<Thrower> unaccounted-misses=1
+keys  key=alias:nx_t@74:26<Thrower> miss-at=74:47 reason=miss-in-value
 keys  key=alias:tr_t@84:26<unsigned char> rows=0 unaccounted=0 cert=1
 keys  key=alias:tr_t@84:26<unsigned char> place=unplaced reason=class-definition
 keys  key=alias:tr_t@84:26<unsigned char> root[0]=Cond<true, unsigned char, unsigned char>
@@ -781,38 +785,47 @@ keys  key=base-clause:UseByArg@57:27<DerA8> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByArg@57:27<DerA8> place=written:template@141:1
 keys  key=base-clause:UseByArg@57:27<DerA8> root[0]=Probe<DerA8, ByArg<DerA8>::npos>
 keys  key=base-clause:UseByArg@57:27<DerA8> unaccounted-misses=1
+keys  key=base-clause:UseByArg@57:27<DerA8> miss-at=57:27 reason=miss-in-key
 keys  key=base-clause:UseByArg@57:27<DerT<char>> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByArg@57:27<DerT<char>> place=written:template@140:1
 keys  key=base-clause:UseByArg@57:27<DerT<char>> root[0]=Probe<DerT<char>, ByArg<DerT<char>>::npos>
 keys  key=base-clause:UseByArg@57:27<DerT<char>> unaccounted-misses=1
+keys  key=base-clause:UseByArg@57:27<DerT<char>> miss-at=57:27 reason=miss-in-key
 keys  key=base-clause:UseByBase@136:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByBase@136:27<char> place=written:template@137:1
 keys  key=base-clause:UseByBase@136:27<char> root[0]=Probe<char, ByBase<char>::npos>
 keys  key=base-clause:UseByBase@136:27<char> unaccounted-misses=1
+keys  key=base-clause:UseByBase@136:27<char> miss-at=136:27 reason=miss-in-key
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> place=written:template@244:1
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> root[0]=Probe<NoThrow, ByDefTraits<NoThrow>::npos>
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByDefTraits@242:27<NoThrow> miss-at=242:27 reason=miss-in-key
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> place=written:template@243:1
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> root[0]=Probe<Thrower, ByDefTraits<Thrower>::npos>
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByDefTraits@242:27<Thrower> miss-at=242:27 reason=miss-in-key
 keys  key=base-clause:UseByDefault@232:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDefault@232:27<NoThrow> place=written:template@234:1
 keys  key=base-clause:UseByDefault@232:27<NoThrow> root[0]=Probe<NoThrow, ByDefault<NoThrow>::npos>
 keys  key=base-clause:UseByDefault@232:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByDefault@232:27<NoThrow> miss-at=232:27 reason=miss-in-key
 keys  key=base-clause:UseByDefault@232:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDefault@232:27<Thrower> place=written:template@233:1
 keys  key=base-clause:UseByDefault@232:27<Thrower> root[0]=Probe<Thrower, ByDefault<Thrower>::npos>
 keys  key=base-clause:UseByDefault@232:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByDefault@232:27<Thrower> miss-at=232:27 reason=miss-in-key
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> place=written:template@268:1
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> root[0]=Probe<NoThrow, ByDfltAlias<NoThrow>::npos>
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> miss-at=266:27 reason=miss-in-key
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> place=written:template@267:1
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> root[0]=Probe<Thrower, ByDfltAlias<Thrower>::npos>
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByDfltAlias@266:27<Thrower> miss-at=266:27 reason=miss-in-key
 keys  key=base-clause:UseByEarlier@284:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByEarlier@284:27<unsigned char> place=written:template@285:1
 keys  key=base-clause:UseByEarlier@284:27<unsigned char> root[0]=Probe<unsigned char, ByEarlier<unsigned char>::npos>
@@ -823,30 +836,37 @@ keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> rows=1 unaccounted=1 cert
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> place=written:template@296:1
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> root[0]=Probe<NoThrow, ByEarlierMiss<NoThrow>::npos>
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> miss-at=294:27 reason=miss-in-key
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> place=written:template@295:1
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> root[0]=Probe<Thrower, ByEarlierMiss<Thrower>::npos>
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> miss-at=294:27 reason=miss-in-key
 keys  key=base-clause:UseByEnum@159:27<Small> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByEnum@159:27<Small> place=written:template@160:1
 keys  key=base-clause:UseByEnum@159:27<Small> root[0]=Probe<Small, (unsigned long)ByEnum<Small>::npos>
 keys  key=base-clause:UseByEnum@159:27<Small> unaccounted-misses=1
+keys  key=base-clause:UseByEnum@159:27<Small> miss-at=159:27 reason=miss-in-key
 keys  key=base-clause:UseByForeign@169:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByForeign@169:27<NoThrow> place=written:template@171:1
 keys  key=base-clause:UseByForeign@169:27<NoThrow> root[0]=Probe<NoThrow, ByForeign<NoThrow>::npos>
 keys  key=base-clause:UseByForeign@169:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByForeign@169:27<NoThrow> miss-at=169:27 reason=miss-in-key
 keys  key=base-clause:UseByForeign@169:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByForeign@169:27<Thrower> place=written:template@170:1
 keys  key=base-clause:UseByForeign@169:27<Thrower> root[0]=Probe<Thrower, ByForeign<Thrower>::npos>
 keys  key=base-clause:UseByForeign@169:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByForeign@169:27<Thrower> miss-at=169:27 reason=miss-in-key
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> place=written:template@342:1
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> root[0]=Probe<NoThrow, ByForeignDefault<NoThrow>::npos>
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> miss-at=340:27 reason=miss-in-key
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> place=written:template@341:1
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> root[0]=Probe<Thrower, ByForeignDefault<Thrower>::npos>
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByForeignDefault@340:27<Thrower> miss-at=340:27 reason=miss-in-key
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> place=written:template@182:1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> root[0]=Probe<unsigned char, ByForeignOk<unsigned char>::npos>
@@ -863,52 +883,64 @@ keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> rows=1 unaccounted=1 ce
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> place=written:template@332:1
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> root[0]=Probe<NoThrow, ByMemberDefault<NoThrow>::npos>
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> miss-at=330:27 reason=miss-in-key
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> place=written:template@331:1
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> root[0]=Probe<Thrower, ByMemberDefault<Thrower>::npos>
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByMemberDefault@330:27<Thrower> miss-at=330:27 reason=miss-in-key
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> place=written:template@113:1
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> root[0]=Probe<NoThrow, ByMemberMiss<NoThrow>::npos>
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> miss-at=111:27 reason=miss-in-key
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> place=written:template@112:1
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> root[0]=Probe<Thrower, ByMemberMiss<Thrower>::npos>
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByMemberMiss@111:27<Thrower> miss-at=111:27 reason=miss-in-key
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> place=written:template@81:1
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> root[0]=Probe<NoThrow, ByMissAlias<NoThrow>::npos>
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByMissAlias@79:27<NoThrow> miss-at=79:27 reason=miss-in-key
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> place=written:template@80:1
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> root[0]=Probe<Thrower, ByMissAlias<Thrower>::npos>
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByMissAlias@79:27<Thrower> miss-at=79:27 reason=miss-in-key
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> place=written:template@127:1
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> root[0]=Probe<NoThrow, ByMissPartial<NoThrow>::npos>
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByMissPartial@125:27<NoThrow> miss-at=125:27 reason=miss-in-key
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> delegation=partial:TrM@118:27<Thrower, void>
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> place=written:template@126:1
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> root[0]=Probe<Thrower, ByMissPartial<Thrower>::npos>
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByMissPartial@125:27<Thrower> miss-at=125:27 reason=miss-in-key
 keys  key=base-clause:UseByNested@218:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByNested@218:27<NoThrow> place=written:template@220:1
 keys  key=base-clause:UseByNested@218:27<NoThrow> root[0]=Probe<NoThrow, ByNested<NoThrow>::npos>
 keys  key=base-clause:UseByNested@218:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByNested@218:27<NoThrow> miss-at=218:27 reason=miss-in-key
 keys  key=base-clause:UseByNested@218:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByNested@218:27<Thrower> place=written:template@219:1
 keys  key=base-clause:UseByNested@218:27<Thrower> root[0]=Probe<Thrower, ByNested<Thrower>::npos>
 keys  key=base-clause:UseByNested@218:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByNested@218:27<Thrower> miss-at=218:27 reason=miss-in-key
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> place=written:template@319:1
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> root[0]=Probe<NoThrow, ByNestedDefault<NoThrow>::npos>
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> miss-at=317:27 reason=miss-in-key
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> place=written:template@318:1
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> root[0]=Probe<Thrower, ByNestedDefault<Thrower>::npos>
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByNestedDefault@317:27<Thrower> miss-at=317:27 reason=miss-in-key
 keys  key=base-clause:UseByNonDep@277:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByNonDep@277:27<char> place=written:template@278:1
 keys  key=base-clause:UseByNonDep@277:27<char> root[0]=Probe<char, ByNonDep<char>::npos>
@@ -922,18 +954,22 @@ keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> rows=1 unaccounted=1 c
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> place=written:template@308:1
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> root[0]=Probe<NoThrow, ByPartialDefault<NoThrow>::npos>
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> miss-at=306:27 reason=miss-in-key
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> place=written:template@307:1
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> root[0]=Probe<Thrower, ByPartialDefault<Thrower>::npos>
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByPartialDefault@306:27<Thrower> miss-at=306:27 reason=miss-in-key
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> place=written:template@91:1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> root[0]=Probe<unsigned char, ByQualAlias<unsigned char>::npos>
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> unaccounted-misses=1
+keys  key=base-clause:UseByQualAlias@89:27<unsigned char> miss-at=89:27 reason=miss-in-key
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> place=written:template@90:1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> root[0]=Probe<unsigned long, ByQualAlias<unsigned long>::npos>
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> unaccounted-misses=1
+keys  key=base-clause:UseByQualAlias@89:27<unsigned long> miss-at=89:27 reason=miss-in-key
 keys  key=base-clause:UseBySameAlias@359:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseBySameAlias@359:27<unsigned char> place=written:template@360:1
 keys  key=base-clause:UseBySameAlias@359:27<unsigned char> root[0]=Probe<unsigned char, BySameAlias<unsigned char>::npos>
@@ -944,10 +980,12 @@ keys  key=base-clause:UseBySizeof@148:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBySizeof@148:27<char> place=written:template@149:1
 keys  key=base-clause:UseBySizeof@148:27<char> root[0]=Probe<char, BySizeof<char>::npos>
 keys  key=base-clause:UseBySizeof@148:27<char> unaccounted-misses=1
+keys  key=base-clause:UseBySizeof@148:27<char> miss-at=148:27 reason=miss-in-key
 keys  key=base-clause:UseBySizeof@148:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBySizeof@148:27<int> place=written:template@150:1
 keys  key=base-clause:UseBySizeof@148:27<int> root[0]=Probe<int, BySizeof<int>::npos>
 keys  key=base-clause:UseBySizeof@148:27<int> unaccounted-misses=1
+keys  key=base-clause:UseBySizeof@148:27<int> miss-at=148:27 reason=miss-in-key
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> place=written:template@352:1
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> root[0]=Probe<unsigned char, ByTrivialDefault<unsigned char>::npos>
@@ -958,10 +996,12 @@ keys  key=base-clause:UseByWrap@254:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByWrap@254:27<NoThrow> place=written:template@256:1
 keys  key=base-clause:UseByWrap@254:27<NoThrow> root[0]=Probe<NoThrow, ByWrap<NoThrow>::npos>
 keys  key=base-clause:UseByWrap@254:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByWrap@254:27<NoThrow> miss-at=254:27 reason=miss-in-key
 keys  key=base-clause:UseByWrap@254:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByWrap@254:27<Thrower> place=written:template@255:1
 keys  key=base-clause:UseByWrap@254:27<Thrower> root[0]=Probe<Thrower, ByWrap<Thrower>::npos>
 keys  key=base-clause:UseByWrap@254:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByWrap@254:27<Thrower> miss-at=254:27 reason=miss-in-key
 keys  key=base-clause:UseStr@36:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseStr@36:27<char> delegation=default:Str@30:47<char>#1
 keys  key=base-clause:UseStr@36:27<char> place=written:template@37:1
@@ -982,32 +1022,38 @@ keys  key=default:NestD@312:65<NoThrow>#1 made=spec:312:47-312:56 type 'size_typ
 keys  key=default:NestD@312:65<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:NestD@312:65<NoThrow>#1 root[0]=typename TrD<NoThrow>::size_type
 keys  key=default:NestD@312:65<NoThrow>#1 unaccounted-misses=1
+keys  key=default:NestD@312:65<NoThrow>#1 miss-at=312:65 reason=miss-in-key
 keys  key=default:NestD@312:65<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:NestD@312:65<Thrower>#1 delegation=default:TrD@227:8<Thrower>#1
 keys  key=default:NestD@312:65<Thrower>#1 made=spec:312:47-312:56 type 'size_type' -> TrD<Thrower>::size_type@227:24 spec=NestD@312:65
 keys  key=default:NestD@312:65<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:NestD@312:65<Thrower>#1 root[0]=typename TrD<Thrower>::size_type
 keys  key=default:NestD@312:65<Thrower>#1 unaccounted-misses=1
+keys  key=default:NestD@312:65<Thrower>#1 miss-at=312:65 reason=miss-in-key
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 made=spec:323:92-323:96 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=OuterD<NoThrow>::m_t@324:9
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 unaccounted-misses=1
+keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 miss-at=323:46 reason=miss-in-value
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 made=spec:323:92-323:96 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=OuterD<Thrower>::m_t@324:9
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 unaccounted-misses=1
+keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 miss-at=323:46 reason=miss-in-value
 keys  key=default:PD@300:8<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:PD@300:8<NoThrow>#1 made=spec:299:90-299:94 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=PD@300:8
 keys  key=default:PD@300:8<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:PD@300:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:PD@300:8<NoThrow>#1 unaccounted-misses=1
+keys  key=default:PD@300:8<NoThrow>#1 miss-at=299:44 reason=miss-in-value
 keys  key=default:PD@300:8<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:PD@300:8<Thrower>#1 made=spec:299:90-299:94 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=PD@300:8
 keys  key=default:PD@300:8<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:PD@300:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:PD@300:8<Thrower>#1 unaccounted-misses=1
+keys  key=default:PD@300:8<Thrower>#1 miss-at=299:44 reason=miss-in-value
 keys  key=default:Str@30:47<char>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:Str@30:47<char>#1 place=subst:base-clause:UseStr@36:27<char>
 keys  key=default:Str@30:47<char>#1 root[0]=Alloc<char>
@@ -1031,33 +1077,39 @@ keys  key=default:TrAN@289:8<NoThrow>#1 made=spec:288:104-288:108 type 'type' ->
 keys  key=default:TrAN@289:8<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:TrAN@289:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), Alloc<unsigned char>, Alloc<unsigned long>>::type
 keys  key=default:TrAN@289:8<NoThrow>#1 unaccounted-misses=1
+keys  key=default:TrAN@289:8<NoThrow>#1 miss-at=288:44 reason=miss-in-value
 keys  key=default:TrAN@289:8<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:TrAN@289:8<Thrower>#1 made=spec:288:104-288:108 type 'type' -> Cond<false, Alloc<unsigned char>, Alloc<unsigned long>>::type@15:66 spec=TrAN@289:8
 keys  key=default:TrAN@289:8<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:TrAN@289:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), Alloc<unsigned char>, Alloc<unsigned long>>::type
 keys  key=default:TrAN@289:8<Thrower>#1 unaccounted-misses=1
+keys  key=default:TrAN@289:8<Thrower>#1 miss-at=288:44 reason=miss-in-value
 keys  key=default:TrD@227:8<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:TrD@227:8<NoThrow>#1 place=subst:default:NestD@312:65<NoThrow>#1
 keys  key=default:TrD@227:8<NoThrow>#1 made=spec:226:90-226:94 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=TrD@227:8
 keys  key=default:TrD@227:8<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:TrD@227:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:TrD@227:8<NoThrow>#1 unaccounted-misses=1
+keys  key=default:TrD@227:8<NoThrow>#1 miss-at=226:44 reason=miss-in-value
 keys  key=default:TrD@227:8<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:TrD@227:8<Thrower>#1 place=subst:default:NestD@312:65<Thrower>#1
 keys  key=default:TrD@227:8<Thrower>#1 made=spec:226:90-226:94 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=TrD@227:8
 keys  key=default:TrD@227:8<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:TrD@227:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:TrD@227:8<Thrower>#1 unaccounted-misses=1
+keys  key=default:TrD@227:8<Thrower>#1 miss-at=226:44 reason=miss-in-value
 keys  key=default:dflt_t@261:7<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:dflt_t@261:7<NoThrow>#1 made=spec:260:90-260:94 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=dflt_t@261:7
 keys  key=default:dflt_t@261:7<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:dflt_t@261:7<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:dflt_t@261:7<NoThrow>#1 unaccounted-misses=1
+keys  key=default:dflt_t@261:7<NoThrow>#1 miss-at=260:44 reason=miss-in-value
 keys  key=default:dflt_t@261:7<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:dflt_t@261:7<Thrower>#1 made=spec:260:90-260:94 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=dflt_t@261:7
 keys  key=default:dflt_t@261:7<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:dflt_t@261:7<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:dflt_t@261:7<Thrower>#1 unaccounted-misses=1
+keys  key=default:dflt_t@261:7<Thrower>#1 miss-at=260:44 reason=miss-in-value
 keys  key=partial:BTraits@189:27<Alloc<char>> rows=0 unaccounted=0 cert=1
 keys  key=partial:BTraits@189:27<Alloc<char>> place=spec-entry:nns@195:20 in=XTraits<Alloc<char>>@193:27
 keys  key=partial:BTraits@189:27<Alloc<char>> place=spec-entry:nns@196:55 in=XTraits<Alloc<char>>::rebind<char>@196:29
@@ -1111,6 +1163,7 @@ keys  key=partial:TrM@118:27<NoThrow, void> place=unplaced reason=unrecorded-sel
 keys  key=partial:TrM@118:27<NoThrow, void> root[0]=NoThrow
 keys  key=partial:TrM@118:27<NoThrow, void> root[1]=typename Cond<noexcept(NoThrow()), void, int>::type
 keys  key=partial:TrM@118:27<NoThrow, void> unaccounted-misses=1
+keys  key=partial:TrM@118:27<NoThrow, void> miss-at=118:48 reason=miss-in-value
 keys  key=partial:TrM@118:27<Thrower, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:TrM@118:27<Thrower, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:TrM@118:27<Thrower, void> skipped-reason=unknown:1
@@ -1121,6 +1174,7 @@ keys  key=partial:TrM@118:27<Thrower, void> place=unplaced reason=unrecorded-sel
 keys  key=partial:TrM@118:27<Thrower, void> root[0]=Thrower
 keys  key=partial:TrM@118:27<Thrower, void> root[1]=typename Cond<noexcept(Thrower()), void, int>::type
 keys  key=partial:TrM@118:27<Thrower, void> unaccounted-misses=1
+keys  key=partial:TrM@118:27<Thrower, void> miss-at=118:48 reason=miss-in-value
 keys  key=partial:Wrap@249:27<NoThrow, true> rows=0 unaccounted=0 cert=1
 keys  key=partial:Wrap@249:27<NoThrow, true> place=spec-entry:nns@251:20 in=ByWrap<NoThrow>@250:27
 keys  key=partial:Wrap@249:27<NoThrow, true> place=unplaced reason=unrecorded-selection

@@ -366,6 +366,7 @@ keys  key=sat:MappedN@55:27<n::X> place=written:concept@56:15
 keys  key=sat:MappedN@55:27<n::X> root[0]=true
 keys  key=sat:MappedN@55:27<n::X> spelling arg[0]=written:n::X
 keys  key=sat:MappedN@55:27<n::X> unaccounted-misses=1
+keys  key=sat:MappedN@55:27<n::X> miss-at=55:37 reason=miss-in-constraint
 keys  key=sat:P@43:46@43:46<n::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:P@43:46@43:46<n::X> delegation=sat:HasType@39:27<n::X>
 keys  key=sat:P@43:46@43:46<n::X> place=written:nns@44:15

@@ -291,6 +291,7 @@ keys  key=alias:Both@118:26<long> place=written:template@119:15
 keys  key=alias:Both@118:26<long> made=spec:118:47-118:48 expr 'f' -> f@41:6 spec=Both@118:26 adl-ns= routes=ord(::->f@41:6)
 keys  key=alias:Both@118:26<long> root[0]=Pair<decltype(f(long())), decltype(fc(0))>
 keys  key=alias:Both@118:26<long> unaccounted-misses=1
+keys  key=alias:Both@118:26<long> miss-at=118:26 reason=miss-in-key
 keys  key=alias:Pickd@124:25<false> rows=1 unaccounted=0 cert=1
 keys  key=alias:Pickd@124:25<false> place=written:template@125:29
 keys  key=alias:Pickd@124:25<false> place=written:template@125:58
@@ -310,6 +311,7 @@ keys  key=alias:R@77:26<long> place=written:template@81:12
 keys  key=alias:R@77:26<long> made=spec:77:39-77:40 expr 'f' -> f@41:6 spec=R@77:26 adl-ns= routes=ord(::->f@41:6)
 keys  key=alias:R@77:26<long> root[0]=decltype(f(long()))
 keys  key=alias:R@77:26<long> unaccounted-misses=1
+keys  key=alias:R@77:26<long> miss-at=77:26 reason=miss-in-key
 keys  key=constexpr-body:cfn@100:34<int> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:cfn@100:34<int> place=spec:expr@101:46 in=b3<int>@101:25
 keys  key=constexpr-body:cfn@100:34<long> rows=0 unaccounted=0 cert=1
@@ -325,6 +327,7 @@ keys  key=deduce:d(type-parameter-0-0) -> int template<type-parameter-0-0, (int)
 keys  key=deduce:d(type-parameter-0-0) -> int template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><long, 2>#default2/e0 place=written:expr@55:21
 keys  key=deduce:d(type-parameter-0-0) -> int template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><long, 2>#default2/e0 discarded-only=candidate:d(type-parameter-0-0) -> int template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2>@53:86 for=written:expr@55:21@55:21
 keys  key=deduce:d(type-parameter-0-0) -> int template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><long, 2>#default2/e0 unaccounted-misses=1
+keys  key=deduce:d(type-parameter-0-0) -> int template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><long, 2>#default2/e0 miss-at=53:28 reason=miss-in-value
 keys  key=deduce:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=40:70
 keys  key=deduce:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 place=spec:expr@118:47 in=Both@118:26
@@ -334,12 +337,14 @@ keys  key=deduce:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-
 keys  key=deduce:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0>@40:25 for=spec:expr@77:39 in=R@77:26@77:39
 keys  key=deduce:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0>@40:25 for=written:expr@42:21@42:21
 keys  key=deduce:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
+keys  key=deduce:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 miss-at=40:45 reason=miss-in-value
 keys  key=deduce:fb(type-parameter-0-0) -> typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, int>::type template<type-parameter-0-0><long>#signature/e0 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:fb(type-parameter-0-0) -> typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=69:64
 keys  key=deduce:fb(type-parameter-0-0) -> typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=partial:vb@68:34<long, void>
 keys  key=deduce:fb(type-parameter-0-0) -> typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@73:22
 keys  key=deduce:fb(type-parameter-0-0) -> typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:fb(type-parameter-0-0) -> typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, int>::type template<type-parameter-0-0>@69:25 for=written:expr@73:22@73:22
 keys  key=deduce:fb(type-parameter-0-0) -> typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, int>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
+keys  key=deduce:fb(type-parameter-0-0) -> typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, int>::type template<type-parameter-0-0><long>#signature/e0 miss-at=69:46 reason=miss-in-value
 keys  key=deduce:fbd(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 rows=2 unaccounted=1 failed parameter-only=1 cert=0
 keys  key=deduce:fbd(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 skipped-at=71:72 reason=parameter-only
 keys  key=deduce:fbd(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 fail=sema_typename_nested_not_found at=71:51
@@ -347,6 +352,7 @@ keys  key=deduce:fbd(type-parameter-0-0) -> int template<type-parameter-0-0, (ty
 keys  key=deduce:fbd(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 place=written:expr@74:23
 keys  key=deduce:fbd(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 discarded-only=candidate:fbd(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1>@71:68 for=written:expr@74:23@74:23
 keys  key=deduce:fbd(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 unaccounted-misses=1
+keys  key=deduce:fbd(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vb<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 miss-at=71:32 reason=miss-in-value
 keys  key=deduce:fbdp(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vbp<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 rows=2 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:fbdp(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vbp<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 skipped-at=114:74 reason=parameter-only
 keys  key=deduce:fbdp(type-parameter-0-0) -> int template<type-parameter-0-0, (typename EI<(<dependent type>)vbp<type-parameter-0-0> == 1, bool>::type)value-parameter-0-1><long>#default1/e0 fail=sema_typename_nested_not_found at=114:52
@@ -375,6 +381,7 @@ keys  key=deduce:fo(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type
 keys  key=deduce:fo(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 place=subst:deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><long>#signature/e0
 keys  key=deduce:fo(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@59:25 for=written:expr@61:21@61:21
 keys  key=deduce:fo(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
+keys  key=deduce:fo(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 miss-at=58:46 reason=miss-in-value
 keys  key=deduce:fs(Tag<type-parameter-0-0>) -> typename EI<(<dependent type>)SVd<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><NoDef>#signature/e0 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:fs(Tag<type-parameter-0-0>) -> typename EI<(<dependent type>)SVd<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><NoDef>#signature/e0 fail=sema_typename_nested_not_found at=98:72
 keys  key=deduce:fs(Tag<type-parameter-0-0>) -> typename EI<(<dependent type>)SVd<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><NoDef>#signature/e0 delegation=var-init:SVd::value@94:55<NoDef>
@@ -394,11 +401,13 @@ keys  key=deduce:g(type-parameter-0-0) -> int template<type-parameter-0-0, type-
 keys  key=deduce:g(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 discarded-only=candidate:g(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>@50:75 for=subst:partial:P@80:27<long, int>@80:41
 keys  key=deduce:g(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 discarded-only=candidate:g(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>@50:75 for=written:expr@52:21@52:21
 keys  key=deduce:g(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 unaccounted-misses=1
+keys  key=deduce:g(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 miss-at=50:40 reason=miss-in-value
 keys  key=deduce:h(type-parameter-0-0, typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type *) -> int template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:h(type-parameter-0-0, typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type *) -> int template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=45:66
 keys  key=deduce:h(type-parameter-0-0, typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type *) -> int template<type-parameter-0-0><long>#signature/e0 place=written:expr@47:21
 keys  key=deduce:h(type-parameter-0-0, typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type *) -> int template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:h(type-parameter-0-0, typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type *) -> int template<type-parameter-0-0>@45:24 for=written:expr@47:21@47:21
 keys  key=deduce:h(type-parameter-0-0, typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type *) -> int template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
+keys  key=deduce:h(type-parameter-0-0, typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type *) -> int template<type-parameter-0-0><long>#signature/e0 miss-at=45:41 reason=miss-in-value
 keys  key=deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><long>#signature/e0 rows=1 unaccounted=1 failed behind-failure=1 cert=0
 keys  key=deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><long>#signature/e0 skipped-at=59:53 reason=needs-failed-operand
 keys  key=deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><long>#signature/e0 fail=sema_ovl_no_viable_function_in_call at=59:48
@@ -406,6 +415,7 @@ keys  key=deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0
 keys  key=deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><long>#signature/e0 place=written:expr@61:21
 keys  key=deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@59:25 for=written:expr@61:21@61:21
 keys  key=deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
+keys  key=deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><long>#signature/e0 miss-at=59:25 reason=miss-in-key
 keys  key=partial:EI@36:27<true, bool> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@36:27<true, bool> place=written:expr@106:34
 keys  key=partial:EI@36:27<true, bool> root[0]=true
