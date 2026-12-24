@@ -490,7 +490,7 @@ impl Sema<'_, '_> {
                 if !self.static_init_stack_ok(e) {
                     return not_evaluated(NotEvaluatedWhy::Stack);
                 }
-                let fallback = !self.ast.types.is_reference(ty) && !(static_local && fp_env);
+                let fallback = !(self.ast.types.is_reference(ty) || static_local && fp_env);
                 let eval = self.static_init_eval(e, holder, refolds, fallback);
                 self.keep_static_init_eval(holder, eval);
                 eval

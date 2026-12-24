@@ -204,12 +204,12 @@ fn every_program_has_a_row() {
         .collect();
     files.sort();
     let rows = rows();
-    let mut names = Vec::new();
     for level in LEVELS {
-        names.push(rows.iter().filter(|r| r.at(level)).map(|r| r.program().to_owned()).collect());
+        let at = rows.iter().filter(|r| r.at(level));
+        let mut names: Vec<_> = at.map(|r| r.program().to_owned()).collect();
+        names.sort();
+        assert_eq!(names, files, "{level}");
     }
-    names.iter_mut().for_each(|n: &mut Vec<_>| n.sort());
-    assert_eq!(names, [files.clone(), files]);
 }
 
 /// The emitted static data is clang's, at both compatibility levels, with
@@ -366,10 +366,10 @@ fn marks(args: &[&str]) -> [Vec<String>; 2] {
         let name = l.split(" '").next().unwrap().rsplit(' ').next().unwrap();
         out[usize::from(!l.contains(" static-init-late"))].push(name.to_owned());
     }
-    out.iter_mut().for_each(|v| {
+    for v in &mut out {
         v.sort();
         v.dedup();
-    });
+    }
     out
 }
 

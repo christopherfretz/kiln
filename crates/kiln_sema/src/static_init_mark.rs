@@ -239,7 +239,7 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let Some(at) = found.iter().map(|&(d, _)| self.ast.first(d).index() as u32).max() else {
+        let Some(at) = found.iter().map(|&(d, _)| self.ast.first(d).index()).max() else {
             return;
         };
         let makers: Vec<DeclId> = self
@@ -403,7 +403,7 @@ impl Late for LateAt<'_> {
             _ => d,
         };
         let generated = |d| ast.spec_info(d).is_some() || ast.member_spec_info(d).is_some();
-        if (written.index() as u32) < self.clock && !generated(ast.first(written)) {
+        if written.index() < self.clock && !generated(ast.first(written)) {
             return self.open.contains(&ast.first(written));
         }
         let l = ast.decls.get(d).loc();
@@ -413,7 +413,7 @@ impl Late for LateAt<'_> {
         l.is_valid()
             && if before_in_tu(self.sm, l, self.from) {
                 // Neither before the other.
-                pattern.index() as u32 >= self.clock && before_in_tu(self.sm, self.from, l)
+                pattern.index() >= self.clock && before_in_tu(self.sm, self.from, l)
             } else {
                 !self.in_own(l)
             }
