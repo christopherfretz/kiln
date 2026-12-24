@@ -521,6 +521,8 @@ pub(crate) fn print_version(w: &mut dyn Write, tc: &Toolchain, args: &Args, verb
             g.path
         );
     }
+    // Which files this kiln reads back (spec/driver.md "Build identity").
+    let _ = writeln!(w, "{}", version::build_line(verbose));
 }
 
 /// The standard of an input in `lang`, or the error to report (also the
