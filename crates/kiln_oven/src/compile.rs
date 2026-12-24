@@ -5102,7 +5102,14 @@ impl Compiler<'_> {
                 }
             }
             TraitKind::AlignOf | TraitKind::PreferredAlignOf => {
-                u64::from(self.typedef_align(q).unwrap_or_else(|| self.o.types.info(t).align))
+                let v = u64::from(self.typedef_align(q).unwrap_or_else(|| self.o.types.info(t).align));
+                if let kiln_ast::types::TypeView::IncompleteArray(_) =
+                    self.b.ast().types.canonical_view(q)
+                {
+                    let n = format!("{} answer={v}", kiln_ast::diag_names::DiagNames::new(self.b.ast(), None, 22).thrown_type_name(q));
+                    crate::ty::count_log("alignof", std::panic::Location::caller(), &n);
+                }
+                v
             }
             TraitKind::VecStep => {
                 unreachable!("`vec_step` is OpenCL's: the parser builds no VecStep trait")

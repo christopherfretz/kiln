@@ -209,6 +209,8 @@ pub(crate) struct Types {
     /// The subobject path cache (WP-644, [`path`]): memoized
     /// memory-independent walk steps, bounded by [`PATH_CACHE_MAX`].
     #[snap(skip)]
+    pub(crate) stale: FxHashMap<OTy, String>,
+    #[snap(skip)]
     paths: path::PathCache,
     /// How many provisional slots were rebuilt in place: a walk result
     /// remembered across a rebuild is stale (the union-path memo,
@@ -356,8 +358,49 @@ impl Types {
     }
 }
 
+pub(crate) fn count_log(what: &str, at: &std::panic::Location<'_>, name: &str) {
+    use std::io::Write as _;
+    if let Ok(p) = std::env::var("KILN_COUNT_FILE")
+        && let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(p)
+    {
+        let _ = writeln!(f, "{what}\t{}:{}\t{name}", at.file(), at.line());
+    }
+}
+
 impl Types {
+    #[track_caller]
+    fn stale_read(&self, t: OTy) {
+        if !self.stale.is_empty()
+            && let Some(n) = self.stale.get(&t)
+        {
+            count_log("stale", std::panic::Location::caller(), n);
+        }
+    }
+
+    /// Arrays built while the class was incomplete, now that it is complete.
+    fn mark_stale(&mut self, ast: &Ast, class: OTy) {
+        for i in 0..self.infos.len() {
+            let t = OTy(i as u32);
+            let mut e = t;
+            while let TyKind::Array { elem, .. } = self.kind(e) {
+                e = elem;
+            }
+            if e != t && e == class {
+                let q = self.infos[i].q;
+                let (sz, al) = (self.infos[i].size, self.infos[i].align);
+                let n = format!(
+                    "{} size={sz} align={al} class_size={} class_align={}",
+                    kiln_ast::diag_names::DiagNames::new(ast, None, 22).thrown_type_name(q), self.infos[e.0 as usize].size, self.infos[e.0 as usize].align
+                );
+                count_log("built", std::panic::Location::caller(), &n);
+                self.stale.insert(t, n);
+            }
+        }
+    }
+
+    #[track_caller]
     pub fn info(&self, t: OTy) -> &TyInfo {
+        self.stale_read(t);
         &self.infos[t.0 as usize]
     }
 
@@ -370,13 +413,16 @@ impl Types {
         self.infos[t.0 as usize].kind
     }
 
+    #[track_caller]
     pub fn size(&self, t: OTy) -> u64 {
+        self.stale_read(t);
         self.infos[t.0 as usize].size
     }
 
     /// What `sizeof` yields for `t`: its size, or 1 for `void` (GNU C,
     /// which Sema accepts only in C; WP-1285). A function type is
     /// already interned with size 1.
+    #[track_caller]
     pub fn sizeof_value(&self, t: OTy) -> u64 {
         if matches!(self.kind(t), TyKind::Void) { 1 } else { self.size(t) }
     }
@@ -730,6 +776,22 @@ impl Types {
         // walks compare it with glvalues of either.
         let c = bridge.ast().types.canonical_unspaced(q).without_quals();
         if let Some(&t) = self.map.get(&c) {
+            if matches!(self.kind(t), TyKind::Int { .. })
+                && let TypeView::Enum(d) = bridge.ast().types.canonical_view(c)
+                && bridge.ast().definition(d).is_some_and(|x| {
+                    bridge.ast().decls.enumeration(x).is_some_and(|e| {
+                        e.flags & kiln_ast::decl::EnumData::COMPLETE != 0
+                    })
+                })
+            {
+                let (sz, al) = bridge.opaque_size_align(c);
+                let i = *self.info(t);
+                if sz != 0 && (sz, al) != (i.size, i.align) {
+                    let n = kiln_ast::diag_names::DiagNames::new(bridge.ast(), None, 22).thrown_type_name(c);
+                    let n = format!("{n} entry={}/{} true={sz}/{al}", i.size, i.align);
+                    count_log("enum-stale", std::panic::Location::caller(), &n);
+                }
+            }
             if !self.provisional_slots.is_empty() && self.provisional_slots.contains(&t) {
                 self.upgrade(bridge, t);
             }
@@ -979,6 +1041,10 @@ impl Types {
                 // alignment, not its size (clang and GCC: `enum
                 // __attribute__((aligned(8))) E : char` is 1 byte aligned
                 // to 8), as `kiln_abi` lays it out.
+                if ast.decls.enumeration(def).is_none_or(|e| e.int_type.is_none()) {
+                    let n = kiln_ast::diag_names::DiagNames::new(ast, None, 22).thrown_type_name(c);
+                    count_log("enum-unset", std::panic::Location::caller(), &n);
+                }
                 let attrs = [ast.first(d), def]
                     .iter()
                     .any(|&x| ast.decls.get(x).has(kiln_ast::decl::DeclFlags::HAS_ATTRS));
@@ -1128,6 +1194,7 @@ impl Types {
         }
         self.provisional_slots.remove(&t);
         self.record_into(bridge, c, d, Some(t));
+        self.mark_stale(bridge.ast(), t);
         true
     }
 

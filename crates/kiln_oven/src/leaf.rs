@@ -629,7 +629,14 @@ impl Oven {
                 if self.types.has_missing_layout(t) {
                     return None;
                 }
-                Some(u128::from(self.types.info(t).align))
+                let v = self.types.info(t).align;
+                if let kiln_ast::types::TypeView::IncompleteArray(_) =
+                    b.ast().types.canonical_view(q)
+                {
+                    let n = format!("{} answer={v}", kiln_ast::diag_names::DiagNames::new(b.ast(), None, 22).thrown_type_name(q));
+                    crate::ty::count_log("alignof", std::panic::Location::caller(), &n);
+                }
+                Some(u128::from(v))
             }
             _ => None,
         }
