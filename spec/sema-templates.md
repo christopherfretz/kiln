@@ -3140,6 +3140,25 @@ template arguments. A use while the template default is still unparsed
 reports clang's "recursive evaluation of default argument" at the
 specialization's parameter with a note at the call.
 
+**A variable named in a template** ([temp.res.general]/6, WP-5878). The
+definition of a static data member of a specialization, or a variable
+template specialization, is instantiated by an instantiation of the
+template that names it, not where the template is parsed
+(`note_var_referenced`; clang marks no odr-use in a dependent context).
+`in_instantiated_use_context` decides, by clang's rule: the *declaration
+context* is dependent (a function template's or generic lambda's body, a
+class template with its base clause, default member initializers and static
+data members), not merely in a template's scope. So what a template
+declares at namespace scope uses the variable as it is parsed: a variable
+template's initializer, a template argument or default template argument, a
+`noexcept` operand, an alias. A default argument there is used where a call
+uses it, and a requires-clause nowhere, except by a template argument in
+either, which is constant-evaluated. g++ waits for an instantiation in all
+of these. An instantiation that keeps a non-dependent name refers to it
+again (`reference_shared_decl`). A variable usable in constant expressions
+is instantiated as before. Tests:
+`temp.inst/{uninstantiated-use-start-run,instantiated-use-start-run,uninstantiated-use-ill-formed-init}.cpp`.
+
 **An explicit instantiation definition** of a class ([temp.explicit]/10)
 instantiates the definitions of every member that is defined in the
 pattern and not yet explicitly specialized, including the out-of-line

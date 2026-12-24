@@ -2702,7 +2702,11 @@ impl Sema<'_, '_> {
         // Neither an unevaluated operand nor a discarded statement
         // ([stmt.if]/2) odr-uses `v`: only a variable usable in constant
         // expressions is instantiated there (clang `DoMarkVarDeclReferenced`).
-        let odr = self.unevaluated == 0 && !self.in_discarded_statement();
+        // Nor does a use an instantiation repeats: one that keeps the name
+        // refers to it again (`reference_shared_decl`).
+        let odr = self.unevaluated == 0
+            && !self.in_discarded_statement()
+            && !self.in_instantiated_use_context();
         // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
         // operand written in the source (`decltype(A<int>::value)`)
         // outside a constant-evaluated context needs only the declaration
@@ -2716,6 +2720,41 @@ impl Sema<'_, '_> {
             && !self.in_constant_evaluated()
             && self.inst.stack.frames.is_empty();
         self.note_var_reference(v, loc, odr, decl_only);
+    }
+
+    /// Whether the declaration context here is dependent (clang's
+    /// `CurContext->isDependentContext()`): in a template's body or a
+    /// class template. A template head alone leaves its enclosing
+    /// declaration context nondependent. This includes the parameters of
+    /// a namespace function template, a namespace template alias and the
+    /// initializer of a namespace variable template.
+    fn in_dependent_decl_context(&self) -> bool {
+        if !self.in_template() {
+            return false;
+        }
+        let mut ctx = self.ast.redecl_context(self.context());
+        while self.kind_of(ctx) == DeclKind::RequiresExprBody {
+            let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
+            ctx = self.ast.redecl_context(parent);
+        }
+        self.is_dependent_decl_context(ctx)
+    }
+
+    /// Whether a use written here is one of the instantiations only
+    /// (clang's `OdrUseContext::Dependent` and `None`, [temp.res.general]/6):
+    /// in a dependent declaration context, so in the body of a template, a
+    /// default member initializer or static data member of a class
+    /// template; not in what a template declares at namespace scope, the
+    /// initializer of a variable template (`template<class T> int q =
+    /// X<int>::m;`), a template argument or a `noexcept` operand (g++
+    /// defers those too). A default argument is used where a call uses it
+    /// and a requires-clause nowhere, but a template argument in either
+    /// is constant-evaluated.
+    fn in_instantiated_use_context(&self) -> bool {
+        self.in_dependent_decl_context()
+            || self.in_template()
+                && (self.inst.default_arg_uses.is_some() && !self.in_constant_evaluated()
+                    || self.in_requires_clause() && !self.in_template_argument())
     }
 
     /// A reference to variable `v` that a declaration image's importer
@@ -3001,6 +3040,17 @@ impl Sema<'_, '_> {
         ty
     }
 
+    /// The out-of-class definition that static data member `v` is
+    /// instantiated from, if it was seen.
+    pub(crate) fn static_member_pattern_def(&self, v: DeclId) -> Option<DeclId> {
+        let pattern = self.ast.instantiated_from(v)?;
+        self.ast.redecls_of(pattern).find(|&x| {
+            self.kind_of(x) == DeclKind::Var
+                && !self.ast.is_in_class_static(x)
+                && !self.ast.decls.get(x).has(DeclFlags::INVALID)
+        })
+    }
+
     /// Instantiates the definition of non-inline static data member `v`
     /// of a specialization from its pattern's out-of-line definition
     /// ([temp.inst]/4, [class.static.data]/3): a redeclaration of `v`
@@ -3023,14 +3073,7 @@ impl Sema<'_, '_> {
             self.instantiate_var_spec_init(v, poi);
             return;
         }
-        let Some(pattern) = self.ast.instantiated_from(v) else { return };
-        let Some(pdef) = self.ast.redecls_of(pattern).find(|&x| {
-            self.kind_of(x) == DeclKind::Var
-                && !self.ast.is_in_class_static(x)
-                && !self.ast.decls.get(x).has(DeclFlags::INVALID)
-        }) else {
-            return;
-        };
+        let Some(pdef) = self.static_member_pattern_def(v) else { return };
         // [temp.explicit]/12: an explicit instantiation declaration
         // suppresses the definition unless the member may be usable in
         // constant expressions (clang `InstantiateVariableDefinition`).
@@ -3554,18 +3597,8 @@ impl Sema<'_, '_> {
         if self.in_discarded_statement() {
             return;
         }
-        if self.in_template() {
-            // A template head alone leaves its enclosing declaration
-            // context nondependent. This includes the parameters of a
-            // namespace function template and a namespace template alias.
-            let mut ctx = self.ast.redecl_context(self.context());
-            while self.kind_of(ctx) == DeclKind::RequiresExprBody {
-                let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
-                ctx = self.ast.redecl_context(parent);
-            }
-            if self.is_dependent_decl_context(ctx) {
-                return;
-            }
+        if self.in_dependent_decl_context() {
+            return;
         }
         // Clang marks these references at the call even when the call
         // is written in another default argument. Replay them without

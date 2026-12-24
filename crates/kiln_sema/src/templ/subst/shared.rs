@@ -73,6 +73,7 @@ impl Sema<'_, '_> {
             if self.odr_kept_kind(d, loc) == kiln_ast::odr_uses::OdrUseKind::Implicit {
                 self.odr_implicit_refs.insert(x);
             }
+            self.note_var_referenced(d, loc);
             self.pending_odr.push(x);
         } else if kind == ExprKind::DeclRefExpr
             && self.ast.decls.get(d).kind() == DeclKind::Binding

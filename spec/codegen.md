@@ -222,9 +222,11 @@ clang's `CodeGenModule` pipeline:
    every instantiation is recursive (`GlobalEagerInstantiationScope`), so
    after a body is instantiated, the vtables and definitions it requires
    are instantiated before the rest of the enclosing queue (depth-first,
-   pre-order; an already queued definition is never queued again, and
-   constexpr and deduced-return functions are instantiated at their
-   use, [temp.inst]/5). Codegen holds these definitions back from the
+   pre-order; a function already queued is never queued again, but a
+   variable used in the drain that still waits in an enclosing queue is
+   queued again and so defined with what uses it, as clang queues a
+   variable at each use, WP-5878; and constexpr and deduced-return
+   functions are instantiated at their use, [temp.inst]/5). Codegen holds these definitions back from the
    top-level walk (`Cg::held`: `inline_def`, `instantiated_var_def` and
    the walk's `emit_global_*` skip them, including instantiated
    out-of-line static member definitions that sema appends to the TU)

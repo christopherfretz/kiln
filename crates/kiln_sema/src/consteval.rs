@@ -82,6 +82,9 @@ pub(crate) struct ImmPending {
     /// template-argument being parsed, 0 outside one (clang's
     /// `EK_TemplateArgument` context; [`Sema::in_template_argument`]).
     template_arg: u32,
+    /// The expression is a requires-clause's
+    /// ([`Sema::in_requires_clause`]).
+    requires_clause: bool,
     /// The variable whose initializer the next full-expression is.
     var_init: Option<DeclId>,
     /// Its failed invocations are reported after its constant
@@ -432,6 +435,23 @@ impl Sema<'_, '_> {
         self.imm.pending.template_arg = saved;
     }
 
+    /// Before a requires-clause's expression; returns the state for
+    /// [`Sema::exit_requires_clause`].
+    pub fn enter_requires_clause(&mut self) -> bool {
+        std::mem::replace(&mut self.imm.pending.requires_clause, true)
+    }
+
+    /// After a requires-clause's expression.
+    pub fn exit_requires_clause(&mut self, saved: bool) {
+        self.imm.pending.requires_clause = saved;
+    }
+
+    /// Whether the expression being built is in a requires-clause, not in
+    /// a lambda body in it.
+    pub(crate) fn in_requires_clause(&self) -> bool {
+        self.imm.pending.requires_clause
+    }
+
     /// Whether the expression being built is directly in a
     /// template-argument: not in a constant-expression, lambda body or
     /// other nested context inside it.
@@ -498,6 +518,7 @@ impl Sema<'_, '_> {
         if !reset_context {
             self.imm.pending.const_eval = pending.const_eval;
             self.imm.pending.template_arg = pending.template_arg;
+            self.imm.pending.requires_clause = pending.requires_clause;
             pending.const_eval = 0;
             pending.template_arg = 0;
         }

@@ -37,7 +37,43 @@ impl Sema<'_, '_> {
             }
             let origin = self.inst.stack.origin_here();
             self.inst.pending.push_back(PendingInst { decl, poi, origin });
+        } else if self.inst.at_end_of_tu && self.waits_in_outer_queue(decl) {
+            let first = self.ast.first(decl);
+            let poi = self
+                .ast
+                .member_spec_info(first)
+                .map(|(_, m)| m.point_of_instantiation)
+                .filter(|&l| l != Loc::INVALID)
+                .unwrap_or(poi);
+            let origin = self.inst.stack.origin_here();
+            self.inst.pending.push_back(PendingInst { decl, poi, origin });
         }
+    }
+
+    /// Whether `d`, queued before, is a variable that the end-of-TU drain
+    /// has not reached and can define now. clang `DoMarkVarDeclReferenced`
+    /// queues a variable at every use, not at its first only (as a
+    /// function is), so a definition that uses it defines it in its own
+    /// scope, before the rest of the enclosing queue: the order of
+    /// dynamic initialization (spec/codegen.md §2a). The entry left in
+    /// the enclosing queue then finds it defined. One without a
+    /// definition is not queued again: it would be reported again.
+    fn waits_in_outer_queue(&self, d: DeclId) -> bool {
+        if self.kind_of(d) != kiln_ast::decl::DeclKind::Var
+            || self.ast.templates.is_late_explicit_inst(self.ast.first(d))
+            || self.inst.pending.iter().any(|p| p.decl == d)
+        {
+            return false;
+        }
+        if self.inst.deferred_inits.contains(&d) {
+            return true;
+        }
+        self.inst.member_defs.contains(&d)
+            && if self.is_var_spec(d) {
+                self.var_pattern_def(d).is_some()
+            } else {
+                self.static_member_pattern_def(d).is_some()
+            }
     }
 
     /// Records function `f`, named as a non-type template argument in

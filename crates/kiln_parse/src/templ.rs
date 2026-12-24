@@ -2984,7 +2984,10 @@ impl Parser<'_, '_> {
     /// joined by `&&` and `||`.
     pub(crate) fn parse_requires_clause(&mut self) -> Option<ExprId> {
         // Mangled with a constrained template (spec/ast.md §18.12.8).
-        self.in_mangled_type(Self::parse_requires_clause_in)
+        let saved = self.s.enter_requires_clause();
+        let e = self.in_mangled_type(Self::parse_requires_clause_in);
+        self.s.exit_requires_clause(saved);
+        e
     }
 
     fn parse_requires_clause_in(&mut self) -> Option<ExprId> {
