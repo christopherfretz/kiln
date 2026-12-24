@@ -577,6 +577,10 @@ its header is replayed (`tests/pch_snapshot.rs`
 Version 370 (WP-5749) has two new diagnostic ids, which change the
 schema hash; the layout is that of version 369.
 
+Version 376 (WP-5579) adds the written qualifiers of pseudo-destructors
+(`pseudo_dtors`) to `WrittenRefsSection`, validated on restore
+(spec/ast.md §18.10.1, §18.11.1).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
