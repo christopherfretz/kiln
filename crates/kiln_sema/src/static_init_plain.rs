@@ -17,6 +17,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::lambda::CaptureDefault;
 use kiln_ast::static_init::{NotPlain, StaticInit, StaticPlain};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{BuiltinType, TypeView};
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
 use kiln_source::Loc;
@@ -69,11 +70,19 @@ pub(crate) struct PlainMemo {
 }
 
 /// The attributes that let the address of a function or variable be
-/// chosen, or be null, at load time, beside those of
-/// [`kiln_ast::ast::Ast::is_weak`] and
-/// [`kiln_ast::ast::Ast::is_multiversion`].
-const LOAD_TIME_ADDRESS: [AttrKind; 3] =
-    [AttrKind::WEAK_IMPORT, AttrKind::SELECTANY, AttrKind::IFUNC];
+/// chosen, or be null, at load time, beside `availability`
+/// ([`kiln_ast::ast::Ast::is_weak_imported`]) and `target`
+/// ([`kiln_ast::ast::Ast::is_multiversion`]).
+const LOAD_TIME_ADDRESS: [AttrKind; 8] = [
+    AttrKind::WEAK,
+    AttrKind::WEAKREF,
+    AttrKind::WEAK_IMPORT,
+    AttrKind::SELECTANY,
+    AttrKind::IFUNC,
+    AttrKind::TARGET_CLONES,
+    AttrKind::CPU_DISPATCH,
+    AttrKind::CPU_SPECIFIC,
+];
 
 impl Sema<'_, '_> {
     /// The plain answer of the variable whose initializer is on
@@ -580,24 +589,96 @@ impl Sema<'_, '_> {
     fn has_plain_address(&self, d: DeclId) -> bool {
         let n = self.ast.decls.get(d);
         let object = match n.kind() {
-            // A `target_version` twin is not in the tree: this compiler
-            // calls the default version.
-            k if k.is_function() => !self.ast.is_multiversion(d),
+            k if k.is_function() => true,
             DeclKind::Var | DeclKind::VarTemplateSpecialization => {
                 self.has_static_storage(d)
                     && n.ty().is_some_and(|t| !self.ast.types.is_reference(t))
             }
             _ => false,
         };
-        object
-            && !n.has(DeclFlags::INVALID)
-            && !self.ast.is_weak(d)
-            && !LOAD_TIME_ADDRESS.iter().any(|&k| self.ast.inherited_attr(d, k).is_some())
+        object && !n.has(DeclFlags::INVALID) && !self.is_chosen_at_load_time(d)
+    }
+
+    /// Whether an attribute on any declaration of `d`, or of a template it
+    /// comes from, lets its address be chosen or be null at load time. One
+    /// route for every attribute: compilers differ in which of them an
+    /// instantiation or an explicit specialization takes over.
+    fn is_chosen_at_load_time(&self, d: DeclId) -> bool {
+        let has = |k: &AttrKind| self.ast.attrs.has_kind(*k);
+        let kinds: Vec<AttrKind> = LOAD_TIME_ADDRESS.into_iter().filter(|k| has(k)).collect();
+        if kinds.is_empty() && !has(&AttrKind::TARGET) && !has(&AttrKind::AVAILABILITY) {
+            return false;
+        }
+        self.origins(d, false).into_iter().any(|o| {
+            // A `target_version` twin is not in the tree: this compiler
+            // calls the default version.
+            self.ast.is_multiversion(o)
+                || self.ast.is_weak_imported(o)
+                || kinds.iter().any(|&k| self.ast.inherited_attr(o, k).is_some())
+        })
+    }
+
+    /// The first declarations of `d`'s entity and of everything it comes
+    /// from: for an instantiation the member, template or partial
+    /// specialization it was instantiated from, at every level, and the
+    /// primary template. An explicit specialization comes from its template
+    /// too, unless `own_entity` ends the walk there.
+    fn origins(&self, d: DeclId, own_entity: bool) -> Vec<DeclId> {
+        let mut all = vec![self.ast.first(d)];
+        let mut i = 0;
+        while let Some(&o) = all.get(i) {
+            i += 1;
+            let mut from = Vec::new();
+            if let Some((_, s)) = self.ast.spec_info(o) {
+                if own_entity && s.kind == SpecKind::ExplicitSpecialization {
+                    continue;
+                }
+                from.extend([s.from, s.template]);
+            }
+            if let Some((_, p)) = self.ast.partial_spec_info(o) {
+                from.push(p.template);
+            }
+            from.extend(self.ast.described_template(o));
+            for r in self.ast.redecls_of(o) {
+                from.extend(self.ast.instantiated_from(r));
+                from.extend(self.ast.template_info(r).and_then(|t| t.pattern));
+            }
+            for f in from {
+                let f = self.ast.first(f);
+                if !all.contains(&f) {
+                    all.push(f);
+                }
+            }
+        }
+        all
+    }
+
+    /// Whether every declaration of constant `k`, and of each template it
+    /// comes from, has the initializer, apart from the definition of a
+    /// static data member outside its class. g++ takes the value from the
+    /// declaration that the name finds: one in a block, or one with C
+    /// language linkage in another namespace, is a declaration without a
+    /// value for it, and so is an explicit specialization without an
+    /// initializer. This asks for all of them, whichever the name finds.
+    fn has_value_on_every_declaration(&self, k: DeclId) -> bool {
+        let has_init = |d| self.ast.decls.var(d).is_some_and(|x| x.init.is_some());
+        self.origins(k, true).into_iter().all(|o| {
+            let member = self.ast.member_spec_info(o);
+            !member.is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+                && self.ast.redecls_of(o).all(|r| {
+                    self.ast.decls.var(r).is_none()
+                        || has_init(r)
+                        || has_init(o)
+                            && self.ast.is_in_class_static(o)
+                            && !self.ast.is_in_class_static(r)
+                            && !self.ast.decls.get(r).misc().expl_inst_directive()
+                })
+        })
     }
 
     /// The lvalue-to-rvalue conversion of glvalue `e` that names a
     /// constant: a `constexpr` variable or a `const` integer or enumeration,
-    /// initialized on its first declaration, and plain itself.
+    /// initialized on every declaration, and plain itself.
     fn plain_read(&mut self, e: ExprId, reader: DeclId, memo: &mut PlainMemo) -> Answer {
         let mut e = e;
         while self.ast.exprs.get(e).kind() == ExprKind::ParenExpr {
@@ -609,17 +690,14 @@ impl Sema<'_, '_> {
         let k = self.ast.exprs.decl(e);
         let Some(ty) = self.ast.decls.get(k).ty() else { return OTHER };
         let quals = self.ast.types.effective_quals(ty);
-        let is_constexpr = self
-            .ast
-            .redecls_of(k)
-            .any(|r| self.ast.decls.var(r).is_some_and(|x| x.spec.is_constexpr()));
+        let Some(holder) = self.init_holder(k) else { return OTHER };
+        let is_constexpr = self.ast.decls.var(holder).is_some_and(|x| x.spec.is_constexpr());
         if !self.has_plain_address(k)
             || quals.is_volatile()
             || !(is_constexpr || quals.is_const() && self.plain_int_type(ty).is_some())
         {
             return OTHER;
         }
-        let Some(holder) = self.init_holder(k) else { return OTHER };
         let first = self.ast.entity_first(k);
         let from = self.instantiation_point(reader);
         if self.ast.decls.var(first).is_none_or(|x| x.init.is_none()) {
@@ -627,6 +705,9 @@ impl Sema<'_, '_> {
             // the definition is; only one that comes later is named so.
             let at = from.unwrap_or(self.ast.decls.get(reader).loc());
             return self.late_definition(holder, at);
+        }
+        if !self.has_value_on_every_declaration(k) {
+            return OTHER;
         }
         // The constant's class was completed after the point where the
         // reader was first instantiated. The declarations' order guards
