@@ -34,3 +34,9 @@ void u(bool b, A &a, const A &c, D &d) {
 }
 template <class T> void dependent(bool b, T &t) { (void)(b ? t : prvalue()); }
 template void dependent(bool, A &);
+template <class T> void dependent_ok(bool b, T &t, const T &c) {
+  (void)(b ? t : c);
+  (void)(b ? t : throw 1);
+  (void)sizeof(b ? c : c);
+}
+template void dependent_ok(bool, A &, const A &);
