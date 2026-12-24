@@ -10,6 +10,7 @@
 
 mod scratch;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -54,7 +55,7 @@ fn run<T: Send>(
     let args = [args, vec!["t.cpp".to_owned()]].concat();
     let scoped = source.contains("access_context::current()");
     let r = run_front_end("kiln++", &args, opts, |fe| {
-        assert_eq!(answers_that_are_no_keys(fe.ast) != 0, scoped);
+        assert_eq!(answers_holding_a_pattern(fe.ast) != 0, scoped);
         check(fe)
     })
     .unwrap();
@@ -63,18 +64,50 @@ fn run<T: Send>(
 }
 
 /// How many reflections of `ast` have an answer whose `entity` or `owner`
-/// [`Ast::reflected_key`] changes: only a template's pattern, which only
-/// `access_context::current()` in a template's body gives.
-fn answers_that_are_no_keys(ast: &Ast) -> usize {
-    let ids = 1..=u32::try_from(ast.reflections.len()).unwrap();
-    let changed =
-        ids.filter(|&raw| match ast.reflected_entity(ReflectionId::from_raw(raw).unwrap()) {
-            ReflectedEntity::Entity { entity: d, .. } | ReflectedEntity::Part { owner: d, .. } => {
-                ast.reflected_key(d) != d
+/// [`Ast::reflected_key`] changes: a template's pattern, or as an `owner`
+/// also a class template partial specialization. Only
+/// `access_context::current()` in a template's body gives either.
+///
+/// Checked of every answer on the way: each declaration in it is an entity
+/// key, and no other reflection has the same answer, unmapped (an
+/// annotation without an ordinal has no identity).
+fn answers_holding_a_pattern(ast: &Ast) -> usize {
+    let (mut changed, mut seen) = (0, HashMap::new());
+    for raw in 1..=u32::try_from(ast.reflections.len()).unwrap() {
+        let answer = ast.reflected_entity(ReflectionId::from_raw(raw).unwrap());
+        let (d, template) = match answer {
+            ReflectedEntity::Entity { entity, template } => (Some(entity), template),
+            ReflectedEntity::Part { owner, .. } => (Some(owner), None),
+            ReflectedEntity::Type(q) => {
+                let t = ast.type_entity(q);
+                for d in t.iter().flat_map(|t| [Some(t.entity), t.template]).flatten() {
+                    assert_eq!(ast.entity_key(d), d, "{answer:?}");
+                }
+                (None, None)
             }
-            _ => false,
-        });
-    changed.count()
+            _ => (None, None),
+        };
+        for d in [d, template].into_iter().flatten() {
+            assert_eq!(ast.entity_key(d), d, "{answer:?}");
+        }
+        assert!(template.is_none_or(|t| ast.reflected_key(t) == t), "{answer:?}");
+        if let Some(d) = d.filter(|&d| ast.reflected_key(d) != d) {
+            changed += 1;
+            let partial = matches!(answer, ReflectedEntity::Part { .. })
+                && ast.partial_spec_info(d).is_some();
+            assert!(partial || ast.described_template(d).is_some(), "{answer:?}");
+        }
+        let listed = match answer {
+            ReflectedEntity::Part { part: ReflectedPart::Annotation { ordinal, .. }, .. } => {
+                ordinal.is_some()
+            }
+            _ => true,
+        };
+        if listed && let Some(other) = seen.insert(answer, raw) {
+            panic!("reflections {other} and {raw} both answer {answer:?}");
+        }
+    }
+    changed
 }
 
 /// Parses `meta.h`, `Gen` and `source`, without errors.
@@ -290,7 +323,7 @@ const NAMED: &str = "template<class T> struct TO; template<class T> struct TO { 
 /// specializations, an alias template or a concept, with what each row on
 /// `TO`, `AT` or `C` names, in order: `template` (both `TO<int>` and
 /// `TO<char>` through their template), one specialization, or `none`.
-const FORMS: [(&str, &str); 38] = [
+const FORMS: [(&str, &str); 39] = [
     ("struct B1 : TO<int> { };", "Base template"),
     ("struct B2 : D::TO { };", "Base TO<int>"),
     ("struct B3 : D::TO<int> { B3() : TO<int>() { } };", "Base template, MemInit template"),
@@ -318,6 +351,7 @@ const FORMS: [(&str, &str); 38] = [
     ("Gen<^^TO<int>> g2;", "Template template"),
     ("struct Z { struct Y : TO<int> { Gen<^^TO> *z; }; };", "Base template, Type TO<int>"),
     ("struct U1 : D { using D::TO; };", "UsingDecl TO<int>"),
+    ("namespace q { using ::TO; }", "UsingDecl template"),
     // An inherited constructor, a destructor: functions, not the type.
     ("struct U2 : TO<int> { using TO<int>::TO; };", "Base template, Nns template, UsingDecl none"),
     ("void d(TO<int> *p) { p->~TO(); }", "Template template, Member none, Type TO<int>"),
@@ -550,22 +584,26 @@ TO<int> c1; O::M<int> c2; W<int>::N<int> c3; Gen<^^TO> to; Gen<^^O::M> m; Gen<^^
     });
 }
 
-/// The one way a template's pattern gets into an answer: `^^x` in a
-/// template is dependent, the scope of `access_context::current()` is not.
-/// Such an `entity` or `owner` goes through `reflected_key` as a row does.
+/// The one way a template's pattern gets into an answer: no `^^` gives it
+/// (`in1`, `dep`), the scope of `access_context::current()` in the
+/// template's body does. To compare such an `entity` or `owner` with a row,
+/// both go through `reflected_key`.
 #[test]
 fn a_scope_inside_a_template_is_the_pattern() {
     let src = "template<class T> void ft(int p) { Gen<access_context::current().scope_()> g1;
-  Gen<parameters_of(access_context::current().scope_())[0]> g2; (void)p; }
+  Gen<parameters_of(access_context::current().scope_())[0]> g2; (void)p; Gen<^^ft> in1; }
 struct O { template<class T> void m(int q) { Gen<access_context::current().scope_()> g3; } };
-template<class T> struct W { static Gen<access_context::current().scope_()> g4; };
+template<class T> struct W { static Gen<access_context::current().scope_()> g4; static Gen<^^W> dep; };
 template<class T> struct W<T *> { static Gen<access_context::current().scope_()> g5; };
 template<class T> [[=1]] void an() { Gen<annotations_of(access_context::current().scope_())[0]> g6; }
 Gen<^^ft> t1; Gen<^^O::m> t3; Gen<^^W> t4; Gen<^^an> t6;
 ";
     parse("scope", src, |u| {
-        assert_eq!(answers_that_are_no_keys(u.ast), 5, "three scopes, a parameter, an annotation");
+        assert_eq!(answers_holding_a_pattern(u.ast), 5, "three scopes, a parameter, an annotation");
         let template = |var| entity(u.ast, var).0;
+        assert_eq!(template("in1"), template("t1"));
+        let dep = u.ast.decls.ids().find(|&d| name(u.ast, d) == "W::dep").unwrap();
+        assert_eq!(gen_arg(u.ast, u.ast.decls.get(dep).ty().unwrap()), None, "dependent");
         for (var, t) in [("g1", "t1"), ("g3", "t3")] {
             let (e, _) = entity(u.ast, var);
             assert_ne!(e, template(t), "{var}: `^^` of the template is another reflection");
@@ -584,6 +622,93 @@ Gen<^^ft> t1; Gen<^^O::m> t3; Gen<^^W> t4; Gen<^^an> t6;
         assert_eq!(part, ReflectedPart::Param(i.into()));
         let f = u.ast.decls.get(p).ctx().unwrap();
         assert_eq!(u.ast.reflected_key(f), u.ast.reflected_key(owner));
+    });
+}
+
+/// The two keys in the answer for a pattern's own type. The type refers to
+/// the declaration that defines the class, and that is not the entity's
+/// key when a friend declared the template first (`Ft`, the partial
+/// specialization of `Ft` for its template only) or when the pattern or the
+/// partial specialization was declared before (`Q`, `N`).
+#[test]
+fn a_patterns_own_type_is_keyed() {
+    let src = "template<class T> struct X { template<class U> friend struct Ft; }; template<class U> struct Ft { Ft *in1; };
+template<class U> struct Ft<U *> { Ft *in2; };
+template<class T> struct Q; template<class T> struct Q<T *>; template<class T> struct Q<T *> { Q *in3; }; template<class T> struct Q { Q *in4; };
+template<class A> struct W { template<class T> struct N { }; }; template<> template<class T> struct W<short>::N { N *in5; };
+Gen<^^Ft> f; Gen<^^Q> q; Gen<^^W<short>::N> n;
+";
+    parse("own-type-keys", src, |u| {
+        let ast = u.ast;
+        for (field, marker, var, entity_moves, template_moves) in [
+            ("in1", "Ft *in1", "f", true, true),
+            ("in2", "Ft *in2", "f", false, true),
+            ("in3", "Q *in3", "q", true, false),
+            ("in4", "Q *in4", "q", true, true),
+            ("in5", "N *in5", "n", true, true),
+        ] {
+            let d = ast.decls.ids().find(|&d| name(ast, d).ends_with(field)).unwrap();
+            let ty = ast.types.pointee_sugared(ast.decls.get(d).ty().unwrap()).unwrap();
+            let class = ast.types.as_record(ty).unwrap();
+            let own = ast
+                .described_template(class)
+                .unwrap_or_else(|| ast.partial_spec_info(class).unwrap().1.template);
+            // The case is one where the key is another declaration.
+            assert_eq!(ast.entity_key(class) != class, entity_moves, "{field}");
+            assert_eq!(ast.entity_key(own) != own, template_moves, "{field}");
+            let t = ast.type_entity(ty).unwrap();
+            let template = entity(ast, var).0;
+            assert_eq!((t.entity, t.template), (ast.entity_key(class), Some(template)), "{field}");
+            let row = u.row_entity(marker, marker.split(' ').next().unwrap(), RefRole::Type);
+            assert!(t.is_named_by(ast.reflected_key(row)), "{field}");
+        }
+    });
+}
+
+/// Which dependent types name something: an alias and the
+/// injected-class-name do.
+#[test]
+fn dependent_types() {
+    let src = "template<class T> struct TO { }; template<class T> using AT = TO<T>;
+template<class T> struct V { using X = T; T *d1; typename T::x *d2; TO<T> *d3; V<T> *d4; AT<T> *d5; X *d6; V *d7; };
+";
+    parse("dependent", src, |u| {
+        let names = ["d1", "d2", "d3", "d4", "d5", "d6", "d7"].map(|field| {
+            let d = u.ast.decls.ids().find(|&d| name(u.ast, d) == format!("V::{field}")).unwrap();
+            let ty = u.ast.types.pointee_sugared(u.ast.decls.get(d).ty().unwrap()).unwrap();
+            u.ast.type_entity(ty).map(|t| name(u.ast, t.entity))
+        });
+        let want = [None, None, None, None, Some("AT"), Some("V::X"), Some("V")];
+        assert_eq!(names, want.map(|n| n.map(str::to_owned)));
+    });
+}
+
+/// A class template and its partial specializations: their bases and
+/// annotations are different parts by the `owner` of the answer, and only
+/// by that. `reflected_key`, which is for a comparison with a row, gives
+/// all of them the template.
+#[test]
+fn parts_of_partial_specializations_differ_by_the_unmapped_owner() {
+    let src = "struct B { }; struct B2 { };
+template<class T> struct [[=1]] W : B { void f() { constexpr info c = parent_of(access_context::current().scope_()); Gen<bases_of(c, uc)[0]> b0; Gen<annotations_of(c)[0]> a0; } };
+template<class T> struct [[=1]] W<T *> : B { void f() { constexpr info c = parent_of(access_context::current().scope_()); Gen<bases_of(c, uc)[0]> b1; Gen<annotations_of(c)[0]> a1; } };
+template<class T> struct [[=1]] W<T &> : B2 { void f() { constexpr info c = parent_of(access_context::current().scope_()); Gen<bases_of(c, uc)[0]> b2; Gen<annotations_of(c)[0]> a2; } };
+Gen<^^W> w;
+";
+    parse("partial-parts", src, |u| {
+        let w = entity(u.ast, "w").0;
+        let annotation = ReflectedPart::Annotation { on: AnnotatedPlace::Entity, ordinal: Some(0) };
+        for (vars, want) in
+            [(["b0", "b1", "b2"], ReflectedPart::Base(0)), (["a0", "a1", "a2"], annotation)]
+        {
+            let parts = vars.map(|var| part(u.ast, var));
+            assert_eq!(parts.map(|(_, p)| p), [want; 3]);
+            let [primary, pointer, reference] = parts.map(|(owner, _)| owner);
+            assert!(primary != pointer && primary != reference && pointer != reference);
+            assert_eq!(u.ast.described_template(primary), Some(w));
+            assert!([pointer, reference].iter().all(|&d| u.ast.partial_spec_info(d).is_some()));
+            assert_eq!(parts.map(|(owner, _)| u.ast.reflected_key(owner)), [w; 3]);
+        }
     });
 }
 
@@ -617,7 +742,7 @@ fn type_entity_looks_through_written_sugar() {
     let src = "namespace n { struct S { }; using A = S; template<class T> using AT = T; }
 using n::S; using n::A;
 n::S v1; S v2; struct S v3; const S v4{}; n::A v5; A v6; const A v7{}; n::AT<S> v8; S (v9);
-n::A (*p1); __attribute__((address_space(1))) n::A *p2; template<class T> struct W { T sub; }; W<S> w;
+n::A (*p1); __attribute__((address_space(1))) n::A *p2; template<class T> struct W { T sub; }; W<S> w; template<class T> using P = T *; P<n::A> p3;
 ";
     parse("sugar", src, |u| {
         let of = |var: &str| {
@@ -637,6 +762,10 @@ n::A (*p1); __attribute__((address_space(1))) n::A *p2; template<class T> struct
             assert_eq!(of(v), "n::A", "{v}");
         }
         assert_eq!(of("v8"), "n::AT");
+        // A substituted template parameter keeps the alias it stands for.
+        let p3 = u.ast.decls.ids().find(|&d| name(u.ast, d) == "p3").unwrap();
+        let a = u.ast.types.pointee_sugared(u.ast.decls.get(p3).ty().unwrap()).unwrap();
+        assert_eq!(name(u.ast, u.ast.type_entity(a).unwrap().entity), "n::A");
     });
 }
 
@@ -1320,7 +1449,7 @@ fn restored(dir: &Path, header: &str, check: impl FnOnce(&Ast, &SourceManager)) 
     pp.enter_next_main_file(next).expect("enter main");
     let (tu, _) = kiln_parse::continue_preprocessed(sema, pp, &target, &opts);
     assert_eq!(engine.error_count(), 0);
-    assert_eq!(answers_that_are_no_keys(&tu.ast), 0);
+    assert_eq!(answers_holding_a_pattern(&tu.ast), 0);
     check(&tu.ast, &sm);
 }
 
@@ -1394,7 +1523,7 @@ fn distinct_reflections_have_distinct_answers() {
         run(&dir, &[], &source, false, |fe| {
             let n = u32::try_from(fe.ast.reflections.len()).unwrap();
             assert!(n >= 17, "{n}");
-            let mut seen = std::collections::HashMap::new();
+            let mut seen = HashMap::new();
             for raw in 1..=n {
                 let answer = fe.ast.reflected_entity(ReflectionId::from_raw(raw).unwrap());
                 if let Some(other) = seen.insert(answer, raw) {

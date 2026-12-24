@@ -11,9 +11,9 @@ use crate::reflect::Reflectee;
 use crate::types::TypeView;
 
 /// What a reflection designates ([`Ast::reflected_entity`]). Every
-/// declaration in it is an entity key ([`Ast::entity_key`]); compare a
-/// written-reference row with it through [`Ast::reflected_key`], never by
-/// the row's raw id.
+/// declaration in it is an entity key ([`Ast::entity_key`]). Compare two
+/// answers as they are; compare a written-reference row with an answer
+/// through [`Ast::reflected_key`], never by the row's raw id.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ReflectedEntity {
     /// A declaration, namespace, namespace alias, template or concept.
@@ -33,7 +33,8 @@ pub enum ReflectedEntity {
     Part {
         /// The class of a base-specifier, the function of a parameter, the
         /// annotated entity (the class or function when the annotation is
-        /// on a base-specifier or parameter).
+        /// on a base-specifier or parameter; the first declarator's entity
+        /// when one attribute is before several declarators).
         owner: DeclId,
         /// Which part.
         part: ReflectedPart,
@@ -95,10 +96,13 @@ pub enum AnnotatedPlace {
 pub struct TypeEntity {
     /// The class, class template specialization, enumeration or alias; for
     /// an alias template specialization, which has no declaration, the
-    /// alias template.
+    /// alias template; for the type of a class template's own class
+    /// inside the template (`TO *self;`) the pattern's or the partial
+    /// specialization's class.
     pub entity: DeclId,
     /// The template when the type is a specialization of a class or alias
-    /// template.
+    /// template, or the own type of a template's pattern or partial
+    /// specialization.
     pub template: Option<DeclId>,
 }
 
@@ -146,21 +150,28 @@ impl Ast {
         }
     }
 
-    /// The identity [`Ast::reflected_entity`] and [`Ast::type_entity`] use
-    /// for declaration `d` of a written-reference row (its `entity` or
-    /// `found`): a using-shadow and the `IndirectField` of an
-    /// anonymous-union member are looked through, the pattern of a template
-    /// and a partial specialization answer the template (the row of a
-    /// redeclaration or friend declaration of a template, and that of the
-    /// injected-class-name inside either, has them), and the entity is keyed
-    /// ([`Ast::entity_key`]). A row's raw id may be any of these, or a
-    /// later redeclaration, and must not be compared itself. O(1), but for
-    /// the walk to an anonymous union's member.
+    /// The identity of declaration `d` of a written-reference row (its
+    /// `entity` or `found`), only for comparing the row with an answer of
+    /// [`Ast::reflected_entity`] or [`Ast::type_entity`]: a using-shadow and
+    /// the `IndirectField` of an anonymous-union member are looked through,
+    /// the pattern of a template and a partial specialization answer the
+    /// template (the row of a redeclaration or friend declaration of a
+    /// template, and that of the injected-class-name inside either, has
+    /// them), and the entity is keyed ([`Ast::entity_key`]). A row's raw id
+    /// may be any of these, or a later redeclaration, and must not be
+    /// compared itself. O(1), but for the walk to an anonymous union's
+    /// member.
     ///
-    /// Pass the `entity` or `owner` of an answer through it as well: it is a
-    /// template's pattern when the answer was computed in the template's own
-    /// body from `std::meta::access_context::current()`. No other answer is
-    /// changed.
+    /// For that comparison pass the `entity` or `owner` of the answer
+    /// through it as well: an answer computed in a template's own body from
+    /// `std::meta::access_context::current()` can have the template's
+    /// pattern or a class template partial specialization there. No other
+    /// answer is changed.
+    ///
+    /// Two answers are compared with each other, and an answer is written,
+    /// by the unmapped `entity` and `owner`. This call gives a class
+    /// template and all its partial specializations one identity: through
+    /// it the first bases of `W`, `W<T *>` and `W<T &>` would be one part.
     pub fn reflected_key(&self, d: DeclId) -> DeclId {
         let d = self.strip_shadow(d);
         let d = self.indirect_field_leaf(d).unwrap_or(d);
@@ -169,8 +180,9 @@ impl Ast {
 
     /// The declaration type `q` names, qualifiers ignored: an alias answers
     /// the alias, never its target. `None` when the type is no class,
-    /// enumeration or alias (`int`, `S *`, `S &`, an array, a function
-    /// type, a dependent type).
+    /// enumeration or alias: `int`, `S *`, `S &`, an array, a function
+    /// type, and a dependent type that is no alias and not the
+    /// injected-class-name (`T`, `typename T::x`, `TO<T>`).
     pub fn type_entity(&self, q: QualType) -> Option<TypeEntity> {
         let mut q = q;
         loop {
@@ -197,10 +209,14 @@ impl Ast {
                 _ => break,
             };
         }
-        // The key changes nothing today: record and enumeration types refer
-        // to the first declaration, and `Ast::link_after_pattern_friend`
-        // gives no specialization, non-template class or enumeration
-        // another key.
+        // The keys below change the answer for one kind of type only, that
+        // of a class template's own class inside the template (`TO *self;`).
+        // It refers to the declaration that defines the pattern or partial
+        // specialization, which may be a redeclaration, and the template
+        // may be keyed by a friend (`Ast::link_after_pattern_friend`). Every
+        // other record or enumeration type refers to the first declaration,
+        // and that call gives no specialization, non-template class or
+        // enumeration another key.
         let d = self.types.as_record(q).or_else(|| self.types.as_enum(q))?;
         // Inside a template, the type of its pattern or partial
         // specialization (`TO *self;`) has the template as well.
