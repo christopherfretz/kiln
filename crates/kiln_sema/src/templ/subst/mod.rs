@@ -88,6 +88,14 @@ pub(crate) enum OwnFnPart {
     ExcSpec,
 }
 
+/// [`Substituter::lambda_root`]: the outermost generic lambda being
+/// rebuilt, or the default template argument of a member template.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LambdaRoot {
+    Lambda(kiln_ast::LambdaId),
+    Default(TemplateArg),
+}
+
 /// One substitution (clang's `TemplateInstantiator`, §5.2).
 #[allow(clippy::struct_excessive_bools)]
 pub struct Substituter<'s, 'a, 'sm> {
@@ -289,6 +297,18 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// Whether [`Self::enclosing_fns`] have already been expanded into
     /// [`Self::locals`].
     pub(crate) enclosing_locals_seeded: bool,
+    /// What the generic lambdas rebuilt here are rebuilt together with
+    /// (`Substituter::lambda_group`).
+    pub(crate) lambda_root: Option<LambdaRoot>,
+    /// The default template argument being substituted is one of integral
+    /// or enumeration type.
+    pub(crate) integral_default: bool,
+    /// The type of a member alias or variable template, or of a non-type
+    /// parameter of a member template, is being substituted for a class
+    /// template specialization. Its uses substitute what is
+    /// built here, not the original pattern as those of a member function
+    /// template do, so a lambda in it has one closure type for all uses.
+    pub(crate) member_pattern_type: bool,
     /// Deepest failing dependent nested-name-specifier component encountered
     /// during the current `nns()` call so the enclosing type or expression can
     /// record bound prefix rows (and, when `mark_unresolved` is true, attribute
@@ -387,6 +407,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             unsubst_range: None,
             enclosing_fns: Vec::new(),
             enclosing_locals_seeded: false,
+            lambda_root: None,
+            integral_default: false,
+            member_pattern_type: false,
             failed_nns: None,
             subst_expr_nns: None,
             nns_qual_entry: None,

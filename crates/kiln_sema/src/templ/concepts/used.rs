@@ -59,9 +59,12 @@ enum Want {
 struct Used {
     want: Want,
     mask: u64,
-    /// The outermost template head inside what is walked: the parameters
-    /// at its depth and deeper are declared there.
+    /// The outermost template head (or expansion statement, which is a
+    /// level too) inside what is walked: the parameters at its depth and
+    /// deeper are declared there.
     inner_head: Option<u16>,
+    /// The outermost lambda's own constraints are left out.
+    skip_constraints: bool,
     /// The lambdas walked (each once: its closure type may recur).
     lambdas: Vec<LambdaId>,
     /// The local classes and enumerations whose declarations were walked,
@@ -70,6 +73,17 @@ struct Used {
 }
 
 impl Used {
+    /// A template head or an expansion statement of depth `h` is walked.
+    fn enter_head(&mut self, h: u16) {
+        self.inner_head = Some(self.inner_head.map_or(h, |x| x.min(h)));
+    }
+
+    /// [`Want::Depths`]: the depths named that are not declared inside
+    /// what was walked.
+    fn outer_depths(&self) -> u64 {
+        self.inner_head.filter(|&h| h < 64).map_or(self.mask, |h| self.mask & ((1 << h) - 1))
+    }
+
     fn mark(&mut self, depth: u32, index: u32) -> Option<()> {
         let bit = match self.want {
             Want::Lookup => return None,
@@ -718,6 +732,7 @@ impl Sema<'_, '_> {
         u.lambdas.push(l);
         let d = depth + 1;
         let data = self.ast.exprs.lambdas.get(l);
+        let constraints = depth > 0 || !u.skip_constraints;
         if let Some(inits) = data.inits {
             for e in self.ast.lists.iter::<ExprId>(inits) {
                 self.used_in_expr(e, u, d)?;
@@ -734,18 +749,22 @@ impl Sema<'_, '_> {
         if let Some(op) = data.call_op {
             let template = self.ast.described_template(op);
             // The constraints of a rebuilt call operator are the original's.
-            let rebuilt = u.want == Want::Depths
+            let rebuilt = constraints
+                && u.want == Want::Depths
                 && self.used_in_rebuilt_constraints(template.unwrap_or(op), u, d)?;
             if let Some(t) = template {
                 let params = self.ast.template_info(t)?.params;
-                self.used_in_template_params(params, !rebuilt, u, d)?;
+                self.used_in_template_params(params, constraints && !rebuilt, u, d)?;
             }
             if let Some(f) = self.ast.decls.function(op) {
                 for p in self.ast.lists.iter::<DeclId>(f.params) {
                     self.used_in_local_decl(p, u, d)?;
                 }
             }
-            if !rebuilt && let Some(&r) = self.ast.templates.trailing_requires.get(op) {
+            if constraints
+                && !rebuilt
+                && let Some(&r) = self.ast.templates.trailing_requires.get(op)
+            {
                 self.used_in_expr(r, u, d)?;
             }
         }
@@ -761,22 +780,62 @@ impl Sema<'_, '_> {
     }
 
     /// The depths of the parameters declared outside lambda `l` that it
-    /// names, one bit per depth; `None` when the walk cannot tell.
-    pub(crate) fn lambda_outer_depths(&self, l: LambdaId) -> Option<u64> {
-        let mut u = Used { want: Want::Depths, ..Used::default() };
+    /// names (without its own constraints unless `constraints`), one bit
+    /// per depth; `None` when the walk cannot tell.
+    pub(crate) fn lambda_outer_depths(&self, l: LambdaId, constraints: bool) -> Option<u64> {
+        let mut u = Used { want: Want::Depths, skip_constraints: !constraints, ..Used::default() };
         self.used_in_lambda(l, &mut u, 0)?;
-        let own = u.inner_head.filter(|&h| h < 64);
-        Some(own.map_or(u.mask, |h| u.mask & ((1 << h) - 1)))
+        Some(u.outer_depths())
     }
 
-    /// Whether `e` names a template parameter at depth `level` or deeper.
-    /// `false` when the walk cannot tell: the caller then checks the
-    /// constraint, and one that does name such a parameter stops with an
-    /// internal error. `true` would leave it unchecked for good, a false
-    /// constraint accepted without a diagnostic.
+    /// The depths of the parameters declared outside lambda `l` that its
+    /// own constraints name, one bit per depth; `None` when the walk cannot
+    /// tell.
+    pub(crate) fn lambda_constraint_depths(&self, l: LambdaId) -> Option<u64> {
+        let mut u = Used { want: Want::Depths, ..Used::default() };
+        let Some(op) = self.ast.exprs.lambdas.get(l).call_op else { return Some(0) };
+        let template = self.ast.described_template(op);
+        if let Some(t) = template {
+            u.enter_head(self.ast.templates.param_list(self.ast.template_info(t)?.params).depth);
+        }
+        if !self.used_in_rebuilt_constraints(template.unwrap_or(op), &mut u, 0)? {
+            if let Some(t) = template {
+                for c in self.associated_constraints(t) {
+                    self.used_in_expr(c, &mut u, 0)?;
+                }
+            } else if let Some(&r) = self.ast.templates.trailing_requires.get(op) {
+                self.used_in_expr(r, &mut u, 0)?;
+            }
+        }
+        Some(u.outer_depths())
+    }
+
+    /// The lambdas in template argument `a`, or in lambda `l` and itself;
+    /// `None` when the walk cannot tell.
+    pub(crate) fn lambdas_in(
+        &self,
+        a: Option<TemplateArg>,
+        l: Option<LambdaId>,
+    ) -> Option<Vec<LambdaId>> {
+        let mut u = Used { want: Want::Depths, ..Used::default() };
+        if let Some(a) = a {
+            self.used_in_arg(a, &mut u, 0)?;
+        }
+        if let Some(l) = l {
+            self.used_in_lambda(l, &mut u, 0)?;
+        }
+        Some(u.lambdas)
+    }
+
+    /// Whether `e` names a template parameter at depth `level` or deeper
+    /// that is declared outside `e` (not one of a generic lambda or an
+    /// expansion statement in `e`). `false` when the walk cannot tell: the
+    /// caller then checks the constraint, and one that does name such a
+    /// parameter stops with an internal error, where `true` would leave a
+    /// false constraint unchecked.
     pub(crate) fn names_level_past(&self, e: ExprId, level: usize) -> bool {
         let mut u = Used { want: Want::Depths, ..Used::default() };
-        self.used_in_expr(e, &mut u, 0).is_some() && level < 64 && u.mask >> level != 0
+        self.used_in_expr(e, &mut u, 0).is_some() && level < 64 && u.outer_depths() >> level != 0
     }
 
     /// [`Want::Depths`] of the constraints of `d`, a function or template
@@ -823,7 +882,7 @@ impl Sema<'_, '_> {
         }
         let d = depth + 1;
         let list = *self.ast.templates.param_list(l);
-        u.inner_head = Some(u.inner_head.map_or(list.depth, |h| h.min(list.depth)));
+        u.enter_head(list.depth);
         for p in self.ast.lists.iter::<DeclId>(list.params) {
             let info = *self.ast.template_parm(p)?;
             if let Some(c) = info.constraint.filter(|_| constraints) {
@@ -1072,6 +1131,7 @@ impl Sema<'_, '_> {
             }
             StmtKind::CXXExpansionStmt => {
                 let x = *st.expansion_data(s);
+                u.enter_head(st.expansion_depth(s));
                 stmt(x.init, u)?;
                 if st.expansion_expanded(s) {
                     for c in

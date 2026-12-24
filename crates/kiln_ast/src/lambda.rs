@@ -83,6 +83,18 @@ pub struct LambdaMangling {
     pub context: Option<DeclId>,
 }
 
+impl LambdaMangling {
+    /// [`Self::number`] of a pattern whose uses are not numbered: a lambda
+    /// in a default template argument of a member template of a class
+    /// template specialization that names a parameter of that template
+    /// (spec/sema-lambda.md §9). No closure type that is mangled has it.
+    pub const PER_USE: u32 = u32::MAX;
+    /// [`Self::PER_USE`] of a lambda in a default argument of integral or
+    /// enumeration type: its closure type cannot leave the default's
+    /// constant evaluation, so its calls need no symbol.
+    pub const PER_USE_IN_VALUE: u32 = u32::MAX - 1;
+}
+
 /// The side record of a lambda ([expr.prim.lambda]).
 #[derive(Clone, Debug, kiln_snap::Snap)]
 #[allow(clippy::struct_excessive_bools, reason = "independent syntactic facts")]

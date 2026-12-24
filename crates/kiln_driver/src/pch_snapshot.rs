@@ -529,7 +529,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `->` row of a failed member access. Earlier snapshots hold the old roots.
 /// Version 370 (WP-5749) has two new diagnostic ids (`DiagId`'s schema
 /// hash).
-pub(crate) const FORMAT_VERSION: u32 = 370;
+/// Version 393 (WP-5697) has a new diagnostic id and the closures that
+/// serve every use of a member template
+/// (`ConceptState::shared_member_closures`).
+pub(crate) const FORMAT_VERSION: u32 = 393;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

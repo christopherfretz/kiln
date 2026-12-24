@@ -1339,8 +1339,8 @@ never-dependent outside an unevaluated operand: the member template's own
 parameters are still open there (`TemplState::member_head_default`, with
 `dependent_depth` raised), so `template<auto N, auto F = [] { return
 N.n; }>` sees `N` and each use is a new closure numbered in the class,
-while `class U = decltype([] {})` stays the one closure of the class, as
-clang 19 and 22 mangle them
+while `class U = decltype([] {})`, which names no parameter of the member
+template, stays the one closure of the class, as clang 19 and 22 mangle them
 (tests/conformance/temp.param/lambda-default-arg-member-nttp-mangling-run.cpp)
 (tests/conformance/temp.arg.nontype/lambda-default-argument-member.cpp,
 lambda-default-argument-siblings.cpp; WP-1497).
@@ -1360,19 +1360,80 @@ checked with (`ConceptState::member_constraints`) complete. clang rebuilds
 every lambda-expression on each substitution, but reads some levels one off
 in these programs (clang 19 and 22 take `Q`'s argument for `X`, or crash);
 the standard and GCC decide. A member template's own parameter does not
-count: its signature is substituted from the class's pattern again, and the
-closure stays `S<int>`'s in the mangling above. A constraint of such a
-closure's functions that names a parameter deeper than the recorded levels
-is not checked until the member template is specialized
-(`Sema::check_function_constraints`). The walk that finds the named levels
-(`Sema::lambda_outer_depths`, `Sema::names_level_past`) gives up on nesting
-too deep and a few declarations; the closure is then rebuilt, and the
-constraint checked at once, which is an internal error rather than a
-constraint left unchecked. A constraint of the inner lambda is the original
-pattern's, so an outer lambda's function parameter it names (`requires
-(sizeof(*p) == 2)`) is not the rebuilt operator's: a parameter with the
-substituted type, or a pack of them, stands for it
-(`Substituter::is_detached_lambda_param`).
+count in its signature: that is substituted from the class's pattern again,
+and the closure stays `S<int>`'s in the mangling above. A constraint of such
+a closure's functions that names a parameter declared outside the constraint
+at a depth past the recorded levels is not checked in the class's
+instantiation, but when the member template is specialized
+(`Sema::check_function_constraints`); the parameters of a generic lambda or
+an expansion statement in the constraint do not count. In a default template
+argument the retained parameters do count
+(`TemplState::member_head_default`): what the class's instantiation builds
+from the default is what each use substitutes. The walk that finds the named
+levels (`Sema::lambda_outer_depths`, `Sema::names_level_past`) gives up on
+nesting too deep and a few declarations; the closure is then rebuilt, and the
+constraint checked at once, which is an internal error where a level is
+missing.
+
+Such a lambda in an unevaluated operand of a member template's (or a generic
+lambda's) default template argument has a closure type per use, as a value
+default has, and its number in the class would depend on the order of the
+uses in the translation unit: two files could give one symbol to two
+functions with different bodies. The pattern is marked
+(`LambdaMangling::PER_USE`), its uses have no number and so internal linkage,
+and the odr-use of their call operator is an error
+(`Sema::check_unnumbered_use`), until closures of this kind are local to the
+file altogether, as GCC's are. The closure cannot leave a default argument
+of integral or enumeration type: it is marked
+`LambdaMangling::PER_USE_IN_VALUE`, and its calls are no error. In any other
+default outside a function, a generic lambda of which only the constraint
+names a parameter of the template stays one closure for all uses, numbered
+in the class (`ConceptState::shared_member_closures`): no level is known for
+the parameter, whose index is read in the call operator's own level, so that
+the constraint has the wrong argument where the two differ. This is a known
+limit. A lambda inside a generic one in the default is rebuilt with that
+one, per use. In a function every file has the same order of uses, and each
+use has a numbered closure of its own.
+
+The same limit holds for the type of a member alias template
+(`template<class X> using A = decltype([](auto) requires (sizeof(X) == 4)
+{})`), of a member variable template and of a non-type parameter of a member
+template: its uses substitute what the class's instantiation built, whose
+closures serve all of them (`Substituter::member_pattern_type`). A lambda in
+such a type that is not generic has no level to read `X` from, and its
+constraint is never satisfied. The parameters of an enclosing lambda that it
+names are known when that one is called and are checked. A level that
+`Sema::check_constraints` had to leave open counts as checked later only
+while a member template is redeclared (`TemplState::open_member_templates`);
+at any other time the constraint is an internal error, never satisfied.
+
+What is built from a generic lambda in a declarator, default argument or
+unevaluated operand that names none of these parameters keeps its own
+parameters one level deeper than what is built from one that does. Constraints
+order two function templates only when their parameters are the same
+([temp.func.order]/6.2.2), so `Over{[](auto) requires (sizeof(X) == 4) {},
+[](auto) {}}` would be ambiguous. The other generic lambdas of the same outer
+lambda (or of the same default argument of a member template) are therefore
+rebuilt together with one that names a parameter, when either is constrained
+(`Substituter::lambda_group`).
+(tests/conformance/temp.constr.atomic/p3-rebuilt-lambda-default-argument-*.cpp)
+
+A constraint of the inner lambda is the original pattern's. An outer lambda's
+function parameter it names (`requires (sizeof(*p) == 2)`) is not the rebuilt
+operator's: a parameter with the substituted type, or a pack of them, stands
+for it (`Substituter::is_detached_lambda_param`). A variable, a class or
+another local of the function around both lambdas, or its capture, is mapped
+through `FnState::member_constraint_locals`, also where the two closures no
+longer have the same parents (`Sema::constraint_has_enclosing_fn`: the
+rebuilt one is declared in the outer closure or its operator). A template
+parameter is not mapped there: it is read from the levels. In a pack
+expansion around the lambda the constraint reads the element of the closure
+being built, of a template parameter pack once the levels are those of the
+original pattern (`Substituter::lambda_constraint_levels`) and of a function
+parameter pack (`Substituter::pick_constraint_locals`). A pack that only the
+constraint of a lambda in a declarator names is not found by the expansion,
+which is an error ("pack expansion does not contain any unexpanded parameter
+packs").
 (tests/conformance/temp.constr.atomic/p3-rebuilt-lambda-*.cpp)
 
 **Always-dependent closures (WP-3860).** A lambda substituted directly

@@ -122,6 +122,13 @@ pub struct ConceptState {
     /// keeps the pattern's clauses and checks them with the
     /// instantiation's `MultiLevelTemplateArgumentList`).
     pub(crate) member_constraints: FxHashMap<DeclId, (DeclId, crate::templ::args::MultiLevelArgs)>,
+    /// The closure types one of which serves every use of a member template
+    /// of a class template specialization, and whose constraints name a
+    /// parameter of that template: those in a default type argument, or in
+    /// the type of an alias or variable template. No level is known for the
+    /// parameter, and it is read from the call operator's own
+    /// (spec/sema-lambda.md §9).
+    pub(crate) shared_member_closures: kiln_source::fx::FxHashSet<DeclId>,
     /// Non-templated functions whose (ill-formed, diagnosed) trailing
     /// requires-clause is still checked with no template arguments
     /// ([dcl.decl.general]/5; clang keeps the clause and checks it

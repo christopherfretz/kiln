@@ -117,10 +117,14 @@ pub(crate) struct ManglingState {
     /// scope (clang 19 and 22: `template<class T = decltype([]{})>` is
     /// `UlvE_`, not `$_0`; WP-1062).
     pub(crate) template_default: bool,
-    /// The mangling the next closure numbered takes as is: a default
-    /// template argument's lambda substituted at a use (clang gives each
-    /// use a new closure type that mangles as the default's).
+    /// The mangling the next closure numbered takes as is: none for a use
+    /// of a pattern marked [`kiln_ast::lambda::LambdaMangling::PER_USE`].
     pub(crate) inherited: Option<kiln_ast::lambda::LambdaMangling>,
+    /// The closure types of those uses, whose call operators are refused
+    /// where they are odr-used ([`Sema::check_unnumbered_use`]). A use read
+    /// from a precompiled header is not here; it has internal linkage.
+    #[snap(skip)]
+    pub(crate) unnumbered_uses: kiln_source::fx::FxHashSet<DeclId>,
     /// The function whose template's specialization is being deduced and
     /// its signature substituted: the template's pattern (clang
     /// `DeduceTemplateArguments` runs under `ContextRAII(getTemplatedDecl())`).
@@ -1045,6 +1049,24 @@ impl Sema<'_, '_> {
         m.default_arg = saved.default_arg;
         m.template_default = saved.template_default;
         m.signature = saved.signature;
+    }
+
+    /// Refuses the odr-use at `loc` of a function of an unnumbered closure
+    /// type ([`ManglingState::unnumbered_uses`]) that runs its body: the
+    /// call operator, or the conversion to a pointer to it. One error per
+    /// closure type.
+    pub(crate) fn check_unnumbered_use(&mut self, f: DeclId, loc: Loc) {
+        if self.lambda_mangle.unnumbered_uses.is_empty() {
+            return;
+        }
+        if self.kind_of(f) != DeclKind::CXXConversion && !self.is_lambda_call_op(f) {
+            return;
+        }
+        if let Some(c) = self.ast.decls.get(f).ctx()
+            && self.lambda_mangle.unnumbered_uses.remove(&c)
+        {
+            self.error(DiagId::sema_lambda_default_arg_per_use, loc);
+        }
     }
 
     /// Gives closure type `closure` of lambda `id` with call operator `f`

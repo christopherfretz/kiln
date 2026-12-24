@@ -320,6 +320,13 @@ pub struct TemplState {
     /// Not in a snapshot: transient, false at a snapshot point.
     #[snap(skip)]
     pub(crate) member_head_default: bool,
+    /// How many member (or friend) templates are being redeclared in class
+    /// template specializations, also around an instantiation nested in
+    /// one: their parameters have no arguments yet, and what their
+    /// signatures check is checked again at each use.
+    /// Not in a snapshot: transient, 0 at a snapshot point.
+    #[snap(skip)]
+    pub(crate) open_member_templates: u32,
     /// Parsing the default argument expression of a non-type template
     /// parameter (`parse_non_type_param`). While set, multi-template
     /// function template-ids stay `UnresolvedLookupExpr` rather than

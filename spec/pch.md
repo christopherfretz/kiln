@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 369)
+u32 FORMAT_VERSION                      little-endian (now 393)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -576,6 +576,8 @@ its header is replayed (`tests/pch_snapshot.rs`
 
 Version 370 (WP-5749) has two new diagnostic ids, which change the
 schema hash; the layout is that of version 369.
+Version 393 (WP-5697) has a new diagnostic id and the closures that serve
+every use of a member template (`ConceptState::shared_member_closures`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

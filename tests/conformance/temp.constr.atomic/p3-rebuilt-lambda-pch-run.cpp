@@ -15,5 +15,11 @@ int main() {
     return 1;
   if (size<S<1>, 3>() != 20)
     return 2;
+  // A member template's default argument and alias; `Members<int>` is
+  // instantiated on the other side as well.
+  if (Members<int>::value(1) != 1 || Members<int>::value('a') != 4 || in_header() != 1)
+    return 3;
+  if (callable(Members<int>::No<int>()) || !callable(Members<int>::Yes<int>()))
+    return 4;
   return a;
 }

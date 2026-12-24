@@ -11,17 +11,34 @@ use kiln_ast::ExprId;
 use kiln_ast::decl::{ConstexprKind, DeclKind, FnStorage, InitStyle};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{LambdaId, RawId};
-use kiln_ast::lambda::LambdaCapture;
+use kiln_ast::lambda::{LambdaCapture, LambdaMangling};
 use kiln_ast::names::OverloadedOperator;
 use kiln_ast::types::{ArgView, Quals, RefQual, TemplateArg, TypeView};
 use kiln_source::Loc;
 
-use super::{DeclOrPack, SubstFail, SubstResult, Substituter};
+use super::{DeclOrPack, LambdaRoot, SubstFail, SubstResult, Substituter};
 use crate::declspec::{Chunk, Declarator, DeclaratorContext};
 use crate::lambda::{LambdaCaptureSpec, LambdaIntroducer, LambdaSpecifiers};
 use crate::templ::args::{LevelMode, MultiLevelArgs};
 use crate::templ::pack::{Expansion, PackOperand};
 use crate::templ::stack::FrameKind;
+
+/// [`Substituter::lambda_rebuild`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LambdaRebuild {
+    /// A closure type like the parser's: a later substitution builds
+    /// another where it is dependent.
+    Dependent,
+    /// The closure type is not dependent.
+    Final,
+    /// [`LambdaRebuild::Final`], with a constraint that names a parameter
+    /// no level will be known for
+    /// (`ConceptState::shared_member_closures`).
+    Shared,
+    /// A pattern whose uses have no mangling number, itself marked with
+    /// this one.
+    Unnumbered(u32),
+}
 
 impl Substituter<'_, '_, '_> {
     /// The owner of the closure of `lambda`, rebuilt from the pattern
@@ -83,8 +100,14 @@ impl Substituter<'_, '_, '_> {
     ///
     /// A member template's own parameter does not count: its signature is
     /// substituted from the original pattern again, and a closure type in
-    /// it is mangled as the class's (spec/sema-lambda.md §9).
+    /// it is mangled as the class's (spec/sema-lambda.md §9). In a default
+    /// template argument every retained parameter counts, those of the head
+    /// being rebuilt (not open yet) included: what is built from the
+    /// default is what each use substitutes.
     fn lambda_names_enclosing_lambda_param(&self, l: LambdaId) -> bool {
+        if self.sema.templ.member_head_default {
+            return self.lambda_names_retained_param(l, true);
+        }
         let open = self.sema.lambdas.get(self.sema.lambda_base..).unwrap_or_default();
         let Some(heads) = open.first().and_then(|o| self.sema.templ.heads.get(o.heads..)) else {
             return false;
@@ -96,7 +119,7 @@ impl Substituter<'_, '_, '_> {
         // declarations it cannot see through. "Names it" is then the safe
         // answer: a closure that did not need it is rebuilt once more, while
         // one taken as final reads the wrong level without a diagnostic.
-        let Some(named) = self.sema.lambda_outer_depths(l) else { return true };
+        let Some(named) = self.sema.lambda_outer_depths(l, true) else { return true };
         (0..64_u16).any(|d| {
             named & (1 << d) != 0
                 && self.args.level(d).is_none_or(|l| l.mode == LevelMode::Retain)
@@ -104,10 +127,135 @@ impl Substituter<'_, '_, '_> {
         })
     }
 
+    /// Whether pattern lambda `l`, without its own constraints unless
+    /// `constraints`, names a template parameter this substitution retains
+    /// (or the walk cannot tell).
+    fn lambda_names_retained_param(&self, l: LambdaId, constraints: bool) -> bool {
+        self.sema.lambda_outer_depths(l, constraints).is_none_or(|named| {
+            (0..64_u16).any(|d| {
+                named & (1 << d) != 0
+                    && self.args.level(d).is_none_or(|l| l.mode == LevelMode::Retain)
+            })
+        })
+    }
+
+    /// Whether the constraints of pattern lambda `l` name a template
+    /// parameter this substitution retains that is no enclosing lambda's.
+    fn constraint_names_use_param(&self, l: LambdaId) -> bool {
+        let open = self.sema.lambdas.get(self.sema.lambda_base..).unwrap_or_default();
+        let heads = open.first().and_then(|o| self.sema.templ.heads.get(o.heads..));
+        let heads = heads.unwrap_or_default();
+        self.sema.lambda_constraint_depths(l).is_none_or(|named| {
+            (0..64_u16).any(|d| {
+                named & (1 << d) != 0
+                    && self.args.level(d).is_none_or(|l| l.mode == LevelMode::Retain)
+                    && heads.iter().all(|h| h.depth != self.args.retained_depth(d))
+            })
+        })
+    }
+
+    /// The call operator template of `l`, a generic lambda, and whether it
+    /// is constrained.
+    fn generic_lambda_constrained(&self, l: LambdaId) -> Option<bool> {
+        let op = self.sema.ast.exprs.lambdas.get(l).call_op?;
+        let t = self.sema.ast.described_template(op)?;
+        Some(!self.sema.associated_constraints(t).is_empty())
+    }
+
+    /// Whether pattern lambda `l`, a generic lambda that names no parameter
+    /// of an enclosing one, is rebuilt with that lambda's parameters all the
+    /// same, because another generic lambda in the same
+    /// [`Substituter::lambda_root`] names one. What is built from `l` alone
+    /// would keep its own parameters one level deeper than what is built
+    /// from the other, and constraints order two overloads only when their
+    /// parameters are the same ([temp.func.order]/6.2.2):
+    /// `Over{[](auto) requires (sizeof(X) == 4) {}, [](auto) {}}` in the
+    /// declarator of `[]<class X>(X)`. Nothing to order when neither is
+    /// constrained.
+    fn lambda_group(&self, l: LambdaId) -> bool {
+        let (Some(constrained), Some(root)) =
+            (self.generic_lambda_constrained(l), self.lambda_root)
+        else {
+            return false;
+        };
+        let all = match root {
+            LambdaRoot::Lambda(r) => self.sema.lambdas_in(None, Some(r)),
+            LambdaRoot::Default(a) => self.sema.lambdas_in(Some(a), None),
+        };
+        // The outermost lambda is the one whose parameters are named.
+        all.is_none_or(|v| {
+            v.into_iter().any(|x| {
+                x != l
+                    && root != LambdaRoot::Lambda(x)
+                    && self.generic_lambda_constrained(x).is_some_and(|c| c || constrained)
+                    && self.lambda_names_enclosing_lambda_param(x)
+            })
+        })
+    }
+
+    /// How what is built from pattern lambda `l` (`generic`) is used.
+    ///
+    /// In a default template argument of a member template being rebuilt for
+    /// a class template specialization, each use has a closure type of its
+    /// own, but a number in the class's context would depend on the order of
+    /// the uses in the translation unit, so that two of them could give one
+    /// symbol to two functions. (In a function the order is the same
+    /// everywhere.) So there a use gets no number
+    /// ([`LambdaMangling::PER_USE`]), and in a default that can hand on the
+    /// closure type, a generic lambda of which only the constraint names the
+    /// template's parameters stays one closure for all uses. So does every
+    /// lambda in the type of a member alias or variable template.
+    fn lambda_rebuild(&self, l: LambdaId, generic: bool) -> LambdaRebuild {
+        if !self.sema.substituted_lambda_never_dependent() {
+            return LambdaRebuild::Dependent;
+        }
+        if self.member_pattern_type && self.constraint_names_use_param(l) {
+            return LambdaRebuild::Shared;
+        }
+        // One in another lambda is rebuilt with that one.
+        let outermost = self.sema.lambdas.get(self.sema.lambda_base..).is_none_or(<[_]>::is_empty);
+        if self.sema.templ.member_head_default
+            && !self.sema.kind_of(self.sema.ctx).is_function()
+            && outermost
+        {
+            if self.integral_default {
+                return if self.lambda_names_retained_param(l, true) || self.lambda_group(l) {
+                    LambdaRebuild::Unnumbered(LambdaMangling::PER_USE_IN_VALUE)
+                } else {
+                    LambdaRebuild::Final
+                };
+            }
+            return if self.lambda_names_retained_param(l, !generic) {
+                LambdaRebuild::Unnumbered(LambdaMangling::PER_USE)
+            } else if generic && self.lambda_names_retained_param(l, true) {
+                LambdaRebuild::Shared
+            } else {
+                LambdaRebuild::Final
+            };
+        }
+        if self.lambda_names_enclosing_lambda_param(l) || self.lambda_group(l) {
+            LambdaRebuild::Dependent
+        } else {
+            LambdaRebuild::Final
+        }
+    }
+
     /// The lambda-expression `e` of the pattern.
-    #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
     pub(crate) fn lambda_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let id = self.sema.ast.exprs.lambda_id(e);
+        let op = self.sema.ast.exprs.lambdas.get(id).call_op;
+        let generic = op.is_some_and(|f| self.sema.ast.described_template(f).is_some());
+        let root = self.lambda_root;
+        if generic && root.is_none() {
+            self.lambda_root = Some(LambdaRoot::Lambda(id));
+        }
+        let r = self.rebuild_lambda(id, loc);
+        self.lambda_root = root;
+        r
+    }
+
+    #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
+    fn rebuild_lambda(&mut self, id: LambdaId, loc: Loc) -> SubstResult<ExprId> {
         let data = self.sema.ast.exprs.lambdas.get(id).clone();
         let (Some(call_op), Some(body)) = (data.call_op, data.body) else {
             return Err(SubstFail);
@@ -143,9 +291,14 @@ impl Substituter<'_, '_, '_> {
             pat_caps.as_ref().map(|p| &*p.items),
             &mut cap_items,
         )?;
-        let never_dependent = self.sema.substituted_lambda_never_dependent()
-            && !self.lambda_names_enclosing_lambda_param(id);
+        let rebuild = self.lambda_rebuild(id, head.is_some());
+        let never_dependent = matches!(rebuild, LambdaRebuild::Final | LambdaRebuild::Shared);
+        let shared = rebuild == LambdaRebuild::Shared
+            || self.sema.inst.concepts.shared_member_closures.contains(&data.closure);
         let always_dependent = self.sema.substituted_lambda_always_dependent();
+        let pattern_number = data.mangling.number;
+        let unnumbered = !matches!(rebuild, LambdaRebuild::Unnumbered(_))
+            && matches!(pattern_number, LambdaMangling::PER_USE | LambdaMangling::PER_USE_IN_VALUE);
         let lexical_ctx = self.exception_requirement_context();
         let lambda = self.sema.act_on_lambda_start_in(
             &intro,
@@ -206,9 +359,21 @@ impl Substituter<'_, '_, '_> {
             return Err(SubstFail);
         };
         let specs = self.lambda_specifiers(call_op, &data, loc);
+        if unnumbered {
+            self.sema.lambda_mangle.inherited = Some(LambdaMangling::default());
+        }
         self.sema.act_on_lambda_declarator(lambda, d, &specs);
+        if let LambdaRebuild::Unnumbered(n) = rebuild {
+            self.sema.ast.exprs.lambdas.get_mut(lambda).mangling.number = n;
+        }
         let new = self.sema.ast.exprs.lambdas.get(lambda);
         let (closure, new_op) = (new.closure, new.call_op);
+        if unnumbered && pattern_number == LambdaMangling::PER_USE {
+            self.sema.lambda_mangle.unnumbered_uses.insert(closure);
+        }
+        if shared {
+            self.sema.inst.concepts.shared_member_closures.insert(closure);
+        }
         self.locals.insert(data.closure, DeclOrPack::Decl(closure));
         self.sema.note_written_tl_pattern(closure, data.closure);
         // Every member of the rebuilt closure rolls up to the pattern
@@ -944,8 +1109,11 @@ impl Substituter<'_, '_, '_> {
             }
             None => return Ok(()),
         };
-        let args = self.lambda_constraint_levels(pat, loc)?;
-        self.record_member_constraints(new, pat, args, loc)
+        let (first, args) = self.composed_constraint_levels(pat, self.args.clone(), loc)?;
+        let packs = self.constraint_packs(first);
+        let args = self.lambda_constraint_levels(&packs, args, loc)?;
+        self.record_composed_constraints(new, pat, first, args);
+        self.pick_constraint_locals(new, &packs, loc)
     }
 
     /// Records that `new`, rebuilt from `pat`, has `pat`'s constraints
@@ -966,11 +1134,36 @@ impl Substituter<'_, '_, '_> {
         args: MultiLevelArgs,
         loc: Loc,
     ) -> SubstResult<()> {
-        let prev_locals = self.sema.open_fn_constraint_locals(pat);
-        let (pat, args) = match self.sema.inst.concepts.member_constraints.get(&pat).cloned() {
+        let (first, args) = self.composed_constraint_levels(pat, args, loc)?;
+        self.record_composed_constraints(new, pat, first, args);
+        Ok(())
+    }
+
+    /// The pattern whose constraints `pat`'s are, and `args`, levels of
+    /// `pat`, as that pattern's.
+    fn composed_constraint_levels(
+        &mut self,
+        pat: kiln_ast::DeclId,
+        args: MultiLevelArgs,
+        loc: Loc,
+    ) -> SubstResult<(kiln_ast::DeclId, MultiLevelArgs)> {
+        Ok(match self.sema.inst.concepts.member_constraints.get(&pat).cloned() {
             Some((p0, a0)) if p0 != pat => (p0, self.compose_levels(a0, args, loc)?),
             _ => (pat, args),
-        };
+        })
+    }
+
+    /// [`Self::record_member_constraints`] of `new`, rebuilt from `from`,
+    /// whose constraints are the original pattern `pat`'s, with `pat`'s
+    /// levels `args`.
+    fn record_composed_constraints(
+        &mut self,
+        new: kiln_ast::DeclId,
+        from: kiln_ast::DeclId,
+        pat: kiln_ast::DeclId,
+        args: MultiLevelArgs,
+    ) {
+        let prev_locals = self.sema.open_fn_constraint_locals(from);
         self.sema.inst.concepts.member_constraints.insert(new, (pat, args));
         if self.sema.constraint_has_enclosing_fn(new)
             && (!self.locals.is_empty() || prev_locals.is_some())
@@ -980,7 +1173,6 @@ impl Substituter<'_, '_, '_> {
                 self.sema.insert_open_fn_constraint_locals(new, captured);
             }
         }
-        Ok(())
     }
 
     /// Captures and composes enclosing local-declaration mappings from
@@ -1027,7 +1219,11 @@ impl Substituter<'_, '_, '_> {
                 map.entry(k).or_insert(v);
             }
         }
-        let mut out: Vec<_> = map.into_iter().collect();
+        // A template parameter is read from the levels. One mapped here is
+        // that of a head rebuilt while its level was retained, which
+        // `sizeof...` would keep naming once the level is known.
+        let mut out: Vec<_> =
+            map.into_iter().filter(|&(k, _)| self.sema.ast.template_parm(k).is_none()).collect();
         out.sort_unstable_by_key(|&(k, _)| k.raw());
         out
     }
@@ -1063,38 +1259,27 @@ impl Substituter<'_, '_, '_> {
         Ok(out)
     }
 
-    /// The levels the constraints of pattern `pat` (the call operator or
-    /// its template) are checked with. A pack of an enclosing template
-    /// that the constraints name unexpanded makes the lambda-expression
-    /// contain it ([temp.variadic]/5), so an expansion around the lambda
-    /// expands it even when nothing else in the lambda names it: it is
+    /// The levels the constraints of an original pattern (a call operator
+    /// or its template), which name `packs` unexpanded, are checked with:
+    /// `args`, this substitution's as the pattern's. A pack of an enclosing
+    /// template that the constraints name unexpanded makes the
+    /// lambda-expression contain it ([temp.variadic]/5), so an expansion
+    /// around the lambda expands it even when nothing else in the lambda
+    /// names it: it is
     /// reached here (a probe stops at it, [`Self::pack_reached`]), and
     /// its argument becomes the element being substituted, so
     /// `[]<class U>() requires C<U, Ts> {}...` checks `C<U, Ti>` for the
     /// `i`th closure.
     fn lambda_constraint_levels(
         &mut self,
-        pat: kiln_ast::DeclId,
+        packs: &[kiln_ast::DeclId],
+        mut args: MultiLevelArgs,
         loc: Loc,
     ) -> SubstResult<MultiLevelArgs> {
-        let mut args = self.args.clone();
         if self.pack.keep && self.pack_index.is_none() {
             return Ok(args);
         }
-        let exprs = if self.sema.ast.template_info(pat).is_some() {
-            self.sema.associated_constraints(pat)
-        } else {
-            self.sema.ast.templates.trailing_requires.get(pat).copied().into_iter().collect()
-        };
-        let mut packs = Vec::new();
-        for e in exprs {
-            for p in self.sema.unexpanded_packs(PackOperand::Expr(e)) {
-                if !packs.contains(&p) {
-                    packs.push(p);
-                }
-            }
-        }
-        for p in packs {
+        for &p in packs {
             let Some(info) = self.sema.ast.template_parm(p).copied() else { continue };
             let Some(level) = args.levels.get(usize::from(info.depth)) else { continue };
             if level.mode != LevelMode::Substitute {
@@ -1117,6 +1302,55 @@ impl Substituter<'_, '_, '_> {
             }
         }
         Ok(args)
+    }
+
+    /// The packs the constraints of `pat` (a call operator or its template)
+    /// name unexpanded.
+    fn constraint_packs(&self, pat: kiln_ast::DeclId) -> Vec<kiln_ast::DeclId> {
+        let exprs = if self.sema.ast.template_info(pat).is_some() {
+            self.sema.associated_constraints(pat)
+        } else {
+            self.sema.ast.templates.trailing_requires.get(pat).copied().into_iter().collect()
+        };
+        let mut packs = Vec::new();
+        for e in exprs {
+            for p in self.sema.unexpanded_packs(PackOperand::Expr(e)) {
+                if !packs.contains(&p) {
+                    packs.push(p);
+                }
+            }
+        }
+        packs
+    }
+
+    /// [`Self::lambda_constraint_levels`] for a function parameter pack (or
+    /// another pack of locals) among `packs`: the constraints of `new` name
+    /// the element being substituted
+    /// (`FnState::member_constraint_locals`).
+    fn pick_constraint_locals(
+        &mut self,
+        new: kiln_ast::DeclId,
+        packs: &[kiln_ast::DeclId],
+        loc: Loc,
+    ) -> SubstResult<()> {
+        if self.pack.keep && self.pack_index.is_none()
+            || packs.iter().all(|&p| self.sema.ast.template_parm(p).is_some())
+        {
+            return Ok(());
+        }
+        let Some(mut locals) = self.sema.open_fn_constraint_locals(new) else { return Ok(()) };
+        for (p, v) in &mut locals {
+            let DeclOrPack::Pack(l) = *v else { continue };
+            if !packs.contains(p) {
+                continue;
+            }
+            let elems: Vec<kiln_ast::DeclId> = self.sema.ast.lists.iter(l).collect();
+            let n = u32::try_from(elems.len()).unwrap_or(u32::MAX);
+            let i = self.pack_reached(n, |s| s.parm_pack_name(Some(*p)), loc)?;
+            *v = DeclOrPack::Decl(*elems.get(i as usize).ok_or(SubstFail)?);
+        }
+        self.sema.insert_open_fn_constraint_locals(new, locals);
+        Ok(())
     }
 
     /// The default arguments of pattern call operator `pat` on `f`; the
