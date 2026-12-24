@@ -88,24 +88,24 @@ enum Miss {
     /// The concept selects a constructor at no token, as the programs below
     /// are written. Its own key counts that, and a reader that delegates to
     /// the key counts nothing itself.
-    InConcept,
+    Concept,
     /// The concept only asks about its argument, which was made with a miss.
     /// Its own key counts that all the same.
-    InArgument,
+    Argument,
     /// The concept names the type that was made with a miss. Its own key
     /// counts that, and the memo bit charges each reader too, although it
     /// delegates to the key.
-    InClause,
+    Clause,
 }
 
-const MISSES: [Miss; 3] = [Miss::InConcept, Miss::InArgument, Miss::InClause];
+const MISSES: [Miss; 3] = [Miss::Concept, Miss::Argument, Miss::Clause];
 
 impl Miss {
     fn program(self, source: &str) -> String {
         let base = match self {
-            Self::InConcept => return source.to_owned(),
-            Self::InArgument => "__is_base_of(Meta, T)",
-            Self::InClause => "__is_base_of(Meta, D6)",
+            Self::Concept => return source.to_owned(),
+            Self::Argument => "__is_base_of(Meta, T)",
+            Self::Clause => "__is_base_of(Meta, D6)",
         };
         let mut out = source
             .replace("requires(T *p) { X(p).v; } && X((T *)nullptr).v == 1", base)
@@ -124,7 +124,7 @@ impl Miss {
     /// The verdict of a reader that only names a member of a class whose body
     /// asks the concept. Completing the class reads what the clause names.
     fn beside(self) -> KeyVerdict {
-        let charged = self == Self::InClause;
+        let charged = self == Self::Clause;
         KeyVerdict { unaccounted: charged.into(), cert: !charged }
     }
 
@@ -142,7 +142,7 @@ impl Miss {
         let prefix = format!("{reader}@");
         let found: Vec<&String> = keys.keys().filter(|k| k.starts_with(&prefix)).collect();
         assert_eq!(found.len(), 1, "{context}: {reader}: {found:?}\n{dump}");
-        let own = if self == Self::InClause { 1 } else { own };
+        let own = if self == Self::Clause { 1 } else { own };
         let want = KeyVerdict { unaccounted: own, cert: false };
         assert_eq!(keys[found[0]].0, want, "{context}: {reader}\n{dump}");
         if own > 0 {
@@ -480,7 +480,7 @@ fn check_holder_case(dir: &Path, miss: Miss, compat: &str, sz: &str, c: &Case, w
         c.dirty_alias, out.stdout
     );
     Miss::check_concept(&out.stdout, "Cm", &file);
-    if c.require_direct_miss || miss == Miss::InConcept {
+    if c.require_direct_miss || miss == Miss::Concept {
         let own = u32::from(!c.at_concept);
         miss.check(&out.stdout, &format!("alias:{}", c.dirty_alias), own, &file);
     }
@@ -740,7 +740,7 @@ fn memo_taint_atom_cache_multilevel_and_outer_holder_edges() {
             for name in ["alias:PostSat", "alias:AfterSupSat"] {
                 miss.check(&out.stdout, name, 0, &file);
             }
-            if miss == Miss::InConcept {
+            if miss == Miss::Concept {
                 for name in ["AtomA1", "AtomA2", "PostAtom", "AfterSupAtom"] {
                     miss.check(&out.stdout, &format!("alias:{name}"), 0, &file);
                 }

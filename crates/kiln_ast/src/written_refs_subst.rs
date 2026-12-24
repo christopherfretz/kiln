@@ -873,10 +873,10 @@ impl WrittenRefs {
     /// Whether check `d` can make a selection with no token that nothing
     /// else can charge its key for (spec/ast.md §18.14.11): no region entry
     /// stands for it, and one that fails leaves no row. For a constraint
-    /// that names nothing that needs an account, in any form; for one that
-    /// also has such a name, in the forms of
-    /// [`trivial::is_abbreviated_or_lambda`], and in any form for a trait
-    /// that completes a class made from a template (`__is_empty(X<T>)`).
+    /// that names nothing that needs an account; for one that also has such
+    /// a name, only a trait that completes a class made from a template
+    /// (`__is_empty(X<T>)`). Always for an abbreviated function template and
+    /// a generic lambda, whose clause is not judged.
     pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         if d.kind != SubstKind::Satisfaction {
             return false;
@@ -885,12 +885,7 @@ impl WrittenRefs {
             return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
         }
         let target = Self::subst_written_decl(ast, d.template);
-        let named = if trivial::is_abbreviated_or_lambda(ast, target) {
-            trivial::Named::Accounted
-        } else {
-            trivial::Named::Read
-        };
-        trivial::constraints_can_select(ast, target, d, named)
+        trivial::constraints_can_select(ast, target, d, trivial::Named::Read)
     }
 
     /// The written declaration whose region answers for `d`, when no entry

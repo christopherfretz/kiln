@@ -52,8 +52,10 @@ struct Row<'a> {
     /// The answer without and with `-DFLIP`: 2 when the constraint holds.
     answers: [char; 2],
     /// For each head, whether the alias that asks has a certificate: `-` not,
-    /// `C` with both answers.
+    /// `C` with both answers, `F` as well although the answers differ.
     certified: &'a str,
+    /// The same before WP-5645.
+    before: &'a str,
     clause: &'a str,
     arg: &'a str,
 }
@@ -65,12 +67,12 @@ fn rows() -> Vec<Row<'static>> {
         let (types, table) = rest.split_once("\n--\n").unwrap();
         for line in table.lines().filter(|l| !l.is_empty()) {
             let mut cells = line.split(" | ");
-            let [answers, certified, _main, clause, arg] =
+            let [answers, certified, before, clause, arg] =
                 std::array::from_fn(|_| cells.next().unwrap_or_else(|| panic!("{line}")).trim());
             assert_eq!((cells.next(), certified.len()), (None, HEADS.len()), "{line}");
             let mut answers = answers.chars();
             let answers = std::array::from_fn(|_| answers.next().unwrap());
-            rows.push(Row { form: name, types, answers, certified, clause, arg });
+            rows.push(Row { form: name, types, answers, certified, before, clause, arg });
         }
     }
     rows
@@ -104,6 +106,7 @@ fn ask(head: usize) {
         let clause = row.clause.replace('@', param);
         let decl = decl.replace('#', &clause);
         let expected = row.certified.chars().nth(head).unwrap();
+        let expected = if expected == 'F' { 'C' } else { expected };
         for level in ["22", "19"] {
             let mut found = String::new();
             for (flip, answer) in [false, true].into_iter().zip(row.answers) {
@@ -127,16 +130,27 @@ fn ask(head: usize) {
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
-/// No question whose answer another specialization changes is certified, in
-/// any form.
+/// An abbreviated template, a generic lambda and a constructor are never
+/// certified. No question whose answer another specialization changes is
+/// certified in a written head or a concept, but where a part of the grid
+/// names the gap, and main certifies there as well.
 #[test]
 fn no_row_expects_a_false_certificate() {
     let rows = rows();
     assert!(rows.len() > 400, "{}", rows.len());
-    for Row { form, answers, certified, clause, arg, .. } in rows {
-        assert!(certified.chars().all(|c| matches!(c, '-' | 'C')), "{form}: {certified}");
+    for Row { form, answers, certified, before, clause, arg, .. } in rows {
+        let row = format!("{form}: {clause} of {arg}: {certified}");
+        assert!(certified.starts_with("---"), "{row}");
         let flips = answers[0] != answers[1];
-        assert!(!(flips && certified.contains('C')), "{form}: {clause} of {arg}: {certified}");
+        for (now, before) in certified.chars().zip(before.chars()) {
+            let fits = match now {
+                '-' => true,
+                'C' => !flips,
+                'F' => flips && before == 'F' && form.starts_with("gap WP-"),
+                _ => false,
+            };
+            assert!(fits, "{row}");
+        }
     }
 }
 
@@ -343,19 +357,28 @@ fn a_pointer_that_leads_to_a_specialization_is_counted() {
     }
 }
 
-/// Known gap, WP-6056: a type that the clause names itself, and not through an
-/// argument, counts nothing. The key does not lead to what the type is made
-/// from, and is certified with either answer, as before WP-5645.
+/// A type, a variable or an enumerator that the clause names itself, and not
+/// through an argument, counts when it is not closed. What else the clause can
+/// name is a gap of the grid (WP-6056).
 #[test]
-fn a_type_named_in_the_clause_is_not_counted_yet() {
+fn a_type_named_in_the_clause_is_counted() {
     let dir = scratch("constraint-closed-types-named");
-    let types = "enum G : typename Tr<int>::type {};";
-    let found = concept_of(&dir, types, "sizeof(G) == 4 && sizeof(T) > 0", "int");
-    assert_eq!(found, [(true, true), (true, false)]);
+    let types = "template<class T> constexpr int n = sizeof(typename Tr<T>::type);\n\
+        enum G : typename Tr<int>::type {}; enum H { h = n<int> };\n\
+        constexpr int v = n<int>; struct S { static constexpr int k = n<int>; };\n\
+        enum P : int { p = 4 }; constexpr int w = 4; struct Q { int i; };";
+    for clause in ["sizeof(G) == 4", "alignof(G) == 4", "h == 4", "v == 4", "S::k == 4"] {
+        let found = concept_of(&dir, types, &format!("{clause} && sizeof(T) > 0"), "int");
+        assert_eq!(found, [(false, true), (false, false)], "{clause}");
+    }
+    for clause in ["sizeof(P) == 4", "p == 4", "w == 4", "sizeof(Q) == 4"] {
+        let found = concept_of(&dir, types, &format!("{clause} && sizeof(T) > 0"), "int");
+        assert_eq!(found, [(true, true); 2], "{clause}");
+    }
 }
 
-/// Known gap, WP-6079: a clause that asks through a variable template
-/// (`same_as` asks `is_same_v`). A specialization of the variable changes the
+/// Known gap, WP-6079, of a concept and a written head: a clause that asks
+/// through a variable template (`same_as` asks `is_same_v`). A specialization of the variable changes the
 /// answer, and the key of a closed type is certified with both. For a type
 /// that is made from a template the check counts, because what is behind the
 /// variable is not read.

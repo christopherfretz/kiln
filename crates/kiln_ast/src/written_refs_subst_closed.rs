@@ -50,6 +50,20 @@ pub(super) fn enumeration_closed(ast: &Ast, e: DeclId) -> bool {
     walk.around(e) && walk.enumeration(e, false) && walk.run()
 }
 
+/// Whether the name of `d`, a variable or an enumerator, stands for a closed
+/// type and, if a constant expression can read it, a closed value.
+pub(super) fn constant_closed(ast: &Ast, d: DeclId) -> bool {
+    let mut walk = Walk { ast, seen: FxHashSet::default(), types: vec![], exprs: vec![] };
+    let named = match ast.decls.get(d).kind() {
+        DeclKind::EnumConstant => {
+            let e = ast.decls.get(d).ctx();
+            e.is_some_and(|e| walk.named(e) && walk.enumeration(e, true))
+        }
+        _ => walk.static_member(d),
+    };
+    named && walk.run()
+}
+
 /// What the walk has begun to read of a declaration.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Part {
@@ -77,7 +91,10 @@ impl Walk<'_> {
         // What a splice names and what `define_aggregate` adds do not say how
         // they were chosen. Both begin with a reflection, here or in what is
         // loaded; the null one is always there. This is coarse (WP-6098):
-        // `decltype(^^int)` in a header is enough.
+        // `decltype(^^int)` in a header is enough. A narrower rule has to test
+        // two other parts of this walk again, which are redundant only while
+        // this one stands: the test of a typedef by its name, and the table of
+        // written alignments.
         if self.ast.reflections.len() > 1 {
             return false;
         }
@@ -350,8 +367,8 @@ impl Walk<'_> {
             && ast.decls.get(f).ty().is_some_and(|t| self.need(t, Need::All))
     }
 
-    /// Whether static data member `d` has a closed type and, if a constant
-    /// expression can read it, a closed value.
+    /// Whether variable `d` has a closed type and, if a constant expression
+    /// can read it, a closed value.
     fn static_member(&mut self, d: DeclId) -> bool {
         let ast = self.ast;
         let (Some(v), Some(t)) = (ast.decls.var(d), ast.decls.get(d).ty()) else { return false };

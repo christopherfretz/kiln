@@ -2,13 +2,18 @@ The questions of constraint_closed_types.rs. Each part has the types of its
 programs, then one line for each question:
 
   the answers without and with -DFLIP (2: the constraint holds, 1: not),
-  whether the alias that asks is certified (C) or not (-),
-  the same before WP-5645, where F is a certificate although the answer flips,
+  whether the alias that asks is certified (C) or not (-), or is certified
+  although the answer flips (F), which only the parts "gap ..." have,
+  the same before WP-5645,
   the clause, in which @ is the type of the argument,
   the argument.
 
 The five letters are an abbreviated function template, a generic lambda, a
-constructor, a written template-head and a concept.
+constructor, a written template-head and a concept. The first three are never
+certified, because their clause is not judged (WP-6101); where the last two are
+for an ordinary type, that is a stated loss, and none against main. The parts
+"gap ..." are what a written template-head and a concept do not count yet, as
+on main; the number is that of the work which is to close it.
 
 = enum G : Tr<int>::type
 template<class> struct Tr { using type = int; };
@@ -1063,26 +1068,26 @@ struct D { D(int, int) noexcept; }; inline D::D(int, int = Cv<int>()) noexcept {
 = CONTROL enum
 enum G : int {};
 --
-22 | CCCCC | ---CC | sizeof(@) == 4 | G
-22 | CCCCC | ---CC | Any<@> && sizeof(@) == 4 | G
-22 | CCCCC | ---CC | __is_same(__underlying_type(@), int) | G
-22 | CCCCC | ---CC | Any<@> && __is_same(__underlying_type(@), int) | G
+22 | ---CC | ---CC | sizeof(@) == 4 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) == 4 | G
+22 | ---CC | ---CC | __is_same(__underlying_type(@), int) | G
+22 | ---CC | ---CC | Any<@> && __is_same(__underlying_type(@), int) | G
 
 = CONTROL enum not fixed
 enum G { a, b = 3, c = b + sizeof(int) };
 --
-22 | CCCCC | ---CC | sizeof(@) == 4 | G
-22 | CCCCC | ---CC | Any<@> && sizeof(@) == 4 | G
+22 | ---CC | ---CC | sizeof(@) == 4 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) == 4 | G
 
 = CONTROL class
 typedef unsigned long st; enum { N = 4 }; constexpr int k = 2; struct B {}; struct D : B { int a[N]; char c[k * 2]; st s : 3; int *p; union { int u; char w; }; };
 --
-22 | CCCCC | ---CC | sizeof(@) > 4 | D
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 4 | D
-22 | CCCCC | ---CC | !__is_empty(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_empty(@) | D
-22 | CCCCC | ---CC | __is_base_of(B, @) | D
-22 | CCCCC | ---CC | Any<@> && __is_base_of(B, @) | D
+22 | ---CC | ---CC | sizeof(@) > 4 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 4 | D
+22 | ---CC | ---CC | !__is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | D
+22 | ---CC | ---CC | __is_base_of(B, @) | D
+22 | ---CC | ---CC | Any<@> && __is_base_of(B, @) | D
 
 = CONTROL specialization
 template<class T> struct X { T t; };
@@ -1097,30 +1102,30 @@ struct A0 { short s; }; struct B {}; struct B2 { A0 a; }; void g(B &);
 namespace std { class type_info; }
 struct D : B, B2 { int m; };
 --
-22 | CCCCC | ---CC | sizeof(@) > 0 | D
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 0 | D
-22 | CCCCC | ---CC | alignof(@) > 0 | D
-22 | CCCCC | ---CC | Any<@> && alignof(@) > 0 | D
-22 | CCCCC | ---CC | __is_same(@, @) | D
-22 | CCCCC | ---CC | Any<@> && __is_same(@, @) | D
-22 | CCCCC | ---CC | !__is_same(@, int) | D
-22 | CCCCC | ---CC | Any<@> && !__is_same(@, int) | D
-22 | CCCCC | ---CC | !__is_empty(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_empty(@) | D
-22 | CCCCC | ---CC | !__is_polymorphic(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_polymorphic(@) | D
-22 | CCCCC | ---CC | __is_standard_layout(@) || true | D
-22 | CCCCC | ---CC | Any<@> && __is_standard_layout(@) || true | D
-22 | CCCCC | ---CC | __is_aggregate(@) || true | D
-22 | CCCCC | ---CC | Any<@> && __is_aggregate(@) || true | D
-22 | CCCCC | ---CC | !__is_abstract(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_abstract(@) | D
-22 | CCCCC | ---CC | !__is_final(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_final(@) | D
-22 | CCCCC | ---CC | __is_base_of(B, @) | D
-22 | CCCCC | ---CC | Any<@> && __is_base_of(B, @) | D
-22 | CCCCC | ---CC | !__is_base_of(@, int) | D
-22 | CCCCC | ---CC | Any<@> && !__is_base_of(@, int) | D
+22 | ---CC | ---CC | sizeof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | D
+22 | ---CC | ---CC | alignof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | D
+22 | ---CC | ---CC | __is_same(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | D
+22 | ---CC | ---CC | !__is_same(@, int) | D
+22 | ---CC | ---CC | Any<@> && !__is_same(@, int) | D
+22 | ---CC | ---CC | !__is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | D
+22 | ---CC | ---CC | !__is_polymorphic(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_polymorphic(@) | D
+22 | ---CC | ---CC | __is_standard_layout(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_standard_layout(@) || true | D
+22 | ---CC | ---CC | __is_aggregate(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_aggregate(@) || true | D
+22 | ---CC | ---CC | !__is_abstract(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_abstract(@) | D
+22 | ---CC | ---CC | !__is_final(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_final(@) | D
+22 | ---CC | ---CC | __is_base_of(B, @) | D
+22 | ---CC | ---CC | Any<@> && __is_base_of(B, @) | D
+22 | ---CC | ---CC | !__is_base_of(@, int) | D
+22 | ---CC | ---CC | Any<@> && !__is_base_of(@, int) | D
 22 | ----- | ---CC | __is_convertible(@ *, B *) | D
 22 | ---CC | ---CC | Any<@> && __is_convertible(@ *, B *) | D
 22 | ----- | ---CC | __is_convertible(@ &, B &) | D
@@ -1129,8 +1134,8 @@ struct D : B, B2 { int m; };
 22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) || true | D
 22 | ----- | ---CC | !__has_virtual_destructor(@) | D
 22 | ---CC | ---CC | Any<@> && !__has_virtual_destructor(@) | D
-22 | CCCCC | ---CC | __is_layout_compatible(@, @) | D
-22 | CCCCC | ---CC | Any<@> && __is_layout_compatible(@, @) | D
+22 | ---CC | ---CC | __is_layout_compatible(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_layout_compatible(@, @) | D
 22 | ----- | ---CC | __is_constructible(@) || true | D
 22 | ---CC | ---CC | Any<@> && __is_constructible(@) || true | D
 22 | ----- | ---CC | __is_nothrow_constructible(@) || true | D
@@ -1139,50 +1144,50 @@ struct D : B, B2 { int m; };
 22 | ---CC | ---CC | Any<@> && __is_convertible(int, @) || true | D
 22 | ----- | ---CC | noexcept(@()) || true | D
 22 | ---CC | ---CC | Any<@> && noexcept(@()) || true | D
-22 | CCCCC | ---CC | requires (@ &u) { g(u); } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
-22 | CCCCC | ---CC | requires (@ &u) { u.m; } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ &u) { u.m; } | D
+22 | ---CC | ---CC | requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | requires (@ &u) { u.m; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { u.m; } | D
 22 | ---CC | ---CC | requires (@ &u) { requires sizeof(u.m) == 4; } | D
 22 | ---CC | ---CC | Any<@> && requires (@ &u) { requires sizeof(u.m) == 4; } | D
 22 | ----- | ---CC | requires (@ *p) { *p; } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ *p) { *p; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | D
 22 | ----- | ---CC | requires (@ *p, B *q) { p == q; } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ *p, B *q) { p == q; } | D
-22 | CCCCC | ---CC | (requires (@ &u) { u + 1; } || true) | D
-22 | CCCCC | ---CC | Any<@> && (requires (@ &u) { u + 1; } || true) | D
-22 | CCCCC | ---CC | requires { typeid(@); } | D
-22 | CCCCC | ---CC | Any<@> && requires { typeid(@); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ *p, B *q) { p == q; } | D
+22 | ---CC | ---CC | (requires (@ &u) { u + 1; } || true) | D
+22 | ---CC | ---CC | Any<@> && (requires (@ &u) { u + 1; } || true) | D
+22 | ---CC | ---CC | requires { typeid(@); } | D
+22 | ---CC | ---CC | Any<@> && requires { typeid(@); } | D
 
 = CONTROL class with functions
 struct A0 { short s; }; struct B {}; struct B2 { A0 a; }; void g(B &);
 namespace std { class type_info; }
 struct D : B, B2 { D(); D(int, A0, int = 3) noexcept; ~D(); explicit operator bool() const; D &operator=(const D &); int f(B2 *) const; static int sm; int m; };
 --
-22 | CCCCC | ---CC | sizeof(@) > 0 | D
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 0 | D
-22 | CCCCC | ---CC | alignof(@) > 0 | D
-22 | CCCCC | ---CC | Any<@> && alignof(@) > 0 | D
-22 | CCCCC | ---CC | __is_same(@, @) | D
-22 | CCCCC | ---CC | Any<@> && __is_same(@, @) | D
-22 | CCCCC | ---CC | !__is_same(@, int) | D
-22 | CCCCC | ---CC | Any<@> && !__is_same(@, int) | D
-22 | CCCCC | ---CC | !__is_empty(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_empty(@) | D
-22 | CCCCC | ---CC | !__is_polymorphic(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_polymorphic(@) | D
-22 | CCCCC | ---CC | __is_standard_layout(@) || true | D
-22 | CCCCC | ---CC | Any<@> && __is_standard_layout(@) || true | D
-22 | CCCCC | ---CC | __is_aggregate(@) || true | D
-22 | CCCCC | ---CC | Any<@> && __is_aggregate(@) || true | D
-22 | CCCCC | ---CC | !__is_abstract(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_abstract(@) | D
-22 | CCCCC | ---CC | !__is_final(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_final(@) | D
-22 | CCCCC | ---CC | __is_base_of(B, @) | D
-22 | CCCCC | ---CC | Any<@> && __is_base_of(B, @) | D
-22 | CCCCC | ---CC | !__is_base_of(@, int) | D
-22 | CCCCC | ---CC | Any<@> && !__is_base_of(@, int) | D
+22 | ---CC | ---CC | sizeof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | D
+22 | ---CC | ---CC | alignof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | D
+22 | ---CC | ---CC | __is_same(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | D
+22 | ---CC | ---CC | !__is_same(@, int) | D
+22 | ---CC | ---CC | Any<@> && !__is_same(@, int) | D
+22 | ---CC | ---CC | !__is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | D
+22 | ---CC | ---CC | !__is_polymorphic(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_polymorphic(@) | D
+22 | ---CC | ---CC | __is_standard_layout(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_standard_layout(@) || true | D
+22 | ---CC | ---CC | __is_aggregate(@) || true | D
+22 | ---CC | ---CC | Any<@> && __is_aggregate(@) || true | D
+22 | ---CC | ---CC | !__is_abstract(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_abstract(@) | D
+22 | ---CC | ---CC | !__is_final(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_final(@) | D
+22 | ---CC | ---CC | __is_base_of(B, @) | D
+22 | ---CC | ---CC | Any<@> && __is_base_of(B, @) | D
+22 | ---CC | ---CC | !__is_base_of(@, int) | D
+22 | ---CC | ---CC | Any<@> && !__is_base_of(@, int) | D
 22 | ----- | ---CC | __is_convertible(@ *, B *) | D
 22 | ---CC | ---CC | Any<@> && __is_convertible(@ *, B *) | D
 22 | ----- | ---CC | __is_convertible(@ &, B &) | D
@@ -1191,8 +1196,8 @@ struct D : B, B2 { D(); D(int, A0, int = 3) noexcept; ~D(); explicit operator bo
 22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) || true | D
 22 | ----- | ---CC | !__has_virtual_destructor(@) | D
 22 | ---CC | ---CC | Any<@> && !__has_virtual_destructor(@) | D
-22 | CCCCC | ---CC | __is_layout_compatible(@, @) | D
-22 | CCCCC | ---CC | Any<@> && __is_layout_compatible(@, @) | D
+22 | ---CC | ---CC | __is_layout_compatible(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_layout_compatible(@, @) | D
 22 | ----- | ---CC | __is_constructible(@) || true | D
 22 | ---CC | ---CC | Any<@> && __is_constructible(@) || true | D
 22 | ----- | ---CC | __is_nothrow_constructible(@) || true | D
@@ -1201,146 +1206,146 @@ struct D : B, B2 { D(); D(int, A0, int = 3) noexcept; ~D(); explicit operator bo
 22 | ---CC | ---CC | Any<@> && __is_convertible(int, @) || true | D
 22 | ----- | ---CC | noexcept(@()) || true | D
 22 | ---CC | ---CC | Any<@> && noexcept(@()) || true | D
-22 | CCCCC | ---CC | requires (@ &u) { g(u); } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
-22 | CCCCC | ---CC | requires (@ &u) { u.m; } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ &u) { u.m; } | D
+22 | ---CC | ---CC | requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | requires (@ &u) { u.m; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { u.m; } | D
 22 | ---CC | ---CC | requires (@ &u) { requires sizeof(u.m) == 4; } | D
 22 | ---CC | ---CC | Any<@> && requires (@ &u) { requires sizeof(u.m) == 4; } | D
 22 | ----- | ---CC | requires (@ *p) { *p; } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ *p) { *p; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | D
 22 | ----- | ---CC | requires (@ *p, B *q) { p == q; } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ *p, B *q) { p == q; } | D
-22 | CCCCC | ---CC | (requires (@ &u) { u + 1; } || true) | D
-22 | CCCCC | ---CC | Any<@> && (requires (@ &u) { u + 1; } || true) | D
-22 | CCCCC | ---CC | requires { typeid(@); } | D
-22 | CCCCC | ---CC | Any<@> && requires { typeid(@); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ *p, B *q) { p == q; } | D
+22 | ---CC | ---CC | (requires (@ &u) { u + 1; } || true) | D
+22 | ---CC | ---CC | Any<@> && (requires (@ &u) { u + 1; } || true) | D
+22 | ---CC | ---CC | requires { typeid(@); } | D
+22 | ---CC | ---CC | Any<@> && requires { typeid(@); } | D
 
 = CONTROL closure
 struct A0 { short s; }; struct B {}; struct B2 { A0 a; }; 
 namespace std { class type_info; }
 auto lam = [](int i) -> int { return i; }; using D = decltype(lam); void g(D &);
 --
-22 | CCCCC | ---CC | sizeof(@) > 0 | D
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 0 | D
-22 | CCCCC | ---CC | alignof(@) > 0 | D
-22 | CCCCC | ---CC | Any<@> && alignof(@) > 0 | D
-22 | CCCCC | ---CC | __is_same(@, @) | D
-22 | CCCCC | ---CC | Any<@> && __is_same(@, @) | D
-22 | CCCCC | ---CC | __is_empty(@) | D
-22 | CCCCC | ---CC | Any<@> && __is_empty(@) | D
-22 | CCCCC | ---CC | !__is_polymorphic(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_polymorphic(@) | D
-22 | CCCCC | ---CC | !__is_abstract(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_abstract(@) | D
-22 | CCCCC | ---CC | !__is_base_of(B, @) | D
-22 | CCCCC | ---CC | Any<@> && !__is_base_of(B, @) | D
+22 | ---CC | ---CC | sizeof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | D
+22 | ---CC | ---CC | alignof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | D
+22 | ---CC | ---CC | __is_same(@, @) | D
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | D
+22 | ---CC | ---CC | __is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && __is_empty(@) | D
+22 | ---CC | ---CC | !__is_polymorphic(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_polymorphic(@) | D
+22 | ---CC | ---CC | !__is_abstract(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_abstract(@) | D
+22 | ---CC | ---CC | !__is_base_of(B, @) | D
+22 | ---CC | ---CC | Any<@> && !__is_base_of(B, @) | D
 22 | ----- | ---CC | __is_trivially_copyable(@) | D
 22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) | D
 22 | ----- | ---CC | __is_constructible(@) | D
 22 | ---CC | ---CC | Any<@> && __is_constructible(@) | D
 22 | ---CC | ---CC | requires (@ &u) { u(1); } | D
 22 | ---CC | ---CC | Any<@> && requires (@ &u) { u(1); } | D
-22 | CCCCC | ---CC | requires (@ &u) { g(u); } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | requires (@ &u) { g(u); } | D
+22 | ---CC | ---CC | Any<@> && requires (@ &u) { g(u); } | D
 22 | ----- | ---CC | requires (@ &u) { static_cast<int (*)(int)>(u); } | D
 22 | ---CC | ---CC | Any<@> && requires (@ &u) { static_cast<int (*)(int)>(u); } | D
 
 = CONTROL enumeration, fixed
 enum G : short { a, b = 5 };
 --
-22 | CCCCC | ---CC | sizeof(@) > 0 | G
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 0 | G
-22 | CCCCC | ---CC | alignof(@) > 0 | G
-22 | CCCCC | ---CC | Any<@> && alignof(@) > 0 | G
-22 | CCCCC | ---CC | __is_same(@, @) | G
-22 | CCCCC | ---CC | Any<@> && __is_same(@, @) | G
-22 | CCCCC | ---CC | __is_enum(@) | G
-22 | CCCCC | ---CC | Any<@> && __is_enum(@) | G
-22 | CCCCC | ---CC | !__is_empty(@) | G
-22 | CCCCC | ---CC | Any<@> && !__is_empty(@) | G
+22 | ---CC | ---CC | sizeof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | G
+22 | ---CC | ---CC | alignof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | G
+22 | ---CC | ---CC | __is_same(@, @) | G
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | G
+22 | ---CC | ---CC | __is_enum(@) | G
+22 | ---CC | ---CC | Any<@> && __is_enum(@) | G
+22 | ---CC | ---CC | !__is_empty(@) | G
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | G
 22 | ----- | ---CC | __is_trivially_copyable(@) | G
 22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) | G
 22 | ----- | ---CC | __is_constructible(@) | G
 22 | ---CC | ---CC | Any<@> && __is_constructible(@) | G
 22 | ----- | ---CC | __is_nothrow_constructible(@) | G
 22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) | G
-22 | CCCCC | ---CC | noexcept(@()) | G
-22 | CCCCC | ---CC | Any<@> && noexcept(@()) | G
-22 | CCCCC | ---CC | requires (@ u) { u == u; } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { u == u; } | G
-22 | CCCCC | ---CC | requires (@ u) { static_cast<int>(u); } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { static_cast<int>(u); } | G
+22 | ---CC | ---CC | noexcept(@()) | G
+22 | ---CC | ---CC | Any<@> && noexcept(@()) | G
+22 | ---CC | ---CC | requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | requires (@ u) { static_cast<int>(u); } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { static_cast<int>(u); } | G
 22 | ----- | ---CC | requires (@ *p) { *p; } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ *p) { *p; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | G
 22 | ----- | ---CC | sizeof(__underlying_type(@)) > 0 | G
 22 | ---CC | ---CC | Any<@> && sizeof(__underlying_type(@)) > 0 | G
 22 | ----- | ---CC | __is_convertible(@, int) | G
 22 | ---CC | ---CC | Any<@> && __is_convertible(@, int) | G
-22 | CCCCC | ---CC | requires (@ u) { u + 1; } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { u + 1; } | G
+22 | ---CC | ---CC | requires (@ u) { u + 1; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u + 1; } | G
 
 = CONTROL enumeration, not fixed
 enum { z = 3 }; enum G { a, b = 5, c = z + sizeof(int) };
 --
-22 | CCCCC | ---CC | sizeof(@) > 0 | G
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 0 | G
-22 | CCCCC | ---CC | alignof(@) > 0 | G
-22 | CCCCC | ---CC | Any<@> && alignof(@) > 0 | G
-22 | CCCCC | ---CC | __is_same(@, @) | G
-22 | CCCCC | ---CC | Any<@> && __is_same(@, @) | G
-22 | CCCCC | ---CC | __is_enum(@) | G
-22 | CCCCC | ---CC | Any<@> && __is_enum(@) | G
-22 | CCCCC | ---CC | !__is_empty(@) | G
-22 | CCCCC | ---CC | Any<@> && !__is_empty(@) | G
+22 | ---CC | ---CC | sizeof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | G
+22 | ---CC | ---CC | alignof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | G
+22 | ---CC | ---CC | __is_same(@, @) | G
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | G
+22 | ---CC | ---CC | __is_enum(@) | G
+22 | ---CC | ---CC | Any<@> && __is_enum(@) | G
+22 | ---CC | ---CC | !__is_empty(@) | G
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | G
 22 | ----- | ---CC | __is_trivially_copyable(@) | G
 22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) | G
 22 | ----- | ---CC | __is_constructible(@) | G
 22 | ---CC | ---CC | Any<@> && __is_constructible(@) | G
 22 | ----- | ---CC | __is_nothrow_constructible(@) | G
 22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) | G
-22 | CCCCC | ---CC | noexcept(@()) | G
-22 | CCCCC | ---CC | Any<@> && noexcept(@()) | G
-22 | CCCCC | ---CC | requires (@ u) { u == u; } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { u == u; } | G
-22 | CCCCC | ---CC | requires (@ u) { static_cast<int>(u); } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { static_cast<int>(u); } | G
+22 | ---CC | ---CC | noexcept(@()) | G
+22 | ---CC | ---CC | Any<@> && noexcept(@()) | G
+22 | ---CC | ---CC | requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | requires (@ u) { static_cast<int>(u); } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { static_cast<int>(u); } | G
 22 | ----- | ---CC | requires (@ *p) { *p; } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ *p) { *p; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | G
 22 | ----- | ---CC | sizeof(__underlying_type(@)) > 0 | G
 22 | ---CC | ---CC | Any<@> && sizeof(__underlying_type(@)) > 0 | G
 22 | ----- | ---CC | __is_convertible(@, int) | G
 22 | ---CC | ---CC | Any<@> && __is_convertible(@, int) | G
-22 | CCCCC | ---CC | requires (@ u) { u + 1; } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { u + 1; } | G
+22 | ---CC | ---CC | requires (@ u) { u + 1; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u + 1; } | G
 
 = CONTROL enum class
 enum class G { a, b = 5 };
 --
-22 | CCCCC | ---CC | sizeof(@) > 0 | G
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 0 | G
-22 | CCCCC | ---CC | alignof(@) > 0 | G
-22 | CCCCC | ---CC | Any<@> && alignof(@) > 0 | G
-22 | CCCCC | ---CC | __is_same(@, @) | G
-22 | CCCCC | ---CC | Any<@> && __is_same(@, @) | G
-22 | CCCCC | ---CC | __is_enum(@) | G
-22 | CCCCC | ---CC | Any<@> && __is_enum(@) | G
-22 | CCCCC | ---CC | !__is_empty(@) | G
-22 | CCCCC | ---CC | Any<@> && !__is_empty(@) | G
+22 | ---CC | ---CC | sizeof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | G
+22 | ---CC | ---CC | alignof(@) > 0 | G
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | G
+22 | ---CC | ---CC | __is_same(@, @) | G
+22 | ---CC | ---CC | Any<@> && __is_same(@, @) | G
+22 | ---CC | ---CC | __is_enum(@) | G
+22 | ---CC | ---CC | Any<@> && __is_enum(@) | G
+22 | ---CC | ---CC | !__is_empty(@) | G
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | G
 22 | ----- | ---CC | __is_trivially_copyable(@) | G
 22 | ---CC | ---CC | Any<@> && __is_trivially_copyable(@) | G
 22 | ----- | ---CC | __is_constructible(@) | G
 22 | ---CC | ---CC | Any<@> && __is_constructible(@) | G
 22 | ----- | ---CC | __is_nothrow_constructible(@) | G
 22 | ---CC | ---CC | Any<@> && __is_nothrow_constructible(@) | G
-22 | CCCCC | ---CC | noexcept(@()) | G
-22 | CCCCC | ---CC | Any<@> && noexcept(@()) | G
-22 | CCCCC | ---CC | requires (@ u) { u == u; } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { u == u; } | G
-22 | CCCCC | ---CC | requires (@ u) { static_cast<int>(u); } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { static_cast<int>(u); } | G
+22 | ---CC | ---CC | noexcept(@()) | G
+22 | ---CC | ---CC | Any<@> && noexcept(@()) | G
+22 | ---CC | ---CC | requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u == u; } | G
+22 | ---CC | ---CC | requires (@ u) { static_cast<int>(u); } | G
+22 | ---CC | ---CC | Any<@> && requires (@ u) { static_cast<int>(u); } | G
 22 | ----- | ---CC | requires (@ *p) { *p; } | G
-22 | CCCCC | ---CC | Any<@> && requires (@ *p) { *p; } | G
+22 | ---CC | ---CC | Any<@> && requires (@ *p) { *p; } | G
 22 | ----- | ---CC | sizeof(__underlying_type(@)) > 0 | G
 22 | ---CC | ---CC | Any<@> && sizeof(__underlying_type(@)) > 0 | G
 
@@ -1385,12 +1390,12 @@ private:
 --
 11 | ----- | ---CC | __is_constructible(@, int) | D
 11 | ---CC | ---CC | Any<@> && __is_constructible(@, int) | D
-22 | CCCCC | ---CC | sizeof(@) > 8 | D
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 8 | D
-22 | CCCCC | ---CC | !__is_empty(@) | D
-22 | CCCCC | ---CC | Any<@> && !__is_empty(@) | D
-22 | CCCCC | ---CC | requires (@ u) { u.s; } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { u.s; } | D
+22 | ---CC | ---CC | sizeof(@) > 8 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 8 | D
+22 | ---CC | ---CC | !__is_empty(@) | D
+22 | ---CC | ---CC | Any<@> && !__is_empty(@) | D
+22 | ---CC | ---CC | requires (@ u) { u.s; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u.s; } | D
 
 = counted, a parameter that decays in a closed class
 typedef int AR[2]; struct D { D(); D(int, AR); };
@@ -1407,8 +1412,8 @@ struct D { D() noexcept(true); D(int) noexcept(sizeof(int) == 4); };
 = CONTROL friend operator
 struct D { friend bool operator==(const D &, int); };
 --
-22 | CCCCC | ---CC | requires (@ u) { u == 1; } | D
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { u == 1; } | D
+22 | ---CC | ---CC | requires (@ u) { u == 1; } | D
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u == 1; } | D
 22 | ----- | ---CC | __is_constructible(@) | D
 22 | ---CC | ---CC | Any<@> && __is_constructible(@) | D
 
@@ -1420,10 +1425,10 @@ template<> struct Y<int> : O {};
 #endif
 struct D : Y<int> {}; struct E { D *p; D &r; void f(D); };
 --
-22 | CCCCC | ---CC | sizeof(@) > 0 | E
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 0 | E
-22 | CCCCC | ---CC | alignof(@) > 0 | E
-22 | CCCCC | ---CC | Any<@> && alignof(@) > 0 | E
+22 | ---CC | ---CC | sizeof(@) > 0 | E
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | E
+22 | ---CC | ---CC | alignof(@) > 0 | E
+22 | ---CC | ---CC | Any<@> && alignof(@) > 0 | E
 
 = CONTROL pointer to a class that is not closed
 struct M {}; struct O {};
@@ -1435,8 +1440,8 @@ struct D : Y<int> {}; struct E { E(); E(D *); D *p; };
 --
 22 | ----- | ---CC | __is_constructible(@) | E
 22 | ---CC | ---CC | Any<@> && __is_constructible(@) | E
-22 | CCCCC | ---CC | requires (@ u) { u.p; } | E
-22 | CCCCC | ---CC | Any<@> && requires (@ u) { u.p; } | E
+22 | ---CC | ---CC | requires (@ u) { u.p; } | E
+22 | ---CC | ---CC | Any<@> && requires (@ u) { u.p; } | E
 
 = CONTROL open class, only named
 struct M {}; struct O {};
@@ -1446,26 +1451,26 @@ template<> struct Y<int> : O {};
 #endif
 struct D : Y<int> {}; template<class T> struct X {}; template<class... T> concept Pn = sizeof...(T) == 1; template<class... T> concept Pi = Pn<T *...>; template<bool... B> concept Bn = sizeof...(B) == 1; template<class... T> concept Pe = Bn<__is_class(T)...>; template<class T, int N> concept Cn = N == 1 && __is_class(T);
 --
-22 | CCCCC | ---CC | __is_class(@) | D
-22 | CCCCC | ---CC | __is_same(@, @) && __is_class(@) | D
-22 | CCCCC | ---CC | __is_same(@, @) || __is_class(@) | D
-22 | CCCCC | ---CC | noexcept(Any<@>) | D
-22 | CCCCC | ---CC | noexcept(__is_class(@)) | D
-22 | CCCCC | ---CC | !(!__is_class(@)) | D
-22 | CCCCC | ---CC | int(__is_class(@)) == 1 | D
-22 | CCCCC | ---CC | (__is_class(@) ? true : false) | D
-22 | CCCCC | ---CC | Pn<@> | D
-22 | CCCCC | ---CC | Pi<@> | D
-22 | CCCCC | ---CC | Pe<@> | D
-22 | CCCCC | ---CC | Cn<@, 1> | D
-22 | CCCCC | ---CC | __is_same(@ *, @ *) | D
-22 | CCCCC | ---CC | __is_pointer(@ *) | D
-22 | CCCCC | ---CC | __is_reference(@ &) | D
-22 | CCCCC | ---CC | __is_array(@[2]) | D
-22 | CCCCC | ---CC | __is_array(@[]) | D
-22 | CCCCC | ---CC | __is_same(X<@>, X<@>) | D
-22 | CCCCC | ---CC | __is_class(X<@>) | D
-22 | CCCCC | ---CC | Any<@> && __is_class(@) | D
+22 | ---CC | ---CC | __is_class(@) | D
+22 | ---CC | ---CC | __is_same(@, @) && __is_class(@) | D
+22 | ---CC | ---CC | __is_same(@, @) || __is_class(@) | D
+22 | ---CC | ---CC | noexcept(Any<@>) | D
+22 | ---CC | ---CC | noexcept(__is_class(@)) | D
+22 | ---CC | ---CC | !(!__is_class(@)) | D
+22 | ---CC | ---CC | int(__is_class(@)) == 1 | D
+22 | ---CC | ---CC | (__is_class(@) ? true : false) | D
+22 | ---CC | ---CC | Pn<@> | D
+22 | ---CC | ---CC | Pi<@> | D
+22 | ---CC | ---CC | Pe<@> | D
+22 | ---CC | ---CC | Cn<@, 1> | D
+22 | ---CC | ---CC | __is_same(@ *, @ *) | D
+22 | ---CC | ---CC | __is_pointer(@ *) | D
+22 | ---CC | ---CC | __is_reference(@ &) | D
+22 | ---CC | ---CC | __is_array(@[2]) | D
+22 | ---CC | ---CC | __is_array(@[]) | D
+22 | ---CC | ---CC | __is_same(X<@>, X<@>) | D
+22 | ---CC | ---CC | __is_class(X<@>) | D
+22 | ---CC | ---CC | Any<@> && __is_class(@) | D
 
 = array without a bound
 template<class> struct Tr { using type = int; };
@@ -2088,20 +2093,20 @@ template<> struct Tr<int> { using type = char; };
 #endif
 struct D { typename Tr<int>::type *p; typename Tr<int>::type &r; };
 --
-22 | CCCCC | ---CC | sizeof(@) > 0 | D
-22 | CCCCC | ---CC | Any<@> && sizeof(@) > 0 | D
+22 | ---CC | ---CC | sizeof(@) > 0 | D
+22 | ---CC | ---CC | Any<@> && sizeof(@) > 0 | D
 
 = CONTROL member of a specialization
 template<class T> struct X { using x = int; T t; };
 --
-22 | CCCCC | ---CC | requires { typename @::x; } | X<int>
-22 | CCCCC | ---CC | Any<@> && requires { typename @::x; } | X<int>
+22 | ---CC | ---CC | requires { typename @::x; } | X<int>
+22 | ---CC | ---CC | Any<@> && requires { typename @::x; } | X<int>
 
 = CONTROL concept with a template argument
 template<class> struct X; template<template<class> class, class T> concept Ct = sizeof(T) == 4; struct D { int m; };
 --
-22 | CCCCC | ---CC | Ct<X, @> | D
-22 | CCCCC | ---CC | Any<@> && Ct<X, @> | D
+22 | ---CC | ---CC | Ct<X, @> | D
+22 | ---CC | ---CC | Any<@> && Ct<X, @> | D
 
 = parameter that decays
 template<class> struct Tr { using arr = int[4]; using fn = int(); };
@@ -2115,3 +2120,114 @@ struct D { D(typename Tr<int>::arr); }; struct D3 { D3(typename Tr<int>::fn); };
 21 | ----- | ---FF | Any<@> && __is_constructible(@, int *) | D
 21 | ----- | ---FF | __is_constructible(@, int (*)()) | D3
 21 | ----- | ---FF | Any<@> && __is_constructible(@, int (*)()) | D3
+
+= named in the clause: enum G : Tr<int>::type
+template<class> struct Tr { using type = int; };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+#endif
+enum G : typename Tr<int>::type {};
+enum H : int { h };
+--
+21 | ----- | ---FF | sizeof(G) == 4 | int
+21 | ----- | ---FF | Any<@> && sizeof(G) == 4 | int
+21 | ----- | ---FF | sizeof(@) > 0 && alignof(G) == 4 | int
+22 | ---CC | ---CC | sizeof(H) == 4 && sizeof(@) > 0 | int
+
+= named in the clause: values made with n<int>
+template<class T> constexpr int n = 4;
+#ifdef FLIP
+template<> constexpr int n<int> = 1;
+#endif
+enum H { h = n<int>, one = 1 };
+constexpr int nn = n<int>, two = 2;
+struct S { static constexpr int k = n<int>; };
+--
+21 | ----- | ---FF | h == 4 && sizeof(@) > 0 | int
+21 | ----- | ---FF | nn == 4 && sizeof(@) > 0 | int
+21 | ----- | ---FF | S::k == 4 && sizeof(@) > 0 | int
+
+= named in the clause: class made with Y<int>
+template<class> struct Y {};
+#ifdef FLIP
+template<> struct Y<int> { int a[2]; };
+#endif
+struct L : Y<int> {}; struct Q { int i; };
+--
+21 | ----- | ----- | Any<@> && sizeof(L) == 1 | int
+22 | ---CC | ---CC | Any<@> && sizeof(Q) == 4 | int
+
+= gap WP-6056: a function, a member or a concept that is made with a template
+template<class> struct Tr { using type = int; };
+template<class T> constexpr int n = 4;
+template<class> struct Y { using t = int; static constexpr int k = 4; static constexpr int fk() { return 4; } };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+template<> constexpr int n<int> = 1;
+template<> struct Y<int> { using t = char; static constexpr int k = 1; static constexpr int fk() { return 1; } };
+#endif
+using TI = typename Tr<int>::type;
+TI ov(int);
+enum G : TI {};
+struct S { using t = TI; };
+template<class T> concept Kq = sizeof(typename Tr<T>::type) == 4;
+--
+21 | ---FF | ---FF | sizeof(ov(@())) == 4 | int
+21 | ---FF | ---FF | Y<int>::k == 4 && Any<@> | int
+21 | ---FF | ---FF | sizeof(S::t) == 4 && Any<@> | int
+21 | ---FF | ---FF | sizeof(TI) == 4 && Any<@> | int
+21 | ---FF | ---FF | Kq<int> && Any<@> | int
+
+= gap WP-6079: a variable template
+template<class> struct Tr { using type = int; };
+template<class T> constexpr int n = 4;
+template<class> struct Y { using t = int; static constexpr int k = 4; static constexpr int fk() { return 4; } };
+#ifdef FLIP
+template<> struct Tr<int> { using type = char; };
+template<> constexpr int n<int> = 1;
+template<> struct Y<int> { using t = char; static constexpr int k = 1; static constexpr int fk() { return 1; } };
+#endif
+using TI = typename Tr<int>::type;
+template<class T, class U> constexpr bool same_v = __is_same(T, U);
+template<class T, class U> concept Same = same_v<T, U>;
+struct P {};
+#ifdef FLIP
+template<> constexpr bool same_v<P, int> = true;
+#endif
+template<class T, class U = TI> constexpr int zv = sizeof(U);
+--
+12 | ---FF | ---FF | Same<@, int> | P
+12 | ---FF | ---FF | Any<@> && Same<@, int> | P
+21 | ---FF | ---FF | n<int> == 4 && Any<@> | int
+
+= gap WP-5834: a variable template that completes the class
+struct Em {}; struct Bb { int b; };
+#ifdef FLIP
+template<class T> struct Tr { using type = Em; };
+#else
+template<class T> struct Tr { using type = Bb; };
+#endif
+template<class T> struct D : Tr<T>::type { D() = default; D(const D &) = default; };
+template<class T> constexpr bool empty_v = __is_empty(T);
+--
+21 | ---FF | ---FF | !empty_v<@> | D<int>
+21 | ---FF | ---FF | Any<@> && requires (@ *p) { static_cast<Bb *>(p); } | D<int>
+
+= gap WP-5834: noexcept
+#ifdef FLIP
+template<class T> struct Y { Y() noexcept(false); Y(const Y &); };
+#else
+template<class T> struct Y { Y() noexcept; Y(const Y &) noexcept; };
+#endif
+--
+21 | ---FF | ---FF | Any<@> && noexcept(@()) | Y<int>
+
+= gap WP-6096: the body of a constructor
+template<class T> constexpr int n = 4;
+#ifdef FLIP
+template<> constexpr int n<int> = 1;
+#endif
+struct E { int i = 0; constexpr E() { i = n<int>; } };
+--
+21 | ---FF | ---FF | @().i == 4 | E
+21 | ---FF | ---FF | Any<@> && @().i == 4 | E

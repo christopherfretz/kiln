@@ -116,16 +116,43 @@ fn has_keys(name: &str, of: &str, source: &str, expected: &[&str]) {
     }
 }
 
-/// Checks that `form` and `control` give the keys `expected` for the
-/// templates named like `of`, in every mode.
+/// `key` of a written template-head as an abbreviated template and a generic
+/// lambda have it: the clause of these is not judged, which is one unaccounted
+/// lookup more, and no certificate (WP-6101).
+fn not_judged(key: &str) -> String {
+    let (head, rest) = key.split_once(" unaccounted=").unwrap();
+    let (count, rest) = rest.split_once(' ').unwrap();
+    let count: usize = count.parse().unwrap();
+    format!("{head} unaccounted={} {}", count + 1, rest.replace("cert=1", "cert=0"))
+}
+
+/// Checks that `control`, with a written template-head, gives the keys
+/// `expected` for the templates named like `of`, in every mode, and `form` the
+/// same keys, [`not_judged`]. Where the control needs no key, `form` has one
+/// that only says so.
 fn same_keys(name: &str, of: &str, before: &[&str], form: &str, control: &str, expected: &[&str]) {
     let before = before.concat();
     has_keys(&format!("{name}-control"), of, &format!("{before}{control}"), expected);
-    has_keys(name, of, &format!("{before}{form}"), expected);
+    if expected.is_empty() {
+        let dir = scratch(&format!("constraint-accounts-{name}"));
+        std::fs::write(dir.join("a.cpp"), format!("{before}{form}")).unwrap();
+        for level in ["22", "19"] {
+            let found = keys(&dump(&dir, "c++20", level, &[], "a.cpp"), of);
+            let head = found.iter().map(|k| k.split(';').next().unwrap()).collect::<Vec<_>>();
+            let only = matches!(head[..], [h] if h.contains("> rows=0 unaccounted=1 ") && h.ends_with(" cert=0"));
+            assert!(only, "{name} at level {level}: {found:?}");
+        }
+        return;
+    }
+    let expected: Vec<String> = expected.iter().map(|k| not_judged(k)).collect();
+    let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+    has_keys(name, of, &format!("{before}{form}"), &expected);
 }
 
 /// An invented parameter's type-constraint ([dcl.fct]/22) is accounted as the
-/// same constraint of a written parameter.
+/// same constraint of a written parameter, and is not judged: `int f(C auto)`
+/// is not certified although `template<C T> int f(T)` is. That is a stated
+/// loss of this form (WP-6101); before WP-5645 it had no account at all.
 #[test]
 fn invented_parameters_account_as_a_written_head() {
     same_keys(
@@ -304,7 +331,8 @@ int a = f(F<Y>{}, 1);
 }
 
 /// A trailing requires-clause of an abbreviated function template
-/// ([temp.constr.decl]/3.3) is accounted as a written template's.
+/// ([temp.constr.decl]/3.3) is accounted as a written template's, and is not
+/// judged.
 #[test]
 fn trailing_clauses_of_abbreviated_templates_account() {
     same_keys(
@@ -414,7 +442,7 @@ int a = f(Z(), 1);
 }
 
 /// A generic lambda's call operator template ([expr.prim.lambda.closure]/3) is
-/// accounted as a class's member template.
+/// accounted as a class's member template, and its clause is not judged.
 #[test]
 fn generic_lambdas_account_as_member_templates() {
     same_keys(
@@ -607,20 +635,10 @@ fn a_constraint_that_only_looks_up_operators_has_a_key() {
             };
             let name = format!("lookup-{i}-{}{}", &args[1..2], functions.len().min(1));
             let before = ["namespace n { struct A {};\n", functions, "}\n"];
-            if clause.starts_with("requires requires") {
-                same_clause(&name, &before, clause, arg, &[&expected]);
-                continue;
-            }
             // The conversion to `bool`, and the class a call's type can be,
             // are selected without a token: a written head does not count
             // that yet (WP-5788).
-            let counted =
-                expected.replace("unaccounted=0", "unaccounted=1").replace("cert=1", "cert=0");
-            let rest = format!("{clause} {{ return 1; }}\nint g(...);\nint a = g({arg});\n");
-            let before = before.concat();
-            let control = format!("{before}template<class T> int g(T x) {rest}");
-            has_keys(&format!("{name}-control"), "g", &control, &[&expected]);
-            has_keys(&name, "g", &format!("{before}int g(auto x) {rest}"), &[&counted]);
+            same_clause(&name, &before, clause, arg, &[&expected]);
         }
     }
 }
@@ -659,7 +677,7 @@ fn a_failed_lookup_in_a_satisfied_disjunction_is_accounted() {
 fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
     let before = "constexpr int N = 4;\nconstexpr int F(int) { return 1; }\n\
         namespace n { struct A {}; constexpr bool operator==(A, A) { return true; }\n\
-        inline constexpr A a{}; }\n";
+        extern A a; }\n";
     let cases = [
         ("requires (sizeof(x) == 4)", &[][..]),
         ("requires (sizeof(x) + 0 == 4 ? !false : bool(sizeof(x) - 1))", &[][..]),
@@ -710,6 +728,58 @@ fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
         "1",
         &["<int> rows=0 unaccounted=0 cert=1; place=written:expr; root[0]=C<Y>"],
     );
+}
+
+/// The clause of an abbreviated template and of a generic lambda is not
+/// judged, so its key says that something can be missing even where the clause
+/// looks up nothing; the same clause in a written head needs no key. A
+/// constraint of a parameter's own is a clause like any other, and a
+/// parameter without one has none.
+#[test]
+fn a_clause_that_is_not_judged_has_a_key_without_a_lookup() {
+    let types = "struct S { static constexpr bool v = true; };\n";
+    for (i, clause) in ["true", "S::v", "(sizeof(int) == 4)"].into_iter().enumerate() {
+        let written =
+            format!("{types}template<class T> int f(T) requires {clause} {{ return 1; }}");
+        has_keys(&format!("written-{i}"), "f", &format!("{written}\nint a = f(1);\n"), &[]);
+        for (name, of, source) in [
+            (
+                "function",
+                "f",
+                format!("int f(auto) requires {clause} {{ return 1; }}\nint a = f(1);"),
+            ),
+            (
+                "lambda",
+                "operator()",
+                format!("int a = [](auto) requires {clause} {{ return 1; }}(1);"),
+            ),
+            (
+                "lambda-head",
+                "operator()",
+                format!("int a = []<class T>(T) requires {clause} {{ return 1; }}(1);"),
+            ),
+            (
+                "constructor",
+                "K::K",
+                format!("struct K {{ K(auto) requires {clause} {{}} }};\nK a(1);"),
+            ),
+        ] {
+            let place = if of == "operator()" { "operator" } else { "expr" };
+            let place = if of == "K::K" { "type" } else { place };
+            let root = clause.trim_matches(['(', ')']);
+            has_keys(
+                &format!("{name}-{i}"),
+                of,
+                &format!("{types}{source}\n"),
+                &[&format!(
+                    "<int> rows=0 unaccounted=1 cert=0; place=written:{place}; root[0]={root}"
+                )],
+            );
+        }
+    }
+    let source = "int f(auto) { return 1; }\nint a = f(1);\n\
+        int b = [](auto) { return 1; }(1);\nstruct K { K(auto) {} };\nK c(1);\n";
+    has_keys("unconstrained", "", source, &[]);
 }
 
 /// The head lines of the satisfaction key of a function `f` constrained by
@@ -821,8 +891,11 @@ fn a_member_constraint_selects_with_the_arguments_of_its_class() {
                 found.len() == 1 && found[0].starts_with("<int> rows=0 unaccounted=1 cert=0"),
                 "{found:?}\n{text}"
             );
-            assert!(keys(&text, &format!("M<int>::{member}")).is_empty(), "{text}");
         }
+        // The clause of `f` is not judged, whatever the argument is.
+        let found = keys(&text, "M<int>::f");
+        assert!(found.len() == 1 && found[0].starts_with("<int> rows=0 unaccounted=1 cert=0"));
+        assert!(keys(&text, "M<int>::g").is_empty(), "{text}");
     }
 }
 
@@ -1388,13 +1461,13 @@ struct C {
 /// Each part of the walk over a constraint decides an account of its own: the
 /// clause of a member that is no template, a statement expression, the object
 /// type of a pseudo-destructor, `typeid`, the type of an expression, the
-/// arguments of a class around a friend and of the outermost class, a callee
-/// in parentheses, and the template arguments that are no plain class.
+/// arguments of a class around a friend and of the outermost class, and the
+/// template arguments that are no plain class.
 #[test]
 fn each_part_of_the_walk_has_its_account() {
     let before = "template<class T> struct X { char c; };\n\
         template<class T> concept Any = true;\n\
-        struct D { int i; }; int ov(int); int ov(char *);\n\
+        struct D { int i; };\n\
         struct Q { using x = int; operator bool() const; };\n\
         namespace std { class type_info; }\n";
     let counted = "unaccounted=1 cert=0";
@@ -1408,9 +1481,10 @@ fn each_part_of_the_walk_has_its_account() {
             counted,
         ),
         (
-            "lambda",
-            "int g() { return [](auto u) requires requires {\n\
-             typename decltype(u)::x; ({ bool(u); }); } { return 1; }(Q()); }\n",
+            "m",
+            "template<class T> int g() { struct L { int m() requires requires {\n\
+             typename T::x; ({ (bool)T(); }); } { return 1; } }; return L().m(); }\n\
+             int a = g<Q>();\n",
             counted,
         ),
         (
@@ -1421,13 +1495,13 @@ fn each_part_of_the_walk_has_its_account() {
         ),
         (
             "f",
-            "int f(auto u) requires requires { typeid(X<decltype(u)>); };\n\
-             int a = sizeof(f(1));\n",
+            "template<class V> int f(V u) requires requires { typeid(V); };\n\
+             int a = sizeof(f(X<int>()));\n",
             counted,
         ),
         (
             "f",
-            "int f(auto &u) requires requires { typeid(u); };\n\
+            "template<class V> int f(V &u) requires requires { typeid(u); };\n\
              extern X<int> xi; int a = sizeof(f(xi));\n",
             counted,
         ),
@@ -1440,21 +1514,16 @@ fn each_part_of_the_walk_has_its_account() {
         (
             "fr",
             "template<class T> struct R {\n\
-             friend int fr(R, auto x) requires (sizeof(T) == 1) { return 1; } };\n\
+             template<class V> friend int fr(R, V x) requires (sizeof(T) == 1) { return 1; } };\n\
              int a = fr(R<X<int>>(), 1);\n",
             counted,
         ),
         (
             "m",
             "template<class T> struct O { template<class V> struct I {\n\
-             int m(auto x) requires (sizeof(T) == 1) { return 1; } }; };\n\
+             template<class W> int m(W x) requires (sizeof(T) == 1) { return 1; } }; };\n\
              int a = O<X<int>>::I<int>().m(1);\n",
             counted,
-        ),
-        (
-            "lambda",
-            "int a = [](auto u) requires requires { (ov)(u); } { return 1; }(1);\n",
-            certified,
         ),
         (
             "m",
@@ -1629,9 +1698,9 @@ fn the_size_of_a_constant_parameter_is_that_of_its_argument() {
     }
 }
 
-/// A constraint that also names something has the same unaccounted lookup in
-/// an abbreviated function template and in a generic lambda. In a written
-/// template-head it is accounted for its names alone (WP-5788).
+/// A constraint that also names something is accounted for its names alone in
+/// a written template-head (WP-5788). An abbreviated function template and a
+/// generic lambda have their one unaccounted lookup beside the names.
 #[test]
 fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
     let types = "template<class T> struct P; template<class T> struct P<T *> { char c[4]; };\n\
@@ -1698,15 +1767,9 @@ fn a_converted_bound_in_a_new_expression_is_counted_beside_operator_new() {
     }
 }
 
-/// A selection at a written name or operator is accounted there, found or
-/// failed, so it charges nothing beside the clause's other names.
-///
-/// The list of such forms (`selects_at_a_token`) was walked with failing
-/// operands: every binary operator, alone and in a fold, with the parameter
-/// on either side and operands of each kind of type on the other, known or a
-/// member of the parameter; calls, subscripts and unary operators of these.
-/// The exceptions are in the test above. `__real u` and `__imag u` have no
-/// row either: they select nothing, whatever the class.
+/// A selection at a written name or operator that fails has its row, and the
+/// key counts nothing for it beside the one lookup that says that the clause
+/// is not judged.
 #[test]
 fn a_failed_selection_at_a_token_has_its_row() {
     let types = "struct Z { using x = int; };\n\
@@ -1750,7 +1813,7 @@ fn a_failed_selection_at_a_token_has_its_row() {
             let text = dump(&dir, "c++20", level, &[], "a.cpp");
             let found = keys(&text, "f");
             assert!(
-                found.len() == 1 && found[0].contains(" unaccounted=0 unsatisfied cert=1"),
+                found.len() == 1 && found[0].contains(" unaccounted=1 unsatisfied cert=0"),
                 "`{requirement}`: {found:?}\n{text}"
             );
             let row = format!("'{token}' -> (unresolved) key=sat:f@");
@@ -1776,6 +1839,7 @@ fn a_nested_trailing_return_type_accounts_as_a_written_head() {
         &format!("{head}{use_f}"),
         &[&key("expr")],
     );
+    let lambda = not_judged(&key("operator"));
     has_keys(
         "nested-trailing-return-lambda",
         "operator()",
@@ -1783,7 +1847,7 @@ fn a_nested_trailing_return_type_accounts_as_a_written_head() {
             "{CONCEPT2}struct O : decltype([](auto (*)() -> auto (*)() -> D<int> auto) \
              {{ return 1; }}) {{}} f;\n{use_f}"
         ),
-        &[&key("operator")],
+        &[&lambda],
     );
 }
 
@@ -1846,7 +1910,7 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
                     "complete",
                     "template<class T> int f(T, D<typename T::x> auto) { return 1; }\nint a = f(Y(), 1);"
                 ),
-                ["5:42  complete part=Constraint[0] rows=2"]
+                ["5:42  incomplete(key-account#0) part=Constraint[0] rows=2"]
             );
             // `T::q` fails the signature. Level 22 substitutes it for the
             // key of the constraints, which leaves both of their names
@@ -1977,10 +2041,10 @@ fn accounts_are_carried_by_a_pch_and_a_module() {
     assert_eq!(
         heads,
         [
-            "<int> rows=0 unaccounted=0 cert=1",
-            "<Y, int> rows=2 unaccounted=0 cert=1",
-            "<int> rows=0 unaccounted=0 unsatisfied cert=1",
-            "<int> rows=0 unaccounted=0 cert=1",
+            "<int> rows=0 unaccounted=1 cert=0",
+            "<Y, int> rows=2 unaccounted=1 cert=0",
+            "<int> rows=0 unaccounted=1 unsatisfied cert=0",
+            "<int> rows=0 unaccounted=1 cert=0",
         ]
     );
     let on = "-fkiln-written-ref-keys";
