@@ -125,6 +125,55 @@ fn a_checked_read_is_rejected_with_every_option() {
     }
 }
 
+/// A block-scope `const` variable, whose initializer a fold evaluates: the
+/// static local `k`, declared after it, is initialized at run time (7) in each
+/// form and with each read before it, as in clang 19 and 22 and in g++ 14.
+#[test]
+fn automatic_variables() {
+    const FORMS: [(&str, &str, &str); 13] = [
+        ("plain", "int g() { const int v2 = v; const int m = v2 + 1; @ }", "m"),
+        ("if_condition", "int g() { if (const int m = v + 1) { @ } return 0; }", "m"),
+        ("for_init", "int g() { for (const int m = v + 1;;) { @ } return 0; }", "m"),
+        ("while", "int g() { while (const int m = v + 1) { @ } return 0; }", "m"),
+        ("switch", "int g() { switch (const int m = v + 1) { default: { @ } } return 0; }", "m"),
+        ("lambda", "int g() { return [] { const int m = v + 1; @ }(); }", "m"),
+        ("braces", "int g() { const int m{v + 1}; @ }", "m"),
+        ("aggregate", "struct A { int i, j; }; int g() { const A m = {v + 1, 2}; @ }", "m.i"),
+        ("array", "int g() { const int m[2] = {v + 1, 2}; @ }", "m[0]"),
+        ("binding", "int g() { const int a[1] = {v + 1}; const auto [m] = a; @ }", "m"),
+        ("reference", "int g() { const int &m = v + 1; @ }", "m"),
+        ("enumeration", "enum class E { a = 1 }; int g() { const E m = E(v); @ }", "(int)m"),
+        (
+            "template",
+            "template <class U> auto gg() { const U m = v + 1; @ } int g() { return gg<int>(); }",
+            "m",
+        ),
+    ];
+    let dir = scratch::scratch("final_verdict_automatic");
+    for (name, form, m) in FORMS {
+        for (read, before) in [
+            ("none", ""),
+            ("sum", "int z = M + 1; (void)z;"),
+            ("if", "int x; if (M) x = 1; (void)x;"),
+        ] {
+            let k = "static int k = __builtin_constant_p(M) ? 6 : run(); return k;";
+            let body = format!("{before} {k}").replace('M', m);
+            let text = format!(
+                "int run() {{ return 7; }}\nextern const int v;\n{}\nextern const int v = 4;\n\
+                 int main() {{ return g(); }}\n",
+                form.replace('@', &body)
+            );
+            std::fs::write(dir.join("a.cpp"), text).unwrap();
+            for level in LEVELS {
+                for option in ["-Weverything", "-w"] {
+                    let got = exit(&dir, &["-std=c++20", level, option, "a.cpp"]);
+                    assert_eq!(got, 7, "{name}, read {read}, {level} {option}");
+                }
+            }
+        }
+    }
+}
+
 /// The evaluations that stop at a limit: a function, the option that lowers
 /// the limit, and an argument that needs more than that.
 const LIMITS: [(&str, &str, &str, u32); 4] = [
@@ -247,8 +296,8 @@ fn every_file_kind_keeps_the_verdict() {
         let unit = Unit { header: header.to_owned(), user };
         let all = file_kinds(&dir, &unit, &flags, &flags);
         for (kind, got, notes) in &all {
-            // An image does not hold a class object's value, so its importer
-            // evaluates `s` again: 1, not 3 (WP-5857).
+            // Open (WP-5857): an image does not hold a class object's value,
+            // so its importer evaluates `s` again. 1 is wrong, 3 is right.
             let s = if *kind == "image" { 1 } else { 3 };
             assert_eq!(
                 *got,

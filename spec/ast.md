@@ -29586,7 +29586,9 @@ bits 24 and 25, and never the facts: its writer masks them
 get its own facts. An image written before WP-5804 has no verdict for a
 variable that is not constant, so it is refused by its version
 (`IMAGE_VERSION` 305) and the module's source is replayed
-(spec/modules.md §11.11). So text, snapshot and module file give one answer.
+(spec/modules.md §11.11). So text, snapshot and module file give one answer,
+except for a constant of class or array type read from a declaration image,
+which does not hold the value: its importer evaluates it again (WP-5857).
 All three depend on the evaluation limits the verdicts were taken under, which
 are part of a snapshot's identity and of a module file's fingerprint
 (spec/modules.md §11.4).

@@ -6309,8 +6309,14 @@ verdicts of the declarations: bits 24 and 25 of a variable's specifiers
 (`VarSpec::is_init_final`, `is_dtor_final`; spec/ast.md §25.1), and in its
 evaluation word bit 31 with a constant's index for an initializer that is not
 constant and folded to that value there (`VarEval::folded`). An importer does
-not take a verdict again. A module that has such a value of a type no constant
-of the image can hold (an aggregate or an array, WP-5857) has no image. Version
+not take a verdict again, with one exception. The image holds no value of a
+class object or an array. A module whose variable is not constant and folded to
+one has no image. A variable that is constant with such a value is written as
+not evaluated, and the importer evaluates its initializer again on use, with
+what the importer has declared by then. So with `extern "C++" extern const int
+v;` and `inline const S s = {__builtin_constant_p(v) ? 1 : 3};` in the module,
+an importer that defines `v` first gets 1 from the image and 3 from the text, a
+snapshot or a module file without an image (WP-5857). Version
 234 (WP-5584) has the layout of
 version 225; an inline variable's stored value changed, and with it the
 start-up word an importer gives the variable (the word itself is not stored).

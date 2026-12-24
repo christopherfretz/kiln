@@ -5,7 +5,6 @@
 //! the kind of header or the standard.
 
 use std::path::Path;
-use std::process::Command;
 
 use super::final_verdict::{LEVELS, exit, kiln, ok};
 use super::{FACTS, scratch};
@@ -28,7 +27,7 @@ inc/h.h:2:18: note: declared here
 1 error generated.
 ";
 
-fn files(name: &str) -> std::path::PathBuf {
+fn files(name: &str) -> scratch::ScratchDir {
     let dir = scratch::scratch(name);
     let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
     std::fs::create_dir_all(dir.join("inc")).unwrap();
@@ -45,7 +44,7 @@ fn files(name: &str) -> std::path::PathBuf {
 }
 
 /// The program is accepted without a word, from text, a precompiled header
-/// and a module, and `k` is started: 7. clang accepts it too, with 6
+/// and (from C++20, which has them) a module, and `k` is started: 7. clang accepts it too, with 6
 /// (docs/status/deviations.md).
 fn silent_and_seven(dir: &Path, base: &[&str]) {
     let silent = |args: &[&str]| {
@@ -54,12 +53,12 @@ fn silent_and_seven(dir: &Path, base: &[&str]) {
     };
     silent(&["-fsyntax-only", "text.cpp"]);
     silent(&["-x", "c++-header", "w.h", "-o", "w.pch"]);
-    silent(&["--precompile", "M.cppm", "-o", "M.pcm"]);
-    for args in [
-        &["text.cpp"][..],
-        &["-include-pch", "w.pch", "use.cpp"],
-        &["-fmodule-file=M=M.pcm", "import.cpp", "M.pcm"],
-    ] {
+    let mut programs = vec![&["text.cpp"][..], &["-include-pch", "w.pch", "use.cpp"]];
+    if !base.contains(&"-std=c++17") {
+        silent(&["--precompile", "M.cppm", "-o", "M.pcm"]);
+        programs.push(&["-fmodule-file=M=M.pcm", "import.cpp", "M.pcm"]);
+    }
+    for args in programs {
         silent(&[args, &["-o", "a.exe"]].concat());
         assert_eq!(exit(dir, &[base, args].concat()), 7, "{base:?} {args:?}");
     }
