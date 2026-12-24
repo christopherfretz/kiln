@@ -3824,7 +3824,9 @@ access, out-of-line declarator scope.**
   entering both class and namespace qualifier scopes for unqualified name
   lookup (standard-over-clang for namespace-qualified friends per C++23
   [basic.lookup.unqual]/6, matching GCC 16), pushing the scopes from the
-  qualifier's context to the current one (`push_scopes_between`) and
+  qualifier's context to the current one (`push_scopes_between`; a linkage
+  specification or `export` block on the way is entered as a transparent
+  scope, at which lookup does not stop, WP-5997) and
   setting `Sema.ctx` to the qualifier's definition
   (`Sema.declarator_records`, which records `friend` and the pre-declarator
   `saved_ctx` so `tag_decl_context` unwinds qualified friend scopes to the
