@@ -30,13 +30,14 @@ fn each_mode_of(
     src: &str,
     check: impl Fn(&FrontEnd<'_, '_>, &str) + Sync,
 ) {
-    each_mode_with(stds, &[], label, src, check);
+    each_mode_with(stds, &[], 0, label, src, check);
 }
 
-/// [`each_mode_of`] with the options `flags`.
+/// [`each_mode_of`] with the options `flags`, in a program with `errors` errors.
 fn each_mode_with(
     stds: &[&str],
     flags: &[&str],
+    errors: u32,
     label: &str,
     src: &str,
     check: impl Fn(&FrontEnd<'_, '_>, &str) + Sync,
@@ -64,7 +65,7 @@ fn each_mode_with(
             opts.token_table = true;
             opts.record_lookups = true;
             let report = run_front_end("kiln++", &args, opts, |fe| check(fe, &what)).unwrap();
-            assert_eq!(report.errors, 0, "{what}: {:?}", report.first_error);
+            assert_eq!(report.errors, errors, "{what}: {:?}", report.first_error);
         }
     }
 }
@@ -409,25 +410,72 @@ fn a_new_first_name_on_the_current_instantiation() {
         for base in ["HasAcme", "None"] {
             let src = first_names(&body.replace("$B", base));
             each_mode(&format!("object_lookup_current_{label}_{base}"), &src, |fe, what| {
-                let ast = fe.ast;
-                let session = RequalSession::new(
-                    ast,
-                    fe.sm,
-                    fe.pp.record().unwrap(),
-                    &NsCounterfactual::NONE,
-                );
                 let row = component(fe, 8, "In");
-                assert!(ast.written_refs.object_site(row).is_none(), "{what}");
-                let target =
-                    NsRef::Real(ast.resolve_alias(ast.written_refs.get(row).entity.unwrap()));
-                let path = ["acme", "In"].map(|p| ast.symbols().intern(p));
-                let got = respell_admissible_written(&session, row, 1, target, &path, false);
+                assert!(fe.ast.written_refs.object_site(row).is_none(), "{what}");
+                let got = respelled(fe, "In", 1, &["acme", "In"], false);
                 // With `HasAcme` the scope of the class finds the name too.
                 assert_eq!(got.is_ok(), base == "None", "{what}: {got:?}");
-                assert!(session.projected_ref_owner(row).is_ok(), "{what}");
+                let (query, owner) = &answers(fe, row)[0];
+                assert!(owner.is_ok(), "{what}, {query}: {owner:?}");
             });
         }
     }
+}
+
+/// Another specialization of the class around the access is no current
+/// instantiation, and a dependent base of the class or of one around it can
+/// have the new name.
+#[test]
+fn objects_beside_the_current_instantiation_refuse() {
+    use RequalReason as R;
+    for (label, body, want) in [
+        (
+            "other_specialization",
+            "template <class T> struct C : IB { int f(C<T *> *q) { return q->In::IB::m(); } }; int g() { C<int> c; C<int *> q; return c.f(&q); }",
+            R::DependentMemberQualifier,
+        ),
+        (
+            "enclosing_dependent_base",
+            "template <class T> struct E : T { struct N : IB { int f() { return this->In::IB::m(); } }; }; int g() { return E<None>::N().f(); }",
+            R::NoEvidence,
+        ),
+        (
+            "base_with_a_dependent_base",
+            "template <class T> struct G { struct Q : T {}; struct N : Q, IB { int f() { return this->In::IB::m(); } }; }; int g() { return G<None>::N().f(); }",
+            R::NoEvidence,
+        ),
+    ] {
+        each_mode(&format!("object_lookup_beside_{label}"), &first_names(body), |fe, what| {
+            assert_eq!(respelled(fe, "In", 1, &["acme", "In"], false), Err(want), "{what}");
+        });
+    }
+}
+
+/// The class lookup stops 256 bases deep: what is behind it is not known.
+#[test]
+fn a_class_with_deeper_bases_than_the_search_is_no_evidence() {
+    for (depth, want) in [(200, RequalReason::ObjectClassLookup), (300, RequalReason::NoEvidence)] {
+        let src = first_names(&format!(
+            "template <int N> struct Ch : Ch<N - 1> {{}}; template <> struct Ch<0> : HasAcme {{}}; struct Y : IB, Ch<{depth}> {{}} y; int f() {{ return y.In::IB::m(); }}"
+        ));
+        each_mode(&format!("object_lookup_deep_{depth}"), &src, |fe, what| {
+            assert_eq!(respelled(fe, "In", 1, &["acme", "In"], false), Err(want), "{what}");
+        });
+    }
+}
+
+/// A member access with an error has a row and no expression, so nothing is
+/// known of its object.
+#[test]
+fn an_access_with_an_error_is_no_evidence() {
+    let src = first_names("Der y; int f() { return y.In::IB::none; }");
+    each_mode_with(&["20"], &[], 1, "object_lookup_error", &src, |fe, what| {
+        assert_eq!(
+            respelled(fe, "In", 1, &["acme", "In"], false),
+            Err(RequalReason::NoEvidence),
+            "{what}"
+        );
+    });
 }
 
 /// A template-id as first name has a gap, which refuses the name as it is
@@ -864,7 +912,7 @@ fn a_qualifier_without_a_name_behind() {
             1,
         );
         let src = format!("{macros}{src}");
-        each_mode_with(&["26"], &["-freflection"], &label, &src, |fe, what| {
+        each_mode_with(&["26"], &["-freflection"], 0, &label, &src, |fe, what| {
             assert_eq!(respelled(fe, "In", 1, &["acme", "In"], false), Ok(()), "{what}");
         });
     }
@@ -877,7 +925,7 @@ fn a_qualifier_without_a_name_behind() {
         let label = format!("object_lookup_kept_{label}");
         let src = first_names(code).replacen('\n', " ", 2);
         let src = format!("{macros}{}", src.replacen("struct IB", "int fn(); struct IB", 1));
-        each_mode_with(&["26"], &["-freflection"], &label, &src, |fe, what| {
+        each_mode_with(&["26"], &["-freflection"], 0, &label, &src, |fe, what| {
             let record = fe.pp.record().unwrap();
             let session = RequalSession::new(fe.ast, fe.sm, record, &NsCounterfactual::NONE);
             let row = component(fe, 8, "In");
