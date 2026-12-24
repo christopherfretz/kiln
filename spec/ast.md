@@ -29568,7 +29568,8 @@ value-dependent initializer has no fact.
 ### 25.3 Storage
 
 `kiln_ast::static_init::StaticInitFact { init: StaticInit, destruction:
-Option<StaticDestruction> }`, in spare bits 16 to 23 of `VarSpec`
+Option<StaticDestruction>, plain: StaticPlain }`, in spare bits 16 to 23
+and 26 to 28 of `VarSpec`
 (`VarSpec::static_init_fact`, `DeclArena::set_static_init_fact`): bits 16
 to 18 the initialization (0 none, 1 constant, 2 early static, 3 dynamic,
 4 not evaluated), 19 to 21 the reason, 22 and 23 the destruction (0
@@ -29576,16 +29577,18 @@ undecided, 1 trivial, 2 constant, 3 registered). A reason is written only
 with *not evaluated*. Bit 19 with *constant* is reserved: the verdict was
 taken at the end of the unit and another point of instantiation gives
 another one (§25.1, the limit). It is always 0 today; using it moves no
-other encoding. Bits 24 and 25 are `is_init_final` and `is_dtor_final`
+other encoding. Bits 26 to 28 are the answer of §25.7: 7 for *yes*, else
+the number of the reason, 0 being `other`, so a fact without them makes
+no promise. Bits 24 and 25 are `is_init_final` and `is_dtor_final`
 (§25.1), set with the option on or off. No node grows; a round-trip unit
 test covers the encoding.
 
 ### 25.4 Dump
 
 With the option on, a `VarDecl` line with a fact ends in
-` static-init=<constant|early-static|dynamic|not-evaluated(<why>)>` and,
-when decided, ` static-destroy=<trivial|constant|registered>`. Off, the
-dump is unchanged.
+` static-init=<constant|early-static|dynamic|not-evaluated(<why>)>`, when
+decided ` static-destroy=<trivial|constant|registered>`, and
+` static-plain=<yes|reason>` (§25.7). Off, the dump is unchanged.
 
 ### 25.5 Snapshots and modules
 
@@ -29614,7 +29617,106 @@ Tests: `crates/kiln_ast/src/static_init.rs` (encoding round trip),
 same with the option on and off, `Ast::static_init_value`),
 `crates/kiln_driver/tests/late_definition_init.rs` (§25.1: programs whose
 initializer uses something defined later, with clang's IR and exit code,
-the words, each program split into a precompiled header, module units).
+the words, each program split into a precompiled header, module units),
+`crates/kiln_driver/tests/static_init_plain.rs` (§25.7: every form of the
+closed list, the forms beside them with their reasons, the answers through
+a precompiled header, a replayed module and its image).
+
+### 25.7 Constant in every compiler (WP-5787)
+
+*Constant* (§25.1) is this compiler's answer, and clang's. Another
+compiler can run code at program start for the same variable: g++ does
+for a call it gives up evaluating, a `constexpr` constructor that asks
+whether it is constant-evaluated, and a constant defined later.
+`StaticInitFact::plain` answers the question a tool asks that must not
+depend on the compiler:
+
+> **`plain` is *yes* only if the initializer is made of the forms listed
+> below, for which no modelled compiler (clang 19 and 22, g++ 13, 14 and
+> 16) runs code at program start or on first use.** It implies
+> *constant*. It is a promise in one direction: any other word says only
+> that no promise is made, not that some compiler runs code. A reason,
+> `other` included, says nothing about whether the variable is constant.
+
+It speaks for the initializer alone. A destructor that must be registered
+does not change it: `StaticInitFact::destruction` is read beside it.
+`StaticInitFact::is_plain()` is the test for *constant* and *yes*.
+
+**The closed list.** After instantiation the initializer, node by node, is
+one of:
+
+- nothing, for a scalar or an array of scalars (zero-initialization), or
+  `{}` for one;
+- an integer, `bool`, or `nullptr` literal, a character literal of one
+  character, an enumerator (however it is named), a template argument;
+- unary `+ - ~` and binary `* / % + - << >> & ^ |` on integers, when every
+  operand and result, node by node, is the mathematical value and fits its
+  type. A `>>` or `<<` of a negative value is not listed; `~` of an
+  unsigned value is;
+- `sizeof` a type or expression and `alignof` a type;
+- `&f` or `f` for a function, `&x` for an object of static storage
+  duration, a member `x.m` or an element `x[i]` of one with `i` listed and
+  less than the bound, an array decaying to a pointer. Not when the
+  address can be chosen or be null at load time (`weak`, `weakref`,
+  `ifunc`, `selectany`, a multiversioned function), nor for a reference or
+  a `thread_local` variable;
+- an initializer list of an array, an aggregate class, a union or a scalar
+  whose elements are listed, with the rest zero-filled; a bit-field's
+  value fits its width;
+- a read of a constant (below);
+- an implicit conversion: an integer to an integer type or `bool` that
+  holds its value, `nullptr` or a literal zero to a pointer type, a
+  qualification conversion, a pointer to a `noexcept` function to one
+  without, a derived class pointer to a non-virtual base;
+- a closure without captures and without a capture-default, as the whole
+  initializer, not called or converted.
+
+Everything else is off the list: explicit casts, comparisons, `!`, `&&`,
+`||`, `?:`, the comma, floating values, string literals, constructors
+(a trivial default constructor too, `S s;`), every call, conversions to
+`void *`, pointers to members, a read of a member or an element, default
+member initializers. Many of these are constant in every compiler too; the
+list grows by adding a form with its evidence. A `thread_local` variable
+and a reference are never *yes*, nor is an initializer nested deeper than
+256 expressions.
+
+**A constant that is read** is a `constexpr` variable, or a non-volatile
+`const` one of integer or enumeration type, of static storage duration and
+itself *yes*. Its initializer must be on its first declaration (for an
+instantiation, the first declaration of its template): `plain` is not
+*yes* whenever a constant that the initializer needs is defined after the
+variable's first point of instantiation, and also when both of its
+declarations come before. When the first declaration itself comes after
+the point where the variable is first instantiated (`struct T; ...
+&X<T>::m; struct T { static const int k = 7; };`), it is not *yes* either.
+
+**The reasons** (`NotPlain`, one table of words) name the first cause in
+the order of the initializer. They are given for *early static* and
+*dynamic* variables too; one that is *not evaluated* reads `other`.
+
+| Word | Cause |
+|------|-------|
+| `overflow` | integer arithmetic that is not a constant expression: a signed result that does not fit its type, a shift by a negative amount or by the width or more, before C++20 a `<<` of a negative value or past the unsigned type |
+| `non_finite` | a floating operation or conversion where the variable itself is an infinity or a NaN (not inside an aggregate) |
+| `depends_on_later_constant` | a constant defined after the variable, or after its first point of instantiation |
+| `builtin_call` | a call of a compiler builtin |
+| `loop_budget` | reserved: another compiler's evaluation budget. Never recorded |
+| `asks_constant_evaluated` | reserved: a constructor or function that asks whether it is constant-evaluated. Never recorded |
+| `other` | anything else, and the answer in doubt |
+
+A conversion that changes the value (`unsigned x = -1`, `char c = 300`)
+and unsigned arithmetic that wraps are defined, so they are `other`, as is
+a division by zero.
+
+**How.** `Sema::static_plain` (`static_init_plain.rs`) walks the AST when
+the fact is recorded, and only then; nothing runs with the option off. It
+does not ask the evaluator: what this one can evaluate says nothing about
+another, and its cost of an evaluation does not either, since a constant
+whose own initializer made a call reads as no calls. It computes the
+integers itself for the range of every node. Each variable is walked once
+per unit; a chain of constants has no length limit. The answer is never
+stored in a snapshot or a module file: like the rest of the fact, the unit
+that includes or imports the variable computes it.
 
 ## 26. Written extents of statements (WP-3702)
 

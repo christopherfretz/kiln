@@ -50,7 +50,7 @@ mod value;
 pub use designate::{Designator, Step, Walk, walk as designate};
 pub use float::{
     canonicalize_float_bits, format_float, format_float_clang, format_float_exact,
-    format_float_gcc, to_f64,
+    format_float_gcc, is_non_finite, to_f64,
 };
 pub use print::{IntStyle, Member, NoEnv, PrintEnv, PrintOptions, PrintStyle, Shape};
 pub use upath::{

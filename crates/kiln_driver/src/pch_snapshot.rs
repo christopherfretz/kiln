@@ -3667,6 +3667,62 @@ int g = a + b;
         with_restored_pch_layout(pch_s, use_s, flags, true, inspect)
     }
 
+    /// WP-5787: whether a variable is plain (spec/ast.md §25.7) is computed
+    /// by the unit that asks: the same answers with the header restored
+    /// from a snapshot, which holds none, as with it included as text. The
+    /// producer's option makes no difference.
+    #[test]
+    fn static_plain_survives_real_pch_restore() {
+        use super::Capture;
+        use crate::SharedWriter;
+        use crate::front_end::{FrontEndOptions, run_front_end};
+
+        const FACTS: &str = "-fkiln-static-init-facts";
+        fn words(ast: &kiln_ast::Ast) -> Vec<String> {
+            let word = |d| {
+                let fact = ast.decls.var(d)?.spec.static_init_fact()?;
+                let name = ast.symbols().as_str(ast.decls.get(d).name().as_ident()?).to_owned();
+                Some(format!("{name} {} {}", fact.init.name(), fact.plain.name()))
+            };
+            ast.decls.ids().filter_map(word).collect()
+        }
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5787-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let pch = d.join("carried.pch").to_str().unwrap().to_owned();
+        let programs = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/static_init_plain");
+        let [header, source] = ["h", "cpp"].map(|ext| format!("{programs}/carried.{ext}"));
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let cl = ["-std=c++20", "-fsyntax-only", "-w", compat, FACTS, "-include"];
+            let cl: Vec<String> =
+                cl.iter().chain(&[&*header, &source]).map(|&a| a.into()).collect();
+            let text = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| words(fe.ast));
+            let text = text.unwrap().value.unwrap();
+            for want in ["m constant yes", "n dynamic overflow", "v early-static non_finite"] {
+                assert!(text.iter().any(|w| w == want), "{want}: {text:?}");
+            }
+            for producer in [&[][..], &[FACTS]] {
+                let cl = ["-std=c++20", "-fkiln-pp-record", "-w", compat, "-fkiln-pch-snapshot"];
+                let cl = [&cl[..], producer, &["-x", "c++-header", &header, "-o", &pch]].concat();
+                let err = Capture::default();
+                let rc = crate::run_as(
+                    "kiln++",
+                    &cl.into_iter().map(String::from).collect::<Vec<_>>(),
+                    crate::Io {
+                        stdout: Box::new(Capture::default()),
+                        stderr: SharedWriter::new(err.clone()),
+                        stdin: Box::new(std::io::empty()),
+                    },
+                );
+                assert_eq!(rc, 0, "{}", err.text());
+                let flags = ["-w", compat, "-fkiln-pch-snapshot", FACTS];
+                let restored = with_restored_pch(&pch, &source, &flags, |_, _, ast, _| words(ast));
+                assert_eq!(restored, text, "{compat} {producer:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// Produces the declaration image `pcm` of the module interface
     /// `interface` (`--precompile -fkiln-bmi-image`, with written references
     /// and declaration extents, so a producer that keeps the option begins

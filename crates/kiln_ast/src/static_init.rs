@@ -9,7 +9,7 @@
 //! as code generation decides both: codegen reads the recorded fact
 //! instead of deciding again (`kiln_codegen` `fold::prepass`), so the two
 //! agree by construction. The fact lives in spare bits of
-//! [`crate::decl::VarSpec`] (bits 16 to 23) of the declaration that holds
+//! [`crate::decl::VarSpec`] (bits 16 to 23 and 26 to 28) of the declaration that holds
 //! the initializer (else the definition): no node grows, and a snapshot
 //! carries it with the specifiers. Read it with
 //! [`crate::Ast::static_init_fact`].
@@ -96,6 +96,51 @@ pub enum StaticDestruction {
     Registered,
 }
 
+/// Why no promise is made that every modelled compiler initializes a
+/// variable statically ([`StaticPlain::No`]; spec/ast.md §25.7, WP-5787).
+/// When several causes meet, the first in the order of the initializer
+/// is named. The closed set of words is [`NotPlain::WORDS`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum NotPlain {
+    /// Any cause without a word of its own: the answer in doubt.
+    Other = 0,
+    /// Integer arithmetic that is not a constant expression
+    /// ([expr.pre]/4, [expr.shift]/1): a signed result that does not fit
+    /// its type, or a bad shift. A conversion that changes the value, and
+    /// unsigned arithmetic that wraps, are [`NotPlain::Other`].
+    Overflow = 1,
+    /// A floating operation or conversion whose value, the variable's own,
+    /// is an infinity or a NaN.
+    NonFinite = 2,
+    /// Reserved: another compiler's evaluation budget. Never recorded.
+    LoopBudget = 3,
+    /// Reserved: the initializer asks whether it is constant-evaluated.
+    /// Never recorded.
+    AsksConstantEvaluated = 4,
+    /// The initializer reads a constant whose first declaration has no
+    /// initializer and whose definition comes after the variable or its
+    /// point of instantiation, or a constant first declared after that
+    /// point.
+    DependsOnLaterConstant = 5,
+    /// A call of a compiler builtin.
+    BuiltinCall = 6,
+}
+
+/// Whether every modelled compiler initializes a variable statically
+/// (spec/ast.md §25.7, WP-5787).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum StaticPlain {
+    /// The initializer is made only of the forms of the closed list: no
+    /// modelled compiler runs code for it at program start or on first
+    /// use. Only with [`StaticInit::Constant`]. It speaks for the
+    /// initializer alone: [`StaticInitFact::destruction`] says whether a
+    /// destructor is registered.
+    Yes,
+    /// No promise, for the reason given.
+    No(NotPlain),
+}
+
 /// A variable's recorded static-initialization fact.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StaticInitFact {
@@ -104,16 +149,51 @@ pub struct StaticInitFact {
     /// How it is destroyed; `None` when that needs the initializer's value
     /// and its initialization was not decided.
     pub destruction: Option<StaticDestruction>,
+    /// Whether every modelled compiler initializes it statically.
+    pub plain: StaticPlain,
 }
 
 /// The [`crate::decl::VarSpec`] bits holding the fact: bits 16 to 18 the
 /// initialization (0 none recorded, 1 constant, 2 early static, 3
 /// dynamic, 4 not evaluated), 19 to 21 the reason it was not evaluated,
 /// 22 and 23 the destruction (0 undecided, 1 trivial, 2 constant, 3
-/// registered).
+/// registered), 26 to 28 [`StaticPlain`] ([`NotPlain`]'s number, 7 for
+/// [`StaticPlain::Yes`]). Bits 24 and 25 are the variable's own marks.
 pub(crate) const FACT_SHIFT: u32 = 16;
 /// The mask of the fact bits.
-pub(crate) const FACT_MASK: u32 = 0xff << FACT_SHIFT;
+pub(crate) const FACT_MASK: u32 = (0xff << FACT_SHIFT) | (7 << PLAIN_SHIFT);
+/// The shift of [`StaticPlain`].
+const PLAIN_SHIFT: u32 = 26;
+/// The number of [`StaticPlain::Yes`].
+const PLAIN_YES: u32 = 7;
+
+impl NotPlain {
+    /// Every reason with its word, in the order of its number.
+    pub const WORDS: [(NotPlain, &'static str); 7] = [
+        (NotPlain::Other, "other"),
+        (NotPlain::Overflow, "overflow"),
+        (NotPlain::NonFinite, "non_finite"),
+        (NotPlain::LoopBudget, "loop_budget"),
+        (NotPlain::AsksConstantEvaluated, "asks_constant_evaluated"),
+        (NotPlain::DependsOnLaterConstant, "depends_on_later_constant"),
+        (NotPlain::BuiltinCall, "builtin_call"),
+    ];
+
+    /// The dump's word.
+    pub const fn name(self) -> &'static str {
+        Self::WORDS[self as usize].1
+    }
+}
+
+impl StaticPlain {
+    /// The dump's word (`static-plain=<word>`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            StaticPlain::Yes => "yes",
+            StaticPlain::No(why) => why.name(),
+        }
+    }
+}
 
 impl NotEvaluatedWhy {
     const ALL: [NotEvaluatedWhy; 8] = [
@@ -166,6 +246,12 @@ impl StaticDestruction {
 }
 
 impl StaticInitFact {
+    /// Whether every modelled compiler initializes the variable
+    /// statically: [`StaticInit::Constant`] and [`StaticPlain::Yes`].
+    pub fn is_plain(self) -> bool {
+        self.init == StaticInit::Constant && self.plain == StaticPlain::Yes
+    }
+
     /// The fact's bits, in place ([`FACT_MASK`]).
     pub(crate) fn encode(self) -> u32 {
         let (init, why) = match self.init {
@@ -180,13 +266,17 @@ impl StaticInitFact {
             Some(StaticDestruction::Constant) => 2,
             Some(StaticDestruction::Registered) => 3,
         };
-        (init | (why << 3) | (destruction << 6)) << FACT_SHIFT
+        let plain = match self.plain {
+            StaticPlain::Yes => PLAIN_YES,
+            StaticPlain::No(why) => why as u32,
+        };
+        ((init | (why << 3) | (destruction << 6)) << FACT_SHIFT) | (plain << PLAIN_SHIFT)
     }
 
     /// The fact in `bits` (a whole [`crate::decl::VarSpec`]), if one is
     /// recorded.
     pub(crate) fn decode(bits: u32) -> Option<StaticInitFact> {
-        let f = (bits & FACT_MASK) >> FACT_SHIFT;
+        let f = (bits >> FACT_SHIFT) & 0xff;
         let init = match f & 7 {
             1 => StaticInit::Constant,
             2 => StaticInit::EarlyStatic,
@@ -200,7 +290,11 @@ impl StaticInitFact {
             3 => Some(StaticDestruction::Registered),
             _ => None,
         };
-        Some(StaticInitFact { init, destruction })
+        let plain = match (bits >> PLAIN_SHIFT) & 7 {
+            PLAIN_YES => StaticPlain::Yes,
+            n => StaticPlain::No(NotPlain::WORDS[n as usize].0),
+        };
+        Some(StaticInitFact { init, destruction, plain })
     }
 }
 
@@ -220,12 +314,33 @@ mod tests {
                 Some(StaticDestruction::Constant),
                 Some(StaticDestruction::Registered),
             ] {
-                let f = StaticInitFact { init, destruction };
-                let bits = f.encode();
-                assert_eq!(bits & !FACT_MASK, 0);
-                assert_eq!(StaticInitFact::decode(bits | 0xffff), Some(f));
+                for plain in std::iter::once(StaticPlain::Yes)
+                    .chain(NotPlain::WORDS.into_iter().map(|(w, _)| StaticPlain::No(w)))
+                {
+                    let f = StaticInitFact { init, destruction, plain };
+                    let bits = f.encode();
+                    assert_eq!(bits & !FACT_MASK, 0);
+                    assert_eq!(StaticInitFact::decode(bits | !FACT_MASK), Some(f));
+                    assert_eq!(StaticInitFact::decode(bits), Some(f));
+                }
             }
         }
-        assert_eq!(StaticInitFact::decode(0xffff), None);
+        assert_eq!(StaticInitFact::decode(!FACT_MASK), None);
+    }
+
+    /// The table is in the order of the numbers, and a fact without the
+    /// bits reads as no promise.
+    #[test]
+    fn plain_words() {
+        for (i, (w, name)) in NotPlain::WORDS.into_iter().enumerate() {
+            assert_eq!(w as usize, i);
+            assert_eq!(w.name(), name);
+        }
+        let f = StaticInitFact::decode(1 << FACT_SHIFT).unwrap();
+        assert_eq!(f.plain, StaticPlain::No(NotPlain::Other));
+        assert!(!f.is_plain());
+        assert!(StaticInitFact { plain: StaticPlain::Yes, ..f }.is_plain());
+        let dynamic = StaticInitFact { init: StaticInit::Dynamic, plain: StaticPlain::Yes, ..f };
+        assert!(!dynamic.is_plain());
     }
 }

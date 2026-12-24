@@ -1,0 +1,448 @@
+//! Whether every modelled compiler initializes a variable statically
+//! (spec/ast.md §25.7, WP-5787): [`StaticInitFact::plain`], a promise made
+//! only for a closed list of initializer forms.
+//!
+//! `static_init_plain/*.cpp` are the programs; `//= name word` on a line
+//! gives the word of the variable `name` declared on it, and every variable
+//! with a fact is listed. A second word is the one from C++20 on. For
+//! `plain.cpp` and `instantiated.cpp` clang 19 and 22 and g++ 13, 14 and
+//! 16.1 emit neither start-up code nor a guard (measured at -O0 and -O2,
+//! C++17 to C++23).
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use kiln_ast::Ast;
+use kiln_ast::static_init::{StaticDestruction, StaticInit, StaticInitFact, StaticPlain};
+use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+const LEVELS: [&str; 2] = ["-fclang-compat=22", "-fclang-compat=19"];
+
+/// The facts of the unit `args` compile, with the line and name of the
+/// declaration each is recorded on (one per entity), in declaration order.
+fn facts(args: &[&str]) -> Vec<(u32, String, StaticInitFact)> {
+    let mut cl: Vec<String> = vec!["-fsyntax-only".into(), "-w".into()];
+    cl.extend(args.iter().map(|&a| a.to_owned()));
+    let mut o = FrontEndOptions::default();
+    o.static_init_facts = true;
+    let r = run_front_end("kiln++", &cl, o, |fe| {
+        let name = |ast: &Ast, d| {
+            let n = ast.decls.get(d).name().as_ident();
+            n.map_or(String::new(), |s| ast.symbols().as_str(s).to_owned())
+        };
+        fe.ast
+            .decls
+            .ids()
+            .filter_map(|d| {
+                let f = fe.ast.decls.var(d)?.spec.static_init_fact()?;
+                let line = fe.sm.line_col(fe.ast.decls.get(d).loc()).map_or(0, |l| l.line);
+                Some((line, name(fe.ast, d), f))
+            })
+            .collect()
+    });
+    r.unwrap_or_else(|e| panic!("{args:?}: {e:?}"))
+        .value
+        .unwrap_or_else(|| panic!("{args:?}: no front end"))
+}
+
+/// The facts of program text `src`.
+fn facts_of(src: &str, args: &[&str]) -> Vec<(u32, String, StaticInitFact)> {
+    let dir = scratch::scratch("static_init_plain");
+    let main = dir.join("main.cpp");
+    std::fs::write(&main, src).unwrap();
+    let mut args = args.to_vec();
+    args.push(main.to_str().unwrap());
+    facts(&args)
+}
+
+/// The word of variable `name`, the last with a fact.
+fn word(src: &str, args: &[&str], name: &str) -> &'static str {
+    let all = facts_of(src, args);
+    let f = all.iter().rfind(|f| f.1 == name).unwrap_or_else(|| panic!("no fact of {name}"));
+    checked(f.2);
+    f.2.plain.name()
+}
+
+/// The word is `yes` for a constant variable only.
+fn checked(f: StaticInitFact) {
+    assert!(f.plain != StaticPlain::Yes || f.init == StaticInit::Constant, "{f:?}");
+    assert_eq!(f.is_plain(), f.plain == StaticPlain::Yes);
+}
+
+fn path(program: &str) -> String {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/static_init_plain");
+    dir.join(program).to_str().unwrap().to_owned()
+}
+
+/// The expected words of `program`, by line and name.
+fn expected(program: &str, cxx20: bool) -> BTreeMap<(u32, String), String> {
+    let text = std::fs::read_to_string(path(program)).unwrap();
+    let mut want = BTreeMap::new();
+    for (i, l) in text.lines().enumerate().filter(|(_, l)| !l.starts_with("//")) {
+        for mark in l.split("//= ").skip(1) {
+            let mut w = mark.split_whitespace();
+            let name = w.next().unwrap().to_owned();
+            let first = w.next().unwrap();
+            let word = w.next().filter(|_| cxx20).unwrap_or(first);
+            want.insert((u32::try_from(i + 1).unwrap(), name), word.to_owned());
+        }
+    }
+    assert!(want.len() > 10, "{program}");
+    want
+}
+
+/// Checks the words of `program` in every configuration.
+fn check(program: &str) -> Vec<(u32, String, StaticInitFact)> {
+    let (src, mut last, mut bad) = (path(program), Vec::new(), BTreeSet::new());
+    for std in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+        let want = expected(program, std != "-std=c++17");
+        for level in LEVELS {
+            for target in ["--target=x86_64-linux-gnu", "--target=aarch64-linux-gnu"] {
+                for sign in ["-fsigned-char", "-funsigned-char"] {
+                    let args = [std, level, target, sign, &src];
+                    last = facts(&args);
+                    let mut seen = BTreeSet::new();
+                    for (line, name, f) in &last {
+                        checked(*f);
+                        let at = (*line, name.clone());
+                        let w = want.get(&at);
+                        seen.insert(at);
+                        if w.map(String::as_str) != Some(f.plain.name()) {
+                            let got = f.plain.name();
+                            bad.insert(format!("{line} {name}: {got} ({f:?}), want {w:?}"));
+                        }
+                    }
+                    bad.extend(
+                        want.keys()
+                            .filter(|&w| !seen.contains(w))
+                            .map(|w| format!("no fact: {w:?}")),
+                    );
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{program}:\n{}", bad.into_iter().collect::<Vec<_>>().join("\n"));
+    last
+}
+
+/// Every form on the closed list.
+#[test]
+fn closed_list() {
+    for (_, name, f) in check("plain.cpp") {
+        assert_eq!(f.destruction, Some(StaticDestruction::Trivial), "{name}");
+    }
+}
+
+/// The forms of real code, as static data members of class templates and
+/// specializations of variable templates: both facts are quiet.
+#[test]
+fn instantiated_members() {
+    for (_, name, f) in check("instantiated.cpp") {
+        assert_eq!(f.destruction, Some(StaticDestruction::Trivial), "{name}");
+        assert_eq!(f.init, StaticInit::Constant, "{name}");
+    }
+}
+
+/// The neighbours of the listed forms, with their reasons.
+#[test]
+fn off_the_list() {
+    check("not_plain.cpp");
+}
+
+/// The word speaks for the initializer; the destructor has its own fact.
+#[test]
+fn destruction_is_beside_it() {
+    let src = "struct S { int a; int *p; ~S(); };\nint ob;\nS v = {3, &ob};\n\
+               S w = {3 + 2147483647, &ob};\n";
+    let got = facts_of(src, &["-std=c++20"]);
+    let of = |name: &str| got.iter().find(|f| f.1 == name).unwrap().2;
+    assert!(of("v").is_plain());
+    assert_eq!(of("v").destruction, Some(StaticDestruction::Registered));
+    assert_eq!(of("w").plain.name(), "overflow");
+    assert_eq!(of("w").destruction, Some(StaticDestruction::Registered));
+}
+
+/// A constant that is read must have its initializer on its first
+/// declaration, and before the point where the reader is first
+/// instantiated.
+#[test]
+fn a_constant_defined_later() {
+    for (src, name, want) in [
+        // Only the definition comes later. g++ makes `a` dynamic.
+        (
+            "extern const int k; int a = k; extern const int k = 7;",
+            "a",
+            "depends_on_later_constant",
+        ),
+        (
+            "extern const int k; template <class T> struct X { static int m; };\n\
+             template <class T> int X<T>::m = k;\nint *use() { return &X<int>::m; }\n\
+             extern const int k = 7;",
+            "m",
+            "depends_on_later_constant",
+        ),
+        // The definition comes first, and is still not the first
+        // declaration: no promise.
+        ("extern const int k; extern const int k = 7; int a = k;", "a", "other"),
+        (
+            "extern const int k; template <class T> struct X { static int m; };\n\
+             template <class T> int X<T>::m = k;\nextern const int k = 7;\n\
+             int *use() { return &X<int>::m; }",
+            "m",
+            "other",
+        ),
+        ("struct K { static const int n; }; const int K::n = 8; int a = K::n;", "a", "other"),
+        (
+            "template <class T> struct K { static const int n; };\n\
+             template <class T> const int K<T>::n = 8; int a = K<int>::n;",
+            "a",
+            "other",
+        ),
+        // Two definitions on the way, the first one later.
+        (
+            "extern const int k; const int c = k; int a = c; extern const int k = 7;",
+            "a",
+            "depends_on_later_constant",
+        ),
+        // On its first declaration.
+        ("extern const int k = 7; int a = k;", "a", "yes"),
+        ("template <class T> struct K { static const int n = 8; }; int a = K<int>::n;", "a", "yes"),
+        ("template <class T> constexpr T c = 8; int a = c<int>;", "a", "yes"),
+        (
+            "template <class T> extern const T c; template <class T> const T c = 8; int a = c<int>;",
+            "a",
+            "other",
+        ),
+    ] {
+        for level in LEVELS {
+            assert_eq!(word(src, &["-std=c++20", level], name), want, "{level} {src}");
+        }
+    }
+}
+
+/// The class that declares the constant is completed only after the point
+/// where the variable is first instantiated. clang takes the end of the
+/// unit as another point of instantiation ([temp.point]/7) and emits static
+/// data; every g++ rejects these programs.
+#[test]
+fn a_constant_first_declared_later() {
+    let head = "template <class U> struct X { static int m; };\n\
+                template <class U> int X<U>::m = U::k;\n";
+    let first = "int *early() { return &X<T>::m; }\n";
+    let class = "struct T { static const int k = 7; };\n";
+    let late = format!("struct T;\n{head}{first}{class}");
+    let early = format!("struct T;\n{head}{class}{first}");
+    for level in LEVELS {
+        assert_eq!(word(&late, &["-std=c++20", level], "m"), "depends_on_later_constant");
+        assert_eq!(word(&early, &["-std=c++20", level], "m"), "yes");
+    }
+}
+
+/// The address of a function that a resolver chooses at load time, or that
+/// can be null, is off the list; the function of one `target` is on it.
+#[test]
+fn addresses_chosen_at_load_time() {
+    let src = "extern \"C\" {\nint impl(); typedef int (*fp)(); static fp pick() { return impl; }\n\
+               int resolved() __attribute__((ifunc(\"pick\")));\n}\n\
+               __attribute__((target(\"default\"))) int versions() { return 0; }\n\
+               __attribute__((target(\"sse4.2\"))) int versions() { return 1; }\n\
+               __attribute__((target_clones(\"avx2\", \"default\"))) int clones() { return 2; }\n\
+               __attribute__((target(\"avx2\"))) int one_target();\n\
+               int imported() __attribute__((weak_import));\n\
+               int (*a)() = resolved; int (*b)() = versions; int (*c)() = clones;\n\
+               int (*d)() = imported; int (*e)() = one_target;\n";
+    for level in LEVELS {
+        let args = ["-std=c++20", "--target=x86_64-linux-gnu", level];
+        for (name, want) in
+            [("a", "other"), ("b", "other"), ("c", "other"), ("d", "other"), ("e", "yes")]
+        {
+            assert_eq!(word(src, &args, name), want, "{name}");
+        }
+    }
+}
+
+/// A table of objects whose constructor asks whether it is evaluated as a
+/// constant, like `std::string_view` from C++17 on: g++ 13 and 14 fill
+/// `tab` at program start and every other compiler folds it. A constructor
+/// is off the list, so the forms that all of them fold (a single object, a
+/// `constexpr` table) get no promise either.
+#[test]
+fn a_table_that_one_compiler_fills_at_start_up() {
+    let src = "struct View {\n  const char *p; unsigned long n;\n\
+               static constexpr unsigned long length(const char *s) {\n\
+                 if (!__builtin_is_constant_evaluated()) return __builtin_strlen(s);\n\
+                 unsigned long n = 0; while (s[n]) ++n; return n; }\n\
+               constexpr View(const char *s) : p(s), n(length(s)) {}\n\
+               constexpr unsigned long size() const { return n; } };\n\
+               extern const View tab[2];\n\
+               template <class T> struct X { static int m; };\n\
+               template <class T> int X<T>::m = (int)tab[0].size() + 1;\n\
+               const View tab[2] = {\"ab\", \"c\"};\n\
+               extern const View one; const View one = \"ab\";\n\
+               constexpr View constant_table[2] = {\"ab\", \"c\"};\n\
+               template <class T> struct Text { static char value[4]; };\n\
+               template <class T> char Text<T>::value[4] = \"\";\n\
+               const void *use[] = {&X<int>::m, Text<int>::value};\n";
+    for level in LEVELS {
+        let got = facts_of(src, &["-std=c++17", level]);
+        let of = |name: &str| {
+            let f = got.iter().find(|f| f.1 == name).unwrap_or_else(|| panic!("{name}: {got:?}")).2;
+            (f.init, f.plain.name())
+        };
+        for name in ["tab", "one", "constant_table", "value"] {
+            assert_eq!(of(name), (StaticInit::Constant, "other"), "{name}");
+        }
+        assert_eq!(of("m").1, "other");
+    }
+}
+
+/// Programs whose constants some compiler starts at run time, because it
+/// keeps the failure of an evaluation made before a definition was seen
+/// (WP-5804, tests/late_definition_init), or evaluates less deeply: in all
+/// of them only what those constants read is plain.
+#[test]
+fn constants_started_by_some_compiler() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/late_definition_init");
+    let mut programs = 0;
+    for f in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()) {
+        let name = f.file_name().unwrap().to_str().unwrap();
+        if !(name.contains("late_const_") || name.contains("i3_nested_")) {
+            continue;
+        }
+        programs += 1;
+        let got = facts(&["-std=c++20", f.to_str().unwrap()]);
+        let plain = |f: &(u32, String, StaticInitFact)| f.2.is_plain();
+        let m: Vec<_> = got.iter().filter(|f| ["m", "q", "k"].contains(&&*f.1)).collect();
+        assert!(!m.is_empty() && !m.into_iter().any(plain), "{name}: {got:?}");
+    }
+    assert!(programs >= 20, "{programs}");
+    let deep = "constexpr int late(int);\n\
+                constexpr int f(int n) { return n ? f(n - 1) + 1 : 0; }\n\
+                int v = __builtin_constant_p(late(1)) ? 1 : f(600);\n\
+                constexpr int late(int i) { return i; }\n";
+    assert_eq!(word(deep, &["-std=c++20"], "v"), "other");
+}
+
+/// Another verdict than `constant` has a reason too, never `yes`.
+#[test]
+fn reasons_of_other_verdicts() {
+    let src = "int f(); int dynamic = f();\nint ob; long early = (long)&ob;\n\
+               int over = 1 + 2147483647;\nconstexpr int later(); int folds = later();\n\
+               constexpr int later() { return 1; }\nint gone = undeclared;\n";
+    let got = facts_of(src, &["-std=c++20", "-ferror-limit=0"]);
+    let of = |name: &str| got.iter().find(|f| f.1 == name).map(|f| (f.2.init, f.2.plain.name()));
+    assert_eq!(of("dynamic"), Some((StaticInit::Dynamic, "other")));
+    assert_eq!(of("early"), Some((StaticInit::EarlyStatic, "other")));
+    assert_eq!(of("over"), Some((StaticInit::Dynamic, "overflow")));
+    assert_eq!(of("folds"), Some((StaticInit::Dynamic, "other")));
+    assert!(of("gone").is_none_or(|x| x.1 == "other"));
+}
+
+/// The walk has a nesting limit; beyond it there is no promise.
+#[test]
+fn nesting_limit() {
+    let nested = |n: usize| format!("int a = {}7{};", "(".repeat(n), ")".repeat(n));
+    let arrays = |n: usize| {
+        let list = |x: &str| format!("{}{x}{}", "{".repeat(n), "}".repeat(n));
+        format!("int a{} = {};", "[1]".repeat(n), list("7"))
+    };
+    for level in LEVELS {
+        let args = ["-std=c++20", level];
+        assert_eq!(word(&nested(255), &args, "a"), "yes");
+        assert_eq!(word(&nested(256), &args, "a"), "other");
+        assert_eq!(word(&arrays(100), &args, "a"), "yes");
+    }
+}
+
+/// A chain of constants has no length limit, and each answer is that of its
+/// own walk, whichever variable is asked first.
+#[test]
+fn chains_of_constants() {
+    let chain = |first: &str| {
+        let mut s = format!("constexpr int k0 = {first};\n");
+        for i in 1..2000 {
+            s += &format!("constexpr int k{i} = k{} + 0;\n", i - 1);
+        }
+        // Declared before the chain, so walked first.
+        format!("struct Late {{ static int m; }};\n{s}int Late::m = k1999;\n")
+    };
+    for (first, want) in [("7", "yes"), ("7 < 8", "other")] {
+        let got = facts_of(&chain(first), &["-std=c++20"]);
+        assert_eq!(got.len(), 2001, "{:?}", got.last());
+        for (_, name, f) in got {
+            assert_eq!(f.plain.name(), want, "{name}");
+        }
+    }
+}
+
+/// With the option off nothing is recorded.
+#[test]
+fn off_by_default() {
+    let cl = ["-fsyntax-only", "-std=c++20", &path("plain.cpp")].map(str::to_owned);
+    let n = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| {
+        fe.ast.decls.ids().filter(|&d| fe.ast.static_init_fact(d).is_some()).count()
+    });
+    assert_eq!(n.unwrap().value, Some(0));
+}
+
+/// The names and words, without the lines.
+fn words(facts: Vec<(u32, String, StaticInitFact)>) -> Vec<String> {
+    facts.into_iter().map(|(_, n, f)| format!("{n} {:?}", (f.init, f.plain.name()))).collect()
+}
+
+/// The answers are computed by the unit that asks: a header read as text
+/// or as a module's interface, replayed or from its declaration image, gives
+/// the same ones. Nothing is stored in the module file. The precompiled
+/// header is `pch_snapshot::tests::static_plain_survives_real_pch_restore`.
+#[test]
+fn same_through_module_and_image() {
+    let dir = scratch::scratch("static_init_plain_import");
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let kiln = |args: &[&str]| {
+        let exe = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        let o = std::process::Command::new(exe).args(args).output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{args:?}: {err}");
+        err
+    };
+    let (interface, pcm, user) = (file("M.cppm"), file("M.pcm"), file("user.cpp"));
+    let body = std::fs::read_to_string(path("carried.h")).unwrap();
+    // One declaration a line; a member is exported with its class.
+    let line = |l: &str| {
+        let export = !l.starts_with("//") && !l.contains("X<T>::");
+        format!("{}{l}\n", if export { "export " } else { "" })
+    };
+    let body: String = body.lines().map(line).collect();
+    let use_ = std::fs::read_to_string(path("carried.cpp")).unwrap();
+    std::fs::write(&interface, format!("export module M;\n{body}")).unwrap();
+    std::fs::write(&user, format!("import M;\n{use_}")).unwrap();
+    for level in LEVELS {
+        let base = ["-std=c++20", level, "-w"];
+        let with = |more: &[&str]| facts(&[&base[..], more].concat());
+        let text = words(with(&["-include", &path("carried.h"), &path("carried.cpp")]));
+        assert!(text.iter().any(|w| w == "m (Constant, \"yes\")"), "{text:?}");
+        assert!(text.iter().any(|w| w == "v (EarlyStatic, \"non_finite\")"), "{text:?}");
+        assert!(text.iter().any(|w| w == "bad (Dynamic, \"overflow\")"), "{text:?}");
+        assert!(text.iter().any(|w| w == "o (Constant, \"builtin_call\")"), "{text:?}");
+        // A module file has facts of its own only where the importer's
+        // copies are definitions: compare by name.
+        let by_name = |w: Vec<String>| w.into_iter().collect::<BTreeSet<_>>();
+        let import = format!("-fmodule-file=M={pcm}");
+        for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+            let make = ["-x", "c++-module", "--precompile", &interface, "-o", &pcm, image];
+            kiln(&[&base[..], &make].concat());
+            // The image is there, and the importer reads it.
+            let on = image == "-fkiln-bmi-image";
+            let capsule = kiln_pp::bmi::read_file(Path::new(&pcm)).unwrap();
+            assert_eq!(capsule.section(kiln_pp::bmi::SECTION_IMAGE).is_some(), on);
+            let read = ["-v", "-fsyntax-only", image, &import, &user];
+            let err = kiln(&[&base[..], &read].concat());
+            assert_eq!(err.contains("imported 'M' from its declaration image"), on, "{err}");
+            let got = by_name(words(with(&[image, &import, &user])));
+            assert_eq!(got, by_name(text.clone()), "{image}");
+        }
+    }
+}

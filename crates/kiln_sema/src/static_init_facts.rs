@@ -18,7 +18,9 @@ use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{ExprKind, StorageDuration};
 use kiln_ast::modules::UnitKind;
-use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
+use kiln_ast::static_init::{
+    NotEvaluatedWhy, NotPlain, StaticDestruction, StaticInit, StaticInitFact, StaticPlain,
+};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::TypeView;
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
@@ -27,6 +29,7 @@ use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 use crate::modules::ModulePhase;
+use crate::static_init_plain::PlainMemo;
 
 /// Where clang emits a variable ([`Sema::emission`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -51,6 +54,16 @@ pub(crate) struct OpenNamespaces {
     /// The variables declared in them whose initialization is settled at
     /// the end of the outermost one (spec/ast.md §25.1, WP-5584).
     unemitted: Vec<DeclId>,
+}
+
+/// A fact without [`StaticInitFact::plain`].
+fn fact(init: StaticInit, destruction: Option<StaticDestruction>) -> StaticInitFact {
+    StaticInitFact { init, destruction, plain: StaticPlain::No(NotPlain::Other) }
+}
+
+/// The fact of a variable whose initialization was not decided.
+fn undecided(why: NotEvaluatedWhy) -> StaticInitFact {
+    fact(StaticInit::NotEvaluated(why), None)
 }
 
 impl Sema<'_, '_> {
@@ -81,12 +94,13 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut done = FxHashSet::default();
+        let mut plain = PlainMemo::default();
         for d in candidates {
             if !self.static_init_eligible(d) || !done.insert(self.ast.first(d)) {
                 continue;
             }
             self.push_explicit_reader(d);
-            self.record_static_init_fact(d, fp_env);
+            self.record_static_init_fact(d, fp_env, &mut plain);
             self.pop_explicit_reader();
         }
     }
@@ -379,7 +393,7 @@ impl Sema<'_, '_> {
 
     /// Records the fact of definition `d` on the declaration holding its
     /// initializer (else on `d`).
-    fn record_static_init_fact(&mut self, d: DeclId, fp_env: bool) {
+    fn record_static_init_fact(&mut self, d: DeclId, fp_env: bool, plain: &mut PlainMemo) {
         let holder = std::iter::once(d)
             .chain(self.ast.redecls_of(d))
             .find(|&r| self.ast.decls.var(r).is_some_and(|v| v.init.is_some()))
@@ -387,27 +401,29 @@ impl Sema<'_, '_> {
         let init = self.ast.decls.var(holder).and_then(|v| v.init);
         let ty = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
         let invalid = [d, holder].iter().any(|&x| self.ast.decls.get(x).has(DeclFlags::INVALID));
-        let fact = if invalid {
-            StaticInitFact {
-                init: StaticInit::NotEvaluated(NotEvaluatedWhy::Invalid),
-                destruction: None,
-            }
+        let (mut fact, value) = if invalid {
+            (undecided(NotEvaluatedWhy::Invalid), None)
         } else {
             match init {
                 Some(e) if self.expr_is_value_dependent(e) => return,
                 Some(e) => self.static_init_fact_of(d, holder, e, ty, fp_env),
                 // Zero-initialization only ([basic.start.static]/2).
-                None => StaticInitFact {
-                    init: StaticInit::Constant,
-                    destruction: Some(self.static_destruction(holder, ty, None, true)),
-                },
+                None => {
+                    let destruction = Some(self.static_destruction(holder, ty, None, true));
+                    (fact(StaticInit::Constant, destruction), None)
+                }
             }
         };
+        // An initializer that was not evaluated has no reason of its own.
+        if !matches!(fact.init, StaticInit::NotEvaluated(_)) {
+            fact.plain = self.static_plain(holder, fact.init, value, plain);
+        }
         self.ast.decls.set_static_init_fact(holder, fact);
     }
 
     /// The fact of variable `d` (definition) whose initializer `e` is held
-    /// by `holder`.
+    /// by `holder`, without [`StaticInitFact::plain`], and the constant or
+    /// folded value of `e`.
     fn static_init_fact_of(
         &mut self,
         d: DeclId,
@@ -415,9 +431,8 @@ impl Sema<'_, '_> {
         e: ExprId,
         ty: QualType,
         fp_env: bool,
-    ) -> StaticInitFact {
-        let not_evaluated =
-            |why| StaticInitFact { init: StaticInit::NotEvaluated(why), destruction: None };
+    ) -> (StaticInitFact, Option<ConstValueId>) {
+        let not_evaluated = |why| (undecided(why), None);
         if self.has_errors_in(e) {
             return not_evaluated(NotEvaluatedWhy::InitErrors);
         }
@@ -468,7 +483,7 @@ impl Sema<'_, '_> {
             // A trivial default constructor does nothing: the object is
             // zero-initialized ([basic.start.static]/2).
             _ if trivial => (StaticInit::Constant, None),
-            StaticInitEval::Folded(_) => (StaticInit::EarlyStatic, None),
+            StaticInitEval::Folded(v) => (StaticInit::EarlyStatic, Some(v)),
             StaticInitEval::NotConstant(k) => match k {
                 FailKind::StepLimit => return not_evaluated(NotEvaluatedWhy::StepLimit),
                 FailKind::DepthLimit => return not_evaluated(NotEvaluatedWhy::DepthLimit),
@@ -488,9 +503,10 @@ impl Sema<'_, '_> {
         } else {
             // As codegen: the destruction is manifestly constant-evaluated
             // when the variable is constant-initialized.
-            self.static_destruction(holder, ty, value, value.is_some())
+            let constant = value.filter(|_| init == StaticInit::Constant);
+            self.static_destruction(holder, ty, constant, constant.is_some())
         };
-        StaticInitFact { init, destruction: Some(destruction) }
+        (fact(init, Some(destruction)), value)
     }
 
     /// The destruction kind of variable `v` of type `ty` whose initializer
