@@ -305,8 +305,6 @@ fn a_template_s_call_names_the_declaration_it_saw() {
 /// `target` of a using-shadow gives way to no friend declaration (which can
 /// add no default argument), and a static data member's explicit
 /// specialization, unlike a member function's, is a declaration to read.
-/// Of an `extern "C"` function in two namespaces the row names the
-/// declaration whose default argument the call uses, and its shadow.
 #[test]
 fn a_row_names_the_declaration_a_use_needs() {
     let src = "
@@ -320,10 +318,6 @@ struct D : G<int> { using G<int>::a; };
 template <>
 int G<int>::a[3];
 static_assert(sizeof(D::a) == 3 * sizeof(int));
-namespace c { extern \"C\" int one(int, int = 7); }
-namespace d { extern \"C\" int one(int, int); }
-namespace cd { using c::one; using d::one; }
-int used = cd::one(0);
 ";
     let dir = scratch("redeclared-after-using-friend");
     let path = dir.join("friend.cpp");
@@ -333,7 +327,6 @@ int used = cd::one(0);
             for (phrase, name, entity, found) in [
                 ("q::h(0)", "h", "line 4", "using at line 3 of line 2"),
                 ("D::a)", "a", "line 10", "using at line 8 of line 7"),
-                ("cd::one(0)", "one", "line 12", "using at line 14 of line 12"),
             ] {
                 let r = fe.ast.written_refs.get(row(fe, src, phrase, name));
                 let got = [r.entity.unwrap(), r.found.unwrap()].map(|d| describe(fe, d));

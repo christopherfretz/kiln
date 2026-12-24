@@ -3334,17 +3334,6 @@ impl Sema<'_, '_> {
         qual: Option<DeclId>,
         name: DeclName,
     ) -> Option<crate::lookup::Found> {
-        self.current_member_lookup_class(bt, arrow, qual, name).map(|(_, found)| found)
-    }
-
-    /// [`Self::current_member_lookup`] with the class of the object.
-    pub(crate) fn current_member_lookup_class(
-        &self,
-        bt: QualType,
-        arrow: bool,
-        qual: Option<DeclId>,
-        name: DeclName,
-    ) -> Option<(DeclId, crate::lookup::Found)> {
         let obj = if arrow {
             self.pointee_sugared(bt).filter(|_| self.ast.types.is_pointer(bt))
         } else {
@@ -3353,7 +3342,7 @@ impl Sema<'_, '_> {
         let obj = obj?;
         let rec =
             self.ast.types.as_record(obj).or_else(|| self.friend_current_instantiation(obj))?;
-        Some((rec, self.member_lookup_in_record(rec, qual, name)))
+        Some(self.member_lookup_in_record(rec, qual, name))
     }
 
     fn current_instantiation_member_lookup(

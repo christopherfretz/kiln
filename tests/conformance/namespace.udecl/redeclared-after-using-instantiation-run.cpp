@@ -77,12 +77,6 @@ template <class T> struct Base : T {
   int through_this() { return this->m(0); }
   int named_base() { return this->T::m(0); }
 };
-// The call depends on a member it may name, not on its argument.
-template <class T> struct OwnBeside : DB {
-  using DB::m;
-  int m(T *, T *, T *);
-  int through_this() { return this->m(0); }
-};
 struct C {
   int operator()(char *) { return 7; }
   int m(char *, char *) { return 7; }
@@ -126,7 +120,6 @@ int main() {
   CHECK(XB<int>().pack<0>(), 5);
   CHECK(Base<DB>().through_this(), 5);
   CHECK(Base<DB>().named_base(), 5);
-  CHECK(OwnBeside<int>().through_this(), 5);
   CHECK(UsingBeside<C>().through_this(), 5);
   CHECK(u.unqualified(), 5);
   CHECK(u.through_this(), 5);

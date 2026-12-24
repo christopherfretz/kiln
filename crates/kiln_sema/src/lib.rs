@@ -781,6 +781,9 @@ pub struct Sema<'a, 'sm> {
     /// formed again for an instantiation; taken by the next object
     /// completeness check ([`Sema::member_object`]).
     pub(crate) pattern_member_access: bool,
+    /// The call of a template's pattern that is being substituted
+    /// ([`Sema::newest_in_host_scope`]).
+    pub(crate) inst_call: std::cell::Cell<Option<lookup::InstCall>>,
     /// Of those, the ones made invalid by a member of incomplete type
     /// (clang's `Record->setInvalidDecl()` in `CheckFieldDecl`): a later
     /// use that needs them complete fails quietly (spec/sema.md §4.3).
@@ -1930,6 +1933,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             defining: Vec::new(),
             suspended_defining: Vec::new(),
             pattern_member_access: false,
+            inst_call: std::cell::Cell::new(None),
             invalid_defining: kiln_source::fx::FxHashSet::default(),
             enums: Vec::new(),
             local_externs: Vec::new(),

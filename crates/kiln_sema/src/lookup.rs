@@ -14,8 +14,9 @@ use kiln_ast::lookup::ClassLookupOptions;
 pub use kiln_ast::lookup::{LookupFlags, LookupKind, MemberAmbiguity, is_tag_kind, is_type_kind};
 use kiln_ast::names::DeclName;
 use kiln_ast::templates::SpecKind;
+use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{RefUdirPath, RouteSetId};
-use kiln_ast::{DeclId, QualType};
+use kiln_ast::{DeclId, NnsId, QualType};
 use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 
@@ -365,6 +366,19 @@ impl Found {
     }
 }
 
+/// A call (or the range of a range-based `for`) of a template's pattern
+/// that is being substituted (WP-5941).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InstCall {
+    /// How many instantiations were open: a nested one is not the call's.
+    depth: usize,
+    pattern: kiln_ast::ExprId,
+    /// Where it is written.
+    at: kiln_source::Loc,
+    /// Whether it depends on a template parameter, once asked.
+    dependent: Option<bool>,
+}
+
 impl Sema<'_, '_> {
     /// Interns `s`.
     pub fn intern(&self, s: &str) -> Symbol {
@@ -389,107 +403,217 @@ impl Sema<'_, '_> {
     #[allow(clippy::inline_always)]
     #[inline(always)]
     fn found_now(&self, mut filtered: kiln_ast::lookup::FilteredLookup) -> Found {
-        if filtered.decls != filtered.found || !filtered.also.is_empty() {
+        if filtered.decls != filtered.found {
             self.redirect_found(&mut filtered);
         }
-        let kiln_ast::lookup::FilteredLookup { decls, found, also: _ } = filtered;
+        let kiln_ast::lookup::FilteredLookup { decls, found } = filtered;
         Found { decls, found, ..Found::default() }
     }
 
     /// [`Self::found_now`] for a result with a using-declaration in it.
     #[inline(never)]
     fn redirect_found(&self, filtered: &mut kiln_ast::lookup::FilteredLookup) {
-        let kiln_ast::lookup::FilteredLookup { decls, found, also } = filtered;
-        for (d, &raw) in decls.iter_mut().zip(&*found) {
+        for (d, &raw) in filtered.decls.iter_mut().zip(&filtered.found) {
             if *d != raw {
                 *d = self.newest_in_host_scope(*d);
             }
         }
-        for &raw in &*also {
-            let target = self.ast.strip_shadow(raw);
-            let first = self.ast.first(target);
-            if let Some(i) = decls.iter().position(|&d| self.ast.first(d) == first) {
-                let d = if target == raw { target } else { self.newest_in_host_scope(target) };
-                if self.scope_has_more_defaults(d, decls[i]) {
-                    decls[i] = d;
-                    found[i] = raw;
-                }
-            }
-        }
     }
 
-    /// The newest visible declaration of `target`'s entity in the scope
-    /// `target` was declared in; `target` itself for anything but a
-    /// function or variable, and when there is none newer. What a
+    /// The newest visible declaration of `target`'s entity, `target` being
+    /// the one a using-declaration named; `target` itself for anything but
+    /// a function or variable, and when there is none newer. What a
     /// redeclaration adds (a default argument, an array bound, an
     /// alignment) holds from there on through every using-declaration that
     /// named an earlier declaration ([namespace.udecl]/9 note 4,
     /// [over.match.viable]/2.3, spec/sema-overload.md §7; WP-5941).
     ///
-    /// Passed over: a declaration of another scope, which has a set of
-    /// default arguments of its own ([dcl.fct.default]/4: one at block
-    /// scope, an `extern "C"` function's in another namespace); one the
-    /// current unit does not see, as for a name found directly; a friend
-    /// declaration, which can add no default argument
-    /// ([dcl.fct.default]/4) and is no member of the scope; an explicit
-    /// instantiation; a class template member function's explicit
+    /// `target` also when the entity is declared in more than one scope (an
+    /// `extern "C"` function's in two namespaces): each has a set of
+    /// default arguments of its own ([dcl.fct.default]/4). While a template
+    /// is instantiated, a function called by a call that does not depend on
+    /// the template's parameters is the newest one written before the call
+    /// ([temp.nondep]/1), and one named outside of a call is `target`.
+    ///
+    /// Passed over: a declaration at block scope; one the current unit does
+    /// not see, as for a name found directly; a friend declaration, which
+    /// can add no default argument and is no member of the scope; an
+    /// explicit instantiation; a class template member function's explicit
     /// specialization.
     #[inline(never)]
     pub(crate) fn newest_in_host_scope(&self, target: DeclId) -> DeclId {
-        self.newest_in_host_scope_among(target, |_| true)
-    }
-
-    /// [`Self::newest_in_host_scope`] of the declarations `seen` admits.
-    fn newest_in_host_scope_among(&self, target: DeclId, seen: impl Fn(DeclId) -> bool) -> DeclId {
-        if !matches!(self.kind_of(target), DeclKind::Function | DeclKind::CXXMethod | DeclKind::Var)
-            || self.ast.latest(target) == target
+        let kind = self.kind_of(target);
+        if !matches!(kind, DeclKind::Function | DeclKind::CXXMethod | DeclKind::Var)
+            || (self.ast.latest(target) == target && self.ast.prev(target).is_none())
         {
             return target;
         }
         // Its written declaration may add no default argument
         // ([temp.expl.spec]/19) and does not repeat the template's.
-        let first = self.ast.first(target);
         if self.ast.decls.function(target).is_some()
             && self
                 .ast
-                .member_spec_info(first)
+                .member_spec_info(self.ast.first(target))
                 .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
         {
             return target;
         }
+        let ordinary = |r: DeclId| {
+            !self.is_friend_redecl(r) && !self.ast.decls.get(r).misc().expl_inst_directive()
+        };
+        let elsewhere =
+            |r| !self.same_host_scope(r, target) && self.in_namespace_scope(r) && ordinary(r);
+        if kind != DeclKind::CXXMethod && self.ast.redecls_of(target).any(elsewhere) {
+            return target;
+        }
+        let before = if kind == DeclKind::Var || self.inst.stack.is_empty() {
+            None
+        } else {
+            match self.instantiated_call() {
+                Some((_, true)) => None,
+                Some((at, false)) => Some(at),
+                None => return target,
+            }
+        };
         self.ast
             .redecls_of(target)
-            .take_while(|&r| r != target)
             .find(|&r| {
-                self.same_host_scope(r, target)
-                    && !self.is_friend_redecl(r)
-                    && !self.ast.decls.get(r).misc().expl_inst_directive()
-                    && self.module_visible(r)
-                    && self.member_unit_visible(r)
-                    && seen(r)
+                r == target && before.is_none()
+                    || self.same_host_scope(r, target)
+                        && ordinary(r)
+                        && self.module_visible(r)
+                        && self.member_unit_visible(r)
+                        && before.is_none_or(|at| self.written_before(r, at))
             })
             .unwrap_or(target)
     }
 
-    /// Whether a call takes its default arguments from `d` rather than
-    /// from `than`, two declarations of one function that a lookup found
-    /// in different scopes (an `extern "C"` function's in two namespaces,
-    /// [dcl.fct.default]/4; WP-5941): the one that needs fewer arguments,
-    /// and of two alike the newer one, whatever the order they were found
-    /// in. Both are the newest of their scope, so each holds all default
-    /// arguments of its scope; these always reach to the last parameter,
-    /// so the longer list has every parameter the shorter one has.
-    #[inline(never)]
-    pub(crate) fn scope_has_more_defaults(&self, d: DeclId, than: DeclId) -> bool {
-        if d == than {
+    /// The state while the pattern's call `pattern`, written at `at`, is
+    /// substituted.
+    pub(crate) fn enter_inst_call(
+        &self,
+        pattern: kiln_ast::ExprId,
+        at: kiln_source::Loc,
+    ) -> Option<InstCall> {
+        let depth = self.inst.stack.len();
+        self.inst_call.replace(Some(InstCall { depth, pattern, at, dependent: None }))
+    }
+
+    /// Whether the declaration `d` precedes the place `at` of the template
+    /// being instantiated.
+    fn written_before(&self, d: DeclId, at: kiln_source::Loc) -> bool {
+        let mt = &self.ast.modules;
+        let unit =
+            self.inst.stack.frames.last().map_or(0, |f| mt.owner(self.ast.first(f.template)).unit);
+        if mt.owner(d).unit == unit {
+            let loc = self.ast.decls.get(d).loc();
+            crate::templ::written::token_cmp(self.diags.sm(), loc, at).is_lt()
+        } else {
+            // An import precedes the main file's templates.
+            unit == 0
+        }
+    }
+
+    /// The call of a template that is being instantiated here: where it is
+    /// written, and whether it depends on a template parameter.
+    fn instantiated_call(&self) -> Option<(kiln_source::Loc, bool)> {
+        let mut c = self.inst_call.get().filter(|c| c.depth == self.inst.stack.len())?;
+        let dependent = c.dependent.unwrap_or_else(|| {
+            // The test looks names up itself.
+            self.inst_call.set(None);
+            self.call_depends(c.pattern, 0)
+        });
+        c.dependent = Some(dependent);
+        self.inst_call.set(Some(c));
+        Some((c.at, dependent))
+    }
+
+    /// Whether what the pattern's expression `e` calls or names depends on
+    /// a template parameter ([temp.dep]), rather than on the current
+    /// instantiation alone (`this->m(0)` with `m` of a non-dependent
+    /// base). False when in doubt.
+    fn call_depends(&self, e: kiln_ast::ExprId, level: u32) -> bool {
+        use kiln_ast::expr::ExprKind;
+        let ex = &self.ast.exprs;
+        let n = ex.get(e);
+        if level > 64 || !self.expr_is_type_dependent(e) {
             return false;
         }
-        match self.fn_min_args(d).cmp(&self.fn_min_args(than)) {
-            std::cmp::Ordering::Less => true,
-            std::cmp::Ordering::Equal => {
-                self.ast.redecls_of(d).find(|&r| r == d || r == than) == Some(d)
+        let unresolved =
+            |ds: &[DeclId]| ds.iter().any(|&d| self.kind_of(d) == DeclKind::UnresolvedUsingValue);
+        let nns = self.ast.templates.expr_nns.get(e).copied();
+        match n.kind() {
+            ExprKind::PackExpansionExpr => true,
+            ExprKind::DependentScopeDeclRefExpr => nns.is_some_and(|q| self.nns_of_parameter(q)),
+            ExprKind::UnresolvedLookupExpr => unresolved(&self.ast.unresolved_decls(e)),
+            ExprKind::CXXDependentScopeMemberExpr => {
+                // None: an implicit `this`.
+                let base = <kiln_ast::ExprId as kiln_ast::RawId>::from_raw(n.a());
+                let arrow = n.aux() & 1 != 0;
+                let object = base.map(|b| self.ety(b));
+                let class =
+                    object.and_then(|t| if arrow { self.ast.types.pointee(t) } else { Some(t) });
+                if nns.is_some_and(|q| self.nns_of_parameter(q))
+                    || class.is_some_and(|t| self.type_of_parameter(t))
+                    || base.is_some_and(|b| self.call_depends(b, level + 1))
+                {
+                    return true;
+                }
+                let known = self.ast.dependent_member_found(e);
+                if !known.is_empty() {
+                    return unresolved(&known);
+                }
+                let Some(object) = object else { return false };
+                let qual = match nns {
+                    Some(q) => match self.nns_last_context(q) {
+                        Some(c) => Some(c),
+                        None => return false,
+                    },
+                    None => None,
+                };
+                let name = self.ast.dependent_member_name(e);
+                self.current_member_lookup(object, arrow, qual, name)
+                    .is_some_and(|f| f.decls.is_empty() || unresolved(&f.decls))
             }
-            std::cmp::Ordering::Greater => false,
+            _ if self.type_of_parameter(self.ety(e)) => true,
+            _ => {
+                ex.children(e, &self.ast.lists).into_iter().any(|c| self.call_depends(c, level + 1))
+            }
+        }
+    }
+
+    /// Whether `t` is a template parameter, a member of one, or built from
+    /// one by `*`, `&` or `[]`.
+    fn type_of_parameter(&self, t: QualType) -> bool {
+        use kiln_ast::types::TypeView;
+        let mut t = self.ast.types.canonical(t);
+        for _ in 0..64 {
+            t = match self.ast.types.view(t.ty()) {
+                TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { .. } => {
+                    return true;
+                }
+                TypeView::DependentName { nns, .. }
+                | TypeView::DependentTemplateSpecialization { nns, .. } => {
+                    return self.nns_of_parameter(nns);
+                }
+                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => p,
+                TypeView::IncompleteArray(p) => p,
+                TypeView::DependentSizedArray { elem, .. } => elem,
+                _ => return false,
+            };
+        }
+        false
+    }
+
+    /// Whether the qualifier `q` begins with a template parameter (`T::`,
+    /// `T::type::`).
+    fn nns_of_parameter(&self, mut q: NnsId) -> bool {
+        loop {
+            match self.ast.types.nns_view(q) {
+                Nns::Identifier { prefix: Some(p), .. } => q = p,
+                Nns::Type { ty, .. } => return self.type_of_parameter(ty),
+                _ => return false,
+            }
         }
     }
 
@@ -500,69 +624,6 @@ impl Sema<'_, '_> {
             Some(self.ast.primary_context(self.ast.redecl_context(c)))
         };
         scope(a) == scope(b)
-    }
-
-    /// Whether the overloaded member access `e` has a function whose
-    /// using-declaration named an older declaration than the one in its
-    /// set.
-    pub(crate) fn redeclared_since(&self, e: kiln_ast::ExprId) -> bool {
-        self.ast.exprs.get(e).ty() == QualType::OVERLOAD
-            && self.ovl.members.get(&e).is_some_and(|set| {
-                set.decls.iter().zip(&set.found).any(|(&d, &raw)| {
-                    let target = self.ast.strip_shadow(raw);
-                    target != raw && target != d
-                })
-            })
-    }
-
-    /// Puts the functions of `decls` that were found through a
-    /// using-declaration (`found`) back to what a template's definition
-    /// saw, for a call whose function `chosen` was selected there
-    /// ([temp.nondep]/1, WP-5941): `chosen` itself, and for the others the
-    /// declaration the using-declaration named. That one may lack default
-    /// arguments the definition saw; a candidate that lost there is not
-    /// viable or loses again without them.
-    pub(crate) fn as_at_definition(&self, decls: &mut [DeclId], found: &[DeclId], chosen: DeclId) {
-        let first = self.ast.first(chosen);
-        for (d, &raw) in decls.iter_mut().zip(found) {
-            let target = self.ast.strip_shadow(raw);
-            if target != raw {
-                *d = if self.ast.first(*d) == first { chosen } else { target };
-            }
-        }
-    }
-
-    /// [`Self::as_at_definition`] for a call at `at` that the definition
-    /// left to the instantiation although it does not depend on the
-    /// template's parameters (`this->m(0)` in the class template `class`,
-    /// `m` a member of a non-dependent base): the newest declaration that
-    /// precedes `at`. In a module that is another one than the template's
-    /// this is the declaration the using-declaration named.
-    pub(crate) fn as_seen_at(
-        &self,
-        decls: &mut [DeclId],
-        found: &[DeclId],
-        class: DeclId,
-        at: kiln_source::Loc,
-    ) {
-        let mt = &self.ast.modules;
-        let unit = mt.owner(class).unit;
-        let sm = self.diags.sm();
-        for (d, &raw) in decls.iter_mut().zip(found) {
-            let target = self.ast.strip_shadow(raw);
-            if target != raw && *d != target {
-                *d = self.newest_in_host_scope_among(target, |r| {
-                    let of = mt.owner(r).unit;
-                    if of == unit {
-                        let loc = self.ast.decls.get(r).loc();
-                        crate::templ::written::token_cmp(sm, loc, at).is_lt()
-                    } else {
-                        // An import precedes the main file's templates.
-                        unit == 0
-                    }
-                });
-            }
-        }
     }
 
     /// Filters the results of one scope via [`kiln_ast::Ast::filter_lookup`].
@@ -1937,11 +1998,7 @@ impl Sema<'_, '_> {
         // finds nothing read it too (a choice that brought the name in
         // would hide the outer declaration).
         self.note_base_choice_reads(&res.through);
-        let filtered = kiln_ast::lookup::FilteredLookup {
-            decls: res.decls,
-            found: res.found,
-            also: Vec::new(),
-        };
+        let filtered = kiln_ast::lookup::FilteredLookup { decls: res.decls, found: res.found };
         Found { naming: res.naming, ambiguity: res.ambiguity, ..self.found_now(filtered) }
     }
 

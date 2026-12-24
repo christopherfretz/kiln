@@ -956,18 +956,7 @@ impl Substituter<'_, '_, '_> {
                 .begin
                 .is_none()
                 .then(|| self.sema.ast.written_refs.stmt_pattern_origin(s).unwrap_or(s));
-            let selected = [d.begin, d.end].map(|v| {
-                let mut call = self.sema.ignore_implicit(self.sema.ast.decls.var(v?)?.init?);
-                // Before C++17 a class iterator is copied from the call.
-                if let Some(x) = self.sema.ast.elidable_copy_source(call) {
-                    call = self.sema.ignore_implicit(x);
-                }
-                matches!(
-                    self.sema.ast.exprs.get(call).kind(),
-                    ExprKind::CallExpr | ExprKind::CXXMemberCallExpr
-                )
-                .then(|| self.sema.callee_decl(call))?
-            });
+            let saved_call = self.sema.enter_inst_call(range_init, d.colon);
             let head = self.sema.instantiate_for_range(
                 init,
                 range_name,
@@ -979,8 +968,8 @@ impl Substituter<'_, '_, '_> {
                 depth,
                 oper_set,
                 pattern_stmt,
-                selected,
             );
+            self.sema.inst_call.set(saved_call);
             self.remap_binding_pack(lv);
             self.note_active_fn_local(v);
             self.sema.act_on_start_loop();

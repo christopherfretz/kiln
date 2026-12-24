@@ -158,9 +158,6 @@ pub(crate) enum OperCands {
     One(OperCandidate),
     /// None (a resolved expression that selected a member function).
     None,
-    /// None: a resolved `()` or `[]` that selected this member function
-    /// ([`Sema::as_at_definition`]).
-    Member(DeclId),
 }
 
 impl OperCands {
@@ -169,7 +166,7 @@ impl OperCands {
         match self {
             OperCands::Set(id) => ast.templates.oper_lookups.candidates(*id),
             OperCands::One(c) => std::slice::from_ref(c),
-            OperCands::None | OperCands::Member(_) => &[],
+            OperCands::None => &[],
         }
     }
 }
@@ -385,12 +382,6 @@ impl Sema<'_, '_> {
         Some((OperCands::One(OperCandidate { decl: d, found: d }), false))
     }
 
-    /// [`Sema::oper_rebuild_set`] for the call or subscript `e` of a class
-    /// object, whose candidates are all members or surrogates.
-    pub(crate) fn oper_rebuild_member(&self, e: ExprId) -> Option<OperRebuild> {
-        self.callee_decl(e).map(|d| (OperCands::Member(d), false))
-    }
-
     /// Keeps the candidate routes through using-directives of the
     /// unqualified lookups of operator `op` (`form`) built at `loc`
     /// ([over.match.oper]/3.2, spec/ast.md §18.16.7, WP-5417). `=` and
@@ -532,22 +523,18 @@ impl Sema<'_, '_> {
         // /3.1: member candidates of the first operand's class, then
         // the reversed and rewritten ones.
         if overloadable {
-            let chosen = match rebuilt {
-                Some((OperCands::Member(d), _)) => Some(d),
-                _ => None,
-            };
-            self.add_member_opers(&mut set, op, ops, Rewrite::None, chosen, loc);
+            self.add_member_opers(&mut set, op, ops, Rewrite::None, loc);
             // [over.call.object]/2: the surrogate call functions.
             if form == OperForm::Call {
                 self.add_surrogates(&mut set, a0);
             }
             if reversible && allows_reversed(op) {
-                self.add_member_opers(&mut set, op, ops, Rewrite::Reversed, None, loc);
+                self.add_member_opers(&mut set, op, ops, Rewrite::Reversed, loc);
             }
             if let Some(x) = extra {
-                self.add_member_opers(&mut set, x, ops, Rewrite::Different, None, loc);
+                self.add_member_opers(&mut set, x, ops, Rewrite::Different, loc);
                 if allows_reversed(x) {
-                    self.add_member_opers(&mut set, x, ops, Rewrite::DifferentReversed, None, loc);
+                    self.add_member_opers(&mut set, x, ops, Rewrite::DifferentReversed, loc);
                 }
             }
             // /3.2: argument-dependent lookup (not for `=`, `[]`, `()`;
@@ -1059,7 +1046,6 @@ impl Sema<'_, '_> {
         name: OO,
         ops: &[ExprId],
         rewrite: Rewrite,
-        chosen: Option<DeclId>,
         loc: Loc,
     ) {
         let reversed = rewrite.is_reversed();
@@ -1077,11 +1063,7 @@ impl Sema<'_, '_> {
             self.ensure_implicit(def, crate::class::SpecialKind::CopyAssign);
             self.ensure_implicit(def, crate::class::SpecialKind::MoveAssign);
         }
-        let mut found =
-            self.lookup_in_class_dn(def, DeclName::operator(name), LookupKind::Ordinary);
-        if let Some(m) = chosen {
-            self.as_at_definition(&mut found.decls, &found.found, m);
-        }
+        let found = self.lookup_in_class_dn(def, DeclName::operator(name), LookupKind::Ordinary);
         // An ambiguous lookup is diagnosed (clang's `~LookupResult`) and
         // its declarations still compete.
         self.diagnose_member_ambiguity(&found, DeclName::operator(name), loc);

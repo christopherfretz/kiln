@@ -116,9 +116,6 @@ struct Parts {
     /// Root pattern `CXXForRangeStmt` when instantiated (or rebuilt) from a
     /// dependent range-for (§18.15.2, WP-4786).
     pattern_stmt: Option<StmtId>,
-    /// The `begin` and `end` functions the definition of a template
-    /// selected for a non-dependent range ([temp.nondep]/1, WP-5941).
-    selected: [Option<DeclId>; 2],
 }
 
 impl Sema<'_, '_> {
@@ -286,7 +283,6 @@ impl Sema<'_, '_> {
             build: true,
             oper_set: None,
             pattern_stmt: None,
-            selected: [None; 2],
         };
         let name = self.intern(&format!("__range{depth}"));
         self.for_range_from_init(parts, range, name)
@@ -595,7 +591,6 @@ impl Sema<'_, '_> {
                 begin_var,
                 end_var,
                 colon,
-                parts.selected,
             );
             if let Status::NoViable(notes) = status {
                 if parts.build && bef == Bef::Begin {
@@ -778,15 +773,8 @@ impl Sema<'_, '_> {
         vars: (DeclId, DeclId),
         colon: Loc,
     ) -> bool {
-        let (status, bef, exprs, _) = self.build_non_array_range(
-            begin_range,
-            end_range,
-            range_ty,
-            vars.0,
-            vars.1,
-            colon,
-            [None; 2],
-        );
+        let (status, bef, exprs, _) =
+            self.build_non_array_range(begin_range, end_range, range_ty, vars.0, vars.1, colon);
         match status {
             Status::Success => exprs.is_some(),
             Status::NoViable(notes) => {
@@ -837,8 +825,8 @@ impl Sema<'_, '_> {
         let ((b, e), _) = self.discarding_pending_uses(|s| {
             s.capturing(|s| {
                 s.odr_implicit(|s| {
-                    let b = s.begin_end_call(Bef::Begin, false, None, range, colon).0;
-                    let e = s.begin_end_call(Bef::End, false, None, range, colon).0;
+                    let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
+                    let e = s.begin_end_call(Bef::End, false, range, colon).0;
                     (b, e)
                 })
             })
@@ -852,7 +840,6 @@ impl Sema<'_, '_> {
     /// status, the function the last attempt was for, and the
     /// expressions on success.
     #[allow(clippy::type_complexity, reason = "clang's out-parameters")]
-    #[allow(clippy::too_many_arguments)]
     fn build_non_array_range(
         &mut self,
         begin_range: ExprId,
@@ -861,7 +848,6 @@ impl Sema<'_, '_> {
         begin_var: DeclId,
         end_var: DeclId,
         colon: Loc,
-        selected: [Option<DeclId>; 2],
     ) -> (Status, Bef, Option<(ExprId, ExprId)>, bool) {
         let begin_sym = self.intern("begin");
         let end_sym = self.intern("end");
@@ -880,7 +866,7 @@ impl Sema<'_, '_> {
             }
             members = ((!b.decls.is_empty()).then_some(b), (!e.decls.is_empty()).then_some(e));
         }
-        let ctx = BeCtx { begin_range, end_range, begin_var, end_var, colon, selected };
+        let ctx = BeCtx { begin_range, end_range, begin_var, end_var, colon };
         match members {
             (Some(found), None) => {
                 let (st, bef, ex) = self.build_nonmember(&ctx, Bef::Begin, &found, range_ty);
@@ -971,9 +957,8 @@ impl Sema<'_, '_> {
             Bef::Begin => (ctx.begin_range, ctx.begin_var),
             Bef::End => (ctx.end_range, ctx.end_var),
         };
-        let chosen = ctx.selected[usize::from(bef.index())];
         let ((st, call), stash) =
-            self.capturing(|s| s.begin_end_call(bef, member, chosen, range, ctx.colon));
+            self.capturing(|s| s.begin_end_call(bef, member, range, ctx.colon));
         match st {
             Status::Success => self.release(stash, Vec::new()),
             Status::DiagnosticIssued => {
@@ -1013,12 +998,11 @@ impl Sema<'_, '_> {
         &mut self,
         bef: Bef,
         member: bool,
-        chosen: Option<DeclId>,
         range: ExprId,
         colon: Loc,
     ) -> (Status, Option<ExprId>) {
         let collecting = self.push_attempt_collector();
-        let res = self.begin_end_call_inner(bef, member, chosen, range, colon);
+        let res = self.begin_end_call_inner(bef, member, range, colon);
         let attempts = if collecting {
             self.pop_attempt_collector()
         } else {
@@ -1038,7 +1022,6 @@ impl Sema<'_, '_> {
         &mut self,
         bef: Bef,
         member: bool,
-        chosen: Option<DeclId>,
         range: ExprId,
         colon: Loc,
     ) -> (Status, Option<ExprId>) {
@@ -1047,12 +1030,6 @@ impl Sema<'_, '_> {
             let m = self.act_on_member(range, sym, colon, colon, false);
             if self.is_err_expr(m) {
                 return (Status::DiagnosticIssued, None);
-            }
-            if let Some(d) = chosen
-                && let Some(mut set) = self.ovl.members.remove(&m)
-            {
-                self.as_at_definition(&mut set.decls, &set.found, d);
-                self.ovl.members.insert(m, set);
             }
             let call = self.act_on_call(m, &[], colon, colon);
             if self.is_err_expr(call) {
@@ -1173,7 +1150,6 @@ impl Sema<'_, '_> {
                 build: false,
                 oper_set: parts.oper_set,
                 pattern_stmt: parts.pattern_stmt,
-                selected: [None; 2],
             };
             s.for_range_from_init_unchecked(retry, adjusted)
         });
@@ -1289,7 +1265,6 @@ impl Sema<'_, '_> {
         depth: usize,
         oper_set: Option<OperSetId>,
         pattern_stmt: Option<StmtId>,
-        selected: [Option<DeclId>; 2],
     ) -> Option<RangeForHead> {
         let parts = Parts {
             init,
@@ -1302,7 +1277,6 @@ impl Sema<'_, '_> {
             build: true,
             oper_set,
             pattern_stmt,
-            selected,
         };
         self.for_range_from_init(parts, range, range_name)
     }
@@ -1322,6 +1296,4 @@ struct BeCtx {
     begin_var: DeclId,
     end_var: DeclId,
     colon: Loc,
-    /// [`Parts::selected`].
-    selected: [Option<DeclId>; 2],
 }

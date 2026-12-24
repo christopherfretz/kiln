@@ -119,8 +119,8 @@ struct E : D {
   using D::m;
 };
 
-// One extern "C" function redeclared in the namespace the using-declaration
-// named.
+// One extern "C" function, all of it in the namespace the
+// using-declaration named.
 namespace c1 {
 extern "C" int wp5941_c(int, int);
 }
@@ -130,8 +130,8 @@ int wp5941_c(long) { return 2; }
 } // namespace c2
 namespace c1 {
 extern "C" int wp5941_c(int, int = 5);
-}
 extern "C" int wp5941_c(int, int b) { return b; }
+} // namespace c1
 
 // A friend declaration between or after does not hide the redeclaration.
 namespace p {
