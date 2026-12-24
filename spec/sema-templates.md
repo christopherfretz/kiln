@@ -7721,15 +7721,18 @@ specialization. So deduction and a written argument list have one answer.
 No constraint is rebuilt, and the atoms are the original's, those of a
 written guide of the same template, which [over.match.best.general]/2.5
 and /2.6 compare.
-The entry replaces all associated constraints of the guide, so it is made
-only where the class template's are all there are
+The entry replaces all associated constraints of the guide, so it is
+made only where the class template's are all there are
 (`Sema::only_class_constraints`). The guide keeps the constraints it is
-formed with, and so the wrong level, where any constructor or constructor
-template of the class template has a constraint of its own, or where a
-lambda-expression stands in the class template's constraint (WP-6258); a
-guide of an alias template made from such a guide does not use the entry
-either (WP-6259). A constraint of the written specialization that kiln
-evaluates wrongly is now wrong in the guide too.
+formed with, and so the wrong level, where any constructor or
+constructor template of the class template has a constraint of its own,
+or where a lambda-expression stands in the class template's constraint
+(WP-6258); a guide of an alias template made from such a guide does not
+use the entry either (WP-6259). A member template with a definition of
+its own for one enclosing specialization ([temp.expl.spec]/16) has its
+guides from that definition, with that definition's constraint. A
+constraint of the written specialization that kiln evaluates wrongly is
+now wrong in the guide too.
 Tests: `over.match.class.deduct/p1-member-template-guide-class-constraint*.cpp`;
 `-waiting.cpp` pins the answers that are to change.
 
