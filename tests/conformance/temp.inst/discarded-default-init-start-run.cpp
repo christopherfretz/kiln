@@ -29,6 +29,9 @@ struct E {
 };
 template <class T> struct H { G<T> g{}; };
 template <class T> int hh(T, int = gd(T())) { return 0; }
+template <int N> int var = start(N);
+template <int N> int vd(Id<N>, int = var<N>) { return 0; }
+template <int N> struct V { int i = var<N>; };
 
 // Discarded from clang 22 on.
 inline void in_function() {
@@ -45,6 +48,8 @@ inline void in_function() {
       G<Id<9>> a;
       Q() : a{} {}
     };
+    vd(Id<17>());
+    V<18>{};
   }
 }
 struct Outer {
@@ -60,23 +65,25 @@ struct Outer {
   }();
 };
 // Used at both levels.
-constexpr int first_live = 13;
+constexpr bool live_at(int i) { return (i >= 13 && i <= 16) || i >= 19; }
 inline void live() {
   if constexpr (false) {
     (void)sizeof(gd(Id<13>()));
     [] { return gd(Id<14>()); };
     gd(Id<15>());
     H<Id<16>>{};
+    vd(Id<19>());
+    V<20>{};
   }
 }
 int later() {
   H<Id<16>> h{};
-  return gd(Id<15>()) + (h.g.f.p == nullptr);
+  return gd(Id<15>()) + (h.g.f.p == nullptr) + vd(Id<19>()) + V<20>{}.i;
 }
 int main() {
   int bad = 0;
-  for (int i = 1; i <= 16; ++i) {
-    bool want = i >= first_live || __clang_major__ < 22;
+  for (int i = 1; i <= 20; ++i) {
+    bool want = live_at(i) || __clang_major__ < 22;
     if (started[i] != want) {
       printf("%d %s\n", i, want ? "not started" : "started");
       bad = 1;

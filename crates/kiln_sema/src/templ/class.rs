@@ -2702,7 +2702,10 @@ impl Sema<'_, '_> {
         // Neither an unevaluated operand nor a discarded statement
         // ([stmt.if]/2) odr-uses `v`: only a variable usable in constant
         // expressions is instantiated there (clang `DoMarkVarDeclReferenced`).
-        let odr = self.unevaluated == 0 && !self.in_discarded_statement();
+        // A discarded default initializer holds the use back.
+        let odr = self.unevaluated == 0
+            && !self.in_discarded_statement()
+            && !self.in_discarded_default();
         // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
         // operand written in the source (`decltype(A<int>::value)`)
         // outside a constant-evaluated context needs only the declaration
@@ -3590,19 +3593,23 @@ impl Sema<'_, '_> {
     /// use has its own context, but not one written in the statement (a
     /// local class's member function; a lambda has). Before clang 22 each
     /// initializer is a context of its own that no statement discards.
-    ///
-    /// Outside a function body, the depth of `synth` tells the discarded
-    /// initializer from one an implicit member defined for it needs: the
-    /// variable template that the default member initializer of an implicit
-    /// constructor names is initialized in no function either, but it
-    /// belongs to that constructor.
     pub(crate) fn default_use_discarded(&self) -> bool {
         self.clang_compat >= 22
             && self.unevaluated == 0
-            && match &self.func {
-                Some(f) => f.discarded > 0 || f.in_discarded_class,
-                None => self.discarded_default == Some(self.synth.len()),
-            }
+            && (self.func.as_ref().is_some_and(|f| f.discarded > 0 || f.in_discarded_class)
+                || self.in_discarded_default())
+    }
+
+    /// Whether the expression built here is directly in a default argument
+    /// or default member initializer being instantiated for a use in a
+    /// discarded statement ([`Sema::instantiating_default`]).
+    ///
+    /// The depth of `synth` tells it from an initializer that an implicit
+    /// member defined for it needs: the variable template that the default
+    /// member initializer of an implicit constructor names is initialized
+    /// in no function either, but it belongs to that constructor.
+    fn in_discarded_default(&self) -> bool {
+        self.func.is_none() && self.discarded_default == Some(self.synth.len())
     }
 
     /// A call uses parameter `p`'s default argument. Outside a dependent
@@ -3641,6 +3648,9 @@ impl Sema<'_, '_> {
         };
         for (f, at) in uses {
             self.mark_used_as(f, Some(at), kind);
+            if self.kind_of(f) == DeclKind::Var {
+                self.note_var_rereferenced(f, at, true);
+            }
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }

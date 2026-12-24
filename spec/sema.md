@@ -8201,6 +8201,22 @@ respectively. The reflection case is pinned in
   exception specifications when needed (WP-3984). Replay keeps the order
   of deferred definitions in
   `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
+- Instantiating a default argument or default member initializer
+  (`instantiating_default`, WP-5852) is a potentially evaluated context of
+  its own ([temp.inst]/11; clang's `SubstDefaultArgument` and
+  `InstantiateInClassInitializer`): what it names is used at once, also
+  when the use that instantiates it is written in another default argument
+  or default member initializer, and never joins that one's stored uses.
+- A default argument or default member initializer used in a discarded
+  statement ([stmt.if]/2): before `-fclang-compat=22` it is evaluated as
+  anywhere else (clang 19's context for it is not the statement's). From
+  22 on it belongs to the statement (`default_use_discarded`), and so do
+  the initializers instantiated for it and those used in the member
+  functions of a local class written there: their uses are only stored,
+  for a use outside the statement. An unevaluated operand in the
+  statement, and the body of a lambda, have a context of their own. The
+  uses of a discarded initializer written inside another one join that
+  one's stored uses.
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
   after the pending instantiations and the delegating-constructor
   cycles, before the unused-file-scope warnings), and only when no
