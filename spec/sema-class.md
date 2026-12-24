@@ -2411,6 +2411,17 @@ GCC 16.1 destroys the temporary early through a nested member access of a
 19 and 22 extend all of them (`class.temporary/extension-operand-forms-run.cpp`
 and its `-constexpr` twin).
 
+A parenthesized aggregate initialization (`CXXParenListInitExpr`) ends the
+walk: a temporary bound to a reference element of an aggregate initialized
+from a parenthesized *expression-list* persists until the completion of the
+full-expression ([class.temporary]/6, the exceptions; P0960R3), so
+`Agg x(mk())` and `const Agg &x = Agg(mk())` extend no element's temporary
+(the `Agg` object of the second is extended), as clang and GCC. A reference
+member left to its default member initializer in `x(1)` is such an element
+too, as GCC; clang extends there. Tests:
+`class.temporary/paren-aggregate-reference-element-run.cpp`, its `-constexpr`
+twin, `class.temporary/paren-aggregate-default-member-run.cpp` (WP-6207).
+
 **P2718R0 (C++23 range-for)**: temporaries in the *for-range-initializer* are
 extended to `__range` (clang 19 dump: `MaterializeTemporaryExpr 'S' xvalue
 extended by Var '__range1'`). Sema collects every full-expression-duration

@@ -1050,8 +1050,10 @@ impl Sema<'_, '_> {
     }
 
     /// The temporaries bound by the reference members of the aggregate
-    /// prvalue `e` (an `InitListExpr` or parenthesized aggregate
-    /// initialization, through no-op casts), recursively.
+    /// prvalue `e` (an `InitListExpr`, through no-op casts), recursively.
+    /// Not by those of a parenthesized aggregate initialization: what
+    /// binds there persists to the end of the full-expression
+    /// ([class.temporary]/6).
     fn temporaries_in_aggregate(&mut self, e: ExprId, out: &mut Vec<ExprId>) {
         self.extension_walk(ExtensionStep::Aggregate(e), out);
     }
@@ -1138,12 +1140,8 @@ impl Sema<'_, '_> {
                     next.push(Aggregate(r));
                 }
             }
-            ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr => {
-                let list = if n.kind() == ExprKind::InitListExpr {
-                    self.ast.exprs.init_list_inits(e)
-                } else {
-                    self.ast.exprs.paren_list_inits(e)
-                };
+            ExprKind::InitListExpr => {
+                let list = self.ast.exprs.init_list_inits(e);
                 let inits: Vec<ExprId> = self.ast.lists.iter::<ExprId>(list).collect();
                 if self.ast.types.is_array(n.ty()) {
                     next.extend(inits.into_iter().map(Aggregate));
@@ -1155,9 +1153,7 @@ impl Sema<'_, '_> {
                 let def = self.ast.definition(r).unwrap_or(r);
                 let nbases = self.ast.decls.bases(def, &self.ast.lists).count();
                 let mut fields = self.init_fields(r);
-                if n.kind() == ExprKind::InitListExpr
-                    && let Some(f) = self.ast.exprs.init_list(e).union_field
-                {
+                if let Some(f) = self.ast.exprs.init_list(e).union_field {
                     fields = vec![f];
                 }
                 for (i, &init) in inits.iter().enumerate() {
