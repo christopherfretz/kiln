@@ -6,10 +6,11 @@
 //! failure) is recorded.
 
 use kiln_ast::decl::ParamData;
-use kiln_ast::expr::{ExprDeps, ValueCategory};
+use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{TemplateArg, TypeFlags};
+use kiln_ast::written_refs::SkipReason;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -18,10 +19,28 @@ use kiln_source::Loc;
 use super::DeferredRequires;
 use super::{SatRecord, Satisfaction};
 use crate::Sema;
-use crate::templ::args::LevelMode;
+use crate::templ::args::{ArgLookup, LevelMode};
 use crate::templ::pack::Expansion;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{DeclOrPack, SubstFail, SubstResult, Substituter};
+
+/// A substituted operand of a nested requirement's constraint
+/// (`Substituter::nested_constraint`).
+#[derive(Clone, Copy)]
+struct Spine {
+    x: ExprId,
+    /// The part of `x` its value depends on: the operands before it are
+    /// evaluated already.
+    decider: ExprId,
+    /// The value of `x`, if evaluated.
+    truth: Option<bool>,
+}
+
+impl Spine {
+    fn new(x: ExprId) -> Self {
+        Self { x, decider: x, truth: None }
+    }
+}
 
 impl Substituter<'_, '_, '_> {
     /// Runs `f` in a SFINAE context (§5.7): `None` when the frame could
@@ -477,16 +496,7 @@ impl Substituter<'_, '_, '_> {
         recs: &mut Vec<SatRecord>,
         dependent: &mut bool,
     ) -> Option<Requirement> {
-        // With every level substituted by concrete arguments, a result
-        // that is only instantiation-dependent names a local of a context
-        // that stays a template (an init-capture of a generic lambda,
-        // P2036): it is checked now, as clang checks the call operator's
-        // specialization.
-        let deps = if self.sema.levels_dependent(self.args) {
-            ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK)
-        } else {
-            ExprDeps::TYPE.with(ExprDeps::VALUE).with(ExprDeps::UNEXPANDED_PACK)
-        };
+        let deps = self.unchecked_deps();
         let dep_expr = |s: &Self, x: ExprId| s.sema.ast.exprs.get(x).deps().intersects(deps);
         match r {
             Requirement::Simple(e) => {
@@ -534,7 +544,7 @@ impl Substituter<'_, '_, '_> {
             }
             Requirement::Nested(e) => {
                 let loc = self.sema.begin_loc(e);
-                let Some(x) = self.req_subst_constraint(body, e, loc) else {
+                let Some(Spine { x, decider, truth }) = self.nested_constraint(body, e, loc) else {
                     // A substitution failure in a nested requirement's
                     // constraint makes it unsatisfied, unless its atoms
                     // checked one by one are satisfied (an argument no
@@ -562,9 +572,18 @@ impl Substituter<'_, '_, '_> {
                     *dependent = true;
                     return Some(Requirement::Nested(x));
                 }
-                let c = crate::conv::contextually_convert_to_bool(self.sema, x).unwrap_or(x);
-                match self.sema.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)) {
-                    Ok(v) if self.sema.const_truth(v) == Some(true) => Some(Requirement::Nested(x)),
+                // No operand is evaluated twice: a second value could differ.
+                let ok = truth.map_or_else(
+                    || {
+                        let c = crate::conv::contextually_convert_to_bool(self.sema, decider)
+                            .unwrap_or(decider);
+                        let ctx = EvalContext::new(EvalKind::Constraint, loc);
+                        self.sema.eval_const(c, ctx).map(|v| self.sema.const_truth(v))
+                    },
+                    |t| Ok(Some(t)),
+                );
+                match ok {
+                    Ok(Some(true)) => Some(Requirement::Nested(x)),
                     Ok(_) => {
                         let r = self.sema.false_atom_records(x);
                         recs.extend(r);
@@ -577,6 +596,141 @@ impl Substituter<'_, '_, '_> {
                 }
             }
         }
+    }
+
+    /// The dependence that leaves a requirement unchecked.
+    fn unchecked_deps(&self) -> ExprDeps {
+        // With every level substituted by concrete arguments, a result
+        // that is only instantiation-dependent names a local of a context
+        // that stays a template (an init-capture of a generic lambda,
+        // P2036): it is checked now, as clang checks the call operator's
+        // specialization.
+        if self.sema.levels_dependent(self.args) {
+            ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK)
+        } else {
+            ExprDeps::TYPE.with(ExprDeps::VALUE).with(ExprDeps::UNEXPANDED_PACK)
+        }
+    }
+
+    /// Substitutes the constraint-expression `e` of a nested requirement
+    /// operand by operand along its normalization spine
+    /// ([temp.constr.normal]/1), left to right: the right operand of a `&&`
+    /// whose left operand is not satisfied, or of a `||` whose left operand
+    /// is, is not substituted ([temp.constr.op]/2, /3), and the left operand
+    /// stands for the whole. A left operand that is dependent, not of type
+    /// `bool` or not a constant expression decides nothing: the caller sees
+    /// the whole expression and reports it. `None` when an operand does not
+    /// substitute. `loc`: where `e` begins.
+    fn nested_constraint(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<Spine> {
+        if !self.needs_rebuild(e) {
+            return self.req_subst_constraint(body, e, loc).map(Spine::new);
+        }
+        let n = *self.sema.ast.exprs.get(e);
+        match n.kind() {
+            ExprKind::ParenExpr => {
+                self.check_stack(|_| n.loc()).ok()?;
+                let o = self.sema.ast.exprs.operand(e);
+                let o = self.nested_constraint(body, o, loc)?;
+                let end = self.sema.ast.exprs.end_loc(e).unwrap_or(n.loc());
+                let x = self.sema.act_on_paren(o.x, n.loc(), end);
+                self.inherit_written_extent(e, x);
+                Some(Spine { x, ..o })
+            }
+            ExprKind::BinaryOperator
+                if matches!(self.sema.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
+            {
+                self.check_stack(|_| n.loc()).ok()?;
+                let op = self.sema.ast.exprs.binary_op(e);
+                let [l, r] = self.sema.ast.exprs.operands(e);
+                let l = self.nested_constraint(body, l, loc)?;
+                let truth = self.spine_truth(&l, loc);
+                if truth == Some(op == BinaryOp::LOr) {
+                    self.sema.note_skipped_operand(r, SkipReason::Unknown, true);
+                    return Some(Spine { truth, ..l });
+                }
+                let r = self.nested_constraint(body, r, loc)?;
+                let x = self.sfinae(body, loc, |s| {
+                    let x = s.sema.act_on_constraint_binary(op, l.x, r.x, n.loc());
+                    s.inherit_written_extent(e, x);
+                    (!s.sema.is_err_expr(x)).then_some(x)
+                });
+                let Some((Some(x), Ok(()))) = x else { return None };
+                // The left operand is evaluated: the right one decides.
+                Some(if truth.is_some() { Spine { x, ..r } } else { Spine::new(x) })
+            }
+            _ => self.req_subst_constraint(body, e, loc).map(Spine::new),
+        }
+    }
+
+    /// Whether the substituted operand `s` of a nested requirement's
+    /// constraint is satisfied; `None` when that is not known (dependent) or
+    /// is an error the check of the whole constraint reports.
+    fn spine_truth(&mut self, s: &Spine, loc: Loc) -> Option<bool> {
+        if s.truth.is_some() {
+            return s.truth;
+        }
+        let x = s.decider;
+        let ty = self.sema.ast.exprs.get(x).ty();
+        if self.sema.has_errors_in(x)
+            || self.sema.expr_is_value_dependent(x)
+            || self.sema.ast.exprs.get(x).deps().intersects(self.unchecked_deps())
+            || self.sema.ast.types.canonical(ty).without_quals() != QualType::BOOL
+            || (!self.value_is_settled(x) && self.keeps_params())
+        {
+            return None;
+        }
+        let c = crate::conv::contextually_convert_to_bool(self.sema, x).ok()?;
+        let v = self.sema.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)).ok()?;
+        self.sema.const_truth(v)
+    }
+
+    /// Whether the substitution is partial: a level is dependent, or it
+    /// rebuilds a template (a generic lambda, a member template) whose own
+    /// parameters it keeps.
+    fn keeps_params(&self) -> bool {
+        self.sema.levels_dependent(self.args)
+            || self.locals.keys().any(|&p| {
+                self.sema
+                    .ast
+                    .template_parm(p)
+                    .is_some_and(|i| matches!(self.lookup(i.depth, i.index), ArgLookup::Retain(_)))
+            })
+    }
+
+    /// Whether evaluating the substituted `e` instantiates nothing: it is made
+    /// of literals, operators and expressions decided when they were
+    /// substituted. Under a partial substitution nothing else is evaluated:
+    /// the body of a generic lambda that is never called needs no value.
+    fn value_is_settled(&self, e: ExprId) -> bool {
+        let ast = &self.sema.ast;
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            match ast.exprs.get(e).kind() {
+                ExprKind::IntegerLiteral
+                | ExprKind::CharacterLiteral
+                | ExprKind::CXXBoolLiteralExpr
+                | ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::TypeTraitExpr
+                | ExprKind::SizeOfPackExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::RequiresExpr
+                | ExprKind::ConceptSpecializationExpr => {}
+                ExprKind::ParenExpr
+                | ExprKind::UnaryOperator
+                | ExprKind::BinaryOperator
+                | ExprKind::ConditionalOperator
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::CStyleCastExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::CXXStaticCastExpr
+                | ExprKind::ConstantExpr
+                | ExprKind::SubstNonTypeTemplateParmExpr => {
+                    ast.exprs.children_into(e, &ast.lists, &mut stack);
+                }
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// Substitutes `e` in a SFINAE context.

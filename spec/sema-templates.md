@@ -9191,6 +9191,27 @@ whose head the notes name. It evaluates:
     `begin` is then a failed substitution (unsatisfied), not an atom left
     naming the pattern's dependent `t` (WP-1716, a regression since 1.2.1;
     `expr.prim.req.nested/p1-local-parameter-{substitution-failure,default-argument}.cpp`).
+    A nested requirement is substituted operand by operand along its
+    normalization spine, left to right (`Substituter::nested_constraint`):
+    after a left operand that is not dependent, has type `bool` and is a
+    constant expression, the right operand of `&&` is substituted only when
+    the left one is satisfied, that of `||` only when it is not
+    ([temp.constr.op]/2, /3). A skipped operand instantiates nothing, is not
+    diagnosed (not `bool`, not a constant expression) and has no note; the
+    recording substitution key counts its names as skipped
+    (spec/ast.md §18.14.15). Each operand is evaluated once: the value of
+    the requirement is that of the last operand evaluated, so an
+    instantiation the right operand causes cannot change the left one's
+    answer. Any other left operand decides nothing, and the whole
+    expression is substituted and checked. The operators inside one atom
+    (`requires bool(A<T> && B<T>)`, `!(A<T> && B<T>)`) skip nothing.
+    While parameters are kept (a generic lambda in a function template, a
+    member template's declaration, `Substituter::keeps_params`) a left
+    operand decides only if its value instantiates nothing: a
+    concept-id, a requires-expression, `sizeof`, a trait, literals and
+    operators over them, but no call and no variable; the lambda may never
+    be called, and then needs no value. WP-5771, `expr.prim.req.nested/p1-skipped-operand*.cpp`,
+    `written_refs/nested-requirement-skipped-operand.cpp`.
     The first failure is the
     "substituted constraint expression is ill-formed" note. Tests:
     `temp.constr.normal/concept-id-unused-argument-substitution-failure.cpp`,

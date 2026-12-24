@@ -4772,7 +4772,7 @@ impl Substituter<'_, '_, '_> {
     /// `templates.expr_begin` for a qualifier or parenthesized aggregate
     /// initializer begin) onto the rebuilt node `to` when `to` did not already
     /// record one (spec/ast.md §21, WP-3704).
-    fn inherit_written_extent(&mut self, from: ExprId, to: ExprId) {
+    pub(crate) fn inherit_written_extent(&mut self, from: ExprId, to: ExprId) {
         if from == to {
             return;
         }

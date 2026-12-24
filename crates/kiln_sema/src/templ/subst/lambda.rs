@@ -72,9 +72,23 @@ impl Substituter<'_, '_, '_> {
         Some(body.entity)
     }
 
-    /// The lambda-expression `e` of the pattern.
-    #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
+    /// The lambda-expression `e` of the pattern. The parameters of a generic
+    /// lambda's head are mapped while it is rebuilt, not behind it.
     pub(crate) fn lambda_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
+        let r = self.rebuild_lambda(e, loc);
+        let ast = &self.sema.ast;
+        let op = ast.exprs.lambdas.get(ast.exprs.lambda_id(e)).call_op;
+        let head = op.and_then(|op| ast.template_info(ast.described_template(op)?));
+        if let Some(params) = head.map(|t| ast.templates.param_list(t.params).params) {
+            for p in ast.lists.iter::<kiln_ast::DeclId>(params) {
+                self.locals.remove(&p);
+            }
+        }
+        r
+    }
+
+    #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
+    fn rebuild_lambda(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let id = self.sema.ast.exprs.lambda_id(e);
         let data = self.sema.ast.exprs.lambdas.get(id).clone();
         let (Some(call_op), Some(body)) = (data.call_op, data.body) else {

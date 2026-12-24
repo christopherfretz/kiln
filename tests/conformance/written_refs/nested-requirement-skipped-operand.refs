@@ -1,0 +1,117 @@
+11:40-11:41  type  'T' -> T@11:17 in=No@11:28
+12:41-12:42  type  'T' -> T@12:17 in=Yes@12:28
+14:44-14:45  type  'T' -> T@14:17 in=direct_and@14:28
+14:41-14:43  concept  'No' -> No@11:28 in=direct_and@14:28 routes=ord(::->No@11:28)
+14:52-14:53  type  'T' -> T@14:17 in=direct_and@14:28
+14:50-14:51  nns  'G' -> G@10:27 in=direct_and@14:28 routes=ord(::->G@10:27)
+14:56-14:57  expr  'n' -> (dependent) q=14:50 in=direct_and@14:28 dep-lookup=type-member
+14:58-14:59  operator  '>' -> (dependent) in=direct_and@14:28 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+15:44-15:45  type  'T' -> T@15:17 in=direct_or@15:28
+15:40-15:43  concept  'Yes' -> Yes@12:28 in=direct_or@15:28 routes=ord(::->Yes@12:28)
+15:52-15:53  type  'T' -> T@15:17 in=direct_or@15:28
+15:50-15:51  nns  'G' -> G@10:27 in=direct_or@15:28 routes=ord(::->G@10:27)
+15:56-15:57  expr  'n' -> (dependent) q=15:50 in=direct_or@15:28 dep-lookup=type-member
+15:58-15:59  operator  '>' -> (dependent) in=direct_or@15:28 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+16:64-16:65  type  'T' -> T@16:17 in=nested_and@16:28
+16:61-16:63  concept  'No' -> No@11:28 in=nested_and@16:28 routes=ord(::->No@11:28)
+16:72-16:73  type  'T' -> T@16:17 in=nested_and@16:28
+16:70-16:71  nns  'G' -> G@10:27 in=nested_and@16:28 routes=ord(::->G@10:27)
+16:76-16:77  expr  'n' -> (dependent) q=16:70 in=nested_and@16:28 dep-lookup=type-member
+16:78-16:79  operator  '>' -> (dependent) in=nested_and@16:28 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+17:64-17:65  type  'T' -> T@17:17 in=nested_or@17:28
+17:60-17:63  concept  'Yes' -> Yes@12:28 in=nested_or@17:28 routes=ord(::->Yes@12:28)
+17:72-17:73  type  'T' -> T@17:17 in=nested_or@17:28
+17:70-17:71  nns  'G' -> G@10:27 in=nested_or@17:28 routes=ord(::->G@10:27)
+17:76-17:77  expr  'n' -> (dependent) q=17:70 in=nested_or@17:28 dep-lookup=type-member
+17:78-17:79  operator  '>' -> (dependent) in=nested_or@17:28 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+18:48-18:49  type  'T' -> T@18:17 in=local_or@18:28
+18:77-18:78  expr  't' -> t@18:50 in=local_or@18:28
+18:64-18:67  concept  'Yes' -> Yes@12:28 in=local_or@18:28 routes=ord(::->Yes@12:28)
+18:86-18:87  type  'T' -> T@18:17 in=local_or@18:28
+18:84-18:85  nns  'G' -> G@10:27 in=local_or@18:28 routes=ord(::->G@10:27)
+18:90-18:91  expr  'n' -> (dependent) q=18:84 in=local_or@18:28 dep-lookup=type-member
+18:92-18:93  operator  '>' -> (dependent) in=local_or@18:28 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+20:66-20:67  type  'T' -> T@20:17 in=nested_both@20:28
+20:62-20:65  concept  'Yes' -> Yes@12:28 in=nested_both@20:28 routes=ord(::->Yes@12:28)
+20:74-20:75  type  'T' -> T@20:17 in=nested_both@20:28
+20:72-20:73  nns  'G' -> G@10:27 in=nested_both@20:28 routes=ord(::->G@10:27)
+20:78-20:79  expr  'n' -> (dependent) q=20:72 in=nested_both@20:28 dep-lookup=type-member
+20:78-20:79  expr  'n' -> G<X>::n@10:52 spec=nested_both@20:28
+20:78-20:79  expr  'n' -> G<X>::n@10:52 key=sat:nested_both@20:28<X>
+20:80-20:81  operator  '>' -> (dependent) in=nested_both@20:28 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+20:80-20:81  operator  '>' -> (builtin) spec=nested_both@20:28 how=builtin names=operator>,operator<=> routes=none
+20:80-20:81  operator  '>' -> (builtin) key=sat:nested_both@20:28<X> how=builtin names=operator>,operator<=> routes=none
+21:27-21:28  type  'X' -> X@9:8 in=static_assert@21:1 routes=ord(::->X@9:8)
+21:16-21:26  concept  'direct_and' -> direct_and@14:28 in=static_assert@21:1 routes=ord(::->direct_and@14:28)
+21:43-21:44  type  'X' -> X@9:8 in=static_assert@21:1 routes=ord(::->X@9:8)
+21:33-21:42  concept  'direct_or' -> direct_or@15:28 in=static_assert@21:1 routes=ord(::->direct_or@15:28)
+22:27-22:28  type  'X' -> X@9:8 in=static_assert@22:1 routes=ord(::->X@9:8)
+22:16-22:26  concept  'nested_and' -> nested_and@16:28 in=static_assert@22:1 routes=ord(::->nested_and@16:28)
+22:43-22:44  type  'X' -> X@9:8 in=static_assert@22:1 routes=ord(::->X@9:8)
+22:33-22:42  concept  'nested_or' -> nested_or@17:28 in=static_assert@22:1 routes=ord(::->nested_or@17:28)
+22:58-22:59  type  'X' -> X@9:8 in=static_assert@22:1 routes=ord(::->X@9:8)
+22:49-22:57  concept  'local_or' -> local_or@18:28 in=static_assert@22:1 routes=ord(::->local_or@18:28)
+22:76-22:77  type  'X' -> X@9:8 in=static_assert@22:1 routes=ord(::->X@9:8)
+22:64-22:75  concept  'nested_both' -> nested_both@20:28 in=static_assert@22:1 routes=ord(::->nested_both@20:28)
+25:34-25:35  type  'T' -> T@24:17 in=in_function@24:35
+25:30-25:33  concept  'Yes' -> Yes@12:28 in=in_function@24:35 routes=ord(::->Yes@12:28)
+25:42-25:43  type  'T' -> T@24:17 in=in_function@24:35
+25:40-25:41  nns  'G' -> G@10:27 in=in_function@24:35 routes=ord(::->G@10:27)
+25:46-25:47  expr  'n' -> (dependent) q=25:40 in=in_function@24:35 dep-lookup=type-member
+25:48-25:49  operator  '>' -> (dependent) in=in_function@24:35 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+27:27-27:28  type  'X' -> X@9:8 in=static_assert@27:1 routes=ord(::->X@9:8)
+27:15-27:26  expr  'in_function' -> in_function<X>@24:35 found=in_function@24:35 in=static_assert@27:1 adl-ns= routes=ord(::->in_function@24:35)
+keys  key=sat:direct_and@14:28<X> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:direct_and@14:28<X> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=sat:direct_and@14:28<X> skipped-reason=conjunct-after-unsatisfied:2
+keys  key=sat:direct_and@14:28<X> skipped-at=14:56 reason=conjunct-after-unsatisfied
+keys  key=sat:direct_and@14:28<X> skipped-at=14:58 reason=conjunct-after-unsatisfied
+keys  key=sat:direct_and@14:28<X> place=written:concept@21:16
+keys  key=sat:direct_and@14:28<X> root[0]=No<X>
+keys  key=sat:direct_and@14:28<X> root[1]=-
+keys  key=sat:direct_and@14:28<X> unaccounted-silent=14:56 expr 'n'
+keys  key=sat:direct_and@14:28<X> unaccounted-silent=14:58 operator '>'
+keys  key=sat:direct_or@15:28<X> rows=0 unaccounted=2 cert=0
+keys  key=sat:direct_or@15:28<X> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=sat:direct_or@15:28<X> skipped-reason=disjunct-after-satisfied:2
+keys  key=sat:direct_or@15:28<X> skipped-at=15:56 reason=disjunct-after-satisfied
+keys  key=sat:direct_or@15:28<X> skipped-at=15:58 reason=disjunct-after-satisfied
+keys  key=sat:direct_or@15:28<X> place=written:concept@21:33
+keys  key=sat:direct_or@15:28<X> root[0]=Yes<X>
+keys  key=sat:direct_or@15:28<X> root[1]=-
+keys  key=sat:direct_or@15:28<X> unaccounted-silent=15:56 expr 'n'
+keys  key=sat:direct_or@15:28<X> unaccounted-silent=15:58 operator '>'
+keys  key=sat:local_or@18:28<X> rows=0 unaccounted=2 cert=0
+keys  key=sat:local_or@18:28<X> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=sat:local_or@18:28<X> skipped-reason=unknown:2
+keys  key=sat:local_or@18:28<X> skipped-at=18:90 reason=unknown
+keys  key=sat:local_or@18:28<X> skipped-at=18:92 reason=unknown
+keys  key=sat:local_or@18:28<X> place=written:concept@22:49
+keys  key=sat:local_or@18:28<X> root[0]=requires (X t) { }
+keys  key=sat:local_or@18:28<X> unaccounted-silent=18:90 expr 'n'
+keys  key=sat:local_or@18:28<X> unaccounted-silent=18:92 operator '>'
+keys  key=sat:nested_and@16:28<X> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:nested_and@16:28<X> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=sat:nested_and@16:28<X> skipped-reason=unknown:2
+keys  key=sat:nested_and@16:28<X> skipped-at=16:76 reason=unknown
+keys  key=sat:nested_and@16:28<X> skipped-at=16:78 reason=unknown
+keys  key=sat:nested_and@16:28<X> place=written:concept@22:16
+keys  key=sat:nested_and@16:28<X> root[0]=requires { }
+keys  key=sat:nested_and@16:28<X> unaccounted-silent=16:76 expr 'n'
+keys  key=sat:nested_and@16:28<X> unaccounted-silent=16:78 operator '>'
+keys  key=sat:nested_both@20:28<X> rows=2 unaccounted=0 cert=1
+keys  key=sat:nested_both@20:28<X> place=written:concept@22:64
+keys  key=sat:nested_both@20:28<X> made=spec:20:78-20:79 expr 'n' -> G<X>::n@10:52 spec=nested_both@20:28
+keys  key=sat:nested_both@20:28<X> made=spec:20:80-20:81 operator '>' -> (builtin) spec=nested_both@20:28 how=builtin names=operator>,operator<=> routes=none
+keys  key=sat:nested_both@20:28<X> root[0]=requires { }
+keys  key=sat:nested_or@17:28<X> rows=0 unaccounted=2 cert=0
+keys  key=sat:nested_or@17:28<X> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=sat:nested_or@17:28<X> skipped-reason=unknown:2
+keys  key=sat:nested_or@17:28<X> skipped-at=17:76 reason=unknown
+keys  key=sat:nested_or@17:28<X> skipped-at=17:78 reason=unknown
+keys  key=sat:nested_or@17:28<X> place=written:concept@22:33
+keys  key=sat:nested_or@17:28<X> root[0]=requires { }
+keys  key=sat:nested_or@17:28<X> unaccounted-silent=17:76 expr 'n'
+keys  key=sat:nested_or@17:28<X> unaccounted-silent=17:78 operator '>'
+token-less  11:46  builtin-conversion -> (builtin) in=No@11:28 how=builtin
+token-less  12:46  builtin-conversion -> (builtin) in=Yes@12:28 how=builtin
