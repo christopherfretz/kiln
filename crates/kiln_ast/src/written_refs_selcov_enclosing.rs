@@ -508,11 +508,12 @@ impl WrittenRefs {
                 out.open_members.entry(member).or_insert((*by, OpenWhy::NoRegion));
             }
         }
-        let by_name: FxHashMap<(DeclId, NameKey), DeclId> = at
-            .iter()
-            .filter(|(_, (_, found))| !found)
-            .map(|(&(class, name, _), &(by, _))| ((class, name), by))
-            .collect();
+        // The first declaration of a name is the one reported, whatever the
+        // order of the map.
+        let mut by_name: FxHashMap<(DeclId, NameKey), DeclId> = FxHashMap::default();
+        for (&(class, name, _), &(by, _)) in at.iter().filter(|(_, (_, found))| !found) {
+            by_name.entry((class, name)).and_modify(|d| *d = by.min(*d)).or_insert(by);
+        }
         if by_name.is_empty() {
             return;
         }
