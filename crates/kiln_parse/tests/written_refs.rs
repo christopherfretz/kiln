@@ -40080,17 +40080,19 @@ const WP5058_VAR_COMPLETE: [&str; 14] = [
     "alias:CA20<int>",
 ];
 /// The former gaps: closed by the template definition parts' read scopes
-/// (WP-5078) and, for a non-template constructor's body (`G16`), by the
-/// walk of a construction's constructor run (WP-5115).
-const WP5058_VAR_GAPS_CLOSED: [&str; 6] = [
+/// (WP-5078), for a non-template constructor's body (`G16`) by the walk of
+/// a construction's constructor run (WP-5115), and for a non-template
+/// constexpr function's body (`G15`) by the walk of a dependent variable's
+/// initializer (WP-5824).
+const WP5058_VAR_GAPS_CLOSED: [&str; 7] = [
     "alias:G11<int>",
     "alias:G12<int>",
     "alias:G13<int>",
     "alias:G14<int>",
+    "alias:G15<int>",
     "alias:G16<int>",
     "alias:G17<int>",
 ];
-const WP5058_VAR_GAPS: [&str; 1] = ["alias:G15<int>"];
 /// The clean twins of the former gaps a template definition part's read
 /// scope (WP-5078) or a constructor run's walk (WP-5115) closes.
 const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
@@ -40106,9 +40108,8 @@ const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
 /// in a namespace-scope variable), a namespace-scope variable and a static
 /// data member of a non-template class; a trait or `sizeof` over a class
 /// whose base a charged `BaseClause` key picked charges too. The clean
-/// twins and a structural trait (`__is_class`) stay complete; the known
-/// gaps read
-/// `unaccounted=0`. At both compat levels, under the verifier.
+/// twins and a structural trait (`__is_class`) stay complete; the former
+/// gaps charge. At both compat levels, under the verifier.
 #[test]
 fn wp5058_var_init_read_sets_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads.cpp");
@@ -40117,9 +40118,7 @@ fn wp5058_var_init_read_sets_charge() {
         for label in WP5058_VAR_CHARGED.iter().chain(&WP5058_VAR_GAPS_CLOSED) {
             assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
-        for label in
-            WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN).chain(&WP5058_VAR_GAPS)
-        {
+        for label in WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN) {
             assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
         }
     }
@@ -40128,8 +40127,7 @@ fn wp5058_var_init_read_sets_charge() {
 /// WP-5058 value-flip twins: with `W`'s `noexcept` over `sizeof(int)` and
 /// over `sizeof(long)`, every charged shape flips its value (clang 19's and
 /// 22's, checked by the static assertions) and charges both ways; the clean
-/// twins keep theirs and stay complete; the closed gaps flip and charge;
-/// the known gaps flip and stay complete.
+/// twins keep theirs and stay complete; the closed gaps flip and charge.
 #[test]
 fn wp5058_var_init_read_sets_value_flip_twins() {
     use std::fmt::Write as _;
@@ -40164,11 +40162,7 @@ static_assert(cg16::value == 1);
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5058_VAR_COMPLETE
-                .iter()
-                .chain(&WP5078_PART_FORMER_GAPS_CLEAN)
-                .chain(&WP5058_VAR_GAPS)
-            {
+            for label in WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN) {
                 assert_eq!(
                     accounts.get(*label),
                     Some(&Some(0)),
