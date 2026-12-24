@@ -473,7 +473,7 @@ fn imported_inline_variable() {
     }
 }
 
-/// A module file whose declaration image has version 225, the last one before
+/// A module file whose declaration image has version 238, the last one before
 /// variables got their verdict at the declaration: such an image can hold 30
 /// for `v`, so an importer refuses it and replays the source the file holds.
 /// The number is written out so that the test fails if the version goes back.
@@ -493,7 +493,7 @@ fn image_from_before_the_verdict_is_refused() {
     output(&[TRIPLE, image, "-x", "c++-module", "--precompile", &interface, "-o", &pcm]);
     let mut capsule = bmi::read_file(Path::new(&pcm)).unwrap();
     let section = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
-    section.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
+    section.bytes[..4].copy_from_slice(&238u32.to_le_bytes());
     std::fs::write(&pcm, bmi::write(&capsule)).unwrap();
 
     let text = "import M;\nint main() { const int *p = &v; return *p; }\n";
@@ -504,7 +504,7 @@ fn image_from_before_the_verdict_is_refused() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.success(), "{err}");
     let want = format!(
-        "replayed 'M': its declaration image version is 225, expected {}",
+        "replayed 'M': its declaration image version is 238, expected {}",
         kiln_sema::MODULE_IMAGE_VERSION
     );
     assert!(err.contains(&want), "{err}");

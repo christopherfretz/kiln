@@ -56,6 +56,7 @@ pub mod oper_lookup;
 pub mod reach;
 pub mod redecl;
 pub mod reflect;
+pub mod reflected_entity;
 pub mod roles;
 pub mod sanitize;
 pub mod side_effects;

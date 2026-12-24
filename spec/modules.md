@@ -6280,8 +6280,8 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 234 (WP-5584) has the layout of
-version 225; an inline variable's stored value changed, and with it the
+**Versioning and the fingerprint.** Version 245 (WP-5584) has the layout of
+version 238; an inline variable's stored value changed, and with it the
 start-up word an importer gives the variable (the word itself is not stored).
 The value is decided at the declaration (spec/ast.md §25.1), so a variable
 whose initializer uses something defined later in the unit is not
