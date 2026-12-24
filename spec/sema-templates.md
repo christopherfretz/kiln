@@ -5327,10 +5327,37 @@ here because the GCC cases reaching them are template tests:
   specialization or member class template in a friend (or friend template)
   defined in it, and for the class written out with its own arguments
   ([temp.dep.type]/1.1, /1.3): `C<T>` in the primary template, `C<T *>`
-  in the partial specialization `C<T *>`, `C<T, int, Ts...>`, an alias of
-  these. Any other arguments (`C<U>` in a member template of `C<T>`, also
-  where `U` becomes `T`; `C<T, I + 0>`) name an unknown specialization,
-  and `N` is looked up again.
+  in the partial specialization `C<T *>`, `C<T, int, Ts...>`, an alias
+  declaration for one of these, or an alias template that names one of
+  these, except those of WP-5875 below. Any other arguments (`C<U>` in a
+  member template of `C<T>`, also where `U` becomes `T`; `C<T, I + 0>`)
+  name an unknown specialization, and `N` is looked up again. It is also
+  looked up again, in kiln and in clang 19 and 22, where the definition does
+  not know the type of the object expression, although it will be the class:
+  `(*&c).`, `(&c)->`, `(p + 0)->`, `(b ? c : c).` and a call `c.me().`.
+
+  Known difference (WP-5875): in the following accesses the object is of
+  the class itself, but kiln looks `N` up again and calls the function of
+  the class's `N`. clang 19 and 22 and g++ keep the definition's `N`, or
+  g++ rejects the access (the alias template in some of the forms):
+  - `(*c).N::` on an array `c` of the class (`C c[2]`), where `c[0].N::`
+    keeps the definition's;
+  - `(*a)->N::` and `(**a).N::` on an array `a` of pointers to the class
+    (`C *a[2]`), where `a[0]->N::` keeps the definition's;
+  - in a primary template, the class named through an alias template at
+    namespace scope with a non-type parameter
+    (`template <class T, int I> using A = D<T, I>;` and `A<T, I> &c` in
+    `D`) or a pack of non-type parameters (`A<T, I...>`); at level 19 also
+    with a template template parameter or a pack of them.
+
+  For `c->N::` on an array of the class the definition's `N` stands in
+  kiln and in g++ 13, 14 and 16.1. clang 19 and 22 look it up again there,
+  although `c->` is `(*c).` ([expr.ref]/2) and they keep the definition's
+  for `(*c).`
+  (`tests/conformance/basic.lookup.qual.general/p3-member-qualifier-own-class-array-run.cpp`).
+  The other way round, clang 19 and 22 look `N` up again where the alias
+  template is a member of another class (`Out::AM<T>` for `Out::M<T>`), and
+  kiln keeps the definition's if its parameters are types.
 
   Known difference (WP-6021): the definition's `N` stands in kiln also for
   an object of the enclosing class that is reached through a data member of
