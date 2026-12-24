@@ -298,9 +298,7 @@ int a = f(F<Y>{}, 1);
 int a = f(F<Y>{}, 1);
 ",
         &[
-            // The arguments of the class around a friend are not found, and
-            // `T::v` asks for more than the name of `Y`.
-            "<int> rows=2 unaccounted=1 cert=0; made=expr 'v' -> Y::v; made=type 'x' -> Y::x; place=written:expr; root[0]=D<int, typename Y::x>; root[1]=Y::v",
+            "<int> rows=2 unaccounted=0 cert=1; made=expr 'v' -> Y::v; made=type 'x' -> Y::x; place=written:expr; root[0]=D<int, typename Y::x>; root[1]=Y::v",
         ],
     );
 }

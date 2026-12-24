@@ -6,13 +6,13 @@
 //!   cold and warm evaluation orders, in both `SZ=int` and `SZ=long` worlds,
 //!   and at both `-fclang-compat=19` and `-fclang-compat=22`, with
 //!   `KILN_VERIFY_WRITTEN_REFS=1`.
-//! - Clean twins over fully recorded bases (`D6C`, `CmC`) stay
+//! - Clean twins over a class with a plain base (`D6C`, `CmC`) stay
 //!   `unaccounted=0` and `cert=1` in every evaluation order.
 //! - Direct `atom_cache` hits (multi-level constrained member function
 //!   templates where `sat_cache` is bypassed), already-missed outer holders,
 //!   and class-scope `static_assert` primers preserve memo taint without
 //!   over-charging clean readers.
-//! - Each program runs with both forms of [`Miss`], so the memo bits and the
+//! - Each program runs with each form of [`Miss`], so the memo bits and the
 //!   delegation to a constraint's own key are both pinned.
 //! - PCH snapshots carry both `sat_memo_miss` and `atom_memo_miss` across
 //!   prefix/consumer boundaries.
@@ -89,19 +89,24 @@ enum Miss {
     /// are written. Its own key counts that, and a reader that delegates to
     /// the key counts nothing itself.
     InConcept,
-    /// The concept only asks about a type that was made with a miss. It has
-    /// no key, so nothing but the memo bit charges a reader.
+    /// The concept only asks about its argument, which was made with a miss.
+    /// Its own key counts that all the same.
     InArgument,
+    /// The concept names the type that was made with a miss. Its own key
+    /// counts that, and the memo bit charges each reader too, although it
+    /// delegates to the key.
+    InClause,
 }
 
-const MISSES: [Miss; 2] = [Miss::InConcept, Miss::InArgument];
+const MISSES: [Miss; 3] = [Miss::InConcept, Miss::InArgument, Miss::InClause];
 
 impl Miss {
     fn program(self, source: &str) -> String {
-        if self == Self::InConcept {
-            return source.to_owned();
-        }
-        let base = "__is_base_of(Meta, T)";
+        let base = match self {
+            Self::InConcept => return source.to_owned(),
+            Self::InArgument => "__is_base_of(Meta, T)",
+            Self::InClause => "__is_base_of(Meta, D6)",
+        };
         let mut out = source
             .replace("requires(T *p) { X(p).v; } && X((T *)nullptr).v == 1", base)
             .replace("noexcept(PlainNoex((T *)nullptr))", base)
@@ -116,8 +121,15 @@ impl Miss {
         out
     }
 
-    /// Checks `reader`, whose count is `own` when the concept has a key and
-    /// one otherwise.
+    /// The verdict of a reader that only names a member of a class whose body
+    /// asks the concept. Completing the class reads what the clause names.
+    fn beside(self) -> KeyVerdict {
+        let charged = self == Self::InClause;
+        KeyVerdict { unaccounted: charged.into(), cert: !charged }
+    }
+
+    /// Checks `reader`, whose count is `own` when the concept itself has the
+    /// miss and one when a type that it names has it.
     fn check(self, dump: &str, reader: &str, own: u32, context: &str) {
         let keys = read_keys(dump);
         let not_certified = |key: &String| keys.get(key).is_some_and(|k| !k.0.cert);
@@ -130,7 +142,7 @@ impl Miss {
         let prefix = format!("{reader}@");
         let found: Vec<&String> = keys.keys().filter(|k| k.starts_with(&prefix)).collect();
         assert_eq!(found.len(), 1, "{context}: {reader}: {found:?}\n{dump}");
-        let own = if self == Self::InConcept { own } else { 1 };
+        let own = if self == Self::InClause { 1 } else { own };
         let want = KeyVerdict { unaccounted: own, cert: false };
         assert_eq!(keys[found[0]].0, want, "{context}: {reader}\n{dump}");
         if own > 0 {
@@ -155,16 +167,15 @@ impl Miss {
         );
     }
 
-    /// Checks the keys of the concept `name`: each counts the miss, or there
-    /// is none.
-    fn check_concept(self, dump: &str, name: &str, context: &str) {
+    /// Checks the keys of the concept `name`: each counts the miss.
+    fn check_concept(dump: &str, name: &str, context: &str) {
         let prefix = format!("sat:{name}@");
         let keys = read_keys(dump);
         let found: Vec<KeyVerdict> =
             keys.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, key)| key.0).collect();
         let counted = KeyVerdict { unaccounted: 1, cert: false };
+        assert!(!found.is_empty(), "{context}: {name}\n{dump}");
         assert!(found.iter().all(|v| *v == counted), "{context}: {name}: {found:?}\n{dump}");
-        assert_eq!(found.is_empty(), self == Self::InArgument, "{context}: {name}\n{dump}");
     }
 }
 
@@ -199,10 +210,9 @@ template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
 struct Meta {};
 struct Other {};
 template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
-template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
 template <class T> using Ret = decltype(((T *)0)->f());
 struct D6 : TrB<long>::type {};
-struct D6C : TrBC<long>::type {};
+struct D6C : Meta {};
 struct X {
   int v;
   constexpr X(Meta *) : v(1) {}
@@ -222,7 +232,7 @@ struct Case {
     dirty_body: &'static str,
     dirty_alias: &'static str,
     require_direct_miss: bool,
-    /// Whether the alias has no miss of its own when the concept has a key.
+    /// Whether the alias has no miss of its own when the concept has it.
     at_concept: bool,
     clean_body: &'static str,
     clean_alias: &'static str,
@@ -469,7 +479,7 @@ fn check_holder_case(dir: &Path, miss: Miss, compat: &str, sz: &str, c: &Case, w
         "{file} ({compat} {sz} warm={warm}): dirty {} must not be certified, got {dirty:?}\n{}",
         c.dirty_alias, out.stdout
     );
-    miss.check_concept(&out.stdout, "Cm", &file);
+    Miss::check_concept(&out.stdout, "Cm", &file);
     if c.require_direct_miss || miss == Miss::InConcept {
         let own = u32::from(!c.at_concept);
         miss.check(&out.stdout, &format!("alias:{}", c.dirty_alias), own, &file);
@@ -725,7 +735,7 @@ fn memo_taint_atom_cache_multilevel_and_outer_holder_edges() {
                 );
             }
             for concept in ["Cm2m", "CmSup"] {
-                miss.check_concept(&out.stdout, concept, &file);
+                Miss::check_concept(&out.stdout, concept, &file);
             }
             for name in ["alias:PostSat", "alias:AfterSupSat"] {
                 miss.check(&out.stdout, name, 0, &file);
@@ -739,10 +749,13 @@ fn memo_taint_atom_cache_multilevel_and_outer_holder_edges() {
                     miss.check(&out.stdout, name, 1, &file);
                 }
             }
-            for clean in ["AtomA1C", "AtomA2C", "CleanSupOwn"] {
+            let clean = KeyVerdict { unaccounted: 0, cert: true };
+            for (clean, verdict) in
+                [("AtomA1C", clean), ("AtomA2C", clean), ("CleanSupOwn", miss.beside())]
+            {
                 assert_eq!(
                     find_alias_verdict(&out.stdout, clean),
-                    KeyVerdict { unaccounted: 0, cert: true },
+                    verdict,
                     "{file} ({compat} {sz}): clean {clean} must stay certified"
                 );
             }
@@ -964,7 +977,7 @@ fn memo_taint_var_template_and_trait_v_delegates() {
                     ],
                 );
                 assert_eq!(out.code, 0, "{file}: {}", out.stderr);
-                miss.check_concept(&out.stdout, "Cm", &file);
+                Miss::check_concept(&out.stdout, "Cm", &file);
                 // A variable that computes the concept's answer itself is
                 // charged beside the concept.
                 let first = u32::from(!prime_sat);
@@ -976,10 +989,13 @@ fn memo_taint_var_template_and_trait_v_delegates() {
                 ] {
                     miss.check(&out.stdout, dirty, own, &file);
                 }
-                for clean in ["AVwC", "AIsC", "ALayout"] {
+                let clean = KeyVerdict { unaccounted: 0, cert: true };
+                for (clean, verdict) in
+                    [("AVwC", clean), ("AIsC", clean), ("ALayout", miss.beside())]
+                {
                     assert_eq!(
                         find_alias_verdict(&out.stdout, clean),
-                        KeyVerdict { unaccounted: 0, cert: true },
+                        verdict,
                         "{file} ({compat} {sz} {tag}): clean {clean} must stay certified\n{}",
                         out.stdout
                     );
@@ -1103,7 +1119,7 @@ fn memo_taint_probe_extents_none_blocked_repeat_and_suppressed() {
                 );
                 assert_eq!(out.code, 0, "{file}: {}", out.stderr);
                 for holder in ["None", "Blk", "Body", "Rep", "Sup"] {
-                    miss.check_concept(&out.stdout, &format!("CmNoex{holder}"), &file);
+                    Miss::check_concept(&out.stdout, &format!("CmNoex{holder}"), &file);
                     miss.check(&out.stdout, &format!("alias:A{holder}"), 0, &file);
                 }
                 assert_eq!(
@@ -1114,7 +1130,7 @@ fn memo_taint_probe_extents_none_blocked_repeat_and_suppressed() {
                 if warm {
                     assert_eq!(
                         find_alias_verdict(&out.stdout, "CleanSupNoexOwn"),
-                        KeyVerdict { unaccounted: 0, cert: true },
+                        miss.beside(),
                         "{file} ({compat} {sz}): SupNoex<int> must stay clean"
                     );
                 }

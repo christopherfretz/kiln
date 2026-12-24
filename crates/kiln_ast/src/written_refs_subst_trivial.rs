@@ -580,17 +580,24 @@ fn outer_args(ast: &Ast, t: DeclId) -> Known {
 /// The arguments of the specializations around `t`; none for a declaration
 /// that is no instantiation, `None` when they are not found.
 fn enclosing_args(ast: &Ast, t: DeclId) -> Option<Vec<ArgListId>> {
-    let mut found = Vec::new();
     if ast.instantiated_from(t).is_none() {
-        return Some(found);
+        return Some(Vec::new());
     }
-    let mut d = t;
-    for _ in 0..64 {
-        match ast.decls.get(d).ctx() {
-            Some(up) if up != d => d = up,
-            _ => return (!found.is_empty()).then_some(found),
+    // A friend is a member of the namespace, and is written in the class.
+    let mut found = Vec::new();
+    for first in [ast.decls.get(t).ctx(), ast.decls.lexical_ctx(t)] {
+        let mut at = first;
+        for _ in 0..64 {
+            let Some(d) = at else { break };
+            found.extend(ast.spec_info(d).map(|(_, s)| s.args));
+            at = ast.decls.get(d).ctx().filter(|&up| up != d);
         }
-        found.extend(ast.spec_info(d).map(|(_, s)| s.args));
+        if at.is_some() {
+            return None;
+        }
+        if !found.is_empty() {
+            return Some(found);
+        }
     }
     None
 }
