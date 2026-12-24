@@ -260,8 +260,9 @@ fn inline_and_variable_templates() {
 }
 
 /// A variable that a default member initializer names through another
-/// initializer has a fact where the object file starts it (WP-5852); from
-/// clang 22 one in a discarded statement has neither.
+/// initializer has the fact of its start where the object file starts it
+/// (WP-5852); from clang 22 one in a discarded statement is only declared:
+/// the object has none, and the fact is that of a variable without a start.
 #[test]
 fn started_by_a_nested_default_initializer() {
     let src = "int f();\n\
@@ -277,7 +278,8 @@ fn started_by_a_nested_default_initializer() {
         let (_dir, got) = facts(src, &[compat]);
         assert_eq!(got.get("nsdmi"), Some(&fact(Dynamic, Trivial)), "{compat}: {got:?}");
         assert_eq!(got.get("arg"), Some(&fact(Dynamic, Trivial)), "{compat}: {got:?}");
-        assert_eq!(got.contains_key("discarded"), starts, "{compat}: {got:?}");
+        let init = if starts { Dynamic } else { Constant };
+        assert_eq!(got.get("discarded"), Some(&fact(init, Trivial)), "{compat}: {got:?}");
         let (_dir, ir) = same_ir(src, &[compat]);
         let globals: Vec<&str> = ["5nsdmi", "3arg", "9discarded"]
             .into_iter()
