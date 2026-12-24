@@ -34,7 +34,9 @@ pub enum ReflectedEntity {
         /// The class of a base-specifier, the function of a parameter, the
         /// annotated entity (the class or function when the annotation is
         /// on a base-specifier or parameter; the first declarator's entity
-        /// when one attribute is before several declarators).
+        /// when one attribute is before several declarators). In an
+        /// instance of a template each declarator has an annotation of its
+        /// own, whose `owner` is that declarator's entity.
         owner: DeclId,
         /// Which part.
         part: ReflectedPart,
@@ -164,9 +166,10 @@ impl Ast {
     ///
     /// For that comparison pass the `entity` or `owner` of the answer
     /// through it as well: an answer computed in a template's own body from
-    /// `std::meta::access_context::current()` can have the template's
-    /// pattern or a class template partial specialization there. No other
-    /// answer is changed.
+    /// what is current there (`std::meta::access_context::current()`,
+    /// `std::meta::current_function()`, `std::meta::current_class()`) can
+    /// have the template's pattern or a class template partial
+    /// specialization there. No other answer is changed.
     ///
     /// Two answers are compared with each other, and an answer is written,
     /// by the unmapped `entity` and `owner`. This call gives a class
@@ -181,13 +184,17 @@ impl Ast {
     /// The declaration type `q` names, qualifiers ignored: an alias answers
     /// the alias, never its target. `None` when the type is no class,
     /// enumeration or alias: `int`, `S *`, `S &`, an array, a function
-    /// type, and a dependent type that is no alias and not the
-    /// injected-class-name (`T`, `typename T::x`, `TO<T>`).
+    /// type, and a dependent type that names no declaration of the
+    /// template itself: `T`, `typename T::x`, `TO<T>`,
+    /// `typename V<T *>::N`; an alias, the injected-class-name and a member
+    /// or local class or enumeration (no template specialization) have an
+    /// answer.
     pub fn type_entity(&self, q: QualType) -> Option<TypeEntity> {
         let mut q = q;
         loop {
             q = match self.types.view(q.ty()) {
                 TypeView::Typedef { decl, .. } => {
+                    // Its `first` is equivalent: an alias cannot be a friend.
                     return Some(TypeEntity { entity: self.entity_key(decl), template: None });
                 }
                 TypeView::TemplateSpecialization { name, alias: true, .. } => {
