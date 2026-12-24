@@ -3408,6 +3408,9 @@ impl Sema<'_, '_> {
                 let kind = self.odr_name_kind();
                 self.note_odr_pattern(d, at, kind);
             }
+            if self.unevaluated == 0 && self.deferring_template_id_use.is_none() {
+                self.note_use_in_template_head(d, at);
+            }
             self.exc_spec_needed(d, at);
             if let Some(ule) = self.deferring_template_id_use {
                 if self.unevaluated == 0 && self.in_template() {
@@ -8884,6 +8887,14 @@ impl Sema<'_, '_> {
         if kind == TraitKind::SizeOf {
             self.warn_sizeof_array_decay(e);
             self.capture_vla_operand(e, ty);
+            // An operand of variably modified type is evaluated (a GNU
+            // extension; clang's `TransformToPotentiallyEvaluated`).
+            let flags = self.ast.types.qflags(ty);
+            if self.unevaluated == 0
+                && flags.contains(kiln_ast::types::TypeFlags::VARIABLY_MODIFIED)
+            {
+                self.mark_operand_evaluated(e);
+            }
         }
         let st = self.size_type();
         self.builder().trait_of_expr(kind, e, st, loc)

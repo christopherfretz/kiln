@@ -29889,7 +29889,8 @@ can define zero-initialized storage without an initializer ([basic.def]/2,
 [class.static.data]). The initializer requirement in [temp.expl.spec]/14
 applies only to explicit specializations. For an odr-used
 `template<class T> int Partial::n<T*>;`, Kiln and GCC provide storage.
-Clang 19 and 22 leave the reference undefined.
+Clang 19 and 22 leave the reference undefined. A class type is
+default-initialized there like any other definition's (WP-5674).
 
 A specialization of a variable template at namespace scope, and of an
 `inline` static member one, answers `true` for the form of its declaration

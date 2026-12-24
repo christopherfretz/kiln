@@ -16,6 +16,7 @@ use kiln_ast::types::{ArgView, BuiltinType, Nns, TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
+use super::shared::{SharedPlace, first_initializer};
 use super::{SubstFail, SubstResult, Substituter};
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
@@ -211,12 +212,66 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Where the shared expression `e`, which is `written` without its
+    /// implicit conversions ([`Self::strip_shared_implicit`]), stands in the
+    /// expression whose operands are being substituted.
+    fn shared_place(&self, written: ExprId, e: ExprId) -> SharedPlace {
+        let ex = &self.sema.ast.exprs;
+        let parent = self.parent_expr;
+        if ex.get(e).kind() != ExprKind::CXXBindTemporaryExpr {
+            let callee = parent.is_some_and(|p| {
+                matches!(ex.get(p).kind(), ExprKind::CallExpr | ExprKind::CXXMemberCallExpr)
+                    && ex.callee(p) == written
+            });
+            return if callee { SharedPlace::Callee } else { SharedPlace::Initializer };
+        }
+        let mut m = written;
+        // Whether a conversion takes the temporary as it is.
+        let mut argument = false;
+        while m != e {
+            match ex.get(m).kind() {
+                ExprKind::CXXConstructExpr => {
+                    let Some(arg) = self.single_written_construct_arg(m) else {
+                        return SharedPlace::Initializer;
+                    };
+                    argument = true;
+                    m = arg;
+                }
+                ExprKind::MaterializeTemporaryExpr | ExprKind::CXXBindTemporaryExpr => {
+                    m = ex.operand(m);
+                }
+                // A qualification or derived-to-base conversion.
+                ExprKind::ImplicitCastExpr if self.udc_object(m).is_none() => {
+                    argument = true;
+                    m = ex.operand(m);
+                }
+                _ => return SharedPlace::Operand,
+            }
+        }
+        let Some(parent) = parent else { return SharedPlace::Initializer };
+        let kind = ex.get(parent).kind();
+        // clang substitutes a list as it is written, without conversions.
+        if argument && kind != ExprKind::InitListExpr {
+            return SharedPlace::Initializer;
+        }
+        let mut kids = Vec::new();
+        ex.children_into(parent, &self.sema.ast.lists, &mut kids);
+        // The first child of an operator call is the operator function.
+        let operands = first_initializer(kind) + usize::from(kind == ExprKind::CXXOperatorCallExpr);
+        if kids.iter().take(operands).any(|&k| k == written) {
+            SharedPlace::Operand
+        } else {
+            SharedPlace::Initializer
+        }
+    }
+
     /// Substitutes into `e`.
     #[allow(
         clippy::too_many_lines,
         reason = "handles shared fast path, FP scopes, and written-ref/attempt bookkeeping"
     )]
     pub fn expr(&mut self, e: ExprId) -> SubstResult<ExprId> {
+        let written = e;
         let e = if self.needs_rebuild(e) { e } else { self.strip_shared_implicit(e) };
         // A non-dependent overloaded member access (`M(1).f` called with
         // dependent arguments) is formed again too: resolving its call
@@ -237,7 +292,8 @@ impl Substituter<'_, '_, '_> {
                 0 => e,
                 _ => self.sema.unshare_temporaries(e).unwrap_or(e),
             };
-            self.sema.mark_shared_expr_referenced(e);
+            let place = self.shared_place(written, e);
+            self.sema.mark_shared_referenced(e, place);
             self.sema.note_shared_consteval_only(e);
             self.sema.note_shared_throws(e);
             self.sema.reissue_designator_warnings(e);
@@ -270,6 +326,7 @@ impl Substituter<'_, '_, '_> {
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let saved_callee_noted = self.callee_noted.take();
+        let saved_parent = self.parent_expr.replace(e);
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -367,6 +424,7 @@ impl Substituter<'_, '_, '_> {
         self.sema.subst_expr_depth -= 1;
         // `callee` noted this node's rebuild already (an uncalled name that
         // stayed an overload set): one substitution is one reach (WP-5126).
+        self.parent_expr = saved_parent;
         let noted = std::mem::replace(&mut self.callee_noted, saved_callee_noted);
         if let Some(errors) = written {
             if let Ok(r) = r {
@@ -948,6 +1006,7 @@ impl Substituter<'_, '_, '_> {
                         return Err(err);
                     }
                 };
+                self.sema.use_shared_member_template(pat_callee, callee);
                 // A call of an explicit object member function (`o.f(x)`
                 // built as `f(o, x)`, P0847) is rebuilt as one.
                 let named = self.sema.ignore_parens(callee);
@@ -5571,7 +5630,10 @@ impl Substituter<'_, '_, '_> {
         }) {
             items.pop();
         }
-        let out = self.init_items(&items)?;
+        let parent = self.parent_expr.replace(e);
+        let out = self.init_items(&items);
+        self.parent_expr = parent;
+        let out = out?;
         let rbrace = self.sema.ast.exprs.end_loc(e).unwrap_or(n.loc());
         // A default member initializer the semantic list used is used
         // again by the instantiation ([expr.const]/16).

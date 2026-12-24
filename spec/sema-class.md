@@ -2783,7 +2783,7 @@ calls (members of class template specializations, inline functions,
 conversion functions, lambda call operators, implicit special members,
 temporaries' destructors) are odr-used, so defined or instantiated
 ([basic.def.odr]/4, [temp.inst]/5), and its temporaries belong to the
-enclosing full-expression (`mark_typeid_operand_evaluated`, WP-1322). A
+enclosing full-expression (`mark_operand_evaluated`, WP-1322). A
 non-polymorphic operand stays unevaluated: nothing in it is odr-used. Its
 immediate invocations ([expr.const]/16) are wrapped in a `ConstantExpr` as
 it is built, as in an evaluated context, whenever the `typeid` operand is

@@ -241,17 +241,12 @@ impl Ast {
         self.instantiated_from(v)
     }
 
-    /// The variables (first declarations) whose definition Sema
-    /// instantiated and handed to code generation: at the end of the
-    /// translation unit, or at a reference while it was parsed.
+    /// The variables whose definition Sema instantiated at the end of the
+    /// translation unit. One instantiated at a reference before that is
+    /// usable in constant expressions, so its definition has an initializer.
     pub fn handed_over_vars(&self) -> FxHashSet<DeclId> {
-        let t = &self.templates;
-        t.end_of_tu_defs()
-            .iter()
-            .chain(t.ref_var_insts().iter().map(|(_, _, v)| v))
-            .filter(|&&d| self.decls.var(d).is_some())
-            .map(|&d| self.first(d))
-            .collect()
+        let defs = self.templates.end_of_tu_defs().iter();
+        defs.copied().filter(|&d| self.decls.var(d).is_some()).collect()
     }
 
     /// Whether `v` is an implicit variable template specialization whose
@@ -307,16 +302,9 @@ impl Ast {
                 })
             })
         };
-        // A specialization named before any definition was selected links to
-        // the template: the pattern is a variable of one of its redeclarations.
-        let pattern = |r: DeclId| match self.decls.var(r) {
-            Some(_) => Some(r),
-            None => self.template_info(r).and_then(|t| t.pattern),
-        };
         let initialized = self.spec_info(self.first(v)).is_some_and(|(_, s)| {
             self.redecls_of(s.from)
-                .filter_map(pattern)
-                .filter_map(|p| self.decls.var(p)?.init)
+                .filter_map(|r| self.decls.var(r)?.init)
                 .any(|i| !self.is_trivial_default_construction(i))
         });
         initialized

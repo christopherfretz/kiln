@@ -245,8 +245,10 @@ impl Sema<'_, '_> {
                 self.note_odr_pattern(f, loc, kind);
             }
             self.define_constexpr_special_in_template(f, loc);
+            self.note_use_in_template_head(f, loc);
             return;
         }
+        self.make_template_arg_uses_before(loc);
         let first = self.ast.first(f);
         if self.func.as_ref().is_some_and(|s| self.ast.first(s.decl) == first) {
             // A recursive use from the function's own body: recorded,
@@ -289,6 +291,15 @@ impl Sema<'_, '_> {
         // A member function of a class template specialization is
         // instantiated ([temp.inst]/5).
         self.mark_used_at(f, loc, kind);
+    }
+
+    /// A potentially evaluated use of function `f` in a template: made here,
+    /// as in clang, in the initializer of a variable template or a default
+    /// template argument ([`Sema::in_dependent_definition`], WP-5674).
+    pub(crate) fn note_use_in_template_head(&mut self, f: DeclId, loc: Loc) {
+        if !self.in_dependent_definition() && !self.in_discarded_statement() {
+            self.note_used_for_instantiation(f, loc);
+        }
     }
 
     /// Defines and marks a constexpr defaulted special member of a

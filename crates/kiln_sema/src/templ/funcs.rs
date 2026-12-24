@@ -581,6 +581,7 @@ impl Sema<'_, '_> {
             // What the instantiated body of a `constexpr` function reads
             // (spec/ast.md §18.14.11).
             sub.sema.act_on_start_body_extent(f);
+            let outer_uses = sub.sema.begin_template_arg_uses(pdef);
             let mut inits_failed = false;
             if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
                 // A constructor template's ctor-initializer, as a class
@@ -624,7 +625,7 @@ impl Sema<'_, '_> {
                 );
             }
             let discarded = std::mem::take(&mut sub.discarded);
-            sub.sema.mark_template_arg_uses(pdef, &discarded);
+            sub.sema.end_template_arg_uses(outer_uses);
             // After the body: a deduced return type is known
             // ([dcl.contract.res]/2).
             sub.function_contracts(f, pdef);
