@@ -1261,7 +1261,7 @@ fn friend_default_argument_added_to_an_imported_declaration() {
         let after_header = "#include \"k.h\"\nK<int> a;\nimport m;\nK<int> b;\n".to_owned();
         // The module, the importer, the errors expected, and how an importer
         // of the module written with an image gets it.
-        let cells: [(&str, String, String, &[&str], &str); 9] = [
+        let cells: [(&str, String, String, &[&str], &str); 10] = [
             ("exported", format!("{purview}export {decl}\n"), use_k.clone(), &[added], IMAGE),
             ("reachable", format!("{purview}{decl}\n"), use_k.clone(), &[added], IMAGE),
             (
@@ -1282,6 +1282,14 @@ fn friend_default_argument_added_to_an_imported_declaration() {
             ("no-other", purview.clone(), use_k.clone(), &[], IMAGE),
             ("uncompleted", format!("{purview}{decl}\n"), "import m;\n".to_owned(), &[], IMAGE),
             ("completed", format!("{purview}export inline K<int> i;\n"), use_k, &[], IMAGE),
+            // The friend the module instantiated keeps its default argument.
+            (
+                "declared-later",
+                format!("{linkage}export inline K<int> i;\n"),
+                format!("import m;\n{decl}\n"),
+                &[ONLY],
+                IMAGE,
+            ),
             ("merged", fragment, after_header.clone(), &[], FRAGMENT),
             ("seen", format!("{linkage}export inline K<int> i;\n"), after_header, &[], SEEN),
         ];
