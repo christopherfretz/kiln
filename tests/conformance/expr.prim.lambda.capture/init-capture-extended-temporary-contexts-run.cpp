@@ -51,8 +51,8 @@ struct This {
 int main() {
   T(auto l(L); Y b(20); l();)
   T(auto l = (L); Y b(20); l();)
-  T(auto l = (printf("x "), L); Y b(20); l();)
-  T(auto l = __extension__ L; Y b(20); l();)
+  T(auto l = (printf("x "), [&z = static_cast<const Y &>(mk(1))] { printf("use%d ", z.v); }); Y b(20); l();)
+  T(auto l = __extension__ [&z = static_cast<const Y &>(mk(1))] { printf("use%d ", z.v); }; Y b(20); l();)
   T(auto l = a.v ? L : throw 1; Y b(20); l();)
   T(const auto &l = L; Y b(20); l();)
   T(auto &&l = L; Y b(20); l();)
