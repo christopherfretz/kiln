@@ -1259,7 +1259,14 @@ translation unit that fails costs about what it costs clang:
   clang, after a namespace-scope declaration too: a deleted friend is not a
   first declaration ([dcl.fct.def.delete]/4), and a friend in a module's
   purview does not redeclare a function of the global module fragment
-  ([basic.link]/11; docs/status/deviations.md). Tests:
+  ([basic.link]/11; docs/status/deviations.md). Two other differences from
+  clang do not depend on the earlier declaration's scope and are kept, both
+  as in GCC (docs/status/deviations.md): an assembler label written on the
+  friend declaration itself is dropped without a warning, and a friend of a
+  class template whose return type differs from the earlier declaration's is
+  rejected only when the class is instantiated ([temp.res.general]/6: a
+  template with no valid specialization is ill-formed, no diagnostic
+  required). Tests:
   tests/conformance/class.friend/after-block-declaration-*.cpp,
   tests/conformance/module.unit/block-extern-attachment-friend.cpp,
   crates/kiln_driver/tests/friend_forms_carry.rs.
