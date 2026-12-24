@@ -1591,6 +1591,12 @@ WP-400 models clang's `DefaultedDefaultConstructorIsConstexpr` and
   definition of {default constructor|copy constructor|...} cannot be marked
   {constexpr|consteval} before C++23"; with a virtual base it is the
   [dcl.constexpr]/4 error instead (§4.10). A destructor is never consteval.
+- A member defaulted in a class template follows the same rule in each
+  specialization. Only one declared `constexpr` is `constexpr` there although
+  the rule says it is not, without an error (CWG1358, WP-5852;
+  `dcl.fct.def.default/instantiated-not-constexpr-cxx17.cpp`). So a discarded
+  statement does not define one that is not `constexpr`
+  (`temp.inst/discarded-defaulted-constructor-run.cpp`).
 - The pending defaulted members of a class are checked destructor first,
   then in declaration order (clang `CheckCompletedCXXClass`).
 - A defaulted comparison declared `constexpr`/`consteval` before C++23

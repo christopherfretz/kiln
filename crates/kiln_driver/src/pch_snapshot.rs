@@ -818,10 +818,11 @@ const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
 /// The producer's policy for the uses in default arguments and default
-/// member initializers: which definitions are pending or instantiated, and
-/// which uses are held back with an initializer (WP-5852).
+/// member initializers: which definitions are pending or instantiated, which
+/// uses are held back with an initializer, and which members defaulted in a
+/// class template are constexpr (WP-5852).
 const DEFAULT_INIT_USES: &str = "default initializer uses";
-const DEFAULT_INIT_USES_POLICY: &str = "1";
+const DEFAULT_INIT_USES_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
