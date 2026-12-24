@@ -1,0 +1,410 @@
+WP-5894: where kiln differs from clang 19/22 in the default arguments of block-scope function declarations
+
+main = a48f1b596, kiln (head) = 3234cb0b1 (the landing commit changes no compiler code); both at level 22 and level 19, one line if equal.
+clang 19 / 22 at -std=c++20, g++ 14.2 and 16.1. Every program compiled alone and, if accepted, run. Follow-up errors are left out.
+clang's rule in an instantiated body, inferred from the programs, not read in its source: a declaration takes the default arguments of the function's FIRST declaration, if that one is in a block.
+Not listed: for a named parameter clang words the error "single argument 'x' was not specified", kiln "expected 1, have 0" (main too; text only).
+"No difference" outside this list is not claimed: these are the forms found in the review and in the author's programs.
+
+1. NEW REJECTIONS: main and clang 19/22 accept, the head rejects (g++ rejects too)
+==================================================================================
+
+1.1 Init-statement with a default, block without one, call that needs it (if, else, for, range-for, switch)
+
+   extern "C" int printf(const char*,...);
+   int q(int a){return a;}
+   int main(int n,char**){ if (int q(int=2); n) { int q(int); printf("%d\n", q()); } }
+
+   main: accepts, prints 2
+   kiln (head): rejects: too few arguments to function call, expected 1, have 0
+   clang 19: accepts, prints 2
+   clang 22: accepts, prints 2
+   g++ 14.2 / 16.1: rejects: too few arguments to function ‘int q(int)’
+
+1.2 NEW REJECTION, found last: init-statement gives a later parameter's default, the block an earlier one. main and clang accept, and the program prints 12 there. The declaration alone, without the call, is enough; also with for
+
+   extern "C" int printf(const char*,...);
+   int q(int a,int b){return a*10+b;}
+   int main(int n,char**){ if (int q(int,int=2); n) { int q(int=1,int); printf("%d\n", q()); } }
+
+   main: accepts, prints 12
+   kiln (head): rejects: missing default argument on parameter; too few arguments to function call, expected 2, have 0
+   clang 19: accepts, prints 12
+   clang 22: accepts, prints 12
+   g++ 14.2 / 16.1: rejects: default argument missing for parameter 2 of ‘int q(int, int)’
+
+1.3 Instantiated body (function template, member of a class template, generic lambda): the second block has no default and the call needs it. Holds if no namespace-scope declaration of the function precedes the INSTANTIATION; the declaration need not be dependent
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(T x=1); } { int zz(T x); return zz(); } }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int a){return a;}
+
+   main: accepts, prints 1
+   kiln (head): rejects: too few arguments to function call, expected 1, have 0
+   clang 19: accepts, prints 1
+   clang 22: accepts, prints 1
+   g++ 14.2 / 16.1: rejects: too few arguments to function ‘int zz(int)’
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(int,int=8); } { int zz(int,int); return zz(T(0)); } }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int,int b){return b;}
+
+   main: accepts, prints 8
+   kiln (head): rejects: too few arguments to function call, expected 2, have 1
+   clang 19: accepts, prints 8
+   clang 22: accepts, prints 8
+   g++ 14.2 / 16.1: rejects: too few arguments to function ‘int zz(int, int)’
+
+    The other half of the condition: with a declaration between the template and the instantiation, clang rejects as the head does (only main accepted)
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(T=1); } { int zz(T); return zz(); } }
+   int zz(int);
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int a){return a;}
+
+   main: accepts, prints 1
+   kiln (head): rejects: too few arguments to function call, expected 1, have 0
+   clang 19: rejects: too few arguments to function call, expected 1, have 0
+   clang 22: rejects: too few arguments to function call, expected 1, have 0
+   g++ 14.2 / 16.1: rejects: too few arguments to function ‘int zz(int)’
+
+2. SILENT DIFFERENT ANSWERS: all accept, clang 19/22 and main take the other scope's default, the head and g++ do not
+=====================================================================================================================
+
+2.1 Init-statement, and the block also declares another viable overload (if, if constexpr, else, for, range-for, switch; also in constant evaluation)
+
+   extern "C" int printf(const char*,...);
+   int pick(int,int b){return b;}
+   int pick(long){return 50;}
+   int main(int n,char**){ if (int pick(int,int=8); n) { int pick(int,int); int pick(long); printf("%d\n", pick(0)); } }
+
+   main: accepts, prints 8
+   kiln (head): accepts, prints 50
+   clang 19: accepts, prints 8
+   clang 22: accepts, prints 8
+   g++ 14.2 / 16.1: accepts, prints 50
+
+2.2 Instantiated body, the same; condition as in 1.3, the declaration dependent or not
+
+   extern "C" int printf(const char*,...);
+   int main(){ printf("%d\n", [](auto a){ using T=decltype(a); int zz(T,T=8); { int zz(T,T); int zz(long); return zz(T(0)); } }(0)); }
+   int zz(int,int b){return b;}
+   int zz(long){return 50;}
+
+   main: accepts, prints 8
+   kiln (head): accepts, prints 50
+   clang 19: accepts, prints 8
+   clang 22: accepts, prints 8
+   g++ 14.2 / 16.1: accepts, prints 50
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(int,int=8); } { int zz(int,int); int zz(long); return zz(0); } }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int,int b){return b;}
+   int zz(long){return 50;}
+
+   main: accepts, prints 8
+   kiln (head): accepts, prints 50
+   clang 19: accepts, prints 8
+   clang 22: accepts, prints 8
+   g++ 14.2 / 16.1: accepts, prints 50
+
+    The other half of the condition: with an earlier declaration clang answers as the head (only main differed)
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(T,T=8); } { int zz(T,T); int zz(long); return zz(T(0)); } }
+   int zz(int,int);
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int,int b){return b;}
+   int zz(long){return 50;}
+
+   main: accepts, prints 8
+   kiln (head): accepts, prints 50
+   clang 19: accepts, prints 50
+   clang 22: accepts, prints 50
+   g++ 14.2 / 16.1: accepts, prints 50
+
+2.3 A requires-expression that needs the other scope's default: 1 with clang and main, 0 with the head and g++. In a template, instantiated body and init-statement
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(T=1); } { int zz(T); return requires { zz(); }; } }
+   int main(){ printf("%d\n", t<int>()); }
+
+   main: accepts, prints 1
+   kiln (head): accepts, prints 0
+   clang 19: accepts, prints 1
+   clang 22: accepts, prints 1
+   g++ 14.2 / 16.1: accepts, prints 0
+
+   extern "C" int printf(const char*,...);
+   int zz(int);
+   template<class T> int t(T n){ if (int zz(T=1); n) { int zz(T); return requires { zz(); }; } return 5; }
+   int main(){ printf("%d\n", t<int>(1)); }
+
+   main: accepts, prints 1
+   kiln (head): accepts, prints 0
+   clang 19: accepts, prints 1
+   clang 22: accepts, prints 1
+   g++ 14.2 / 16.1: accepts, prints 0
+
+3. CLANG 19/22 REJECT, THE HEAD ACCEPTS (g++ accepts too)
+=========================================================
+
+3.1 Init-statement and block each give a default. main rejects as clang
+
+   extern "C" int printf(const char*,...);
+   int q(int a){return a;}
+   int main(int n,char**){ if (int q(int=2); n) { int q(int=3); printf("%d\n", q()); } }
+
+   main: rejects: redefinition of default argument
+   kiln (head): accepts, prints 3
+   clang 19: rejects: redefinition of default argument
+   clang 22: rejects: redefinition of default argument
+   g++ 14.2 / 16.1: accepts, prints 3
+
+3.2 Two blocks of an instantiated body, siblings or nested, each give a default; condition as in 1.3. main accepts, but takes the default of the FIRST block (1), the head that of the call's own block (2)
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(T=1); } { int zz(T=2); return zz(); } }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int a){return a;}
+
+   main: accepts, prints 1
+   kiln (head): accepts, prints 2
+   clang 19: rejects: redefinition of default argument
+   clang 22: rejects: redefinition of default argument
+   g++ 14.2 / 16.1: accepts, prints 2
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ int zz(T=1); { int zz(T=2); return zz(); } }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int a){return a;}
+
+   main: accepts, prints 1
+   kiln (head): accepts, prints 2
+   clang 19: rejects: redefinition of default argument
+   clang 22: rejects: redefinition of default argument
+   g++ 14.2 / 16.1: accepts, prints 2
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(int=1); } { int zz(int=2); return zz(); } }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int a){return a;}
+
+   main: accepts, prints 1
+   kiln (head): accepts, prints 2
+   clang 19: rejects: redefinition of default argument
+   clang 22: rejects: redefinition of default argument
+   g++ 14.2 / 16.1: accepts, prints 2
+
+    The other half of the condition: with an earlier declaration clang accepts and answers as the head
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(T=1); } { int zz(T=2); return zz(); } }
+   int zz(int);
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int a){return a;}
+
+   main: accepts, prints 1
+   kiln (head): accepts, prints 2
+   clang 19: accepts, prints 2
+   clang 22: accepts, prints 2
+   g++ 14.2 / 16.1: accepts, prints 2
+
+3.3 The second scope also declares an overload that fits exactly: ambiguous in clang and main, because the other scope's default makes the first one viable. Init-statement and instantiated body
+
+   extern "C" int printf(const char*,...);
+   int q(int,int b){return b;}
+   int q(int){return 50;}
+   int main(int n,char**){ if (int q(int,int=8); n) { int q(int,int); int q(int); printf("%d\n", q(0)); } }
+
+   main: rejects: call to 'q' is ambiguous
+   kiln (head): accepts, prints 50
+   clang 19: rejects: call to 'q' is ambiguous
+   clang 22: rejects: call to 'q' is ambiguous
+   g++ 14.2 / 16.1: accepts, prints 50
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ { int zz(T,T=8); } { int zz(T,T); int zz(T); return zz(T(0)); } }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int,int b){return b;}
+   int zz(int){return 50;}
+
+   main: rejects: call to 'zz' is ambiguous
+   kiln (head): accepts, prints 50
+   clang 19: rejects: call to 'zz' is ambiguous
+   clang 22: rejects: call to 'zz' is ambiguous
+   g++ 14.2 / 16.1: accepts, prints 50
+
+3.4 In a template, an init-statement with a default and a block without one, no earlier declaration of the function: clang calls it a redefinition although the block gives none. main accepts too
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(T n){ if (int zz(T=1); n) { int zz(T); return zz(3); } return 0; }
+   template int t<int>(int);
+   int main(){ printf("%d\n", t<int>(1)); }
+   int zz(int a){return a;}
+
+   main: accepts, prints 3
+   kiln (head): accepts, prints 3
+   clang 19: rejects: redefinition of default argument
+   clang 22: rejects: redefinition of default argument
+   g++ 14.2 / 16.1: accepts, prints 3
+
+4. ALSO ON MAIN: the head and main answer alike, clang differs. Not changed by WP-5894
+======================================================================================
+
+4.1 WP-6171: a redefinition in one block is accepted for a placement operator new without a namespace-scope declaration
+
+   int main(){ void *operator new(unsigned long, short, int = 1); void *operator new(unsigned long, short, int = 2); }
+
+   main: accepts
+   kiln (head): accepts
+   clang 19: rejects: redefinition of default argument
+   clang 22: rejects: redefinition of default argument
+   g++ 14.2 / 16.1: rejects: default argument given for parameter 3 of ‘void* operator new(long unsigned int, short int, int)’
+
+4.2 WP-6171: the same cause, valid code rejected
+
+   void f(){ void *operator new(unsigned long, int, int = 3); void *operator new(unsigned long, int = 2, int); }
+   int main(){}
+
+   main: rejects: missing default argument on parameter
+   kiln (head): rejects: missing default argument on parameter
+   clang 19: accepts
+   clang 22: accepts
+   g++ 14.2 / 16.1: accepts
+
+4.3 WP-6172: two declarations that become one function only by substitution stay two; valid code rejected
+
+   template<class T> void t(){ int zz(T); int zz(int); zz(1); }
+   template void t<int>();
+   int zz(int a){return a;}
+   int main(){}
+
+   main: rejects: call to 'zz' is ambiguous
+   kiln (head): rejects: call to 'zz' is ambiguous
+   clang 19: accepts
+   clang 22: accepts
+   g++ 14.2 / 16.1: accepts
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ int zz(T=1); int zz(int); return zz(); }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int a){return a;}
+
+   main: rejects: call to 'zz' is ambiguous
+   kiln (head): rejects: call to 'zz' is ambiguous
+   clang 19: accepts, prints 1
+   clang 22: accepts, prints 1
+   g++ 14.2 / 16.1: accepts, prints 1
+
+4.4 In a template, a second declaration in the SAME block adds a default: clang rejects, main and the head accept, g++ crashes
+
+   extern "C" int printf(const char*,...);
+   template<class T> int t(){ int zz(T,T=2); int zz(T=1,T); return zz(); }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int a,int b){return a*10+b;}
+
+   main: accepts, prints 12
+   kiln (head): accepts, prints 12
+   clang 19: rejects: default arguments cannot be added to an out-of-line definition of a member of a nested class in a template; redefinition of default argument; too few arguments [cut]
+   clang 22: rejects: default arguments cannot be added to an out-of-line definition of a member of a nested class in a template; redefinition of default argument; too few arguments [cut]
+   g++ 14.2 / 16.1: internal compiler error
+
+4.5 Two function templates, each with a default for the same function: clang calls the second a redefinition
+
+   extern "C" int printf(const char*,...);
+   template<class T> int s(){ int zz(T=1); return zz(); }
+   template<class T> int t(){ int zz(T=2); return zz(); }
+   template int s<int>();
+   template int t<int>();
+   int main(){ printf("%d %d\n", s<int>(), t<int>()); }
+   int zz(int a){return a;}
+
+   main: accepts, prints 1 2
+   kiln (head): accepts, prints 1 2
+   clang 19: rejects: redefinition of default argument
+   clang 22: rejects: redefinition of default argument
+   g++ 14.2 / 16.1: accepts, prints 1 2
+
+4.6 The same with another overload: clang takes the first template's default without a diagnostic
+
+   extern "C" int printf(const char*,...);
+   template<class T> int s(){ int zz(T,T=8); return zz(T(0)); }
+   template<class T> int t(){ int zz(T,T); int zz(long); return zz(T(0)); }
+   template int s<int>();
+   template int t<int>();
+   int main(){ printf("%d %d\n", s<int>(), t<int>()); }
+   int zz(int,int b){return b;}
+   int zz(long){return 50;}
+
+   main: accepts, prints 8 50
+   kiln (head): accepts, prints 8 50
+   clang 19: accepts, prints 8 8
+   clang 22: accepts, prints 8 8
+   g++ 14.2 / 16.1: accepts, prints 8 50
+
+4.7 A default from a block of another, ordinary function reaches an instantiated body in clang
+
+   extern "C" int printf(const char*,...);
+   void other(){ int zz(int=8); }
+   template<class T> int t(){ int zz(T); return zz(); }
+   template int t<int>();
+   int main(){ printf("%d\n", t<int>()); }
+   int zz(int a){return a;}
+
+   main: rejects: too few arguments to function call, expected 1, have 0
+   kiln (head): rejects: too few arguments to function call, expected 1, have 0
+   clang 19: accepts, prints 8
+   clang 22: accepts, prints 8
+   g++ 14.2 / 16.1: rejects: too few arguments to function ‘int zz(int)’
+
+4.8 A using-declaration after the block's own declaration with a default: silent different answer, the default of the namespace's declaration is used
+
+   extern "C" int printf(const char*,...);
+   int q(int a,int b=2){return a*10+b;}
+   int main(){ int q(int,int=3); using ::q; printf("%d\n", q(1)); }
+
+   main: accepts, prints 12
+   kiln (head): accepts, prints 12
+   clang 19: accepts, prints 13
+   clang 22: accepts, prints 13
+   g++ 14.2 / 16.1: accepts, prints 13
+
+4.9 The other order: valid code rejected
+
+   extern "C" int printf(const char*,...);
+   int q(int a,int b=2){return a*10+b;}
+   int main(){ using ::q; int q(int,int); printf("%d\n", q(1)); }
+
+   main: rejects: too few arguments to function call, expected 2, have 1
+   kiln (head): rejects: too few arguments to function call, expected 2, have 1
+   clang 19: accepts, prints 12
+   clang 22: accepts, prints 12
+   g++ 14.2 / 16.1: accepts, prints 12
+
+4.10 In C (compiled as -x c -std=c17) a default argument is accepted
+
+   void f(void) { { int q(int a, int b = 2); } }
+   int main(void) { return 0; }
+
+   main: accepts
+   kiln (head): accepts
+   clang 19: rejects: C does not support default arguments
+   clang 22: rejects: C does not support default arguments
+   g++ 14.2 / 16.1: rejects: expected ‘;’, ‘,’ or ‘)’ before ‘=’ token
