@@ -905,7 +905,7 @@ fn paste_chain_is_what_some_call_joins() {
         // is a name beside a `##` and nothing elsewhere.
         let kinds: usize = if once { 2 } else { 3 };
         for call in 0..kinds.pow(used.len() as u32) {
-            for va in ["", ",", ",v", ",v w", ",'", ",E"] {
+            for va in ["", ",", ",v", ",v w", ",'", ",E", ",,", ",v,"] {
                 let mut arg = |p: &str| {
                     let k = used.iter().position(|&u| u == p).map_or(0, |k| k as u32);
                     match call / kinds.pow(k) % kinds {
@@ -1000,6 +1000,12 @@ fn paste_chain_beside_a_comma() {
         ("GQ(N, ...) , ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..AAAA."),
         ("GD(N, ...) , ## __VA_OPT__(N __VA_ARGS__ ## __VA_ARGS__)", "AA..AAAA."),
         ("GS(N, M, ...) , ## __VA_OPT__(N M ## __VA_ARGS__) ## __VA_OPT__(y)", "AA..ABBB.B..B."),
+        // The comma also before operands that can be empty, or one that the
+        // variadic arguments bring.
+        ("GA(N, ...) , ## N ## __VA_OPT__(N __VA_ARGS__ ## c)", "AAAA..AAAA."),
+        ("GF(N, ...) , ## __VA_OPT__(N) ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..A.A..AAAA."),
+        ("GX(N, ...) __VA_ARGS__ ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..AAAA."),
+        ("GZ(N, ...) x ## N ## __VA_OPT__(N __VA_ARGS__ ## c)", "AAAA..ABBB."),
         ("GR(N, ...) , ## __VA_OPT__(N __VA_ARGS__) ## c", "AA..AA.AA"),
         ("GY(a, ...) g(a ; ## __VA_ARGS__)", "...AAA."),
         ("GO(...) q ## __VA_OPT__(,) ## __VA_ARGS__", "AA..A.AA"),

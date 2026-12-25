@@ -1434,10 +1434,14 @@ fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
         // The operands that a `##` can find on its left here, in one call or
         // another (three at most); whether a `##` stands just before `i`.
         let (mut left, mut pasted) = (Vec::new(), false);
+        // Whether the token on the left can be a comma: one of the list or
+        // of the variadic arguments, right there or before empty operands.
+        let mut at_comma = false;
         // The `__VA_OPT__( )` that `i` is in: its first token and its `)`;
         // the operands before it, by a `##`; whether arguments can leave all
-        // of it up to `i` empty.
+        // of it up to `i` empty; `at_comma` before it.
         let (mut group, mut outside, mut hollow) = (None, Vec::new(), false);
+        let mut comma_outside = false;
         let mut i = 0;
         while i < body.len() {
             if body[i].is_paste_op() {
@@ -1452,6 +1456,7 @@ fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
                 left.truncate(1);
                 if hollow {
                     left.append(&mut outside);
+                    at_comma |= comma_outside;
                 }
                 group = None;
                 i += 1;
@@ -1459,6 +1464,7 @@ fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
             }
             if !pasted {
                 left.clear();
+                at_comma = false;
             }
             if group.is_none()
                 && let Some(close) = va_opt_group(def, va_opt, i)
@@ -1473,7 +1479,7 @@ fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
                         .iter()
                         .filter_map(|&c| left.iter().copied().find(|&k| comma(k) == c))
                         .collect();
-                    (group, hollow) = (Some((i + 2, close)), true);
+                    (group, hollow, comma_outside) = (Some((i + 2, close)), true, at_comma);
                     i += 2;
                 }
                 continue;
@@ -1498,14 +1504,16 @@ fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
             // first token of the arguments is dropped (as in clang), and the
             // comma, which `N` is linked to, is pasted with what follows.
             if let Some((first, _)) = group
+                && comma_outside
                 && hollow
                 && first < i
                 && gnu
-                && outside.iter().any(|&k| comma(k))
             {
                 left.push(first);
             }
-            hollow &= !is_va && name.is_some_and(|s| def.param_index(s).is_some());
+            let can_be_empty = !is_va && name.is_some_and(|s| def.param_index(s).is_some());
+            hollow &= can_be_empty;
+            at_comma = comma(i) || is_va || at_comma && can_be_empty;
             pasted = false;
             i = end + 1;
         }
