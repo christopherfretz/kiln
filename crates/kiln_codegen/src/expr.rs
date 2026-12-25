@@ -5691,7 +5691,7 @@ impl Cg<'_> {
                         self.push_deferred_destroy(c);
                     }
                 }
-                self.deactivate_deferred(deferred);
+                self.deactivate_elements(deferred);
                 Ok(())
             }
             ExprKind::BinaryOperator if ast.exprs.binary_op(e) == BinaryOp::Cmp => {
@@ -6134,7 +6134,7 @@ impl Cg<'_> {
         if zero_pad {
             self.zero_padding_to(base, None, total * 8, &mut pad_start);
         }
-        self.deactivate_deferred(deferred);
+        self.deactivate_elements(deferred);
         Ok(())
     }
 
@@ -6360,6 +6360,20 @@ impl Cg<'_> {
             self.deactivate_cleanup_block(c, d);
             self.f.fir.erase(d);
         }
+    }
+
+    /// [`Self::deactivate_deferred`] at the end of an aggregate or closure:
+    /// the cleanups of its elements, which the complete object now owns.
+    /// Those of the lifetime-extended temporaries its elements bind last
+    /// until the full-expression ends: a later element of an enclosing
+    /// aggregate that throws destroys them ([except.ctor]/2). clang
+    /// deactivates them here and leaks the temporary.
+    fn deactivate_elements(&mut self, mark: usize) {
+        let (extended, elements): (Vec<_>, Vec<_>) =
+            self.f.cl.deferred.drain(mark..).partition(|x| x.2);
+        self.f.cl.deferred.extend(elements);
+        self.deactivate_deferred(mark);
+        self.f.cl.deferred.extend(extended);
     }
 
     /// clang `AggExprEmitter::EmitArrayInit`.

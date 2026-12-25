@@ -5906,6 +5906,13 @@ applies only flagged guards.
   init-list filler loop, a constructor loop (`construct_array_n`) and the
   lifetime-extended temporaries deactivated in the scope
   (`Cleanups::extended_done`, recorded by `deactivate_deferred`).
+- A lifetime-extended temporary's own EH cleanup lasts until its
+  full-expression ends, also when a nested aggregate or closure binds it:
+  the end of an aggregate or lambda (`deactivate_elements`) deactivates only
+  its elements' cleanups, so in `AI x{{mk()}, f()}` a throwing `f` destroys the
+  temporary, and so does a jump out of the initializer (WP-6207, WP-6370).
+  clang 19 and 22 deactivate both and leak it (docs/status/deviations.md;
+  `class.temporary/extension-later-element-throws-run.cpp`).
 - The return object (`emit_return` → `guard_return_value`, sret only):
   function-wide, flagged (`alloca i1`, set after the return value is
   stored, cleared when the guard runs); with NRVO `top` is the
