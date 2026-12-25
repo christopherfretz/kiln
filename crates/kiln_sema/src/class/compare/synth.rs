@@ -90,12 +90,22 @@ impl Sema<'_, '_> {
     /// operator for 'T' first required here`) marks it invalid. Resolves
     /// its exception specification.
     pub(crate) fn define_defaulted_comparison(&mut self, f: DeclId, use_loc: Loc) {
+        if self.trait_computation_void() {
+            return;
+        }
         let Some((d, k, loc)) = self.cmp_to_define(f) else { return };
         let first = self.ast.first(d);
         let saved = self.push_synth(d, SynthKind::Comparison(k), use_loc);
+        let step = self.begin_trait_step();
         self.special.cmp.defining.push(first);
         let body = self.build_cmp_body(d, k, loc);
         let _ = self.special.cmp.defining.pop();
+        if self.end_trait_step(step, None) {
+            // Left undefined: the next use defines it
+            // ([`crate::trait_hold`]).
+            self.pop_synth(saved);
+            return;
+        }
         match body {
             Some(b) => {
                 let _ = self.builder().set_body(d, b);

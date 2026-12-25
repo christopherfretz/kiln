@@ -9593,22 +9593,28 @@ definition; g++ as kiln.
 - Nothing outside the trait may rest on the failure. Each step of the
   computation in which the error was met (an instantiated
   *noexcept-specifier* or default member initializer, valid or not, an
-  implicit specification) is put back when that step ends, with the
-  numbers of its closure types, and the rest of the computation is not
-  run. The next use computes it again, so a value and a mangled name do
-  not depend on whether a template held the trait (tests
-  `temp.res.general/nothrow-trait-put-back-run.cpp`, `…-names-run.cpp`).
+  implicit specification, the definition of an implicit special member, an
+  inheriting constructor or a defaulted comparison) is put back when that
+  step ends, with the numbers of its closure types, and the rest of the
+  computation is not run. The next use computes it again, so a value and a
+  mangled name do not depend on whether a template held the trait (tests
+  `temp.res.general/nothrow-trait-put-back-run.cpp`, `…-names-run.cpp`,
+  `nothrow-trait-definition-put-back-run.cpp`,
+  `nothrow-trait-put-back-assignment-run.cpp`).
 - An error of the operation itself is never held: an operand that must be
   complete, or the *noexcept-specifier* of a function the operation names
   (`__is_nothrow_constructible(Y<int>)` with `Y`'s own ill-formed one).
-- Limit: only a *noexcept-specifier* and a default member initializer can
-  be put back. An error with anything else substituted or instantiated in
-  between prints at the template's definition, as in clang, where g++
-  accepts the program: a class template's member, a variable template, a
-  concept, a function template's signature, body or default argument, a
-  *lambda-expression* in the initializer or specifier
-  (docs/status/deviations.md; tests
-  `temp.res.general/nothrow-trait-deeper-error.cpp`, `…-kinds.cpp`).
+- Limit: only a *noexcept-specifier*, a default member initializer and the
+  definition of an implicit member can be put back. An error with anything
+  else substituted or instantiated in between prints at the template's
+  definition, as in clang, where g++ accepts the program: a class
+  template's member, a variable template, a concept, a function's
+  signature, default argument or body (that of a user-written `constexpr`
+  constructor an initializer calls, too), a *lambda-expression* in the
+  initializer or specifier, a trait the initializer or specifier asks
+  itself, a *requires-expression* there (docs/status/deviations.md; tests
+  `temp.res.general/nothrow-trait-deeper-error.cpp`, `…-kinds.cpp`,
+  `…-nested.cpp`).
 - The computation happens at the definition: a specialization it
   instantiates can no longer be explicitly specialized after the template
   ([temp.expl.spec]/7), and an argument of a partial specialization whose

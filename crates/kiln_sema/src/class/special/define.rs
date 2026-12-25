@@ -406,11 +406,16 @@ impl Sema<'_, '_> {
         // definition's context note), so the default member initializers
         // it instantiates note the exception-specification evaluation.
         self.resolve_exception_spec(f, loc);
+        if self.trait_computation_void() {
+            // Defined at the next use ([`crate::trait_hold`]).
+            return;
+        }
         // clang's `DefineImplicit*` complete the class (a trivial `x = y`
         // of a class with an implicit assignment operator describes it in
         // full under limited `-g`).
         self.note_complete_required(self.tag_type(class));
         let saved = self.push_synth(f, SynthKind::Special(kind), loc);
+        let step = self.begin_trait_step();
         if matches!(kind, SpecialKind::CopyCtor | SpecialKind::CopyAssign)
             && self.std >= kiln_lex::Std::Cxx11
             && n.flags().contains(DeclFlags::IMPLICIT)
@@ -430,6 +435,11 @@ impl Sema<'_, '_> {
                 true
             }
         };
+        if self.end_trait_step(step, None) {
+            // Left undefined: the next use defines it.
+            self.pop_synth(saved);
+            return;
+        }
         if ok {
             let at = self.ast.decls.get(f).loc();
             let body = self.implicit_body(f, &[], at);
@@ -600,6 +610,10 @@ impl Sema<'_, '_> {
                 }
                 _ => {}
             }
+        }
+        if self.trait_computation_void() {
+            // The definition is put back ([`crate::trait_hold`]).
+            return true;
         }
         if !info.out.is_empty() {
             let _ = self.builder().set_ctor_inits(ctor, &info.out);
@@ -850,8 +864,9 @@ impl Sema<'_, '_> {
         if self.ast.decls.get(field).has(DeclFlags::INVALID) {
             return None;
         }
-        if self.trait_error_held() && self.inst.deferred_nsdmis.contains_key(&field) {
-            // Put back, or not instantiated ([`crate::trait_hold`]).
+        if self.trait_computation_void() && self.inst.deferred_nsdmis.contains_key(&field) {
+            // Put back, or not instantiated ([`crate::trait_hold`]): it is
+            // parsed, so the error below would be wrong.
             return None;
         }
         if self.ast.decls.field(field).and_then(|x| x.init).is_none() {
@@ -1736,7 +1751,10 @@ impl Sema<'_, '_> {
                 None => invalid = true,
             }
         }
-        if invalid {
+        if invalid || self.trait_computation_void() {
+            // With an error held, the definition is put back
+            // ([`crate::trait_hold`]): no body, or the next use would
+            // find the operator defined.
             return false;
         }
         let obj = self.assign_object(explicit, this_ty, obj_ty, loc);

@@ -10,6 +10,7 @@
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclKind, DefinitionBits};
 use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_source::fx::FxHashSet;
 
 use super::SpecialKind;
 use crate::Sema;
@@ -138,22 +139,29 @@ impl Sema<'_, '_> {
     /// standard library chooses the layout of `std::function` by this
     /// property, and objects of other compilers share it (WP-5832).
     fn holds_nontrivial_closure(&self, r: DeclId) -> bool {
-        let d = self.class_def(r);
-        let bits = self.defn_bits(d);
-        if bits.contains(DefinitionBits::TRIVIALLY_COPYABLE) {
-            return false;
+        // Each class once, however many paths lead to it.
+        let mut seen = FxHashSet::default();
+        let mut todo = vec![r];
+        while let Some(r) = todo.pop() {
+            let d = self.class_def(r);
+            let bits = self.defn_bits(d);
+            if bits.contains(DefinitionBits::TRIVIALLY_COPYABLE) || !seen.insert(d) {
+                continue;
+            }
+            if bits.contains(DefinitionBits::LAMBDA) {
+                return true;
+            }
+            let bases = self.ast.decls.bases(d, &self.ast.lists).map(|b| b.ty);
+            let fields = self
+                .ast
+                .members(d)
+                .filter(|&m| self.kind_of(m) == DeclKind::Field)
+                .filter_map(|m| self.ast.decls.get(m).ty());
+            todo.extend(
+                bases.chain(fields).filter_map(|q| self.defined_record(self.base_element(q))),
+            );
         }
-        if bits.contains(DefinitionBits::LAMBDA) {
-            return true;
-        }
-        let holds = |q| {
-            let e = self.base_element(q);
-            self.defined_record(e).is_some_and(|m| self.holds_nontrivial_closure(m))
-        };
-        self.ast.decls.bases(d, &self.ast.lists).any(|b| holds(b.ty))
-            || self.ast.members(d).any(|m| {
-                self.kind_of(m) == DeclKind::Field && self.ast.decls.get(m).ty().is_some_and(holds)
-            })
+        false
     }
 
     /// [class.prop]/2: complete class `r` is trivial: trivially copyable,

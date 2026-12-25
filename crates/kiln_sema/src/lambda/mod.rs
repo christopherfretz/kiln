@@ -182,7 +182,8 @@ impl ManglingState {
 
     /// Ends a probe begun by [`Self::begin_probe`], taking back the
     /// numbers it gave in context `ctx`; the others stay and join the
-    /// enclosing journal.
+    /// enclosing journal, as an enclosing probe of a pack expansion may
+    /// still discard them all.
     pub(crate) fn end_probe_in(&mut self, outer: Option<Vec<ProbeEntry>>, ctx: Option<DeclId>) {
         let mine = std::mem::replace(&mut self.journal, outer).unwrap_or_default();
         let (back, keep): (Vec<_>, Vec<_>) = mine.into_iter().partition(|e| Some(e.key.0) == ctx);
