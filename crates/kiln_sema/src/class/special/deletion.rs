@@ -302,7 +302,18 @@ impl Sema<'_, '_> {
             };
             return (DeleteReason::Yes, notes);
         }
-        if k != K::DefaultCtor && k != K::Dtor && bits.contains(DefinitionBits::ANONYMOUS) {
+        // Clang 19 deletes a copy or move member of an anonymous class only
+        // where it declares it at the `}`, before it knows that the class is
+        // anonymous. It does that if a call for a subobject needs overload
+        // resolution, and never when it instantiates the class (WP-6566).
+        // The triviality of the member does not depend on it.
+        if self.clang_compat < 22
+            && bits.contains(DefinitionBits::ANONYMOUS)
+            && k != K::DefaultCtor
+            && k != K::Dtor
+            && (self.ast.instantiated_from(class).is_some()
+                || k.needs_ovl_bit().is_some_and(|b| !bits.contains(b)))
+        {
             return (DeleteReason::No, Vec::new());
         }
         let mut notes = Vec::new();
@@ -806,7 +817,12 @@ impl Sema<'_, '_> {
                     .arg(w.head())
                     .arg(self.decl_arg(class))
                     .arg(if kind == 4 { 2u8 } else { 1u8 })
-                    .arg(self.decl_arg(f)),
+                    // An anonymous struct is named by its type, as clang does.
+                    .arg(if self.is_anonymous_member(f) {
+                        self.ty_arg(self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR))
+                    } else {
+                        self.decl_arg(f)
+                    }),
                 Subobject::Base(b) => self
                     .diag(DiagId::note_deleted_subobject, b.loc)
                     .arg(w.head())

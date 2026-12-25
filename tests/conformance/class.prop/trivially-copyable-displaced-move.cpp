@@ -1,7 +1,7 @@
 // [class.prop]/1, [special]/6: a class whose only copy or move member is
 // displaced by a deleted one with stronger constraints has no eligible one, so
 // neither the class nor one that holds it is trivially copyable (WP-6272). A
-// class that holds it in an anonymous struct is one, as before (WP-6566).
+// class that holds it in an anonymous struct is one, as in clang (WP-6566).
 //@ std: c++20
 //@ skip(clang): clang counts the deleted member and the implicitly deleted ones as trivial
 template <class T> concept Any = sizeof(T) > 0;

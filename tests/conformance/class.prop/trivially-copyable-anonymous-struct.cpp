@@ -1,6 +1,6 @@
 // A class with an anonymous struct whose member leaves it little to be copied
 // with answers as clang, not as the same class with a named struct
-// (docs/status/deviations.md; WP-6566 decides these).
+// (docs/status/deviations.md, WP-6566).
 //@ std: c++17
 //@ skip(gcc): g++ allows no member with a constructor in an anonymous struct
 struct Moved { int i; Moved &operator=(Moved &&); };
