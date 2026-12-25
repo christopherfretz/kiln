@@ -492,6 +492,8 @@ impl Sema<'_, '_> {
     /// What `struct q::name` finds in each namespace that `q` nominates, in
     /// the order of the lookup. Empty when `q` itself declares the name.
     fn nominated_results(&self, q: DeclId, name: DeclName) -> Vec<Vec<DeclId>> {
+        // For symmetry with `lookup_elaborated`. No test can see it: this only
+        // repeats a lookup that has left the same marks.
         self.lmarks.suspend(true);
         let hits = self.lookup_qualified_walk(q, name, LookupKind::Elaborated, true).1.udirs;
         self.lmarks.suspend(false);

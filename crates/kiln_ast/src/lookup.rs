@@ -486,6 +486,15 @@ pub fn is_invalid_typedef_name(ast: &Ast, d: DeclId) -> bool {
     matches!(n.kind(), DeclKind::Typedef | DeclKind::TypeAlias) && n.has(DeclFlags::INVALID)
 }
 
+/// True if `d` is an alias template diagnosed as invalid (its alias is).
+fn is_invalid_alias_template(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate
+        && ast
+            .template_info(d)
+            .and_then(|t| t.pattern)
+            .is_some_and(|p| ast.decls.get(p).has(DeclFlags::INVALID))
+}
+
 /// The scope used by `[basic.scope.hiding]/2` (`clang::getContextForScopeMatching`):
 /// the first non-transparent semantic context of `raw`, canonicalized to its
 /// first declaration.
@@ -768,9 +777,13 @@ impl Ast {
         // clang `LookupResult::resolveKind` ignores an invalid declaration
         // unless it is the only one left: a typedef-name diagnosed as
         // redefining a class or enumeration of its scope (`struct t1 {};
-        // typedef long t1;`) leaves the name denoting the class.
+        // typedef long t1;`) leaves the name denoting the class. For an
+        // elaborated-type-specifier an alias template is treated alike.
         if out.decls.len() > 1 && out.decls.iter().any(|&d| is_tag_kind(self.decls.get(d).kind())) {
-            keep(&mut out, &|d| !is_invalid_typedef_name(self, d));
+            keep(&mut out, &|d| {
+                !(is_invalid_typedef_name(self, d)
+                    || kind == LookupKind::Elaborated && is_invalid_alias_template(self, d))
+            });
         }
         if kind == LookupKind::Elaborated && out.decls.len() > 1 {
             // Two names for one type are one result, for which clang's

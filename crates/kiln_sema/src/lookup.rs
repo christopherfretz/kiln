@@ -930,6 +930,13 @@ impl Sema<'_, '_> {
                 {
                     v.retain(|&d| !self.is_invalid_typedef_name(d));
                 }
+                if kind == LookupKind::Elaborated {
+                    v.retain(|&d| self.ast.using_result(d) == d);
+                    // Of typedef-names alone, the latest one.
+                    if v.iter().all(|&d| self.is_typedef_name(d)) {
+                        v.drain(..v.len().saturating_sub(1));
+                    }
+                }
                 let found = self.filter(v, kind);
                 return (!found.is_empty()).then_some(found);
             }
@@ -965,6 +972,11 @@ impl Sema<'_, '_> {
         n.has(DeclFlags::INVALID)
             && n.misc().friend() == kiln_ast::decl::FriendKind::Undeclared
             && is_tag_kind(n.kind())
+    }
+
+    /// A typedef or alias-declaration, also through a using-declaration.
+    pub(crate) fn is_typedef_name(&self, d: DeclId) -> bool {
+        matches!(self.kind_of(self.ast.strip_shadow(d)), DeclKind::Typedef | DeclKind::TypeAlias)
     }
 
     /// A typedef or alias-declaration diagnosed as invalid.

@@ -13813,7 +13813,8 @@ impl Sema<'_, '_> {
         // The class-key cannot name a typedef or template in the same
         // search. Recovery keeps a tag that was also found.
         let types = self.lookup_friend_class_name(ns, n, LookupKind::Elaborated);
-        let ty = self.friend_tag_candidates(ns, n, &types).next_back().map(|(d, _, _)| d);
+        let ty = self.friend_tag_candidates(ns, n, &types).next_back();
+        let ty = ty.map(|(d, raw, _)| self.friend_using_typedef_name(ns, n, raw).unwrap_or(d));
         let non_tag = !ambiguous && self.diagnose_friend_tag_non_tag(keyword, n, prev, ty, nloc);
         if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
@@ -13864,6 +13865,30 @@ impl Sema<'_, '_> {
         let in_namespace =
             !walk.in_block && walk.scope.is_some_and(|s| self.ast.first(s) == self.ast.first(ns));
         if found.naming.is_some() || in_namespace { found } else { crate::lookup::Found::default() }
+    }
+
+    /// The typedef-name that `friend class-key name;` finds instead of the
+    /// class `raw` of namespace `ns`: the latest one, when each
+    /// using-declaration through which `ns` has the class names a
+    /// typedef-name for it ([`kiln_ast::Ast::using_result`]).
+    fn friend_using_typedef_name(&self, ns: DeclId, name: Symbol, raw: DeclId) -> Option<DeclId> {
+        if self.ast.using_result(raw) == raw {
+            return None;
+        }
+        let names = |d: DeclId| self.ast.using_result(d) == d;
+        let first = self.ast.first(self.ast.strip_shadow(raw));
+        let local = self.ast.lookup_local(ns, DeclName::ident(name));
+        let other = local
+            .iter_ordinary()
+            .flat_map(|d| self.ast.self_and_prev(d))
+            .any(|d| self.ast.first(self.ast.strip_shadow(d)) == first && names(d));
+        if other {
+            return None;
+        }
+        let types = self.lookup_friend_class_name(ns, name, LookupKind::Type);
+        self.friend_tag_candidates(ns, name, &types)
+            .rfind(|&(d, raw, _)| self.is_typedef_name(d) && names(raw))
+            .map(|(d, _, _)| d)
     }
 
     /// The closest namespace's own spelling of `target`. Ordinary lookup

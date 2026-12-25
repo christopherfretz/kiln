@@ -1216,6 +1216,25 @@ impl Ast {
         self.decls.shadow_using(s)
     }
 
+    /// The name for the type of shadow `s` that its using-declaration names.
+    /// A using-declaration whose lookup finds a class or enumeration and a
+    /// typedef-name for that very type names the typedef-name, the first of
+    /// several: clang keeps one result per type, and this is no tag lookup
+    /// (`LookupResult::resolveKind`, `isPreferredLookupResult`), so it makes
+    /// one shadow. kiln keeps a shadow of each name ([`Ast::using_named`]).
+    /// `s` itself when it is no shadow or names no type.
+    pub fn using_result(&self, s: DeclId) -> DeclId {
+        let Some(using) = self.shadow_using(s) else { return s };
+        let Some(ty) = self.designated_type(self.strip_shadow(s)) else { return s };
+        self.using_shadows(using)
+            .find(|&other| {
+                let other = self.strip_shadow(other);
+                matches!(self.decls.get(other).kind(), DeclKind::Typedef | DeclKind::TypeAlias)
+                    && self.designated_type(other) == Some(ty)
+            })
+            .unwrap_or(s)
+    }
+
     /// The member of its class that hides using-shadow `s`
     /// ([namespace.udecl]/4, /14; [`crate::decl::DeclArena::hidden_shadow`]):
     /// the member's declaration in the member-specification (its first
