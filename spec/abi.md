@@ -2037,7 +2037,7 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   `h(Size<int, V> *, V)` have one symbol: clang 22 rejects the pair in one
   unit, GCC 14 and 16.1 fail in the assembler, and with one in each of two units
   both link and call the wrong function. They are two signatures
-  ([temp.over.link]/5, /6). kiln ends the requires-expression with the
+  ([temp.over.link]/5, /7). kiln ends the requires-expression with the
   type-requirement `T u5known I <template-args> E`, the vendor type `known`
   of what the named parameters become, when one of them is not dependent.
   Every other requires-expression has the name it had. A member alias template
