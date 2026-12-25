@@ -24,6 +24,7 @@ pub(crate) mod member_friend;
 mod member_name;
 mod member_rules;
 pub(crate) mod members;
+mod object_qualifier;
 mod special;
 pub(crate) use special::{PendingDeleted, PendingTidUse};
 mod temporary;
@@ -32,7 +33,7 @@ pub(crate) use r#virtual::VtableUse;
 
 use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, FnSpec, TagKind};
 use kiln_ast::expr::ExprKind;
-use kiln_ast::types::ExcSpec;
+use kiln_ast::types::{ExcSpec, NoexceptValue};
 use kiln_ast::written_refs::RefRole;
 use kiln_ast::{AttrId, DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
@@ -121,6 +122,10 @@ pub struct ClassBuild {
     /// The first declarations befriended by this class, in order; stored
     /// in `RecordCold.friends` at `}`.
     pub friends: Vec<DeclId>,
+    /// Attributes of friend declarations in this class of a member class of
+    /// it, each with that class's first declaration: the next declaration
+    /// of it here takes them (`Sema::take_held_friend_attrs`).
+    pub(crate) held_friend_attrs: Vec<(DeclId, AttrId)>,
     /// The context current where the definition began, current again at
     /// `}` (an out-of-line definition of a member partial specialization
     /// declared in its class is lexically outside it).
@@ -164,6 +169,7 @@ impl ClassBuild {
             pending_nsdmi: 0,
             pending_default_args: 0,
             friends: Vec::new(),
+            held_friend_attrs: Vec::new(),
             outer,
             heads: 0,
             decl_extent: None,
@@ -175,6 +181,7 @@ pub(crate) use construct::ConstructSite;
 pub(crate) use ctor_select::InitStyle;
 pub(crate) use ctorinit::MemInitState;
 pub(crate) use member_expr::MemberRef;
+pub(crate) use object_qualifier::{ObjectClassQualifier, PatternObject};
 pub(crate) use special::{
     CtorCall, DeletedAs, DiagSites, InitEntity, SpecialState, SynthContext, SynthKind,
 };
@@ -622,42 +629,39 @@ impl Sema<'_, '_> {
         {
             self.builder().set_written_decl_type(fd, nty);
         }
-        if !self.in_template()
+        // In a class template a friend that depends on none of its
+        // parameters is compared too; the instantiation keeps its target.
+        let dependent = matches!(
+            spec,
+            ExcSpec::Deferred(_)
+                | ExcSpec::DependentNoexcept(_)
+                | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
+        );
+        if (!self.in_template() || !dependent && !self.ast.types.is_dependent(nty))
             && let Some(target) = target_decl
         {
-            let loc = self.ast.decls.get(fd).loc();
-            match self.kind_of(target) {
-                DeclKind::CXXConstructor => {
-                    let _ = self.check_friend_exc_spec(
-                        target,
-                        friend::SpecialFriendKind::Ctor,
-                        nty,
-                        loc,
-                    );
-                }
-                DeclKind::CXXDestructor => {
-                    let _ = self.check_friend_exc_spec(
-                        target,
-                        friend::SpecialFriendKind::Dtor,
-                        nty,
-                        loc,
-                    );
-                }
-                DeclKind::CXXConversion => {
-                    let _ = self.check_friend_exc_spec(
-                        target,
-                        friend::SpecialFriendKind::Conversion,
-                        nty,
-                        loc,
-                    );
-                }
-                _ if self.is_function_spec(target) => {
-                    let _ = self.check_spec_exc_spec(target, nty, loc, None);
-                }
-                _ => {}
-            }
+            self.compare_friend_exc_spec(target, nty, self.ast.decls.get(fd).loc());
         }
         fd
+    }
+
+    /// [except.spec]/4: the exception specification of `ty`, the type a
+    /// friend declaration at `loc` writes, against the one of the special
+    /// member or function template specialization `target` it names. Any
+    /// other function is compared as a redeclaration.
+    pub(crate) fn compare_friend_exc_spec(&mut self, target: DeclId, ty: QualType, loc: Loc) {
+        let kind = match self.kind_of(target) {
+            DeclKind::CXXConstructor => friend::SpecialFriendKind::Ctor,
+            DeclKind::CXXDestructor => friend::SpecialFriendKind::Dtor,
+            DeclKind::CXXConversion => friend::SpecialFriendKind::Conversion,
+            _ => {
+                if self.is_function_spec(target) {
+                    let _ = self.check_spec_exc_spec(target, ty, loc, None);
+                }
+                return;
+            }
+        };
+        let _ = self.check_friend_exc_spec(target, kind, ty, loc);
     }
 
     /// Starts recording the first `this` used (the trailing return type

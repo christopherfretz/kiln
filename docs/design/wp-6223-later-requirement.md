@@ -20,25 +20,34 @@ broke it, and what it would have been worth. No place has the reason.
 
 ## The closed lists
 
-**The failure** is one of two:
+**The failure**, as it was implemented, is one of two:
 
 - A name that is not found (`T::n`, `typename T::n`, `t.n`, also as an
-  operand), in a type that is no class or in an ordinary class. An ordinary
-  class is complete, no closure type, not formed from a template, without a
-  using-enum-declaration, and has only bases of the same kind. A class or
-  enumeration must be declared at namespace scope or in an ordinary class at
-  namespace scope.
+  operand) in one of these types:
+  - an arithmetic type or another built-in type, a pointer, a member pointer,
+    an array of known bound or a function type. `_Complex float`, `int[]` and
+    a vector type were not on the list;
+  - an enumeration that is neither formed from a template nor declared inside
+    one;
+  - an ordinary class: complete, no closure type, neither formed from a
+    template nor declared inside one, without a using-enum-declaration, and
+    with bases of the same kind only.
 - A comparison (`== != < > <= >= <=>`) of a number with a pointer, member
   pointer, `nullptr_t`, array or function, when both operands are parameters
   of the requires-expression.
 
 The type of such a parameter is written from a template type parameter or a
-built-in type with only cv, `&`, `&&` and `*` around it, or by
-`remove_reference`, `remove_const`, `remove_volatile`, `remove_cv` or
-`remove_cvref` of namespace `std`. A program may not specialize those.
+built-in type with only cv, `&`, `&&` and `*` around it. It can go through a
+typedef, through an alias template with one parameter that only names such a
+type, through `remove_reference`, `remove_const`, `remove_volatile`,
+`remove_cv` or `remove_cvref` of namespace `std`, which a program may not
+specialize, and through the built-in forms of these (`__remove_cvref`).
 
-**Everything behind the failure**, up to the end of the requires-expression,
-is made of:
+**Everything behind the failure**, as it was implemented, had only to depend on
+a template parameter, except for literals; a lambda or a fold there took the
+word away. The programs below show that this is not enough. The answer to them
+is a second closed list, which was never implemented. By it everything up to
+the end of the requires-expression is made of:
 
 - the parameters of the requires-expression;
 - the template type parameters as plain names: `T`, `T::x`, `typename T::x`;
@@ -51,10 +60,6 @@ concept-id, the constraint behind `->`, a nested requirement that names a
 concept), no trait, no cast to a type other than `T` or a built-in type, no
 `sizeof`, `new` or `noexcept` of anything but such an expression, no lambda, no
 fold and no nested requires-expression.
-
-The first list was implemented, with a test for "depends on a parameter" in
-place of the second. The second list is the answer to the programs below. It
-was never implemented.
 
 ## Programs that broke the rule
 
@@ -72,8 +77,8 @@ template <class T> constexpr int val(...) { return 7; }
 static_assert(val<Tag>(0) == 7, "REACHED");
 ```
 
-These four had the word `later-requirement` from the rule with the test for
-"depends on a parameter":
+These four had the word `later-requirement` from the rule as it was
+implemented:
 
 1. A default template argument that needs only another default. Reached by
    all five compilers.
@@ -95,7 +100,11 @@ These four had the word `later-requirement` from the rule with the test for
    ```
 4. An enumeration declared in a closure that a specialization chooses. For
    g++ the partial specialization matches, `nope` exists, and the check goes
-   on. Reached by g++ 13, 14 and 16.1, not by clang.
+   on. Reached by g++ 13, 14 and 16.1, not by clang. The enumeration stands in
+   the initializer of a variable template, which the rule did not take for
+   "inside a template". What this program asks for is a condition on the scope,
+   which was not implemented: a class or enumeration is declared at namespace
+   scope or in an ordinary class at namespace scope.
    ```cpp
    template <class T> concept Z = requires { sizeof(T[0]); };
    template <class T> constexpr auto vt = [] { enum class En { a }; return En::a; }();
@@ -103,9 +112,10 @@ These four had the word `later-requirement` from the rule with the test for
    template <class X, class T> concept C = requires { T::nope; sizeof(Inj<X>); }; bool x = C<P, __remove_cv(decltype(vt<P>))>;
    ```
 
-The second list has a hole of the same kind. "The parameters of the
-requires-expression" lets in a parameter whose type does not depend on
-anything:
+The second list excludes the first three programs, and the condition on the
+scope excludes the fourth. The second list has a hole of the same kind. "The
+parameters of the requires-expression" lets in a parameter whose type does not
+depend on anything:
 
 5. A call that depends on nothing. Reached by all five compilers.
    ```cpp
@@ -159,5 +169,5 @@ Most failures have nothing behind them, so the reason could not apply: 46
 requires-expressions at level 22 in gnu++20 and 55 in gnu++23 (no viable
 function, a nested type that is not found, an ambiguous call and others).
 
-The reason would have changed no count and no certificate: the places count,
-and the key reads `cert=0`, with either reason.
+In these headers the reason would have changed no count and no certificate: the
+places count, and the key reads `cert=0`, with either reason.

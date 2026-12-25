@@ -1,0 +1,7 @@
+9:25-9:27  type  'B1' -> B1@8:8 in=N::B@9:21 routes=ord(::->B1@8:8)
+10:31-10:32  base  'T' -> T@10:17 in=C@10:27
+11:13-11:14  type  'C' -> C@10:27 in=C::a@11:15 how=injected
+11:28-11:29  expr  'a' -> C::a@11:15 in=C::f@11:7
+11:31-11:32  nns  'N' -> N@9:11 in=C::f@11:7 def-only=dependent-base,base=yes:ord(::->N@9:11)
+11:34-11:35  nns  'B' -> N::B@9:21 q=11:31 in=C::f@11:7 def-only=dependent-base,base=yes:qual(N@9:11->N::B@9:21)
+11:37-11:38  member  'm' -> (dependent) q=11:34 in=C::f@11:7

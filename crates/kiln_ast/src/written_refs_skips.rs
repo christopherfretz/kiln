@@ -714,6 +714,27 @@ mod tests {
         assert_eq!((s.skipped, s.unrecorded), (None, None));
     }
 
+    /// The charges of skipped places (WP-5745) and of a bare missing place
+    /// (WP-5838) add up, neither is taken back, and each is set aside where
+    /// the other is.
+    #[test]
+    fn a_skip_and_a_missing_place_both_charge() {
+        let mut t = table();
+        let w = entry(&mut t);
+        let names = [SkippedName::entry(w, SkipReason::Unknown)];
+        let skips = SkipCommit { names: &names, stops: &[], unrecorded: 0, charged: 1 };
+        let key = commit(&mut t, 1, &[], 1, skips);
+        assert!(!t.subst_rows_accounted(key) && t.subst_reached_accounted(key));
+        t.note_place_incomplete(key, crate::written_refs::PlaceIncomplete::Unplaced);
+        assert_eq!(t.subst_key(key).unaccounted(), Some(2));
+        assert_eq!(t.subst_lookup_account(key), Some(1));
+        assert!(!t.subst_rows_accounted(key) && t.subst_reached_accounted(key));
+        t.mark_subst_diverged(key);
+        assert!(!t.subst_reached_accounted(key));
+        t.adjust_subst_unaccounted(key, -100);
+        assert_eq!(t.subst_key(key).unaccounted(), Some(3));
+    }
+
     /// A place that is nothing but a template parameter is listed, and
     /// neither counts nor denies the certificate.
     #[test]

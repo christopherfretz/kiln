@@ -60,7 +60,10 @@ use super::{
 /// at the original position, including a prior owning declaration. It
 /// uses the unit's declaration identities and types. The caller checks
 /// other uses and edits independently, including names in the definition's
-/// signature and body. The destination root must be new in the unit.
+/// signature and body. The destination root is new in the unit, or names an
+/// ordinary namespace at translation-unit scope, which the edit reopens
+/// (WP-6068): the path must then also be admissible where the members of both
+/// are joined.
 ///
 /// An unqualified C-language-linkage definition outside the selected openings
 /// whose name binds in its own namespace scope has no rooted spelling: it
@@ -105,6 +108,16 @@ fn respell_qualified_out_of_line_in_place(
         })?;
     definition.verify_spelling(session, id, true, true)?;
     verify_retained_use_sites(session, &definition.selected)?;
+    verify_reopened_root(
+        session,
+        openings,
+        (&definition.original, id),
+        &definition.path,
+        |split, replaced, target| {
+            let form = MemberDeclaratorForm::ParenthesizedRooted;
+            super::respell_namespace_declarator_admissible(split, id, replaced, target, form)
+        },
+    )?;
     Ok(definition.path)
 }
 
@@ -156,6 +169,15 @@ pub fn respell_namespace_declarator_in_place(
     )?;
     let replace_namespace = Span::new(definition.original.start, extent.name.lo);
     verify_retained_use_sites(session, &definition.selected)?;
+    verify_reopened_root(
+        session,
+        openings,
+        (&definition.original, id),
+        &definition.path,
+        |split, replaced, target| {
+            super::respell_namespace_declarator_admissible(split, id, replaced, target, form)
+        },
+    )?;
     Ok(InPlaceMemberDeclaratorEdit {
         declarator,
         replace_namespace,
@@ -293,6 +315,69 @@ fn binds_in_own_namespace(ast: &Ast, info: &UnqualifiedCLinkage) -> bool {
     namespace_parent(ast, info.declaration, false) == Some(ast.primary_context(info.lexical))
 }
 
+/// The split session that answers for the openings of the last in-place query
+/// whose new root reopens a namespace of the unit.
+pub(super) struct ReopenedRoot<'a, 'c> {
+    openings: Vec<DeclId>,
+    new_root: Symbol,
+    split: Result<RequalSession<'a, 'c>, RequalReason>,
+}
+
+/// Where the renamed openings reopen a namespace of the unit, asks the split
+/// projection for the same spelling: only it joins the members of the reopened
+/// namespace with the moved ones. `owner` is the row whose qualifier names the
+/// owning namespace. The queries of one plan share one split session.
+fn verify_reopened_root(
+    session: &RequalSession<'_, '_>,
+    openings: &[DeclId],
+    (original, owner): (&WrittenName, WrittenRefId),
+    path: &[Symbol],
+    respell: impl FnOnce(
+        &RequalSession<'_, '_>,
+        u8,
+        NsRef,
+    ) -> Result<MemberDeclaratorEdit, RequalReason>,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let &new_root = path.first().ok_or(R::NotNamespaceMember)?;
+    if ast.lookup_local(ast.tu, DeclName::ident(new_root)).iter().next().is_none() {
+        return Ok(());
+    }
+    let mut kept = session.reopened_root.borrow_mut();
+    if !kept.as_ref().is_some_and(|k| k.new_root == new_root && k.openings == openings) {
+        let split = RequalSession::with_retained_openings(
+            ast,
+            session.sm,
+            session.pp,
+            openings,
+            new_root,
+            &[],
+        );
+        #[cfg(test)]
+        session.reopened_root_builds.set(session.reopened_root_builds.get() + 1);
+        *kept = Some(Box::new(ReopenedRoot { openings: openings.to_vec(), new_root, split }));
+    }
+    let split = match kept.as_ref().map(|k| &k.split) {
+        Some(Ok(split)) => split,
+        Some(&Err(reason)) => return Err(reason),
+        None => return Err(R::NoEvidence),
+    };
+    let replaced = u8::try_from(original.qualifier.len()).map_err(|_| R::UnsupportedForm)?;
+    let target = super::projected_respell_target(split, owner, replaced)?;
+    // The caller checks the names in the definition's body.
+    split.checking_ool_body.set(true);
+    let edit = respell(split, replaced, target)?;
+    // `path` is the path of the row's owner with the new root in front, and
+    // `target` the same owner in the projection.
+    debug_assert_eq!(edit.namespace_prefix, path, "both roads name one namespace");
+    (edit.namespace_prefix == path).then_some(()).ok_or(R::QualifierUnstable)
+}
+
+fn semantic_parent_is_tu(ast: &Ast, namespace: DeclId) -> bool {
+    namespace_parent(ast, ast.primary_context(namespace), false) == Some(ast.tu)
+}
+
 struct NamespaceDefinition<'a> {
     declarator: NamespaceDeclarator<'a>,
     original: WrittenName,
@@ -395,7 +480,7 @@ impl<'a> NamespaceDefinition<'a> {
         }
         let projection = self.projection(session);
         if !rooted {
-            projection.verify_fresh_root(self.original.start, scopes.first, self.path[0])?;
+            projection.verify_destination_root(self.original.start, scopes.first, self.path[0])?;
         }
         let lookup = session.original_lookup()?;
         let expected = original_found_set(session, id, row, &self.original, (scopes.first, kind))?;
@@ -441,7 +526,7 @@ pub struct InPlaceMemberDeclaratorEdit {
 }
 
 /// Certifies a kept member definition when selected outermost namespace
-/// openings are renamed in place. The opening IDs and fresh root follow
+/// openings are renamed in place. The opening IDs and destination root follow
 /// [`respell_out_of_line_in_place`]: passing a nested opening selects its
 /// enclosing top-level opening and renames the outermost namespace, not the
 /// nested namespace itself; for a split session or a rename below the top
@@ -523,7 +608,7 @@ pub fn respell_member_declarator_in_place(
         form,
         || {
             projection.verify_member_spelling(&member, &original, &owner, &path, form)?;
-            Ok(path)
+            Ok(path.clone())
         },
         |at| {
             check_return_type(session, member.extent, at, |name, expected| {
@@ -533,6 +618,15 @@ pub fn respell_member_declarator_in_place(
     )?;
     let replace_namespace = Span::new(original.start, class_row.range.lo);
     verify_retained_use_sites(session, &selected)?;
+    verify_reopened_root(
+        session,
+        openings,
+        (&original, member.class),
+        &path,
+        |split, replaced, target| {
+            super::respell_member_declarator_admissible(split, id, replaced, target, form)
+        },
+    )?;
     let macro_argument_edits = if macro_roots.is_empty() {
         Vec::new()
     } else {
@@ -641,12 +735,9 @@ fn selected_openings_inner(
     {
         return Err(R::UnsupportedForm);
     }
-    // The destination root must be fresh at TU scope, including its inline
-    // namespace set, hidden friends ([namespace.memdef]/3, [temp.friend]/1),
-    // and block-scope `extern` variable or function declarations targeting
-    // that scope ([basic.link]/6, [dcl.meaning.general]/3.5,
-    // [namespace.def.general]/2).
-    if ast.lookup_local(ast.tu, DeclName::ident(new_root)).iter().next().is_some()
+    // At TU scope the new name may only name an ordinary namespace, as in
+    // `validate_new_root`. `verify_reopened_root` then checks the spelling.
+    if !super::split::new_root_is_free(ast, ast.tu, new_root)
         || super::split::has_block_scope_extern_collision(ast, ast.tu, new_root)
     {
         return Err(R::QualifierUnstable);
@@ -1116,20 +1207,20 @@ impl OpeningLookup<'_, '_, '_> {
                 check_original_namespace_found(ast, lookup, original, enclosing, kind, &expected)?;
             }
             if !rooted {
-                self.verify_fresh_root(original.start, enclosing, path[0])?;
+                self.verify_destination_root(original.start, enclosing, path[0])?;
             }
         }
         Ok(())
     }
 
-    fn verify_fresh_root(
+    fn verify_destination_root(
         &self,
         at: Loc,
         enclosing: DeclId,
         root: Symbol,
     ) -> Result<(), RequalReason> {
         use RequalReason as R;
-        // A pre-existing candidate can shadow the fresh root or join its
+        // Another candidate can shadow the destination root or join its
         // lookup set through a using-directive.
         let competing = self
             .session
@@ -1137,7 +1228,15 @@ impl OpeningLookup<'_, '_, '_> {
             .lookup(at, enclosing, &[], false, DeclName::ident(root), LookupKind::Nested)
             .map_err(|_| R::NoEvidence)?
             .ok_or(R::QualifierUnstable)?;
-        (competing.found.is_not_found() && competing.new_namespaces.is_empty())
+        // `verify_reopened_root` checks the spelling where the renamed openings
+        // reopen a namespace that already has the new name.
+        let ast = self.session.ast;
+        let reopened = matches!(&competing.found, NsLookupResult::Found(entries)
+        if !entries.is_empty() && entries.iter().all(|entry| {
+            ast.decls.get(entry.decl).kind() == DeclKind::Namespace
+                && semantic_parent_is_tu(ast, entry.decl)
+        }));
+        ((competing.found.is_not_found() || reopened) && competing.new_namespaces.is_empty())
             .then_some(())
             .ok_or(R::QualifierUnstable)
     }
@@ -4551,6 +4650,68 @@ namespace legacy_b::detail { int b1() { return 4; } }
                 );
             }
             assert_eq!(session.retained_use_scans.get(), 3);
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert!(report.value.is_some());
+    }
+
+    /// The in-place queries of one plan build one split session where the new
+    /// root reopens a namespace, and none where it is new (WP-6068).
+    #[test]
+    fn a_reopened_root_builds_one_split_session_per_plan() {
+        let source = "\
+namespace acme { int k1(); }
+namespace legacy { int k0(); int k1(); int k2(); }
+int legacy::k0() { return 0; }
+int legacy::k1() { return 1; }
+int legacy::k2() { return 2; }
+";
+        let dir = std::env::temp_dir().join(format!("kiln-wp6068-memo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("reopened.cpp");
+        std::fs::write(&file, source).unwrap();
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let opts = FrontEndOptions {
+            written_refs: true,
+            decl_extents: true,
+            pp_record: true,
+            record_lookups: true,
+            ..Default::default()
+        };
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let legacy = ast.symbols().intern("legacy");
+            let openings: Vec<DeclId> = ast
+                .namespace_defs()
+                .filter(|n| ast.decls.get(n.decl).name().as_ident() == Some(legacy))
+                .map(|n| n.decl)
+                .collect();
+            let rows: Vec<WrittenRefId> = ast
+                .written_refs
+                .iter()
+                .filter_map(|(id, r)| (r.role == RefRole::Redecl).then_some(id))
+                .collect();
+            assert_eq!(rows.len(), 3);
+            for (root, k1, builds) in [("fresh", true, 0), ("acme", false, 1), ("fresh", true, 1)] {
+                let root = ast.symbols().intern(root);
+                for _ in 0..2 {
+                    let answers: Vec<_> = rows
+                        .iter()
+                        .map(|&row| respell_out_of_line_in_place(&session, row, &openings, root))
+                        .map(|answer| answer.is_ok())
+                        .collect();
+                    assert_eq!(answers, [true, k1, true]);
+                }
+                assert_eq!(session.reopened_root_builds.get(), builds);
+            }
         })
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);

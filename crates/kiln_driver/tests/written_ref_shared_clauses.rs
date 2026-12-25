@@ -60,11 +60,15 @@ fn lines_and_messages(
     (lines, messages)
 }
 
-/// The lines for `text` with class `S` in `legacy`, and with it in `acme`.
-fn before_and_after(tag: &str, text: &str, level: &str, of: &str) -> [Vec<String>; 2] {
+/// A class about which every check is accounted for, and one that has a
+/// function of its own: a check that reads it counts one miss (WP-5685).
+const CLOSED: &str = "struct S { using n = int; };";
+const OPEN: &str =
+    "struct S { using n = int; std::strong_ordering operator<=>(const S &) const = default; };";
+
+/// The lines for `text` with class `s` in `legacy`, and with it in `acme`.
+fn before_and_after(tag: &str, s: &str, text: &str, level: &str, of: &str) -> [Vec<String>; 2] {
     let dir = scratch(&format!("{tag}-{level}"));
-    let s =
-        "struct S { using n = int; std::strong_ordering operator<=>(const S &) const = default; };";
     ["legacy", "acme"].map(|ns| {
         let text = format!(
             "{ORDERING}namespace acme {{ template <class T> int hit(T); }}\n\
@@ -82,18 +86,17 @@ fn summary(lines: &[String]) -> &str {
     line.split_once(" rows=").unwrap().1
 }
 
-const EQUALITY: &str = "template <class T> struct W { T t; std::strong_ordering \
+const EQUALITY: &str = "template <class T> struct W { int t; std::strong_ordering \
      operator<=>(const W &) const requires(sizeof(typename T::n) > 0) = default; };\n\
      bool f(W<here::S> a) { return a == a; }";
-const EQUALITY_TWIN: &str = "template <class T> struct W { T t; std::strong_ordering \
+const EQUALITY_TWIN: &str = "template <class T> struct W { int t; std::strong_ordering \
      operator<=>(const W &) const requires(!requires(T t) { hit(t); }) = default; };\n\
      template <class T> constexpr int pick() \
      { if constexpr (requires(W<T> w) { w == w; }) return 7; else return 50; }\n";
 
-/// An abbreviated member and a guide have no account of their own: their
-/// keys are no certificates, whatever the constraint is. `unaccounted` reads
-/// `?` as long as no package counts a miss for them; WP-5645 (the member)
-/// and WP-5685 (the guide) do, and this test then holds `1`.
+/// The key of an abbreviated member counts one miss (WP-5645), and so does
+/// that of a guide (WP-5685): neither is a certificate, whatever the
+/// constraint is.
 #[test]
 fn a_member_and_a_guide_are_no_certificates() {
     let programs = [
@@ -126,9 +129,9 @@ fn a_member_and_a_guide_are_no_certificates() {
     ];
     for (tag, of, text) in programs {
         for level in ["19", "22"] {
-            for lines in before_and_after(tag, text, level, of) {
+            for lines in before_and_after(tag, OPEN, text, level, of) {
                 let line = summary(&lines);
-                assert!(line.contains(" unaccounted=? "), "{tag}, level {level}: {line}");
+                assert!(line.contains(" unaccounted=1 "), "{tag}, level {level}: {line}");
                 assert!(line.ends_with(" cert=0"), "{tag}, level {level}: {line}");
             }
         }
@@ -136,7 +139,8 @@ fn a_member_and_a_guide_are_no_certificates() {
 }
 
 /// The `==` that a constrained defaulted `<=>` declares has the account of
-/// that function's clause, a member's and a friend's.
+/// that function's clause, a member's and a friend's. It counts what the key
+/// of the `<=>` counts: nothing for a closed class, one miss for the other.
 #[test]
 fn the_implicit_equality_has_the_account_of_the_clause() {
     let friend = |s: &str| {
@@ -149,18 +153,30 @@ fn the_implicit_equality_has_the_account_of_the_clause() {
             ("equality", EQUALITY.to_owned(), "W<legacy::S>::operator==@"),
             ("equality_friend", friend(EQUALITY), "W<legacy::S>::operator==("),
         ] {
-            for lines in before_and_after(tag, &text, level, of) {
-                assert_eq!(summary(&lines), "1 unaccounted=0 cert=1", "{tag}, level {level}");
+            for (class, account) in [(CLOSED, "0 cert=1"), (OPEN, "1 cert=0")] {
+                let expected = format!("1 unaccounted={account}");
+                for lines in before_and_after(tag, class, &text, level, of) {
+                    assert_eq!(summary(&lines), expected, "{tag}, level {level}");
+                }
+                let spaceship = text.replace("return a == a", "return a <=> a == 0");
+                let of = of.replace("==", "<=>");
+                for lines in before_and_after(tag, class, &spaceship, level, &of) {
+                    assert_eq!(summary(&lines), expected, "{tag}, the `<=>`, level {level}");
+                }
             }
         }
         for (tag, text, of) in [
             ("equality_twin", twin.clone(), "W<legacy::S>::operator==@"),
             ("equality_twin_friend", friend(&twin), "operator==@"),
         ] {
-            let [before, after] = before_and_after(tag, &text, level, of);
-            assert_eq!(summary(&before), "1 unaccounted=0 cert=1", "{tag}, level {level}");
-            assert_eq!(summary(&after), "1 unaccounted=0 unsatisfied cert=1", "{tag}: {level}");
-            assert!(after.iter().any(|l| l.contains("-> acme::hit")), "{tag}: {after:#?}");
+            for (class, n, cert) in [(CLOSED, 0, 1), (OPEN, 1, 0)] {
+                let [before, after] = before_and_after(tag, class, &text, level, of);
+                let expected = format!("1 unaccounted={n} cert={cert}");
+                assert_eq!(summary(&before), expected, "{tag}, level {level}");
+                let expected = format!("1 unaccounted={n} unsatisfied cert={cert}");
+                assert_eq!(summary(&after), expected, "{tag}: {level}");
+                assert!(after.iter().any(|l| l.contains("-> acme::hit")), "{tag}: {after:#?}");
+            }
         }
     }
 }
@@ -172,12 +188,10 @@ fn the_implicit_equality_has_the_account_of_the_clause() {
 #[test]
 fn the_account_of_the_implicit_equality_is_carried() {
     let header = format!(
-        "{ORDERING}namespace acme {{ template <class T> int hit(T); struct B {{ \
-         std::strong_ordering operator<=>(const B &) const = default; }}; }}\n\
+        "{ORDERING}namespace acme {{ template <class T> int hit(T); struct B {{}}; }}\n\
          {EQUALITY_TWIN}\ninline int own() {{ return pick<acme::B>(); }}\n"
     );
-    let unit = "namespace legacy { struct S { \
-                std::strong_ordering operator<=>(const S &) const = default; }; }\n\
+    let unit = "namespace legacy { struct S {}; }\n\
                 int x = pick<legacy::S>() + pick<acme::B>();\n";
     for level in ["19", "22"] {
         let dir = scratch(&format!("carried-{level}"));
