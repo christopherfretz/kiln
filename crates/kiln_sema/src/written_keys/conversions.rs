@@ -16,6 +16,7 @@ use kiln_source::fx::FxHashSet;
 
 use super::{Extent, ExtentHolder, KeyScope, KeyScopeId, ScopeEvent};
 use crate::Sema;
+use crate::init::InitList;
 
 impl Sema<'_, '_> {
     /// Notes that a user-defined conversion to or from `q` was looked for:
@@ -30,6 +31,23 @@ impl Sema<'_, '_> {
         let q = self.non_reference(q);
         if let Some(class) = self.ast.types.as_record(q) {
             self.note_conversion_class(self.ast.first(class));
+        }
+    }
+
+    /// The initializer-list constructors of `class` are looked at for `l`. An
+    /// empty list converts nothing.
+    pub(crate) fn note_list_ctor_read(&mut self, l: &InitList, class: DeclId) {
+        if !l.items.is_empty() {
+            self.note_conversion_read(self.class_type(class));
+        }
+    }
+
+    /// A conversion function to `to` gives a `result`. When both are classes,
+    /// it is looked at whether the result's class is derived from the target.
+    pub(crate) fn note_conversion_result_read(&mut self, result: QualType, to: QualType) {
+        let target = self.non_reference(to);
+        if self.ast.types.as_record(target).is_some() {
+            self.note_conversion_read(result);
         }
     }
 

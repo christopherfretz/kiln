@@ -142,7 +142,7 @@ pub(crate) struct CensusReport {
     pub subst_place_incomplete: BTreeMap<String, u64>,
     /// Number of written rows pushed while a declared performer was open in the same home.
     pub written_rows_under_declared_performer: u64,
-    /// Extent-accounting charge counts for events (a)–(j) (spec/ast.md §18.14.11, WP-5026).
+    /// Extent-accounting charge counts for events (a)–(k) (spec/ast.md §18.14.11, WP-5026).
     pub extent_charges: [u64; 11],
     /// Dropped `note_extent_miss` events by holder kind (`none`, `blocked`,
     /// `repeat`; spec/ast.md §18.14.11, WP-5093).
@@ -3634,7 +3634,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let mut rep = CensusReport { files: 2, ..Default::default() };
         rep.ingest("census-extent-charges a=3 b=1 c=0 d=4 e=2 f=0 g=5 h=6 i=1 j=0\n");
         rep.ingest("census-extent-charges a=2 b=0 c=7 d=1 e=0 f=0 g=1 h=2 i=3 j=4\n");
-        assert_eq!(rep.extent_charges, [5, 1, 7, 5, 2, 0, 6, 8, 4, 4]);
+        assert_eq!(rep.extent_charges, [5, 1, 7, 5, 2, 0, 6, 8, 4, 4, 0]);
         let formatted = rep.format_text();
         assert!(
             formatted.contains("extent-charges: a=5 b=1 c=7 d=5 e=2 f=0 g=6 h=8 i=4 j=4\n"),
@@ -3643,6 +3643,12 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let parsed = CensusReport::parse_text(&formatted).expect("parse");
         assert_eq!(parsed.extent_charges, rep.extent_charges);
         assert_eq!(parsed.format_text(), formatted);
+        // `k` is printed only when it is not zero (WP-6409).
+        rep.ingest("census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=0 j=0 k=3\n");
+        let formatted = rep.format_text();
+        assert!(formatted.contains(" i=4 j=4 k=3\n"), "{formatted}");
+        let parsed = CensusReport::parse_text(&formatted).expect("parse");
+        assert_eq!(parsed.extent_charges, rep.extent_charges);
     }
 
     #[test]

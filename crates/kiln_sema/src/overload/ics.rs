@@ -2116,11 +2116,7 @@ impl Sema<'_, '_> {
             TypeView::RValueRef(p) => (p, ValueCategory::XValue),
             _ => (conv::strip_cv(self, ret), ValueCategory::PRValue),
         };
-        let target = self.non_reference(to);
-        if self.ast.types.as_record(target).is_some() {
-            // Whether the result's class is derived from the target.
-            self.note_conversion_read(rty);
-        }
+        self.note_conversion_result_read(rty, to);
         let final_conv = match set.kind {
             SetKind::ConvToRef { lvalue } => {
                 let ok = if lvalue {
