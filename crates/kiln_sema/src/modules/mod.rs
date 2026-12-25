@@ -10,6 +10,7 @@ use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind, FnStorage, VarStorage};
 use kiln_ast::modules::{Owner, UnitInfo, UnitKind};
 use kiln_ast::names::DeclName;
+use kiln_ast::ns_lookup::is_friend_decl;
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
@@ -804,7 +805,9 @@ impl Sema<'_, '_> {
                     // never exported.
                     let module_linkage = || {
                         let o = mt.owner(t);
-                        o.purview && !o.exported && !self.ast.entity_is_exported(t)
+                        o.purview
+                            && !self.ast.decl_is_exported(t, o)
+                            && !self.ast.entity_is_exported(t)
                     };
                     let linkage = if t == d {
                         None
@@ -988,7 +991,21 @@ impl Sema<'_, '_> {
         let mt = &self.ast.modules;
         let Some(d) = self.module_scope_decl(raw) else { return false };
         let o = mt.owner(d);
-        !o.purview || o.exported || self.ast.entity_is_exported(d)
+        !o.purview
+            || self.ast.decl_is_exported(d, o)
+            || self.ast.entity_is_exported(d)
+            || self.module_exported_friend_only(d)
+    }
+
+    /// Whether `d` is not exported although a friend declaration of an
+    /// exported class names it: what clang 19 finds by name, and clang 22
+    /// too for a declaration of an `extern "C++"` block (WP-6408).
+    fn module_exported_friend_only(&self, d: DeclId) -> bool {
+        !self.ast.entity_is_exported(d)
+            && self
+                .ast
+                .redecls_of(self.ast.first(d))
+                .any(|r| self.ast.modules.owner(r).exported && is_friend_decl(&self.ast, r))
     }
 
     /// Reports the use at `loc` of the non-visible declaration `found`
@@ -1016,8 +1033,12 @@ impl Sema<'_, '_> {
             .then(|| mt.units.get(usize::from(o.unit)))
             .flatten()
             .and_then(|u| u.module.clone());
-        let exported = scope.is_some_and(|s| o.exported || self.ast.entity_is_exported(s));
+        let exported = scope
+            .is_some_and(|s| self.ast.decl_is_exported(s, o) || self.ast.entity_is_exported(s));
         let msg = match module {
+            Some(m) if scope.is_some_and(|s| self.module_exported_friend_only(s)) => {
+                self.diag(DiagId::sema_module_not_exported_friend, loc).arg(text).arg(m)
+            }
             Some(m) => self.diag(DiagId::sema_module_unimported_use, loc).arg(text).arg(m),
             None => match self.module_header_hint(self.ast.decls.get(d).loc()) {
                 Some(h) => {
@@ -1117,9 +1138,9 @@ impl Sema<'_, '_> {
         if self.module_visible(raw) {
             return true;
         }
-        let exported = self
-            .module_scope_decl(raw)
-            .is_some_and(|d| mt.owner(d).exported || self.ast.entity_is_exported(d));
+        let exported = self.module_scope_decl(raw).is_some_and(|d| {
+            self.ast.decl_is_exported(d, mt.owner(d)) || self.ast.entity_is_exported(d)
+        });
         if !exported {
             return false;
         }
@@ -1169,7 +1190,13 @@ impl Sema<'_, '_> {
         {
             return true;
         }
-        o.exported || self.ast.entity_is_exported(d)
+        // An entity a friend declaration in an exported class introduced is
+        // redeclared, as in clang and before WP-6408: the declaration here
+        // is diagnosed as attached to another module.
+        let first = self.ast.first(d);
+        self.ast.decl_is_exported(d, o)
+            || self.ast.entity_is_exported(d)
+            || (is_friend_decl(&self.ast, first) && mt.owner(first).exported)
     }
 
     /// A redeclaration in the current unit of `prev`, an entity of the
@@ -1376,13 +1403,28 @@ impl Sema<'_, '_> {
             let mt = &self.ast.modules;
             let first_prev = self.ast.first(prev);
             let (od, op) = (mt.owner(d), mt.owner(first_prev));
-            if od.exported
+            // A friend declaration inhabits its class, so it is not an
+            // exported redeclaration (WP-6408). One that came first, in a
+            // class that is not exported, does introduce the entity: a
+            // later `export` stays an error, as in g++ (clang accepts it,
+            // and clang 22's importers do not find the function).
+            if self.ast.decl_is_exported(d, od)
                 && op.purview
                 && !op.exported
                 && a.is_some()
                 && !self.ast.is_block_scope_extern(first_prev)
             {
-                let note = self.diag(DiagId::note_previous_declaration, pn.loc());
+                // The note is at the last declaration that is no friend, as
+                // in clang, whose lookup does not find the friends.
+                let mut at = prev;
+                while is_friend_decl(&self.ast, at)
+                    && let Some(p) = self.ast.prev(at)
+                {
+                    at = p;
+                }
+                let at = if is_friend_decl(&self.ast, at) { prev } else { at };
+                let note =
+                    self.diag(DiagId::note_previous_declaration, self.ast.decls.get(at).loc());
                 let m =
                     self.diag(DiagId::sema_module_export_redecl_module_linkage, dn.loc()).arg(name);
                 self.emit(m.with_note(note));

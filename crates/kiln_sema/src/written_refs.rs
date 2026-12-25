@@ -5286,7 +5286,12 @@ impl Sema<'_, '_> {
                 {
                     continue;
                 }
-                if flags.contains(crate::lookup::LookupFlags::ADL_ONLY) {
+                // A friend first declared at namespace scope without `export`,
+                // in a module this unit imports, is found by its class only.
+                let hidden = flags.contains(crate::lookup::LookupFlags::ADL_ONLY)
+                    || (!self.module_adl_visible(raw, assoc)
+                        && self.module_adl_friend(d, &assoc.classes));
+                if hidden {
                     for class in self.friend_classes_in(d, &assoc.classes) {
                         let rt = Route { found: raw, kind: RouteKind::AdlFriend { class } };
                         if !routes.contains(&rt) {

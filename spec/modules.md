@@ -206,7 +206,7 @@ declaration (never inside one). Sema tracks the current unit's phase:
 | [module.import] partitions | `module partition imports must be within a module purview` |
 | [module.interface]/1 | `export declaration can only be used within a module interface`; `export declaration appears within another export declaration`; `export declaration appears within anonymous namespace`; `anonymous namespaces cannot be exported` |
 | [module.interface]/1, /6: an export declares namespace members only (WP-1159) | `cannot export 'x' as it is not at namespace scope`, at the declarator-id (a tag's name), for a qualified definition or redeclaration of a class member (static data member, member function, member function template, nested class or enumeration, of a class or class template) directly in an export (through `export { }` and `extern "C++"`, not through an exported namespace); a template-id declarator (`export template<> void S::g<int>()`) is exempt, a namespace member's qualified redeclaration is checked by the module-linkage rule below instead (with no `-Wextra-qualification`), and `export void ::f()` (also `export struct ::X {}`, which is then still checked as an exported redeclaration, WP-1174) is `definition or redeclaration of 'f' cannot name the global scope`, as clang (`diagnoseQualifiedDeclaration`). The member is still declared and defined as written; clang drops a member function or variable (so its body's uses of the class's members are `use of undeclared identifier`) and an enumeration's enumerators, kiln does not cascade. Deviation: `namespace B { export void A::g() {} }` keeps kiln's `cannot define or redeclare 'g' here because namespace 'B' does not enclose namespace 'A'`, which clang 19/22 miss |
-| [module.interface]/3 (C++20 wording) | `declaration of 'x' with internal linkage cannot be exported`; `cannot export redeclaration 'x' here since the previous declaration has module linkage`; `using declaration referring to 'x' with internal linkage cannot be exported` / `... with module linkage ...` (+ note `target of using declaration`) |
+| [module.interface]/3 (C++20 wording) | `declaration of 'x' with internal linkage cannot be exported`; `cannot export redeclaration 'x' here since the previous declaration has module linkage` (not for a friend declaration, WP-6408; for `export int g(E);` after a friend declaration in a class that is not exported it is an error as in g++ 16, and clang 19 and 22 accept it); `using declaration referring to 'x' with internal linkage cannot be exported` / `... with module linkage ...` (+ note `target of using declaration`) |
 | [module.global.frag]/1, [cpp.pre] (P3868, `-fclang-compat=22`) | a preprocessing directive other than null, line-marker, `#line`, `#pragma`, `#error`, `#warning` or `#ident`, in the main file before `module;`, makes `module;` the first declaration too late: the two errors above, with clang 22's note at the first such `#` (kiln_pp records it in `ModuleDirective::after_directive`; sema `module_note_pp_directive`) |
 | [cpp.module]/2 (P3034) | `module name component 'X' cannot be an object-like macro` (clang 19 and 22 expand the macro instead) |
 | import at top level only | `import of module 'M' appears within namespace` |
@@ -282,8 +282,35 @@ predicate plus: a function that is *exported*, attached to a named module
 `M` and only reachable (its unit is not imported by the current one) is
 visible when it has the same innermost enclosing non-inline namespace as
 an associated entity attached to `M` (an associated class or enumeration;
-clang 22 and 19 consider classes only: deviation 10); hidden friends of associated classes are always visible. The
-standard's /5 example: `f(x)` finds `R::f` through `R::X`, `f(x, S::Z())`
+clang 22 and 19 consider classes only: deviation 10); hidden friends of associated classes are always visible,
+and so is any function that a friend declaration in an associated class
+names, exported or not (/4.2, `Sema::module_adl_friend`, WP-6408; not one
+with internal linkage).
+
+A friend declaration never exports ([module.interface]/2: an exported
+declaration inhabits a namespace scope, a friend declaration its class;
+WP-6408). Each declaration's owner still keeps whether an `export` was open
+when it was made, a friend's too, also one an instantiation makes;
+`Ast::decl_is_exported` leaves the friends out, and visibility, the
+redeclaration check of [module.interface]/6 and the check of an exported
+using-declaration ask it. So with `int g(E);` and
+`export struct E { friend int g(E); };`, in either order, an importer finds
+`g` by argument-dependent lookup and not by name. Naming it is
+`'g' is declared in module 'm' but is not exported: a friend declaration does
+not export it`, with a note at the declaration. clang 19 finds `g` by name;
+clang 22 finds it by name in some namespaces, and not by argument-dependent
+lookup in the global one. An importer's own `int g(E)` is another function
+when `g` was declared first at namespace scope; when the friend declaration
+came first it is an error, as in clang (`Sema::module_redecl_candidate`).
+Tests: `module.interface/friend-not-exported-run.cpp`,
+`friend-not-exported-errors.cpp`, `friend-instantiated-in-export.cpp`,
+`friend-export-redeclaration-errors.cpp`, `friend-then-export-errors.cpp`.
+Limit (WP-6428): a friend declaration in a class of the importer
+(`import m; struct C2 { friend int g(E); };`) is matched with a function of
+the imported module that is not visible there, and refused as attached to
+another module; clang 19 and 22 and g++ 16.1 accept it.
+
+The standard's /5 example: `f(x)` finds `R::f` through `R::X`, `f(x, S::Z())`
 does not consider `S::f` although `S` is associated
 (`basic.lookup.argdep/module-example.cpp`, `module-enum.cpp`). `R::f(x)`
 is `no type named 'f' in namespace 'R'` (`R::f` is not visible to

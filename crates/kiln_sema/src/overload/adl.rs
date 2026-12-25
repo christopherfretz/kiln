@@ -425,7 +425,9 @@ impl Sema<'_, '_> {
                     if !self.friend_of_any(d, &assoc.classes) {
                         continue;
                     }
-                } else if !self.module_adl_visible(raw, assoc) {
+                } else if !self.module_adl_visible(raw, assoc)
+                    && !self.module_adl_friend(d, &assoc.classes)
+                {
                     continue;
                 }
                 let f = self.ast.first(d);
@@ -473,6 +475,17 @@ impl Sema<'_, '_> {
             cur = self.ast.prev(x);
         }
         classes.iter().copied().filter(|c| hit.contains(c)).collect()
+    }
+
+    /// [basic.lookup.argdep]/4.2 for `d` of a module the current unit
+    /// imports, not visible there: a friend declaration in one of
+    /// `classes` finds it, exported or not (WP-6408; clang 22 refuses the
+    /// call when `d` was declared first at namespace scope without
+    /// `export`). Not one with internal linkage: naming it is ill-formed
+    /// ([basic.link]/14).
+    pub(crate) fn module_adl_friend(&self, d: DeclId, classes: &[DeclId]) -> bool {
+        self.friend_of_any(d, classes)
+            && self.ast.linkage(self.ast.first(d)) != kiln_ast::linkage::Linkage::Internal
     }
 
     /// True if some declaration of `d` is lexically in one of `classes`

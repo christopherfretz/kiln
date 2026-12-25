@@ -644,7 +644,7 @@ int touch(void (n::S::*)(int), int);
 /// [basic.lookup.argdep]/4.2 finds a function an associated class befriends
 /// in any namespace: g++ 16 does, g++ 13 and 14, clang 19 and 22 and kiln
 /// search the associated namespaces only. A friend in one of those that a
-/// module does not export is `call-candidates-limit-module-friend.cpp`.
+/// module does not export is found: `call-candidates-limit-module-friend.cpp`.
 #[test]
 fn a_friend_of_another_namespace_is_marked() {
     const HEAD: &str = "\
