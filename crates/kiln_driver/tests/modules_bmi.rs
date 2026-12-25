@@ -5117,6 +5117,56 @@ fn image_friend_prior_decls_carried_and_external_spec_clean_fallback() {
     assert_eq!(u.code, 0, "{}", u.stderr);
 }
 
+/// WP-6009: `A<int>(1)` and `A<int>::p` in class template `A` are private to
+/// every `A<Z>` but `A<int>`, which only an instantiation can tell. The image
+/// does not carry such a check, so a module with one falls back, and the
+/// importer reports the error as it does without images. A check that the
+/// definition decides (`own`, `decided`) leaves the image alone.
+#[test]
+fn image_with_pending_access_check_falls_back() {
+    let d = scratch("image-pending-access");
+    for (name, member, error) in [
+        ("ctor", "sizeof(A<int>(1))", "calling a private constructor of class 'A<int>'"),
+        ("name", "A<int>::p", "'p' is a private member of 'A<int>'"),
+        ("local", "[] { return A<int>::p; }()", "'p' is a private member of 'A<int>'"),
+        ("own", "sizeof(A<Z>(1))", ""),
+        ("decided", "C::q", ""),
+    ] {
+        let unit = format!(
+            "export module {name};\n\
+             export class C {{\n\
+               static const int q = 1;\n\
+               template<class> friend struct A;\n\
+             }};\n\
+             export template<class Z> struct A {{\n\
+               static int s() {{ return {member}; }}\n\
+               A();\n\
+             private:\n\
+               A(int);\n\
+               static const int p = 1;\n\
+             }};\n"
+        );
+        std::fs::write(d.join("m.cppm"), unit).unwrap();
+        let o = kiln(
+            &d,
+            &["-std=c++20", "-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"],
+        );
+        assert_eq!(o.code, 0, "{name}: {}", o.stderr);
+        let fell_back = o.stderr.contains("a template with a pending access check");
+        assert_eq!(fell_back, !error.is_empty(), "{name}: {}", o.stderr);
+        let carried = o.stderr.contains("with a declaration image of ");
+        assert_eq!(carried, error.is_empty(), "{name}: {}", o.stderr);
+        let using = format!("import {name};\nint a = A<int>::s();\nint b = A<long>::s();\n");
+        std::fs::write(d.join("u.cpp"), using).unwrap();
+        let module = format!("-fmodule-file={name}=m.pcm");
+        for flag in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+            let u = kiln(&d, &["-std=c++20", flag, "-fsyntax-only", &module, "u.cpp"]);
+            assert_eq!(u.code, i32::from(!error.is_empty()), "{name} {flag}: {}", u.stderr);
+            assert!(u.stderr.contains(error), "{name} {flag}: {}", u.stderr);
+        }
+    }
+}
+
 /// Verifies `decl_file_range` verdicts on the HIGH-A repro module declarations
 /// (WP-3875) across compilation modes.
 fn assert_repro_decl_file_ranges(label: &str, dir: &Path, args: &[String]) {

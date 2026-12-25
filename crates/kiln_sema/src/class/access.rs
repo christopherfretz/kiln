@@ -1479,6 +1479,27 @@ impl Sema<'_, '_> {
         self.dependent_access.entry(key).or_default().push(c);
     }
 
+    /// The functions and classes with a check that waits for their
+    /// instantiation, and the functions around a local one. Not the bodies
+    /// of requires-expressions ([`Sema::requires_access_pending`]).
+    pub(crate) fn dependent_access_hosts(&self) -> kiln_source::fx::FxHashSet<DeclId> {
+        let mut hosts = kiln_source::fx::FxHashSet::default();
+        for (&k, _) in self.dependent_access.iter().filter(|(_, v)| !v.is_empty()) {
+            if self.kind_of(k) == DeclKind::RequiresExprBody {
+                continue;
+            }
+            hosts.insert(k);
+            let mut cur = self.ast.decls.get(k).ctx();
+            while let Some(c) = cur {
+                if self.kind_of(c).is_function() {
+                    hosts.insert(self.ast.first(c));
+                }
+                cur = self.ast.decls.get(c).ctx();
+            }
+        }
+        hosts
+    }
+
     fn run_access_check(&mut self, c: AccessCheck) -> bool {
         self.run_access_check_in(c, false)
     }

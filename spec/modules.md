@@ -6883,6 +6883,9 @@ Falls back (each with its `-v` reason):
   WP-1064 in the backlog;
 - a lifetime-extended temporary with a constant value (bound to a
   `static` or `constexpr` reference) or at namespace scope;
+- a template with an access check that only its instantiation can decide ("a
+  template with a pending access check": a private member of `A<int>` in
+  `A<Z>`, WP-6009; `Sema::dependent_access`);
 - a location in a predefined buffer that is not in memory ("a
   location in a predefined buffer (<built-in>, <command line>)"; the
   in-memory ones are carried since WP-1310), in a file on disk with

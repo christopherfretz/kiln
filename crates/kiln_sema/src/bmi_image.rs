@@ -4399,6 +4399,10 @@ struct Writer<'s, 'a, 'b> {
     /// expression sections instead of duplicating expressions on import.
     texpr_memo: FxHashMap<kiln_ast::ids::ExprId, u32>,
     profile_texprs: FxHashMap<kiln_ast::ids::ProfileId, u32>,
+    /// The functions and classes with an access check that waits for an
+    /// instantiation, or that hold a local entity with one
+    /// ([`Sema::dependent_access_hosts`]).
+    access_hosts: FxHashSet<DeclId>,
 }
 
 /// A reserved identifier ([lex.name]/3): `__x` or `_X`.
@@ -5328,6 +5332,10 @@ impl Writer<'_, '_, '_> {
             || c.conversion_spec_target.contains(d)
         {
             return Err("a declaration with side data the image does not carry");
+        }
+        // WP-6009: without them an importer would accept `d`'s instantiation.
+        if self.access_hosts.contains(&self.s.ast.first(d)) {
+            return Err("a template with a pending access check");
         }
         Ok(())
     }
@@ -6777,6 +6785,7 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             pending_static_inits: Vec::new(),
             texpr_memo: FxHashMap::default(),
             profile_texprs: FxHashMap::default(),
+            access_hosts: s.dependent_access_hosts(),
         })
     }
 
