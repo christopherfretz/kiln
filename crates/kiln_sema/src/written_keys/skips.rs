@@ -27,6 +27,18 @@ use kiln_source::{ExpansionKind, Loc, Span};
 use super::{KeyAccount, KeyScope, KeyScopeMark, ScopeEvent, is_qualifying_subst_row};
 use crate::Sema;
 
+/// A requires-expression whose check ended, for [`Sema::attribute_to_stops`].
+struct End {
+    /// The `requires`.
+    start: Loc,
+    /// The failed requirement, by its first token and number.
+    stop: SkipStop,
+    /// The end of the expression.
+    hi: Loc,
+    /// The stop's number in the key's list, 0 while no place has it.
+    number: u16,
+}
+
 /// The skipped places of a committing key (what [`super::SkipCommit`]
 /// borrows).
 #[derive(Default)]
@@ -841,16 +853,6 @@ impl Sema<'_, '_> {
     fn attribute_to_stops(&self, s: &KeyScope, out: &mut KeySkipAccount) {
         if out.names.is_empty() {
             return;
-        }
-        struct End {
-            /// The `requires`.
-            start: Loc,
-            /// The failed requirement, by its first token and number.
-            stop: SkipStop,
-            /// The end of the expression.
-            hi: Loc,
-            /// The stop's number in the key's list, 0 while no place has it.
-            number: u16,
         }
         let mut ends: Vec<End> = self
             .requires_ends(s)
