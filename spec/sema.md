@@ -7772,7 +7772,7 @@ the initializer, or after default initialization, and before the
   cast to `void`. Between a class and its base, a derived or an unrelated
   class, `static_cast` and the C-style and functional casts complete the
   classes, through pointers too, as `dynamic_cast` always does. Tests:
-  `expr.static.cast/completes-the-class.cpp` (94 casts),
+  `expr.static.cast/completes-the-class.cpp` (every form),
   `completes-the-class-run.cpp`, `completes-ill-formed-class.cpp`,
   `std-move-completes-nothing.cpp`, `std-move-function-list.cpp`,
   `std-move-no-builtin.cpp`.
