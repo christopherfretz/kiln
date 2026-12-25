@@ -486,16 +486,6 @@ pub fn is_invalid_typedef_name(ast: &Ast, d: DeclId) -> bool {
     matches!(n.kind(), DeclKind::Typedef | DeclKind::TypeAlias) && n.has(DeclFlags::INVALID)
 }
 
-/// True if `d` is an alias template diagnosed as redefining a name of
-/// another kind.
-fn is_invalid_alias_template(ast: &Ast, d: DeclId) -> bool {
-    ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate
-        && ast
-            .template_info(d)
-            .and_then(|i| i.pattern)
-            .is_some_and(|p| is_invalid_typedef_name(ast, p))
-}
-
 /// The scope used by `[basic.scope.hiding]/2` (`clang::getContextForScopeMatching`):
 /// the first non-transparent semantic context of `raw`, canonicalized to its
 /// first declaration.
@@ -784,8 +774,7 @@ impl Ast {
         }
         if kind == LookupKind::Elaborated && out.decls.len() > 1 {
             // Two names for one type are one result, for which clang's
-            // `isPreferredLookupResult` takes the tag; a type template
-            // diagnosed as redefining the tag is ignored.
+            // `isPreferredLookupResult` takes the tag.
             let tags: Vec<QualType> = out
                 .decls
                 .iter()
@@ -796,7 +785,6 @@ impl Ast {
                 keep(&mut out, &|d| {
                     is_tag_kind(self.decls.get(d).kind())
                         || !self.designated_type(d).is_some_and(|t| tags.contains(&t))
-                            && !is_invalid_alias_template(self, d)
                 });
             }
         }

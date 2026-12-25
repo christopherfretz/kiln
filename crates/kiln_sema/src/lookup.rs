@@ -923,8 +923,13 @@ impl Sema<'_, '_> {
                     .map(|e| e.1)
             }),
             LookupKind::All | LookupKind::Elaborated => {
-                let v: Vec<DeclId> =
+                let mut v: Vec<DeclId> =
                     s.locals.iter().filter(|e| e.0 == name && !hidden(e.1)).map(|e| e.1).collect();
+                if kind == LookupKind::Elaborated
+                    && v.iter().any(|&d| !self.is_invalid_typedef_name(d))
+                {
+                    v.retain(|&d| !self.is_invalid_typedef_name(d));
+                }
                 let found = self.filter(v, kind);
                 return (!found.is_empty()).then_some(found);
             }

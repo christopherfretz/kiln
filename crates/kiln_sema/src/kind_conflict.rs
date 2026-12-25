@@ -389,7 +389,8 @@ impl Sema<'_, '_> {
             return true;
         }
         let first = self.ast.first(tag);
-        // The tag itself, or a tag diagnosed as redefining a typedef-name.
+        // The tag itself, also beside a typedef-name that the tag was
+        // diagnosed as redeclaring.
         if found.decls.iter().any(|&d| self.ast.first(d) == first) {
             return false;
         }

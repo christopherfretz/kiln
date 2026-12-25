@@ -2530,10 +2530,9 @@ and read-only tooling queries on a finished `Ast`:
   or friend redeclares. `Elaborated` is the lookup of a reference
   `struct S` ([basic.lookup.elab]/1): it finds what `Type` finds, and tags
   only in C. Beside a tag it ignores a typedef-name for that very type, as
-  clang keeps one result per type, and an alias template diagnosed as
-  redefining the tag. Of the namespaces that a qualifying namespace
-  nominates, each gives its own result first: a class in one and a typedef
-  of it in another one refuse `struct Q::S`. The
+  clang keeps one result per type. Of the namespaces that a qualifying
+  namespace nominates, each gives its own result first: a class in one and a
+  typedef of it in another one refuse `struct Q::S`. The
   requalification queries ask it for the name of an
   elaborated-type-specifier, so a typedef-name or type template beside the
   tag, or in front of it, refuses the spelling (WP-6279). They still ask

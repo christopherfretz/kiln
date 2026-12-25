@@ -6,32 +6,36 @@
 //@ std: c++17
 //@ expect: compile-fail
 //@ strict-diags
-//@ diag: 40:12 error "a type named 'S' is hidden by a declaration in a different namespace"
-//@ diag: 35:22 note "type declaration hidden"
-//@ diag: 38:29 note "declaration hides type"
-//@ diag: 45:12 error "a type named 'S' is hidden by a declaration in a different namespace"
-//@ diag: 35:22 note "type declaration hidden"
-//@ diag: 43:39 note "declaration hides type"
-//@ diag: 49:62 error "reference to 'S' is ambiguous"
-//@ diag: 35:22 note "candidate found by name lookup is 'a::S'"
-//@ diag: 48:35 note "candidate found by name lookup is 'b3::S'"
-//@ diag: 54:12 error "reference to 'S' is ambiguous"
-//@ diag: 52:23 note "candidate found by name lookup is 'b4::S'"
-//@ diag: 52:63 note "candidate found by name lookup is 'b4::i::S'"
+//@ diag: 44:12 error "a type named 'S' is hidden by a declaration in a different namespace"
+//@ diag: 39:22 note "type declaration hidden"
+//@ diag: 42:29 note "declaration hides type"
+//@ diag: 49:12 error "a type named 'S' is hidden by a declaration in a different namespace"
+//@ diag: 39:22 note "type declaration hidden"
+//@ diag: 47:39 note "declaration hides type"
+//@ diag: 53:62 error "reference to 'S' is ambiguous"
+//@ diag: 39:22 note "candidate found by name lookup is 'a::S'"
+//@ diag: 52:35 note "candidate found by name lookup is 'b3::S'"
+//@ diag: 58:12 error "reference to 'S' is ambiguous"
+//@ diag: 56:23 note "candidate found by name lookup is 'b4::S'"
+//@ diag: 56:63 note "candidate found by name lookup is 'b4::i::S'"
 //@ diag: 60:12 error "a type named 'S' is hidden by a declaration in a different namespace"
-//@ diag: 57:23 note "type declaration hidden"
-//@ diag: 35:22 note "type declaration hidden"
-//@ diag: 58:28 note "declaration hides type"
-//@ diag: 64:38 error "typedef 'N' cannot be referenced with the 'struct' specifier"
-//@ diag: 63:13 note "declared here"
-//@ diag: 65:58 error "typedef 'S' cannot be referenced with the 'struct' specifier"
-//@ diag: 58:28 note "declared here"
-//@ diag: 69:50 error "typedef 'S8' cannot be referenced with the 'struct' specifier"
-//@ diag: 69:39 note "declared here"
-//@ diag: 69:82 error "typedef 'S8' cannot be referenced with the 'struct' specifier"
-//@ diag: 69:39 note "declared here"
-//@ diag: 70:46 error "typedef 'S8' cannot be referenced with the 'struct' specifier"
-//@ diag: 70:35 note "declared here"
+//@ diag: 39:22 note "type declaration hidden"
+//@ diag: 56:23 note "type declaration hidden"
+//@ diag: 56:63 note "declaration hides type"
+//@ diag: 66:12 error "a type named 'S' is hidden by a declaration in a different namespace"
+//@ diag: 63:23 note "type declaration hidden"
+//@ diag: 39:22 note "type declaration hidden"
+//@ diag: 64:28 note "declaration hides type"
+//@ diag: 70:38 error "typedef 'N' cannot be referenced with the 'struct' specifier"
+//@ diag: 69:13 note "declared here"
+//@ diag: 71:58 error "typedef 'S' cannot be referenced with the 'struct' specifier"
+//@ diag: 64:28 note "declared here"
+//@ diag: 75:50 error "typedef 'S8' cannot be referenced with the 'struct' specifier"
+//@ diag: 75:39 note "declared here"
+//@ diag: 75:82 error "typedef 'S8' cannot be referenced with the 'struct' specifier"
+//@ diag: 75:39 note "declared here"
+//@ diag: 76:46 error "typedef 'S8' cannot be referenced with the 'struct' specifier"
+//@ diag: 76:35 note "declared here"
 namespace a { struct S { int v; }; struct T {}; }
 
 // The class alone in one nominated namespace, a typedef of it in another.
@@ -52,6 +56,8 @@ namespace d3 { using namespace a; using namespace b3; struct S *p3; }
 namespace b4 { struct S {}; inline namespace i { typedef a::S S; } }
 namespace c4 { using namespace b4; }
 struct c4::S *p4;
+namespace d4 { using namespace b4; using namespace a; }
+struct d4::S *q4;
 
 // Two classes and a typedef-name: the typedef-name decides the text.
 namespace n5 { struct S {}; }
