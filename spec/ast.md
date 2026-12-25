@@ -26323,23 +26323,25 @@ false certificates**, point 3).
 
 - A type is *class-free* when it is built only from arithmetic types, `void`,
   `std::nullptr_t` and complete enumerations declared in a namespace, with
-  pointers, references, arrays and cv-qualifiers. No class or union, no
-  specialization, no enumeration that is a member of a class, no pointer to
-  member, no function type. An enumeration completes nothing: a conversion
-  function or a constructor is looked for only when one side of a conversion
-  is a class, and the call is by a qualified name, so there is no
-  argument-dependent lookup.
+  pointers, references, arrays with a bound and cv-qualifiers. No class or
+  union, no specialization, no enumeration that is a member of a class, no
+  pointer to member, no function type, no array without a bound, also not
+  behind a pointer or a reference: a later declaration can give the bound, and
+  the compilers do not agree what converts to such a type. An enumeration
+  completes nothing: a conversion function or a constructor is looked for only
+  when one side of a conversion is a class, and the call is by a qualified
+  name, so there is no argument-dependent lookup.
 - An argument is *class-free* when it is, in parentheses or not, one of
   - a parameter of a requires-expression that is no pack, or a `static_cast`
     of one to a reference to its declared type (`static_cast<U &&>(u)` with
     `U &&u`), and its type, with the argument of the constrained template in
     place of a type parameter, is class-free;
-  - a literal (`nullptr` included, a user-defined one not);
+  - a literal (`nullptr` included, a user-defined one not) that is no string:
+    g++ converts `u"a"` to `char16_t *`, and the same for the other kinds, so
+    it chooses a function that clang and kiln find not to fit;
   - the name of a variable that is neither a class member nor a template
     specialization, of a parameter or of an enumerator, that is not dependent
-    and has a class-free type. A variable declared as an array without a bound
-    is not in the list: a later declaration can give the bound, and g++ then
-    converts the array where it did not before.
+    and has a class-free type.
 
   Every operator, cast to another type, call, `sizeof`, lambda, braced list
   and pack expansion counts, whatever its type is: `((void)u, 1)` has type
@@ -26361,14 +26363,29 @@ false certificates**, point 3).
   - there are no more parameters than arguments, whether they have default
     arguments or not. A later declaration can add a default argument, and
     g++ 13, 14 and 16.1 use it for the name in the constraint;
-  - a function that can take that many arguments returns a class-free type
-    when it is deleted or when a declaration of it has an attribute other than
-    `visibility`, `abi_tag`, `nothrow`, `nodiscard` and `deprecated`. Another
-    compiler chooses it and completes the class that it returns: clang 19 and
-    22 do for a deleted function, and g++ 13, 14 and 16.1 do for a function
-    that `enable_if` or `diagnose_if` takes out, which they do not know.
-    A function without such an attribute that is not deleted may return a
-    class: when no candidate fits, none is chosen.
+  - a function that can take that many arguments returns a class-free type or a
+    *plain class*. The compilers do not agree which function fits. For
+    `X<int> f(int (**)[])` and an argument of type `int (**)[2]`, g++ 13, 14
+    and 16.1 choose the function and complete `X<int>`, and clang 19 and 22 do
+    not. clang 19 and 22 complete the class that a deleted function returns.
+    g++ does not know `enable_if`. So a function counts by what it returns,
+    whichever compiler chooses it.
+- A *plain class* is defined, outside templates and in a namespace, before the
+  first declaration of the function, which is no friend declaration in a
+  class. It has no base, no virtual function, no user-declared constructor or
+  destructor, and each non-static data member has a class-free type. Such a
+  class is complete before the constraint and its implicit functions name no
+  other class, so a call that returns it completes nothing.
+
+  It may have static members, member functions, conversion functions and their
+  templates, a comparison that is a friend or a member, assignment operators,
+  attributes, bit-fields, references, arrays with a bound and default member
+  initializers. With each of these a call that returns the class changed
+  nothing in g++ 13, 14, 16.1 and clang 19, 22, beyond what the definition of
+  the class itself completes. The members leave out an anonymous union, an
+  array without a bound and an enumeration declared in a class template: the
+  list is closed. A member or a base with a destructor does change something:
+  g++ instantiates its exception specification at the call.
 - In both, every argument is class-free. One that is does not excuse the one
   beside it.
 

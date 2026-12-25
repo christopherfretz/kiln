@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod toolchain;
 
 use std::fmt::Write as _;
 use std::fs;
@@ -39,6 +40,26 @@ using Open = int[];
 extern Open open2;
 enum O : int;
 extern O opaque;
+extern int (*bound)[2];
+struct P0 { char *p; E e;
+  friend bool operator==(const P0 &, const P0 &) = default;
+  explicit operator bool() const noexcept { return p; } };
+struct [[nodiscard]] alignas(16) P1 { int a : 3; int b = 1; const char *c[2];
+  template <class T> operator Y<T>() const; using In = X<int>; static X<int> s; };
+struct Q0 { Y<int> y; };
+struct Q1 { X<int> *p; };
+struct Q2 : P0 {};
+struct Q3 { char *p; virtual void g(); };
+struct Q4 { char *p; Q4(char *); };
+struct Q5 { char *p; template <class T> Q5(T, Y<T>); };
+struct Q6 { char *p; ~Q6(); };
+struct Q7 { P0 p; };
+struct Q8 { int (&r)[]; };
+struct Q9 { union { char *p; int e; }; };
+template <class T> struct QT { char *p; };
+template <> struct QT<char> { char *p; };
+template <class T> struct Out { struct In { char *p; }; };
+struct Later;
 template <class T> extern int var;
 namespace n {
 int f(char *, float);
@@ -99,6 +120,70 @@ X<int> a2(int *) __attribute__((diagnose_if(true, \"\", \"error\")));
 int a2(char *);
 __attribute__((unavailable)) X<int> a3(int *);
 int a3(char *);
+X<int> s1(int *, char *);
+int s1(int, int);
+X<int> s2(int *, wchar_t *);
+int s2(int, int);
+X<int> s3(int *, char8_t *);
+int s3(int, int);
+X<int> s4(int *, char16_t *);
+int s4(int, int);
+X<int> s5(int *, char32_t *);
+int s5(int, int);
+X<int> o1(int, int, int);
+int o1(char *, float);
+P0 p0(char *);
+const P0 p0(double *);
+P0 p2(char *, int) = delete;
+P0 p2(double *, int);
+P1 p1(char *);
+Q0 q0(char *);
+Q1 q1(char *);
+Q2 q2(char *);
+Q3 q3(char *);
+Q4 q4(char *);
+Q5 q5(char *);
+Q6 q6(char *);
+Q7 q7(char *);
+Q8 q8(char *);
+Q9 q9(char *);
+QT<int> qt(char *);
+QT<char> qs(char *);
+Out<int>::In qo(char *);
+P0 &qr(char *);
+Later ql(char *);
+Later ql(double *);
+struct Fr { friend P0 qf(char *); friend Fr qg(char *); };
+P0 qf(char *);
+Fr qg(char *);
+int b1(char *, int (*)[]);
+int b2(char *, int (**)[]);
+int b3(char *, int (&)[]);
+int b4(char *, int (*)[2]);
+K qk(char *);
+// With one candidate only, a call counts for another reason.
+int p1(double *);
+int q0(double *);
+int q1(double *);
+int q2(double *);
+int q3(double *);
+int q4(double *);
+int q5(double *);
+int q6(double *);
+int q7(double *);
+int q8(double *);
+int q9(double *);
+int qt(double *);
+int qs(double *);
+int qo(double *);
+int qr(double *);
+int qf(double *);
+int qg(double *);
+int qk(double *);
+int b1(double *, float);
+int b2(double *, float);
+int b3(double *, float);
+int b4(double *, float);
 int m1(char *, int);
 int m1(double *);
 int m2(char *);
@@ -106,6 +191,7 @@ int m2(char *, int, ...);
 struct M { static int s(float); static int s(double); template <class T> static int t(T, float, int); };
 }
 namespace u { using n::f; using n::f2; }
+struct Later { char *p; };
 int f(char *, float);
 int f(char *, double);
 template <class T, class U> concept Same2 = __is_same(T, U);
@@ -153,7 +239,7 @@ const NO_SUCH_MEMBER: &[Form] = &[
     ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int, int (&)[2]", LISTED),
     ("requires(T t, const U *const &u) { t.foo(u); }", "int *, int", LISTED),
     (
-        "requires(U u, char *p) { u.foo(u, p, num, str, 1.5, 'a', \"a\", nullptr, true); }",
+        "requires(U u, char *p) { u.foo(u, p, num, str, 1.5, 'a', nullptr, true); }",
         "int, int",
         LISTED,
     ),
@@ -163,6 +249,9 @@ const NO_SUCH_MEMBER: &[Form] = &[
     ("requires(T t, U u) { t.foo(u, open2); }", "int *, int", COUNTS),
     ("requires(T t, U u) { t.foo(u, opaque); }", "int *, int", COUNTS),
     ("requires(T t, U u) { t.foo(u); }", "int *, O", COUNTS),
+    // A string literal: g++ converts it to a pointer to plain characters.
+    ("requires(T t, U u) { t.foo(u, \"a\"); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u, (u\"a\")); }", "int *, int", COUNTS),
     // The type names a class.
     ("requires(T t, U u) { t.foo(u); }", "int *, X<int>", COUNTS),
     ("requires(T t, U u) { t.foo(u); }", "int *, X<int> *", COUNTS),
@@ -218,9 +307,51 @@ const NO_CANDIDATE_FITS: &[Form] = &[
     ("requires(T t, U u) { (n::f(u, t)); }", "int *, char *", NONE),
     ("requires(T t, U u) { { n::f(u, t) }; }", "int *, char *", NONE),
     ("requires(T t, U u) { { n::f(u, t) } noexcept; }", "int *, char *", NONE),
-    // A class is returned, but every compiler finds that no candidate fits.
-    ("requires(T t) { n::c1(t); }", "int *, int", NONE),
-    ("requires(T t) { n::c2(t); }", "int *, int", NONE),
+    // The class returned is complete and names no other class, so nothing is
+    // completed when another compiler chooses the function.
+    ("requires(T t) { n::p0(t); }", "int *, int", NONE),
+    ("requires(T t) { n::p2(t, 1); }", "int *, int", NONE),
+    ("requires(T t) { n::p1(t); }", "int *, int", NONE),
+    ("requires(T t) { { n::p1(t) } noexcept; }", "int *, int", NONE),
+    ("requires(T t) { n::qk(t); }", "int *, int", NONE),
+    // A twin for each word of that: a member of class type or of a type that
+    // names one, a base, a virtual function, a constructor (also a template),
+    // a destructor, a member of the plain class, an array without a bound, an
+    // anonymous union.
+    ("requires(T t) { n::q0(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::q1(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::q2(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::q3(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::q4(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::q5(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::q6(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::q7(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::q8(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::q9(t); }", "int *, int", COUNTS),
+    // A specialization, an explicit one, a member of a template, a reference.
+    ("requires(T t) { n::qt(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::qs(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::qo(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::qr(t); }", "int *, int", COUNTS),
+    // Not complete where the function is declared: later, never, or in the
+    // class itself.
+    ("requires(T t) { n::ql(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::qf(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::qg(t); }", "int *, int", COUNTS),
+    // A specialization is returned. The compilers do not agree on every
+    // conversion, so another one can choose the function.
+    ("requires(T t) { n::c1(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::c2(t); }", "int *, int", COUNTS),
+    // It cannot take that many arguments, or it has too many parameters.
+    ("requires(T t) { n::d5(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::o1(t, 1); }", "int *, int", COUNTS),
+    // An array without a bound, anywhere in a type of a parameter.
+    ("requires(T t) { n::b1(t, bound); }", "int *, int", COUNTS),
+    ("requires(T t) { n::b2(t, &bound); }", "int *, int", COUNTS),
+    ("requires(T t) { n::b3(t, *bound); }", "int *, int", COUNTS),
+    ("requires(T t) { n::b2(t, 1); }", "int *, int", COUNTS),
+    ("requires(T t) { n::b4(t, bound); }", "int *, int", NONE),
+    ("requires(T t, U u) { n::b4(t, u); }", "int *, int (*)[]", COUNTS),
     // Deleted functions that return no class, or take another number.
     ("requires(T t) { n::d4(t); }", "int *, int", NONE),
     ("requires(T t) { n::d5(t, 1); }", "int *, int", NONE),
@@ -241,6 +372,13 @@ const NO_CANDIDATE_FITS: &[Form] = &[
     ("requires(T t) { n::f(t, open); }", "int *, int", COUNTS),
     ("requires(T t) { n::f(t, open2); }", "int *, int", COUNTS),
     ("requires(T t) { n::f(t, opaque); }", "int *, int", COUNTS),
+    // A string literal: g++ chooses the function and completes its class.
+    ("requires(T t) { n::s1(t, \"a\"); }", "int *, int", COUNTS),
+    ("requires(T t) { n::s2(t, L\"a\"); }", "int *, int", COUNTS),
+    ("requires(T t) { n::s3(t, u8\"a\"); }", "int *, int", COUNTS),
+    ("requires(T t) { n::s4(t, u\"a\"); }", "int *, int", COUNTS),
+    ("requires(T t) { n::s5(t, (U\"a\")); }", "int *, int", COUNTS),
+    ("requires(T t) { n::f(t, \"a\"); }", "int *, int", COUNTS),
     // Not the whole last requirement.
     ("requires(T t, U u) { { n::f(u, t) } -> Same2<int>; }", "int *, char *", COUNTS),
     ("requires(T t, U u) { num ? n::f(u, t) : 1; }", "int *, char *", COUNTS),
@@ -514,6 +652,90 @@ const WITH_A_CLASS: &[(&str, &str)] = &[
       constexpr bool c = C<int *>;",
         "C",
     ),
+    // g++ converts a string literal of each kind to a pointer to plain
+    // characters, chooses the function and completes the class it returns.
+    (
+        "namespace n { X<int> d(int *, char *); int d(int, int); }
+      template <class T> concept C = requires(T t) { n::d(t, \"a\"); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "namespace n { X<int> d(int *, char8_t *); int d(int, int); }
+      template <class T> concept C = requires(T t) { n::d(t, u8\"a\"); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "namespace n { X<int> d(int *, char16_t *); int d(int, int); }
+      template <class T> concept C = requires(T t) { n::d(t, u\"a\"); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "namespace n { X<int> d(int *, char32_t *); int d(int, int); }
+      template <class T> concept C = requires(T t) { n::d(t, U\"a\"); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    // g++ converts a pointer to an array to one to an array without a bound,
+    // also behind another pointer.
+    (
+        "extern int (**ar)[2]; namespace n { X<int> d(int *, int (**)[]); int d(int, int); }
+      template <class T> concept C = requires(T t) { n::d(t, ar); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "extern int (*ar)[2]; namespace n { X<int> d(int *, int (*&)[]); int d(int, int); }
+      template <class T> concept C = requires(T t) { n::d(t, ar); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    // Both functions fit. g++ ranks one of them higher, chooses it and
+    // completes the class it returns; clang and kiln find the call ambiguous.
+    (
+        "namespace n { int d(int *, const volatile int *); X<int> d(int *, const int *const &); }
+      template <class T> concept C = requires(T t, int *u) { n::d(t, u); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "namespace n { X<int> d(int *, const int *); int d(int *, const int *&&); }
+      template <class T> concept C = requires(T t, int *&&u) { n::d(t, static_cast<int *&&>(u)); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "extern int *ar[2]; namespace n { X<int> d(int *, const int *const (&)[2]); int d(int *, const int *const *); }
+      template <class T> concept C = requires(T t) { n::d(t, ar); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "extern int ar[2]; namespace n { int d(int *, const int (&)[]); X<int> d(int *, const int (&)[2]); }
+      template <class T> concept C = requires(T t) { n::d(t, ar); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    // The same, and the class returned has a member or a base whose destructor
+    // has an exception specification: g++ instantiates it.
+    (
+        "template <class T> struct V { ~V() noexcept(sizeof(X<T>) > 0); };
+      struct R { V<int> m; }; extern int (**ar)[2];
+      namespace n { R d(int *, int (**)[]); int d(int, int); }
+      template <class T> concept C = requires(T t) { n::d(t, ar); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "template <class T> struct V { ~V() noexcept(sizeof(X<T>) > 0); };
+      struct R : V<int> {}; extern int (**ar)[2];
+      namespace n { R d(int *, int (**)[]); int d(int, int); }
+      template <class T> concept C = requires(T t) { n::d(t, ar); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
     // No class here, but g++ sees the later declaration and the constraint
     // becomes true.
     (
@@ -692,10 +914,14 @@ static_assert(Plain<int *>);
     const FLOAT: &str = "\
 namespace fmt {
 enum class form { fixed };
-int to_chars(char *, char *, float);
-int to_chars(char *, char *, double, form, int);
-int to_chars(char *, char *, int, int = 10);
-int to_chars(char *, char *, bool, int = 10) = delete;
+struct to_chars_result { char *ptr; form ec;
+  friend bool operator==(const to_chars_result &, const to_chars_result &) = default;
+  constexpr explicit operator bool() const noexcept { return ec == form{}; } };
+to_chars_result to_chars(char *, char *, float);
+to_chars_result to_chars(char *, char *, double, form, int);
+to_chars_result to_chars(char *, char *, long double, form, int) noexcept __asm(\"f\");
+to_chars_result to_chars(char *, char *, int, int = 10);
+to_chars_result to_chars(char *, char *, bool, int = 10) = delete;
 template <class T> concept Float =
     requires(T t, char *p) { fmt::to_chars(p, p, t, fmt::form::fixed, 6); };
 }
@@ -714,6 +940,94 @@ static_assert(!fmt::Float<char *>);
             );
         }
     }
+}
+
+/// The keys of the real headers that this rule certifies, by name: twelve of
+/// `__formattable_float`, whose call finds `std::to_chars`, and one of
+/// `__3way_builtin_ptr_cmp`. It needs the headers of g++ 13, 14 and 16.1; one
+/// that is missing is left out and named.
+#[cfg(target_os = "linux")]
+#[test]
+fn in_the_headers_of_libstdcxx() {
+    const TYPES: [&str; 12] = [
+        "__int128",
+        "bool",
+        "char",
+        "const char *",
+        "const void *",
+        "const wchar_t *",
+        "int",
+        "long long",
+        "unsigned __int128",
+        "unsigned int",
+        "unsigned long long",
+        "wchar_t",
+    ];
+    let own_name = "in_the_headers_of_libstdcxx";
+    let dir = scratch("left-libstdcxx");
+    let mut text = "#include <format>\n#include <compare>\n".to_owned();
+    for t in TYPES {
+        writeln!(text, "static_assert(!std::__format::__formattable_float<{t}>);").unwrap();
+    }
+    text += "static_assert(std::__detail::__3way_builtin_ptr_cmp<void *, void *>);\n";
+    fs::write(dir.join("u.cpp"), text).unwrap();
+    let sixteen = toolchain::configured_gcc().0;
+    // One level and standard each: a run over `<format>` is slow without
+    // optimization.
+    std::thread::scope(|threads| {
+        for (gcc, version, level, std) in [
+            ("g++-13", "13", "22", "23"),
+            ("g++-14", "14", "19", "20"),
+            (&*sixteen, "16", "22", "20"),
+        ] {
+            let (dir, name) = (&dir, format!("g++ {version}, level {level}, C++{std}"));
+            let ask = |what: &str| {
+                let out = Command::new(gcc).arg(what).output().ok()?;
+                let text = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+                out.status.success().then_some(text)
+            };
+            let is = ask("-dumpversion").unwrap_or_default();
+            if is.split('.').next() != Some(version) {
+                toolchain::skipped(own_name, &format!("no g++ {version} ({gcc}: {is:?})"));
+                continue;
+            }
+            let libgcc = ask("-print-libgcc-file-name").unwrap();
+            let install = Path::new(&libgcc).parent().unwrap().display().to_string();
+            threads.spawn(move || {
+                let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
+                    .args(["--driver-mode=g++", "-stdlib=libstdc++", "-fkiln-written-ref-keys"])
+                    .arg(format!("--gcc-install-dir={install}"))
+                    .args([format!("-std=gnu++{std}"), format!("-fclang-compat={level}")])
+                    .args(DUMP)
+                    .args(["-w", "u.cpp"])
+                    .current_dir(dir)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+                let dump = String::from_utf8(out.stdout).unwrap();
+                for t in TYPES {
+                    let float = "std::__format::__formattable_float";
+                    assert!(is_certified(&dump, float, t), "{name}: {t}");
+                }
+                // In 16.1 the pointer comparison has no certificate for a
+                // reason that is not a left-out argument.
+                let pointers = "std::__detail::__3way_builtin_ptr_cmp";
+                let is = is_certified(&dump, pointers, "void *, void *");
+                assert_eq!(is, version != "16", "{name}");
+            });
+        }
+    });
+}
+
+/// Whether the key of `concept` for the arguments `args` has a certificate.
+fn is_certified(dump: &str, concept: &str, args: &str) -> bool {
+    let (of, end) = (format!("keys  key=sat:{concept}@"), format!("{args}>"));
+    let key = dump.lines().filter(|l| l.starts_with(&of)).find(|l| {
+        l.split_once(" rows=")
+            .and_then(|(key, _)| key.split_once('<'))
+            .is_some_and(|(_, a)| a == end)
+    });
+    key.unwrap_or_else(|| panic!("no key {concept}<{end}")).ends_with(" cert=1")
 }
 
 /// Behind the failure stands a name that depends on a parameter of the

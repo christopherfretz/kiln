@@ -5,14 +5,14 @@
 //! far they go on behind the first thing that fails. So each form here is one
 //! in which there is no class to complete, and the list is closed.
 
-use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::{DeclKind, ParamData};
+use kiln_ast::decl::{DeclKind, DefinitionBits, ParamData};
+use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::expr::{ExprKind, ExprNode, ValueCategory};
 use kiln_ast::names::DeclNameView;
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeView};
 use kiln_ast::written_refs::{SkipReason, SubstKind, WrittenRefId};
-use kiln_ast::{AttrId, DeclId, ExprId, QualType};
+use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
 use super::KeyScope;
@@ -112,10 +112,13 @@ impl Sema<'_, '_> {
     /// candidate brings no class into it: a plain function with class-free
     /// parameters, no more of them than there are arguments (a later
     /// declaration can add a default argument, which g++ uses for the name
-    /// looked up before it). When it takes that many arguments, another
-    /// compiler can choose it and complete the class it returns, although
-    /// the call fails: a deleted function, or one with an attribute that
-    /// only some compilers know. So such a candidate returns no class.
+    /// looked up before it).
+    ///
+    /// When it takes that many arguments, another compiler can choose it
+    /// although kiln finds that no function fits: the compilers do not agree
+    /// on every conversion, nor on which attributes and deleted functions end
+    /// a call. So choosing it must complete nothing, and it returns a
+    /// class-free type or a plain class ([`Self::is_plain_class_before`]).
     fn is_candidate_without_class(&self, d: DeclId, given: usize) -> bool {
         let ast = &self.ast;
         let Some(f) = ast.decls.function(d).filter(|_| self.kind_of(d) == DeclKind::Function)
@@ -133,28 +136,56 @@ impl Sema<'_, '_> {
                 .lists
                 .iter::<DeclId>(f.params)
                 .all(|p| ast.decls.get(p).ty().is_some_and(|t| self.is_class_free(None, t)))
-            && (!takes || !self.can_fail_when_chosen(d) || self.is_class_free(None, ty.ret()))
+            && (!takes
+                || self.is_class_free(None, ty.ret())
+                || self.is_plain_class_before(d, ty.ret()))
     }
 
-    /// Whether a call of function `d` can fail after `d` was chosen, or the
-    /// compilers can disagree whether it is a candidate: it is deleted, or a
-    /// declaration of it has an attribute not in this list
-    /// (`enable_if`, `diagnose_if`, `unavailable`).
-    fn can_fail_when_chosen(&self, d: DeclId) -> bool {
+    /// Whether `t` is a class that function `d` can return without a class
+    /// being completed: it was defined before the first declaration of `d`,
+    /// outside templates in a namespace, and has no base, no virtual function,
+    /// no user-declared constructor or destructor, and only non-static data
+    /// members of class-free types.
+    ///
+    /// Such a class is complete before the constraint and its implicit
+    /// functions name no other class, so a call that returns it completes
+    /// nothing. A member with a destructor would not do: g++ instantiates the
+    /// exception specification of that destructor at the call.
+    fn is_plain_class_before(&self, d: DeclId, t: QualType) -> bool {
         let ast = &self.ast;
-        self.is_deleted_fn(d)
-            || ast.attr_redecls(d).any(|r| {
-                ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)).any(|a| {
-                    !matches!(
-                        ast.attrs.get(a).kind,
-                        AttrKind::VISIBILITY
-                            | AttrKind::ABI_TAG
-                            | AttrKind::NOTHROW
-                            | AttrKind::NODISCARD
-                            | AttrKind::DEPRECATED
-                    )
-                })
-            })
+        let TypeView::Record(class) = ast.types.canonical_view(t) else {
+            return false;
+        };
+        let Some(def) = ast.definition(class) else {
+            return false;
+        };
+        let first = ast.first(d);
+        ast.decls.record(def).is_some_and(|r| {
+            r.defn.contains(DefinitionBits::COMPLETE)
+                && !r.defn.contains(DefinitionBits::POLYMORPHIC)
+                && !r.defn.contains(DefinitionBits::USER_DECLARED_CTOR)
+                && !r.defn.contains(DefinitionBits::USER_DECLARED_DTOR)
+        }) && ast.spec_info(def).is_none()
+            && self.is_namespace(ast.decls.get(def).ctx())
+            && self.is_namespace(ast.decls.lexical_ctx(first))
+            && is_before_in_tu(
+                self.diags.sm(),
+                ast.decls.get(def).loc(),
+                ast.decls.get(first).loc(),
+            )
+            && ast.decls.bases(def, &ast.lists).next().is_none()
+            && ast
+                .members(def)
+                .filter(|&m| self.kind_of(m) == DeclKind::Field)
+                .all(|m| ast.decls.get(m).ty().is_some_and(|t| self.is_class_free(None, t)))
+    }
+
+    /// Whether `ctx` is a namespace, the global one included.
+    fn is_namespace(&self, ctx: Option<DeclId>) -> bool {
+        ctx.is_some_and(|c| {
+            let c = self.ast.redecl_context(c);
+            matches!(self.kind_of(c), DeclKind::Namespace | DeclKind::TranslationUnit)
+        })
     }
 
     /// Whether each argument of `call` is class-free.
@@ -176,9 +207,11 @@ impl Sema<'_, '_> {
     /// Whether argument `e` is one of these, in parentheses or not, with a
     /// class-free type ([`Self::is_class_free`]): a parameter of a
     /// requires-expression, a `static_cast` of one to a reference to its
-    /// declared type, a literal, or the name of a variable, parameter or
-    /// enumerator that is not dependent. Any other expression can complete a
-    /// class whatever its own type is (`((void)x, 1)`).
+    /// declared type, a literal that is no string, or the name of a variable,
+    /// parameter or enumerator that is not dependent. Any other expression can
+    /// complete a class whatever its own type is (`((void)x, 1)`). g++ converts
+    /// a string literal to a pointer to plain characters of each kind, so it
+    /// chooses a function that no other compiler finds to fit.
     fn is_class_free_argument(&self, s: &KeyScope, e: ExprId) -> bool {
         let exprs = &self.ast.exprs;
         let e = self.without_parens(e);
@@ -187,7 +220,6 @@ impl Sema<'_, '_> {
             ExprKind::IntegerLiteral
             | ExprKind::FloatingLiteral
             | ExprKind::CharacterLiteral
-            | ExprKind::StringLiteral
             | ExprKind::CXXBoolLiteralExpr
             | ExprKind::CXXNullPtrLiteralExpr => true,
             ExprKind::DeclRefExpr => {
@@ -228,8 +260,6 @@ impl Sema<'_, '_> {
     /// Whether the name `e` (its node: `node`) is not dependent and names an
     /// enumerator, a parameter, or a variable that is neither a class member
     /// nor a specialization of a template, with a class-free type.
-    /// A variable of an array type without its bound gets another type when
-    /// it is declared again with one, so it is not in the list.
     fn is_class_free_name(&self, e: ExprId, node: &ExprNode) -> bool {
         let ast = &self.ast;
         let d = ast.exprs.decl(e);
@@ -241,10 +271,6 @@ impl Sema<'_, '_> {
                 DeclKind::EnumConstant | DeclKind::ParmVar => true,
                 DeclKind::Var => {
                     ast.spec_info(d).is_none()
-                        && !decl.ty().is_some_and(|t| {
-                            let t = ast.types.canonical(t).ty();
-                            matches!(ast.types.view(t), TypeView::IncompleteArray(_))
-                        })
                         && decl.ctx().is_some_and(|c| self.kind_of(c) != DeclKind::CXXRecord)
                 }
                 _ => false,
@@ -262,9 +288,10 @@ impl Sema<'_, '_> {
 
     /// Whether `t` is built only from arithmetic types, `void`,
     /// `std::nullptr_t` and complete enumerations declared in a namespace,
-    /// with pointers, references, arrays and cv-qualifiers. A type parameter
-    /// of the template of `s` stands for its argument, any other dependent
-    /// type says no.
+    /// with pointers, references, arrays with a bound and cv-qualifiers. A
+    /// type parameter of the template of `s` stands for its argument, any
+    /// other dependent type says no. An array without a bound can get one in a
+    /// later declaration, and the compilers do not agree what converts to it.
     ///
     /// An enumeration is in the list because no conversion from or to one
     /// looks at a class unless the other side is a class, and a qualified
@@ -277,19 +304,12 @@ impl Sema<'_, '_> {
             TypeView::Builtin(b) => {
                 b == BuiltinType::Void || b == BuiltinType::NullPtr || types.is_arithmetic(t)
             }
-            TypeView::Pointer(x)
-            | TypeView::LValueRef(x)
-            | TypeView::RValueRef(x)
-            | TypeView::IncompleteArray(x) => self.is_class_free(s, x),
+            TypeView::Pointer(x) | TypeView::LValueRef(x) | TypeView::RValueRef(x) => {
+                self.is_class_free(s, x)
+            }
             TypeView::ConstantArray(a) => self.is_class_free(s, a.elem),
             TypeView::Enum(d) => {
-                self.ast.definition(d).is_some()
-                    && self.ast.decls.get(d).ctx().is_some_and(|c| {
-                        matches!(
-                            self.kind_of(self.ast.redecl_context(c)),
-                            DeclKind::Namespace | DeclKind::TranslationUnit
-                        )
-                    })
+                self.ast.definition(d).is_some() && self.is_namespace(self.ast.decls.get(d).ctx())
             }
             TypeView::TemplateTypeParm(p) => {
                 s.and_then(|s| self.argument_of(s, p)).is_some_and(|x| self.is_class_free(None, x))
