@@ -22,6 +22,16 @@ use crate::conv::bases::{BaseSearch, ambiguous_paths_string, find_base, path_lis
 use crate::init::Initializer;
 
 impl Sema<'_, '_> {
+    /// Whether the code being checked is the body of a specialization of
+    /// `std::move`, `std::forward` or another of the library templates
+    /// clang knows as builtins ([`Sema::is_non_addressable_std_fn`]).
+    /// clang never instantiates those bodies implicitly
+    /// (`InstantiateFunctionDefinition`), so a cast in one completes no
+    /// class there; kiln does instantiate them (WP-6353).
+    fn in_std_cast_function_inst(&self) -> bool {
+        self.ast.spec_info(self.ctx).is_some() && self.is_non_addressable_std_fn(self.ctx)
+    }
+
     /// `style<ty>(e)` for a reference type `ty`. `loc` is the cast's
     /// start, `rparen` its `)`.
     pub(super) fn ref_cast(
@@ -57,6 +67,16 @@ impl Sema<'_, '_> {
             // (for `const_cast` and the C-style cast) cv-qualification
             // removed.
             if same && (style.allows_const() || (keeps_cv && style.allows_static())) {
+                // [expr.static.cast]/2 comes first: whether the referent
+                // is derived from the operand's class is only known for a
+                // complete class, so a `static_cast` completes it even
+                // when both are the same (clang `TryStaticDowncast`; an
+                // array: its element class). An undefined template is no
+                // error. A C-style or functional cast is a `const_cast`
+                // before that and completes nothing (WP-6353).
+                if !style.allows_const() && !self.in_std_cast_function_inst() {
+                    let _ = self.require_complete_silent(et, loc);
+                }
                 return self.typed_cast(style, CastKind::NoOp, e, r, vk, None, loc, rparen);
             }
             // [expr.const.cast]/4: an lvalue of `T1` as `T2&` when a

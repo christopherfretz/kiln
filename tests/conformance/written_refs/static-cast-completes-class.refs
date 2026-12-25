@@ -1,0 +1,70 @@
+14:3-14:4  type  'T' -> T@13:17 in=X::p@14:6
+15:12-15:19  expr  'in_body' -> (dependent) in=X::w@15:26 held def=1+adl
+15:12-15:19  expr  'in_body' def=in_body@10:6
+15:12-15:19  expr  'in_body' -> in_body@10:6 spec=X<int, 0>@13:34 adl-ns= routes=ord(::->in_body@10:6)
+15:12-15:19  expr  'in_body' -> in_body@10:6 spec=X<int, 1>@13:34 adl-ns= routes=ord(::->in_body@10:6)
+15:12-15:19  expr  'in_body' -> in_body@10:6 spec=X<int, 2>@13:34 adl-ns= routes=ord(::->in_body@10:6)
+15:20-15:21  type  'T' -> T@13:17 in=X::w@15:26
+17:53-17:54  type  'T' -> T@17:17 in=Cast@17:37
+17:58-17:59  type  'U' -> U@17:26 in=Cast@17:37
+17:78-17:79  type  'U' -> U@17:26 in=Cast@17:37
+17:83-17:84  expr  'u' -> u@17:61 in=Cast@17:37
+17:87-17:89  expr  'kk' -> (dependent) in=Cast@17:37 held def=1+adl
+17:87-17:89  expr  'kk' def=kk@11:5
+17:87-17:89  expr  'kk' -> kk@11:5 spec=Cast@17:37 adl-ns= routes=ord(::->kk@11:5)
+17:87-17:89  expr  'kk' -> kk@11:5 key=sat:Cast@17:37<int *, X<int, 0>> adl-ns= routes=ord(::->kk@11:5)
+17:90-17:91  expr  't' -> t@17:55 in=Cast@17:37
+18:54-18:55  type  'T' -> T@18:17 in=Comma@18:37
+18:59-18:60  type  'U' -> U@18:26 in=Comma@18:37
+18:85-18:86  type  'U' -> U@18:26 in=Comma@18:37
+18:90-18:91  expr  'u' -> u@18:62 in=Comma@18:37
+18:94-18:96  expr  'kk' -> (dependent) in=Comma@18:37 held def=1+adl
+18:94-18:96  expr  'kk' def=kk@11:5
+18:94-18:96  expr  'kk' -> kk@11:5 spec=Comma@18:37 adl-ns= routes=ord(::->kk@11:5)
+18:94-18:96  expr  'kk' -> kk@11:5 key=sat:Comma@18:37<int *, X<int, 1>> adl-ns= routes=ord(::->kk@11:5)
+18:97-18:98  expr  't' -> t@18:56 in=Comma@18:37
+18:92-18:93  operator  ',' -> (dependent) in=Comma@18:37 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+18:92-18:93  operator  ',' -> (builtin) spec=Comma@18:37 how=builtin routes=none
+18:92-18:93  operator  ',' -> (builtin) key=sat:Comma@18:37<int *, X<int, 1>> how=builtin routes=none
+19:53-19:54  type  'T' -> T@19:17 in=Size@19:37
+19:58-19:59  type  'U' -> U@19:26 in=Size@19:37
+19:73-19:74  expr  'u' -> u@19:61 in=Size@19:37
+19:77-19:79  expr  'kk' -> (dependent) in=Size@19:37 held def=1+adl
+19:77-19:79  expr  'kk' def=kk@11:5
+19:77-19:79  expr  'kk' -> kk@11:5 spec=Size@19:37 adl-ns= routes=ord(::->kk@11:5)
+19:77-19:79  expr  'kk' -> kk@11:5 key=sat:Size@19:37<int *, X<int, 2>> adl-ns= routes=ord(::->kk@11:5)
+19:80-19:81  expr  't' -> t@19:55 in=Size@19:37
+20:55-20:56  type  'T' -> T@20:17 in=CStyle@20:37
+20:60-20:61  type  'U' -> U@20:26 in=CStyle@20:37
+20:69-20:70  type  'U' -> U@20:26 in=CStyle@20:37
+20:73-20:74  expr  'u' -> u@20:63 in=CStyle@20:37
+20:76-20:78  expr  'kk' -> (dependent) in=CStyle@20:37 held def=1+adl
+20:76-20:78  expr  'kk' def=kk@11:5
+20:76-20:78  expr  'kk' -> kk@11:5 spec=CStyle@20:37 adl-ns= routes=ord(::->kk@11:5)
+20:76-20:78  expr  'kk' -> kk@11:5 key=sat:CStyle@20:37<int *, X<int, 3>> adl-ns= routes=ord(::->kk@11:5)
+20:79-20:80  expr  't' -> t@20:57 in=CStyle@20:37
+22:32-22:33  template  'X' -> X@13:34 in=a@22:16 routes=ord(::->X@13:34)
+22:20-22:24  concept  'Cast' -> Cast@17:37 in=a@22:16 routes=ord(::->Cast@17:37)
+23:33-23:34  template  'X' -> X@13:34 in=b@23:16 routes=ord(::->X@13:34)
+23:20-23:25  concept  'Comma' -> Comma@18:37 in=b@23:16 routes=ord(::->Comma@18:37)
+24:32-24:33  template  'X' -> X@13:34 in=c@24:16 routes=ord(::->X@13:34)
+24:20-24:24  concept  'Size' -> Size@19:37 in=c@24:16 routes=ord(::->Size@19:37)
+25:34-25:35  template  'X' -> X@13:34 in=d@25:16 routes=ord(::->X@13:34)
+25:20-25:26  concept  'CStyle' -> CStyle@20:37 in=d@25:16 routes=ord(::->CStyle@20:37)
+keys  key=sat:CStyle@20:37<int *, X<int, 3>> rows=1 unaccounted=0 cert=1
+keys  key=sat:CStyle@20:37<int *, X<int, 3>> place=written:concept@25:20
+keys  key=sat:CStyle@20:37<int *, X<int, 3>> made=spec:20:76-20:78 expr 'kk' -> kk@11:5 spec=CStyle@20:37 adl-ns= routes=ord(::->kk@11:5)
+keys  key=sat:CStyle@20:37<int *, X<int, 3>> root[0]=requires (int *t, X<int, 3> &u) { }
+keys  key=sat:Cast@17:37<int *, X<int, 0>> rows=1 unaccounted=0 cert=1
+keys  key=sat:Cast@17:37<int *, X<int, 0>> place=written:concept@22:20
+keys  key=sat:Cast@17:37<int *, X<int, 0>> made=spec:17:87-17:89 expr 'kk' -> kk@11:5 spec=Cast@17:37 adl-ns= routes=ord(::->kk@11:5)
+keys  key=sat:Cast@17:37<int *, X<int, 0>> root[0]=requires (int *t, X<int, 0> &u) { }
+keys  key=sat:Comma@18:37<int *, X<int, 1>> rows=2 unaccounted=0 cert=1
+keys  key=sat:Comma@18:37<int *, X<int, 1>> place=written:concept@23:20
+keys  key=sat:Comma@18:37<int *, X<int, 1>> made=spec:18:92-18:93 operator ',' -> (builtin) spec=Comma@18:37 how=builtin routes=none
+keys  key=sat:Comma@18:37<int *, X<int, 1>> made=spec:18:94-18:96 expr 'kk' -> kk@11:5 spec=Comma@18:37 adl-ns= routes=ord(::->kk@11:5)
+keys  key=sat:Comma@18:37<int *, X<int, 1>> root[0]=requires (int *t, X<int, 1> &u) { }
+keys  key=sat:Size@19:37<int *, X<int, 2>> rows=1 unaccounted=0 cert=1
+keys  key=sat:Size@19:37<int *, X<int, 2>> place=written:concept@24:20
+keys  key=sat:Size@19:37<int *, X<int, 2>> made=spec:19:77-19:79 expr 'kk' -> kk@11:5 spec=Size@19:37 adl-ns= routes=ord(::->kk@11:5)
+keys  key=sat:Size@19:37<int *, X<int, 2>> root[0]=requires (int *t, X<int, 2> &u) { }

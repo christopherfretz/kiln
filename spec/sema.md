@@ -7752,6 +7752,30 @@ the initializer, or after default initialization, and before the
     ([expr.static.cast]/4, a parenthesized aggregate initialization); when that initialization fails its
     diagnostics are dropped for the generic message
     (`expr.static.cast/cast-to-array*.cpp`; WP-1497).
+- **Which class a cast completes** ([expr.static.cast]/2, [temp.inst]/2;
+  WP-6353). A `static_cast` of an lvalue to a reference, or of a glvalue to
+  an rvalue reference, completes the operand's class and the referent before
+  the base/derived relation is asked, also when both are the same class:
+  `static_cast<U &>(u)` and a forwarding `static_cast<T &&>(t)` instantiate
+  `U`, as in clang (`TryStaticDowncast`), and an ill-formed definition is an
+  error there, in a requirement too. An undefined class is no error. An array
+  completes its element class (clang; g++ 14 and 16 do not). The body of an
+  implicitly instantiated `std::move`, `std::forward` or other library
+  function clang treats as a builtin (`is_non_addressable_std_fn`: not under
+  `-fno-builtin`) completes nothing by such a cast, because clang does not
+  instantiate it: `std::move(u)` leaves `U` alone, a user's own `move` does
+  not (`in_std_cast_function_inst`). Nothing is
+  completed by a `static_cast` of an xvalue to `const U &`; by a C-style or
+  functional cast to a reference to the same class, which is a `const_cast`
+  first; by `const_cast` and `reinterpret_cast`; by a cast to a pointer to
+  the same class or to or from `void *` (`dynamic_cast` excepted); and by a
+  cast to `void`. Between a class and its base, a derived or an unrelated
+  class, `static_cast` and the C-style and functional casts complete the
+  classes, through pointers too, as `dynamic_cast` always does. Tests:
+  `expr.static.cast/completes-the-class.cpp` (94 casts),
+  `completes-the-class-run.cpp`, `completes-ill-formed-class.cpp`,
+  `std-move-completes-nothing.cpp`, `std-move-function-list.cpp`,
+  `std-move-no-builtin.cpp`.
 - **Member-pointer conversions through a base** ([conv.mem]/2,
   [expr.static.cast]/12, [expr.cast]/4; WP-1539): the implicit
   conversion from `T B::*` to `T D::*` and `static_cast` the other way
