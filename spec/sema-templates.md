@@ -4161,16 +4161,28 @@ reports a dropped statement, part or declaration lookup.
   a lambda's call operator, as in clang 22, which substitutes a function
   template's constraints without these checks. clang 19 has them: there the
   constraint is unsatisfied, but at level 19 kiln follows clang 19 only for a
-  requires-expression in it. The held selections of a member
-  function's declaration are replayed with its body, but none for a member
-  of a local class, and at level 19 none in a constraint: clang 19 checks
-  those again except for a constructor, so kiln accepts more there (WP-6009; `class.friend/dependent-replay-constraints*.cpp`,
-  `dependent-replay-declarators*.cpp`). clang also rejects the class
-  `R<long>` for the constraint of a member variable template that is not
-  used, for an enumerator of a scoped enumeration that is, and for the type
-  default of a member class template that is; kiln accepts these, and a
-  non-dependent return type before the name of a member function that is
-  defined.
+  requires-expression in it. Nor is it done at level 22 for a concept-id that
+  is a constraint of a function or an alias template, whose arguments clang 22
+  forms once. A requires-expression in the constraint of a class partial
+  specialization (not a variable's), of a member that is defined outside its
+  class, and at level 22 of a function template is evaluated without these
+  checks (`HeldPart::Unchecked`). Only a requires-expression written in the
+  constraint itself is meant: one in a member that the constraint uses is
+  checked. A requires-expression in another one, or in a part that is formed
+  once (`Sema::enter_formed_once`: a template argument, also of a
+  type-constraint or a concept-id, a template parameter's default argument, an
+  array bound, `alignas`, an attribute's argument, a designator, the width of
+  a `_BitInt`) records no selection and so keeps the pattern's answer. The
+  held selections of a member function's declaration are replayed with its
+  body, but none for a member of a local class, and at level 19 none in a
+  constraint: clang 19 checks those again except for a constructor, so kiln
+  accepts more there (WP-6009;
+  `class.friend/dependent-replay-constraints*.cpp`,
+  `dependent-replay-declarators*.cpp`). clang also rejects the class `R<long>`
+  for the constraint of a member variable template that is not used, for an
+  enumerator of a scoped enumeration that is, and for the type default of a
+  member class template that is; kiln accepts these, and a non-dependent
+  return type before the name of a member function that is defined.
   A replayed check's [class.protected] object class is substituted as
   clang's `BaseObjectType` is: when it is the pattern (or a member class
   of it), it becomes the instantiated class of the replay's context, so
@@ -4190,7 +4202,12 @@ reports a dropped statement, part or declaration lookup.
   evaluates it re-runs the recorded checks inside the requirement's
   SFINAE frame (`Sema::replay_requires_access`): a failure makes it false
   with no satisfaction note; a check that is still only speculative (a
-  partial substitution) leaves it dependent. This is clang's rule: the
+  partial substitution) leaves it dependent. When every recorded check is one
+  of a selected constructor or destructor, the pattern has the value, true,
+  and the requires-expression is only instantiation-dependent: an expression
+  that is built again has the value of its instantiation
+  (`Sema::requires_value_pending`, WP-6009,
+  `class.friend/dependent-replay-requires-value*.cpp`). This is clang's rule: the
   `RequiresExprBodyDecl` is its own access context, its dependent access
   diagnostics are performed by `TemplateInstantiator::TransformRequiresExpr`
   under a `SFINAETrap`, and an error there only `setSatisfied(false)`
