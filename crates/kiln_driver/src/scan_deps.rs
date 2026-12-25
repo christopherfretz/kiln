@@ -25,6 +25,9 @@ use kiln_pp::bmi::UnitKind;
 use kiln_source::{SourceManager, Span};
 
 use crate::args::{Args, Lang, program_basename, valid_optional_triple_prefix};
+use crate::compiler_identity::CommandProgram;
+use crate::gcc_selection::GccOrigin;
+use crate::output_input::InputFiles;
 use crate::pp_cmd::Job;
 use crate::{Io, SharedWriter, deps, make_engine};
 
@@ -226,6 +229,8 @@ struct Scanned {
     requires: Vec<String>,
     /// The `-MD` dependency list, when the command asks for one.
     deps: Option<crate::pp_cmd::SharedDeps>,
+    /// The GCC installation that the command's program chose.
+    program_gcc: Option<String>,
 }
 
 /// One compile command to scan: the one after `--`, or an entry of the
@@ -239,6 +244,90 @@ struct Command {
     output: Option<String>,
     /// The command line; `[0]` is the compiler.
     words: Vec<String>,
+}
+
+impl Command {
+    /// The directory as the entry names it, `.` after `--`.
+    fn dir(&self) -> &str {
+        self.directory.as_deref().unwrap_or(".")
+    }
+
+    /// The base of the absolute `file-deps` of the full format: clang's
+    /// working directory. `cwd` is the scanner's.
+    fn base(&self, cwd: Option<&std::path::Path>) -> std::path::PathBuf {
+        cwd.map_or_else(|| std::path::PathBuf::from(self.dir()), |w| w.join(self.dir()))
+    }
+
+    /// The compiler and its arguments.
+    fn split(&self) -> (&str, &[String]) {
+        self.words.split_first().map_or(("", &[][..]), |(c, rest)| (c.as_str(), rest))
+    }
+
+    /// The parsed command line. Response files are read in the process's
+    /// working directory, the command's when it was `entered`. A command
+    /// whose directory cannot be entered is not scanned: of its response
+    /// files only regular ones with an absolute name are read, so none is
+    /// taken from another command (standard input, a FIFO).
+    fn parse(&self, scanner_compat: Option<ClangCompat>, entered: bool) -> Parsed {
+        use crate::rsp::{RspFile, expand_checked, expand_with};
+        let (compiler, cargs) = self.split();
+        let expanded = if entered {
+            expand_checked(cargs, &kiln_source::WorkDir::process())
+        } else {
+            expand_with(cargs, std::path::Path::new(""), &mut |p| {
+                let text = (p.is_absolute() && p.is_file()).then(|| std::fs::read(p).ok());
+                text.flatten().map_or(RspFile::Missing, RspFile::Bytes)
+            })
+        };
+        let (words, expanded) = match expanded {
+            Ok(expanded) => (expanded.words, true),
+            Err(_) => (cargs.to_vec(), false),
+        };
+        let mut args =
+            Args::parse_as_with_fallback_compat(compiler, &words, expanded, scanner_compat);
+        if !expanded {
+            // A failed GNU expansion leaves the config evidence uncertain.
+            // The Linux scanner's quoting is still GNU.
+            args.errors
+                .retain(|error| !matches!(error, crate::args::ArgError::WindowsResponseFiles));
+        }
+        Parsed { args, words }
+    }
+}
+
+/// A command line as it was parsed.
+struct Parsed {
+    args: Args,
+    /// The words that `args` was parsed from ([`Args::gcc_ignored_words`]
+    /// counts in them): with the response files' words, or as given when a
+    /// file cannot be expanded.
+    words: Vec<String>,
+}
+
+/// The parsed command line of `c` and its input files, before anything is
+/// scanned; of an entry whose directory cannot be entered (its scan reports
+/// that) those with an absolute path. The scan uses these arguments: a
+/// response file can be a FIFO or standard input, which is read only once.
+/// Leaves the process in the entry's directory, as [`scan_command`].
+fn parse_command(
+    c: &Command,
+    scanner_compat: Option<ClangCompat>,
+    cwd: Option<&std::path::Path>,
+) -> (Parsed, InputFiles) {
+    let entered = c.directory.is_none() || std::env::set_current_dir(c.base(cwd)).is_ok();
+    let mut parsed = c.parse(scanner_compat, entered);
+    let args = &mut parsed.args;
+    if !entered {
+        args.inputs =
+            args.inputs.iter().filter(|i| args.fs_path(&i.path).is_absolute()).cloned().collect();
+    }
+    // The scan reports what is wrong with the command.
+    let sm = SourceManager::new();
+    let silent = SharedWriter::new(std::io::sink());
+    let drv = make_engine(&sm, &DiagOptions::default(), silent, None);
+    let tc = crate::toolchain_of(args, &drv);
+    let input_files = InputFiles::of(args, &tc);
+    (parsed, input_files)
 }
 
 /// A P1689 rule (one per scanned command).
@@ -269,6 +358,9 @@ struct Results {
     rules: Vec<Rule>,
     /// `None` for a command whose scan failed (`"commands": []`).
     units: Vec<Option<FullCommand>>,
+    /// What no output may be: the input files of every command, and the
+    /// compilation database.
+    input_files: InputFiles,
 }
 
 /// Runs the scanner: `words` is its argv without the program name.
@@ -326,18 +418,17 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
     // is one thread of a process of its own, so it changes the process's
     // working directory, and restores it before writing its result.
     let cwd = std::env::current_dir().ok();
-    let mut results = Results::default();
+    // Found before the first scan and apart from it: a file that one
+    // command writes (`-MF`) can be the input of a later one, and a command
+    // whose scan fails has inputs too.
+    let database = opts.database.as_deref().map(InputFiles::one);
+    let parse = |c| parse_command(c, scanner_compat, cwd.as_deref());
+    let (parsed, inputs): (Vec<Parsed>, Vec<InputFiles>) = commands.iter().map(parse).unzip();
+    let input_files = InputFiles::all(database.into_iter().chain(inputs));
+    let mut results = Results { input_files, ..Results::default() };
     let mut rc = 0;
-    for c in &commands {
-        if !scan_command(
-            c,
-            opts.format,
-            flavour,
-            scanner_compat,
-            cwd.as_deref(),
-            &mut io,
-            &mut results,
-        ) {
+    for (c, parsed) in commands.iter().zip(parsed) {
+        if !scan_command(c, parsed, opts.format, flavour, cwd.as_deref(), &mut io, &mut results) {
             rc = 1;
         }
     }
@@ -352,26 +443,27 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
         Format::P1689 => p1689(results.rules),
         Format::Full => full(&results.units, flavour),
     };
-    if !out.is_empty() && !write_or_report(opts.output.as_deref(), &out, &mut io, prog) {
+    if !out.is_empty()
+        && !write_or_report(opts.output.as_deref(), &out, results.input_files, &mut io, prog)
+    {
         rc = 1;
     }
     rc
 }
 
-/// Scans one command into `results`; false after an error (reported).
+/// Scans one command, whose command line is `parsed`, into `results`; false
+/// after an error (reported).
 fn scan_command(
     c: &Command,
+    parsed: Parsed,
     format: Format,
     flavour: Flavour,
-    scanner_compat: Option<ClangCompat>,
     cwd: Option<&std::path::Path>,
     io: &mut Io,
     results: &mut Results,
 ) -> bool {
-    // The base of the absolute `file-deps` of the full format: clang's
-    // working directory, `.` after `--`.
-    let dir = c.directory.as_deref().unwrap_or(".");
-    let base = cwd.map_or_else(|| std::path::PathBuf::from(dir), |w| w.join(dir));
+    let dir = c.dir();
+    let base = c.base(cwd);
     let fail = |results: &mut Results| {
         if format == Format::Full {
             results.units.push(None);
@@ -387,22 +479,10 @@ fn scan_command(
         header(io, flavour, name, &format!("error: cannot change to directory '{dir}': {msg}\n"));
         return fail(results);
     }
-    let (compiler, cargs) = match c.words.split_first() {
-        Some((compiler, rest)) => (compiler.as_str(), rest),
-        None => ("", &[][..]),
-    };
-    let mut args = if let Ok(expanded) =
-        crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process())
-    {
-        Args::parse_as_with_fallback_compat(compiler, &expanded.words, true, scanner_compat)
-    } else {
-        let mut args = Args::parse_as_with_fallback_compat(compiler, cargs, false, scanner_compat);
-        // A failed GNU expansion leaves the config evidence uncertain.
-        // The Linux scanner's quoting is still GNU.
-        args.errors.retain(|error| !matches!(error, crate::args::ArgError::WindowsResponseFiles));
-        args
-    };
+    let (compiler, cargs) = c.split();
+    let Parsed { mut args, words } = parsed;
     args.scan_deps = true;
+    args.input_files = results.input_files.clone();
     // The make and full formats list every header whatever the command
     // asks.
     let side_file = args.deps.side.is_some();
@@ -449,9 +529,8 @@ fn scan_command(
         }
         Format::Full => {
             let base = base.to_string_lossy();
-            let input_paths: Vec<&str> = args.inputs.iter().map(|i| i.path.as_str()).collect();
             results.units.push(Some(FullCommand {
-                context_hash: context_hash(cargs, &input_paths),
+                context_hash: command_hash(&args, &words, s.program_gcc.as_deref()),
                 named_module: match &s.unit {
                     Some((n, Some(_))) => Some(n.clone()),
                     _ => None,
@@ -516,11 +595,22 @@ fn resolve_executable(prog: &str) -> String {
         .map_or_else(|| prog.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
+/// The [`context_hash`] of `args`, parsed from `words`, without the options
+/// that were ignored ([`Args::gcc_ignored_options`]).
+fn command_hash(args: &Args, words: &[String], program_gcc: Option<&str>) -> String {
+    let inputs: Vec<&str> = args.inputs.iter().map(|i| i.path.as_str()).collect();
+    let ignored = &args.gcc_ignored_words;
+    let words = words.iter().enumerate().filter(|(at, _)| ignored.binary_search(at).is_err());
+    let words: Vec<String> = words.map(|(_, word)| word.clone()).collect();
+    context_hash(&words, &inputs, program_gcc)
+}
+
 /// The `clang-context-hash` of a command: commands that differ only in
 /// their input, output and dependency-file options share it (as clang's
 /// do), rendered in base 36 as clang renders its hash. FNV-1a over the
-/// kiln version and the remaining arguments.
-fn context_hash(args: &[String], inputs: &[&str]) -> String {
+/// kiln version, the GCC installation that the program chose (no argument
+/// tells it) and the remaining arguments.
+fn context_hash(args: &[String], inputs: &[&str], program_gcc: Option<&str>) -> String {
     const VALUED: [&str; 4] = ["-o", "-MF", "-MT", "-MQ"];
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |s: &str| {
@@ -530,6 +620,7 @@ fn context_hash(args: &[String], inputs: &[&str]) -> String {
         }
     };
     feed(crate::version::VERSION);
+    program_gcc.into_iter().for_each(&mut feed);
     let mut it = args.iter();
     while let Some(w) = it.next() {
         let w = w.as_str();
@@ -557,8 +648,15 @@ fn context_hash(args: &[String], inputs: &[&str]) -> String {
 
 /// Writes `text` to `path` (standard output without one); false after
 /// reporting an error.
-fn write_or_report(path: Option<&str>, text: &str, io: &mut Io, prog: &str) -> bool {
-    match crate::write_output(&kiln_source::WorkDir::process(), path, text, &mut io.stdout) {
+fn write_or_report(
+    path: Option<&str>,
+    text: &str,
+    input_files: InputFiles,
+    io: &mut Io,
+    prog: &str,
+) -> bool {
+    let args = Args { input_files, ..Args::default() };
+    match crate::write_output(&args, path, text, &mut io.stdout) {
         Ok(()) => true,
         Err(e) => {
             let _ =
@@ -579,14 +677,15 @@ fn scan(args: &Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned> {
     diag_opts.show_carets = false;
     let dsm = SourceManager::new();
     let drv = make_engine(&dsm, &diag_opts, diags.clone(), None);
-    if crate::refuse_clang_command(args, &drv) {
+    let program = CommandProgram::of(args);
+    if crate::refuse_clang_command(args, &program, &drv) {
         drv.flush();
         return None;
     }
     for e in &args.errors {
         crate::emit_arg_error(e, &drv);
     }
-    let tc = crate::toolchain_of(args, &drv);
+    let tc = crate::toolchain_for(args, &program, &drv);
     let inputs: Vec<_> = args
         .inputs
         .iter()
@@ -658,7 +757,15 @@ fn drain<'a>(
     let inputs = job.pp_inputs(sm, engine)?;
     let (mut pp, deps) = job.build_preprocessor(sm, engine, interner, inputs, true)?;
     while pp.next().kind != TokKind::Eof {}
-    Some(Scanned { unit: pp.main_module_unit(), requires: pp.scanned_imports().to_vec(), deps })
+    let program_gcc = (job.toolchain.gcc_origin == GccOrigin::Program)
+        .then(|| job.toolchain.gcc.as_ref().map(|gcc| gcc.path.clone()))
+        .flatten();
+    Some(Scanned {
+        unit: pp.main_module_unit(),
+        requires: pp.scanned_imports().to_vec(),
+        deps,
+        program_gcc,
+    })
 }
 
 /// The P1689r5 document of the scanned commands, exactly as
@@ -966,11 +1073,17 @@ mod tests {
     #[test]
     fn hashes_ignore_inputs_and_outputs() {
         let v = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
-        let a = context_hash(&v("-std=c++20 -c a.cpp -o a.o -MD -MF a.d"), &["a.cpp"]);
-        let b = context_hash(&v("-std=c++20 -c b.cpp -ob.o"), &["b.cpp"]);
-        let c = context_hash(&v("-std=c++23 -c b.cpp"), &["b.cpp"]);
+        let a = context_hash(&v("-std=c++20 -c a.cpp -o a.o -MD -MF a.d"), &["a.cpp"], None);
+        let b = context_hash(&v("-std=c++20 -c b.cpp -ob.o"), &["b.cpp"], None);
+        let c = context_hash(&v("-std=c++23 -c b.cpp"), &["b.cpp"], None);
+        let gcc = |path| context_hash(&v("-std=c++20 -c a.cpp"), &["a.cpp"], Some(path));
         assert_eq!(a, b);
         assert_ne!(a, c);
+        assert_ne!(gcc("/usr/lib/gcc/x86_64-linux-gnu/13"), a);
+        assert_ne!(
+            gcc("/usr/lib/gcc/x86_64-linux-gnu/13"),
+            gcc("/usr/lib/gcc/x86_64-linux-gnu/14")
+        );
         assert!(a.chars().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()), "{a}");
     }
 

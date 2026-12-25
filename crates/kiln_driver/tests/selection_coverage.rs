@@ -5121,7 +5121,7 @@ const REPEATED_BY_FRIENDS: &[(&str, &str, &str, &[&str])] = &[
         "ok(U",
         &[
             "incomplete(open-group(no-region))",
-            "complete part=Members[0] rows=0",
+            "complete part=Constraint[0] rows=0",
             "incomplete(uncovered(friend-template-decl)) rows=0",
         ],
     ),
@@ -5704,15 +5704,6 @@ const BOUND_AND_UNBOUND_FRIENDS: &[(&str, &str, &str, &[&str])] = &[
             "incomplete(open-group(no-region))",
         ],
     ),
-    // The friend is bound to a member of an instance; it has no head, but a
-    // requires-clause.
-    (
-        "friend_with_no_head_requires_clause",
-        "template<class T> struct A { template<class U> void g(U) requires (ok(U{})) {} };\n\
-         class B { friend void A<int>::g<int>(int) requires (ok(int{})); };\n",
-        "ok(U",
-        &["incomplete(open-group(no-region))"],
-    ),
     // The friend's qualifier names the primary template for the partial
     // specialization: its head is open too.
     (
@@ -5726,6 +5717,51 @@ const BOUND_AND_UNBOUND_FRIENDS: &[(&str, &str, &str, &[&str])] = &[
             "incomplete(open-group(no-region))",
             "incomplete(open-group(no-region))",
             "incomplete(uncovered(friend-template-decl)) rows=0",
+        ],
+    ),
+    // The qualifier can hold an expression; the type of `g` cannot. That opens
+    // the head of `A`.
+    (
+        "friend_with_no_head_expression_in_the_qualifier",
+        "template<class T, class U> requires (ok(T{})) struct A { void g(int); };\n\
+         template<class T, class U> requires (ok(T{})) void A<T, U>::g(int) {}\n\
+         template<class V> class B { friend void A<int, decltype(ok(V{}))>::g(int); };\n\
+         B<int> b;\n",
+        "ok(T",
+        &["incomplete(open-group(no-region))", "incomplete(open-group(no-region))"],
+    ),
+    (
+        "friend_with_no_head_constant_in_the_qualifier",
+        "template<class T, bool C> requires (ok(T{})) struct A { void g(int); };\n\
+         template<class T, bool C> requires (ok(T{})) void A<T, C>::g(int) {}\n\
+         template<class V> class B { friend void A<int, ok(V{})>::g(int); };\n\
+         B<int> b;\n",
+        "ok(T",
+        &["incomplete(open-group(no-region))", "incomplete(open-group(no-region))"],
+    ),
+    // The expression is in the qualifier of a template name.
+    (
+        "friend_with_no_head_template_name_in_the_qualifier",
+        "template<class T> struct P { template<class U> struct Q {}; };\n\
+         template<class T, template<class> class C> requires (ok(T{})) struct A { void g(int); };\n\
+         template<class T, template<class> class C> requires (ok(T{})) void A<T, C>::g(int) {}\n\
+         template<class V> class B { friend void A<int, P<decltype(ok(V{}))>::template Q>::g(int); };\n\
+         B<int> b;\n",
+        "ok(T",
+        &["incomplete(open-group(no-region))", "incomplete(open-group(no-region))"],
+    ),
+    // The same friends with plain arguments repeat nothing.
+    (
+        "ok_friend_with_no_head_plain_qualifier",
+        "template<class T> struct P { template<class U> struct Q {}; };\n\
+         template<class T, template<class> class C> requires (ok(T{})) struct A { void g(int); };\n\
+         template<class T, template<class> class C> requires (ok(T{})) void A<T, C>::g(int) {}\n\
+         template<class V> class B { friend void A<int, P<V>::template Q>::g(int); };\n\
+         B<int> b;\n",
+        "ok(T",
+        &[
+            "complete part=Constraint[0] twins=#1 rows=2",
+            "complete part=EnclosingConstraint[0] twins=#0 rows=2",
         ],
     ),
 ];
@@ -5996,7 +6032,7 @@ const REPEATED_ARGUMENTS: &[(&str, &str, &str, &[&str])] = &[
     ),
     // The injected name, a member type and a parameter do not write the arguments;
     // neither do a trailing return type with the injected name and an initializer.
-    // Every compiler rejects `n::ok` at any one of #0 to #3, none at #4.
+    // Every compiler rejects `n::ok` at any one place.
     (
         "ok_args_plain_types",
         "template<class T, class U> struct A {};\n\
@@ -6004,27 +6040,26 @@ const REPEATED_ARGUMENTS: &[(&str, &str, &str, &[&str])] = &[
          template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; void f(A&, T, type); A& g(); static T v; };\n\
          template<class T> void A<T, P<T, decltype(ok(T{}))>>::f(A&, T, type) {}\n\
          template<class T> auto A<T, P<T, decltype(ok(T{}))>>::g() -> A& { return *this; }\n\
-         template<class T> T A<T, P<T, decltype(ok(T{}))>>::v = A<T, P<T, decltype(ok(T{}))>>{};\n",
+         template<class T> T A<T, P<T, decltype(ok(T{}))>>::v = T{};\n",
         "ok(T",
         &[
             "complete part=Args[0] twins=#1,#2,#3 rows=0",
             "complete part=Args[0] twins=#0,#2,#3 rows=0",
             "complete part=Args[0] twins=#0,#1,#3 rows=0",
             "complete part=Args[0] twins=#0,#1,#2 rows=0",
-            "complete part=VarInit[0] rows=0",
         ],
     ),
-    // A body writes no copy. Every compiler rejects `n::ok` at #0 or #1, none at #2.
+    // Every compiler rejects `n::ok` at #0 or #1, none at #2.
     (
-        "ok_args_other_specialization",
+        "args_in_a_body",
         "template<class T, class U> struct A {};\n\
          template<class T, class U> struct P {};\n\
          template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = int; void f(type); };\n\
          template<class T> void A<T, P<T, decltype(ok(T{}))>>::f(type) { A<T, P<T, decltype(ok(T{}))>> x; }\n",
         "ok(T",
         &[
-            "complete part=Args[0] twins=#1 rows=0",
-            "complete part=Args[0] twins=#0 rows=0",
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
             "complete part=Body[0] rows=0",
         ],
     ),
@@ -6041,6 +6076,212 @@ const REPEATED_ARGUMENTS: &[(&str, &str, &str, &[&str])] = &[
             "complete part=Args[0] twins=#1 rows=0",
             "complete part=EnclosingArgs[0] twins=#0 rows=0",
         ],
+    ),
+    // A body can name the partial specialization, which it does only while the
+    // arguments are the same. g++ and clang reject these rows, up to the alias, if
+    // `n::ok` is written at the class and at the member's qualifier alone.
+    (
+        "args_in_the_body_of_a_nested_member",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct N { static int v; N(); void g(int = 0); T t; }; void f(); };\n\
+         template<class T> void A<T, P<T, decltype(ok(T{}))>>::N::g(int) { A<T, P<T, decltype(ok(T{}))>>::type x{}; }\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete part=Body[0] rows=0",
+        ],
+    ),
+    // Also in a lambda or a local class of the body.
+    (
+        "args_in_a_lambda_in_a_body",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct N { static int v; N(); void g(int = 0); T t; }; void f(); };\n\
+         template<class T> void A<T, P<T, decltype(ok(T{}))>>::N::g(int) { auto l = [] { A<T, P<T, decltype(ok(T{}))>>::type x{}; }; }\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete part=Body[0] rows=0",
+        ],
+    ),
+    (
+        "args_in_a_mem_initializer",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct N { static int v; N(); void g(int = 0); T t; }; void f(); };\n\
+         template<class T> A<T, P<T, decltype(ok(T{}))>>::N::N() : t(A<T, P<T, decltype(ok(T{}))>>::type{}) {}\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete part=Body[0] rows=0",
+        ],
+    ),
+    (
+        "args_in_an_initializer",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct N { static int v; N(); void g(int = 0); T t; }; void f(); };\n\
+         template<class T> int A<T, P<T, decltype(ok(T{}))>>::N::v = A<T, P<T, decltype(ok(T{}))>>::type{};\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete part=VarInit[0] rows=0",
+        ],
+    ),
+    (
+        "args_in_a_default_argument",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct R; };\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>>::R { void z(int = A<T, P<T, decltype(ok(T{}))>>::type{}) {} };\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete part=FunctionDefault[0] rows=0",
+        ],
+    ),
+    (
+        "args_in_the_bases_of_a_member_class",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct D {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct R; };\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>>::R : D<A<T, P<T, decltype(ok(T{}))>>::type> {};\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete part=BaseClause[0] rows=0",
+        ],
+    ),
+    // Whatever a member class defined outside holds is written once, too.
+    (
+        "args_in_a_member_of_a_member_class",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct R; };\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>>::R { int x = A<T, P<T, decltype(ok(T{}))>>::type{}; };\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete rows=0",
+        ],
+    ),
+    (
+        "args_in_a_body_in_a_member_class",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct R; };\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>>::R { template<class W> void z(W) { A<T, P<T, decltype(ok(T{}))>>::type x; } };\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete part=Body[0] rows=0",
+        ],
+    ),
+    (
+        "args_in_a_parameter_in_a_member_class",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct R; };\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>>::R { void z(decltype(A<T, P<T, decltype(ok(T{}))>>::type{})); };\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete part=ParamType[0] rows=0",
+        ],
+    ),
+    (
+        "args_in_a_nested_class_in_a_member_class",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct R; };\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>>::R { struct RR { int x = A<T, P<T, decltype(ok(T{}))>>::type{}; }; };\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete rows=0",
+        ],
+    ),
+    // A friend defined there is a function of the namespace.
+    (
+        "args_in_a_friend_in_a_member_class",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct R; };\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>>::R { friend void k(T) { A<T, P<T, decltype(ok(T{}))>>::type x; } };\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(open-group(no-region))",
+            "complete part=Body[0] rows=0",
+        ],
+    ),
+    // The alias template writes them; the body names the alias.
+    (
+        "args_in_a_body_by_an_alias",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct N { static int v; N(); void g(int = 0); T t; }; void f(); };\n\
+         template<class T> using L = A<T, P<T, decltype(ok(T{}))>>;\n\
+         template<class T> using M = L<T>;\n\
+         template<class T> void A<T, P<T, decltype(ok(T{}))>>::N::g(int) { M<T>::type x{}; }\n",
+        "ok(T",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(uncovered(spliced-pattern)) part=AliasType[0] rows=0",
+            "incomplete(open-group(no-region))",
+        ],
+    ),
+    // A dependent member name is never the current instantiation: every compiler
+    // accepts `n::ok` at #0 and #2.
+    (
+        "ok_args_behind_a_dependent_name_in_a_body",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct N { void g(int); }; };\n\
+         template<class T> struct ty { using t = A<T, P<T, decltype(ok(T{}))>>; };\n\
+         template<class T> void A<T, P<T, decltype(ok(T{}))>>::N::g(int) { typename ty<T>::t::type x{}; }\n",
+        "ok(T",
+        &[
+            "complete part=Args[0] twins=#2 rows=0",
+            "complete part=Members[0] rows=0",
+            "complete part=EnclosingArgs[0] twins=#0 rows=0",
+        ],
+    ),
+    // The injected name repeats no arguments. Every compiler accepts `n::ok` at
+    // #0 and #1.
+    (
+        "ok_args_injected_name_in_a_body",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct N { static int v; N(); void g(int = 0); T t; }; void f(); };\n\
+         template<class T> void A<T, P<T, decltype(ok(T{}))>>::N::g(int) { A::type x{}; T y{}; }\n",
+        "ok(T",
+        &[
+            "complete part=Args[0] twins=#1 rows=0",
+            "complete part=EnclosingArgs[0] twins=#0 rows=0",
+        ],
+    ),
+    // Any name of the template counts, whatever its arguments are.
+    (
+        "args_of_another_specialization_in_a_body",
+        "template<class T, class U> struct A {};\n\
+         template<class T, class U> struct P {};\n\
+         template<class T> struct A<T, P<T, decltype(ok(T{}))>> { using type = T; struct N { static int v; N(); void g(int = 0); T t; }; void f(); };\n\
+         template<class T> void A<T, P<T, decltype(ok(T{}))>>::N::g(int) { A<int, int> x; }\n",
+        "ok(T",
+        &["incomplete(open-group(no-region))", "incomplete(open-group(no-region))"],
     ),
 ];
 
@@ -6419,8 +6660,8 @@ const ABBREVIATED: &[(&str, &str, &str, &[&str])] = &[
          void k(auto a) requires (ok(decltype(a){})) {}\n",
         "ok(decltype",
         &[
-            "complete part=AbbreviatedConstraint[0] twins=#1 rows=0",
-            "complete part=AbbreviatedConstraint[0] twins=#0 rows=0",
+            "complete part=Constraint[0] twins=#1 rows=0",
+            "complete part=Constraint[0] twins=#0 rows=0",
         ],
     ),
     (
@@ -6429,8 +6670,8 @@ const ABBREVIATED: &[(&str, &str, &str, &[&str])] = &[
          template<class T> requires (ok(T{})) void k(T, auto) {}\n",
         "ok(T",
         &[
-            "complete part=AbbreviatedConstraint[0] twins=#1 rows=0",
-            "complete part=AbbreviatedConstraint[0] twins=#0 rows=0",
+            "complete part=Constraint[0] twins=#1 rows=0",
+            "complete part=Constraint[0] twins=#0 rows=0",
         ],
     ),
     (
@@ -6439,10 +6680,10 @@ const ABBREVIATED: &[(&str, &str, &str, &[&str])] = &[
          template<class T> requires (ok(T{})) void k(T, auto) requires (ok(T{})) {}\n",
         "ok(T",
         &[
-            "complete part=AbbreviatedConstraint[0] twins=#2 rows=0",
-            "complete part=AbbreviatedConstraint[0] twins=#3 rows=0",
-            "complete part=AbbreviatedConstraint[0] twins=#0 rows=0",
-            "complete part=AbbreviatedConstraint[0] twins=#1 rows=0",
+            "complete part=Constraint[0] twins=#2 rows=0",
+            "complete part=Constraint[0] twins=#3 rows=0",
+            "complete part=Constraint[0] twins=#0 rows=0",
+            "complete part=Constraint[0] twins=#1 rows=0",
         ],
     ),
     (
@@ -6451,11 +6692,12 @@ const ABBREVIATED: &[(&str, &str, &str, &[&str])] = &[
          template<class T> void G<T>::k(auto) requires (ok(T{})) {}\n",
         "ok(T",
         &[
-            "complete part=AbbreviatedConstraint[0] twins=#1 rows=0",
-            "complete part=AbbreviatedConstraint[0] twins=#0 rows=0",
+            "complete part=Constraint[0] twins=#1 rows=0",
+            "complete part=Constraint[0] twins=#0 rows=0",
         ],
     ),
-    // A specialization whose satisfaction key has no account.
+    // The clause is substituted but not judged (WP-6101), so its key's account
+    // is never whole. With a written head these sites are `complete`.
     (
         "used",
         "void k(auto a) requires (ok(decltype(a){}));\n\
@@ -6463,11 +6705,11 @@ const ABBREVIATED: &[(&str, &str, &str, &[&str])] = &[
          void use() { k(n::X{}); }\n",
         "ok(decltype",
         &[
-            "incomplete(uncovered(unsubstituted-part)) part=AbbreviatedConstraint[0] twins=#1 rows=2",
-            "incomplete(uncovered(unsubstituted-part)) part=AbbreviatedConstraint[0] twins=#0 rows=2",
+            "incomplete(key-account) part=Constraint[0] twins=#1 rows=2",
+            "incomplete(key-account) part=Constraint[0] twins=#0 rows=2",
         ],
     ),
-    // Such a key without a specialization.
+    // The same without a specialization.
     (
         "not_satisfied",
         "void k(auto a) requires (!ok(decltype(a){}));\n\
@@ -6476,17 +6718,20 @@ const ABBREVIATED: &[(&str, &str, &str, &[&str])] = &[
          void use() { k(n::X{}); }\n",
         "ok(decltype",
         &[
-            "incomplete(key-account) part=AbbreviatedConstraint[0] twins=#1 rows=2",
-            "incomplete(key-account) part=AbbreviatedConstraint[0] twins=#0 rows=2",
+            "incomplete(key-account) part=Constraint[0] twins=#1 rows=2",
+            "incomplete(key-account) part=Constraint[0] twins=#0 rows=2",
         ],
     ),
-    // The other declaration's constraint is a `Constraint`: no pair.
+    // A written head and an abbreviated one pair.
     (
         "other_declaration_not_abbreviated",
         "template<class T> void k(T a) requires (ok(decltype(a){}));\n\
          void k(auto a) requires (ok(decltype(a){})) {}\n",
         "ok(decltype",
-        &["incomplete(open-group(shape))", "incomplete(open-group(shape))"],
+        &[
+            "complete part=Constraint[0] twins=#1 rows=0",
+            "complete part=Constraint[0] twins=#0 rows=0",
+        ],
     ),
     // One canonical constraint, two written names: no pair.
     (
@@ -6504,24 +6749,27 @@ const ABBREVIATED: &[(&str, &str, &str, &[&str])] = &[
          void k(auto a) requires requires { ok(decltype(a){}); } {}\n",
         "ok(decltype",
         &[
-            "incomplete(uncovered(requires-expr)) part=AbbreviatedConstraint[0] twins=#1 rows=0",
-            "incomplete(uncovered(requires-expr)) part=AbbreviatedConstraint[0] twins=#0 rows=0",
+            "complete part=Constraint[0] twins=#1 rows=0",
+            "complete part=Constraint[0] twins=#0 rows=0",
         ],
     ),
-    // One declaration: the site keeps its answer without the part.
+    // One declaration, unused and used.
     (
         "one_declaration",
         "void k(auto a) requires (ok(decltype(a){})) {}\n\
          template<class T> struct G { void k(auto) requires (ok(decltype(T{}){})) {} };\n\
          void use() { G<int>{}.k(1); }\n",
         "ok(decltype",
-        &["complete rows=0", "complete part=Members[0] rows=2"],
+        &[
+            "complete part=Constraint[0] rows=0",
+            "incomplete(key-account) part=Constraint[0] rows=2",
+        ],
     ),
 ];
 
-/// [dcl.fct]/22: the constraints of an abbreviated function template have
-/// parts, so its declarations pair, but no account: a site is `complete`
-/// only as long as no key substituted it.
+/// [dcl.fct]/22: the declarations of an abbreviated function template pair by
+/// their constraints. A site is `complete` only as long as no key substituted
+/// it: such a clause is not judged (WP-6101).
 #[test]
 fn constraints_of_abbreviated_templates_pair_and_stay_open_when_used() {
     check_site_table("selection-coverage-abbreviated", ABBREVIATED);
@@ -6568,9 +6816,10 @@ fn prefix_and_module_carry_abbreviated_constraints() {
     };
     let answers = |lines: &[String]| {
         let count = |s: &str| lines.iter().filter(|l| l.contains(s)).count();
-        let part = "part=AbbreviatedConstraint[0] twins=";
-        let open = format!("  incomplete(uncovered(unsubstituted-part)) {part}");
-        (count(&format!("  complete {part}")), count(&open))
+        let part = "part=Constraint[0] twins=";
+        let open = |l: &&String| l.contains("  incomplete(key-account#") && l.contains(part);
+        let open = lines.iter().filter(open).count();
+        (count(&format!("  complete {part}")), open)
     };
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         let keys = "-fkiln-written-ref-keys";
@@ -6594,6 +6843,67 @@ fn prefix_and_module_carry_abbreviated_constraints() {
                 assert_eq!(from_image, module == "image", "{why}");
                 assert_eq!(answers(&imported), expected, "{module} {file}: {imported:#?}");
             }
+        }
+    }
+}
+
+/// spec/ast.md §18.14.12 (WP-5838): with the testing option that omits the
+/// place of `++`'s completion (WP-5819), the partial match of its operand has
+/// a bare missing place, which charges its account. All its rows are there,
+/// so it does not open its own template, and the site inside the partial
+/// stays complete. Another charge, here that of a key that relies on it, does
+/// open the template of the key that has it: the concept answers `KeyAccount`
+/// at both of its sites. Clang 19 and 22 accept both programs.
+#[test]
+fn a_missing_place_opens_the_template_of_a_relying_key_only() {
+    let own = "template <class T> struct X { static constexpr bool v = true; using t = int; };\n\
+         template <class T, class U> struct F;\n\
+         template <class R> struct F<R(), typename X<R>::t> { int x; };\n\
+         struct T1 {};\n\
+         void g(F<T1(), int> *p) { ++p; }\n";
+    let relying = "template <class T> struct F;\n\
+         template <class R> struct F<R()> { static constexpr long n = 1; };\n\
+         struct T1 {};\n\
+         template <class T> concept K = F<T()>::n == 1;\n\
+         static_assert(K<T1>);\n\
+         void g(F<T1()> *p) { ++p; }\n";
+    let dir = scratch("selection-coverage-missing-place");
+    let relying_sites = |answer: &str| {
+        let line = format!("{answer} part=Constraint[0] rows=2");
+        vec![format!("coverage  4:40  {line}"), format!("coverage  4:42  {line}")]
+    };
+    for (file, source, want) in [
+        ("own.cpp", own, vec!["coverage  3:49  complete part=Args[0] rows=1".to_owned()]),
+        ("relying.cpp", relying, relying_sites("incomplete(key-account#1)")),
+    ] {
+        std::fs::write(dir.join(file), source).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            // No verifier: it reports the missing place as an error.
+            let run = |args: &[&str]| {
+                Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+                    .current_dir(&dir)
+                    .env_remove("KILN_VERIFY_WRITTEN_REFS")
+                    .args(["--target=x86_64-unknown-linux-gnu", "-std=c++20", compat])
+                    .arg("-fkiln-omit-completion-places-for-testing")
+                    .args(args)
+                    .args(["-fsyntax-only", file])
+                    .output()
+                    .unwrap()
+            };
+            let out = run(&["-fkiln-dump-selection-coverage"]);
+            assert!(
+                out.status.success(),
+                "{compat} {file}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let coverage = String::from_utf8(out.stdout).unwrap();
+            let sites: Vec<_> =
+                coverage.lines().filter(|line| line.starts_with("coverage  ")).collect();
+            assert_eq!(sites, want, "{compat} {file}: {coverage}");
+            let dump = run(&["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"]).stdout;
+            let dump = String::from_utf8(dump).unwrap();
+            let charged = |line: &&str| line.ends_with(" unaccounted-place=1");
+            assert_eq!(dump.lines().filter(charged).count(), 1, "{compat} {file}: {dump}");
         }
     }
 }

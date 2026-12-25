@@ -7,6 +7,7 @@
 
 use std::process::Command;
 
+use kiln_ast::decl::DeclKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{NsCounterfactual, NsRef, SplitSide};
 use kiln_ast::written_refs::{
@@ -15,8 +16,10 @@ use kiln_ast::written_refs::{
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
-    AdlScope, DependentRow, DependentSiteRefusal, NoEvidenceReason, OpeningWrapSegment,
-    RequalSession, TemplateIdObserver, TemplateIdParseRefusal, dependent_site_admissible,
+    AdlScope, DependentRespellRefusal, DependentRespellSpelling, DependentRow,
+    DependentSiteRefusal, NoEvidenceReason, OpeningWrapSegment, RequalSession, TemplateIdObserver,
+    TemplateIdParseRefusal, dependent_site_admissible, dependent_site_respell_admissible,
+    rename_rule_plan,
 };
 use kiln_source::Loc;
 
@@ -815,6 +818,179 @@ int main() { return modern::holder(types::X{}); }
             "",
             RefRole::Expr,
         );
+    }
+}
+
+/// The answers of the three sessions that rename `legacy` to `acme`: the whole
+/// rename, the nested split segments of the rename rule, and the retained
+/// openings (every opening of `legacy` moves).
+fn rename_answers<T>(
+    fe: &FrontEnd<'_, '_>,
+    answer: impl Fn(&RequalSession<'_, '_>) -> T,
+) -> [(&'static str, T); 3] {
+    let ast = fe.ast;
+    let pp = fe.pp.record().unwrap();
+    let (legacy, acme) = (ast.symbols().intern("legacy"), ast.symbols().intern("acme"));
+    let path = [acme];
+    let cf =
+        NsCounterfactual { rename_ns: &[(ns(ast, &["legacy"]), &path)], ..NsCounterfactual::NONE };
+    let whole = RequalSession::new(ast, fe.sm, pp, &cf);
+    let plan = rename_rule_plan(ast, fe.sm, &[legacy], &path).unwrap();
+    let nested = RequalSession::with_nested_split_segments(
+        ast,
+        fe.sm,
+        pp,
+        plan.root,
+        &plan.edited_openings,
+        &plan.segments,
+        plan.new_name,
+        &[],
+    )
+    .unwrap();
+    let retained = split_openings(fe, &openings_named(fe, "legacy"), "acme");
+    [
+        ("whole", answer(&whole)),
+        ("nested segments", answer(&nested)),
+        ("retained openings", answer(&retained)),
+    ]
+}
+
+/// The function template `f` that `src` declares at `needle`.
+fn template_at(fe: &FrontEnd<'_, '_>, src: &str, needle: &str) -> DeclId {
+    let at = fe.sm.offset_of(loc_in(fe, src, needle, ""));
+    let ast = fe.ast;
+    ast.decls
+        .ids()
+        .find(|&d| {
+            let decl = ast.decls.get(d);
+            decl.kind() == DeclKind::FunctionTemplate && fe.sm.offset_of(decl.loc()) == at
+        })
+        .unwrap_or_else(|| panic!("no function template at {needle:?}"))
+}
+
+/// `[namespace.def.general]/2`, `[basic.lookup.unqual]`: a split session whose
+/// new root reopens `acme` names the unmoved member of `acme` that a dependent
+/// call gains as `GainedExisting`, like the whole rename (WP-6068).
+#[test]
+fn a_split_onto_an_existing_namespace_names_the_gain_from_it() {
+    // The member of `acme`, and the namespace chain of `holder`.
+    let cases = [
+        ("template <class T> int f(T, int) { return 1; }", "legacy"),
+        ("namespace D { template <class T> int f(T, int) { return 1; } }", "legacy::D"),
+        ("inline namespace v1 { template <class T> int f(T, int) { return 1; } }", "legacy"),
+        (
+            "namespace D { inline namespace v1 { template <class T> int f(T, int) { return 1; } } }",
+            "legacy::D",
+        ),
+    ];
+    for (member, home) in cases {
+        let src = |home: &str| {
+            format!(
+                "namespace acme {{ {member} }}\n\
+                 namespace types {{ struct X {{}}; inline int f(X, long) {{ return 7; }} }}\n\
+                 namespace {home} {{ template <class T> int holder(T t) {{ return f(t, 0); }} }}\n\
+                 int main() {{ return {home}::holder(types::X{{}}); }}\n"
+            )
+        };
+        let (original, edited) = (src(home), src(&home.replace("legacy", "acme")));
+        for (compat, std_flag) in [(19u8, "-std=c++17"), (22u8, "-std=c++20")] {
+            parse_dep(compat, std_flag, true, &[], &original, |fe| {
+                let site = dep_ref_at(fe, &original, "f(t, 0)", "", RefRole::Expr);
+                let decl = template_at(fe, &original, "f(T, int)");
+                let name = DeclName::ident(fe.ast.symbols().intern("f"));
+                let expected = R::GainedExisting { member: site, name, decl, found: decl };
+                for (road, answer) in rename_answers(fe, |session| {
+                    dependent_site_admissible(session, site, TemplateIdObserver::CXX20)
+                }) {
+                    assert_eq!(answer, Err(expected), "compat={compat} {road}\n{original}");
+                }
+            });
+            if let (Some(before), Some(after)) = (
+                clang_run(compat, std_flag, "wp6068_orig", &original),
+                clang_run(compat, std_flag, "wp6068_edit", &edited),
+            ) {
+                assert_eq!((before, after), (7, 1), "compat={compat}\n{original}");
+            }
+        }
+    }
+}
+
+/// The same for a planned qualified spelling of the call: `acme::f` finds the
+/// moved overload and the one that `acme` already has.
+#[test]
+fn a_qualified_dependent_spelling_names_the_gain_from_a_reopened_namespace() {
+    for member in [
+        "template <class T> int f(T, long) { return 1; }",
+        "inline namespace v1 { template <class T> int f(T, long) { return 1; } }",
+    ] {
+        let src = format!(
+            "namespace acme {{ {member} }}\n\
+             namespace legacy {{\n\
+             template <class T> int f(T, int) {{ return 7; }}\n\
+             template <class T> int holder(T t) {{ return f(t, 0); }}\n\
+             }}\n\
+             int main() {{ return legacy::holder(1); }}\n"
+        );
+        for (compat, std_flag) in [(19u8, "-std=c++17"), (22u8, "-std=c++20")] {
+            parse_dep(compat, std_flag, true, &[], &src, |fe| {
+                let site = dep_ref_at(fe, &src, "f(t, 0)", "", RefRole::Expr);
+                let decl = template_at(fe, &src, "f(T, long)");
+                let name = DeclName::ident(fe.ast.symbols().intern("f"));
+                let acme = [fe.ast.symbols().intern("acme")];
+                let expected = DependentRespellRefusal::GainedExisting {
+                    member: site,
+                    name,
+                    decl,
+                    found: decl,
+                };
+                for (road, answer) in rename_answers(fe, |session| {
+                    let spelling = DependentRespellSpelling::rooted(&acme);
+                    let observer = TemplateIdObserver::CXX20;
+                    dependent_site_respell_admissible(session, site, spelling, observer)
+                }) {
+                    assert_eq!(answer.err(), Some(expected), "compat={compat} {road}\n{src}");
+                }
+            });
+        }
+    }
+}
+
+/// The controls: a gain that `acme` does not own stays `Gained`, and a site
+/// that is admissible stays so, whether the new root is new or reopens `acme`.
+#[test]
+fn a_reopened_namespace_moves_no_other_answer_of_a_dependent_call() {
+    for acme in ["", "namespace acme { int unrelated(); }\n"] {
+        let moved = "namespace legacy { template <class T> int holder(T t) { return f(t, 0); } }\n\
+             int main() { return legacy::holder(types::X{}); }\n";
+        let types = "namespace types { struct X {}; inline int f(X, long) { return 7; } }\n";
+        let admissible = format!("{acme}{types}{moved}");
+        // `legacy::f` stays and no longer hides the one at file scope.
+        let exposed = format!(
+            "{acme}{types}template <class T> int f(T, int) {{ return 1; }}\n\
+             namespace legacy {{ int f(int*); }}\n{moved}"
+        );
+        for (compat, std_flag) in [(19u8, "-std=c++17"), (22u8, "-std=c++20")] {
+            parse_dep(compat, std_flag, true, &[], &admissible, |fe| {
+                let site = dep_ref_at(fe, &admissible, "f(t, 0)", "", RefRole::Expr);
+                for (road, answer) in rename_answers(fe, |session| {
+                    dependent_site_admissible(session, site, TemplateIdObserver::CXX20)
+                }) {
+                    let lost = answer.unwrap_or_else(|e| panic!("{road} {e:?}\n{admissible}"));
+                    assert!(lost.is_empty(), "compat={compat} {road} {lost:?}\n{admissible}");
+                }
+            });
+            parse_dep(compat, std_flag, true, &[], &exposed, |fe| {
+                let site = dep_ref_at(fe, &exposed, "f(t, 0)", "", RefRole::Expr);
+                let decl = template_at(fe, &exposed, "f(T, int)");
+                let name = DeclName::ident(fe.ast.symbols().intern("f"));
+                let session = split_openings(fe, &openings_named(fe, "legacy")[1..], "acme");
+                assert_eq!(
+                    dependent_site_admissible(&session, site, TemplateIdObserver::CXX20),
+                    Err(R::Gained { member: site, name, decl, found: decl }),
+                    "compat={compat}\n{exposed}"
+                );
+            });
+        }
     }
 }
 

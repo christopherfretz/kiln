@@ -253,82 +253,116 @@
 122:29-122:30  expr  'v' -> B1<int, int>::v@30:84 q=122:15 in=static_assert@122:1
 122:39-122:41  nns  'B3' -> B3@53:51 in=static_assert@122:1 routes=ord(::->B3@53:51)
 122:53-122:54  expr  'v' -> B3<int, int>::v@55:77 q=122:39 in=static_assert@122:1
-keys  key=default:DT@103:67<N9>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:DT@103:67<N9>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:DT@103:67<N9>#1 skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=default:DT@103:67<N9>#1 delegation=partial:B1@30:8<N9, SV, void>
 keys  key=default:DT@103:67<N9>#1 place=written:nns@104:15
 keys  key=default:DT@103:67<N9>#1 made=spec:103:54-103:55 expr 'a' -> N9::a@79:17 spec=DT@103:67
 keys  key=default:DT@103:67<N9>#1 made=tokenless:103:50  converting-ctor -> Q::Q<N9, 0>@70:51 found=Q::Q@70:51 in=DT@103:67 spec=DT@103:67 how=member
 keys  key=default:DT@103:67<N9>#1 root[0]=1
-keys  key=partial:B1@30:8<N1, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=default:DT@103:67<N9>#1 unaccounted-misses=1
+keys  key=partial:B1@30:8<N1, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N1, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N1, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N1, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N1, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N1, SV, void> place=tokenless:converting-ctor@94:11
 keys  key=partial:B1@30:8<N1, SV, void> place=written:nns@113:15
 keys  key=partial:B1@30:8<N1, SV, void> root[0]=N1
 keys  key=partial:B1@30:8<N1, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N1, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N10, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N10, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N10, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N10, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N10, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N10, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N10, SV, void> place=tokenless:converting-ctor@105:28
 keys  key=partial:B1@30:8<N10, SV, void> place=written:nns@115:59
 keys  key=partial:B1@30:8<N10, SV, void> root[0]=N10
 keys  key=partial:B1@30:8<N10, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N10, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N11, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N11, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N11, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N11, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N11, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N11, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N11, SV, void> place=tokenless:converting-ctor@107:12
 keys  key=partial:B1@30:8<N11, SV, void> place=written:nns@106:15
 keys  key=partial:B1@30:8<N11, SV, void> root[0]=N11
 keys  key=partial:B1@30:8<N11, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N11, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N12, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N12, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N12, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N12, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N12, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N12, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N12, SV, void> place=tokenless:converting-ctor@108:41 in=fq<N12>@108:25
 keys  key=partial:B1@30:8<N12, SV, void> root[0]=N12
 keys  key=partial:B1@30:8<N12, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N12, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N13, Q, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:B1@30:8<N13, Q, void> rows=1 unaccounted=1 cert=0
+keys  key=partial:B1@30:8<N13, Q, void> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=partial:B1@30:8<N13, Q, void> delegation=partial:B1@30:8<N13, SV, void>
 keys  key=partial:B1@30:8<N13, Q, void> place=written:nns@112:15
 keys  key=partial:B1@30:8<N13, Q, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:B1@30:8<N13, Q, void> root[0]=N13
 keys  key=partial:B1@30:8<N13, Q, void> root[1]=Q
 keys  key=partial:B1@30:8<N13, Q, void> root[2]=void_t<decltype(Q[1]{{declval<N13>()}})>
-keys  key=partial:B1@30:8<N13, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N13, Q, void> unaccounted-misses=1
+keys  key=partial:B1@30:8<N13, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N13, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N13, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N13, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N13, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N13, SV, void> place=subst:partial:B1@30:8<N13, Q, void>
 keys  key=partial:B1@30:8<N13, SV, void> place=written:nns@116:37
 keys  key=partial:B1@30:8<N13, SV, void> root[0]=N13
 keys  key=partial:B1@30:8<N13, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N13, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N2, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N2, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N2, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N2, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N2, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N2, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N2, SV, void> place=tokenless:converting-ctor@95:8
 keys  key=partial:B1@30:8<N2, SV, void> place=written:nns@116:15
 keys  key=partial:B1@30:8<N2, SV, void> root[0]=N2
 keys  key=partial:B1@30:8<N2, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N2, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N3, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N3, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N3, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N3, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N3, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N3, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N3, SV, void> place=tokenless:converting-ctor@96:7
 keys  key=partial:B1@30:8<N3, SV, void> place=written:nns@113:37
 keys  key=partial:B1@30:8<N3, SV, void> root[0]=N3
 keys  key=partial:B1@30:8<N3, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N3, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N4, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N4, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N4, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N4, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N4, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N4, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N4, SV, void> place=tokenless:converting-ctor@97:8
 keys  key=partial:B1@30:8<N4, SV, void> place=written:nns@113:59
 keys  key=partial:B1@30:8<N4, SV, void> root[0]=N4
 keys  key=partial:B1@30:8<N4, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N4, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N5, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N5, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N5, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N5, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N5, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N5, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N5, SV, void> place=tokenless:converting-ctor@98:13
 keys  key=partial:B1@30:8<N5, SV, void> place=written:nns@114:15
 keys  key=partial:B1@30:8<N5, SV, void> root[0]=N5
 keys  key=partial:B1@30:8<N5, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N5, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N6, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N6, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N6, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N6, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N6, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N6, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N6, SV, void> place=tokenless:converting-ctor@99:7
 keys  key=partial:B1@30:8<N6, SV, void> place=tokenless:selected-ctor@99:1
@@ -336,21 +370,30 @@ keys  key=partial:B1@30:8<N6, SV, void> place=written:nns@114:37
 keys  key=partial:B1@30:8<N6, SV, void> root[0]=N6
 keys  key=partial:B1@30:8<N6, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N6, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N7, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N7, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N7, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N7, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N7, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N7, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N7, SV, void> place=tokenless:converting-ctor@93:23
 keys  key=partial:B1@30:8<N7, SV, void> place=written:nns@114:59
 keys  key=partial:B1@30:8<N7, SV, void> root[0]=N7
 keys  key=partial:B1@30:8<N7, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N7, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N8, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N8, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N8, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N8, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N8, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N8, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N8, SV, void> place=tokenless:converting-ctor@101:27
 keys  key=partial:B1@30:8<N8, SV, void> place=written:nns@115:15
 keys  key=partial:B1@30:8<N8, SV, void> root[0]=N8
 keys  key=partial:B1@30:8<N8, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<N8, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<N9, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<N9, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<N9, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<N9, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<N9, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<N9, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<N9, SV, void> place=tokenless:converting-ctor@103:50 in=DT@103:67
 keys  key=partial:B1@30:8<N9, SV, void> place=written:nns@115:37
@@ -363,35 +406,50 @@ keys  key=partial:B1@30:8<U, SI, void> place=unplaced reason=unrecorded-selectio
 keys  key=partial:B1@30:8<U, SI, void> root[0]=U
 keys  key=partial:B1@30:8<U, SI, void> root[1]=SI
 keys  key=partial:B1@30:8<U, SI, void> root[2]=void_t<decltype(SI[1]{{declval<U>()}})>
-keys  key=partial:B1@30:8<U, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<U, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<U, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<U, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<U, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<U, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<U, SV, void> place=written:nns@32:15
 keys  key=partial:B1@30:8<U, SV, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:B1@30:8<U, SV, void> root[0]=U
 keys  key=partial:B1@30:8<U, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<U, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<X, Agg, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<X, Agg, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<X, Agg, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<X, Agg, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<X, Agg, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<X, Agg, void> fail=sema_no_viable_conversion
 keys  key=partial:B1@30:8<X, Agg, void> place=written:nns@37:15
 keys  key=partial:B1@30:8<X, Agg, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:B1@30:8<X, Agg, void> root[0]=X
 keys  key=partial:B1@30:8<X, Agg, void> root[1]=Agg
 keys  key=partial:B1@30:8<X, Agg, void> root[2]=failed
-keys  key=partial:B1@30:8<X, SI, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<X, SI, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<X, SI, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<X, SI, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<X, SI, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<X, SI, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<X, SI, void> place=written:nns@35:15
 keys  key=partial:B1@30:8<X, SI, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:B1@30:8<X, SI, void> root[0]=X
 keys  key=partial:B1@30:8<X, SI, void> root[1]=SI
 keys  key=partial:B1@30:8<X, SI, void> root[2]=failed
-keys  key=partial:B1@30:8<X, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<X, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<X, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<X, SV, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<X, SV, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<X, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B1@30:8<X, SV, void> place=written:nns@31:15
 keys  key=partial:B1@30:8<X, SV, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:B1@30:8<X, SV, void> root[0]=X
 keys  key=partial:B1@30:8<X, SV, void> root[1]=SV
 keys  key=partial:B1@30:8<X, SV, void> root[2]=failed
-keys  key=partial:B1@30:8<X, int, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<X, int, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<X, int, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<X, int, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<X, int, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<X, int, void> fail=sema_init_conversion_failed
 keys  key=partial:B1@30:8<X, int, void> place=written:nns@120:15
 keys  key=partial:B1@30:8<X, int, void> place=unplaced reason=unrecorded-selection
@@ -404,14 +462,20 @@ keys  key=partial:B1@30:8<const char *, Agg, void> place=unplaced reason=unrecor
 keys  key=partial:B1@30:8<const char *, Agg, void> root[0]=const char *
 keys  key=partial:B1@30:8<const char *, Agg, void> root[1]=Agg
 keys  key=partial:B1@30:8<const char *, Agg, void> root[2]=void_t<decltype(Agg[1]{{declval<const char *>()}})>
-keys  key=partial:B1@30:8<int, SD, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<int, SD, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<int, SD, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<int, SD, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<int, SD, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<int, SD, void> fail=sema_call_deleted_ctor
 keys  key=partial:B1@30:8<int, SD, void> place=written:nns@34:15
 keys  key=partial:B1@30:8<int, SD, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:B1@30:8<int, SD, void> root[0]=int
 keys  key=partial:B1@30:8<int, SD, void> root[1]=SD
 keys  key=partial:B1@30:8<int, SD, void> root[2]=failed
-keys  key=partial:B1@30:8<int, SE, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<int, SE, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B1@30:8<int, SE, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B1@30:8<int, SE, void> skipped-reason=unknown:1
+keys  key=partial:B1@30:8<int, SE, void> skipped-at=30:11 reason=unknown
 keys  key=partial:B1@30:8<int, SE, void> fail=sema_ctor_explicit_copy_list
 keys  key=partial:B1@30:8<int, SE, void> place=written:nns@33:15
 keys  key=partial:B1@30:8<int, SE, void> place=unplaced reason=unrecorded-selection
@@ -424,28 +488,40 @@ keys  key=partial:B1@30:8<int, int, void> place=unplaced reason=unrecorded-selec
 keys  key=partial:B1@30:8<int, int, void> root[0]=int
 keys  key=partial:B1@30:8<int, int, void> root[1]=int
 keys  key=partial:B1@30:8<int, int, void> root[2]=void_t<decltype(int[1]{{declval<int>()}})>
-keys  key=partial:B3@55:8<X, Agg, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B3@55:8<X, Agg, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B3@55:8<X, Agg, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B3@55:8<X, Agg, void> skipped-reason=unknown:1
+keys  key=partial:B3@55:8<X, Agg, void> skipped-at=55:11 reason=unknown
 keys  key=partial:B3@55:8<X, Agg, void> fail=sema_no_viable_conversion
 keys  key=partial:B3@55:8<X, Agg, void> place=written:nns@59:15
 keys  key=partial:B3@55:8<X, Agg, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:B3@55:8<X, Agg, void> root[0]=X
 keys  key=partial:B3@55:8<X, Agg, void> root[1]=Agg
 keys  key=partial:B3@55:8<X, Agg, void> root[2]=failed
-keys  key=partial:B3@55:8<X, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B3@55:8<X, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B3@55:8<X, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B3@55:8<X, SV, void> skipped-reason=unknown:1
+keys  key=partial:B3@55:8<X, SV, void> skipped-at=55:11 reason=unknown
 keys  key=partial:B3@55:8<X, SV, void> fail=sema_ovl_no_viable_ctor
 keys  key=partial:B3@55:8<X, SV, void> place=written:nns@56:15
 keys  key=partial:B3@55:8<X, SV, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:B3@55:8<X, SV, void> root[0]=X
 keys  key=partial:B3@55:8<X, SV, void> root[1]=SV
 keys  key=partial:B3@55:8<X, SV, void> root[2]=failed
-keys  key=partial:B3@55:8<X, int, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B3@55:8<X, int, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B3@55:8<X, int, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B3@55:8<X, int, void> skipped-reason=unknown:1
+keys  key=partial:B3@55:8<X, int, void> skipped-at=55:11 reason=unknown
 keys  key=partial:B3@55:8<X, int, void> fail=sema_init_conversion_failed
 keys  key=partial:B3@55:8<X, int, void> place=written:nns@121:15
 keys  key=partial:B3@55:8<X, int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:B3@55:8<X, int, void> root[0]=X
 keys  key=partial:B3@55:8<X, int, void> root[1]=int
 keys  key=partial:B3@55:8<X, int, void> root[2]=failed
-keys  key=partial:B3@55:8<int, SD, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B3@55:8<int, SD, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:B3@55:8<int, SD, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:B3@55:8<int, SD, void> skipped-reason=unknown:1
+keys  key=partial:B3@55:8<int, SD, void> skipped-at=55:11 reason=unknown
 keys  key=partial:B3@55:8<int, SD, void> fail=sema_call_deleted_ctor
 keys  key=partial:B3@55:8<int, SD, void> place=written:nns@57:15
 keys  key=partial:B3@55:8<int, SD, void> place=unplaced reason=unrecorded-selection
@@ -464,7 +540,10 @@ keys  key=partial:B3@55:8<int, int, void> place=unplaced reason=unrecorded-selec
 keys  key=partial:B3@55:8<int, int, void> root[0]=int
 keys  key=partial:B3@55:8<int, int, void> root[1]=int
 keys  key=partial:B3@55:8<int, int, void> root[2]=void_t<decltype(int{declval<int>()})>
-keys  key=partial:Build@45:8<0UL, X &&, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> skipped-reason=unknown:1
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> skipped-at=45:14 reason=unknown
 keys  key=partial:Build@45:8<0UL, X &&, SV, void> fail=sema_no_viable_conversion
 keys  key=partial:Build@45:8<0UL, X &&, SV, void> place=written:nns@48:15
 keys  key=partial:Build@45:8<0UL, X &&, SV, void> place=unplaced reason=unrecorded-selection
@@ -481,7 +560,10 @@ keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[1]=const char *
 keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[2]=SV
 keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[3]=void_t<decltype(Box<SV>{{declval<const char *&&>()}})>
 keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[4]=-
-keys  key=partial:Build@45:8<0UL, int &&, SD, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> skipped-reason=unknown:1
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> skipped-at=45:14 reason=unknown
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> fail=sema_conv_deleted_ctor
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> place=written:nns@49:15
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> place=unplaced reason=unrecorded-selection
@@ -490,7 +572,10 @@ keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[1]=int &&
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[2]=SD
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[3]=failed
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[4]=-
-keys  key=partial:Build@45:8<0UL, int &&, SE, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> skipped-reason=unknown:1
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> skipped-at=45:14 reason=unknown
 keys  key=partial:Build@45:8<0UL, int &&, SE, void> fail=sema_no_viable_conversion
 keys  key=partial:Build@45:8<0UL, int &&, SE, void> place=written:nns@50:15
 keys  key=partial:Build@45:8<0UL, int &&, SE, void> place=unplaced reason=unrecorded-selection

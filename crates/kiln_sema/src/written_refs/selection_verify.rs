@@ -366,13 +366,24 @@ impl Sema<'_, '_> {
     }
 
     fn selection_replay_bindings(
-        &self,
+        &mut self,
         copy: CopyPart,
         rows: impl Iterator<Item = SubstRef>,
     ) -> Vec<SelectionBinding> {
-        let ast = &self.ast;
         let span = copy.part.span;
+        // The replay runs at the end of the unit, where argument-dependent
+        // lookup can see more: the same associated set is what it compares.
+        // With the candidates it would differ from the record, and the
+        // check would be left out.
+        let rows: Vec<SubstRef> = rows
+            .map(|mut r| {
+                r.adl = r.adl.map(|a| self.ast.written_refs.adl_without_candidates(a));
+                r
+            })
+            .collect();
+        let ast = &self.ast;
         let mut bindings: Vec<_> = rows
+            .into_iter()
             .filter(|r| (span.lo as usize..span.hi as usize).contains(&r.entry.index()))
             .filter(|r| ast.written_refs.get(r.entry).flags & REF_DEPENDENT != 0)
             .map(|row| SelectionBinding {
@@ -390,5 +401,56 @@ impl Sema<'_, '_> {
         bindings.sort_unstable();
         bindings.dedup();
         bindings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_ast::QualType;
+    use kiln_ast::written_refs::{
+        AdlSet, FoundDecl, PatternPart, PatternRoot, RefLookup, RegionPart, RegionSpan,
+    };
+    use kiln_source::Loc;
+
+    use super::CopyPart;
+    use crate::written_keys::tests::{entry, row, with_sema};
+
+    /// A function declared after the recorded lookup is a candidate of the
+    /// replay's: the two still compare equal (spec/ast.md §18.13.11), and
+    /// two associated sets do not.
+    #[test]
+    fn a_replay_that_finds_more_candidates_agrees() {
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let w = entry(s);
+            let refs = &mut s.ast.written_refs;
+            let one = [FoundDecl { decl: tu, found: tu }];
+            let sets = [(vec![tu], &one[..]), (vec![tu], &[][..]), (vec![], &[][..])].map(
+                |(namespaces, found)| {
+                    let found = refs.intern_found(found, RefLookup::Adl, 0);
+                    refs.intern_adl(AdlSet::new(&namespaces, &[], &[]).with_found(Some(found)))
+                },
+            );
+            assert_ne!(sets[0], sets[1]);
+            let lo = u32::try_from(w.index()).unwrap();
+            let part = CopyPart {
+                part: PatternPart {
+                    decl: tu,
+                    span: RegionSpan { lo, hi: lo + 1, part: RegionPart::ReturnType, index: 0 },
+                    ordinal: 0,
+                },
+                root: PatternRoot::Type(QualType::INT),
+                first: Loc::INVALID,
+                last: Loc::INVALID,
+            };
+            let [recorded, later, other] = sets.map(|adl| {
+                let mut r = row(w, tu);
+                r.adl = Some(adl);
+                s.selection_replay_bindings(part, [r].into_iter())
+            });
+            assert_eq!(recorded.len(), 1);
+            assert!(recorded == later);
+            assert!(recorded != other);
+        });
     }
 }

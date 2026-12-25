@@ -49,7 +49,7 @@
 30:27-30:28  nns  'X' -> (dependent) q=30:24 in=select@30:32 dep-lookup=type-member
 30:27-30:28  nns  'X' -> S::X@7:23 spec=select<S>@30:32
 32:41-32:42  type  'S' -> S@7:8 in=static_assert@32:1 routes=ord(::->S@7:8)
-32:34-32:40  expr  'select' -> select<S>@30:32 found=select@30:32 in=static_assert@32:1 adl-ns= routes=ord(::->select@30:32)
+32:34-32:40  expr  'select' -> select<S>@30:32 found=select@30:32 in=static_assert@32:1 adl-ns= routes=ord(::->select@30:32) cand=ord(select@30:32,select@31:26)+adl()
 32:53-32:54  nns  'S' -> S@7:8 in=static_assert@32:1 routes=ord(::->S@7:8)
 32:56-32:57  nns  'X' -> S::X@7:23 q=32:53 in=static_assert@32:1
 33:15-33:23  expr  'required' -> required@10:16 in=static_assert@33:1 routes=ord(::->required@10:16)

@@ -178,6 +178,10 @@ pub struct Parser<'a, 'sm> {
     /// [`Parser::wname`], linked to its `WrittenRef` in `with_written_name`
     /// (§18.18).
     pub(crate) wname_tid: Option<kiln_ast::written_refs::TemplateIdRecognitionId>,
+    /// The last qualifier component written before the `::~` of the
+    /// destructor name being parsed (spec/ast.md §18.11.1), for the link
+    /// `with_written_name` gives the pseudo-destructor it built.
+    pub(crate) wname_dtor_qual: RefQualifier,
     /// The qualifier link the last nested-name-specifier parsed leaves
     /// for the name after it (its last component's entry).
     pub(crate) nns_link: RefQualifier,
@@ -274,6 +278,9 @@ pub struct Parser<'a, 'sm> {
     /// trailing return types), for the enclosing declarator's
     /// [`Declarator::trailing_constraint`]; invalid when none.
     pub(crate) type_id_constraint: Loc,
+    /// The written references of that type-constraint
+    /// ([`Declarator::trailing_constraint_refs`]).
+    pub(crate) type_id_constraint_refs: Option<(u32, u32)>,
     /// The type-id about to be parsed is a named cast's (clang builds it
     /// without `ActOnTypeName`: no ignored-`mode` warning).
     pub(crate) named_cast_type_id: bool,
@@ -615,6 +622,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             wname_role: None,
             wname_attempts: kiln_sema::AttemptBuf::new(),
             wname_tid: None,
+            wname_dtor_qual: RefQualifier::NONE,
             nns_link: RefQualifier::NONE,
             nns_partial_args: Vec::new(),
             nns_last_loc: Loc::INVALID,
@@ -642,6 +650,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             member_ds_range: None,
             in_exception_decl: false,
             type_id_constraint: Loc::INVALID,
+            type_id_constraint_refs: None,
             named_cast_type_id: false,
             type_id_attrs: None,
             param_typename: ParamTypename::Implicit,
@@ -993,7 +1002,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// | `targs_memo` | rebuilt | a memo valid for one lookup stamp |
     /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `decl_order_exempt_depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_decl_kind`, `member_depr`, `halt`, `unit_stop`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, exempt-region nesting, pragmas and attributes waiting for their construct |
     /// | `cur`, `prev_hi`, `prev_lo`, `pos` | transient | the token position: the consumer starts at its main file's first token |
-    /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `parsing_alias_template_rhs`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `nns_link`, `nns_last_loc`, `nns_partial_args`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
+    /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `type_id_constraint_refs`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `parsing_alias_template_rhs`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `wname_dtor_qual`, `nns_link`, `nns_last_loc`, `nns_partial_args`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
     /// | `pragma_state_log`, `ordered_pragmas`, `attr_pragma_entry_digests` | transient (exact-path only) | intentionally omitted from PCH snapshots (zero schema impact); unreachable on the exact path today because `-include-pch` is refused at `run_exact_path` entry (`ExactPathError::PchRefused`) |
     /// | `attr_serial`, `other_attr_serial`, `lead_decl_had_attrs`, `lead_decl_other_attrs` | transient | compared only within a declaration |
     /// | `trace` | transient | test-only parse trace |
@@ -1044,6 +1053,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             wname_role: _,
             wname_attempts: _,
             wname_tid: _,
+            wname_dtor_qual: _,
             nns_link: _,
             nns_last_loc: _,
             nns_partial_args: _,
@@ -1071,6 +1081,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             member_ds_range: _,
             in_exception_decl: _,
             type_id_constraint: _,
+            type_id_constraint_refs: _,
             named_cast_type_id: _,
             type_id_attrs: _,
             param_typename: _,

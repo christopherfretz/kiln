@@ -27,7 +27,7 @@ use super::{
 use crate::decl::{DeclKind, FriendKind, FriendTarget};
 use crate::expr::ExprKind;
 use crate::friend_form::{FriendBindingRule, FriendFormAnswer, FriendFormFlags};
-use crate::ids::{ArgListId, DeclId, NnsId};
+use crate::ids::{ArgListId, DeclId, NnsId, TemplateNameId};
 use crate::names::{DeclName, DeclNameKind};
 use crate::types::{ArgView, ExcSpec, Nns, TemplateArg, TemplateName, TypeFlags, TypeView};
 use crate::written_refs::{RefLookup, RegionPart, WrittenRefId, WrittenRefs};
@@ -295,6 +295,30 @@ fn parent_class(ast: &Ast, d: DeclId) -> Option<DeclId> {
     ast.decls.get(d).ctx().filter(|&c| ast.decls.record(c).is_some())
 }
 
+/// The partial specializations around `d` of which `d`, or a declaration around
+/// it, is a member defined outside the class, each with that definition.
+fn defined_outside(ast: &Ast, d: DeclId) -> Vec<(DeclId, DeclId)> {
+    let mut out = Vec::new();
+    let mut by = None;
+    let mut cur = Some(d);
+    while let Some(d) = cur {
+        if by.is_some() && ast.partial_spec_info(d).is_some() {
+            out.extend(by.map(|by| (by, class_entity(ast, d))));
+        }
+        let member = class_pattern(ast, d);
+        // The qualifier of a friend names another class than the one around it.
+        if is_friend(ast, d) {
+            cur = ast.decls.lexical_ctx(member);
+            continue;
+        }
+        if ast.decl_qualifier(member).or(ast.decl_qualifier(d)).is_some() {
+            by = Some(d);
+        }
+        cur = ast.decls.get(member).ctx();
+    }
+    out
+}
+
 /// The template of which class `c` is a partial or explicit specialization.
 fn specialized_template(ast: &Ast, c: DeclId) -> Option<DeclId> {
     let partial = ast.partial_spec_info(c).map(|(_, info)| info.template);
@@ -556,12 +580,14 @@ fn is_plain_type(ast: &Ast, ty: QualType) -> bool {
             is_plain_type(ast, named) && nns.is_none_or(|n| is_plain_qualifier(ast, n))
         }
         TypeView::DependentName { nns, .. } => is_plain_qualifier(ast, nns),
-        TypeView::TemplateSpecialization { args, .. } => {
-            ast.types.args(args).iter().all(|arg| match arg.view() {
-                ArgView::Type(t) => is_plain_type(ast, t),
-                ArgView::Value { .. } | ArgView::Template(_) => true,
-                _ => false,
-            })
+        TypeView::TemplateSpecialization { name, args, .. } => {
+            is_plain_template_name(ast, name)
+                && ast.types.args(args).iter().all(|arg| match arg.view() {
+                    ArgView::Type(t) => is_plain_type(ast, t),
+                    ArgView::Template(name) => is_plain_template_name(ast, name),
+                    ArgView::Value { .. } => true,
+                    _ => false,
+                })
         }
         TypeView::Function(proto) => {
             matches!(
@@ -570,6 +596,18 @@ fn is_plain_type(ast: &Ast, ty: QualType) -> bool {
             ) && is_plain_type(ast, proto.ret())
                 && ast.types.params(&proto).iter().all(|&t| is_plain_type(ast, t))
         }
+        _ => false,
+    }
+}
+
+/// [`is_plain_type`] for each type in a template name's qualifier.
+fn is_plain_template_name(ast: &Ast, name: TemplateNameId) -> bool {
+    match ast.types.template_name_view(name) {
+        TemplateName::Template(_) => true,
+        TemplateName::Qualified { nns, underlying, .. } => {
+            is_plain_qualifier(ast, nns) && is_plain_template_name(ast, underlying)
+        }
+        TemplateName::DependentIdentifier { nns, .. } => is_plain_qualifier(ast, nns),
         _ => false,
     }
 }
@@ -1081,6 +1119,16 @@ impl WrittenRefs {
     /// Kiln has no pair for that place. A declaration names the template once
     /// in its qualifier, if it has one, and by the injected name otherwise, so
     /// any further name of the template is such a place.
+    ///
+    /// What a definition outside the class writes once, such as a body, is a
+    /// place too if it names the template:
+    ///
+    /// ```cpp
+    /// template <class T> void A<T, P<T>>::f() { A<T, P<T>>::type x; }
+    /// ```
+    ///
+    /// The name means the specialization only while its arguments are the same.
+    /// Any name of the template counts, whatever its arguments are.
     fn open_spelled_arguments(
         &self,
         ast: &Ast,
@@ -1104,6 +1152,9 @@ impl WrittenRefs {
         // The same for each declaration of a member of a partial
         // specialization, with that specialization.
         let mut members: FxHashMap<(DeclId, DeclId), Vec<DeclId>> = FxHashMap::default();
+        // The same for what is written once in a definition outside the class.
+        let mut once: FxHashMap<(DeclId, DeclId), FxHashSet<DeclId>> = FxHashMap::default();
+        let mut outside: FxHashMap<DeclId, Vec<(DeclId, DeclId)>> = FxHashMap::default();
         for (id, entry) in self.iter() {
             let Some(owner) = self.site_owner(ast, id) else { continue };
             let part = self.pattern_part_of(ix, id).map(|p| p.span.part);
@@ -1116,10 +1167,20 @@ impl WrittenRefs {
                 stands_for.entry(class_entity(ast, owner)).or_default().extend(named);
             }
             let Some(named) = named else { continue };
-            if part.is_some_and(|p| unique_part(p) || p == RegionPart::Args || p.is_enclosing())
-                || is_friend(ast, owner)
-                || !Self::redeclared(ast, owner)
+            if part.is_some_and(|p| p == RegionPart::Args || p.is_enclosing()) {
+                continue;
+            }
+            // A definition that is the only declaration still has a qualifier.
+            let qualified =
+                ast.decl_qualifier(class_pattern(ast, owner)).or(ast.decl_qualifier(owner));
+            if part.is_some_and(unique_part) || qualified.is_none() && !Self::redeclared(ast, owner)
             {
+                for &mut by in outside.entry(owner).or_insert_with(|| defined_outside(ast, owner)) {
+                    once.entry(by).or_default().insert(named);
+                }
+                continue;
+            }
+            if is_friend(ast, owner) {
                 continue;
             }
             let mut class = parent_class(ast, class_pattern(ast, owner));
@@ -1128,6 +1189,18 @@ impl WrittenRefs {
                     members.entry((owner, class_entity(ast, c))).or_default().push(named);
                 }
                 class = parent_class(ast, c);
+            }
+        }
+        let mut open = |d: DeclId, partial| {
+            let open = out.open_args.entry(partial).or_insert((d, OpenWhy::NoRegion));
+            *open = if d < open.0 { (d, OpenWhy::NoRegion) } else { *open };
+        };
+        for (&(d, partial), names) in &once {
+            if let Some(template) = specialized_template(ast, partial)
+                && templates.contains(&template)
+                && names.iter().any(|&n| reaches(ast, &stands_for, n, template))
+            {
+                open(d, partial);
             }
         }
         for (&(d, partial), names) in &members {
@@ -1140,8 +1213,7 @@ impl WrittenRefs {
             let other =
                 || names.iter().any(|&n| n != template && reaches(ast, &stands_for, n, template));
             if spelled != usize::from(qualified.is_some()) || other() {
-                let open = out.open_args.entry(partial).or_insert((d, OpenWhy::NoRegion));
-                *open = if d < open.0 { (d, OpenWhy::NoRegion) } else { *open };
+                open(d, partial);
             }
         }
     }

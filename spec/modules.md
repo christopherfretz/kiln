@@ -1276,8 +1276,9 @@ preprocessing, so that replaying it is the original compile:
   it (`-D`, `-U` and `-include` included), so the unit sees the macros it
   was built with whatever the importer defines (the isolation [module]
   requires and clang's BMI has);
-- the flags fingerprint (§11.4) and the kiln version (`CARGO_PKG_VERSION`
-  plus the git sha when the build recorded one);
+- the flags fingerprint (§11.4) and the kiln version (`CARGO_PKG_VERSION`)
+  and the identity of the kiln build that wrote it (spec/driver.md "Build
+  identity");
 - the named-module imports of the unit, each with the path it was found
   at (a source or a module file);
 - the file table: the spelled path, exporter absolute disk path (empty
@@ -1323,7 +1324,8 @@ the module's buffer, quoted lookups inside it start from the directory
 of its live path. Recorded locations retain their display name.
 The replayed unit enters its own `<built-in>` buffer, holding the
 recorded predefines, instead of the importer's. A request missing from the log
-(possible only for a hand-made file) is "file not found". The resolver of
+(possible only for a hand-made file: another build's file, whose log may
+lack one, is refused before, §11.4) is "file not found". The resolver of
 the enclosing named-module unit also serves header units nested in a
 capsule unit. Diagnostic suggestions (`missing '#include <h>'`, §5) still
 use the real header search.
@@ -1338,9 +1340,9 @@ All integers are little-endian. A file is:
 
 ```
 magic      8 bytes   "KILNBMI\0"
-format     u32       3 (header-unit input evidence, WP-4188)
+format     u32       4 (the build identity is compared, WP-5749)
 kind       u8        1 = source capsule, 2 = capsule plus sections (§11.11)
-header     version string, sha string, module key, unit kind (u8)
+header     version string, build identity string, module key, unit kind (u8)
 body       optional header-input digest (u64), predefines, fingerprint, imports, files,
            include log, embed log
 sections   kind 2 only: u32 count (at least 1), then per section
@@ -1386,12 +1388,32 @@ virtual/in-memory buffers), and a relative one is rejected as
   checksum: a flipped byte is always "corrupt", and a truncated file
   fails the length or checksum check.
 - **Written atomically**: to `<path>.tmp.<pid>` and renamed, so a failed
-  or interrupted compile never leaves a half-written module file. A
+  or interrupted compile leaves no half-written module file, except where
+  the file is written in place through a symbolic link (below). A
   compile with errors writes no module file (and removes nothing). An
   output path that exists and is not a regular file (`-o /dev/null`, a
   FIFO) is written in place, as clang does: renaming over it would
-  replace the device with a regular file (WP-1281). The same holds for
-  the `-emit-pch` record and the module cache's stamps.
+  replace the device with a regular file (WP-1281). A symbolic link
+  stays, as with clang 22's module files (WP-6019): the file it names,
+  through any number of links, is the one replaced, with the temporary
+  file beside that file. The file is written in place where no temporary
+  file can be made beside it, and when the link names no file yet; a
+  loop of links is an error, and so is a file that may not be opened for
+  writing, though the directory would allow the rename. Two limits of
+  writing through a link. The rename makes a new file: one that is open
+  elsewhere keeps the old content there, and so does another name of it
+  (a hard link); the file gets the mode of a new file, not the old one's;
+  and in a sticky directory another user's file cannot be replaced, which
+  is an error. Where the file is written in place, its old content is lost
+  when the write begins: a write that fails removes the file if the run
+  made it and empties it otherwise, a run that is killed leaves a part of
+  it, and a concurrent reader can see one; a reader rejects a part with a
+  checksum error. A module file is never written over an input of the run
+  (spec/driver.md "Output, diagnostics, exit status"). A path that is not a link is replaced
+  even if the file there is read-only (WP-6122). All of this holds for
+  the `-emit-pch` record too. A stamp of the module cache is also renamed
+  into place, or written in place where a file that is not a regular one
+  is there.
 
 The format version changes whenever the layout does; the reader accepts
 only its own. `kiln_pp::bmi` holds the format because a capsule is
@@ -1410,7 +1432,9 @@ effective value: `-std=`, the target triple, `-f[no-]exceptions`,
 `-f[no-]sized-deallocation`, `-f[no-]aligned-allocation` and
 `-fnew-alignment=` (WP-1485), `-ffreestanding`, `-f[no-]short-enums`
 (WP-1461), `-f[no-]reflection`,
-`-fkiln-reflection-mangling=` and `-fclang-compat=`. Options a unit is
+`-fkiln-reflection-mangling=` and `-fclang-compat=`. A module file built with
+the hidden `-fkiln-omit-completion-places-for-testing` has one more field,
+`completion-places` (WP-5819). Options a unit is
 isolated from (`-D`, `-I`, warnings) or that only affect the object file
 (`-O`, `-g`, `-fPIC`) are not part of it.
 
@@ -1430,13 +1454,38 @@ for a driver input):
 | no module file or source found | `fatal error: module 'M' not found` (§2, unchanged) |
 | `-fmodule-file=` names a missing file | `fatal error: module file 'x.pcm' not found` |
 | the file holds another module | `fatal error: module file 'x.pcm' holds module 'N', not 'M'` |
-| built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 2` |
+| built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 4` |
+| read by a program without a build identity | `fatal error: module file 'x.pcm' cannot be read: this program has no kiln build identity: kiln was built without all of its sources ('--version' says 'Build: none'), or the program does not set kiln_pp::ModuleOptions::build` |
+| written by another build of this version, or by one without an identity (`unknown`) | `fatal error: module file 'x.pcm' was written by another build of kiln (B1); this is build B2: build the module file again` |
+| written by this build with other predefined macros' data beside it (`KILN_RESOURCE_DIR`, `-resource-dir`; spec/driver.md "Build identity") | the same error, B1 and B2 followed by `, predefined macros <digest>` |
 | bad checksum, truncated, malformed | `fatal error: module file 'x.pcm' is corrupt: <reason>` |
 | clang's PCM (`CPCH` magic) | `fatal error: module file 'x.pcm' was built by clang; kiln reads only its own module files` |
 | a `.pcm` input that is not a kiln module file | `fatal error: 'x.pcm' is not a kiln module file` |
 
-A capsule is source, so a git-sha difference is harmless and is not
-checked; the sha is shown only in `-v` output.
+A capsule is not only source, so it is read only by the build of kiln
+that wrote it (WP-5749). Its constants (§11.11) and its declaration image
+are results of that build. So are the predefined macros and the include
+and embed logs a replay takes from it: a build that defines a macro
+otherwise, or asks for a header the writer did not ask for, would
+otherwise get the writer's answer, or "not found", without a message. The
+check compares build identities (spec/driver.md "Build identity") after
+the format and kiln versions and before anything else of the file; a build
+without an identity reads no module file. The digest of the predefined
+macros' data (`resource/predefines/<triple>.<std>.txt`, as the writer read
+it) is the field `predefines` of the recorded fingerprint. It is compared
+last, after the options: another `-std=` or `--target=` reads another file
+of that data and keeps its own message, and options that change macros
+without changing the data (`-D`, `-U`, `-O2`, `-march=`) are not in it, so a
+module file is accepted across them as before. It is one check in
+`check_capsule` (`kiln_pp`), which every way to a module file goes through:
+
+| the file is found by | another build's file |
+|---|---|
+| `-fmodule-file=`, for a named module or a header unit | the fatal error above |
+| `-fprebuilt-module-path=` | the fatal error above; no other directory is tried |
+| the path a module file recorded for one it imports | the fatal error above, for the imported file |
+| a `.pcm` as the input | the fatal error above, without a location |
+| kiln's own cache of `std` and `std.compat` (§11.12) | a miss: the entry's stamp names another build, so the unit is built again and written over the entry, with nothing but the `-v` remark of a miss |
 
 ### 11.5 Ownership and codegen across TUs
 
@@ -1820,10 +1869,14 @@ build tools pass (spec/driver.md "Dependency scanning"):
   `clang-module-deps`, with no newline at the end; the 19 flavour sorts
   the keys, has no named-module fields and ends with a newline. Both use
   LLVM's two-space JSON layout. `clang-context-hash` is kiln's: the
-  FNV-1a 64-bit hash of the kiln version and the compile's arguments
-  without its inputs, `-o`, the dependency-file options and their
-  values, printed in uppercase base 36, so two compiles that would build
-  the same module agree.
+  FNV-1a 64-bit hash of the kiln version, the GCC installation when the
+  compile's program chose it (spec/driver.md "GCC installation",
+  WP-5681), and the compile's arguments (a response file's words in its
+  place) without its inputs, `-o`, the
+  dependency-file options and their values, and the options of GCC's that
+  were ignored (spec/driver.md "Options of a GCC driver's command",
+  WP-6144), printed in uppercase base 36,
+  so two compiles that would build the same module agree.
 
 Deviations: the `-format=make` output names files as kiln's `-M` does
 (`hdr.h`) where clang-scan-deps normalises them (`./hdr.h`); a
@@ -2158,7 +2211,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 12. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 32. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2166,9 +2219,23 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   results produced with the substituted NTTP type check for partial matching
   (WP-4563). Version 9 also requires the check for deduced array bounds
   (WP-4562). Version 10 also requires lexical namespace lookup for
-  block-scope using-directives (WP-4655). Version 11 is WP-5556's.
-  Version 12 also requires the unqualified lookup at the `= default` for a
-  template's defaulted comparison (WP-5557, spec/sema-class.md §4.12).
+  block-scope using-directives (WP-4655). Version 12 also requires the
+  unqualified lookup at the `= default` for a template's defaulted
+  comparison (WP-5557, spec/sema-class.md §4.12). Version 17 also requires a
+  source-location builtin in a macro invocation to have the position of
+  the invocation's last token (WP-5556, spec/ast.md §5.8 "Position").
+  Version 28 tells `T{y}` with a prvalue `y` of the class from `y` in the
+  written expressions of an instantiation key (WP-6087, spec/ast.md §21.2).
+  Version 30 also requires the bound of the later definition for a static
+  data member template declared as an array of unknown bound and used before
+  that definition (WP-5674).
+  Version 31 also requires the lookup of a member access's qualifier in the
+  object's class at the instantiation (WP-5792, spec/sema-templates.md).
+  Version 32 also requires the layouts of arrays, atomic types and
+  enumerations completed after their first use, and the alignment of an
+  array of unknown bound (WP-5906, spec/oven.md).
+  Version 33 also requires that a name of an enumeration in its own list means
+  the instantiated enumeration (WP-5944, spec/sema-templates.md).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -2238,7 +2305,7 @@ signedness, `char8_t`, sized deallocation, freestanding, reflection
 flags, `-fclang-compat=` and kiln build. Named capsule replay uses the
 writer's predefines and file texts (§11.2). Header units resolve
 dependencies in the enclosing unit's context. Their carried results
-apply only with the format-3 preprocessing digest and verification of
+apply only with the preprocessing digest (format 3, WP-4188) and verification of
 the other inputs described in §11.6. The kiln version
 check covers the Oven. A kiln that evaluates differently is a different
 version. Two inputs outside the fingerprint remain part of a reused
@@ -3510,7 +3577,7 @@ where one does not, as it does entries that are not in ascending order
 (`validate_defaulted_cmps`). The section's layout is unchanged, but what
 a unit stores is not: a kiln before WP-5557 evaluated a template's
 comparison, and wrote its bodies and rows, with the operators
-argument-dependent lookup alone finds. So the image version is 231 and
+argument-dependent lookup alone finds. So the image version became 231 and
 that of the carried constants 12 (see their encoding above): an importer
 replays the source of a module file with an older image and computes the
 constants of an older section again.
@@ -5451,7 +5518,9 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            declared:n (entry:u32 declaration:u32)*
            formed:n (entry:u32 kind:u8 decl:u32)*                since WP-5450 (IMAGE_VERSION 224)
            proto_params:n (ctx owner loc name: u32*4, ty:qref, index:u16 flags:u16)*  since WP-4702 (IMAGE_VERSION 170)
-           (dtor_companions, stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
+           (dtor_companions)
+           pseudo_dtors:n (expr:u32 component:u32 name:u32)*    since WP-5579 (IMAGE_VERSION 259)
+           (stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
            place_attempts:n (place_kind:u8, place_idx:u32, [spec:u32 if kind==4], key_idx:u32)*  since WP-4790 (IMAGE_VERSION 188; any key kind since 190)
            place_incomplete:n (key_idx:u32, reason:u8)*         since WP-4790 (IMAGE_VERSION 188; any key kind and tag 8 since 190)
            inst_caller_events:n (entity:u32 reach:u8 events:n (0xFF:u8 | kind:u8 template:u32 args extra:u32)*)*  since WP-4987 (IMAGE_VERSION 192)
@@ -6276,7 +6345,68 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 242 (WP-5603) reads `failed`
+**Versioning and the fingerprint.** Version 285 (WP-5944) has the layout of
+version 284. An older image can hold a wrong value for an enumerator whose value
+names its own enumeration in an instantiation, and what was computed from it.
+Version 284 (WP-5906) adds a word to the
+`sizeof` and `alignof` records of version 283, the second word of a
+`UnaryExprOrTypeTraitExpr`: the alignment an `alignof` keeps
+(`ExprArena::fixed_alignof`). An older image can hold values, class layouts and
+template arguments computed from the size 0 of an array whose element was
+completed after its first use, the alignment 1 of an array of unknown bound, or
+an atomic type laid out before its class.
+Version 283 (WP-5792) has the layout of
+version 277. It requires the written qualifier of a destructor name
+(`x.N::B::~B()`) in `expr_nns`, and the lookup of a member access's qualifier
+in the object's class at the instantiation. An older image has no qualifier for
+such a destructor call, so an importer would destroy the subobject the
+definition found, and its stored bodies and values can hold the definition's
+answer.
+Version 277 (WP-5674) has the layout of
+version 276. A static data member template declared as an array of unknown
+bound and used before its definition has the bound of the definition
+(spec/sema-templates.md §4.11); an older image can hold the bound 1 in the
+types, constants and bodies that read it.
+Version 276 (WP-6087) keeps the layout:
+`T{y}` with a prvalue `y` of the class is a marked cast over `y`
+(spec/ast.md §21.2), where an older image holds `y` alone and so gives
+another expression and another mangled name.
+Version 273 (WP-5645, WP-5685) requires that
+the requires-clause of a lambda has a constraint region of its own. In a
+previous image it is part of the declaration around the lambda, whose names
+would read as covered while the lambda's satisfaction key is open (spec/ast.md
+§18.19).
+Version 264 (WP-5819) has the layout of
+version 263. The choice of a completion that no type names has a place in it
+(spec/ast.md §18.14.12); an older image can hold the key of valid code without
+one, which the self-check of a dump rejects. Version 263 (WP-5763) carries the
+candidates each resolved call and operator had (spec/ast.md §18.13.11); an
+older image has none, which would read as "not recorded", so its interface
+is replayed.
+Version 260 (WP-5693) keeps the layout:
+the `order_dependent` flag of a key's spelling record compares template
+parameters by identity and not by name (spec/ast.md §18.14.13), and an older
+image can lack the flag for two parameters of one name.
+Version 259 (WP-5579) carries the
+written qualifiers of pseudo-destructors (`pseudo_dtors`, after
+`dtor_companions`) in `refs` (spec/ast.md §18.11.1): the expression, the
+last component before the `::~` (an entry, or the specifier word) and the
+destroyed type's name (an entry or `NONE`). With written references on, a
+unit has no image when one it holds is not in the image's bodies, and the
+importer replays its text. So a unit with one in a type or a template
+argument has none, also where the image would only drop a written form (an
+array bound, the written arguments of a specialization), and whatever else
+made it drop that form (a lambda or a concept-id before it). One in a body
+the image leaves out (that of a function that is not inline, with its
+constructor initializers) has the same effect: what such a body holds can
+reach the importer another way, in a deduced return type or in the
+arguments of a specialization first named there. Only one in the preamble
+does not count, because the importer replays the preamble. A copy an
+instantiation made counts as the expression it was made from.
+Version 256 (WP-5556) has the layout
+of version 242: the constants an older image holds can come from the
+start of a macro invocation, where a source-location builtin now gives
+its last token (spec/ast.md §5.8 "Position"). Version 242 (WP-5603) reads `failed`
 for every failed root slot of a failed partial match, also before an
 argument slot, and carries the `->` row of a failed member access
 (spec/ast.md §18.14.10 and §18.14.12); an older image holds the earlier
@@ -6305,7 +6435,7 @@ carried selection place, its place, template declaration word, optional key
 index, optional specialization declaration word, completeness flag, and
 per-parameter `(kind, operand expr words)` list (operands from uncarried bodies
 fail closed by degrading `Deduced` to `Other` and setting `complete = 0`;
-spec/ast.md §18.14.12). Version 254 (WP-5691) carries the region parts of
+spec/ast.md §18.14.12). Version 286 (WP-5691) carries the region parts of
 a class head that an out-of-class member declaration repeats
 (`EnclosingNttpType`, `EnclosingTtpParams`, `EnclosingConstraint`,
 `EnclosingArgs`) and `AbbreviatedConstraint` parts in `refs`. A copy whose entries the image does not carry is written as an
@@ -7088,8 +7218,8 @@ configuration. The two-step and build-system routes are also covered:
 **Where the cache applies.** Only at lookup step 4 (spec/driver.md
 "Modules"): `std` or `std.compat` not supplied by `-fmodule-file=`, a
 prebuilt path or a replayed module file. `kiln_pp` asks the hook
-`ModuleOptions::std_cache` (`StdModuleCache`, a closure the driver
-builds in `module_cache::for_job`) with the module's name and libc++
+`ModuleOptions::std_cache` (`StdModuleCache`, a `StdModuleLookup` the
+driver builds in `module_cache::for_job`) with the module's name and libc++
 source. A returned path is imported as a module file; `None` means
 building from source, unchanged (part A). A module file records the
 source path of `std` it imports, never the cache path. So an importer of
@@ -7101,8 +7231,11 @@ dependency scanning, which imports nothing.
 two FNV-1a-64 variants, and it covers everything that decides the
 module file's bytes:
 
-- kiln's identity: version, commit, and the executable's path, size and
-  mtime, so a rebuilt kiln never reads an older one's files;
+- kiln's version and the executable's path, not its build: a rebuilt kiln
+  at one path finds the entry of the build it replaced, sees in the stamp
+  that another build wrote it, and writes its own over it, so the cache
+  does not grow with every build (WP-5749). Without a build identity
+  (spec/driver.md "Build identity") the cache is off;
 - the §11.4 fingerprint pairs;
 - the predefines text (every `-D`, `-U`, `-include` and target macro);
 - the header search list (the `-v` text);
@@ -7117,17 +7250,21 @@ length-prefixed, so no two configurations collide by concatenation.
 change it.
 
 **Stamp.** Beside `<name>.pcm`, `<name>.stamp` holds a magic line
-(`kiln-module-cache-stamp 2`), then `<size> <checksum> <path>` for the
+(`kiln-module-cache-stamp 3`), then `build <identity>` for the build of
+kiln that wrote the entry, then `<size> <checksum> <path>` for the
 module file, where `<checksum>` is its trailing §11.3 checksum in hex,
 then one `<size> <mtime> <path>` line for every file the build read.
 These are the dependency list of an `-MD` with system headers, plus the
-source. A hit needs the stamp valid, the module file's size and checksum
-the stamp's, every other file unchanged, and the module file's first
-bytes kiln's magic. So a libc++ header edited in place, or a damaged
-module file, is a miss. This is clang's module-cache validation (size
-and mtime, not content) for the inputs; the module file itself is named
-by its content, because racing compiles each rename their own copy of
-it into place (see "Concurrency").
+source. A hit needs the stamp valid, its build this one, the module
+file's size and checksum the stamp's, every other file unchanged, and the
+module file's first bytes kiln's magic. So a libc++ header edited in place
+is a miss, and so is a module file whose size or recorded checksum (its
+last 8 bytes) is not the stamp's, as a truncated one's. This is clang's
+module-cache validation (size and mtime, not content) for the inputs; the
+module file itself is named by its content, because racing compiles each
+rename their own copy of it into place (see "Concurrency"). A lookup does
+not compute the checksum over the whole file: damage that leaves the size
+and the recorded checksum as they were is found when the importer reads the file ("An entry that cannot be read").
 
 **Miss.** The driver runs `--precompile` of the libc++ source in-process
 on its own thread, with the importer's stack size and stack guard. The
@@ -7152,7 +7289,32 @@ many compiles that miss the same entry at once. The rules:
   neither is ever torn, and the stamp names the module file by its
   content. A module file renamed into place after the stamp was read
   either has the same bytes (the writer is deterministic: every compile
-  of one key writes the same file) or fails the stamp and is a miss.
+  of one key by one build writes the same file) or fails the stamp and is
+  a miss. What was looked up can still be another file when it is read:
+  one that another build of kiln, of this module file format or another,
+  renamed into place, or none, when a pruner took the entry.
+- **An entry that cannot be read** (WP-5749): one that does not pass the
+  check of §11.4 when it is read, for whatever reason (damaged, another
+  build, version or format, gone), is no error and no warning. The compile
+  that finds it repairs it (`StdModuleLookup::refused`): it takes the
+  entry's lock, waiting as a miss does, removes the stamp, and looks the
+  entry up again, which is then a miss and builds it. So this compile reads
+  the new module file, and the next one is a hit. The stamp is removed only
+  while the entry is locked, so never beside a compile that writes it, and
+  only when it still vouches for the very file that could not be read, so
+  what another compile published meanwhile stays and is used. A compile
+  that has read the stamp before it goes finds it gone when it notes its
+  use, and is a miss; one that is reading the module file reads on, because
+  the new one is renamed over it. Where locks do not exclude, a stamp
+  written at that moment can be lost, which costs one more build. When the
+  entry cannot be repaired (the directory cannot be written, the wait ran
+  out, or the file just built cannot be read either), the importer builds
+  the module from its source (part A), and the dependency output names that
+  source and not the entry. `-v` says why the file cannot be read, then
+  `building '<name>' into '<pcm>'` or why the entry cannot be repaired; it
+  says `using '<pcm>' for '<name>'` only for a file that was read. This is
+  for the cache's entries only. A module file the user names
+  (`-fmodule-file=`, a prebuilt path) stays the fatal error of §11.4.
 - **A miss takes the entry lock.** `<name>.lock` in the entry, an
   advisory exclusive lock (`flock`, `File::try_lock`, polled with a
   back-off of 1 to 50 ms). The kernel releases it when its holder exits,
@@ -7266,8 +7428,8 @@ each. The cache is pruned as clang prunes its implicit module cache
 **Read only** (WP-2120). Under the front-end library entry (spec/driver.md
 "Front-end library entry") the cache is read and never written: a hit is
 a valid entry (stamp, then module file) and takes no lock and notes no
-use; a miss builds the module in process, as when the cache cannot be
-written, and stores nothing; there is no pruning and no stale lock is
+use; a miss, or an entry that cannot be read, builds the module in
+process, as when the cache cannot be written, and stores nothing; there is no pruning and no stale lock is
 removed. The key's executable is the program that calls the entry, so
 `kiln++`'s entries are not that program's. `-v` says `using '<pcm>' for
 '<name>'` or `no entry in '<entry>' for '<name>'; building it from its

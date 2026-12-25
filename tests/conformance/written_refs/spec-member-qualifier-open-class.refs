@@ -1,0 +1,97 @@
+16:34-16:36  type  'B2' -> B2@15:8 in=HN::N::B@16:30 routes=ord(::->B2@15:8)
+16:51-16:53  type  'B2' -> B2@15:8 in=HN::N::Only@16:44 routes=ord(::->B2@15:8)
+18:25-18:26  nns  'Z' -> Z@17:11 in=N::B@18:21 routes=ord(::->Z@17:11)
+18:28-18:30  type  'B1' -> Z::B1@17:22 q=18:25 in=N::B@18:21 routes=qual(Z@17:11->Z::B1@17:22)
+19:7-19:8  nns  'Z' -> Z@17:11 in=B1@19:10 routes=ord(::->Z@17:11)
+19:10-19:12  using-decl  'B1' -> Z::B1@17:22 q=19:7 in=B1@19:10 routes=qual(Z@17:11->Z::B1@17:22)
+20:14-20:15  nns  'Z' -> Z@17:11 in=Has@20:8 routes=ord(::->Z@17:11)
+20:17-20:19  base  'B1' -> Z::B1@17:22 q=20:14 in=Has@20:8 routes=qual(Z@17:11->Z::B1@17:22)
+20:21-20:23  base  'B2' -> B2@15:8 in=Has@20:8 routes=ord(::->B2@15:8)
+20:25-20:27  base  'HN' -> HN@16:8 in=Has@20:8 routes=ord(::->HN@16:8)
+21:15-21:16  nns  'Z' -> Z@17:11 in=None@21:8 routes=ord(::->Z@17:11)
+21:18-21:20  base  'B1' -> Z::B1@17:22 q=21:15 in=None@21:8 routes=qual(Z@17:11->Z::B1@17:22)
+22:15-22:16  nns  'Z' -> Z@17:11 in=Same@22:8 routes=ord(::->Z@17:11)
+22:18-22:20  base  'B1' -> Z::B1@17:22 q=22:15 in=Same@22:8 routes=qual(Z@17:11->Z::B1@17:22)
+23:30-23:31  type  'T' -> T@23:17 in=t@23:32
+24:14-24:15  base  'T' -> T@23:17 in=L@24:10
+25:10-25:11  expr  'l' -> l@24:19 in=local@23:24
+25:12-25:13  nns  'N' -> N@18:11 in=local@23:24 def-only=templated-class,base=yes:ord(::->N@18:11)
+25:12-25:13  nns  'N' -> HN::N@16:20 spec=local<Has>@23:24
+25:15-25:16  nns  'B' -> N::B@18:21 q=25:12 in=local@23:24 def-only=templated-class,base=yes:qual(N@18:11->N::B@18:21)
+25:15-25:16  nns  'B' -> HN::N::B@16:30 spec=local<Has>@23:24
+25:18-25:19  member  'm' -> (dependent) q=25:15 in=local@23:24
+25:18-25:19  member  'm' -> B2::m@15:17 spec=local<Has>@23:24
+25:18-25:19  member  'm' -> Z::B1::m@17:31 spec=local<None>@23:24
+27:29-27:30  type  'T' -> T@27:17 in=t@27:31
+28:14-28:15  base  'T' -> T@27:17 in=L@28:10
+29:10-29:11  expr  'l' -> l@28:19 in=only@27:24
+29:12-29:13  nns  'N' -> N@18:11 in=only@27:24 def-only=templated-class,base=yes:ord(::->N@18:11)
+29:12-29:13  nns  'N' -> HN::N@16:20 spec=only<Has>@27:24
+29:15-29:19  nns  'Only' -> (dependent) q=29:12 in=only@27:24 def-only=templated-class,base=yes:incomplete
+29:15-29:19  nns  'Only' -> HN::N::Only@16:44 spec=only<Has>@27:24
+29:21-29:22  member  'm' -> (dependent) q=29:15 in=only@27:24
+29:21-29:22  member  'm' -> B2::m@15:17 spec=only<Has>@27:24
+31:29-31:30  type  'T' -> T@31:17 in=t@31:31
+32:14-32:15  base  'T' -> T@31:17 in=L@32:10
+33:10-33:11  expr  'l' -> l@32:19 in=same@31:24
+33:12-33:14  nns  'B1' -> Z::B1@17:22 found=B1@19:10 in=same@31:24
+33:12-33:14  nns  'B1' -> Z::B1@17:22 spec=same<Same>@31:24 how=member
+33:16-33:17  member  'm' -> (dependent) q=33:12 in=same@31:24
+33:16-33:17  member  'm' -> Z::B1::m@17:31 spec=same<Same>@31:24
+36:14-36:15  nns  'Z' -> Z@17:11 in=A::M@36:10 routes=ord(::->Z@17:11)
+36:17-36:19  base  'B1' -> Z::B1@17:22 q=36:14 in=A::M@36:10 routes=qual(Z@17:11->Z::B1@17:22)
+37:9-37:10  type  'M' -> A::M@36:10 in=m@37:12
+37:24-37:25  expr  'm' -> m@37:12 in=A::f@37:7
+37:26-37:27  nns  'N' -> N@18:11 in=A::f@37:7 def-only=templated-class,base=no:ord(::->N@18:11)
+37:26-37:27  nns  'N' -> HN::N@16:20 spec=A<int>::f@37:7
+37:29-37:30  nns  'B' -> N::B@18:21 q=37:26 in=A::f@37:7 def-only=templated-class,base=no:qual(N@18:11->N::B@18:21)
+37:29-37:30  nns  'B' -> HN::N::B@16:30 spec=A<int>::f@37:7
+37:32-37:33  member  'm' -> (dependent) q=37:29 in=A::f@37:7 def=1+base
+37:32-37:33  member  'm' def=Z::B1::m@17:31
+37:32-37:33  member  'm' -> B2::m@15:17 spec=A<int>::f@37:7
+37:32-37:33  member  'm' -> Z::B1::m@17:31 spec=A<char>::f@37:7
+39:20-39:21  nns  'A' -> A@35:27 in=A<int>::M@39:28 routes=ord(::->A@35:27)
+39:28-39:29  redecl  'M' -> A<int>::M@36:10 q=39:20 in=A<int>::M@39:28
+39:32-39:35  base  'Has' -> Has@20:8 in=A<int>::M@39:28 routes=ord(::->Has@20:8)
+40:33-40:34  type  'T' -> T@40:17 in=Ptr::operator->@40:36
+41:34-41:35  type  'T' -> T@41:17 in=p@41:37
+41:30-41:33  template  'Ptr' -> Ptr@40:27 in=p@41:37 routes=ord(::->Ptr@40:27)
+41:49-41:50  expr  'p' -> p@41:37 in=arrow@41:24
+41:52-41:53  nns  'N' -> N@18:11 in=arrow@41:24 def-only=dependent-object,base=unknown:ord(::->N@18:11)
+41:52-41:53  nns  'N' -> HN::N@16:20 spec=arrow<Has>@41:24
+41:55-41:56  nns  'B' -> N::B@18:21 q=41:52 in=arrow@41:24 def-only=dependent-object,base=unknown:qual(N@18:11->N::B@18:21)
+41:55-41:56  nns  'B' -> HN::N::B@16:30 spec=arrow<Has>@41:24
+41:58-41:59  member  'm' -> (dependent) q=41:55 in=arrow@41:24
+41:58-41:59  member  'm' -> B2::m@15:17 spec=arrow<Has>@41:24
+41:58-41:59  member  'm' -> Z::B1::m@17:31 spec=arrow<None>@41:24
+41:50-41:52  operator  '->' -> (dependent) in=arrow@41:24 search=operator->:per-instantiation(member)
+41:50-41:52  operator  '->' -> Ptr<Has>::operator->@40:36 spec=arrow<Has>@41:24 how=member routes=none search=operator->:member
+41:50-41:52  operator  '->' -> Ptr<None>::operator->@40:36 spec=arrow<None>@41:24 how=member routes=none search=operator->:member
+42:9-42:14  expr  'local' -> local<Has>@23:24 found=local@23:24 in=a@42:5 how=both adl-ns=::,Z@17:11 adl-cls=Has@20:8,Z::B1@17:22,B2@15:8,HN@16:8 adl-bring=::<-Has@20:8,B2@15:8,HN@16:8;Z@17:11<-Z::B1@17:22 routes=ord(::->local@23:24),adl-ns(::->local@23:24)
+42:15-42:18  type  'Has' -> Has@20:8 in=a@42:5 routes=ord(::->Has@20:8)
+42:24-42:29  expr  'local' -> local<None>@23:24 found=local@23:24 in=a@42:5 how=both adl-ns=::,Z@17:11 adl-cls=None@21:8,Z::B1@17:22 adl-bring=::<-None@21:8;Z@17:11<-Z::B1@17:22 routes=ord(::->local@23:24),adl-ns(::->local@23:24)
+42:30-42:34  type  'None' -> None@21:8 in=a@42:5 routes=ord(::->None@21:8)
+42:40-42:45  expr  'local' -> local<Has>@23:24 found=local@23:24 in=a@42:5 how=both adl-ns=::,Z@17:11 adl-cls=Has@20:8,Z::B1@17:22,B2@15:8,HN@16:8 adl-bring=::<-Has@20:8,B2@15:8,HN@16:8;Z@17:11<-Z::B1@17:22 routes=ord(::->local@23:24),adl-ns(::->local@23:24)
+42:46-42:49  type  'Has' -> Has@20:8 in=a@42:5 routes=ord(::->Has@20:8)
+43:9-43:13  expr  'only' -> only<Has>@27:24 found=only@27:24 in=b@43:5 how=both adl-ns=::,Z@17:11 adl-cls=Has@20:8,Z::B1@17:22,B2@15:8,HN@16:8 adl-bring=::<-Has@20:8,B2@15:8,HN@16:8;Z@17:11<-Z::B1@17:22 routes=ord(::->only@27:24),adl-ns(::->only@27:24)
+43:14-43:17  type  'Has' -> Has@20:8 in=b@43:5 routes=ord(::->Has@20:8)
+44:9-44:13  expr  'same' -> same<Same>@31:24 found=same@31:24 in=c@44:5 how=both adl-ns=::,Z@17:11 adl-cls=Same@22:8,Z::B1@17:22 adl-bring=::<-Same@22:8;Z@17:11<-Z::B1@17:22 routes=ord(::->same@31:24),adl-ns(::->same@31:24)
+44:14-44:18  type  'Same' -> Same@22:8 in=c@44:5 routes=ord(::->Same@22:8)
+45:7-45:8  template  'A' -> A@35:27 in=i@45:14 routes=ord(::->A@35:27)
+45:17-45:18  nns  'A' -> A@35:27 in=im@45:28 routes=ord(::->A@35:27)
+45:25-45:26  type  'M' -> A<int>::M@36:10 q=45:17 in=im@45:28
+45:32-45:33  template  'A' -> A@35:27 in=j@45:40 routes=ord(::->A@35:27)
+45:43-45:44  nns  'A' -> A@35:27 in=jm@45:55 routes=ord(::->A@35:27)
+45:52-45:53  type  'M' -> A<char>::M@36:10 q=45:43 in=jm@45:55
+45:68-45:69  expr  'i' -> i@45:14 in=d@45:5
+45:70-45:71  member  'f' -> A<int>::f@37:7 in=d@45:5
+45:72-45:74  expr  'im' -> im@45:28 in=d@45:5
+45:78-45:79  expr  'j' -> j@45:40 in=d@45:5
+45:80-45:81  member  'f' -> A<char>::f@37:7 in=d@45:5
+45:82-45:84  expr  'jm' -> jm@45:55 in=d@45:5
+46:9-46:14  expr  'arrow' -> arrow<Has>@41:24 found=arrow@41:24 in=e@46:5 how=both adl-ns=::,Z@17:11 adl-cls=Ptr@40:27,Has@20:8,Z::B1@17:22,B2@15:8,HN@16:8 adl-bring=::<-Ptr@40:27,Has@20:8,B2@15:8,HN@16:8;Z@17:11<-Z::B1@17:22 routes=ord(::->arrow@41:24),adl-ns(::->arrow@41:24)
+46:19-46:22  type  'Has' -> Has@20:8 in=e@46:5 routes=ord(::->Has@20:8)
+46:15-46:18  template  'Ptr' -> Ptr@40:27 in=e@46:5 routes=ord(::->Ptr@40:27)
+46:29-46:34  expr  'arrow' -> arrow<None>@41:24 found=arrow@41:24 in=e@46:5 how=both adl-ns=::,Z@17:11 adl-cls=Ptr@40:27,None@21:8,Z::B1@17:22 adl-bring=::<-Ptr@40:27,None@21:8;Z@17:11<-Z::B1@17:22 routes=ord(::->arrow@41:24),adl-ns(::->arrow@41:24)
+46:39-46:43  type  'None' -> None@21:8 in=e@46:5 routes=ord(::->None@21:8)
+46:35-46:38  template  'Ptr' -> Ptr@40:27 in=e@46:5 routes=ord(::->Ptr@40:27)
