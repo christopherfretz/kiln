@@ -291,7 +291,9 @@ impl Sema<'_, '_> {
     /// Reports [`Self::has_incompatible_language_linkage`] for the
     /// redeclaration of `old` named `name` at `at`
     /// (`err_different_language_linkage`); `def` says whether the note
-    /// calls `old` a definition. True if reported.
+    /// calls `old` a definition. If not, the note is at the newest
+    /// declaration that is no friend, if there is one, as in clang: a
+    /// friend inherits the language linkage. True if reported.
     pub(crate) fn diagnose_language_linkage_redecl(
         &mut self,
         old: DeclId,
@@ -303,7 +305,8 @@ impl Sema<'_, '_> {
             return false;
         }
         let msg = self.diag(DiagId::sema_different_language_linkage, at).arg(name);
-        let msg = self.note_prev(msg, old, def);
+        let at = if def { old } else { self.skip_friend_redecls(old) };
+        let msg = self.note_prev(msg, at, def);
         self.emit(msg);
         true
     }

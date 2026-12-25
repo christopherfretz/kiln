@@ -4867,9 +4867,10 @@ impl Sema<'_, '_> {
         local.retain(|&d| {
             // One at namespace scope is the entity that a block of `ns`
             // named, an inline namespace's too, so that the two agree
-            // (WP-6316), but not one that a block there declared first.
+            // (WP-6316), but not one that a block there declared first,
+            // unless a block of `ns` declared it itself, as `extern "C"`.
             if form == TargetForm::NamespaceScope {
-                return !self.is_first_in_inline_block(ns, d);
+                return !self.is_first_in_inline_block(ns, d) || self.has_c_block_in(ns, d);
             }
             // A friend redeclares only an entity that a block of `ns`
             // declared first, as in clang: not the `extern "C"` one of
@@ -4926,6 +4927,19 @@ impl Sema<'_, '_> {
         }
         let (ns, home) = (self.primary_ns(ns), self.home_namespace(first));
         home != ns && self.in_inline_namespace_set(ns, home)
+    }
+
+    /// Whether a block-scope declaration of `d`'s entity whose target scope
+    /// is namespace `ns` is itself written with C language linkage: it
+    /// declares the entity in `ns` ([dcl.link]/6), where one in a template
+    /// that only redeclares the inline namespace's declares nothing there.
+    fn has_c_block_in(&self, ns: DeclId, d: DeclId) -> bool {
+        let ns = self.primary_ns(ns);
+        std::iter::once(d).chain(self.ast.redecls_of(d)).any(|x| {
+            self.ast.is_block_scope_extern(x)
+                && self.home_namespace(x) == ns
+                && self.ast.in_extern_c_context(x)
+        })
     }
 
     /// Whether the scope of namespace `ns` itself has an entity `dname` of

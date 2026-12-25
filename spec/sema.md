@@ -1295,7 +1295,13 @@ translation unit that fails costs about what it costs clang:
   entity that a block of `ns` named before, also an inline namespace's by 2, so
   that `namespace a { inline namespace i { int h(int); } int g() { int h(int);
   return h(1); } int h(int) { return 2; } }` has one function (WP-6316), but
-  not one that a block of the inline namespace declared first.
+  not one that a block of the inline namespace declared first, unless a block
+  of `ns` declares it too and is itself written with C language linkage. That
+  one declares the entity in `ns` ([basic.link]/8, [dcl.link]/6) and the later
+  declaration inherits its linkage, whichever block comes first: after
+  `namespace a { inline namespace i { extern "C" { int f() { int h(int); return
+  h(1); } } } extern "C" { int g() { int h(int); return h(1); } } int h(int); }`
+  `a`'s `h` is the C function, as in GCC.
 
   So a friend never joins `::h` or an inline namespace's function unless `ns`
   itself declares it, and `ns`'s entity and the inline namespace's stay two,
