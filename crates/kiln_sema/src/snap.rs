@@ -87,7 +87,7 @@
 //! | `emitted_failures` | scratch | delta counter of non-captured, non-SFINAE-trapped error/SFINAE-failure diagnostics read only within one `instantiate_alias_template` call (WP-4828) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
-//! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
+//! | `prototype_params`, `declarator_records`, `lexical_owners`, `stmt_tags`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, open blocks, class bodies and statements and the tags they collect, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
 //! | `subst_closures` | transient | the closures substituted in the current top-level declaration, emptied at its end (closure owners, WP-2023) |
 //! | `written_tl_claimant` | transient | the instantiated variable whose initializer is being substituted (spec/ast.md §18.15.1, WP-3957) |
 //! | `vararg_copying` | transient | the variadic argument being copied (`Sema::check_variadic_args`) |
@@ -281,6 +281,7 @@ macro_rules! sema_fields {
             // a namespace or `extern "C" {`); then the construct stacks.
             transient: [ctx, classes, func, lambdas, enums, defining, suspended_defining, synth, fn_saved,
                 suspended_classes, lambda_base, prototype_params, declarator_records,
+                lexical_owners, stmt_tags,
                 requires_param_scopes, concept_uses, nsdmi_this, odr_dmi, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
@@ -308,7 +309,8 @@ macro_rules! sema_fields {
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
                 cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
                 written_walk_prov, lmarks, emitted_failures, trait_oper_lookups, trait_oper_sites,
-                trait_oper_watch, trait_oper_places, delayed_diag_seq],
+                trait_oper_watch, trait_oper_places, delayed_diag_seq, lexical_text,
+                lexical_fault],
             rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
             reference: [diags],
             owned_root: [ast, oven],
@@ -754,8 +756,10 @@ macro_rules! root_impl {
                 let mut h = SchemaHash::new("configured root", "Sema")
                     .field::<Ast>("ast")
                     // Earlier snapshots can hold complete partial match accounts
-                    // whose roots still omit the non-type parameter types (WP-4246).
-                    .root_field("written refs with NTTP type roots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
+                    // whose roots still omit the non-type parameter types (WP-4246),
+                    // and failed ones whose roots keep the tree of a failed slot
+                    // (WP-5603).
+                    .root_field("written refs with failed root slots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
                     .root_field("oven", kiln_oven::Oven::SNAP_SCHEMA_HASH);
                 $( h = reg_hash(h, stringify!($s), |x| &x.$s); )*
                 $( h = h.skip(stringify!($c), "()"); )*
@@ -772,7 +776,7 @@ macro_rules! root_impl {
                 let mut d = Desc::new("configured root")
                     .hash(Self::SNAP_SCHEMA_HASH)
                     .field::<Ast>("ast")
-                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with NTTP type roots")
+                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with failed root slots")
                     .field::<kiln_oven::Oven>("oven");
                 $( d = reg(d, stringify!($s), |x| &x.$s); )*
                 $( d = d.skip::<()>(stringify!($c)); )*
@@ -853,7 +857,7 @@ impl Sema<'_, '_> {
             _ => return Err("the scopes are not the translation unit's alone"),
         }
         self.ctx = tu;
-        self.written_memos.restore(&self.ast.written_refs)
+        self.written_memos.restore(&self.ast)
     }
 }
 

@@ -1,0 +1,114 @@
+11:38-11:39  type  'T' -> T@11:17 in=Wrap@11:51
+12:32-12:33  type  'T' -> T@12:17 in=Wrap@12:27
+12:27-12:31  spec-target  'Wrap' -> Wrap@11:51 in=Wrap@12:27
+13:57-13:58  expr  'N' -> N@13:15 in=Size::n@13:53
+16:52-16:53  type  'T' -> T@16:17 in=UseSz@16:27
+16:47-16:51  template  'Wrap' -> Wrap@11:51 in=UseSz@16:27 routes=ord(::->Wrap@11:51)
+16:35-16:39  base  'Size' -> Size@13:25 in=UseSz@16:27 routes=ord(::->Size@13:25)
+17:21-17:28  type  'Thrower' -> Thrower@9:8 in=static_assert@17:1 routes=ord(::->Thrower@9:8)
+17:15-17:20  nns  'UseSz' -> UseSz@16:27 in=static_assert@17:1 routes=ord(::->UseSz@16:27)
+17:31-17:32  expr  'n' -> Size<1>::n@13:53 q=17:15 in=static_assert@17:1
+18:21-18:28  type  'NoThrow' -> NoThrow@10:8 in=static_assert@18:1 routes=ord(::->NoThrow@10:8)
+18:15-18:20  nns  'UseSz' -> UseSz@16:27 in=static_assert@18:1 routes=ord(::->UseSz@16:27)
+18:31-18:32  expr  'n' -> Size<2>::n@13:53 q=18:15 in=static_assert@18:1
+21:40-21:41  type  'T' -> T@21:17 in=NW@21:52
+21:35-21:39  template  'Wrap' -> Wrap@11:51 in=NW@21:52 routes=ord(::->Wrap@11:51)
+22:30-22:31  type  'T' -> T@22:17 in=NW@22:27
+22:27-22:29  spec-target  'NW' -> NW@21:52 in=NW@22:27
+23:43-23:44  type  'T' -> T@23:17 in=UseNW@23:27
+23:40-23:42  nns  'NW' -> NW@21:52 in=UseNW@23:27 routes=ord(::->NW@21:52)
+23:47-23:48  expr  'n' -> (dependent) q=23:40 in=UseNW@23:27 dep-lookup=type-member
+23:47-23:48  expr  'n' -> NW<NoThrow>::n@22:59 spec=UseNW<NoThrow>@23:27
+23:47-23:48  expr  'n' -> NW<Thrower>::n@21:78 spec=UseNW<Thrower>@23:27
+23:47-23:48  expr  'n' -> NW<NoThrow>::n@22:59 key=base-clause:UseNW@23:27<NoThrow>
+23:47-23:48  expr  'n' -> NW<Thrower>::n@21:78 key=base-clause:UseNW@23:27<Thrower>
+23:35-23:39  base  'Size' -> Size@13:25 in=UseNW@23:27 routes=ord(::->Size@13:25)
+24:21-24:28  type  'Thrower' -> Thrower@9:8 in=static_assert@24:1 routes=ord(::->Thrower@9:8)
+24:15-24:20  nns  'UseNW' -> UseNW@23:27 in=static_assert@24:1 routes=ord(::->UseNW@23:27)
+24:31-24:32  expr  'n' -> Size<10>::n@13:53 q=24:15 in=static_assert@24:1
+25:21-25:28  type  'NoThrow' -> NoThrow@10:8 in=static_assert@25:1 routes=ord(::->NoThrow@10:8)
+25:15-25:20  nns  'UseNW' -> UseNW@23:27 in=static_assert@25:1 routes=ord(::->UseNW@23:27)
+25:31-25:32  expr  'n' -> Size<20>::n@13:53 q=25:15 in=static_assert@25:1
+29:40-29:41  type  'U' -> U@29:19 in=Out::NW@29:53
+30:32-30:33  type  'U' -> U@30:19 in=Out::NW@30:29
+30:29-30:31  spec-target  'NW' -> Out::NW@29:53 in=Out::NW@30:29
+32:61-32:64  nns  'Out' -> Out@28:27 in=UseOut::n@32:57 routes=ord(::->Out@28:27)
+32:83-32:84  type  'T' -> T@32:17 in=UseOut::n@32:57
+32:80-32:82  nns  'NW' -> Out<int>::NW@29:53 q=32:61 in=UseOut::n@32:57
+32:87-32:88  expr  'n' -> (dependent) q=32:80 in=UseOut::n@32:57 dep-lookup=type-member
+32:87-32:88  expr  'n' -> Out<int>::NW<NoThrow>::n@30:64 spec=UseOut<NoThrow>::n@32:57
+32:87-32:88  expr  'n' -> Out<int>::NW<Thrower>::n@29:79 spec=UseOut<Thrower>::n@32:57
+33:65-33:66  type  'T' -> T@33:17 in=UseDep::n@33:57
+33:61-33:64  nns  'Out' -> Out@28:27 in=UseDep::n@33:57 routes=ord(::->Out@28:27)
+33:81-33:82  type  'T' -> T@33:17 in=UseDep::n@33:57
+33:78-33:80  nns  'NW' -> (dependent) q=33:61 in=UseDep::n@33:57 dep-lookup=type-member
+33:78-33:80  nns  'NW' -> Out<NoThrow>::NW@29:53 spec=UseDep<NoThrow>::n@33:57
+33:78-33:80  nns  'NW' -> Out<Thrower>::NW@29:53 spec=UseDep<Thrower>::n@33:57
+33:85-33:86  expr  'n' -> (dependent) q=33:78 in=UseDep::n@33:57 dep-lookup=type-member
+33:85-33:86  expr  'n' -> Out<NoThrow>::NW<NoThrow>::n@30:64 spec=UseDep<NoThrow>::n@33:57
+33:85-33:86  expr  'n' -> Out<Thrower>::NW<Thrower>::n@29:79 spec=UseDep<Thrower>::n@33:57
+34:22-34:29  type  'Thrower' -> Thrower@9:8 in=static_assert@34:1 routes=ord(::->Thrower@9:8)
+34:15-34:21  nns  'UseOut' -> UseOut@32:27 in=static_assert@34:1 routes=ord(::->UseOut@32:27)
+34:32-34:33  expr  'n' -> UseOut<Thrower>::n@32:57 q=34:15 in=static_assert@34:1
+34:43-34:50  type  'Thrower' -> Thrower@9:8 in=static_assert@34:1 routes=ord(::->Thrower@9:8)
+34:36-34:42  nns  'UseDep' -> UseDep@33:27 in=static_assert@34:1 routes=ord(::->UseDep@33:27)
+34:53-34:54  expr  'n' -> UseDep<Thrower>::n@33:57 q=34:36 in=static_assert@34:1
+35:22-35:29  type  'NoThrow' -> NoThrow@10:8 in=static_assert@35:1 routes=ord(::->NoThrow@10:8)
+35:15-35:21  nns  'UseOut' -> UseOut@32:27 in=static_assert@35:1 routes=ord(::->UseOut@32:27)
+35:32-35:33  expr  'n' -> UseOut<NoThrow>::n@32:57 q=35:15 in=static_assert@35:1
+35:43-35:50  type  'NoThrow' -> NoThrow@10:8 in=static_assert@35:1 routes=ord(::->NoThrow@10:8)
+35:36-35:42  nns  'UseDep' -> UseDep@33:27 in=static_assert@35:1 routes=ord(::->UseDep@33:27)
+35:53-35:54  expr  'n' -> UseDep<NoThrow>::n@33:57 q=35:36 in=static_assert@35:1
+keys  key=base-clause:UseNW@23:27<NoThrow> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:UseNW@23:27<NoThrow> delegation=default:NW@21:52<NoThrow>#1
+keys  key=base-clause:UseNW@23:27<NoThrow> place=written:nns@25:15
+keys  key=base-clause:UseNW@23:27<NoThrow> root[0]=Size<NW<NoThrow>::n>
+keys  key=base-clause:UseNW@23:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseNW@23:27<Thrower> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:UseNW@23:27<Thrower> delegation=default:NW@21:52<Thrower>#1
+keys  key=base-clause:UseNW@23:27<Thrower> place=written:nns@24:15
+keys  key=base-clause:UseNW@23:27<Thrower> root[0]=Size<NW<Thrower>::n>
+keys  key=base-clause:UseNW@23:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseSz@16:27<NoThrow> rows=0 unaccounted=1 cert=0
+keys  key=base-clause:UseSz@16:27<NoThrow> place=written:nns@18:15
+keys  key=base-clause:UseSz@16:27<NoThrow> root[0]=Size<sizeof(Wrap<NoThrow>)>
+keys  key=base-clause:UseSz@16:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseSz@16:27<Thrower> rows=0 unaccounted=1 cert=0
+keys  key=base-clause:UseSz@16:27<Thrower> place=written:nns@17:15
+keys  key=base-clause:UseSz@16:27<Thrower> root[0]=Size<sizeof(Wrap<Thrower>)>
+keys  key=base-clause:UseSz@16:27<Thrower> unaccounted-misses=1
+keys  key=default:NW@21:52<NoThrow>#1 rows=0 unaccounted=1 cert=0
+keys  key=default:NW@21:52<NoThrow>#1 place=subst:base-clause:UseNW@23:27<NoThrow>
+keys  key=default:NW@21:52<NoThrow>#1 root[0]=2
+keys  key=default:NW@21:52<NoThrow>#1 unaccounted-misses=1
+keys  key=default:NW@21:52<Thrower>#1 rows=0 unaccounted=1 cert=0
+keys  key=default:NW@21:52<Thrower>#1 place=subst:base-clause:UseNW@23:27<Thrower>
+keys  key=default:NW@21:52<Thrower>#1 root[0]=1
+keys  key=default:NW@21:52<Thrower>#1 unaccounted-misses=1
+keys  key=default:NW@21:52<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:NW@21:52<type-parameter-0-0>#1 place=written:nns@23:40
+keys  key=default:NW@21:52<type-parameter-0-0>#1 root[0]=sizeof(Wrap<T>)
+keys  key=partial:NW@22:27<NoThrow, 2> rows=0 unaccounted=0 cert=1
+keys  key=partial:NW@22:27<NoThrow, 2> place=subst:base-clause:UseNW@23:27<NoThrow>
+keys  key=partial:NW@22:27<NoThrow, 2> root[0]=NoThrow
+keys  key=partial:NW@22:27<NoThrow, 2> root[1]=2
+keys  key=partial:Out<NoThrow>::NW@30:29<NoThrow, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:Out<NoThrow>::NW@30:29<NoThrow, true> place=spec-entry:nns@33:78 in=UseDep<NoThrow>::n@33:57
+keys  key=partial:Out<NoThrow>::NW@30:29<NoThrow, true> place=unplaced reason=unrecorded-selection
+keys  key=partial:Out<NoThrow>::NW@30:29<NoThrow, true> root[0]=NoThrow
+keys  key=partial:Out<NoThrow>::NW@30:29<NoThrow, true> root[1]=true
+keys  key=partial:Out<int>::NW@30:29<NoThrow, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:Out<int>::NW@30:29<NoThrow, true> place=spec-entry:nns@32:80 in=UseOut<NoThrow>::n@32:57
+keys  key=partial:Out<int>::NW@30:29<NoThrow, true> place=unplaced reason=unrecorded-selection
+keys  key=partial:Out<int>::NW@30:29<NoThrow, true> root[0]=NoThrow
+keys  key=partial:Out<int>::NW@30:29<NoThrow, true> root[1]=true
+keys  key=partial:Wrap@12:27<NoThrow, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:Wrap@12:27<NoThrow, true> place=tokenless:type-query@16:40 in=UseSz<NoThrow>@16:27
+keys  key=partial:Wrap@12:27<NoThrow, true> place=tokenless:type-query@21:28 in=NW@21:52
+keys  key=partial:Wrap@12:27<NoThrow, true> place=unplaced reason=unrecorded-selection
+keys  key=partial:Wrap@12:27<NoThrow, true> root[0]=NoThrow
+keys  key=partial:Wrap@12:27<NoThrow, true> root[1]=true
+token-less  16:40  builtin-conversion -> (builtin) in=UseSz@16:27 spec=UseSz<NoThrow>@16:27 how=builtin
+token-less  16:40  builtin-conversion -> (builtin) in=UseSz@16:27 spec=UseSz<Thrower>@16:27 how=builtin
+token-less  16:40  type-query -> (none) in=UseSz@16:27 spec=UseSz<NoThrow>@16:27
+token-less  21:28  type-query -> (none) in=NW@21:52 spec=NW@21:52

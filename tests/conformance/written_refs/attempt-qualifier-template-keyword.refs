@@ -1,0 +1,238 @@
+12:38-12:39  type  'A' -> A@11:17 in=n1::O2::W@12:54
+13:31-13:32  type  'U' -> U@13:19 in=n1::O2::W@13:29
+13:29-13:30  spec-target  'W' -> n1::O2::W@12:54 in=n1::O2::W@13:29
+15:52-15:53  type  'T' -> T@15:17 in=n1::By::type@15:78
+15:49-15:51  nns  'O2' -> n1::O2@11:27 in=n1::By::type@15:78 routes=ord(n1@10:11->n1::O2@11:27)
+15:65-15:66  nns  'W' -> (dependent) q=15:49 in=n1::By::type@15:78 dep-lookup=type-member
+15:65-15:66  nns  'W' -> n1::O2<char>::W@12:54 spec=n1::By<char>@15:27
+15:73-15:77  type  'type' -> (dependent) q=15:65 in=n1::By::type@15:78 dep-lookup=type-member
+15:73-15:77  type  'type' -> n1::O2<char>::W<int>::type@13:55 spec=n1::By<char>@15:27
+16:1-16:3  template  'By' -> n1::By@15:27 in=n1::b1@16:10 routes=ord(n1@10:11->n1::By@15:27)
+24:31-24:32  type  'U' -> U@24:19 in=n2::C::X@24:29
+24:50-24:51  nns  'U' -> U@24:19 in=n2::C::X@24:29
+24:53-24:54  type  't' -> (dependent) q=24:50 in=n2::C::X@24:29 dep-lookup=type-member
+24:53-24:54  type  't' -> (unresolved) key=partial:n2::C<int>::X@24:29<int, void> failed
+24:34-24:40  template  'void_t' -> n2::void_t@21:27 in=n2::C::X@24:29 routes=ord(n2@20:11->n2::void_t@21:27)
+24:29-24:30  spec-target  'X' -> n2::C::X@23:43 in=n2::C::X@24:29
+26:51-26:52  type  'T' -> T@26:17 in=n2::all@26:43
+26:49-26:50  nns  'C' -> n2::C@22:27 in=n2::all@26:43 routes=ord(n2@20:11->n2::C@22:27)
+26:66-26:67  type  'U' -> U@26:26 in=n2::all@26:43
+26:64-26:65  nns  'X' -> (dependent) q=26:49 in=n2::all@26:43 dep-lookup=type-member
+26:64-26:65  nns  'X' -> n2::C<int>::X@23:43 spec=n2::all<int, int>@26:43
+26:70-26:71  expr  'v' -> (dependent) q=26:64 in=n2::all@26:43 dep-lookup=type-member
+26:70-26:71  expr  'v' -> n2::C<int>::X<int>::v@23:68 spec=n2::all<int, int>@26:43
+27:16-27:19  expr  'all' -> n2::all@26:43 found=n2::all@26:43 in=n2::x@27:12 routes=ord(n2@20:11->n2::all@26:43)
+35:32-35:33  nns  'T' -> T@35:19 in=n3::M::c3@35:45
+35:35-35:36  expr  'k' -> (dependent) q=35:32 in=n3::M::c3@35:45 dep-lookup=type-member
+35:35-35:36  expr  'k' -> n3::K::k@32:34 spec=n3::M<int>::c3@35:45
+35:35-35:36  expr  'k' -> n3::K::k@32:34 key=sat:n3::M<int>::c3@35:45@35:45<n3::K>
+35:48-35:49  type  'T' -> T@35:19 in=n3::M::c3@35:45
+35:45-35:47  spec-target  'c3' -> n3::M::c3@34:29 in=n3::M::c3@35:45
+37:49-37:50  nns  'M' -> M@37:17 in=n3::use@37:34
+37:64-37:65  type  'K' -> n3::K@32:8 in=n3::use@37:34 routes=ord(n3@31:11->n3::K@32:8)
+37:61-37:63  nns  'c3' -> (dependent) q=37:49 in=n3::use@37:34 dep-lookup=type-member
+37:61-37:63  nns  'c3' -> n3::M<int>::c3@34:29 spec=n3::use<n3::M<int>>@37:34
+37:70-37:71  expr  'n' -> (dependent) q=37:61 in=n3::use@37:34 dep-lookup=type-member
+37:70-37:71  expr  'n' -> n3::M<int>::c3<n3::K *>::n@35:76 spec=n3::use<n3::M<int>>@37:34
+38:19-38:20  template  'M' -> n3::M@33:27 in=static_assert@38:1 routes=ord(n3@31:11->n3::M@33:27)
+38:15-38:18  expr  'use' -> n3::use<M<int>>@37:34 found=n3::use@37:34 in=static_assert@38:1 adl-ns= routes=ord(n3@31:11->n3::use@37:34)
+46:32-46:33  nns  'T' -> T@46:19 in=n4::M::c3@46:45
+46:35-46:36  expr  'k' -> (dependent) q=46:32 in=n4::M::c3@46:45 dep-lookup=type-member
+46:35-46:36  expr  'k' -> n4::K::k@43:34 spec=n4::M<int>::c3@46:45
+46:35-46:36  expr  'k' -> n4::K::k@43:34 key=sat:n4::M<int>::c3@46:45@46:45<n4::K> unsatisfied
+46:48-46:49  type  'T' -> T@46:19 in=n4::M::c3@46:45
+46:45-46:47  spec-target  'c3' -> n4::M::c3@45:29 in=n4::M::c3@46:45
+48:49-48:50  nns  'M' -> M@48:17 in=n4::use@48:34
+48:64-48:65  type  'K' -> n4::K@43:8 in=n4::use@48:34 routes=ord(n4@42:11->n4::K@43:8)
+48:61-48:63  nns  'c3' -> (dependent) q=48:49 in=n4::use@48:34 dep-lookup=type-member
+48:61-48:63  nns  'c3' -> n4::M<int>::c3@45:29 spec=n4::use<n4::M<int>>@48:34
+48:70-48:71  expr  'n' -> (dependent) q=48:61 in=n4::use@48:34 dep-lookup=type-member
+48:70-48:71  expr  'n' -> n4::M<int>::c3<n4::K *>::n@45:55 spec=n4::use<n4::M<int>>@48:34
+49:19-49:20  template  'M' -> n4::M@44:27 in=static_assert@49:1 routes=ord(n4@42:11->n4::M@44:27)
+49:15-49:18  expr  'use' -> n4::use<M<int>>@48:34 found=n4::use@48:34 in=static_assert@49:1 adl-ns= routes=ord(n4@42:11->n4::use@48:34)
+55:38-55:39  type  'A' -> A@54:17 in=n5::O2::W@55:54
+56:31-56:32  type  'U' -> U@56:19 in=n5::O2::W@56:29
+56:29-56:30  spec-target  'W' -> n5::O2::W@55:54 in=n5::O2::W@56:29
+58:52-58:53  type  'T' -> T@58:17 in=n5::By::type@58:78
+58:49-58:51  nns  'O2' -> n5::O2@54:27 in=n5::By::type@58:78 routes=ord(n5@53:11->n5::O2@54:27)
+58:65-58:66  nns  'W' -> (dependent) q=58:49 in=n5::By::type@58:78 dep-lookup=type-member
+58:65-58:66  nns  'W' -> n5::O2<long>::W@55:54 spec=n5::By<long>@58:27
+58:73-58:77  type  'type' -> (dependent) q=58:65 in=n5::By::type@58:78 dep-lookup=type-member
+58:73-58:77  type  'type' -> n5::O2<long>::W<int>::type@55:71 spec=n5::By<long>@58:27
+59:1-59:3  template  'By' -> n5::By@58:27 in=n5::b1@59:10 routes=ord(n5@53:11->n5::By@58:27)
+60:52-60:53  type  'T' -> T@60:17 in=n5::Ex::type@60:84
+60:49-60:51  nns  'O2' -> n5::O2@54:27 in=n5::Ex::type@60:84 routes=ord(n5@53:11->n5::O2@54:27)
+60:65-60:66  nns  'W' -> (dependent) q=60:49 in=n5::Ex::type@60:84 dep-lookup=type-member
+60:65-60:66  nns  'W' -> n5::O2<char>::W@55:54 spec=n5::Ex<char>@60:27
+60:65-60:66  nns  'W' -> n5::O2<long>::W@55:54 spec=n5::Ex<long>@60:27
+60:79-60:83  type  'type' -> (dependent) q=60:65 in=n5::Ex::type@60:84 dep-lookup=type-member
+60:79-60:83  type  'type' -> n5::O2<char>::W<int>::type@56:55 spec=n5::Ex<char>@60:27
+60:79-60:83  type  'type' -> n5::O2<long>::W<int, true>::type@56:55 spec=n5::Ex<long>@60:27
+61:1-61:3  template  'Ex' -> n5::Ex@60:27 in=n5::b2@61:10 routes=ord(n5@53:11->n5::Ex@60:27)
+62:1-62:3  template  'Ex' -> n5::Ex@60:27 in=n5::b3@62:10 routes=ord(n5@53:11->n5::Ex@60:27)
+64:32-64:33  type  'A' -> A@63:17 in=n5::O3::W@64:42
+65:31-65:32  type  'U' -> U@65:19 in=n5::O3::W@65:29
+65:29-65:30  spec-target  'W' -> n5::O3::W@64:42 in=n5::O3::W@65:29
+67:52-67:53  type  'T' -> T@67:17 in=n5::Ty::type@67:78
+67:49-67:51  nns  'O3' -> n5::O3@63:27 in=n5::Ty::type@67:78 routes=ord(n5@53:11->n5::O3@63:27)
+67:65-67:66  nns  'W' -> (dependent) q=67:49 in=n5::Ty::type@67:78 dep-lookup=type-member
+67:65-67:66  nns  'W' -> n5::O3<char>::W@64:42 spec=n5::Ty<char>@67:27
+67:65-67:66  nns  'W' -> n5::O3<long>::W@64:42 spec=n5::Ty<long>@67:27
+67:73-67:77  type  'type' -> (dependent) q=67:65 in=n5::Ty::type@67:78 dep-lookup=type-member
+67:73-67:77  type  'type' -> n5::O3<char>::W<int>::type@65:55 spec=n5::Ty<char>@67:27
+67:73-67:77  type  'type' -> n5::O3<long>::W<int>::type@64:59 spec=n5::Ty<long>@67:27
+68:1-68:3  template  'Ty' -> n5::Ty@67:27 in=n5::b4@68:10 routes=ord(n5@53:11->n5::Ty@67:27)
+69:1-69:3  template  'Ty' -> n5::Ty@67:27 in=n5::b5@69:10 routes=ord(n5@53:11->n5::Ty@67:27)
+76:31-76:32  type  'F' -> n6::F@74:8 in=n6::F::R@76:29 how=injected
+76:33-76:34  type  'A' -> A@76:19 in=(anonymous)@76:34
+76:29-76:30  spec-target  'R' -> n6::F::R@75:29 in=n6::F::R@76:29
+78:48-78:49  nns  'G' -> G@78:17 in=n6::Q::type@78:76
+78:62-78:63  type  'G' -> G@78:17 in=n6::Q::type@78:76
+78:60-78:61  nns  'R' -> (dependent) q=78:48 in=n6::Q::type@78:76 dep-lookup=type-member
+78:60-78:61  nns  'R' -> n6::F::R@75:29 spec=n6::Q<n6::F>@78:27
+78:71-78:75  type  'type' -> (dependent) q=78:60 in=n6::Q::type@78:76 dep-lookup=type-member
+78:71-78:75  type  'type' -> n6::F::R<n6::F (int)>::type@76:51 spec=n6::Q<n6::F>@78:27
+79:3-79:4  type  'F' -> n6::F@74:8 in=n6::v@79:12 routes=ord(n6@73:11->n6::F@74:8)
+79:1-79:2  nns  'Q' -> n6::Q@78:27 in=n6::v@79:12 routes=ord(n6@73:11->n6::Q@78:27)
+79:7-79:11  type  'type' -> n6::Q<n6::F>::type@78:76 q=79:1 in=n6::v@79:12
+87:31-87:32  type  'U' -> U@87:19 in=n7::C::X@87:29
+87:50-87:51  nns  'U' -> U@87:19 in=n7::C::X@87:29
+87:53-87:54  type  't' -> (dependent) q=87:50 in=n7::C::X@87:29 dep-lookup=type-member
+87:53-87:54  type  't' -> (unresolved) key=partial:n7::C<int>::X@87:29<int, void> failed
+87:34-87:40  template  'void_t' -> n7::void_t@84:27 in=n7::C::X@87:29 routes=ord(n7@83:11->n7::void_t@84:27)
+87:29-87:30  spec-target  'X' -> n7::C::X@86:43 in=n7::C::X@87:29
+89:50-89:51  type  'T' -> T@89:17 in=n7::A@89:35
+89:48-89:49  nns  'C' -> n7::C@85:27 in=n7::A@89:35 routes=ord(n7@83:11->n7::C@85:27)
+89:65-89:66  type  'U' -> U@89:26 in=n7::A@89:35
+89:63-89:64  template  'X' -> (dependent) q=89:48 in=n7::A@89:35 dep-lookup=type-member
+89:63-89:64  template  'X' -> n7::C<int>::X@86:43 spec=n7::A@89:35
+89:63-89:64  template  'X' -> n7::C<int>::X@86:43 key=alias:n7::A@89:35<int, int>
+90:19-90:20  nns  'A' -> n7::A@89:35 in=n7::a@90:15 routes=ord(n7@83:11->n7::A@89:35)
+90:32-90:33  expr  'v' -> n7::C<int>::X<int>::v@86:68 q=90:19 in=n7::a@90:15
+91:19-91:20  nns  'C' -> n7::C@85:27 in=n7::b@91:15 routes=ord(n7@83:11->n7::C@85:27)
+91:27-91:28  nns  'X' -> n7::C<int>::X@86:43 q=91:19 in=n7::b@91:15
+91:35-91:36  expr  'v' -> n7::C<int>::X<int>::v@86:68 q=91:27 in=n7::b@91:15
+92:38-92:39  nns  'C' -> n7::C@85:27 in=n7::c@92:34 routes=ord(n7@83:11->n7::C@85:27)
+92:48-92:49  type  'U' -> U@92:17 in=n7::c@92:34
+92:46-92:47  nns  'X' -> n7::C<int>::X@86:43 q=92:38 in=n7::c@92:34
+92:52-92:53  expr  'v' -> (dependent) q=92:46 in=n7::c@92:34 dep-lookup=type-member
+92:52-92:53  expr  'v' -> n7::C<int>::X<int>::v@86:68 spec=n7::c<int>@92:34
+93:16-93:17  expr  'c' -> n7::c@92:34 found=n7::c@92:34 in=n7::x@93:12 routes=ord(n7@83:11->n7::c@92:34)
+100:32-100:33  type  'U' -> U@100:19 in=n8::O::in@100:29
+100:50-100:51  nns  'U' -> U@100:19 in=n8::O::in@100:29
+100:53-100:55  expr  'na' -> (dependent) q=100:50 in=n8::O::in@100:29 dep-lookup=type-member
+100:53-100:55  expr  'na' -> (unresolved) key=partial:n8::O<int>::in@100:29<int, void> failed
+100:53-100:55  expr  'na' -> n8::S::na@104:33 key=partial:n8::O<n8::S>::in@100:29<n8::S, void>
+100:29-100:31  spec-target  'in' -> n8::O::in@99:43 in=n8::O::in@100:29
+102:49-102:50  type  'T' -> T@102:17 in=n8::f@102:34
+102:47-102:48  nns  'O' -> n8::O@98:27 in=n8::f@102:34 routes=ord(n8@97:11->n8::O@98:27)
+102:65-102:66  type  'T' -> T@102:17 in=n8::f@102:34
+102:62-102:64  nns  'in' -> (dependent) q=102:47 in=n8::f@102:34 dep-lookup=type-member
+102:62-102:64  nns  'in' -> n8::O<int>::in@99:43 spec=n8::f<int>@102:34
+102:62-102:64  nns  'in' -> n8::O<n8::S>::in@99:43 spec=n8::f<n8::S>@102:34
+102:69-102:70  expr  'v' -> (dependent) q=102:62 in=n8::f@102:34 dep-lookup=type-member
+102:69-102:70  expr  'v' -> n8::O<int>::in<int>::v@99:69 spec=n8::f<int>@102:34
+102:69-102:70  expr  'v' -> n8::O<n8::S>::in<n8::S>::v@100:81 spec=n8::f<n8::S>@102:34
+103:19-103:20  expr  'f' -> n8::f<int>@102:34 found=n8::f@102:34 in=n8::x@103:15 adl-ns= routes=ord(n8@97:11->n8::f@102:34)
+105:21-105:22  type  'S' -> n8::S@104:8 in=n8::y@105:15 routes=ord(n8@97:11->n8::S@104:8)
+105:19-105:20  expr  'f' -> n8::f<S>@102:34 found=n8::f@102:34 in=n8::y@105:15 adl-ns= routes=ord(n8@97:11->n8::f@102:34)
+117:33-117:34  type  'U' -> U@117:21 in=n9::Base::N::X@117:31
+117:31-117:32  spec-target  'X' -> n9::Base::N::X@116:46 in=n9::Base::N::X@117:31
+120:14-120:18  base  'Base' -> n9::Base@114:8 in=n9::Obj@120:8 routes=ord(n9@110:11->n9::Base@114:8)
+120:20-120:24  nns  'Base' -> n9::Base@114:8 in=n9::Obj@120:8 routes=ord(n9@110:11->n9::Base@114:8)
+120:26-120:27  nns  'N' -> n9::Base::N@115:10 q=120:20 in=n9::Obj@120:8
+120:29-120:30  base  'X' -> n9::Base::N::X@116:46 q=120:26 in=n9::Obj@120:8
+121:26-121:27  type  'T' -> T@121:17 in=t@121:28
+122:33-122:34  expr  't' -> t@121:28 in=n9::g(type-parameter-0-0)::(lambda)::operator()@122:12 would-be-dep
+122:35-122:36  nns  'N' -> n9::N@111:8 in=n9::g(type-parameter-0-0)::(lambda)::operator()@122:12
+122:35-122:36  nns  'N' -> n9::Base::N@115:10 spec=n9::g(Obj)::(lambda)::operator()<int>@122:12
+122:58-122:59  expr  'u' -> u@122:21 in=n9::g(type-parameter-0-0)::(lambda)::operator()@122:12
+122:47-122:48  nns  'X' -> n9::N::X@112:44 q=122:35 in=n9::g(type-parameter-0-0)::(lambda)::operator()@122:12
+122:63-122:64  member  'f' -> (dependent) q=122:47 in=n9::g(type-parameter-0-0)::(lambda)::operator()@122:12 dep-lookup=type-member
+122:63-122:64  member  'f' -> n9::Base::N::X<int>::f@117:48 spec=n9::g(Obj)::(lambda)::operator()<int>@122:12
+123:10-123:11  expr  'l' -> n9::l@122:8 in=n9::g@121:24
+123:11-123:12  operator  '(' -> (dependent) close=123:13 in=n9::g@121:24 search=operator():per-instantiation(member,conversions)
+123:11-123:12  operator  '(' -> n9::g(Obj)::(lambda)::operator()<int>@122:12 found=n9::g(Obj)::(lambda)::operator()@122:12 spec=n9::g<n9::Obj>@121:24 how=member routes=none search=operator():member+conversions
+125:9-125:10  expr  'g' -> n9::g<Obj>@121:24 found=n9::g@121:24 in=n9::v@125:5 how=both adl-ns=n9@110:11 adl-cls=n9::Obj@120:8,n9::Base@114:8,n9::Base::N::X@117:31 adl-bring=n9@110:11<-n9::Obj@120:8,n9::Base@114:8,n9::Base::N::X@117:31 routes=ord(n9@110:11->n9::g@121:24),adl-ns(n9@110:11->n9::g@121:24)
+125:11-125:14  type  'Obj' -> n9::Obj@120:8 in=n9::v@125:5 routes=ord(n9@110:11->n9::Obj@120:8)
+keys  key=alias:n7::A@89:35<int, int> rows=1 unaccounted=0 cert=1
+keys  key=alias:n7::A@89:35<int, int> place=written:nns@90:19
+keys  key=alias:n7::A@89:35<int, int> made=spec:89:63-89:64 template 'X' -> n7::C<int>::X@86:43 spec=n7::A@89:35
+keys  key=alias:n7::A@89:35<int, int> root[0]=typename C<int>::template X<int>
+keys  key=partial:n1::O2<char>::W@13:29<int, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:n1::O2<char>::W@13:29<int, true> place=spec-entry:nns@15:65 in=n1::By<char>@15:27
+keys  key=partial:n1::O2<char>::W@13:29<int, true> place=unplaced reason=unrecorded-selection
+keys  key=partial:n1::O2<char>::W@13:29<int, true> root[0]=int
+keys  key=partial:n1::O2<char>::W@13:29<int, true> root[1]=true
+keys  key=partial:n2::C<int>::X@24:29<int, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:n2::C<int>::X@24:29<int, void> fail=sema_nested_name_spec_non_tag at=24:53
+keys  key=partial:n2::C<int>::X@24:29<int, void> place=spec-entry:nns@26:64 in=n2::all<int, int>@26:43
+keys  key=partial:n2::C<int>::X@24:29<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:n2::C<int>::X@24:29<int, void> root[0]=int
+keys  key=partial:n2::C<int>::X@24:29<int, void> root[1]=failed
+keys  key=partial:n3::M<int>::c3@35:45<n3::K *> rows=0 unaccounted=0 cert=1
+keys  key=partial:n3::M<int>::c3@35:45<n3::K *> delegation=sat:n3::M<int>::c3@35:45@35:45<n3::K>
+keys  key=partial:n3::M<int>::c3@35:45<n3::K *> place=spec-entry:nns@37:61 in=n3::use<n3::M<int>>@37:34
+keys  key=partial:n3::M<int>::c3@35:45<n3::K *> place=unplaced reason=unrecorded-selection
+keys  key=partial:n3::M<int>::c3@35:45<n3::K *> root[0]=n3::K *
+keys  key=partial:n4::M<int>::c3@46:45<n4::K *> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:n4::M<int>::c3@46:45<n4::K *> fail=constraint
+keys  key=partial:n4::M<int>::c3@46:45<n4::K *> delegation=sat:n4::M<int>::c3@46:45@46:45<n4::K>
+keys  key=partial:n4::M<int>::c3@46:45<n4::K *> place=spec-entry:nns@48:61 in=n4::use<n4::M<int>>@48:34
+keys  key=partial:n4::M<int>::c3@46:45<n4::K *> place=unplaced reason=unrecorded-selection
+keys  key=partial:n4::M<int>::c3@46:45<n4::K *> root[0]=n4::K *
+keys  key=partial:n5::O2<char>::W@56:29<int, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:n5::O2<char>::W@56:29<int, true> place=spec-entry:nns@60:65 in=n5::Ex<char>@60:27
+keys  key=partial:n5::O2<char>::W@56:29<int, true> place=unplaced reason=unrecorded-selection
+keys  key=partial:n5::O2<char>::W@56:29<int, true> root[0]=int
+keys  key=partial:n5::O2<char>::W@56:29<int, true> root[1]=true
+keys  key=partial:n5::O2<long>::W@56:29<int, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:n5::O2<long>::W@56:29<int, true> place=spec-entry:nns@60:65 in=n5::Ex<long>@60:27
+keys  key=partial:n5::O2<long>::W@56:29<int, true> place=unplaced reason=unrecorded-selection
+keys  key=partial:n5::O2<long>::W@56:29<int, true> root[0]=int
+keys  key=partial:n5::O2<long>::W@56:29<int, true> root[1]=true
+keys  key=partial:n5::O3<char>::W@65:29<int, char> rows=0 unaccounted=0 cert=1
+keys  key=partial:n5::O3<char>::W@65:29<int, char> place=spec-entry:nns@67:65 in=n5::Ty<char>@67:27
+keys  key=partial:n5::O3<char>::W@65:29<int, char> place=unplaced reason=unrecorded-selection
+keys  key=partial:n5::O3<char>::W@65:29<int, char> root[0]=int
+keys  key=partial:n5::O3<char>::W@65:29<int, char> root[1]=char
+keys  key=partial:n6::F::R@76:29<n6::F (int)> rows=0 unaccounted=0 cert=1
+keys  key=partial:n6::F::R@76:29<n6::F (int)> place=spec-entry:nns@78:60 in=n6::Q<n6::F>@78:27
+keys  key=partial:n6::F::R@76:29<n6::F (int)> place=unplaced reason=unrecorded-selection
+keys  key=partial:n6::F::R@76:29<n6::F (int)> root[0]=F (int)
+keys  key=partial:n7::C<int>::X@87:29<int, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:n7::C<int>::X@87:29<int, void> fail=sema_nested_name_spec_non_tag at=87:53
+keys  key=partial:n7::C<int>::X@87:29<int, void> place=spec-entry:nns@92:46 in=n7::c<int>@92:34
+keys  key=partial:n7::C<int>::X@87:29<int, void> place=written:nns@90:19
+keys  key=partial:n7::C<int>::X@87:29<int, void> place=written:nns@91:27
+keys  key=partial:n7::C<int>::X@87:29<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:n7::C<int>::X@87:29<int, void> root[0]=int
+keys  key=partial:n7::C<int>::X@87:29<int, void> root[1]=failed
+keys  key=partial:n8::O<int>::in@100:29<int, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:n8::O<int>::in@100:29<int, void> fail=sema_nested_name_spec_non_tag at=100:53
+keys  key=partial:n8::O<int>::in@100:29<int, void> place=spec-entry:nns@102:62 in=n8::f<int>@102:34
+keys  key=partial:n8::O<int>::in@100:29<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:n8::O<int>::in@100:29<int, void> root[0]=int
+keys  key=partial:n8::O<int>::in@100:29<int, void> root[1]=failed
+keys  key=partial:n8::O<n8::S>::in@100:29<n8::S, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:n8::O<n8::S>::in@100:29<n8::S, void> place=spec-entry:nns@102:62 in=n8::f<n8::S>@102:34
+keys  key=partial:n8::O<n8::S>::in@100:29<n8::S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:n8::O<n8::S>::in@100:29<n8::S, void> root[0]=n8::S
+keys  key=partial:n8::O<n8::S>::in@100:29<n8::S, void> root[1]=decltype((void)S::na)
+keys  key=partial:n9::Base::N::X@117:31<int, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:n9::Base::N::X@117:31<int, true> place=spec-entry:nns@122:47 in=n9::g(Obj)::(lambda)::operator()<int>@122:12
+keys  key=partial:n9::Base::N::X@117:31<int, true> place=written:base@120:29
+keys  key=partial:n9::Base::N::X@117:31<int, true> place=written:type@125:11
+keys  key=partial:n9::Base::N::X@117:31<int, true> place=unplaced reason=unrecorded-selection
+keys  key=partial:n9::Base::N::X@117:31<int, true> root[0]=int
+keys  key=partial:n9::Base::N::X@117:31<int, true> root[1]=true
+keys  key=sat:n3::M<int>::c3@35:45@35:45<n3::K> rows=1 unaccounted=0 cert=1
+keys  key=sat:n3::M<int>::c3@35:45@35:45<n3::K> place=spec-entry:nns@37:61 in=n3::use<n3::M<int>>@37:34
+keys  key=sat:n3::M<int>::c3@35:45@35:45<n3::K> made=spec:35:35-35:36 expr 'k' -> n3::K::k@32:34 spec=n3::M<int>::c3@35:45
+keys  key=sat:n3::M<int>::c3@35:45@35:45<n3::K> root[0]=n3::K::k
+keys  key=sat:n4::M<int>::c3@46:45@46:45<n4::K> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:n4::M<int>::c3@46:45@46:45<n4::K> place=spec-entry:nns@48:61 in=n4::use<n4::M<int>>@48:34
+keys  key=sat:n4::M<int>::c3@46:45@46:45<n4::K> made=spec:46:35-46:36 expr 'k' -> n4::K::k@43:34 spec=n4::M<int>::c3@46:45
+keys  key=sat:n4::M<int>::c3@46:45@46:45<n4::K> root[0]=n4::K::k
+token-less  12:44  builtin-conversion -> (builtin) in=n1::O2::W@12:54 how=builtin
+token-less  55:44  builtin-conversion -> (builtin) in=n5::O2::W@55:54 how=builtin

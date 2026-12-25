@@ -20,7 +20,7 @@ cargo xtask test [options] [paths...]
 | `--no-gcc` | Drop the GCC comparisons only. |
 | `--meta-header` | The header-differential mode: the reflection tests compile against GCC 16.1's real `<meta>` instead of kiln's `tests/support/kiln_meta.h` (see "Header-differential mode"). Needs kiln as the compiler under test and a GCC oracle whose install prefix can be found (a usage error, exit 2, otherwise). |
 | `--debug-sweep` | The debug-info sweep: compile each positive test with and without `-g` instead of checking its expectations (see "Debug-info sweep"). Not with `--meta-header` (usage error). |
-| `--written-ref-keys-sweep` | Written-reference keys sweep (kiln only, WP-4804, WP-4812, WP-4827, WP-4834, WP-4910): compile every non-preprocessor conformance test (well-formed, `compile-fail`, `verify`, `as-header-unit`, prebuilt modules, header units, PCHs, and non-foreign `unit:` translation units; `clang-unit:` files are skipped) with `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` (plus `-ferror-limit=0` on `compile-fail` and error-expecting `verify` tests) and `KILN_VERIFY_WRITTEN_REFS=1`; any crash, hang, ICE, panic, duplicate substitution-key header, or `kiln internal check failed` fails (and any compile error fails on well-formed tests). On every swept test, also rebuild all prebuilt producers (header units, modules in dependency order, and any `pch:`) and compile the consumer and every non-foreign `unit:` TU with keys off in a separate scratch subdirectory (`keys-off/` vs `keys-on/`) so keys-off never reuses keys-on BMIs or PCHs, and fail if exit status or the parsed diagnostic sequence (warnings, errors, notes, count, locations, and text, including multiplicity and order) differs on any producer, consumer, or `unit:` TU. Module, header-unit, and `import std` tests receive at least a 300s compile timeout. Place-incomplete counts are checked by the "Keys-sweep ratchet". No oracle runs; not with another variant (usage error). |
+| `--written-ref-keys-sweep` | Written-reference keys sweep (kiln only, WP-4804, WP-4812, WP-4827, WP-4834, WP-4910): compile every non-preprocessor conformance test (well-formed, `compile-fail`, `verify`, `as-header-unit`, prebuilt modules, header units, PCHs, and non-foreign `unit:` translation units; `clang-unit:` files are skipped) with `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` (plus `-ferror-limit=0` on `compile-fail` and error-expecting `verify` tests) and `KILN_VERIFY_WRITTEN_REFS=1`; any crash, hang, ICE, panic, duplicate substitution-key header, or `kiln internal check failed` fails (and any compile error fails on well-formed tests). On every swept test, also rebuild all prebuilt producers (header units, modules in dependency order, and any `pch:`) and compile the consumer and every non-foreign `unit:` TU with keys off in a separate scratch subdirectory (`keys-off/` vs `keys-on/`) so keys-off never reuses keys-on BMIs or PCHs, and fail if exit status or the parsed diagnostic sequence (warnings, errors, notes, count, locations, and text, including multiplicity and order) differs on any producer, consumer, or `unit:` TU. Module, header-unit, and `import std` tests receive at least a 300s compile timeout. Place-incomplete counts are checked by the "Keys-sweep ratchet". No oracle runs: every command gets `-fclang-compat=N` of `KILN_ORACLE` ("Oracle", WP-6250). Not with another variant (usage error). |
 | `--bmi-kind 1\|2` | The module-file kind variant: only the tests with `module:` or `header-unit:` lines, every one two-step, with kiln writing kind-`N` module files (see "Module-file kinds"). Needs kiln as the compiler (otherwise a usage error). WP-985. |
 | `--bmi-image` | With `--bmi-kind 2` (implied when no kind is given; with `--bmi-kind 1` a usage error): kiln's module-file builds and its importing compiles also get `-fkiln-bmi-image`, so units that qualify are imported through the declaration image (see "Module-file kinds"). WP-1048. |
 | `--pch-diff replay\|snapshot` | The PCH differential: each test that opens with `#include`s is compiled again with a PCH of them, and the two results are compared instead of the test's expectations (see "PCH differential"). Needs kiln as the compiler (otherwise a usage error); no oracle runs; not with another variant (usage error). WP-1036; `snapshot` WP-1383/WP-1395; `load` and `check` retired with the declaration image (WP-1397). |
@@ -30,7 +30,7 @@ cargo xtask test [options] [paths...]
 | `--external <dir>` | Instead of the corpus, the never-crash run of a directory outside the repository (see "External corpora"). |
 | `--filter <substr>` | Keep only tests whose name (repo-relative path) contains `<substr>`. |
 | `--shard K/N` | Run only shard `K` of `N` (`1 <= K <= N`, else a usage error): of the sorted test list (after `--filter`), test `i` (0-based) runs iff `i % N == K - 1`. Round-robin, so a slow directory is spread over every shard, and shards `1..N` of one `N` are exactly the unsharded run, each test in one shard. A shard of a list shorter than `N` may be empty, which is not an error (an empty selection before sharding still is). The run's first line says `(shard K/N of M)`. Not with `--external` (usage error). `ci --shard` passes it to both corpus runs (WP-692, "CI"). |
-| `--update` | Rewrite existing pp and ast `.expected` goldens with the actual output; with `--written-ref-keys-sweep`, record the host architecture's per-test ceilings (and, after an unsharded, unfiltered run without failures, its suite ceilings) instead of checking them ("Keys-sweep ratchet"). |
+| `--update` | Rewrite existing pp and ast `.expected` goldens with the actual output; with `--written-ref-keys-sweep`, record the host architecture's per-test ceilings (and, after an unsharded, unfiltered run without failures, its suite ceilings) instead of checking them, at level 22 only ("Keys-sweep ratchet"). |
 | `--pp-compare tokens\|text` | Override every pp test's `pp-compare:` directive (see "pp comparison"). |
 | `--report-parity <file>` | After the run, write a parity table into `<file>` (see "Parity report"). A relative path is relative to the repo root. |
 | `-j, --jobs <N>` | Parallel tests. Default `min(available CPUs, 8)`, capped at the test count. Under an inherited jobserver an upper bound (see "Jobserver"). |
@@ -360,7 +360,14 @@ the requirement (`requires: clang>=22` under oracle 19 runs kiln at 22,
 `clang<22` under oracle 22 runs it at 19; `runner::compat_for`), so kiln's predefined macros and `__has_*` answers
 are the oracle's (spec/pp.md "clang compatibility level"; WP-263). A test's
 own `args: -fclang-compat=N` comes later and wins. Without an oracle
-(`--no-oracle`, or a kiln oracle) kiln runs at its default level.
+(`--no-oracle`, or a kiln oracle) kiln runs at its default level, 22, except
+under `--written-ref-keys-sweep` (WP-6250): the sweep runs no oracle, and
+every command of it (the consumer, and each module, header-unit, PCH and
+`unit:` compile, with keys on and off) gets `-fclang-compat=N` for the
+release N of `KILN_ORACLE`. A test whose `requires: clang>=X` / `clang<X`
+excludes N is a SKIP there, so no swept test needs another level. The other
+modes without an oracle (`--debug-sweep`, `--pch-diff`, `--meta-header`)
+pass no level and run at 22 whatever `KILN_ORACLE` says.
 
 **Oracle crash retry.** A clang oracle can crash nondeterministically (an
 address-dependent clang 19 bug, docs/VALIDATION.md "known oracle defects";
@@ -467,6 +474,76 @@ version, and the summary counts the comparisons ("Output"), so a log
 shows whether the oracle ran. `tests/conformance/meta.reflection.ci/`
 holds the `oracle: gcc` tests that need nothing past the reflection on
 `main` when CI first ran GCC (WP-502).
+
+### Missing toolchains
+
+A unit or integration test that needs a toolchain, header set or tool the
+host lacks ends early, and `cargo test` counts it as passed. So that this
+cannot go unseen (WP-6065):
+
+- **The test says so.** It prints `skipped: <test>: <reason>`, one line for
+  each reason, through `crates/kiln_driver/tests/toolchain/mod.rs`, which
+  the tests of `kiln_pp`, `kiln_parse`, `kiln_oven` and `kiln_driver`
+  include. The line is written to the standard error handle, which `cargo
+  test`'s capture does not cover, so it is in the log although the test
+  passes.
+- **Under the group's variable, set to exactly `1`, the test fails** and
+  names what it needs. `KILN_REQUIRE_GCC=1` covers GCC 16.1 and libstdc++'s
+  headers, `KILN_REQUIRE_LLVM=1` the LLVM tools and libc++.
+
+This holds for the tests that use the helper: those of GCC 16.1 and of
+clang's search list (named below), `using_decl.rs`,
+`real_libstdcxx_iterator_and_type_traits` (which fails under `CI` too),
+`libstdcxx_visibility_attributes_allow_using_namespace_std` (its libstdc++
+part), `stdlib_rows_from_the_macros` and `library_rows_agree_across_units` of
+`mason_meta.rs` (each for both libraries),
+`libcxx_enum_fact_keys_distinguish_representation_from_convertibility` and
+`libstdcxx_enum_completeness_and_comparison_keys_stay_certified`. The others
+are under "The LLVM tools" and "Other header-set tests" below.
+
+The compiler these tests take is the one `KILN_GCC` names, or `g++-16` on
+`PATH` when `KILN_GCC` is unset or blank, as for the GCC oracle. GCC 16.1's
+`<meta>` is the one below that compiler's installation prefix, else below
+`.toolchain/gcc-16.1.0-image/usr/local` in the checkout or a directory above
+it. The header decides, not the compiler's version: `KILN_GCC` may name an
+older GCC or a wrapper script. The tests are `round_trip_meta`,
+`continue_meta`, `reflection_prefix`, `snapshot_round_trip_meta`,
+`wp4790_real_meta_const_eval_row_is_unplaced` and
+`gcc16_meta_names_match_the_header`. The eight link tests of
+`reflection_mangling.rs` need the compiler itself: one whose
+`-dumpfullversion` is not 16.1.x, or that does not run, counts as missing,
+whatever its file name. A test that parses the host's libstdc++ takes
+clang's search list from `resource/include-paths/`; where that list has no
+libstdc++ directory (x86_64), the directories of the host's newest GCC with
+headers are added.
+
+**The LLVM tools.** Several hundred tests compare with a clang or LLVM tool
+and end early without it, many of them silently. They are not checked one by
+one: with `KILN_REQUIRE_LLVM=1`, `cargo xtask ci` with the `unit` step exits 2
+before running anything when a program or file of `UNIT_TOOLS` and
+`UNIT_FILES` (`xtask/src/oracle.rs`) is missing, and names all that are: the
+clang and LLVM 19 and 22 tools, `nm`, `c++`, `gcc-14`, `cpp-14`, `python3`,
+libc++ 19 with its `std` module and libstdc++ 14. A test that needs another
+tool adds it there. **This covers `cargo xtask ci` only: a direct `cargo
+test` on a machine without the tools still skips those tests.**
+
+**Other header-set tests.** Some tests that compile an installed libstdc++ or
+libc++ do not use the helper: without the headers they leave that part out,
+silently or with a message that the capture hides, under either variable too.
+They are in `decl_digest.rs`, `designator_lookup.rs`,
+`elaborated_lexical_lists.rs`, `mason_context.rs`, `mason_defs.rs`,
+`ns_requal/wp5580.rs`, `pp_record_carry.rs` and
+`src/requal/landing/decay/friends.rs` of `kiln_driver` and in
+`mason_def_hash.rs` of `kiln_codegen`; `libstdcxx_map_insert_hint_pair_ctor_ir`
+of `codegen.rs` ends early when the libstdc++ lacks the function it reads.
+Only the check of `UNIT_FILES` above holds them, that is `cargo xtask ci`
+with `KILN_REQUIRE_LLVM=1`.
+
+**Exceptions**, which GitHub CI skips, each with its line:
+`coverage_mapping_end_to_end` needs compiler-rt's profile runtime
+(`libclang-rt-19-dev`), and `differential_against_clang_scan_deps` needs
+`clang-scan-deps-19` or `-22` (`clang-tools-N`) and an unversioned
+`clang++`; the unit jobs install neither.
 
 ### GCC as the compiler under test
 
@@ -642,13 +719,16 @@ sweep, below, is part of it.)
 `--written-ref-keys-sweep` also counts the non-proving place-incomplete
 keys of every swept well-formed test (`-fkiln-dump-written-ref-census`;
 the `unswept:*` reasons and `unrecorded-selection`, spec/ast.md §18.14.12)
-and prints the run's totals as `written-ref-keys-sweep census (files=N):
-...`. Those counts may only fall. `cargo xtask ci` runs this sweep over all
+and prints the run's totals as `written-ref-keys-sweep census (files=N,
+level=L): ...`, L being the clang compatibility level of the run ("Oracle").
+Those counts may only fall. `cargo xtask ci` runs this sweep over all
 of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
 `--shard`, in six shards on GitHub. The run fails (WP-4790, WP-4965):
 
-- in any run, on an `unplaced` key, on a `misheaded` key (WP-5067) or on an
-  `unswept:*` reason the harness does not know;
+- in any run, whatever its paths and its level, on an `unplaced` key, on a
+  `misheaded` key (WP-5067), an `unswept:*` reason the harness does not know,
+  or an `unswept:type-head` or `unswept:ambient` key (no keys-sweep section
+  lists these two);
 - in a run of tests under `tests/conformance` (sharded, filtered or not):
   on a total above the host architecture's ceiling in
   `tests/written_refs_census/unswept-ratchet.txt` (the section
@@ -687,7 +767,7 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
   `x86_64`, a sharded run checks each shard's totals against the
   `x86_64` suite ceilings only, so a rise inside one shard can still pass
   there. The hosted aarch64 shards catch it unless it is x86_64-only: a
-  test gated to x86_64 (24 tests carry `requires: target-x86_64`), or a
+  test gated to x86_64 (26 tests carry `requires: target-x86_64`), or a
   count that depends on the architecture. Those are covered only by the
   `x86_64` suite ceilings, which only an unsharded, unfiltered x86_64 run
   checks in full;
@@ -699,6 +779,18 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
   at all; a sharded or filtered run that swept nothing is not. So an
   unsharded local `cargo xtask ci` on a host without GCC 16 (`KILN_GCC`)
   fails here, on the listed tests that need `%{gcc_toolchain}`.
+
+**The ceilings are counts at level 22** (WP-6250). A run at another level
+(`KILN_ORACLE=19`) applies none of them, neither the suite's nor a test's,
+and does not ask that every listed test was swept. Whatever its paths, it
+prints `written-ref-keys-sweep ratchet: the ceilings are level 22 counts;
+not applied at level 19` and the census as usual, and still fails on what
+must be 0 at any level: the keys and reasons of the first item above,
+cyclic or dead nested places, unattributed operand rows, and naming-audit
+misses. An unsharded, unfiltered run of the whole
+directory that swept no test fails too. `--update` with the sweep at
+another level than 22 is an error (exit 2) before any test runs: it would
+write that level's counts over the ceilings.
 
 `--update` with the sweep records instead of failing: it rewrites the
 host architecture's section of the per-test file for the tests the run
@@ -1291,6 +1383,12 @@ before a release candidate, and after a change to header-heavy Sema paths.
 | Suite | Contents | Cost |
 |---|---|---|
 | `tests/header-guard/` | the libc++ header no-crash guard: one `expect: no-crash` test per libc++ header, in `libcxx/`, `libcxx/experimental/` and `libcxx-c/` (the pp corpus's directories, minus `sysroot/`), each with `-stdlib=libc++ -ferror-limit=0` and `mem<=2048` | 131 tests, about 75 s at `-j 2` (debug kiln, 2026-11): over the ~60 s budget for `ci` |
+| `tests/header-use/` | programs that use libstdc++'s public headers in the GNU dialect (`-std=gnu++23 -fPIC`): `expect: run` tests with the output of g++ 13 (WP-5911; its `README.md`) | 146 tests, about 340 s of CPU time, the oracle's compiles included (release kiln, measured under load, libstdc++ 14, 2026-12); a debug kiln compiles them about 13 times as slowly |
+
+`tests/header-use/` is written by hand. Run it with a release kiln
+(`--compiler <kiln++>`): compiling is nearly all of its time. A name on the
+command line runs with the suites, so for `tests/header-use/` alone use
+`cargo xtask test tests/header-use`.
 
 `cargo xtask gen-pp-corpus --no-crash` generates the guard. It uses the
 pp generator's header enumeration and exclusions and accepts `--std`,
@@ -1861,7 +1959,7 @@ prevent that, so the harness makes the failure honest and cheap:
   `Child`, pipe or `File` is kept in a long-lived collection (the live
   table holds pids only); every descriptor xtask opens is close-on-exec
   (Rust's `std` opens them so), so a child inherits only its three standard
-  streams. The jobserver is the fifo form (`MAKEFLAGS` names a path that a
+  streams. The jobserver is the `fifo:` form (`MAKEFLAGS` names a path that a
   client opens itself, "Jobserver"), so no descriptor is handed down to
   children either.
 
@@ -2032,9 +2130,26 @@ make **jobserver client** (`xtask/src/jobs.rs`), like the cargo and rustc
 it runs alongside:
 
 - **What is honoured.** `MAKEFLAGS` containing `--jobserver-auth=fifo:<path>`
-  (make 4.4's fifo style; the last such word wins). `scripts/env.sh` exports
-  it when the host pool is live. The fifo is opened read+write; a token is
+  (make 4.4's style; the last such word wins). `scripts/env.sh` exports
+  it when the host pool is live. The path is opened read+write; a token is
   one byte read from it, and the same byte is written back on release.
+- **What the path may be (WP-5979).** One of two forms, both spelt `fifo:`
+  in `MAKEFLAGS`:
+  - a **fifo**: one pool that every client reads from and writes to;
+  - a **terminal device** (`/dev/pts/N`), which a managed job server gives
+    each build so that it can tell a taken token from a returned one: what a
+    client writes back reaches the server only, and the server alone puts
+    tokens in. xtask opens it with `O_NOCTTY`, so it never becomes xtask's
+    controlling terminal, and accepts it only in **raw mode**: no echo, no
+    line mode, no signal characters, no translation (nor a doubled 0xff,
+    `parmrk`), `min` 1 and `time` 0.
+    With echo a byte written back could also be read again, a token out of
+    nothing; and a terminal in another mode is somebody's session. `std` has
+    no call for the terminal modes, so the `stty` program prints them, on
+    the opened descriptor; a terminal whose mode cannot be read is refused.
+    This is checked once, when the path is opened.
+  - Anything else (a regular file, a directory, `/dev/null`, ...) is refused
+    with a warning that names the type found, see "Fallback".
 - **Scope.** Every child started through `util::process` (`run`,
   `run_with_input`, `run_measured`) holds one token for its whole lifetime:
   each compiler, oracle and test-binary process of `cargo xtask test`, each
@@ -2044,17 +2159,58 @@ it runs alongside:
   measured wall clock start once the token is held. Helper invocations of
   `git` and `cargo` are not counted (cargo is a client itself).
 - **The implicit token.** As with make, the xtask process owns one token
-  that is not in the pool: one child may run without reading the fifo;
+  that is not in the pool: one child may run without reading the path;
   each further concurrent child needs a pool byte. So N concurrent xtask
   processes on a pool of P tokens run at most P + N children.
 - **`-j`** stays the number of worker threads, so it is an upper bound on
   in-flight children; the pool can only lower the effective parallelism.
 - **Release.** Tokens are released by `Drop`: on a normal exit, an error
   return, a worker panic, and a child killed by the memory cap or a timeout.
-- **Signals (WP-157, WP-163, WP-434, WP-1436).** xtask catches **SIGINT and SIGTERM** on a
+- **The end of the process (WP-5979).** One helper thread reads tokens for
+  the workers that wait. A worker that waits also takes the implicit token
+  when that comes free first, so the helper can be reading for nobody. Before
+  WP-5979 the process could end between that read and the write that returns
+  its byte, and the token was gone. `jobs::finish` wraps every command of
+  `main`: once the command has returned or panicked, the helper begins no
+  further read, and xtask ends only when one in flight has returned its byte.
+  - **The helper blocks in `read` on both forms.** With looks now and then,
+    clients that block would take every token first. A terminal device is
+    shared too: cargo and xtask can wait on it in one run.
+  - **How long xtask waits for an open read**, on both forms, from the moment
+    it has given everything back: up to 2 s for a helper that is awake, 50 ms
+    for one that looks asleep, and 200 ms where the system does not say. Linux
+    says it in `/proc/self/task/<tid>`: `syscall` names the read and the state
+    in `stat` is `S`. So an empty pool delays the end by 50 ms, once per
+    process, and an end without an open read is not delayed.
+  - The 50 ms are there because "looks asleep" does not prove that the helper
+    gets no token. The server of a terminal device can give out again the one
+    that xtask just gave back, and another client of a fifo can give one back.
+    A reader can also take its byte and then sleep again inside `read` (on
+    ext4, for the fifo's access time). That sleep should show as state `D`,
+    but this has not been measured (`xtask/fixtures/fifo-reader-state.c`
+    looks for it). If it can show as `S`, a token is lost only when the file
+    system holds the helper up for more than those 50 ms.
+  - **A small window stays open on both forms:** a token can come in between
+    that check and the end of the process, and the sleeping read then takes it.
+    Closing it needs a read that can be cancelled, which `std` does not have.
+    A managed job server takes the slot back when the run it served ends. On a
+    fifo of one's own the token is gone until `cargo xtask jobserver refill`.
+  - The unit test binary of xtask is a client too, and does not end through
+    `jobs::finish`.
+- **Signals (WP-157, WP-163, WP-434, WP-1436, WP-6078).** xtask catches
+  **SIGINT, SIGTERM and SIGHUP** on a
   dedicated thread (the `signal-hook` crate), with or without a pool. The
   thread starts with the first child. The handler's `unsafe` stays inside
-  that dependency, so xtask remains `forbid(unsafe_code)`. On either signal:
+  that dependency, so xtask remains `forbid(unsafe_code)`.
+
+  SIGHUP is left alone when xtask was started with it ignored, as `nohup`
+  does: the run has to outlive its terminal. xtask reads that from the line
+  `SigIgn` of `/proc/self/status` before it installs the handler. On a system
+  without that file it does not catch SIGHUP, because it cannot tell. A hang-up
+  then ends xtask at once, if it was not started with the signal ignored, and
+  the tokens it held are lost, as they were everywhere before WP-6078.
+
+  On one of these signals:
   1. **The children die first.** Every child started through
      `util::process` (`run`, `run_with_input`, `run_measured`) is in a
      table from spawn to reap, and each is the leader of its own process
@@ -2077,12 +2233,12 @@ it runs alongside:
      - From then on, every new spawn fails with `Interrupted`, so a worker
        that sees its test die cannot start the next one.
   2. Every pool byte the process still holds (by live tokens, or already
-     read for waiting workers) is written back to the fifo. This happens
+     read for waiting workers) is written back to the path. This happens
      only after step 1, so an orphan never runs on a returned token. Tokens
      whose children were reaped in step 1 went back through their normal
      `Drop`. The jobserver helper thread reads no more bytes from then on;
      a read it had in flight puts its byte straight back, and the cleanup
-     waits up to 200 ms for that before going on.
+     waits for that as at a normal end (see "The end of the process").
   3. Later token drops return nothing, and new acquisitions are free. Each
      token is therefore returned exactly once.
   4. stderr says `xtask: signal N: killed K child process(es)` and `xtask:
@@ -2102,7 +2258,7 @@ it runs alongside:
     on: every live child group then gets `SIGKILL`, the held tokens are
     returned, and stderr says `xtask: signal N: cleanup still running after
     15.0s; exiting anyway`;
-  - **at once on a second SIGINT or SIGTERM** that arrives 0.5 s or more
+  - **at once on a second one of these signals** that arrives 0.5 s or more
     after the first (one within 0.5 s is the same interruption delivered
     twice: `timeout(1)` signals its child and then its process group):
     every live child group gets `SIGKILL`, the held tokens are returned,
@@ -2134,12 +2290,17 @@ it runs alongside:
 - **SIGKILL cannot be handled.** No process can catch it, so `kill -9`
   (including the kernel OOM killer), or any other fatal signal xtask does
   not catch, loses the tokens xtask held, as it would for make and cargo.
-  Restore the pool with `cargo xtask jobserver refill`.
+  Restore a fifo's pool with `cargo xtask jobserver refill`. A managed job
+  server takes the missing tokens back itself once the build it served ends.
 - **`cargo xtask jobserver status|refill [--fifo <path>] [--jobs <n>]`.**
-  - The fifo is `MAKEFLAGS`' `fifo:` path, else `$KILN_JOBSERVER_FIFO`,
+  - The path is `MAKEFLAGS`' `fifo:` path, else `$KILN_JOBSERVER_FIFO`,
     else `/run/kiln/jobserver.fifo`.
   - `<n>` is `$KILN_JOBS`, else 20, as for `scripts/jobserver.sh`.
-  - Both open the fifo read+write with `O_NONBLOCK`. They count the idle
+  - On a terminal device neither reads or writes: `refill` fails, because the
+    pool belongs to the managed job server, and `status` says which form it
+    found and does not count (a read would take the tokens). A fifo does not
+    show who owns it, so do not refill one that a server manages.
+  - Both open a fifo read+write with `O_NONBLOCK`. They count the idle
     tokens by reading until `EWOULDBLOCK` and write the same bytes back.
   - `refill` also writes `+` bytes up to `<n>` idle tokens. It is only
     correct while no client holds tokens (nothing building or testing):
@@ -2150,11 +2311,46 @@ it runs alongside:
     platforms both fail with an error.
 - **Fallback.** With no `MAKEFLAGS`, the descriptor forms
   (`--jobserver-auth=R,W`, `--jobserver-fds=R,W`, which need inherited
-  descriptors), a path that is not a fifo or cannot be opened (a warning
-  is printed), or a later fifo I/O error (warning; acquisition becomes
-  free), `-j` alone bounds the parallelism exactly as without a jobserver.
+  descriptors), or a path that is neither form or cannot be opened (a warning
+  is printed), `-j` alone bounds the parallelism exactly as without a
+  jobserver.
+- **A job server that goes away later (WP-5979)** does not free the
+  parallelism. When a read or a write fails, xtask warns once and goes on
+  with the implicit token only: workers that wait, and later ones, take turns
+  with it, one child at a time. Children that already run keep their tokens until they
+  end. A terminal device whose server has closed it gives such a read error
+  (end of file, or EIO for a read that was waiting); a fifo opened read+write
+  never does in practice, and the rule is the same.
+  `scripts/neon-intrinsic-census.py` does the same.
+- **A killed `scripts/neon-intrinsic-census.py` (WP-6078)** gives its tokens
+  back on the same three signals, with the same rule for `nohup`, and ends with
+  status 1. Its workers wait in `read` themselves, so several reads can be open
+  at the end, and each can take a token that the end has just written back.
+  Before WP-6078 the process ended at once and those tokens were gone. Now a
+  worker that gets a token after the signal writes it back and stops, and the
+  process waits for the open reads by the limits of "The end of the process". A
+  write that blocks ends the process after 5 s (SIGALRM).
+  - **What still runs.** A worker stops at its next `acquire` or `release`. A
+    probe holds one token for all its compilers: up to four clang tries for
+    each set of immediate arguments, then one kiln run. So, until the process
+    ends, a probe that holds a token can still start the compilers it has left.
+    The compilers that run are not stopped. They go on without a token and can
+    outlive the script (WP-6129).
+  - **A token can still be lost,** and not only in the small window that "The
+    end of the process" names. The limits count from the moment the script has
+    given its tokens back, and a token that a worker writes back later does not
+    start them again. With several workers in `read`, and a server that answers
+    late, the process can end while such a token is on its way (WP-6129).
 - The run header names the pool: `N jobs (jobserver fifo:<path>)`
-  (`xtask libcxx`: `(-j N, jobserver fifo:<path>)`).
+  (`xtask libcxx`: `(-j N, jobserver fifo:<path>)`), with `terminal:<path>`
+  for a terminal device.
+- **The scripts** follow the same rule. `scripts/env.sh` takes either form
+  from `$KILN_JOBSERVER_FIFO`; without that variable, a terminal device that
+  `MAKEFLAGS` names already stays, as the shell then runs under a managed
+  job server. `scripts/oss/oss-build.sh` adds its own `-j` only when
+  `MAKEFLAGS` names neither form. Both check that the path is a terminal,
+  not its mode, as make and cargo do. `scripts/neon-intrinsic-census.py` is
+  a client itself and checks the mode.
 
 ### Heavy test serialization
 
@@ -2415,6 +2611,18 @@ to every kiln++ it runs, so `KILN_VERIFY_SUBST_FAILED=1 cargo xtask test
 violation shows as an unexpected error. It is a diagnosis tool, not a CI
 step (WP-3281).
 
+## The held-variable check
+
+Every kiln++ the harness runs, a `--pch-diff` producer and an `--external`
+case included, has `KILN_VERIFY_HELD_VARS=1` in its environment
+(`runner::verify_held_vars`; WP-5619): at the end of a unit without errors kiln checks
+spec/ast.md §5.1 "Held variables" (every initialized block-scope variable
+is declared by a statement; nothing names a variable that sema made and
+no statement declares) and reports each violation as an error `kiln
+internal check failed (KILN_VERIFY_HELD_VARS): ...`, which fails the test
+as an unexpected error. So the corpus steps of CI are the check's lane.
+`KILN_VERIFY_HELD_VARS=0 cargo xtask test` runs without it.
+
 ## The ODR oracle
 
 `scripts/mason/odr_oracle.py` (WP-1581; Python 3 standard library only;
@@ -2625,7 +2833,9 @@ then the corpus runs, all over the default paths (`tests/c`, `tests/conformance`
 `clang++-N` (N from `KILN_ORACLE`, default 22; "Oracle toolchain"), the
 default GCC oracle ("GCC oracle") and the
 default `--mem-limit` (8192 MiB). A bad `KILN_ORACLE` fails `ci` (exit 2)
-before step 0, and so does `KILN_REQUIRE_GCC=1` without a usable GCC. All run even
+before step 0, and so do `KILN_REQUIRE_GCC=1` without a usable GCC and, with
+the `unit` step, `KILN_REQUIRE_LLVM=1` without the unit tests' tools ("Missing
+toolchains"). All run even
 if the first fails, so one cannot hide the other:
 
 3. **clang self-check**: `cargo xtask test --compiler clang++-N` (printed
@@ -2703,7 +2913,8 @@ step) selects among `lints` (step 0 and fmt and clippy), `unit` (`cargo
 test --workspace`, or under `--oracle-only` the `ORACLE_TESTS` targets),
 `self-check` (run 3; step 2's build is not needed for it) and `kiln` (step
 2 and run 4); an unknown name is a usage error. The bad-`KILN_ORACLE` and
-`KILN_REQUIRE_GCC` checks run in every invocation. An unselected step
+`KILN_REQUIRE_GCC` checks run in every invocation, the `KILN_REQUIRE_LLVM`
+one with the `unit` step. An unselected step
 prints `xtask ci: <step>: skipped (--step)`, and an unselected corpus run
 reports `corpus (<run>): skipped (--step)`, which passes like a `--quick`
 skip; `ci_corpus_passes` judges the runs that ran. `--shard K/N` is passed
@@ -2765,7 +2976,8 @@ detection, plus GCC 16.1 in `/usr/local` as the GCC oracle), with
 `clang-19 llvm-19 lld-19 libc++-19-dev libc++abi-19-dev` installed,
 `KILN_REQUIRE_LLVM=1`, `KILN_GCC=/usr/local/bin/g++`,
 `KILN_REQUIRE_GCC=1`, `KILN_REQUIRE_DEBUGGERS=1` and
-`KILN_REQUIRE_SANITIZER_RUNTIME=1`, so no capability skip happens there
+`KILN_REQUIRE_SANITIZER_RUNTIME=1`, so no capability skip happens there but
+the two of "Missing toolchains"
 (docs/VALIDATION.md "GitHub Actions", WP-226, WP-502, WP-816, WP-1034):
 a test whose capability is missing is an ERROR, not a SKIP. The corpus
 jobs install compiler-rt for both clangs (`libclang-rt-19-dev
@@ -2823,10 +3035,11 @@ fails, when the log holds no call, or when:
   allows itself and everything below it, also in its canonical form):
   the target directory (test scratch directories, `xdg-cache`, the
   run's `TMPDIR`), `/dev/null`, `/proc/self`, `/proc/thread-self`, the
-  jobserver FIFO a `--jobserver-auth=fifo:<path>` in `MAKEFLAGS` or
-  `CARGO_MAKEFLAGS` names (opened read-write for tokens, written
-  nothing to; a development machine's pool), and each `--allow`
-  (relative to the root). Read-only opens and failed writes pass.
+  job server's path (a fifo or a terminal device) that a
+  `--jobserver-auth=fifo:<path>` in `MAKEFLAGS` or `CARGO_MAKEFLAGS` names
+  (opened read-write for tokens, written nothing to; a development
+  machine's pool), and each `--allow` (relative to the root). Read-only
+  opens and failed writes pass.
 
 The job builds first (`cargo build -p kiln_driver -p xtask`), so cargo's
 writes to `$CARGO_HOME` are not traced, then traces
@@ -3343,6 +3556,13 @@ or infrastructure error. Parse errors name their line.
   rejected; a missing section keeps the `unplaced` and unknown-reason
   gates) and `unswept_ratchet_enforces_ceilings_unlisted_and_zero_removal`
   for the suite ceilings.
+- The level of the keys sweep (WP-6250), in tests.rs:
+  `written_ref_keys_sweep_passes_its_level_to_every_command` (the command
+  lines of a fake kiln at levels 19 and 22),
+  `keys_sweep_ceilings_apply_at_level_22_only`,
+  `keys_sweep_gates_apply_to_every_path_and_level`,
+  `keys_sweep_run_prints_its_level` (the census line of a whole run) and
+  `keys_sweep_update_is_refused_at_another_level`.
 - `module:` / `min-oracle:` (WP-405): `module_and_min_oracle_directives`
   (directives.rs) and the `xtask/fixtures/basic` fixtures
   `pass-module.cpp` (two chained units precompiled by clang),
@@ -3377,6 +3597,30 @@ or infrastructure error. Parse errors name their line.
   within pool + implicit token with every byte returned
   (`bounds_concurrency_by_pool_plus_implicit`), a freed implicit token
   wakes a waiter, and a panicking holder returns its token.
+- `xtask/src/jobs/terminal_tests.rs` (WP-5979): the same client over a
+  terminal device. A helper, `xtask/fixtures/terminal-job-server.py`, holds
+  the server's side of a pseudo-terminal pair and hands out distinct bytes,
+  so a byte that no client had read, one written twice or one kept is seen.
+  Also: a hang-up (one child at a time afterwards), a terminal in its default mode, each setting of
+  raw mode, the other file types, `refill` and `status`, and an xtask that
+  leads a session. Without `python3` these tests fail, unless
+  `KILN_XTASK_NO_TERMINAL_TESTS` is set, which leaves them out; CI does not
+  set it.
+- `xtask/src/jobs/census_tests.rs` (WP-5979, WP-6078): the client of
+  `scripts/neon-intrinsic-census.py`, loaded as a module: a hang-up, each
+  setting of raw mode, and the script killed while its workers wait, while one
+  has just read a token or gives one back, and while a compiler ends. The pool
+  must be whole afterwards.
+- `xtask/src/jobs/exit_tests.rs` (WP-5979, "Jobserver", The end of the
+  process): each test re-executes the test binary as a probe whose helper has
+  read a token that nobody waits for, and holds it (`KILN_XTASK_TEST_HOLD`,
+  which only the test build reads) until the end of the process has begun and
+  the test says so. The command returns or panics. The token must be back once
+  the process is gone, over a fifo and over a terminal device. Also: SIGTERM
+  during that wait, a hang-up (one warning, also with a dead or a full
+  stderr), a token that another client of a fifo gives back or that a terminal
+  device's server gives out again, and an empty pool, which must not delay the
+  end by more than the 50 ms.
 - `xtask/src/jobs/signal_tests.rs` (WP-1436, "Jobserver", Signals): each
   test re-executes the test binary as a probe with a 4-token fifo and `sh`
   stub children in one phase, sends the signal, and asserts the probe died
@@ -3385,10 +3629,14 @@ or infrastructure error. Parse errors name their line.
   `sigterm_while_building_with_stderr_reader_gone` (the WP-1436 hang),
   `sigterm_during_ci_step`, `sigint_during_ci_step_with_stderr_reader_gone`,
   `sigterm_while_tests_run`, `sigint_while_tests_run_with_stderr_reader_gone`,
-  `sigterm_between_spawns`, `second_signal_exits_at_once` (a step ignoring
+  `sigterm_between_spawns`, `sighup_while_tests_run`,
+  `sighup_while_building_with_stderr_reader_gone`,
+  `a_run_under_nohup_goes_on_after_sighup`, `second_signal_exits_at_once` (a step ignoring
   SIGTERM, 60 s limits) and `stuck_cleanup_is_bounded` (the same with a 1 s
-  bound). The limits come from `KILN_XTASK_TEST_SIGNAL_MS`, which only the
-  test build reads. About 1 s in all.
+  bound), and `a_command_that_returns_leaves_the_tokens_to_the_cleanup`. The
+  limits come from `KILN_XTASK_TEST_SIGNAL_MS`, which only the
+  test build reads. `terminal_*` repeats five of them over a terminal
+  device. About 2 s in all.
 - `xtask/src/gen_pp.rs`: the generator's options, and idempotent generation
   over a fake header tree.
 - `xtask/src/test/tests.rs`:

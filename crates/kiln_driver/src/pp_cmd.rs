@@ -23,6 +23,7 @@ use kiln_source::{FileId, Loc, Overlay, SourceManager, Span};
 
 use crate::args::Args;
 use crate::deps::{DepCallbacks, DepList, on_search_event};
+use crate::gcc_selection::GccSelection;
 use crate::toolchain::{LangStd, SystemIncludes, Toolchain};
 use crate::{SharedWriter, make_engine, time};
 
@@ -67,6 +68,9 @@ pub(crate) struct PpInputs {
     pub main: MainInput,
     /// The predefines buffer (`<built-in>`).
     pub predefines: String,
+    /// The digest of the data file it was made from
+    /// ([`Job::predefines_and_data`]).
+    pub predefines_data: String,
 }
 
 /// The record of skipped groups and file-written macro invocations
@@ -193,6 +197,14 @@ impl Job<'_> {
     /// The predefines buffer (`<built-in>`) of this job; `None` after
     /// reporting an error.
     pub(crate) fn predefines(&self, engine: &DiagEngine<'_>) -> Option<String> {
+        self.predefines_and_data(engine).map(|(text, _)| text)
+    }
+
+    /// [`Self::predefines`] and the digest of the data file they were made
+    /// from (`resource/predefines/<triple>.<std>.txt`), as read here: a
+    /// module file records it (`bmi::FINGERPRINT_PREDEFINES`), because the
+    /// resource directory can be another one at every run.
+    fn predefines_and_data(&self, engine: &DiagEngine<'_>) -> Option<(String, String)> {
         let path = self.toolchain.predefines_path(&self.std);
         let base = match std::fs::read_to_string(&path) {
             Ok(b) => b,
@@ -273,7 +285,9 @@ impl Job<'_> {
             let at = text.find("# 1 \"<command line>\"").unwrap_or(text.len());
             text.insert_str(at, "#define __ASSEMBLER__ 1\n");
         }
-        Some(text)
+        let mut data = crate::module_cache::Fnv128::new();
+        data.write(base.as_bytes());
+        Some((text, data.hex()))
     }
 
     fn pp_options(&self, predefines: String) -> PpOptions {
@@ -559,18 +573,21 @@ impl Job<'_> {
         sm.set_source_path_style(self.args.source_path_style);
         sm.set_work_dir(self.args.work_dir.clone());
         let main = self.load_main(sm, engine);
-        let predefines = self.predefines(engine);
-        Some(PpInputs { skipped: None, list, main: main?, predefines: predefines? })
+        let predefines = self.predefines_and_data(engine);
+        let (main, (predefines, predefines_data)) = (main?, predefines?);
+        Some(PpInputs { skipped: None, list, main, predefines, predefines_data })
     }
 
     /// The module options of a compile that imports (spec/modules.md §2,
     /// §11.6): the module files named on the command line, the prebuilt
     /// paths, libc++'s module directory and the `std` module cache
     /// (§11.12; `cache_key` is the predefines and the search list).
-    /// `None` after reporting an error.
+    /// `predefines_data` is [`PpInputs::predefines_data`]. `None` after
+    /// reporting an error.
     fn module_options(
         &self,
         engine: &DiagEngine<'_>,
+        predefines_data: String,
         cache_key: Option<&(String, String)>,
     ) -> Option<kiln_pp::ModuleOptions> {
         let a = self.args;
@@ -581,7 +598,8 @@ impl Job<'_> {
             module_files.push((nameless_module_name(path, &a.fs_path(path), engine)?, path.into()));
         }
         let header_unit = a.header_unit_main.is_some();
-        let fingerprint = self.fingerprint();
+        let mut fingerprint = self.fingerprint();
+        fingerprint.push((bmi::FINGERPRINT_PREDEFINES.to_owned(), predefines_data));
         let std_cache = cache_key.and_then(|(predefines, search)| {
             crate::module_cache::for_job(self, predefines, search, &fingerprint)
         });
@@ -604,6 +622,7 @@ impl Job<'_> {
             text: false,
             header_unit: None,
             image: a.bmi_image,
+            build: crate::version::build_field().to_owned(),
             image_version: Some(kiln_sema::MODULE_IMAGE_VERSION),
             no_unit_record: false,
         })
@@ -755,7 +774,7 @@ impl Job<'_> {
         hooks: Option<&crate::front_end::PpHooks>,
     ) -> Option<(Preprocessor<'a, 'd>, Option<SharedDeps>, MainInput)> {
         let a = self.args;
-        let PpInputs { skipped, list, main, predefines } = inputs;
+        let PpInputs { skipped, list, main, predefines, predefines_data } = inputs;
         // The module cache's key takes the predefines and the search list
         // (spec/modules.md §11.12); `-E`/`-M` import nothing.
         let cache_key = staged.then(|| (predefines.clone(), list.verbose_text()));
@@ -824,7 +843,7 @@ impl Job<'_> {
         let capsule = matches!(main, MainInput::Capsule(_));
         let cxx20 = self.std.cplusplus && self.std.lex >= kiln_lex::Std::Cxx20;
         if staged && (capsule || cxx20) {
-            let mut mo = self.module_options(engine, cache_key.as_ref())?;
+            let mut mo = self.module_options(engine, predefines_data, cache_key.as_ref())?;
             // A header-unit build's key (spec/modules.md §11.6).
             if a.header_unit_main.is_some()
                 && let Some(f) = main.file()
@@ -932,7 +951,11 @@ impl Job<'_> {
             ("reflection-mangling", format!("-fkiln-reflection-mangling={mangling}")),
             ("clang-compat", format!("-fclang-compat={}", p.clang_compat.major())),
         ];
-        fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+        // Only a module file built with this testing option has the field.
+        let omitted = a
+            .omit_completion_places
+            .then(|| ("completion-places", "-fkiln-omit-completion-places-for-testing".to_owned()));
+        fields.into_iter().chain(omitted).map(|(k, v)| (k.to_owned(), v)).collect()
     }
 
     /// Where this job's module file goes (spec/modules.md §11.6):
@@ -1220,6 +1243,7 @@ impl Job<'_> {
                 interner: &interner,
                 engine: &engine,
                 target: &target,
+                gcc: GccSelection::of(self.args, self.toolchain),
                 lang: &self.std,
                 asm: self.asm,
                 main,
