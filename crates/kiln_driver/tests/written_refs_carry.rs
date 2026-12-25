@@ -21637,3 +21637,100 @@ fn a_miss_from_a_module_image_is_justified_beside_a_failed_key() {
         }
     }
 }
+
+/// A member access's qualifier that names a typedef of the object's class
+/// (`x.X::get()`, [basic.lookup.qual.general]/2-3) beside another use of the
+/// name (WP-6280, spec/ast.md 18.14.12): the partial specialization's key has
+/// one answer, with a place at each use, whether the class is included,
+/// precompiled, or imported, and whether its producer ran the verifier
+/// (`KILN_VERIFY_WRITTEN_REFS=1`; the dump always runs it). The place at the
+/// access was put at the nearest other use instead.
+#[test]
+fn wp6280_member_qualifier_places_have_one_answer_by_every_route() {
+    let class = "\
+template <class T, class U> struct H;
+template <class T> struct H<T, int> { void get() {} };
+template <class T> struct B : H<T, int> {
+  using X = H<T, int>;
+  void s(B &x) { X::get(); x.X::get(); }
+};
+";
+    let inst = "template struct B<char>;\n";
+    let dir = scratch("wp6280-member-qualifier");
+    let write = |n: &str, s: String| std::fs::write(dir.join(n), s).unwrap();
+    // The class starts on line 2 and the consumer's text on line 2 of every
+    // file, so that positions compare without the file's name.
+    let key_lines = |dump: &str| -> Vec<String> {
+        let mut v: Vec<String> = dump
+            .lines()
+            .filter(|l| l.starts_with("keys  key=partial:H@"))
+            .map(|l| {
+                ["h.h:", "m.cppm:", "use.cpp:", "import.cpp:", "header.cpp:"]
+                    .iter()
+                    .fold(l.to_owned(), |l, f| l.replace(f, ""))
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    // The explicit instantiation in the consumer, then in the producer.
+    for (producer, consumer) in [("", inst), (inst, "B<char> *p;\n")] {
+        write("h.h", format!("#pragma once\n{class}{producer}"));
+        write("m.cppm", format!("export module m; export {{\n{class}{producer}}}\n"));
+        write("use.cpp", format!("\n{consumer}"));
+        write("import.cpp", format!("import m;\n{consumer}"));
+        write("header.cpp", format!("import \"h.h\";\n{consumer}"));
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let run = |verify: bool, args: &[&str]| -> Out {
+                let mut c = Command::new(kilnpp());
+                c.args(["-std=c++20", compat, "-fkiln-written-ref-keys"]).args(args);
+                c.current_dir(&dir).env("KILN_SNAP_TIMING", "1").stdin(Stdio::null());
+                if verify {
+                    c.env("KILN_VERIFY_WRITTEN_REFS", "1");
+                } else {
+                    c.env_remove("KILN_VERIFY_WRITTEN_REFS");
+                }
+                let o = c.output().unwrap();
+                let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+                assert_eq!(o.status.code(), Some(0), "{compat} {verify} {args:?}:\n{stderr}");
+                Out { code: 0, stdout: String::from_utf8_lossy(&o.stdout).into_owned(), stderr }
+            };
+            let dump = |args: &[&str]| {
+                run(
+                    false,
+                    &[&["-fsyntax-only", "-v", "-fkiln-dump-written-refs"][..], args].concat(),
+                )
+            };
+            let want = key_lines(&dump(&["-include", "h.h", "use.cpp"]).stdout);
+            for line in [
+                " rows=0 unaccounted=0 cert=1",
+                " place=spec-entry:nns@6:18 in=B<char>::s@6:8",
+                " place=spec-entry:nns@6:30 in=B<char>::s@6:8",
+            ] {
+                assert!(want.iter().any(|l| l.ends_with(line)), "{compat} {line}: {want:#?}");
+            }
+            for verify in [false, true] {
+                run(verify, &["-x", "c++-header", "h.h", "-o", "h.pch"]);
+                let pch = dump(&["-include-pch", "h.pch", "use.cpp"]);
+                assert_eq!(key_lines(&pch.stdout), want, "{compat} pch, verify={verify}");
+                for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+                    let at = format!("{compat} {image}, verify={verify}");
+                    run(verify, &[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+                    let named = dump(&[image, "-fmodule-file=m=m.pcm", "import.cpp"]);
+                    assert_eq!(key_lines(&named.stdout), want, "module, {at}");
+                    // An explicit instantiation in the unit keeps it out of
+                    // the image; the import then reads the unit's text.
+                    assert_eq!(
+                        named.stderr.contains("imported 'm' from its declaration image"),
+                        image == "-fkiln-bmi-image" && producer.is_empty(),
+                        "{at}: {}",
+                        named.stderr
+                    );
+                    run(verify, &[image, "-fmodule-header=user", "h.h", "-o", "hu.pcm"]);
+                    let header = dump(&[image, "-fmodule-file=hu.pcm", "header.cpp"]);
+                    assert_eq!(key_lines(&header.stdout), want, "header unit, {at}");
+                }
+            }
+        }
+    }
+}

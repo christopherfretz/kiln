@@ -572,6 +572,16 @@ impl Sema<'_, '_> {
                                         .then_some(f)
                                 });
                             let n = self.nns_component(None, ctx, spelled);
+                            // `act_on_nested_name_component` returns with this
+                            // result, so its own note does not run.
+                            if self
+                                .ast
+                                .types
+                                .nns_flags(n)
+                                .intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                            {
+                                self.note_written_loc(WrittenKey::Nns(n), loc);
+                            }
                             (ctx, n)
                         },
                     );

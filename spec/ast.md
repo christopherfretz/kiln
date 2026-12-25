@@ -24062,7 +24062,13 @@ special-member, type-trait, and partial-specialization match attempts:
     `PatternNode` entries (`pattern_heads`) and dependent NNS component token
     locations (`Templates::nns_component_locs`) across PCH and BMI so
     replayed `Spec` / `SpecEntry` performers carry the exact pattern head
-    `Loc` without reading from any row. For dependent operator entries
+    `Loc` without reading from any row. A dependent component's own token is
+    also in the written-occurrence table (`Templates::written_locs`), from which
+    a member access's performer reads its head: the occurrence nearest to the
+    access. So every route that builds a component notes it, also the one for a
+    first component found in the object's class (`x.X::get()`,
+    `Sema::member_qualifier_first`; WP-6280). Without that note the head was
+    that of the nearest other use of `X`. For dependent operator entries
     (`PatternNode::Oper(e, slot)`), `push_written_dependent_oper` records the
     written operator token's start location in `pattern_heads` at parse time
     (including dependent calls, subscripts, `->`, unary/binary operators, and
