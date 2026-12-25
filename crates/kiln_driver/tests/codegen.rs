@@ -2231,6 +2231,8 @@ fn codegen_flags_classes() {
         &["-fstrict-overflow"],
         &["-fno-delete-null-pointer-checks"],
         &["-fdelete-null-pointer-checks"],
+        &["-ffinite-loops"],
+        &["-fno-finite-loops"],
         &["-foptimize-sibling-calls"],
         &["-fno-optimize-sibling-calls"],
         &["-falign-functions=0"],

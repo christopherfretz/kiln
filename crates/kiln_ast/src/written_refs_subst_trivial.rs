@@ -335,8 +335,12 @@ fn names_unclosed(ast: &Ast, e: ExprId) -> bool {
         ExprKind::DeclRefExpr => {
             let d = ex.decl(e);
             matches!(ast.decls.get(d).kind(), DeclKind::EnumConstant | DeclKind::Var)
-                && written_outside_templates(ast, d)
-                && !closed::constant_closed(ast, d)
+                && match in_a_template(ast, d) {
+                    Some(true) => false,
+                    Some(false) => !closed::constant_closed(ast, d),
+                    // Too deep to tell.
+                    None => true,
+                }
         }
         _ => false,
     }
@@ -629,18 +633,25 @@ fn type_known(ast: &Ast, mut t: QualType) -> Known {
 }
 
 /// Whether neither `d` nor a declaration around it is a template's pattern,
-/// a specialization or a member of one.
-fn written_outside_templates(ast: &Ast, mut d: DeclId) -> bool {
+/// a specialization or a member of one. Not proven for a `d` that is nested
+/// too deep to tell.
+fn written_outside_templates(ast: &Ast, d: DeclId) -> bool {
+    in_a_template(ast, d) == Some(false)
+}
+
+/// Whether `d` or a declaration around it is a template's pattern, a
+/// specialization or a member of one; `None` when `d` is nested too deep.
+fn in_a_template(ast: &Ast, mut d: DeclId) -> Option<bool> {
     for _ in 0..64 {
         if ast.templ_link(d) != TemplLink::NONE || ast.instantiated_from(d).is_some() {
-            return false;
+            return Some(true);
         }
         match ast.decls.get(d).ctx() {
             Some(up) if up != d => d = up,
-            _ => return true,
+            _ => return Some(false),
         }
     }
-    false
+    None
 }
 
 /// What the answer of a type trait is read from.

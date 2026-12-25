@@ -1177,14 +1177,58 @@ impl WrittenRefs {
     /// initialisation; [`trivial::constraints_can_select`]): it leaves no
     /// region entry. The check of an implicit deduction guide is never
     /// trivial ([`Self::checks_implicit_guide`]).
+    ///
+    /// What a constraint can select depends on what its types are at that
+    /// time. A completed check has its answer from when it was made
+    /// ([`Self::note_judged_check`]).
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         if Self::checks_implicit_guide(ast, d) {
             return false;
         }
         self.region_without_lookup(ast, d).is_some_and(|target| {
             d.kind != SubstKind::Satisfaction
+                || self.is_judged_check(d)
                 || !trivial::constraints_can_select(ast, target, d, trivial::Named::Selects)
         })
+    }
+
+    /// Records that the constraint check of `template` (a first
+    /// declaration) with the canonical `args` was completed, satisfied or
+    /// not, and can select nothing without a token
+    /// ([`Self::selects_without_token`]). It keeps that answer for every
+    /// later reader: a declaration that follows it (a default argument, a
+    /// reflection) had no part in it (§18.14.4, WP-6214). Noted for a check
+    /// that gave no key because it was provably trivial
+    /// ([`Self::is_delegation_trivial`]), and for one whose key a
+    /// declaration image could not carry, which the importer makes again:
+    /// an entry alone does not say that its check is trivial. Nothing when
+    /// keys are off.
+    pub fn note_judged_check(&mut self, template: DeclId, args: ArgListId) {
+        if self.subst_keys_on() {
+            let at = self.subst.judged_checks.len() as u32;
+            self.subst.judged_checks.entry((template, args)).or_insert(at);
+        }
+    }
+
+    /// Whether check `d` is one of [`Self::note_judged_check`].
+    pub fn is_judged_check(&self, d: SubstDelegation) -> bool {
+        d.kind == SubstKind::Satisfaction
+            && self.subst.judged_checks.contains_key(&(d.template, d.args))
+    }
+
+    /// Whether an entry of check `d`'s region needs an account or could
+    /// itself delegate, or no region is recorded: the check is not trivial
+    /// ([`Self::is_delegation_trivial`]), judged before or not.
+    pub fn check_names_something(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        self.region_without_lookup(ast, d).is_none()
+    }
+
+    /// The checks of [`Self::note_judged_check`], sorted (for snapshots
+    /// and declaration images).
+    pub fn judged_checks_sorted(&self) -> Vec<(DeclId, ArgListId)> {
+        let mut v: Vec<_> = self.subst.judged_checks.keys().copied().collect();
+        v.sort_unstable();
+        v
     }
 
     /// Whether check `d` can make a selection with no token that nothing
@@ -1195,7 +1239,8 @@ impl WrittenRefs {
     /// (`__is_empty(X<T>)`). Always for an abbreviated function template and
     /// a generic lambda, whose clause is not judged.
     pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
-        if d.kind != SubstKind::Satisfaction {
+        // A check judged before, here or in an imported module, keeps its answer.
+        if d.kind != SubstKind::Satisfaction || self.is_judged_check(d) {
             return false;
         }
         if let Some(target) = self.region_without_lookup(ast, d) {
@@ -1584,6 +1629,7 @@ impl WrittenRefs {
                     entries: o.entries.min(m.entries),
                     decls: o.decls.min(m.decls),
                     token_less: o.token_less.min(m.token_less),
+                    judged_checks: o.judged_checks.min(m.judged_checks),
                 },
             ),
         });
@@ -2870,6 +2916,8 @@ impl WrittenRefs {
         t.deduction_failed_regions.retain(|d| d.template.index() <= m.decls);
         t.attempts.truncate(m.decls);
         t.conserved_certified.retain(|d| d.1.index() <= m.decls);
+        // A check first made after the mark is judged anew.
+        t.judged_checks.retain(|_, at| *at < m.judged_checks);
         if !t.inst_caller_events.is_empty() {
             // An instantiation, attempt delegation, or linked instantiation
             // made after the mark is gone: its declaration ids are reused
@@ -3403,6 +3451,7 @@ impl WrittenRefs {
                     r + v.capacity() as u64 * size_of::<SubstKeyId>() as u64,
                 ),
             });
+        let trivial_slot = (size_of::<((DeclId, ArgListId), u32)>() as u64) * 2;
         let (attempt_many_live, attempt_many_res) =
             t.places_by_attempt.values().fold((0u64, 0u64), |(l, r), s| match s {
                 SmallIds::One(_) => (l, r),
@@ -3426,6 +3475,7 @@ impl WrittenRefs {
             + t.outer_bound.len() as u64 * ob
             + t.outer_bound_entries.len() as u64 * obe
             + t.key_region_decl.len() as u64 * kdecl
+            + t.judged_checks.len() as u64 * trivial_slot
             + t.key_spelling.len() as u64 * kspelling
             + t.key_foreign.len() as u64 * ku16
             + t.key_misses.len() as u64 * ku16
@@ -3466,6 +3516,7 @@ impl WrittenRefs {
             + t.outer_bound.capacity() as u64 * ob
             + t.outer_bound_entries.capacity() as u64 * obe
             + t.key_region_decl.capacity() as u64 * kdecl
+            + t.judged_checks.capacity() as u64 * trivial_slot
             + t.key_spelling.capacity() as u64 * kspelling
             + t.key_foreign.capacity() as u64 * ku16
             + t.key_misses.capacity() as u64 * ku16
@@ -5119,6 +5170,43 @@ mod tests {
         assert_eq!(t.subst_key(kept).unaccounted(), Some(2));
     }
 
+    /// A check that was trivial in a trial is judged anew once the trial is
+    /// rolled back; one made before the mark keeps its answer, also when it
+    /// is made again after the mark (§18.14.4, WP-6214).
+    #[test]
+    fn rollback_drops_the_judged_checks_past_the_mark() {
+        let c = DeclId::new(3);
+        let mut t = table(true);
+        t.note_judged_check(c, args(2));
+        let mark = t.mark(100);
+        t.note_judged_check(c, args(1));
+        t.note_judged_check(c, args(2));
+        assert_eq!(t.judged_checks_sorted(), [(c, args(1)), (c, args(2))]);
+        let later = t.mark(100);
+        t.note_judged_check(c, args(3));
+        t.truncate(later);
+        assert_eq!(t.judged_checks_sorted(), [(c, args(1)), (c, args(2))]);
+        t.truncate(mark);
+        assert_eq!(t.judged_checks_sorted(), [(c, args(2))]);
+        // A check made after a rollback is not older than the next mark.
+        let mark = t.mark(100);
+        t.note_judged_check(c, args(1));
+        t.truncate(mark);
+        assert_eq!(t.judged_checks_sorted(), [(c, args(2))]);
+        // The lower of two marks that the use graph has not read counts.
+        t.note_judged_check(c, args(1));
+        t.truncate(t.mark(100));
+        let _ = t.take_discard_rollback();
+        let (low, high) = (mark, t.mark(100));
+        t.note_discard_rollback(u32::MAX, high);
+        t.note_discard_rollback(u32::MAX, low);
+        assert_eq!(t.take_discard_rollback().map(|(_, m)| m.judged_checks), Some(1));
+        // Keys off: nothing is kept.
+        let mut off = table(false);
+        off.note_judged_check(c, args(1));
+        assert!(off.judged_checks_sorted().is_empty());
+    }
+
     /// §18.14.11 (WP-4666 / WP-4787): report-only census counters stay zero
     /// when keys are off, increment when keys are on, and appear in
     /// `dump_census`.
@@ -5974,7 +6062,7 @@ mod tests {
         t.note_deduction_failed_region(DeclId::new(4), args(1), deduce, trailing);
         t.note_deduction_failed_region(ft, args(1), deduce, DeduceRegion::Params);
         assert_eq!(t.deduction_failed_regions_sorted().len(), 2);
-        t.truncate(RefMark { entries: 0, decls: 3, token_less: 0 });
+        t.truncate(RefMark { entries: 0, decls: 3, token_less: 0, judged_checks: 0 });
         assert_eq!(t.deduction_failed_regions_sorted().len(), 1);
         assert!(t.deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0)));
         assert!(!t.deduction_passed(DeclId::new(4), args(1), ex(DeductionStep::Default, 1)));

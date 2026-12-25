@@ -934,16 +934,25 @@ impl Cg<'_> {
     /// clang `checkIfLoopMustProgress`: whether the loop gets
     /// `llvm.loop.mustprogress`; a loop with a constant-true condition
     /// and an empty body also takes `mustprogress` off the function.
+    /// `-fno-finite-loops`: none does.
     fn loop_must_progress(&mut self, cond: Option<ExprId>, body: Option<StmtId>) -> bool {
-        // C ([C11 6.8.5]/6): only a loop whose controlling expression is
-        // not a constant expression may be assumed to terminate, from C11.
-        if let Some(c) = self.opts.c {
-            let constant = cond.is_none_or(|e| self.fold_int(e).is_some());
-            return c >= kiln_lex::CStd::C11 && !constant;
+        if self.opts.finite_loops == Some(false) {
+            return false;
         }
-        let cond_true = match cond {
-            None => true,
-            Some(c) => self.fold_bool(c) == Some(true),
+        let cond_true = if let Some(c) = self.opts.c {
+            // C ([C11 6.8.5]/6): only a loop whose controlling expression is
+            // not a constant expression may be assumed to terminate, from
+            // C11. With `-ffinite-loops` the others follow C++'s rule.
+            let value = cond.map_or(Some(1), |e| self.fold_int(e));
+            if value.is_none() && c >= kiln_lex::CStd::C11 {
+                return true;
+            }
+            if self.opts.finite_loops.is_none() {
+                return false;
+            }
+            value.is_some_and(|v| v != 0)
+        } else {
+            cond.is_none_or(|c| self.fold_bool(c) == Some(true))
         };
         if cond_true && self.is_empty_body(body) {
             self.f.mustprogress = false;

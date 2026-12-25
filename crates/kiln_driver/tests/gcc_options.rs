@@ -135,13 +135,12 @@ fn a_database_of_gcc_13() {
 fn forms() {
     let host = host("gcc-options-forms");
     for words in [
-        &["-flifetime-dse"][..],
-        &["-fno-lifetime-dse"],
-        &["-flifetime-dse=1"],
+        &["-ftree-dse"][..],
+        &["-fno-tree-dse"],
         &["-fipa-pta", "-fno-ipa-pta", "-fipa-pta"],
         &["-minline-all-stringops", "-mno-inline-all-stringops", "-mstringop-strategy=libcall"],
         &["--param=inline-unit-growth=40", "--param=max-inline-insns-auto=5"],
-        &["-ffinite-loops", "-fstack-reuse=all", "-fmalloc-dce=2", "-ftoplevel-reorder"],
+        &["-fmalloc-dce=2", "-ftoplevel-reorder"],
         &["-fno-isolate-erroneous-paths-attribute", "-fno-keep-gc-roots-live"],
         &["-ftree-dce", "-finline-atomics", "-fno-aggressive-loop-optimizations"],
         // They do not change what `-falign-functions=<n>` asks for.
@@ -168,6 +167,11 @@ fn still_unknown() {
         "-flifetime-ds",
         "-flifetime-dse2",
         "-fno-no-lifetime-dse",
+        "-flifetime-dse=3",
+        "-fno-stack-reuse",
+        "-fstack-reuse",
+        "-fstack-reuse=",
+        "-fstack-reuse=named",
         "-mno-stringop-strategy=libcall",
         "--param=inline-unit-growth",
         "--param=inline-unit-growth=",
@@ -187,9 +191,6 @@ fn still_unknown() {
         "--param=ssp-buffer-size=4",
         // A program can tell that kiln does not do what these ask for,
         // though another form or value of the name is ignored.
-        "-fno-finite-loops",
-        "-fstack-reuse=none",
-        "-fstack-reuse=named_vars",
         "-fno-toplevel-reorder",
         "-fno-unit-at-a-time",
         "-fno-allocation-dce",
@@ -247,15 +248,15 @@ fn still_unknown() {
 fn forwarded_words() {
     let host = host("gcc-options-forwarded");
     for words in [
-        &["-Xclang", "-fno-lifetime-dse"][..],
-        &["-Wp,-fno-lifetime-dse"],
-        &["-Xpreprocessor", "-fno-lifetime-dse"],
+        &["-Xclang", "-fno-tree-dse"][..],
+        &["-Wp,-fno-tree-dse"],
+        &["-Xpreprocessor", "-fno-tree-dse"],
     ] {
         let (code, err) = host.check(&host.gxx, words);
         assert_eq!(code, 1, "{words:?}");
-        assert_eq!(err, "g++: error: unknown argument: '-fno-lifetime-dse'\n", "{words:?}");
+        assert_eq!(err, "g++: error: unknown argument: '-fno-tree-dse'\n", "{words:?}");
     }
-    let assembler = ["-Wa,-fno-lifetime-dse", "-Xassembler", "-fno-lifetime-dse"];
+    let assembler = ["-Wa,-fno-tree-dse", "-Xassembler", "-fno-tree-dse"];
     assert_eq!(Args::parse_as(&host.gxx, &strings(&assembler)).gcc_ignored_options, [""; 0]);
 
     let file = host.root.join("options.rsp");
@@ -303,12 +304,7 @@ fn known_options_come_first() {
 /// What `-v` adds for an option whose promise is not always kept.
 const LIMIT: &str = "; see the limit in docs/KNOWN_ISSUES.md, \"Flags and attributes\"";
 
-const LIMITED: [&str; 4] = [
-    "-fno-lifetime-dse",
-    "-flifetime-dse=0",
-    "-flifetime-dse=1",
-    "-fno-aggressive-loop-optimizations",
-];
+const LIMITED: [&str; 1] = ["-fno-aggressive-loop-optimizations"];
 
 /// `-v`'s lines for the ignored options.
 fn lines(verbose: &str) -> Vec<&str> {
@@ -327,9 +323,8 @@ fn lines(verbose: &str) -> Vec<&str> {
 #[test]
 fn record() {
     let host = host("gcc-options-record");
-    let words =
-        ["-fgcse", "-O2", "--param", "inline-unit-growth=40", "-fno-lifetime-dse", "-fgcse"];
-    let expected = ["-fgcse", "--param inline-unit-growth=40", "-fno-lifetime-dse", "-fgcse"];
+    let words = ["-fgcse", "-O2", "--param", "inline-unit-growth=40", "-fno-tree-dse", "-fgcse"];
+    let expected = ["-fgcse", "--param inline-unit-growth=40", "-fno-tree-dse", "-fgcse"];
     let (code, err) = host.check(&host.gxx, &[&words[..], &["-v"]].concat());
     assert_eq!(code, 0, "{err}");
     assert_eq!(lines(&err), expected);
@@ -338,8 +333,8 @@ fn record() {
     let rest: Vec<&str> = err.lines().filter(|l| !l.starts_with("GCC option '")).collect();
     assert_eq!(rest, without.lines().collect::<Vec<_>>());
 
-    // Each option with a limit says so, and no other form or value does.
-    let limits = [&LIMITED[..], &["-flifetime-dse", "-flifetime-dse=2", "-v"]].concat();
+    // Each option with a limit says so, and no other form does.
+    let limits = [&LIMITED[..], &["-faggressive-loop-optimizations", "-v"]].concat();
     let (code, err) = host.check(&host.gxx, &limits);
     assert_eq!(code, 0, "{err}");
     assert_eq!(lines(&err), limits[..limits.len() - 1]);
@@ -368,9 +363,8 @@ fn the_program() {
     install(&host.root.join("gcc/bin/compiler"), &gcc_driver("13.3.0", X86));
     symlink("bin/g++", host.root.join("gcc/mycxx")).unwrap();
     let ask = |program: &str, words: &[&str], path: &str| {
-        let words = |mode: &str| {
-            strings(&[&[TARGET, mode, "-fno-lifetime-dse", &*host.main], words].concat())
-        };
+        let words =
+            |mode: &str| strings(&[&[TARGET, mode, "-fno-tree-dse", &*host.main], words].concat());
         let options = || {
             let mut options = FrontEndOptions::default();
             options.environment = Environment::fixed([("PATH", path)]);
@@ -398,7 +392,7 @@ fn the_program() {
         parsed
     };
     let bin = text(&host.root.join("gcc/bin"));
-    let ignored = Some(vec!["-fno-lifetime-dse".to_owned()]);
+    let ignored = Some(vec!["-fno-tree-dse".to_owned()]);
     assert_eq!(ask("g++", &[], &bin), ignored);
     assert_eq!(ask("gcc/bin/g++", &[], ""), ignored);
     // The name of the file it leads to is a GCC driver's.
@@ -411,7 +405,7 @@ fn the_program() {
     assert_eq!(ask("script/g++", &[], ""), None);
     assert_eq!(ask("gcc/bin/compiler", &[], ""), None);
 
-    let words = [&*host.gxx, TARGET, "-fsyntax-only", "-fno-lifetime-dse", &*host.main];
+    let words = [&*host.gxx, TARGET, "-fsyntax-only", "-fno-tree-dse", &*host.main];
     assert_eq!(run("ccache", &words), (0, String::new()));
 }
 
@@ -436,7 +430,7 @@ fn a_pch_does_not_depend_on_them() {
     };
     let write = ["-x", "c++-header", &*header, "-o", &*pch];
     let read = ["-include-pch", &*pch, "-fsyntax-only", &*host.main];
-    let some = ["-fno-lifetime-dse", "--param", "inline-unit-growth=40"];
+    let some = ["-fno-tree-dse", "--param", "inline-unit-growth=40"];
     let sets: [&[&str]; 3] = [&[], &some, &["-fgcse"]];
     let mut files = Vec::new();
     for writer in sets {
@@ -447,7 +441,7 @@ fn a_pch_does_not_depend_on_them() {
         }
     }
     assert!(files.windows(2).all(|two| two[0] == two[1]));
-    let words = [&[TARGET, "-fno-lifetime-dse", "-funsigned-char"], &read[..]].concat();
+    let words = [&[TARGET, "-fno-tree-dse", "-funsigned-char"], &read[..]].concat();
     let (code, err) = run(&host.gxx, &words);
     assert!(code == 1 && err.contains("signed char was enabled in precompiled file"), "{err}");
 }
@@ -487,7 +481,7 @@ fn a_context_hash_does_not_depend_on_them() {
     let host = host("gcc-options-hash");
     let hash = |options: &[&str]| context_hash(&host, options);
     let without = hash(&["-O2"]);
-    assert_eq!(hash(&["-fgcse", "-O2", "-fno-lifetime-dse", "-fgcse"]), without);
+    assert_eq!(hash(&["-fgcse", "-O2", "-fno-tree-dse", "-fgcse"]), without);
     assert_eq!(hash(&["--param", "inline-unit-growth=40", "-O2", "-fweb"]), without);
     assert_ne!(hash(&["-O1", "-fweb"]), without);
     // A response file counts by its words.
@@ -561,9 +555,8 @@ fn a_context_hash_reads_a_response_file_once() {
 }
 
 /// `-fno-lifetime-dse` keeps the stores before an object's constructor and
-/// those of its destructor. kiln's code does, for a class's own allocation
-/// functions and for storage the program gives. (Not for a replaced global
-/// `operator new` or `operator delete`: `docs/KNOWN_ISSUES.md`.)
+/// those of its destructor: for a class's own allocation functions, for
+/// storage the program gives, and for replaced global functions.
 #[test]
 fn stores_around_a_lifetime() {
     const COMMON: &str = r#"
@@ -636,36 +629,502 @@ fn stores_around_a_lifetime() {
     }
 }
 
-/// The known limit of the option (`docs/KNOWN_ISSUES.md` "Flags and
-/// attributes"), pinned as it is: g++ prints 77 with the option. WP-6267 is
-/// to make it 77 here too; then this test joins the one above.
+/// The same for a replaced global `operator new` and `operator delete`, in
+/// the same file and in another one. `-flifetime-dse=1` promises only the
+/// stores before the constructor.
 #[test]
-fn a_replaced_global_delete_loses_the_destructors_stores() {
+fn stores_around_a_replaced_functions_lifetime() {
+    const COMMON: &str = r#"
+        using size_t = decltype(sizeof 0);
+        extern "C" int printf(const char *, ...);
+        extern "C" void *malloc(size_t);
+        extern "C" void free(void *);
+        extern int mark;
+    "#;
+    const USES: &str = r#"
+        struct Node { int kind, cleared, more[6]; Node(int k) { kind = k; } };
+        struct Dead { int pad[4], mark; Dead() { mark = 1; } ~Dead() { mark = 77; } };
+        __attribute__((noinline)) void drop(Dead *d) { delete d; }
+        int main() {
+            Node *n = new Node(1);
+            printf("%d %d %s %d\n", n->cleared, n->more[5], n->cleared == 5 ? "yes" : "no",
+                   n->cleared);
+            Node *a = new Node[1]{2};
+            printf("%d %d\n", a->kind, a->cleared);
+            drop(new Dead);
+            printf("%d\n", mark);
+        }
+    "#;
+    const FUNCTIONS: &str = r"
+        int mark;
+        __attribute__((noinline)) void *operator new(size_t n) {
+            int *p = (int *)malloc(n);
+            for (size_t i = 0; i < n / 4; i++) p[i] = 5;
+            return p;
+        }
+        void *operator new[](size_t n) { return operator new(n); }
+        __attribute__((noinline)) void operator delete(void *p) noexcept {
+            mark = ((int *)p)[4];
+            free(p);
+        }
+        void operator delete(void *p, size_t) noexcept { operator delete(p); }
+    ";
+    if !have_linker() {
+        return;
+    }
+    let host = host("gcc-options-replaced");
+    let file = |name: &str| text(&host.root.join(name));
+    fs::write(file("one.cpp"), [COMMON, FUNCTIONS, USES].concat()).unwrap();
+    fs::write(file("two.cpp"), [COMMON, USES].concat()).unwrap();
+    fs::write(file("more.cpp"), [COMMON, FUNCTIONS].concat()).unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for optimize in ["-O0", "-O1", "-O2", "-O3"] {
+            for option in ["-fno-lifetime-dse", "-flifetime-dse=0", "-flifetime-dse=1"] {
+                let words = [level, optimize, option];
+                let more = host.object("more", &words);
+                for objects in
+                    [vec![host.object("one", &words)], vec![host.object("two", &words), more]]
+                {
+                    let printed = host.link_and_run(&objects);
+                    let before = printed.strip_prefix("5 5 yes 5\n2 5\n");
+                    let after = before.unwrap_or_else(|| panic!("{words:?} {objects:?} {printed}"));
+                    if option != "-flifetime-dse=1" {
+                        assert_eq!(after, "77\n", "{words:?} {objects:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the programs of [`STORAGE_PROGRAMS`] share.
+const STORAGE: &str = r#"
+    extern "C" int printf(const char *, ...);
+    struct T {
+        int v[8];
+        T(int x) { for (int &i : v) i = x; }
+        const int *p() const { return v; }
+    };
+    struct S : T { S(int x) : T(x) {} ~S() {} };
+    __attribute__((noinline)) void use(const int *p) { asm volatile("" : : "r"(p) : "memory"); }
+    const int *g;
+    __attribute__((always_inline)) inline void inlined(int x, bool keep) {
+        S s(x);
+        if (keep) g = s.v;
+        use(s.v);
+    }
+    __attribute__((always_inline)) inline void inlined_temporary(int x, bool keep) {
+        const int *p = T(x).p();
+        if (keep) g = p;
+        use(p);
+    }
+    static void again(int x) { T t(x); use(t.v); }
+    // No compiler sees which function this is, and nothing else hides
+    // what the programs below read.
+    void set(int *p, int x) { for (int i = 0; i < 8; i++) p[i] = x; }
+    void (*volatile fill)(int *, int) = set;
+    struct F { int v[8]; F(int x) { fill(v, x); } };
+    __attribute__((always_inline)) inline void filled(int x, const int **p) {
+        int v[8];
+        fill(v, x);
+        *p = v;
+    }
+    __attribute__((always_inline)) inline void hold(const F &f, const int **p) { *p = f.v; }
+    __attribute__((always_inline)) inline void filled_temporary(int x, const int **p) {
+        hold(F(x), p);
+    }
+"#;
+
+/// A name, the body of `main`, what it prints, and whether
+/// `-fstack-reuse=named_vars` is enough.
+const STORAGE_PROGRAMS: [(&str, &str, &str, bool); 12] = [
+    (
+        "variable",
+        "const int *p; { S s(7); use(p = s.v); } { T t(9); use(t.v); } printf(\"%d\\n\", p[3]);",
+        "7\n",
+        false,
+    ),
+    (
+        "temporary",
+        "const int *p = T(7).p(); use(p); const int *q = S(9).p(); use(q); \
+         { T t(5); use(t.v); } printf(\"%d %d\\n\", p[3], q[3]);",
+        "7 9\n",
+        true,
+    ),
+    (
+        "conditional",
+        "const int *p = argc ? T(7).p() : nullptr; use(p); { T t(9); use(t.v); } \
+         printf(\"%d\\n\", p[3]);",
+        "7\n",
+        true,
+    ),
+    (
+        "extended",
+        "const int *p; { const T &r = T(7); use(p = r.v); } { T t(9); use(t.v); } \
+         printf(\"%d\\n\", p[3]);",
+        "7\n",
+        false,
+    ),
+    (
+        "jump",
+        "const int *p = nullptr; \
+         for (int i = 0; i < 2; i++) { S s(i + 7); use(p = s.v); if (i) goto out; } \
+         out: { T t(9); use(t.v); } printf(\"%d\\n\", p[3]);",
+        "8\n",
+        false,
+    ),
+    (
+        "exception",
+        "const int *p; try { S s(7); use(p = s.v); throw 1; } catch (int) {} \
+         { T t(9); use(t.v); } printf(\"%d\\n\", p[3]);",
+        "7\n",
+        false,
+    ),
+    // The inlined function's variables are the caller's.
+    ("inlined", "inlined(7, true); inlined(9, false); printf(\"%d\\n\", g[3]);", "7\n", false),
+    (
+        "inlined-temporary",
+        "inlined_temporary(7, true); inlined_temporary(9, false); { T t(5); use(t.v); } \
+         printf(\"%d\\n\", g[3]);",
+        "7\n",
+        true,
+    ),
+    (
+        "inlined-after",
+        "const int *p; { S s(7); use(p = s.v); } again(9); printf(\"%d\\n\", p[3]);",
+        "7\n",
+        false,
+    ),
+    // The read is an ordinary one, and no call may have changed the object.
+    (
+        "filled",
+        "const int *p, *q; { filled(7, &p); } { filled(9, &q); } \
+         printf(\"%d %d\\n\", p[3], q[3]);",
+        "7 9\n",
+        false,
+    ),
+    (
+        "filled-loop",
+        "const int *p = nullptr; int all = 0; \
+         for (int i = 1; i < 4; i++) { if (p) all = all * 10 + p[3]; filled(i, &p); } \
+         printf(\"%d %d\\n\", all, p[3]);",
+        "12 3\n",
+        false,
+    ),
+    (
+        "filled-temporary",
+        "const int *p, *q; filled_temporary(7, &p); filled_temporary(9, &q); \
+         printf(\"%d %d\\n\", p[3], q[3]);",
+        "7 9\n",
+        true,
+    ),
+];
+
+/// `-fstack-reuse=none` gives no object's storage to another one before the
+/// end of the function, `named_vars` that of temporaries. Each program reads an object
+/// after its lifetime, when another one of its size has been written.
+#[test]
+fn storage_after_a_lifetime() {
+    if !have_linker() {
+        return;
+    }
+    let host = host("gcc-options-storage");
+    for (name, body, printed, temporary) in STORAGE_PROGRAMS {
+        let source = format!("{STORAGE} int main(int argc, char **) {{ {body} }}\n");
+        fs::write(host.root.join(format!("{name}.cpp")), source).unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            for optimize in ["-O0", "-O1", "-O2", "-O3"] {
+                for option in ["-fstack-reuse=none", "-fstack-reuse=named_vars"] {
+                    if option == "-fstack-reuse=named_vars" && !temporary {
+                        continue;
+                    }
+                    let object = host.object(name, &[level, optimize, option]);
+                    let what = format!("{name} {level} {optimize} {option}");
+                    assert_eq!(host.link_and_run(&[object]), printed, "{what}");
+                }
+            }
+        }
+    }
+}
+
+/// LLVM's inliner ends the lifetime of an inlined function's objects, so
+/// only the code generator keeps two of them apart.
+#[test]
+fn no_shared_places() {
+    let host = host("gcc-options-places");
+    let command = |words: &[&str]| {
+        let (code, err) = run(&host.gxx, &[&[TARGET, "-###", "-O2", &*host.main], words].concat());
+        assert_eq!(code, 0, "{words:?} {err}");
+        err
+    };
+    for (option, wanted) in [
+        ("-fstack-reuse=none", true),
+        ("-fstack-reuse=named_vars", true),
+        ("-fstack-reuse=all", false),
+    ] {
+        let object = command(&["-c", option]);
+        assert_eq!(object.contains("\"-no-stack-coloring\""), wanted, "{object}");
+        let link = command(&["-flto", option]);
+        let word = "\"-Wl,-plugin-opt=-no-stack-coloring\"";
+        assert_eq!(link.contains(word), wanted, "{link}");
+        // A linker without the plugin does not know the word.
+        let link = command(&["-fno-lto", option]);
+        assert!(link.contains("\"-o\"") && !link.contains("-plugin-opt"), "{link}");
+    }
+}
+
+/// How many objects have a lifetime with each value of `-fstack-reuse=`:
+/// a temporary bound to a reference variable is one of the variables, and a
+/// sanitizer that looks for uses after a scope keeps every marker.
+#[test]
+fn who_has_a_lifetime() {
+    let host = host("gcc-options-lifetimes");
+    let program = "struct T { int v[8]; T(int); }; void see(const T &); \
+                   void f() { { const T &r = T(1); see(r); } { T t(2); see(t); } see(T(3)); }\n";
+    fs::write(&host.main, program).unwrap();
+    let count = |words: &[&str]| {
+        let words = [&[TARGET, &*host.main], words].concat();
+        ir(&host, &words).matches("call void @llvm.lifetime.start").count()
+    };
+    let reuse = ["-fstack-reuse=all", "-fstack-reuse=named_vars", "-fstack-reuse=none"];
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        // `T(1)`, `r`, `t` and `T(3)`.
+        assert_eq!(reuse.map(|r| count(&[level, r])), [4, 3, 0], "{level}");
+        for sanitizer in ["address", "memory", "hwaddress"] {
+            let sanitize = format!("-fsanitize={sanitizer}");
+            // They have markers at `-O0` too.
+            for optimize in ["-O0", "-O2"] {
+                let all = count(&[level, optimize, &sanitize, reuse[0]]);
+                assert!(all >= 4, "{level} {optimize} {sanitize}: {all}");
+                for r in &reuse[1..] {
+                    assert_eq!(count(&[level, optimize, &sanitize, r]), all, "{sanitize} {r}");
+                }
+            }
+        }
+    }
+}
+
+/// What the three options decide in an IR text: whether a loop has
+/// to make progress, whether a `delete` calls the `builtin` function, and
+/// how many objects have a lifetime.
+type Decided = (bool, bool, usize);
+
+/// Reads them from `ir`.
+fn decided(ir: &str) -> Decided {
+    let builtin = |l: &str| l.starts_with("attributes #") && l.split(' ').any(|w| w == "builtin");
+    (
+        ir.contains("!\"llvm.loop.mustprogress\""),
+        ir.lines().any(builtin),
+        ir.matches("call void @llvm.lifetime.start").count(),
+    )
+}
+
+const DECIDING: &str = r"
+    struct D { int a[8]; D(int); ~D(); };
+    void see(const D &);
+    inline int all(unsigned n, D *d) {
+        while (n > 1) n = n % 2 ? 3 * n + 1 : n / 2;
+        { D v(1); see(v); }
+        see(D(2));
+        delete d;
+        return n;
+    }
+";
+
+/// A command's options, what [`decided`] says of [`DECIDING`] with them.
+const DECISIONS: [(&[&str], Decided); 11] = [
+    (&[], (true, true, 2)),
+    (&["-ffinite-loops", "-flifetime-dse=2", "-fstack-reuse=all"], (true, true, 2)),
+    (&["-fno-finite-loops"], (false, true, 2)),
+    (&["-ffinite-loops", "-fno-finite-loops"], (false, true, 2)),
+    (&["-fno-finite-loops", "-ffinite-loops"], (true, true, 2)),
+    (&["-fno-lifetime-dse"], (true, false, 2)),
+    (&["-flifetime-dse=0"], (true, false, 2)),
+    (&["-flifetime-dse=1"], (true, true, 2)),
+    (&["-fstack-reuse=named_vars"], (true, true, 1)),
+    (&["-fstack-reuse=none"], (true, true, 0)),
+    // The last one wins.
+    (
+        &["-fno-lifetime-dse", "-fstack-reuse=none", "-flifetime-dse", "-fstack-reuse=all"],
+        (true, true, 2),
+    ),
+];
+
+/// The IR kiln makes, before any pass of LLVM.
+fn ir(host: &Host, words: &[&str]) -> String {
+    let words = [
+        &["-std=c++20", "-O2", "-Xclang", "-disable-llvm-passes", "-S", "-emit-llvm", "-o", "-"],
+        words,
+    ]
+    .concat();
+    let (code, out, err) = output(&host.gxx, &words);
+    assert_eq!((code, &*err), (0, ""), "{words:?}");
+    out
+}
+
+/// Nothing is recorded as ignored, and other programs do not know the
+/// options but for clang's `-f[no-]finite-loops`.
+#[test]
+fn what_kiln_does() {
+    let host = host("gcc-options-done");
+    fs::write(&host.main, format!("{DECIDING} int use(D *d) {{ return all(9, d); }}\n")).unwrap();
+    for target in [TARGET, "--target=aarch64-linux-gnu"] {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            for (words, wanted) in DECISIONS {
+                let words = [&[target, level, &*host.main], words].concat();
+                assert_eq!(decided(&ir(&host, &words)), wanted, "{words:?}");
+                assert_eq!(host.ignored(&words[3..]), [""; 0]);
+            }
+        }
+    }
+    let args = |words: &[&str]| Args::parse_as(&host.gxx, &strings(words));
+    let words = ["-fno-lifetime-dse", "-fno-finite-loops", "-fstack-reuse=none"];
+    assert_eq!(args(&words).argv, words);
+    for program in ["kiln++", "clang++"] {
+        assert_eq!(host.check(program, &["-ffinite-loops", words[1]]), (0, String::new()));
+        for option in ["-flifetime-dse", words[0], "-fstack-reuse=all", words[2]] {
+            let error = format!("{program}: error: unknown argument: '{option}'\n");
+            assert_eq!(host.check(program, &[option]), (1, error));
+        }
+    }
+    for option in [words[0], words[2]] {
+        let error = format!("g++: error: unknown argument: '{option}'\n");
+        assert_eq!(host.check(&host.gxx, &["-Xclang", option]), (1, error));
+    }
+}
+
+/// A module file is taken whatever the options of its producer and its
+/// importer; what is imported is compiled with the importer's.
+#[test]
+fn an_importer_decides() {
+    let host = host("gcc-options-module");
+    let module = text(&host.root.join("m.cppm"));
+    let bmi = text(&host.root.join("m.pcm"));
+    let source = DECIDING.replace("struct D", "export struct D").replace("inline", "export inline");
+    fs::write(&module, format!("export module m;\n{source}")).unwrap();
+    fs::write(&host.main, "import m;\nint use(D *d) { return all(9, d); }\n").unwrap();
+    let import = format!("-fmodule-file=m={bmi}");
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (producer, _) in DECISIONS {
+            let words = [TARGET, level, "-std=c++20", "-O2", "--precompile", &module, "-o", &bmi];
+            let words = [&words[..], producer].concat();
+            assert_eq!(run(&host.gxx, &words), (0, String::new()));
+            for (importer, wanted) in DECISIONS {
+                if producer != importer && !producer.is_empty() && !importer.is_empty() {
+                    continue;
+                }
+                let ir = ir(&host, &[&[TARGET, level, &*import, &*host.main], importer].concat());
+                assert!(ir.contains("define linkonce_odr"), "{ir}");
+                assert_eq!(decided(&ir), wanted, "{level} {producer:?} {importer:?}");
+            }
+        }
+    }
+}
+
+/// A coroutine's variables and temporaries keep their storage too, across a
+/// suspension and in its frame, and nothing is written to a frame that was
+/// destroyed while the coroutine was being suspended.
+#[test]
+fn storage_in_a_coroutine() {
     const PROGRAM: &str = r#"
         using size_t = decltype(sizeof 0);
         extern "C" int printf(const char *, ...);
-        extern "C" void free(void *);
-        __attribute__((noinline)) void operator delete(void *p) noexcept {
-            printf("%d\n", ((int *)p)[4]);
-            free(p);
+        extern "C" void *malloc(size_t);
+        extern "C" void *memset(void *, int, size_t);
+        namespace std {
+        template <class R, class...> struct coroutine_traits { using promise_type = R::promise_type; };
+        template <class P = void> struct coroutine_handle;
+        template <> struct coroutine_handle<void> {
+            void *p;
+            static coroutine_handle from_address(void *p) noexcept { return {p}; }
+            void *address() const noexcept { return p; }
+            void resume() const { __builtin_coro_resume(p); }
+            void destroy() const { __builtin_coro_destroy(p); }
+        };
+        template <class P> struct coroutine_handle {
+            void *p;
+            static coroutine_handle from_address(void *p) noexcept { return {p}; }
+            static coroutine_handle from_promise(P &promise) {
+                return {__builtin_coro_promise(&promise, alignof(P), true)};
+            }
+            void *address() const noexcept { return p; }
+            operator coroutine_handle<>() const noexcept { return {p}; }
+        };
         }
-        __attribute__((noinline)) void operator delete(void *p, size_t) noexcept {
-            printf("%d\n", ((int *)p)[4]);
-            free(p);
+        using Handle = std::coroutine_handle<>;
+        char *frame;
+        size_t size;
+        bool freed;
+        struct Never {
+            bool await_ready() noexcept { return true; }
+            void await_suspend(Handle) noexcept {}
+            void await_resume() noexcept {}
+        };
+        struct Task {
+            struct promise_type {
+                void *operator new(size_t n) { return frame = (char *)malloc(size = n); }
+                // The storage stays, filled, so that a later write shows.
+                void operator delete(void *p) { memset(p, 0xee, size); freed = true; }
+                Task get_return_object() {
+                    return {std::coroutine_handle<promise_type>::from_promise(*this)};
+                }
+                Never initial_suspend() noexcept { return {}; }
+                Never final_suspend() noexcept { return {}; }
+                void return_void() {}
+                void unhandled_exception() {}
+            };
+            Handle handle;
+        };
+        struct T {
+            int v[8];
+            T(int x) { for (int &i : v) i = x; }
+            const int *p() const { return v; }
+        };
+        __attribute__((noinline)) void use(const int *p) { asm volatile("" : : "r"(p) : "memory"); }
+        // A coroutine that does nothing: its frame begins with these.
+        void nothing(void *) {}
+        struct { void (*resume)(void *), (*destroy)(void *); } noop = {nothing, nothing};
+        // Suspends, or destroys the coroutine and leaves for another one.
+        struct Leave {
+            bool destroy;
+            T copy = 1;
+            bool await_ready() noexcept { return false; }
+            __attribute__((noinline)) Handle await_suspend(Handle h) noexcept {
+                if (destroy) h.destroy();
+                return Handle::from_address(&noop);
+            }
+            int await_resume() noexcept { return copy.v[2]; }
+        };
+        Task run(bool destroy) {
+            const int *p, *q = T(6).p();
+            use(q);
+            { T t(7); use(p = t.v); }
+            int one = co_await Leave{destroy};
+            { T t(9); use(t.v); }
+            use(T(5).p());
+            printf("%d %d %d\n", p[3], q[3], one);
         }
-        struct Dead { int pad[4], mark; Dead() { mark = 1; } ~Dead() { mark = 77; } };
-        __attribute__((noinline)) void drop(Dead *d) { delete d; }
-        int main() { drop(new Dead); }
+        int main() {
+            Task a = run(false);
+            a.handle.resume();
+            printf("%d\n", freed);
+            freed = false;
+            run(true);
+            int written = 0;
+            for (size_t i = 0; i < size; i++) written += frame[i] != (char)0xee;
+            printf("%d %d\n", freed, written);
+        }
     "#;
     if !have_linker() {
         return;
     }
-    let host = host("gcc-options-lifetime-limit");
-    fs::write(host.root.join("limit.cpp"), PROGRAM).unwrap();
+    let host = host("gcc-options-coroutine");
+    fs::write(host.root.join("co.cpp"), PROGRAM).unwrap();
     for level in ["-fclang-compat=22", "-fclang-compat=19"] {
-        for (optimize, printed) in [("-O1", "77\n"), ("-O2", "1\n")] {
-            let object = host.object("limit", &[level, optimize, "-fno-lifetime-dse"]);
-            assert_eq!(host.link_and_run(&[object]), printed, "{level} {optimize}");
+        for optimize in ["-O0", "-O1", "-O2", "-O3"] {
+            let words = [level, "-std=c++20", optimize, "-fstack-reuse=none"];
+            let printed = host.link_and_run(&[host.object("co", &words)]);
+            assert_eq!(printed, "7 6 1\n1\n1 0\n", "{words:?}");
         }
     }
 }
@@ -748,6 +1207,15 @@ fn a_call_in_tail_position_returns_to_its_caller() {
             ];
             assert_eq!(host.link_and_run(&objects), "2\n", "{words:?}");
         }
+        // The last one wins: a jump again.
+        let words = [level, "-O2", "-fno-optimize-sibling-calls", "-foptimize-sibling-calls"];
+        let objects = [
+            host.object("start", &[level, "-O2"]),
+            "-Wl,--no-as-needed".to_owned(),
+            library("wrapper", &words),
+            library("real", &[level]),
+        ];
+        assert_eq!(host.link_and_run(&objects), "1\n", "{words:?}");
     }
 }
 
@@ -790,10 +1258,10 @@ fn addresses_of_functions() {
     }
 }
 
-/// What kiln does stays in the command, and only GCC's own spellings need a
+/// Two more of them stay in the command, and only GCC's own spellings need a
 /// GCC driver.
 #[test]
-fn what_kiln_does() {
+fn spellings_that_kiln_does() {
     let host = host("gcc-options-done");
     let every_program = ["-fno-optimize-sibling-calls", "-falign-functions=64"];
     let words = [&every_program[..], &["-falign-functions=64:32", "-malign-functions=6"]].concat();
@@ -817,8 +1285,15 @@ fn what_kiln_does() {
 }
 
 /// The options that change the code.
-const DONE: [&[&str]; 4] =
-    [&[], &["-fno-optimize-sibling-calls"], &["-falign-functions=64"], &["-malign-functions=5"]];
+const DONE: [&[&str]; 7] = [
+    &[],
+    &["-fno-optimize-sibling-calls"],
+    &["-falign-functions=64"],
+    &["-malign-functions=5"],
+    &["-fno-finite-loops"],
+    &["-fno-lifetime-dse"],
+    &["-fstack-reuse=none"],
+];
 
 /// Two commands that differ in them share no snapshot of a precompiled
 /// header and no context hash.
@@ -888,7 +1363,7 @@ fn a_session_compares_them() {
 /// A module file is taken with any value, and an inline function of the
 /// module gets the importer's.
 #[test]
-fn an_importer_decides() {
+fn an_importer_aligns_functions() {
     let host = host("gcc-options-module");
     let module = text(&host.root.join("m.cppm"));
     let bmi = text(&host.root.join("m.pcm"));
@@ -897,12 +1372,11 @@ fn an_importer_decides() {
     fs::write(&host.main, "import m;\nint use() { return one(9); }\n").unwrap();
     let import = format!("-fmodule-file=m={bmi}");
     for level in ["-fclang-compat=22", "-fclang-compat=19"] {
-        for producer in DONE {
+        for producer in &DONE[..4] {
             let words = [TARGET, level, "-std=c++20", "--precompile", &module, "-o", &bmi];
             let words = [&words[..], producer].concat();
             assert_eq!(run(&host.gxx, &words), (0, String::new()));
-            for (importer, wanted) in DONE.into_iter().zip([(0, ""), (2, ""), (0, "64"), (0, "32")])
-            {
+            for (importer, wanted) in DONE.iter().zip([(0, ""), (2, ""), (0, "64"), (0, "32")]) {
                 let words = [TARGET, level, "-std=c++20", &*import, &*host.main];
                 let words = [&words[..], &["-S", "-emit-llvm", "-o", "-"]].concat();
                 let (code, ir, err) = output(&host.gxx, &[&words[..], importer].concat());
@@ -916,24 +1390,40 @@ fn an_importer_decides() {
     }
 }
 
-/// A `-MJ` fragment names kiln as its program, which does not know them.
+/// A `-MJ` fragment names kiln as its program, which does not know them. An
+/// alignment of functions it does know, in clang's spelling.
 #[test]
-fn a_fragment_leaves_them_out() {
+fn a_fragment_has_what_kiln_knows() {
     let host = host("gcc-options-mj");
-    let fragments = [
-        &["-fno-lifetime-dse", "--param", "inline-unit-growth=40"][..],
-        &[],
-        &["-malign-functions=6"],
-    ]
-    .map(|w| {
-        let fragment = text(&host.root.join("fragment.json"));
-        let (code, err) = host.check(&host.gxx, &[w, &["-MJ", &*fragment]].concat());
+    let fragment = |words: &[&str]| {
+        let path = text(&host.root.join("fragment.json"));
+        let (code, err) = host.check(&host.gxx, &[words, &["-MJ", &*path]].concat());
         assert_eq!(code, 0, "{err}");
-        fs::read_to_string(fragment).unwrap()
-    });
-    assert_eq!(fragments[0], fragments[1]);
-    assert_eq!(fragments[0], fragments[2]);
-    assert!(fragments[0].contains("-fsyntax-only"), "{}", fragments[0]);
+        fs::read_to_string(path).unwrap()
+    };
+    let plain = fragment(&[]);
+    assert!(plain.contains("-fsyntax-only"), "{plain}");
+    let left_out = ["-fno-lifetime-dse", "-fstack-reuse=none", "--param", "inline-unit-growth=40"];
+    assert_eq!(fragment(&left_out), plain);
+    for (words, written) in [
+        (&["-falign-functions=64"][..], &["-falign-functions=64"][..]),
+        (&["-falign-functions=64:32"], &["-falign-functions=64"]),
+        (&["-malign-functions=6"], &["-falign-functions=64"]),
+        // The last one wins.
+        (
+            &["-falign-functions=16", "-falign-functions=64:32:8"],
+            &["-falign-functions=16", "-falign-functions=64"],
+        ),
+        // `-falign-functions=` beats the other in either order.
+        (&["-falign-functions=16", "-malign-functions=6"], &["-falign-functions=16"]),
+        (&["-malign-functions=6", "-falign-functions=16:8"], &["-falign-functions=16"]),
+    ] {
+        assert_eq!(fragment(words), fragment(written), "{words:?}");
+        for word in written {
+            assert!(fragment(words).contains(&format!("\"{word}\"")), "{words:?}");
+        }
+        assert_ne!(fragment(words), plain);
+    }
 }
 
 /// `scripts/gen-gcc-options.py --check` compares a table with compilers. Of
@@ -993,12 +1483,12 @@ fn the_check_with_some_compilers() {
     let rows: Vec<&str> = text.lines().filter(|line| !line.starts_with('#')).collect();
     let expected = [
         "ignored optimizer plain,no 13,14 - -fboth",
-        "ignored optimizer plain 13,14 - -ffinite-loops",
+        "honoured optimizer plain,no 13,14 - -ffinite-loops",
         "ignored optimizer plain,no 13 - -fgone",
         "ignored optimizer plain,no 13,14 - -fmoved",
         "refused unmeasured - 13 - -fnever",
         "ignored optimizer plain,no 13,14 - -fpicky",
-        "ignored optimizer value=all 13,14 - -fstack-reuse=",
+        "honoured optimizer value=all,value=none 13,14 - -fstack-reuse=",
         "refused other - 14 - -funknown",
     ];
     assert_eq!(rows, expected);
@@ -1058,7 +1548,7 @@ fn unclassified(listing: &str) -> Vec<String> {
     names.filter(|name| !rows.contains_key(&**name)).collect()
 }
 
-/// Every option a GCC lists has a row, `ignored` or `refused`. The GCCs
+/// Every option a GCC lists has a row, whatever its verdict. The GCCs
 /// asked are the ones installed and the one `KILN_GCC` names. For a new one
 /// run `scripts/gen-gcc-options.py` (spec/driver.md).
 #[test]

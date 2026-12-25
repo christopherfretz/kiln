@@ -420,7 +420,11 @@ int array[bound == 24 ? 1 : -1];
         let old = format!("its section has format version 0, expected {}", format_version());
         // The last version without definition-only routes (WP-5764).
         let without = format!("its section has format version 353, expected {}", format_version());
-        let cases: [(&str, Box<Edit>); 4] = [
+        // The last version without the judged checks (WP-6214).
+        let last = format_version() - 1;
+        let before =
+            format!("its section has format version {last}, expected {}", format_version());
+        let cases: [(&str, Box<Edit>); 5] = [
             ("its section is truncated (no header)", Box::new(|b: &[u8]| b[..5].to_vec())),
             (
                 "its section is not a kiln snapshot (bad magic)",
@@ -430,6 +434,10 @@ int array[bound == 24 ? 1 : -1];
             (
                 &without,
                 Box::new(|b: &[u8]| [&b[..8], &353_u32.to_le_bytes()[..], &b[12..]].concat()),
+            ),
+            (
+                &before,
+                Box::new(move |b: &[u8]| [&b[..8], &last.to_le_bytes()[..], &b[12..]].concat()),
             ),
         ];
         for (why, edit) in cases {
@@ -1779,6 +1787,83 @@ int main() {
             assert!(note(&o).starts_with("not used: kiln build differs"), "{}", o.stderr);
             assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{}", o.stderr);
             assert_eq!(o.stdout, include.stdout, "{level}");
+        }
+    }
+
+    /// WP-5824 over WP-5749: a PCH holds the certificates of the build that
+    /// wrote it, and new keys of its reader take them over: three aliases of
+    /// the header and three new ones of the unit. The snapshot is built over
+    /// a system header where all six are certified; the text is then the one
+    /// whose values follow an exception specification no row names. Written
+    /// by another build the snapshot is not used, and all six are charged.
+    #[test]
+    fn certificates_of_another_build_are_not_used() {
+        let now = "struct X { X(); };
+template <class V> struct Cl { Cl() noexcept(sizeof(V) == 8 && noexcept(X())); };
+template <int N> struct I { static constexpr int n = N; };
+constexpr int fx() { return noexcept(Cl<long>()) ? 1 : 2; }
+template <class U> constexpr int wv = noexcept(U()) ? 1 : 2;
+constexpr int earlier() { return wv<Cl<long>>; }
+template <class T> constexpr T va = fx();
+template <class T> constexpr T vb = wv<Cl<long>>;
+template <class T> constexpr int vc = va<long>;
+template <class T> using RA = I<va<T>>;
+template <class T> using RB = I<vb<T>>;
+template <class T> using RC = I<vc<T>>;
+using ra = RA<int>;
+using rb = RB<int>;
+using rc = RC<int>;
+";
+        let unit = "template <class T> using UA = I<va<T>>;
+template <class T> using UB = I<vb<T>>;
+template <class T> using UC = I<vc<T>>;
+using ua = UA<int>;
+using ub = UB<int>;
+using uc = UC<int>;
+";
+        // The same length and lines, with nothing to charge.
+        let mut then = now.to_owned();
+        for read in ["noexcept(Cl<long>()) ? 1 : 2", "noexcept(U()) ? 1 : 2"] {
+            assert_eq!(then.matches(read).count(), 1);
+            then = then.replace(read, &format!("{:<1$}", 2, read.len()));
+        }
+        let certs = |o: &Out| -> Vec<String> {
+            let mut all: Vec<String> = Vec::new();
+            for l in o.stdout.lines().filter_map(|l| l.strip_prefix("keys  key=alias:")) {
+                if let (Some((name, _)), Some((_, cert))) =
+                    (l.split_once('@'), l.split_once(" cert="))
+                {
+                    all.push(format!("{name}={cert}"));
+                }
+            }
+            all.sort();
+            all
+        };
+        let all = |c: u8| ["RA", "RB", "RC", "UA", "UB", "UC"].map(|n| format!("{n}={c}"));
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = scratch("another-build-certificates");
+            let s = d.join("sys/s.h");
+            std::fs::write(&s, &then).unwrap();
+            std::fs::write(d.join("h.h"), "#include <s.h>\n").unwrap();
+            std::fs::write(d.join("t.cpp"), unit).unwrap();
+            let flags = ["-std=c++20", level, "-isystem", "sys", "-fkiln-written-ref-keys", "-v"];
+            let run = |extra: &[&str]| ok(&d, &[&flags[..], extra].concat());
+            run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let read = ["-fkiln-dump-written-refs", "-fsyntax-only", "t.cpp", "-include-pch"];
+            let own = run(&[&read[..], &["h.pch"]].concat());
+            assert_eq!(note(&own), USED, "{level}: {}", own.stderr);
+            assert_eq!(certs(&own), all(1), "{level}");
+
+            let t0 = mtime(&s);
+            std::fs::write(&s, now).unwrap();
+            set_mtime(&s, t0);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            for section in [false, true] {
+                std::fs::write(d.join("other.pch"), of_another_build(&pch, section).1).unwrap();
+                let o = run(&[&read[..], &["other.pch"]].concat());
+                assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{level}: {}", o.stderr);
+                assert_eq!(certs(&o), all(0), "{level}");
+            }
         }
     }
 

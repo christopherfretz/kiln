@@ -15,6 +15,7 @@ use kiln_llvm::{
 };
 use kiln_source::Loc;
 
+use crate::LifetimeDse;
 use crate::builtins::PtrAlign;
 use crate::cleanup::{ArrayDelete, Cleanup, Depth, IrregularPartialArray, NewDelete, Saved};
 use crate::expr::LV;
@@ -276,7 +277,16 @@ impl Cg<'_> {
         };
         let (ret, params) = self.sig_attrs(&sig, vals.len(), false);
         let mut fa = Vec::new();
-        if af.replaceable {
+        // `builtin` lets LLVM take the storage from `operator new` as
+        // uninitialized and the stores before `operator delete` as dead.
+        // `-fno-lifetime-dse` keeps both, `-flifetime-dse=1` the first; the
+        // call then has the declaration's `nobuiltin`.
+        let keeps_stores = match self.opts.lifetime_dse {
+            LifetimeDse::BothEnds => false,
+            LifetimeDse::AfterDestructor => af.is_new,
+            LifetimeDse::Off => true,
+        };
+        if af.replaceable && !keeps_stores {
             fa.push(Attr::Flag(AttrKind::Builtin));
         }
         if sig.nothrow {

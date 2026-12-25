@@ -21082,6 +21082,9 @@ argument list for `PartialMatch`, the encoded step, count and index for
 expression or type must be in range and its unused payload zero.
 The failure point and after-failure suffix are checked as in §18.14.12.
 A key is carried as a whole, including its rows and root.
+The judged checks (`subst_judged_checks`, §18.14.4, WP-6214, `FORMAT_VERSION`
+397: checks that select nothing without a token and have no key) are pairs of a template and an argument list, strictly sorted, in range,
+and none without keys.
 A consumer without keys drops what was carried;
 a consumer with keys continues the prefix's keys (their ids kept, the
 main file's appended). WP-4246 advances the snapshot format so a prefix
@@ -21101,7 +21104,15 @@ argument lists are written as a declaration's written arguments are
 its operand's expression), and its nodes are those the image reaches.
 An importer that records keys maps each key and commits it (an identity
 it already has is kept as it is); one it cannot map is counted with the
-left-out ones. Since WP-5006, key serialization emits carryable implicit
+left-out ones. The judged checks (§18.14.4, WP-6214, `IMAGE_VERSION` 287)
+follow: the trivial ones, and those whose key is certified and left out, since
+the importer makes that key again. A check whose key it cannot map joins them
+in the importer, if that key is certified by itself: its account is zero, it is
+not diverged, and it relies on no other key and has no attempts at its place.
+Otherwise the importer judges the check anew. One
+that the image cannot carry is left out uncounted, and the importer judges that
+check when it makes it.
+Since WP-5006, key serialization emits carryable implicit
 specializations and specialization members on demand (`spec_rec` /
 `member_rec`) and runs before per-specialization rows are collected, so
 alias and NTTP-type keys whose rows name specialization members not
@@ -21733,6 +21744,49 @@ no key when it names nothing.
     (`Y<int>::k`) and what another concept names do not, and the check is
     certified although a specialization changes the answer (WP-6056).
   - A variable template that the constraint asks is not read (WP-6079, below).
+- **A judged check keeps its answer (WP-6214).** Whether a check is trivial is
+  asked once, when it is made, and a check that is completed and trivial is
+  written down with its template and arguments (`WrittenRefs::note_judged_check`),
+  satisfied or not. `is_delegation_trivial` answers from that list afterwards.
+  The question itself reads what is known of the types at that time, and a
+  later declaration changes this without having had a part in the answer: a
+  default argument given to a member or a friend function of the class after
+  the check, or a reflection anywhere in the unit (both leave no class closed,
+  see the next item). Asked again then, a check that gave no key looked like
+  one whose key is missing, and the verifier stopped the compilation; a second
+  use of the same check gave a key that counts, and the callers lost their
+  certificates. The list belongs to the unit: a PCH and a declaration image
+  carry it, a replayed module makes the check again before what follows it,
+  and a rollback drops what was added after its mark, so that a check of a
+  discarded trial is judged anew. An entry is for one entity: another
+  template, or a partial specialization, with the same clause has its own. A
+  check first made after the declaration counts as before. When two modules
+  make the same check and only one of them made it before the declaration, the
+  order of the imports decides, as the order of the two parts does in one
+  text. The importer reads the list of an image before it settles the accounts
+  of the image's keys, because it knows the late declaration already.
+  - *A later head.* An explicit specialization, a partial specialization or
+    another redeclaration of the template asks its own heads, and a check in
+    them that counts sets a bit of the whole template. A check that was judged
+    before is asked first and does not count with it. A key of another kind
+    that names the template for the first time after the head (an alias
+    `B<P>`) reads the bit itself and counts. While such a bit still
+    waits for the end of the unit (`LateNode::Extent`), a check of the template
+    is not trivial: it gives a key, which the bit charges when it is set.
+  - *A key that an image leaves out.* The importer makes such a key again and
+    would judge it by its own later declarations. So the list of an image also
+    holds the checks whose left-out key was certified. The list says that a check
+    selects nothing without a token, not that it is trivial: whether its clause
+    names something is asked first, and such a check has a key in the importer
+    too, with the rows of what it reads there. The key does not wait for the bit
+    of the template's heads. It does read a bit that is set already.
+    *Limit (WP-6533):* so when the importer declares a head whose own check
+    counts, before it makes the key again, the check that the module made
+    counts and its readers lose the certificate, which one text, a PCH and a
+    replayed module keep. The importer also judges anew a check whose clause
+    names nothing and which has a key only because a head of the template was
+    still open in the module. Both err towards a miss: no certificate is
+    gained.
 - **Closed types (WP-5645).** A class or an enumeration written outside
   templates can be made from a template all the same: `enum G : typename
   Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or
@@ -22605,7 +22659,60 @@ no key when it names nothing.
   function or constructor of a class template specialization), whether or not its body needs a
   dependent lookup, unless a complete `ConstexprBody` key accounts for its body; with no such key it
   charges. It fails closed: it proves neither an exception specification nor a body, so the same
-  shapes over clean parts charge too. Whatever the variable's type, the walk also follows each
+  shapes over clean parts charge too. Such a variable also walks the bodies its initialization runs
+  outside the expression (WP-5824): every constexpr function the initializer calls, constructs with
+  or names, and the default arguments and default member initializers it uses, by the same body
+  closure a key's or an extent's evaluation makes. Its initializer is evaluated at each instantiation,
+  under no declaration extent of its template, so a substitution, an unproved unevaluated form or a
+  missed body extent in `constexpr int fx() { return noexcept(W<long>()) ? 1 : 2; }` would reach no
+  reader of `template <class T> constexpr T v = fx();`; it charges the variable, as the extent charges
+  the same variable of type `int`. The walk hands each variable and enumerator the initializer names
+  to the body rules too: what `wv<X>` in `template <class T> constexpr T v = wv<X>;` substituted is in
+  its own `VarInit` key, and an earlier use may have initialized it, so the reader's certificate does
+  not depend on which use of `wv<X>` came first. A `sizeof` of a complete class in a named variable's
+  initializer charges too, for a reader of either type: over-reporting. The walk takes a key (`ConstexprBody`, `VarInit` or
+  `PartialMatch`) as the account of a part when the key is certified, and reads a pending body bit as
+  clear; the variable's bit is then pending on them (`LateNode::Extent`, below), so a late charge
+  reaches its readers. An initializer that an importer runs again while it builds a module's declaration
+  image comes before that module's keys: relying on one charges the variable, where the module's text
+  leaves it complete (over-reporting, `extent-var-init-module-key-image.cpp`). A defaulted comparison has a body only once a use outside a template has defined
+  it, so a key or variable whose walk reaches one charges for it from its class alone, whatever uses the
+  unit has, unless the key's own evaluation defines the comparison, because an operand depends on a
+  template parameter (`T{} == T{}`): then the key walks the body. It is charged from the class in every
+  variable's initializer, whatever the variable's type, and for a key where no operand is dependent:
+  written in the alias template (`I<(Op{} == Op{}) ? 1 : 2>`), in a constexpr function that the key calls
+  (`constexpr bool fn() { return Op{} == Op{}; }`, `I<fn() ? 1 : 2>`) or in a concept (`template <class
+  U> concept C = (Op{} == Op{});`). The class charges when the comparison compares a base, or a member
+  (or array element) of class or enumeration type, whether or not the operator that compares it runs a
+  body; when the operator's declared return type is a class other than a comparison category of `std`,
+  since the result is converted to it (`RC operator<=>(const Op &) const = default;`); and when a
+  parameter is of class type by value (`friend bool operator==(Op, Op) = default;`), since a secondary
+  operator copies into it. A defaulted `!=`, `<`, `>`, `<=` or `>=` is read through the class's own `==` or
+  `<=>`, a member or a friend: charged unless that is one defaulted operator the class does not charge
+  for. A comparison of built-in members can still call a function: a defaulted `<`, `>`, `<=` or `>=`
+  evaluates `(x <=> y) @ 0`, a defaulted `<=>` tests each member's result with `!= 0`, and overload
+  resolution can choose a program's operator there (`template <class X> constexpr bool operator<(const
+  X &, int);`, `constexpr bool operator!=(std::strong_ordering, int);`). So the class also charges when
+  the lookups at the `= default` found such an operator (`!=`, or `==` for its rewritten form, for
+  `<=>`) of which one parameter takes a comparison category of `std` or is of a dependent type, and the
+  other is of neither class nor enumeration type. For `!=` the other may be of class type too
+  (`constexpr bool operator!=(std::strong_ordering, Z);` with `struct Z { constexpr Z(int); };`): when the
+  conversions of `0` tie, `!=` is preferred to `std`'s `==`, which is rewritten. Any other operator that
+  needs a user's conversion for one of the operands is never better than the category's own, and does
+  not count. Any other comparison of built-in
+  members runs only the functions of the comparison category types of `std`, which are taken as built-in
+  here, and stays complete (`struct Op { int m; bool operator==(const Op &) const = default; };`). This
+  over-reports: `Op{} == Op{}` over a member
+  whose `operator==` returns `true`, whose own `==` is defaulted over built-in members, or whose type
+  is an enumeration without an operator of its own charges, and so do a return type and a copy
+  constructor that read nothing, and an operator found at the `= default` that overload resolution does
+  not choose or that reads nothing. A defaulted comparison of a class template's specialization is
+  instantiated from a
+  pattern without a body, so once a use has defined it, it counts as a function with a dependent
+  definition and charges, over built-in members too (as before WP-5824; over-reporting). A pattern's value-dependent
+  initializer is not walked this way: its `VarInit` key accounts it. The walk runs whether or not the
+  unit has recorded a miss yet, so a reader's verdict does not follow what unrelated code precedes it.
+  Whatever the variable's type, the walk also follows each
   construction (and each temporary's destructor) into the run of its constexpr constructor
   (WP-5115), as the key path's body closure does: its ctor-initializers, written mem-initializers and
   the implicit base and member constructions alike, its body, the default arguments of the
@@ -22637,11 +22744,30 @@ no key when it names nothing.
   initializer of a non-template, a member lookup through a missed base, an `auto` variable's type) are
   held by the namespace-scope declaration extent (WP-5062), and a satisfaction or atomic constraint
   answered from its cache replays its taint bit to every reader (WP-5094, rule O above). Not covered
-  (known gap, `unaccounted=0` while the value flips): the body of a non-template constexpr function
-  called by the initializer of a variable template, or of a class template's static data member, outside
-  a construction's run when the variable's declared type is dependent and the call has no dependent
-  argument (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115, and
-  with a type that is not dependent the initializer is charged). The member
+  (known gaps, `unaccounted=0` while the value follows an explicit specialization that no row or key
+  names): an unevaluated operand written directly in the initializer of a variable of dependent type
+  when that initializer is not value-dependent
+  (`template <class T> constexpr T w = (int)sizeof(Yt('a'));` over a deduction guide
+  `template <class A> Yt(A) -> Yt<A>;`; `(T)sizeof(Yt('a'))` and the same variable of type `int` are
+  charged), and a trait that completes a class template specialization
+  (`template <class T> constexpr T v = __is_trivially_copyable(Q<HT>);`, whatever the variable's type),
+  or that reads an exception specification (`template <class U> constexpr int wv =
+  __is_nothrow_constructible(U);`, for a plain class `X`, whatever the type of the variable that
+  reads `wv<X>`). The exception specification of an explicit specialization
+  (`template <> struct Cs<long> { Cs(); };`) is not covered either (WP-5834) when it is read
+  through `__is_nothrow_constructible(Cs<long>)`, whatever the variable's type (a constraint about the
+  type, `NC<Cs<long>>` over `concept NC = noexcept(U());`, is charged, WP-5645), or by
+  `noexcept(Cs<long>())` in the initializer of a variable of type `int`, and so for a variable of
+  any type that names that one (`constexpr int iv = noexcept(Cs<long>()) ? 1 : 2;`). In the
+  initializer of a variable of dependent type `noexcept(Cs<long>())` is charged when it is an operand
+  of the expression, and not covered inside a template argument (`Pk<noexcept(Cs<long>())>::n`) or
+  another unevaluated operand (`(int)sizeof(char[noexcept(Cs<long>()) ? 1 : 2])`).
+  A non-dependent member initializer of a class template's constructor (or of a
+  constructor template) that is not instantiated yet when a key evaluates it is not covered either
+  (WP-5866: `template <class V> struct Z { V i; constexpr Z() : i(wv<W>) {} };` read as `Z<int>().i` by an
+  alias template or by a variable of type `int`; a variable of dependent type, a read in the body, and
+  the same read after `constexpr int k = Z<int>().i;` are charged).
+  The member
   declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
   non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member
   initializer, an enumerator) and a non-template constexpr function's body read by a key directly.
@@ -23442,7 +23568,14 @@ no key when it names nothing.
   destructors of the local variables and subobjects it
   destroys, and, for a polymorphic class it constructs, the virtual members
   of the class and its bases (a virtual call through a non-template
-  function). It is bounded by 4096 statement and expression nodes, a
+  function). In a lambda-expression it walks the initializers of the
+  captures, evaluated there (`[m = rd()]`, the copy a captured `s` makes);
+  the call operator's body is walked where it is called, and where the
+  closure is converted to a function pointer (`int (*p)() = [] { return
+  rd(); };`), whoever calls through it (WP-5824). This over-reports when
+  no call through the pointer runs: `(+decltype(lam){}) != nullptr` only
+  compares it, and `(sizeof(T) == 0) && ptr()` skips the call. It is
+  bounded by 4096 statement and expression nodes, a
   property of the call graph: a key whose evaluation reaches a larger
   closure charges (a fail-closed over-charge), the function itself not
   being in `body_miss`. A completed walk of a plain non-dependent
@@ -23654,7 +23787,22 @@ no key when it names nothing.
     has a numeric account. With no target key, a delegation is
     linked when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`). A `Constraint` region containing a would-be-dependent
+    `concept = true`). A concept-id of such a concept commits no
+    `Satisfaction` key, so the dump has no `sat:` line for it. Its
+    constraint has no lookup and no substitution of its own to record,
+    and a miss its check does make (an exception specification
+    instantiated by `noexcept(U())` for `U = W<long>`) is the reader's own,
+    not the absent key's: for
+    `template <class U> concept NC = noexcept(U());` over a plain class `X`,
+    which the reader's own row names, the reader of `NC<X>` is complete; the
+    reader of `NC<W<long>>` is charged when the check instantiates the
+    specification from the template; and `concept NW = noexcept(W<U>())`,
+    whose region names a template, commits `sat:NW<long>` with its own miss
+    (WP-5824). Known gap (WP-5834): when `W<long>` is an explicit
+    specialization, the check instantiates nothing and makes no miss, so the
+    reader of `NC<W<long>>` is `cert=1` although its value follows the
+    specialization's exception specification and no row or key names the
+    specialization (§18.14.11). A `Constraint` region containing a would-be-dependent
     entry cannot establish triviality. An unlinked delegation counts as
     unaccounted.
     Because a delegation target can be committed after its caller (for example
@@ -23680,7 +23828,8 @@ no key when it names nothing.
     key and on all it delegates to is not enough, because a key attempted at
     its place can be charged (WP-5838).
     It can accept a missing target key only when
-    `WrittenRefs::is_delegation_trivial` proves the target trivial. Use the
+    `WrittenRefs::is_delegation_trivial` proves the target trivial, or says
+    that it was when the check was made (WP-6214). Use the
     key identity to avoid revisiting a key. A parent's numeric zero accounts
     for its own lookups and links, so a delegated key can still have missing
     rows (WP-4476). The satisfaction cache replays a cached answer to
@@ -23789,9 +23938,11 @@ no key when it names nothing.
   baseline's `files=` is printed and is no failure. A file that does not
   compile, or whose compile crashes, is killed or runs into the timeout, or
   that prints no complete census, fails the census with or without `--check`.
-  A census is complete when its last `census-` line is the whole
-  `census-naming-audit-misses` line; the compiler writes the number of
-  shadow-repeat mismatches before it.
+  The output is complete when its last line that starts with `census` is the
+  whole `census-naming-audit-misses` line; the compiler writes the number of
+  shadow-repeat mismatches before it. A compile of two files prints two
+  censuses: output that is cut off exactly between them ends like a complete
+  one and passes with the first file's counts.
   Every suite still runs, and each such file is named with how it ended and
   the first line of stderr (all of it for a header unit and for a verifier
   failure). The compiler starts in the repository root. The conformance suite
@@ -26428,6 +26579,11 @@ where they are found (a candidate left out of a trial at level 22 is not:
 **Known false certificates**, point 5). A skipped operand of a constraint is
 `unknown` when the constraint can be substituted with the arguments of an
 enclosing template first (a friend, a member of a templated class).
+A place in a requirement of a requires-expression behind the one that failed
+is `unknown` too, whatever the failure is (WP-6223): `later-requirement` is
+not given, because a failure for kiln need not be one for g++, and because a
+compiler can instantiate a part of the later requirement when it reads the
+definition. `docs/design/wp-6223-later-requirement.md` has the programs.
 
 **A skipped operand of a constraint counts**, although no compiler checks it
 once the operand to its left decides. It stays part of the normal form of the

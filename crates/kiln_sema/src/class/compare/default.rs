@@ -2,10 +2,12 @@
 //! [class.compare.default] and the implicit `operator==` of a defaulted
 //! `operator<=>` ([class.compare.default]/4; spec/sema-class.md §4.12).
 
-use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, FnSpec, FriendKind};
+use kiln_ast::decl::{
+    ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, DefinitionBits, FnSpec, FriendKind,
+};
 use kiln_ast::friend_form::FriendBindingRule;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator as OO};
-use kiln_ast::types::{ExcSpec, FuncProto, Quals, RefQual, TypeView};
+use kiln_ast::types::{BuiltinType, ExcSpec, FuncProto, Quals, RefQual, TypeView};
 use kiln_ast::{DeclHead, DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -91,6 +93,146 @@ impl Sema<'_, '_> {
         let t = self.ast.decls.get(p).ty()?;
         let t = self.non_reference(t);
         self.ast.types.as_record(t).map(|r| self.class_def(r))
+    }
+
+    /// Whether an evaluation of `f`, a defaulted comparison, may run a body
+    /// that is not built-in (WP-5824): a comparison of a base, or of a member
+    /// (or array element) of class or enumeration type; a declared return
+    /// type that is a class other than a comparison category (the result is
+    /// converted to it); a parameter of class type taken by value (a
+    /// secondary operator copies into it). A secondary operator (`!=`, `<`,
+    /// ...) runs the class's own `==` or `<=>`: a built-in one when the class
+    /// declares one, a member or a friend, that is defaulted and runs none.
+    /// A `<=>` also evaluates `cmp != 0` for each member, and a relational
+    /// operator `(x <=> y) @ 0`, with an operator that a user may have
+    /// declared ([`Self::cmp_result_operator_found`]); the functions of
+    /// `std`'s comparison category types are taken as built-in. Read from the
+    /// class and the lookups at its `= default`, not from the synthesized
+    /// body: that one exists only after a use in an evaluated operand outside
+    /// a template, so an account of it would follow what other code precedes
+    /// the reader.
+    pub(crate) fn defaulted_cmp_may_run_bodies(&self, f: DeclId) -> bool {
+        if !self.is_defaulted_cmp(f) {
+            return false;
+        }
+        let Some(class) = self.cmp_class(f) else { return true };
+        let by_value = |&p: &DeclId| {
+            self.ast.decls.get(p).ty().is_none_or(|t| self.ast.types.as_record(t).is_some())
+        };
+        if self.cmp_returns_other_class(f)
+            || self.param_decls(f).iter().any(by_value)
+            || self.cmp_result_operator_found(f)
+        {
+            return true;
+        }
+        let called = match self.cmp_kind(f) {
+            Some(CmpKind::Equal | CmpKind::ThreeWay) => None,
+            Some(CmpKind::NotEqual) => Some(OO::EqualEqual),
+            Some(CmpKind::Relational) => Some(OO::Spaceship),
+            None => return true,
+        };
+        if called.is_some() {
+            let mut own: Vec<DeclId> = self.ast.decls.members(class).collect();
+            own.extend(self.friends_of(class));
+            own.retain(|&d| self.fn_operator(d) == called);
+            // A friend defined in the class is a member and a friend.
+            own.sort_unstable();
+            own.dedup();
+            return match own[..] {
+                // Primary: no further step.
+                [g] => !self.is_defaulted_cmp(g) || self.defaulted_cmp_may_run_bodies(g),
+                _ => true,
+            };
+        }
+        let ast = &self.ast;
+        let mut records = vec![class];
+        while let Some(r) = records.pop() {
+            if ast.decls.bases(r, &ast.lists).next().is_some() {
+                return true;
+            }
+            for m in ast.decls.members(r).filter(|&m| self.kind_of(m) == DeclKind::Field) {
+                let Some(mut ty) = ast.decls.get(m).ty() else { return true };
+                while let Some(e) = ast.types.element(ty) {
+                    ty = e;
+                }
+                match ast.types.as_record(ty) {
+                    // An anonymous struct's members are compared in place.
+                    Some(c) if self.defn_bits(c).contains(DefinitionBits::ANONYMOUS) => {
+                        records.push(self.class_def(c));
+                    }
+                    Some(_) => return true,
+                    None if ast.types.as_enum(ty).is_some() || ast.types.is_dependent(ty) => {
+                        return true;
+                    }
+                    None => {}
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether the lookups at the `= default` of comparison `f` found an
+    /// operator that could compare a comparison category with `0` better than
+    /// the category's own friends, which they never find: `!=` or a rewritten
+    /// `==` for `<=>`, the operator itself for a relational one. One of its
+    /// parameters takes the category without a user's conversion, as the
+    /// friends do, and the other takes `0`: also without one, except for `!=`,
+    /// which is preferred to a rewritten `==` when the conversions tie. No
+    /// overload resolution is done: any such function counts, whether or not
+    /// it is chosen, and so do lookups that are not known.
+    fn cmp_result_operator_found(&self, f: DeclId) -> bool {
+        let names = match (self.cmp_kind(f), self.fn_operator(f)) {
+            (Some(CmpKind::ThreeWay), _) => [OO::ExclaimEqual, OO::EqualEqual],
+            (Some(CmpKind::Relational), Some(op)) => [op, op],
+            _ => return false,
+        };
+        let Some(found) = self.cmp_lookups_of(self.ast.first(f)) else { return true };
+        let types = &self.ast.types;
+        found.iter().any(|&(d, _)| {
+            let g = self.templated_or_self(self.ast.strip_shadow(d));
+            let Some(op) = self.fn_operator(g).filter(|o| names.contains(o)) else {
+                return false;
+            };
+            let ty = |p: DeclId| self.ast.decls.get(p).ty().map(|t| self.non_reference(t));
+            let [Some(a), Some(b)] =
+                self.param_decls(g).into_iter().map(ty).collect::<Vec<_>>()[..]
+            else {
+                return true;
+            };
+            // A specialization of a class template is never deduced from either.
+            let class = |t| {
+                types.as_record(t).is_some()
+                    || matches!(
+                        types.canonical_view(t),
+                        TypeView::TemplateSpecialization { .. }
+                            | TypeView::InjectedClassName { .. }
+                    )
+            };
+            let category =
+                |t| self.cmp_category_of(t).is_some() || types.is_dependent(t) && !class(t);
+            // `0` converts to `std`'s parameter by a user's conversion, and so it
+            // may to a class here: a tie, which `!=` wins over the rewritten `==`.
+            let zero = |t| {
+                if class(t) {
+                    op == OO::ExclaimEqual && !types.is_dependent(t)
+                } else {
+                    types.as_enum(t).is_none()
+                }
+            };
+            category(a) && zero(b) || category(b) && zero(a)
+        })
+    }
+
+    /// Whether comparison `f` returns something else than `bool`, `auto` or
+    /// a comparison category of `std`.
+    fn cmp_returns_other_class(&self, f: DeclId) -> bool {
+        let types = &self.ast.types;
+        let ret = self.ast.decls.get(f).ty().and_then(|t| types.proto(t)).map(FuncProto::ret);
+        ret.is_none_or(|t| {
+            self.cmp_category_of(t).is_none()
+                && types.builtin(t) != Some(BuiltinType::Bool)
+                && !matches!(types.canonical_view(t), TypeView::Auto { .. })
+        })
     }
 
     /// `= default` on comparison operator `f` (clang `SetDeclDefaulted`

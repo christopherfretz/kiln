@@ -234,6 +234,9 @@ fn codegen_flag_options(a: &Args, cpu: Option<String>, x86: bool) -> CodegenOpti
         trapv_handler: f.trapv_handler(),
         wrapv_pointer: f.wrapv_pointer(a.predef.clang_compat == ClangCompat::Clang22),
         null_pointer_is_valid: f.null_pointer_is_valid(),
+        finite_loops: f.finite_loops,
+        stack_reuse: f.stack_reuse,
+        lifetime_dse: f.lifetime_dse,
         disable_tail_calls: f.disable_tail_calls,
         function_align: f.function_align(),
         no_builtin: a.no_builtin(),
@@ -1974,6 +1977,12 @@ fn llc(args: &Args, tc: &Toolchain, phase: Phase, out: String, input: &str) -> C
     {
         cmd.arg(o);
     }
+    // `-fstack-reuse=none`, `named_vars`: LLVM's inliner puts lifetime markers
+    // around every object of the function it inlines that kiln gave none, and
+    // the code generator would give two of them one place (WP-6267).
+    if args.codegen.stack_reuse != kiln_codegen::StackReuse::All {
+        cmd.arg("-no-stack-coloring");
+    }
     // spec/driver.md "Debug information": clang's debugger tuning, and
     // `-gsplit-dwarf`'s `.dwo` file.
     if args.debug.kind() != kiln_codegen::DebugInfoKind::None {
@@ -2070,6 +2079,10 @@ fn link_command(args: &Args, tc: &Toolchain, inputs: &[(usize, String)]) -> Comm
     // `-moutline` off `AArch64` was already warned about and dropped).
     if args.codegen.lto.is_some() && args.codegen.outliner_arg(tc.target.is_aarch64()).is_some() {
         cmd.arg(if args.codegen.outline == Some(true) { "-moutline" } else { "-mno-outline" });
+    }
+    // `-fstack-reuse=`, as in [`llc`].
+    if args.codegen.lto.is_some() && args.codegen.stack_reuse != kiln_codegen::StackReuse::All {
+        cmd.arg("-Wl,-plugin-opt=-no-stack-coloring");
     }
     // WP-941: clang links the profile runtime for coverage.
     for f in args.coverage.link_flags() {

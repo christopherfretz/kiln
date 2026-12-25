@@ -24,6 +24,7 @@ use kiln_source::Span;
 use crate::args::{
     Args, ClangCompatSource, DriverMode, Input, Lang, SEPARATE_OR_EQ, Valued, split_valued,
 };
+use crate::gcc_options::Honoured;
 use crate::gcc_selection::GccOrigin;
 use crate::toolchain::Toolchain;
 
@@ -72,7 +73,7 @@ pub(crate) fn write(
 pub(crate) fn fragment(args: &Args, tc: &Toolchain, jobs: &[CdbJob<'_>]) -> String {
     let dir = args.work_dir.current().map(|d| d.display().to_string()).unwrap_or_default();
     let exe = std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_default();
-    let rest = render_args(&args.argv);
+    let rest = render_args(&args.argv, args.codegen.align_functions.is_some());
     let libcxx = args.stdlib == Some(crate::toolchain::StdLib::LibCxx);
     let moved_headers = tc.gcc_sysroot_headers.as_ref().filter(|_| !libcxx).map(|_| {
         crate::pp_cmd::Job::search_specs(args, tc, "", true)
@@ -176,9 +177,12 @@ const DEP_FLAGS: &[&str] = &[
     "--print-missing-file-dependencies",
 ];
 
-/// The command line as a fragment lists it, walked as `Args::parse_as`
-/// does.
-fn render_args(argv: &[String]) -> Vec<String> {
+/// The command line as a fragment lists it. An option's value is found as
+/// `Args::parse_as` finds it, but for `-Xassembler`, `-rpath`, `-z`, `-u` and
+/// `-T`: the next word is not walked as their value, but as an option or an
+/// input (WP-6519). `aligned`: it has an `-falign-functions=`, which beats
+/// every `-malign-functions=`.
+fn render_args(argv: &[String], aligned: bool) -> Vec<String> {
     let mut v = Vec::new();
     let mut i = 0;
     while i < argv.len() {
@@ -197,9 +201,17 @@ fn render_args(argv: &[String]) -> Vec<String> {
         }
         let Some((opt, value)) = split_valued(arg, argv.get(i).map(String::as_str)) else {
             // The fragment's program is kiln, for which the options that
-            // only a GCC driver has are unknown.
-            if crate::gcc_options::Honoured::new(arg).is_none() {
-                v.push(arg.to_owned());
+            // only a GCC driver has are unknown. The alignment of functions
+            // has a spelling that kiln knows.
+            match Honoured::new(arg) {
+                None => v.push(arg.to_owned()),
+                Some(Honoured::AlignFunctions(bytes)) => {
+                    v.push(format!("-falign-functions={bytes}"));
+                }
+                Some(Honoured::MalignFunctions(bytes)) if !aligned => {
+                    v.push(format!("-falign-functions={bytes}"));
+                }
+                Some(_) => {}
             }
             continue;
         };
@@ -258,7 +270,7 @@ mod tests {
     use super::*;
 
     fn r(s: &str) -> Vec<String> {
-        render_args(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        render_args(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>(), false)
     }
 
     #[test]

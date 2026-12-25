@@ -129,7 +129,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 396)
+u32 FORMAT_VERSION                      little-endian (now 398)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -588,6 +588,12 @@ diagnostic id, which changes `DiagId`'s schema hash.
 Version 392 (WP-5763) carries the candidates each resolved call and
 operator had: `AdlSet::found` and the side tables `candidate_rows` and
 `candidate_token_less` of `WrittenRefsSection` (spec/ast.md §18.13.11).
+
+Version 398 (WP-5816) adds the `sema_deduced_incomplete_pack` diagnostic
+id and the field `DeducedArgs::empty_packs`, which is not encoded
+(`#[snap(skip)]`) but part of the schema hash. A snapshot holds the prefix's calls as they were resolved, so one of an
+older version can hold an overload that WP-5816 no longer chooses; the
+version refuses it too.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

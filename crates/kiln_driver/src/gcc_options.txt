@@ -659,7 +659,7 @@ ignored optimizer plain,no 15,16 15,16 -fext-dce
 refused floating-point - 13,14,15,16 13,14,15,16 -ffast-math
 refused lto - 13,14,15,16 13,14,15,16 -ffat-lto-objects
 refused debug-info - 13,14,15,16 13,14,15,16 -ffile-prefix-map=
-ignored optimizer plain 13,14,15,16 13,14,15,16 -ffinite-loops
+honoured optimizer plain,no 13,14,15,16 13,14,15,16 -ffinite-loops
 refused floating-point - 13,14,15,16 13,14,15,16 -ffinite-math-only
 refused abi - 13,14,15,16 13,14,15,16 -ffixed-
 refused floating-point - 13,14,15,16 13,14,15,16 -ffloat-store
@@ -752,8 +752,8 @@ refused other - 13,14,15,16 13,14,15,16 -fkeep-static-functions
 refused other - 13,14,15,16 13,14,15,16 -flarge-source-files
 ignored optimizer plain,no 15,16 15,16 -flate-combine-instructions
 refused abi - 13,14,15,16 13,14,15,16 -fleading-underscore
-ignored optimizer plain,no:limit 13,14,15,16 13,14,15,16 -flifetime-dse
-ignored optimizer value=0:limit,value=1:limit,value=2 13,14,15,16 13,14,15,16 -flifetime-dse=
+honoured optimizer plain,no 13,14,15,16 13,14,15,16 -flifetime-dse
+honoured optimizer value=0,value=1,value=2 13,14,15,16 13,14,15,16 -flifetime-dse=
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -flimit-function-alignment
 refused lto - 16 16 -flink-libatomic
 refused semantics - 13,14,15,16 13,14,15,16 -flive-patching
@@ -936,7 +936,7 @@ refused hardening - 13,14,15,16 13,14,15,16 -fstack-protector
 refused hardening - 13,14,15,16 13,14,15,16 -fstack-protector-all
 refused hardening - 13,14,15,16 13,14,15,16 -fstack-protector-explicit
 refused hardening - 13,14,15,16 13,14,15,16 -fstack-protector-strong
-ignored optimizer value=all 13,14,15,16 13,14,15,16 -fstack-reuse=
+honoured optimizer value=all,value=named_vars,value=none 13,14,15,16 13,14,15,16 -fstack-reuse=
 refused output - 13,14,15,16 13,14,15,16 -fstack-usage
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fstdarg-opt
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fstore-merging

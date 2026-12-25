@@ -142,29 +142,33 @@ EXCLUDED = [
 # do what they ask for (spec/driver.md has a line for each).
 KEPT = {
     "-fallocation-dce": ["plain"],
-    "-ffinite-loops": ["plain"],
     "-fisolate-erroneous-paths-attribute": ["no"],
     "-finline-atomics": ["plain"],
     "-fkeep-gc-roots-live": ["no"],
     "-fmalloc-dce": ["plain"],
     "-fmalloc-dce=": ["value=2"],
-    "-fstack-reuse=": ["value=all"],
     "-ftoplevel-reorder": ["plain"],
     "-ftree-dce": ["plain"],
     "-ftree-loop-distribute-patterns": ["plain"],
     "-funit-at-a-time": ["plain"],
 }
 
-# What kiln does, in every form that the compilers accept: `Honoured` in
+# What kiln does, in the forms and for the values named: `Honoured` in
 # crates/kiln_driver/src/gcc_options.rs, and what it has for every program.
-HONOURED = ["-falign-functions=", "-foptimize-sibling-calls", "-malign-functions="]
+HONOURED = {
+    "-falign-functions=": ["value"],
+    "-ffinite-loops": ["plain", "no"],
+    "-flifetime-dse": ["plain", "no"],
+    "-flifetime-dse=": ["value=0", "value=1", "value=2"],
+    "-foptimize-sibling-calls": ["plain", "no"],
+    "-fstack-reuse=": ["value=all", "value=named_vars", "value=none"],
+    "-malign-functions=": ["value"],
+}
 
 # The forms that a program can tell from what kiln does, but that stand on
 # whole builds: they are ignored, and docs/KNOWN_ISSUES.md names the limit.
 LIMITED = {
     "-faggressive-loop-optimizations": ["no"],
-    "-flifetime-dse": ["no"],
-    "-flifetime-dse=": ["value=0", "value=1"],
 }
 
 # Rule 5: the options that neither listing of rule 4 has and that only choose
@@ -191,8 +195,8 @@ VALUES = {
     "-falign-jumps=": ["1", "16", "64:32"],
     "-falign-labels=": ["1", "16", "64:32"],
     "-falign-loops=": ["1", "16", "64:32"],
-    "-flifetime-dse=": ["0", "1", "2"],
     "-finline-stringops=": ["memset", "memcpy,memcmp"],
+    "-flifetime-dse=": ["0", "1", "2"],
     "-flto-partition=": ["none", "one", "balanced", "1to1", "max"],
     "-mmemcpy-strategy=": ["rep_byte:-1:noalign", "libcall:-1:align"],
     "-mmemset-strategy=": ["rep_byte:-1:noalign", "libcall:-1:align"],
@@ -365,8 +369,9 @@ class Compiler:
             tried = tried[:12]
         if name.startswith("--param=") or not tried:
             tried = [*tried, *(n for n in NUMBERS if n not in tried)]
-        # Of a name in KEPT or LIMITED, each value counts for itself.
-        each = name in KEPT or name in LIMITED
+        # A name for which a list has single values is tried with each.
+        lists = KEPT.get(name, []) + HONOURED.get(name, []) + LIMITED.get(name, [])
+        each = any(form.startswith("value=") for form in lists)
         for v in tried:
             yield f"value={v}" if each else "value", name + v
 
@@ -451,8 +456,8 @@ def classify(compilers):
     separate = [n for n in wanted if has(n, "separate")]
     assert not separate, separate
     for n, (forms, why) in measure(compilers, set(wanted)).items():
-        if n in KEPT:
-            forms = forms & set(KEPT[n])
+        if n in KEPT or n in HONOURED:
+            forms = forms & set(KEPT.get(n) or HONOURED[n])
         if why or not forms:
             verdict[n] = (False, set(), why or "unmeasured")
         else:

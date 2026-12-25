@@ -7,6 +7,7 @@ use std::cell::LazyCell;
 use crate::codegen_flags::{CodegenFlags, MAX_FUNCTION_ALIGN};
 use crate::compiler_identity::CommandProgram;
 use crate::env::Environment;
+use kiln_codegen::{LifetimeDse, StackReuse};
 use kiln_source::WorkDir;
 
 /// Every option GCC lists, classified; `scripts/gen-gcc-options.py` writes
@@ -59,8 +60,12 @@ pub(crate) enum Honoured {
     /// `-falign-functions=<n>:<m>[:<n2>[:<m2>]]`, `<n>`. GCC aligns to it
     /// when that takes fewer than `<m>` bytes, kiln always.
     AlignFunctions(u32),
+    /// `-f[no-]lifetime-dse[=<n>]`.
+    LifetimeDse(LifetimeDse),
     /// `-malign-functions=<exponent>`, the alignment in bytes.
     MalignFunctions(u32),
+    /// `-fstack-reuse=<v>`.
+    StackReuse(StackReuse),
 }
 
 impl Honoured {
@@ -72,13 +77,26 @@ impl Honoured {
                 && numbers.iter().all(|&n| n <= MAX_FUNCTION_ALIGN);
             return valid.then(|| Self::AlignFunctions(numbers[0]));
         }
-        let exponent: u32 = option.strip_prefix("-malign-functions=")?.parse().ok()?;
-        (exponent <= 16).then(|| Self::MalignFunctions(1 << exponent))
+        if let Some(value) = option.strip_prefix("-malign-functions=") {
+            let exponent = value.parse::<u32>().ok().filter(|&exponent| exponent <= 16)?;
+            return Some(Self::MalignFunctions(1 << exponent));
+        }
+        Some(match option {
+            "-flifetime-dse" | "-flifetime-dse=2" => Self::LifetimeDse(LifetimeDse::BothEnds),
+            "-flifetime-dse=1" => Self::LifetimeDse(LifetimeDse::AfterDestructor),
+            "-fno-lifetime-dse" | "-flifetime-dse=0" => Self::LifetimeDse(LifetimeDse::Off),
+            "-fstack-reuse=all" => Self::StackReuse(StackReuse::All),
+            "-fstack-reuse=named_vars" => Self::StackReuse(StackReuse::NamedVars),
+            "-fstack-reuse=none" => Self::StackReuse(StackReuse::None),
+            _ => return None,
+        })
     }
 
     /// The last one of a command wins.
     pub(crate) fn set(self, flags: &mut CodegenFlags) {
         match self {
+            Self::LifetimeDse(value) => flags.lifetime_dse = value,
+            Self::StackReuse(value) => flags.stack_reuse = value,
             Self::AlignFunctions(bytes) => flags.align_functions = Some(bytes),
             Self::MalignFunctions(bytes) => flags.malign_functions = Some(bytes),
         }
@@ -207,7 +225,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 4);
+        assert_eq!(count, 14);
         for (option, bytes) in [
             ("-falign-functions=64:32", Some(64)),
             ("-falign-functions=20:0:8:4", Some(32)),
@@ -228,6 +246,10 @@ mod tests {
             "-falign-functions=8:7:6:5:4",
             "-malign-functions=17",
             "-malign-functions=-1",
+            "-flifetime-dse=",
+            "-flifetime-dse=3",
+            "-fstack-reuse=",
+            "-fno-stack-reuse",
         ] {
             assert_eq!(Honoured::new(unknown), None, "{unknown}");
         }
@@ -239,42 +261,28 @@ mod tests {
         let taken = rows().filter(|row| row[0] != "refused");
         let limited: Vec<String> =
             taken.flat_map(|row| spellings_of(&row)).filter(|option| has_limit(option)).collect();
-        assert_eq!(
-            limited,
-            [
-                "-fno-aggressive-loop-optimizations",
-                "-fno-lifetime-dse",
-                "-flifetime-dse=0",
-                "-flifetime-dse=1"
-            ]
-        );
+        assert_eq!(limited, ["-fno-aggressive-loop-optimizations"]);
     }
 
     #[test]
     fn spellings() {
-        for option in [
-            "-flifetime-dse",
-            "-fno-lifetime-dse",
-            "-flifetime-dse=1",
-            "--param=inline-unit-growth=40",
-            "-mbranch-cost=3",
-            "-ffinite-loops",
-            "-fstack-reuse=all",
-        ] {
+        for option in
+            ["-ftree-dse", "-fno-tree-dse", "--param=inline-unit-growth=40", "-mbranch-cost=3"]
+        {
             assert!(ignored(option).is_some(), "{option}");
         }
         for unknown in [
             "",
             "-",
             "-fno-",
-            "-flifetime",
-            "-flifetime-ds",
-            "-flifetime-dse2",
-            "-flifetime-dse=",
-            "-fno-lifetime-dse=1",
-            "-fno-no-lifetime-dse",
-            "-f-lifetime-dse",
-            "flifetime-dse",
+            "-ftree",
+            "-ftree-ds",
+            "-ftree-dse2",
+            "-ftree-dse=1",
+            "-fno-tree-dse=1",
+            "-fno-no-tree-dse",
+            "-f-tree-dse",
+            "ftree-dse",
             "--param",
             "--param=",
             "--param=inline-unit-growth",
@@ -282,13 +290,15 @@ mod tests {
             "--param=made-up=1",
             "inline-unit-growth=40",
             "-mno-branch-cost=3",
-            "-fno-finite-loops",
-            "-fstack-reuse",
-            "-fstack-reuse=",
-            "-fstack-reuse=al",
-            "-fstack-reuse=all,",
-            "-fstack-reuse=value=all",
-            "-fstack-reuse=none",
+            "-fmalloc-dce=",
+            "-fmalloc-dce=1",
+            "-fmalloc-dce=22",
+            "-fmalloc-dce=2,",
+            "-fmalloc-dce=value=2",
+            // Done, so not ignored.
+            "-ffinite-loops",
+            "-fno-lifetime-dse",
+            "-fstack-reuse=all",
             "ignored",
         ] {
             assert!(ignored(unknown).is_none(), "{unknown}");

@@ -168,10 +168,11 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// WP-5745's `entity_dump`, `key_skips`, `skipped_names` and `key_exempt`
 /// fields on `SubstTable`, all empty (+102 bytes on all four), WP-5613's
 /// `attempts` field on `SubstTable`, whose maps are empty on all four
-/// (+214 bytes in `refs.lines` on each), and WP-5763's
+/// (+214 bytes in `refs.lines` on each), WP-5763's
 /// `candidates` table and `AdlSet::found` with the found sets that only they
 /// name (+82, +1180, +960, and +82 bytes in `refs.lines`; 82 is the empty
-/// table).
+/// table), and WP-6214's `judged_checks` map on `SubstTable`, empty on all
+/// four (+27 bytes in `refs.lines` on each).
 /// `KILN_CUT_ROWS_BLESS=1` rewrites the file. The target is pinned: the
 /// tables' debug text holds
 /// declaration ids, which follow the target's predeclared entities, so the

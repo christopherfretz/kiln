@@ -555,7 +555,13 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// declarations repeat (`RegionPart::Enclosing*`, `HeadBuild::repeats_class`)
 /// and the constraints of abbreviated function templates
 /// (`RegionPart::AbbreviatedConstraint`).
-pub(crate) const FORMAT_VERSION: u32 = 396;
+/// Version 397 (WP-6214) carries the completed constraint checks that were
+/// found to select nothing without a token and have no key: they were
+/// trivial, or an imported image left their key out
+/// (`subst_judged_checks`), in written references.
+/// Version 398 (WP-5816) adds the `sema_deduced_incomplete_pack`
+/// diagnostic id and `DeducedArgs::empty_packs`, which is not encoded.
+pub(crate) const FORMAT_VERSION: u32 = 398;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

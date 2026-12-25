@@ -1436,7 +1436,10 @@ effective value: `-std=`, the target triple, `-f[no-]exceptions`,
 the hidden `-fkiln-omit-completion-places-for-testing` has one more field,
 `completion-places` (WP-5819). Options a unit is
 isolated from (`-D`, `-I`, warnings) or that only affect the object file
-(`-O`, `-g`, `-fPIC`) are not part of it.
+(`-O`, `-g`, `-fPIC`) are not part of it. Nor are `-f[no-]finite-loops`,
+`-flifetime-dse=`, `-fstack-reuse=`, `-f[no-]optimize-sibling-calls` and
+`-falign-functions=`: an imported inline function is compiled with the
+importer's value (WP-6144, WP-6267).
 
 On import (and for a module file given as the main input), each field
 that differs is an error, then one fatal error, as clang 19/22 do:
@@ -5529,6 +5532,7 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            made_by:n (tag:u8 row:u32 kind:u8 unkeyed:u8 keys:n key:u32*)*  since WP-5087 (IMAGE_VERSION 198)
            member_extent_miss:n (class:u32 pattern:u32)*        since WP-5068 (IMAGE_VERSION 199)
            body_miss:n decl:u32*                                since WP-5075 (IMAGE_VERSION 200)
+           judged_checks:n (template:u32 args)*                 since WP-6214 (IMAGE_VERSION 287); written after the failed regions of the keys
 path :=    0:u8 | 1:u8 directive:u32 | 2:u8 chain:u32
 ```
 

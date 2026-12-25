@@ -2121,8 +2121,10 @@ fn census_of_compile(
             Some(line) => format!("{what}: {end}: {line}"),
         });
     }
+    // A census starts with rows `census kind=...`: a second one that is cut
+    // off can end with such a row.
     let text = out.stdout_str();
-    let Some(last) = text.lines().rfind(|l| l.starts_with("census-")) else {
+    let Some(last) = text.lines().rfind(|l| l.starts_with("census")) else {
         return Err(format!("{what}: {}: no census on stdout", out.describe_end()));
     };
     if !text.ends_with('\n') || !last.starts_with(LAST_CENSUS_LINE) {
@@ -2132,7 +2134,9 @@ fn census_of_compile(
 }
 
 /// The sum of the censuses of `total` files, and the failures of the files
-/// that gave none.
+/// that gave none. When the compiler does not start, `failed` can be shorter
+/// than their number: [`census_files`] stops at the first such file, while
+/// `llvm-support` runs and names every unit.
 struct Compiled {
     rep: CensusReport,
     failed: Vec<String>,
@@ -2145,7 +2149,8 @@ impl Compiled {
         if self.failed.is_empty() {
             return Ok(self.rep);
         }
-        let (n, total) = (self.failed.len(), self.total);
+        // `failed` need not name every file (see [`Compiled`]).
+        let (n, total) = (self.total as u64 - self.rep.files, self.total);
         Err(format!("{n} of {total} files gave no census:\n  {}", self.failed.join("\n  ")))
     }
 }
@@ -3943,15 +3948,17 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
     #[test]
     fn census_fails_on_a_failed_compile() {
         let files = [
-            "crash", "cut", "good", "half", "hang", "killed", "late", "mute", "other", "tail",
-            "twice", "verifier",
+            "crash", "cut", "good", "half", "hang", "killed", "late", "mute", "other", "row",
+            "tail", "twice", "units", "verifier",
         ];
         let files = files.map(|n| format!("{n}.cpp"));
         let files = files.each_ref().map(|n| (n.as_str(), "int i;\n"));
         let dir = census_test_dir("failed-compile", &files);
         let stub = stub_compiler(
             &dir,
-            "#!/bin/sh\nfor f; do :; done\ncase $f in\n\
+            "#!/bin/sh\nfor f; do :; done\n\
+             row='census kind=alias rows=1 complete=0 no_account=0 unaccounted=0 certified=0'\n\
+             case $f in\n\
              */crash.cpp) printf '\\n  thread main panicked\\nmore\\n' >&2; exit 134;;\n\
              */hang.cpp) exec sleep 60;;\n\
              */killed.cpp) echo overflow >&2; kill -SEGV $$;;\n\
@@ -3963,15 +3970,17 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
              */late.cpp) echo 'census-shadow-repeat-mismatches 1'; exit 0;;\n\
              */tail.cpp) echo 'census-naming-audit-misses 0'\n\
              echo 'census-shadow-repeat-mismatches 1'; exit 0;;\n\
-             */twice.cpp) echo 'census-naming-audit-misses 0'\n\
-             printf 'census-a 1\ncensus-b 1\ncensus-c 1\n'; exit 0;;\n\
+             */row.cpp) echo \"$row\"; exit 0;;\n\
+             */twice.cpp) echo \"$row\"; echo 'census-naming-audit-misses 0'\n\
+             echo \"$row\"; echo \"$row\"; echo \"$row\"; exit 0;;\n\
+             */units.cpp) echo \"$row\"; echo 'census-naming-audit-misses 0'; echo \"$row\";;\n\
              esac\necho 'census-spec-misses 1'\necho 'census-naming-audit-misses 0'\n",
         );
         let limit = Duration::from_secs(5);
         let check = |err: String| {
-            assert!(err.starts_with("11 of 12 files gave no census:"), "{err}");
+            assert!(err.starts_with("12 of 14 files gave no census:"), "{err}");
             assert!(err.contains("crash.cpp: exit code 134: thread main panicked\n"), "{err}");
-            for cut in ["cut", "half", "late", "tail", "twice"] {
+            for cut in ["cut", "half", "late", "row", "tail", "twice"] {
                 let line = format!("/{cut}.cpp: exit code 0: the census on stdout is cut off");
                 assert!(err.contains(&line), "{cut}: {err}");
             }
@@ -3980,7 +3989,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             assert!(err.contains("mute.cpp: exit code 3: empty stderr"), "{err}");
             assert!(err.contains("other.cpp: exit code 0: no census on stdout"), "{err}");
             assert!(err.contains("verifier failed on ") && err.contains("verifier.cpp"), "{err}");
-            assert!(!err.contains("good.cpp"), "{err}");
+            assert!(!err.contains("good.cpp") && !err.contains("units.cpp"), "{err}");
         };
         let t = dir.join("t");
         let (compiled, _) = run_conformance_written_refs(&stub, &t, true, limit).unwrap();
@@ -3990,9 +3999,10 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         );
         let err = run_header_tu(&stub, "", "c++23", &[], true, limit).unwrap_err();
         assert_eq!(err, "header TU (c++23): exit code 3: empty stderr");
-        let good = [t.join("good.cpp")];
+        // One compile of two files prints two censuses.
+        let good = [t.join("good.cpp"), t.join("units.cpp")];
         let rep = run_explicit_inputs(&stub, &good, "c++20", true, limit).unwrap();
-        assert_eq!((rep.files, rep.spec_misses), (1, 1));
+        assert_eq!((rep.files, rep.spec_misses), (2, 2));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4136,6 +4146,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let numbers = LeftOut::default().summary(&compiled);
         assert_eq!(numbers, "0 files compiled, 3 without a census");
         let err = compiled.complete().unwrap_err();
+        assert!(err.starts_with("3 of 3 files gave no census:\n"), "{err}");
         assert!(err.contains("\n  /t/bad.cpp: malformed directives\n  /t/a.cpp: "), "{err}");
         assert!(err.ends_with(", the files after it did not run"), "{err}");
         assert!(!err.contains("b.cpp"), "{err}");
@@ -4311,11 +4322,43 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         assert_eq!(err.unwrap_err(), unit);
         let header = Ok(vec![("libstdcxx-cxx23".to_owned(), 1)]);
         assert_eq!(run("libstdcxx", &["c++23"]), (header, String::new()));
+        let both = ["libstdcxx-cxx23", "libstdcxx-cxx26"].map(|name| (name.to_owned(), 1));
+        assert_eq!(run("libstdcxx", &["c++23", "c++26"]), (Ok(both.to_vec()), String::new()));
 
         std::fs::remove_file(t.join("bad.cpp")).unwrap();
         let (names, notes) = run("conformance", &[]);
         assert_eq!(names, Ok(vec![("conformance-written-refs".to_owned(), 1)]));
         assert_eq!(notes, "conformance-written-refs: 1 files compiled, 1 left out (a C test)\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WP-6503: the exit status of the command, for a suite and for a named
+    /// input: a compile that crashes and a compiler that does not start fail
+    /// it.
+    #[cfg(unix)]
+    #[test]
+    fn census_exit_status() {
+        let dir = census_test_dir("exit-status", &[("bad.cpp", ""), ("good.cpp", "")]);
+        let stub = stub_compiler(
+            &dir,
+            "#!/bin/sh\nfor f; do :; done\ncase \"$f $*\" in\n\
+             */bad.cpp\\ *|*/umbrella.cpp*-std=c++20*) echo boom >&2; exit 134;;\n\
+             esac\necho census-naming-audit-misses 0\n",
+        );
+        let run = |compiler: &Path, words: &[&str]| {
+            let compiler = compiler.to_str().unwrap();
+            let words = [&["census", "--compiler", compiler], words].concat();
+            main(words.into_iter().map(str::to_owned))
+        };
+        let suite = |std| ["--suite", "libstdcxx", "--std", std];
+        assert_eq!(run(&stub, &suite("c++23")), ExitCode::SUCCESS);
+        assert_eq!(run(&stub, &suite("c++20")), ExitCode::FAILURE);
+        let input = |name| dir.join("t").join(name).to_str().unwrap().to_owned();
+        assert_eq!(run(&stub, &[&input("good.cpp")]), ExitCode::SUCCESS);
+        assert_eq!(run(&stub, &[&input("bad.cpp")]), ExitCode::FAILURE);
+        let none = Path::new("/no-such-directory/kiln++");
+        assert_eq!(run(none, &suite("c++23")), ExitCode::FAILURE);
+        assert_eq!(run(none, &[&input("good.cpp")]), ExitCode::FAILURE);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
