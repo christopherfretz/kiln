@@ -2982,13 +2982,21 @@ impl Sema<'_, '_> {
             return;
         }
         let v = self.ast.first(v);
-        if !self.is_implicit_var_spec(v)
-            || self.ast.decls.var(v).is_none_or(|x| x.init.is_none())
-            || !self.ast.var_type_deduced_from_init(v)
+        if self.is_implicit_var_spec(v)
+            && self.ast.decls.var(v).is_some_and(|x| x.init.is_some())
+            && self.ast.var_type_deduced_from_init(v)
         {
-            return;
+            self.record_ref_var_inst(v);
+        } else if self.inst.at_end_of_tu
+            && self.ast.decls.var(v).is_some_and(|x| !x.spec.is_constexpr())
+            && self.handed(v)
+        {
+            // One with a written type was handed over where its initializer
+            // was instantiated. Clang hands it over again at each reference;
+            // code generation needs those of the end of the unit
+            // (`Cg::renew_deferred_init`).
+            self.ast.templates.add_end_of_tu_def(v);
         }
-        self.record_ref_var_inst(v);
     }
 
     /// Whether `v` is an implicitly instantiated variable template

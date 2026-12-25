@@ -520,7 +520,8 @@ pub struct TemplateTables {
     /// ([temp.point]/7), in instantiation order: codegen hands them to
     /// `EmitGlobal` after the translation unit's own declarations, as
     /// clang's `PerformPendingInstantiations` → `HandleTopLevelDecl`
-    /// (spec/codegen.md §2a).
+    /// (spec/codegen.md §2a). A variable of `ref_var_insts` is in it once
+    /// for each reference made there: its initializer then runs later.
     end_of_tu_defs: Vec<DeclId>,
     /// The variable definitions instantiated at a reference while the
     /// translation unit is parsed ([temp.point]/1, [temp.inst]/7; clang

@@ -321,12 +321,13 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether function `f` was handed over already. Only the `used` functions
-    /// of imported units ask, so the set takes in what the tables got since
+    /// Whether definition `f` was handed over already. Only the `used` functions
+    /// of imported units ask, and during the drain the references to a variable
+    /// that may be constant, so the set takes in what the tables got since
     /// the last question: they hold other definitions too, with an entry for
     /// each reference to a constant `auto` variable template specialization.
     /// The end-of-TU list only matters during the drain.
-    fn handed(&mut self, f: DeclId) -> bool {
+    pub(crate) fn handed(&mut self, f: DeclId) -> bool {
         let known = &mut self.handed_defs;
         let at_references = self.ast.templates.ref_var_insts();
         known.defs.extend(at_references[known.at_references..].iter().map(|&(_, _, v)| v));

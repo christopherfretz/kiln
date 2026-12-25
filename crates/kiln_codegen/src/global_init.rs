@@ -105,6 +105,77 @@ impl Cg<'_> {
         }
     }
 
+    /// The variables that a reference of the translation unit's own text handed
+    /// over and whose definition still waits for its first use in the generated
+    /// code, each with the number of references that the instantiations at the
+    /// end of the unit make to it. Clang hands such a variable over again at each
+    /// of them, which gives its initializer the position of the last
+    /// (spec/codegen.md §2a, WP-6004).
+    pub(crate) fn deferred_inits_named_again(&self) -> FxHashMap<DeclId, u32> {
+        let mut again = FxHashMap::default();
+        for &d in self.ast.templates.end_of_tu_defs() {
+            let first = self.ast.first(d);
+            // What the walk handed over is not held any more.
+            if !self.held.contains(&first)
+                && self.gi.delayed.get(&first).is_some_and(|&p| p != DONE)
+                && self.gvars.get(&first).is_none_or(|&g| self.m.global(g).initializer().is_none())
+            {
+                *again.entry(first).or_default() += 1;
+            }
+        }
+        again
+    }
+
+    /// One of the references counted in `again`
+    /// ([`Self::deferred_inits_named_again`]): the initializer of `first` moves
+    /// behind those handed over so far.
+    pub(crate) fn renew_deferred_init(
+        &mut self,
+        first: DeclId,
+        again: &mut FxHashMap<DeclId, u32>,
+    ) {
+        if let Some(left) = again.get_mut(&first) {
+            *left -= 1;
+            if *left == 0 {
+                again.remove(&first);
+            }
+            self.move_deferred_init(first, again);
+        }
+    }
+
+    fn move_deferred_init(&mut self, first: DeclId, again: &mut FxHashMap<DeclId, u32>) {
+        self.settle_inits_read_by(first, again);
+        let pos = u32::try_from(self.gi.ordered.len()).expect("initializer count");
+        self.gi.delayed.insert(first, pos);
+        self.gi.ordered.push(None);
+    }
+
+    /// Variable `first` takes its place now: what its initializer reads and a
+    /// later reference would move takes its own before it, for good. Clang
+    /// moves it at the later reference, too, and `first` then reads 0
+    /// (docs/status/deviations.md).
+    pub(crate) fn settle_inits_read_by(
+        &mut self,
+        first: DeclId,
+        again: &mut FxHashMap<DeclId, u32>,
+    ) {
+        if again.is_empty() {
+            return;
+        }
+        let ast = self.ast;
+        let mut stack: Vec<ExprId> = Vec::new();
+        stack.extend(ast.redecls_of(first).find_map(|r| ast.decls.var(r)?.init));
+        while let Some(e) = stack.pop() {
+            if matches!(ast.exprs.get(e).kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
+                let read = ast.first(ast.exprs.decl(e));
+                if again.remove(&read).is_some() {
+                    self.move_deferred_init(read, again);
+                }
+            }
+            ast.exprs.children_into(e, &ast.lists, &mut stack);
+        }
+    }
+
     /// Reserves an ordered-initializer slot for a dynamic-init/dtor variable
     /// in a named module unit whose `__cxx_global_var_init` emission is
     /// deferred until after top-level declarations (WP-4144).

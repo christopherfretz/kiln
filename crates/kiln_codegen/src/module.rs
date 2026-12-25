@@ -1854,13 +1854,16 @@ impl<'a> Cg<'a> {
     /// of `DefineUsedVTables`, before `EmitDeferred`; §2a).
     fn emit_end_of_tu_instantiations(&mut self) -> R<()> {
         let ast = self.ast;
+        let mut again = self.deferred_inits_named_again();
         for &d in ast.templates.end_of_tu_defs() {
             let first = ast.first(d);
             if !self.held.remove(&first) {
+                self.renew_deferred_init(first, &mut again);
                 continue;
             }
             match ast.decls.get(first).kind() {
                 DeclKind::Var => {
+                    self.settle_inits_read_by(first, &mut again);
                     self.held.insert(first);
                     self.emit_instantiated_var(first)?;
                 }
