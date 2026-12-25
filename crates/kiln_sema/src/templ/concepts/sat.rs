@@ -14,6 +14,7 @@ use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeFlags};
 use kiln_ast::written_refs::SkipReason;
 use kiln_ast::written_refs::{
     KeySpelling, RootSlot, SpellingRest, SubstDelegation, SubstKind, SubstOutcome as KeyOutcome,
+    WrittenRefs,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -520,7 +521,7 @@ impl Sema<'_, '_> {
             let mut ok = true;
             for &e in exprs {
                 if !ok {
-                    s.skip_constraint_roots(e, &mut roots, 0, true);
+                    s.skip_constraint_roots(e, &mut roots, 0, Some(true));
                 } else if !s.sat_expr(entity, e, levels, &mut records, &mut roots, 0) {
                     ok = false;
                     if roots.is_none() {
@@ -552,6 +553,54 @@ impl Sema<'_, '_> {
             records.clear();
         }
         Satisfaction { ok, records }
+    }
+
+    /// The signature of implicit guide `guide` failed for the canonical
+    /// `args`. Before clang 22 that comes before the constraints are
+    /// checked, and a guide has no `Deduction` key that could say so: its
+    /// satisfaction key does, unsatisfied with a failed root, as when a
+    /// check at level 22 meets the failure (WP-5685). It evaluates nothing.
+    pub(crate) fn record_unchecked_guide(&mut self, guide: DeclId, args: ArgListId) {
+        let (kind, template) = (SubstKind::Satisfaction, self.ast.first(guide));
+        let d = SubstDelegation { kind, template, args, extra: 0 };
+        let dependent = TypeFlags::DEPENDENT_INSTANTIATION
+            | TypeFlags::INSTANTIATION_DEPENDENT
+            | TypeFlags::UNEXPANDED_PACK;
+        if !self.ast.written_refs.subst_keys_on()
+            || !WrittenRefs::checks_implicit_guide(&self.ast, d)
+            || self.ast.types.arg_list_flags(args).intersects(dependent)
+        {
+            return;
+        }
+        let clauses = self.associated_constraints(guide);
+        if clauses.is_empty() {
+            return;
+        }
+        self.key_scope_delegate(kind, template, args, 0);
+        let owner = self.inst.stack.frames.last().map_or(0, |f| f.key_scope);
+        if self.ast.written_refs.subst_delegation_key(d).is_some() {
+            self.note_subst_key_use(d);
+        } else if let Some(id) =
+            self.key_scope_open_with_region(kind, template, guide, args, 0, None)
+        {
+            // What was not looked at is this key's, not its reader's.
+            let mut roots = Some(Vec::new());
+            for e in clauses {
+                self.skip_constraint_roots(e, &mut roots, 0, None);
+            }
+            // The guide's own frame is gone: the innermost one is the
+            // reader's and stays with the reader's key.
+            if let Some(f) = self.inst.stack.frames.last_mut() {
+                f.key_scope = owner;
+            }
+            let mut roots = roots.unwrap_or_default();
+            if let Some(first) = roots.first_mut() {
+                *first = RootSlot::FAILED;
+            }
+            self.key_scope_set_root(id, &roots);
+            let _ = self.key_scope_close_as(id, true, KeyOutcome::Unsatisfied);
+            self.note_completed_written_substitution(Some(d));
+        }
     }
 
     /// Rechecks the reached copy of a single constraint part in the
@@ -662,14 +711,14 @@ impl Sema<'_, '_> {
                 let [l, r] = self.ast.exprs.operands(e);
                 if self.ast.exprs.binary_op(e) == BinaryOp::LAnd {
                     if !self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1, true);
+                        self.skip_constraint_roots(r, roots, depth + 1, Some(true));
                         return false;
                     }
                     self.sat_expr(entity, r, levels, recs, roots, depth + 1)
                 } else {
                     let mark = recs.len();
                     if self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1, false);
+                        self.skip_constraint_roots(r, roots, depth + 1, Some(false));
                         return true;
                     }
                     if self.sat_expr(entity, r, levels, recs, roots, depth + 1) {
@@ -693,13 +742,14 @@ impl Sema<'_, '_> {
     }
 
     /// Reserve the same atom slots as `sat_expr` for a short-circuited arm:
-    /// the right of an unsatisfied `&&` (`conjunct`) or of a satisfied `||`.
+    /// the right of an unsatisfied `&&` (`Some(true)`) or of a satisfied
+    /// `||`. `None`: a clause that nothing was decided about.
     fn skip_constraint_roots(
         &mut self,
         e: ExprId,
         roots: &mut Option<Vec<RootSlot>>,
         depth: u32,
-        conjunct: bool,
+        conjunct: Option<bool>,
     ) {
         if roots.is_none() {
             return;
@@ -733,7 +783,10 @@ impl Sema<'_, '_> {
                 _ => {}
             }
         }
-        self.note_skipped_arm(e, conjunct);
+        match conjunct {
+            Some(conjunct) => self.note_skipped_arm(e, conjunct),
+            None => self.note_skipped_operand(e, SkipReason::Unknown, true),
+        }
         let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));
         if let Some(saved) = roots {
             saved.push(RootSlot::short_circuited(lookups));

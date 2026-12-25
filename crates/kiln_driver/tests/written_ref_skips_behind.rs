@@ -50,6 +50,8 @@ int any(...);
 
 struct Key {
     unaccounted: u32,
+    /// Of these, what was selected without a token (`unaccounted-misses`).
+    misses: u32,
     behind: u32,
     cert: bool,
     /// The text at each skipped place and its word.
@@ -97,6 +99,10 @@ fn key(tag: &str, level: u32, source: &str, name: &str) -> Option<Key> {
     at.sort();
     Some(Key {
         unaccounted: word(head[0], "unaccounted").unwrap().parse().unwrap(),
+        misses: lines
+            .iter()
+            .find_map(|l| word(l, "unaccounted-misses"))
+            .map_or(0, |n| n.parse().unwrap()),
         behind: word(head[0], "behind-failure").map_or(0, |n| n.parse().unwrap()),
         cert: word(head[0], "cert").unwrap() == "1",
         at,
@@ -176,9 +182,10 @@ fn a_lookup_that_needs_the_failed_operand_does_not_count() {
         for (n, (form, needs)) in forms.iter().enumerate() {
             each(&format!("around-{f}-{n}"), form, fail, |tag, found| {
                 let k = found.unwrap_or_else(|| panic!("{tag}: went on"));
-                // The key of a constraint does not say what failed.
+                // The key of a constraint does not say what failed. It also
+                // counts what `S<int>()` selects without a token.
                 let (state, word) = if is_constraint(tag) {
-                    ((*needs, 0, false), "unknown")
+                    ((*needs + k.misses, 0, false), "unknown")
                 } else {
                     ((0, *needs, true), NEEDS)
                 };
@@ -210,8 +217,12 @@ fn a_called_name_around_the_failure_counts() {
                 // nothing says that its operands were reached. An operator
                 // that counts stands for them.
                 let front = u32::from(fail.ends_with(']') && behind == 0);
-                let state =
-                    if is_constraint(tag) { (names + behind + front, 0) } else { (names, behind) };
+                // Beside it, what `S<int>()` selects without a token.
+                let state = if is_constraint(tag) {
+                    (names + behind + front + k.misses, 0)
+                } else {
+                    (names, behind)
+                };
                 assert_eq!((k.unaccounted, k.behind, k.cert), (state.0, state.1, false), "{tag}");
             });
         }

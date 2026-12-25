@@ -70,7 +70,14 @@ impl Sema<'_, '_> {
             })
             .collect();
         let def = self.ast.definition(d).filter(|&x| {
-            self.ast.decls.record(x).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE))
+            // An explicit or partial specialization's declaration is not
+            // checked against its definition (WP-5800).
+            !(x != d && self.ast.class_keeps_own_attrs(d))
+                && self
+                    .ast
+                    .decls
+                    .record(x)
+                    .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE))
         });
         attrs.retain(|&a| {
             let node = *self.ast.attrs.get(a);

@@ -3983,13 +3983,13 @@ void use() {
     }
 }
 
-/// spec/ast.md §18.14.12 (WP-5838): the operand of `++` is completed where no
-/// place is recorded, so its partial match has a bare missing place, which
-/// charges its account. All its rows are there, so it does not open its own
-/// template, and the site inside the partial stays complete. Another charge,
-/// here that of a key that relies on it, does open the template of the key
-/// that has it: the concept answers `KeyAccount` at both of its sites. Clang
-/// 19 and 22 accept both programs.
+/// spec/ast.md §18.14.12 (WP-5838): with the testing option that omits the
+/// place of `++`'s completion (WP-5819), the partial match of its operand has
+/// a bare missing place, which charges its account. All its rows are there,
+/// so it does not open its own template, and the site inside the partial
+/// stays complete. Another charge, here that of a key that relies on it, does
+/// open the template of the key that has it: the concept answers `KeyAccount`
+/// at both of its sites. Clang 19 and 22 accept both programs.
 #[test]
 fn a_missing_place_opens_the_template_of_a_relying_key_only() {
     let own = "template <class T> struct X { static constexpr bool v = true; using t = int; };\n\
@@ -4020,6 +4020,7 @@ fn a_missing_place_opens_the_template_of_a_relying_key_only() {
                     .current_dir(&dir)
                     .env_remove("KILN_VERIFY_WRITTEN_REFS")
                     .args(["--target=x86_64-unknown-linux-gnu", "-std=c++20", compat])
+                    .arg("-fkiln-omit-completion-places-for-testing")
                     .args(args)
                     .args(["-fsyntax-only", file])
                     .output()

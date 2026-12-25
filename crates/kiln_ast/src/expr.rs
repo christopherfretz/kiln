@@ -333,6 +333,13 @@ impl ExprFlags {
     /// (`.a.y = 3`'s list of `a`): it has no written extent (spec/ast.md
     /// §21.2).
     pub const DESIGNATED: ExprFlags = ExprFlags(1 << 4);
+    /// `CXXFunctionalCastExpr`: `T{y}` whose element `y` is a prvalue of
+    /// the class `T` and initializes the object itself ([dcl.init.list]/3,
+    /// [dcl.init.general]/16.6.1). The no-op cast only carries the written
+    /// extent of `T{y}` (spec/ast.md §21.2, WP-6087); the flag tells it
+    /// from `T(y)` in expression identity and in mangled names
+    /// ([`ExprArena::elided_list_element`]).
+    pub const ELIDED_LIST: ExprFlags = ExprFlags(1 << 4);
     /// `CXXNewExpr` / `CXXDeleteExpr`: `::new` / `::delete` (dump `global`).
     pub const GLOBAL: ExprFlags = ExprFlags(1 << 4);
     /// `CXXNewExpr`: an array new; `CXXDeleteExpr`: deletes an array
@@ -2649,6 +2656,14 @@ impl ExprArena {
         n.bits |= ExprFlags::SPLICED.0;
     }
 
+    /// The element `y` of `e`, a `T{y}` that is `y` itself
+    /// ([`ExprFlags::ELIDED_LIST`]).
+    pub fn elided_list_element(&self, e: ExprId) -> Option<ExprId> {
+        let n = self.get(e);
+        (n.kind() == ExprKind::CXXFunctionalCastExpr && n.has(ExprFlags::ELIDED_LIST))
+            .then(|| self.operand(e))
+    }
+
     /// Marks the brace-less list `e` as opened by a designator
     /// ([`ExprFlags::DESIGNATED`]).
     pub fn set_init_list_designated(&mut self, e: ExprId) {
@@ -3470,6 +3485,26 @@ impl ExprArena {
     pub fn trait_kind(&self, e: ExprId) -> TraitKind {
         TraitKind::from_u8(self.expect_kind(e, ExprKind::UnaryExprOrTypeTraitExpr).aux)
             .expect("invariant: the builder stores a valid TraitKind in aux")
+    }
+
+    /// The alignment in bytes that the `alignof` `e` keeps although the
+    /// definition of an enumeration declared before it may change its
+    /// operand's ([`Self::fix_alignof`]); `None` for every other operand.
+    pub fn fixed_alignof(&self, e: ExprId) -> Option<u64> {
+        let n = self.expect_kind(e, ExprKind::UnaryExprOrTypeTraitExpr);
+        n.b.checked_sub(1).and_then(|log| 1u64.checked_shl(log))
+    }
+
+    /// Records that the `alignof` `e` has the value `align`, a power of two,
+    /// wherever it is evaluated: its operand was an opaque enumeration not
+    /// defined yet (spec/sema.md §4.2, WP-5906).
+    ///
+    /// # Panics
+    /// If `e` is not a `UnaryExprOrTypeTraitExpr`.
+    pub fn fix_alignof(&mut self, e: ExprId, align: u64) {
+        let _ = self.expect_kind(e, ExprKind::UnaryExprOrTypeTraitExpr);
+        debug_assert!(align.is_power_of_two(), "an alignment is a power of two");
+        self.nodes[e.index() as usize].b = align.trailing_zeros() + 1;
     }
 
     /// The type operand of a `UnaryExprOrTypeTraitExpr` (`None` for an

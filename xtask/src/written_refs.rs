@@ -212,6 +212,11 @@ const RATCHETED_PLACE_INCOMPLETE_REASONS: [&str; 5] = [
     "unrecorded-selection",
 ];
 
+/// The [`RATCHETED_PLACE_INCOMPLETE_REASONS`] no keys-sweep section of
+/// [`UNSWEPT_RATCHET_FILE`] lists: their count is 0 at every level, so a
+/// run without ceilings checks that too (WP-6250).
+const UNLISTED_UNSWEPT_REASONS: [&str; 2] = ["unswept:type-head", "unswept:ambient"];
+
 /// Committed per-suite ceilings for `unswept:*` and `unrecorded-selection`
 /// place-incomplete keys.
 ///
@@ -334,12 +339,21 @@ impl UnsweptRatchet {
         self.check_suite_mode(suite, rep, false)
     }
 
-    /// The checks that need no ceilings, for a suite without a section:
-    /// `unplaced == 0` and no `unswept:*` reason the harness does not know.
+    /// The checks that need no ceilings, for a run without any (a suite
+    /// without a section, a level or a path the ceilings do not cover):
+    /// `unplaced == 0`, the counts of [`unattributed_nested_errs`], no
+    /// `unswept:*` reason the harness does not know, and none of
+    /// [`UNLISTED_UNSWEPT_REASONS`].
     pub(crate) fn check_gates_only(suite: &str, rep: &CensusReport) -> Vec<String> {
         let mut errs = Vec::new();
         Self::push_unplaced(suite, rep, &mut errs);
         Self::push_unknown_unswept(suite, rep, &mut errs);
+        for reason in UNLISTED_UNSWEPT_REASONS {
+            let got = rep.place_incomplete_by_reason.get(reason).copied().unwrap_or(0);
+            if got != 0 {
+                errs.push(format!("{suite}: observed {got} `{reason}` key(s) (must be 0)"));
+            }
+        }
         errs
     }
 
@@ -3601,6 +3615,20 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         assert_eq!(gates.len(), 2, "{gates:?}");
         assert!(gates[0].contains("1 `unplaced` key(s)"));
         assert!(gates[1].contains("unknown unswept reason `unswept:mystery`"));
+
+        // WP-6250: the reasons no keys-sweep section lists are gates as well.
+        let committed = UnsweptRatchet::load(&repo_root()).expect("committed ratchet");
+        for reason in UNLISTED_UNSWEPT_REASONS {
+            for (suite, ceilings) in &committed.suites {
+                if suite.starts_with(CONFORMANCE_KEYS_SWEEP_SUITE) {
+                    assert!(!ceilings.contains_key(reason), "[{suite}] lists {reason}");
+                }
+            }
+            let mut one = CensusReport::default();
+            one.place_incomplete_by_reason.insert(reason.to_owned(), 1);
+            let errs = UnsweptRatchet::check_gates_only(&riscv, &one);
+            assert_eq!(errs, [format!("{riscv}: observed 1 `{reason}` key(s) (must be 0)")]);
+        }
     }
 
     /// WP-4965: `--update` on a full run that missed a listed test keeps

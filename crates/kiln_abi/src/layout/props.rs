@@ -24,13 +24,10 @@ pub(crate) fn attrs(ast: &Ast, d: DeclId) -> impl Iterator<Item = &AttrNode> + '
 }
 
 /// `d` or any redeclaration of it carries an attribute of `kind`
-/// (clang merges inheritable attributes onto later declarations).
+/// (clang merges inheritable attributes onto later declarations), as far
+/// as its declarations are merged ([`Ast::attr_redecls`]).
 pub(crate) fn has_attr(ast: &Ast, d: DeclId, kind: AttrKind) -> bool {
-    redecls(ast, d).any(|r| attrs(ast, r).any(|a| a.kind == kind))
-}
-
-fn redecls(ast: &Ast, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
-    ast.redecls_of(d)
+    ast.attr_redecls(d).any(|r| attrs(ast, r).any(|a| a.kind == kind))
 }
 
 /// Evaluates an integral constant expression already checked by sema:
@@ -86,7 +83,7 @@ pub(crate) fn max_align_attr(
     type_align_bits: &mut dyn FnMut(QualType) -> u64,
 ) -> u64 {
     let mut best = 0u64;
-    for r in ast.self_and_prev(d) {
+    for r in ast.attr_self_and_prev(d) {
         for a in attrs(ast, r) {
             if a.kind != AttrKind::ALIGNED {
                 continue;
