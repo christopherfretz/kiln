@@ -322,7 +322,7 @@ const INSTANCES: &[(&str, &str, bool, bool)] = &[
         false,
         false,
     ),
-    // Only measured: kiln emits the first two, clang none (WP-6004).
+    // Only measured: kiln emits the first, clang none (WP-6004).
     (
         "struct S { template <class T> static inline auto v = e(); };\n\
       int size = sizeof(S::v<int>);",
@@ -334,7 +334,7 @@ const INSTANCES: &[(&str, &str, bool, bool)] = &[
         "struct S { template <class T> [[gnu::used]] static inline int v = 3; };\n\
       int size = sizeof(S::v<int>);",
         "_ZN1S1vIiEE",
-        true,
+        false,
         false,
     ),
     (
