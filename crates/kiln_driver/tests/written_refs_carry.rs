@@ -21203,10 +21203,10 @@ fn an_image_without_the_charge_of_a_missing_place_is_replayed() {
 }
 
 /// spec/ast.md §18.14.12 (WP-5838), "The charge of a bare missing place":
-/// what the account says in the three modes. `ebo::` names the base of `B`
-/// at two places of `swap`; the second place has no occurrence of its own,
-/// so the verifier's head check drops its link (WP-5067, which makes the
-/// three modes equal: this test then expects the first answer in all).
+/// what the account says in the three modes. The place at `template H<int>::`
+/// in `swap` has the head of the `template` keyword, not of `H`, so the
+/// verifier's head check drops its link (WP-5067, which makes the three modes
+/// equal: this test then expects the first answer in all).
 #[test]
 fn a_misheaded_link_is_charged_only_where_the_head_check_runs() {
     let clean = [
@@ -21218,11 +21218,12 @@ fn a_misheaded_link_is_charged_only_where_the_head_check_runs() {
         "<int, true> place=unplaced",
         "<int, true> unaccounted-place=1",
     ];
-    let pattern = "template <class T, bool E = true> struct H;\n\
-         template <class T> struct H<T, true> { int get(); };\n\
-         template <class F> struct B : H<F> {\n\
-         using ebo = H<F>;\n\
-         AUTO swap(B &x) { ebo::get(); x.ebo::get(); }\n\
+    let pattern = "template <class A> struct O {\n\
+         template <class U, bool E = true> struct H;\n\
+         template <class U> struct H<U, true> { static int get(); };\n\
+         };\n\
+         template <class F> struct B {\n\
+         AUTO swap(B &) { O<F>::template H<int>::get(); }\n\
          };\n\
          inline void f(B<int> &a) { a.swap(a); }\n";
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
@@ -21268,7 +21269,7 @@ fn a_misheaded_link_is_charged_only_where_the_head_check_runs() {
                     "empty.cpp",
                 ],
             );
-            assert_eq!(wp5838_lines(&o.stdout, "H"), want, "{what}:\n{}", o.stdout);
+            assert_eq!(wp5838_lines(&o.stdout, "O<int>::H"), want, "{what}:\n{}", o.stdout);
             let fails = want == charged;
             assert_eq!(o.code, i32::from(fails), "{what}: {}", o.stderr);
             assert_eq!(o.stderr.contains("misheaded link"), fails, "{what}: {}", o.stderr);
