@@ -290,8 +290,8 @@ struct BD {
 struct DD : TrB<long>::type {
   using k2 = Conv<DD *, Meta *>;
 };
-// Complete: the clean twins, and a base class being defined whose extent
-// misses after the query.
+// Complete: the clean twins. A base class being defined whose extent misses
+// after the query charges at the end of the unit (`BDL`, WP-5834).
 using ch1 = Conv<Meta *, TrBC<long> *>;
 struct DPC : Pick<__is_same(long, long), TrBC<long>, Other>::type {};
 struct DP2C : DPC {};

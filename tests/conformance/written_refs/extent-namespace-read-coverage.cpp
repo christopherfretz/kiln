@@ -79,8 +79,8 @@ using cA1 = Ret<UC1>;
 // explicit specialization heads charge through the primary template's bit.
 // Choosing a class pattern reads the partial specialization's bit, even
 // when it does not match (rule H, WP-5106). The clean and order controls
-// below keep their certificates. The `gA` names identify the original
-// gap rows.
+// below keep theirs, but `XA12Early` (WP-5834). The `gA` names identify the
+// original gap rows.
 enum E9 : Pick<noexcept(W<long>()), char, int>::type {};
 template <class U> using XA10 = IC<unsigned long, sizeof(U)>;
 using gA10 = XA10<E9>;

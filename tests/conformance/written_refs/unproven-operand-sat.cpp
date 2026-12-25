@@ -1,6 +1,6 @@
-// Unevaluated operands in atomic constraints: unproved `noexcept`, `sizeof`
-// of a class template specialization and a trait outside the pure list each
-// charge the Satisfaction key (WP-5018). A requires-expression without a
+// Unevaluated operands in atomic constraints: unproved `noexcept` and `sizeof`
+// of a class template specialization each charge the Satisfaction key
+// (WP-5018); `Tr` lists the class it asks about (WP-5834). A requires-expression without a
 // missed read — including a compound `noexcept` requirement whose operand is
 // proved (`Rq`, WP-5099) — stays complete. [temp.constr.atomic],
 // [expr.unary.noexcept], [expr.sizeof], [meta.rel], [expr.prim.req.compound].

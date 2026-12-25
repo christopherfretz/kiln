@@ -6,7 +6,7 @@
 // - A late `~Q`, `.T::~Q`, or `.~C<int>` on a non-class object (`int`, `En`,
 //   `int *`, `int[2]`) reads no object class and records an `(unresolved)` row
 //   for `Q`/`C`, committing a complete Failed key (`unaccounted=0`); on an
-//   incomplete class (`Inc`) it records `naming=Inc`.
+//   incomplete class (`Inc`) it records `naming=Inc` and charges (WP-5834).
 // - `->~X`, `->~Q`, or `->~C<int>` on a class object commits a Failed key that
 //   records every selected `operator->` call when the chain finishes on a
 //   pointer or scalar (`ArrowToYPtr`, `Arrow2HopPtr`, `ArrowToInt`,

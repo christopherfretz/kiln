@@ -950,3 +950,77 @@ fn a_requirement_over_a_class_lists_it() {
         }
     }
 }
+
+/// The key that asks about `Q<X>` lists it, wherever it stands: the alias
+/// whose type calls a function that asks, or a key that the alias delegates
+/// to. An alias for a class has the same answer, `A<X>`, whatever that class
+/// is made of: the class's base clause has the line, and that is the key of
+/// a reader of its size.
+#[test]
+fn an_alias_leads_to_the_key_that_asks() {
+    let dir = scratch("class-reads-asks");
+    let bound = "using Z = int[A<T> ? 1 : 2];";
+    let member = "using Z = int[A<T>::v ? 1 : 2];";
+    for (first, alias, size, of, leads) in [
+        (
+            "template <class T> auto A(T *) -> int (*)[__is_empty(Q<T>) ? 1 : 2];",
+            "using Z = decltype(A((T *)nullptr));",
+            "sizeof(*(R)nullptr) / sizeof(int)",
+            "alias:Z",
+            false,
+        ),
+        (
+            "template <class T> constexpr bool A = __is_empty(Q<T>);",
+            bound,
+            "sizeof(R) / sizeof(int)",
+            "var-init:A",
+            true,
+        ),
+        (
+            "template <class T> struct A { static constexpr bool v = __is_empty(Q<T>); };",
+            member,
+            "sizeof(R) / sizeof(int)",
+            "var-init:A::v",
+            true,
+        ),
+        (
+            "template <class T, bool b = __is_empty(Q<T>)> struct A { static constexpr bool v = b; };",
+            member,
+            "sizeof(R) / sizeof(int)",
+            "default:A",
+            true,
+        ),
+        (
+            "template <bool b> struct B { char c[b ? 1 : 2]; }; \
+             template <class T> struct A : B<__is_empty(Q<T>)> { };",
+            "using Z = A<T>;",
+            "sizeof(R)",
+            "base-clause:A",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "struct X {{ int v; }};\ntemplate <class T> struct Q {{ }};\n#ifdef SPEC\n\
+             template <> struct Q<X> {{ int y; }};\n#endif\n{first}\n\
+             template <class T> {alias}\nusing R = Z<X>;\nstatic_assert({size} == W);\n"
+        );
+        for level in ["22", "19"] {
+            for (flags, class) in [
+                (&["-DW=1"][..], "Q<X>@2:27 from=primary"),
+                (&["-DW=2", "-DSPEC"], "Q<X>@4:20 from=explicit"),
+            ] {
+                let text = dump(&dir, level, flags, &source);
+                let at = format!("{of}, level {level}, {flags:?}\n{source}{text}");
+                assert_eq!(key(&text, of), (true, vec![class]), "{at}");
+                // The keys that list `Q<X>` are this one alone.
+                let lists = |l: &&str| l.starts_with("keys ") && l.contains(" reads-class=Q<X>@");
+                assert_eq!(text.lines().filter(lists).count(), 1, "{at}");
+                assert!(key(&text, "alias:Z").0, "{at}");
+                let edge = format!(" delegation={of}@");
+                let delegates =
+                    text.lines().any(|l| l.starts_with("keys  key=alias:Z@") && l.contains(&edge));
+                assert_eq!(delegates, leads, "{at}");
+            }
+        }
+    }
+}

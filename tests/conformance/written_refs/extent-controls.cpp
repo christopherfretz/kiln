@@ -1,7 +1,7 @@
 // Extent accounting controls (WP-5026): shapes that must remain complete
 // (`unaccounted=0`): pure member typedefs, a base-clause key holding its own
-// unproven operand (`Bc<T>::value` stays complete while `base-clause:Bc`
-// charges), non-dependent default argument, non-templated and non-dependent-
+// unproven operand (`Bc<T>::value` reads `Bc<T>`, whose base clause
+// charges, WP-5834), non-dependent default argument, non-templated and non-dependent-
 // bodied deduced-return callees, `static_assert` with an unproven form in a
 // class body, a fixed exception specification via `&X<T>::f`, and a `_v`
 // variable template read with the class's own arguments in a member typedef.
@@ -22,8 +22,8 @@ template <class T, bool V = PureTd<T>::same::value> struct DefPureTd {
   static constexpr bool value = V;
 };
 
-// 2. BaseClause holds its own unproven operand: reader of `Bc<T>::value`
-// is complete (`unaccounted=0`), delegating to `base-clause:Bc<int>` (charged).
+// 2. BaseClause holds its own unproven operand: a reader of `Bc<T>::value`
+// delegates to `base-clause:Bc<int>` (charged) and reads that class (WP-5834).
 template <class T> struct Bc : IC<bool, noexcept(W<T>())> {};
 template <class T, bool V = Bc<T>::value> struct DefBcReader {
   static constexpr bool value = V;
