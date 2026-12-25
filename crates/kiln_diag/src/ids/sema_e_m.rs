@@ -10,6 +10,9 @@ sema_empty_if_body = Warning [EmptyBody] (0) "if statement has empty body";
 sema_empty_range_for_body = Warning [EmptyBody] (0) "range-based for loop has empty body";
 sema_empty_switch_body = Warning [EmptyBody] (0) "switch statement has empty body";
 sema_empty_while_body = Warning [EmptyBody] (0) "while loop has empty body";
+// kiln-only (WP-5906, spec/sema.md §4.2): an `aligned` definition of
+// an opaque enumeration whose alignment this unit has used already.
+sema_enum_alignment_changed = Warning [EnumAlignmentChanged] (3) "definition of {0} changes its alignment from {1} to {2} after that alignment, or the layout of a class with a member of the type, was used";
 sema_enum_bit_int_underlying = Error (1) "{0} is an invalid underlying type";
 sema_enum_constant_in_bool_context = WarningOff [IntInBoolContext] (0) "converting the enum constant to a boolean";
 sema_enum_explicit_instantiation = Error (0) "enumerations cannot be explicitly instantiated";
@@ -191,6 +194,8 @@ sema_friend_function_spec_def = Error (0) "friend function specialization cannot
 sema_friend_invalid_in_context = Error (0) "'friend' used outside of class";
 sema_friend_not_class_or_fn = Error (0) "friends can only be classes or functions";
 sema_friend_not_first = Error (0) "'friend' must appear first in a non-function declaration";
+// clang `err_non_temp_spec_requires_clause` ([temp.friend]/9, WP-5928).
+sema_friend_spec_requires_clause = Error (0) "friend specialization cannot have a trailing requires clause unless it declares a function template";
 sema_friend_special_unqualified = Error (1) "must use a qualified name when declaring a {0:constructor|destructor|conversion operator} as a friend";
 sema_func_def_incomplete_result = Error (1) "incomplete result type {0} in function definition";
 sema_func_returning_array_function = Error (2) "function cannot return {0:array|function} type {1}";

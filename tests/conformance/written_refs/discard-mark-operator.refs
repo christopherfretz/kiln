@@ -66,19 +66,22 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<ns::A, dm::Meta> pla
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<ns::A, dm::Meta> discarded-only=candidate:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1>@12:78 for=written:operator@17:19@17:19
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<ns::A, dm::Meta> discarded-only=candidate:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1>@12:78 for=written:operator@18:13@18:13
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<ns::A, dm::Meta> root[0]=integral_constant<bool, __is_convertible(ns::A, dm::Meta)>
-keys  key=deduce:ns::operator<(type-parameter-0-0, ns::A) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:ns::operator<(type-parameter-0-0, ns::A) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:ns::operator<(type-parameter-0-0, ns::A) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 skipped-at=14:88 reason=parameter-only
 keys  key=deduce:ns::operator<(type-parameter-0-0, ns::A) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ns::operator<(type-parameter-0-0, ns::A) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ns::operator<(type-parameter-0-0, ns::A) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=written:operator@19:13
 keys  key=deduce:ns::operator<(type-parameter-0-0, ns::A) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:ns::operator<(type-parameter-0-0, ns::A) -> bool template<type-parameter-0-0, type-parameter-0-1>@14:78 for=written:operator@19:13@19:13
-keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 skipped-at=12:92 reason=parameter-only
 keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=written:operator@17:19
 keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=written:operator@18:13
 keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1>@12:78 for=written:operator@17:19@17:19
 keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1>@12:78 for=written:operator@18:13@18:13
-keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><ns::A>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><ns::A>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><ns::A>#default1/e0 skipped-at=12:92 reason=parameter-only
 keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><ns::A>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><ns::A>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ns::operator==(ns::A, type-parameter-0-0) -> bool template<type-parameter-0-0, type-parameter-0-1><ns::A>#default1/e0 place=written:operator@17:19

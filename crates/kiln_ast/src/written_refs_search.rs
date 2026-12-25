@@ -101,8 +101,8 @@ pub struct OperSearch {
     pub flags: u8,
     /// Per name, the declarations argument-dependent lookup found (an
     /// interned found set, `how` [`RefLookup::Adl`](super::RefLookup::Adl),
-    /// no flags), present exactly when it ran (never on a
-    /// [`SEARCH_PER_INSTANTIATION`] record).
+    /// flags only for an incomplete set, §18.13.11), present exactly when
+    /// it ran (never on a [`SEARCH_PER_INSTANTIATION`] record).
     pub adl: [Option<FoundSetId>; 2],
     /// [over.match.oper]/4 (P2468): the scopes searched for `operator!=`
     /// to decide whether each `operator==` candidate of a rewritten

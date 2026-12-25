@@ -838,6 +838,7 @@ pub type DefaultArgUses = (Option<DeclId>, Vec<(DeclId, Loc)>);
 
 /// The instantiation engine's state (spec/sema-templates.md §11.2).
 #[derive(Debug, Default, kiln_snap::Snap)]
+#[allow(clippy::struct_excessive_bools, reason = "independent flags")]
 pub struct InstState {
     /// The active instantiations, innermost last (§10.1).
     pub(crate) stack: stack::InstantiationStack,
@@ -903,14 +904,24 @@ pub struct InstState {
     /// A default argument's deferred instantiations, keyed by the stored
     /// default argument: queued where a call uses it.
     pub(crate) deferred_default_uses: kiln_source::fx::FxHashMap<ExprId, Vec<(DeclId, Loc)>>,
+    /// While a cast that is dependent in clang is checked
+    /// (`Sema::checking_dependent_cast`): it uses nothing yet.
+    /// Not in a snapshot: transient, `false` at a snapshot point.
+    #[snap(skip)]
+    pub(crate) dependent_cast: bool,
     /// The function template specializations a template function
-    /// definition names as non-type template arguments (`A<f>`), keyed
-    /// by the definition's first declaration: odr-used ([basic.def.odr]/7;
-    /// a template argument is potentially evaluated), so each
-    /// instantiation of the definition marks them referenced, which
-    /// instantiates them (the argument is not substituted again;
+    /// definition names as non-type template arguments (`A<f>`), and the
+    /// variables a function's or class's one does (`A<&v<int>>`,
+    /// WP-5674), keyed by the definition's first declaration: odr-used
+    /// ([basic.def.odr]/7; a template argument is potentially evaluated),
+    /// so each instantiation of the definition marks them referenced,
+    /// which instantiates them (the argument is not substituted again;
     /// WP-1533).
     pub(crate) template_arg_uses: kiln_source::fx::FxHashMap<DeclId, Vec<(DeclId, Loc)>>,
+    /// The ones the innermost body being instantiated has yet to make.
+    /// Not in a snapshot: transient, `None` at a snapshot point.
+    #[snap(skip)]
+    pub(crate) arg_uses_left: Option<pending::TemplateArgUses>,
     /// Inline static data members of specializations whose initializer
     /// is not instantiated yet ([temp.inst]/4: on first reference).
     pub(crate) deferred_inits: kiln_source::fx::FxHashSet<DeclId>,
@@ -1317,7 +1328,12 @@ impl Sema<'_, '_> {
 
     /// A non-type template parameter ([temp.param]/2) declared like a
     /// function parameter `p`; `pack` for `T... N`.
-    pub fn act_on_non_type_template_param(&mut self, p: &ParamInfo, pack: bool) -> DeclId {
+    pub fn act_on_non_type_template_param(
+        &mut self,
+        p: &ParamInfo,
+        pack: bool,
+        place: Option<crate::performer::Performer>,
+    ) -> DeclId {
         // [dcl.attr.annotation]/1: not on a template parameter.
         self.reject_annotations_in(&p.attrs, Some("a template parameter"));
         let h = self.param_head(p.name, p.loc);
@@ -1346,10 +1362,12 @@ impl Sema<'_, '_> {
             self.diagnose_unexpanded_declarator(ty, "non-type template parameter type", at)
         };
         self.declarator_type_invalid = false;
-        if unexpanded || !self.check_nttp_type(p.ty, p.loc) {
-            self.invalidate(d);
-        } else {
+        let valid = !unexpanded
+            && self.completing_in(place, p.type_loc, |s| s.check_nttp_type(p.ty, p.loc));
+        if valid {
             self.attach_nttp_type_constraint(d, adj_ty, p.type_loc, pack);
+        } else {
+            self.invalidate(d);
         }
         self.push_template_param(d);
         d
@@ -3836,6 +3854,7 @@ impl InstState {
             ("selecting", !self.selecting.is_empty()),
             ("drain_capture", self.drain_capture.is_some()),
             ("default_arg_uses", self.default_arg_uses.is_some()),
+            ("dependent_cast", self.dependent_cast),
             ("at_end_of_tu", self.at_end_of_tu && !end_of_unit_verifier),
             ("deferring_init", self.deferring_init),
             ("suppress_next_error", self.suppress_next_error.get()),

@@ -132,7 +132,8 @@ fn carried(
         let (_, notes) = kiln(dir, level, false, &args);
         // A module with a reflection value, a dependent name in an alias
         // (`int[v<T>]`), a specialization of a member (`H<D>::k`) or a
-        // partial specialization has no image and is replayed.
+        // partial specialization in another linkage block than its template
+        // has no image and is replayed.
         let none = [
             "a dependent written name",
             "an explicit specialization of a member",
@@ -276,25 +277,25 @@ fn two_modules_with_the_same_check() {
     }
 }
 
-/// An image from the version before the list is refused: the module is
+/// An image from a version before the list is refused: the module is
 /// replayed, and its checks are made again. (The PCH: `section_header` in
 /// `pch_snapshot.rs`.)
 #[test]
 fn an_image_without_the_list_is_replayed() {
     use kiln_pp::bmi;
-    const BEFORE: u32 = 225;
     let dir = scratch("constraint-trivial-checks-version");
     let (_, inside, late) = LATE[0];
     let made = format!("struct P {{ int i; {inside} }};\n{ASKED}{}", first("x"));
     carried(&dir, "22", [&made, "", ""], &format!("{late}{}", first("y")));
     let version = kiln_sema::MODULE_IMAGE_VERSION;
+    let before = version - 1;
     let mut file = bmi::read_file(&dir.join("m.pcm")).unwrap();
     let image = file.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
-    assert!(version > BEFORE && image.bytes[..4] == version.to_le_bytes());
-    image.bytes[..4].copy_from_slice(&BEFORE.to_le_bytes());
+    assert_eq!(image.bytes[..4], version.to_le_bytes());
+    image.bytes[..4].copy_from_slice(&before.to_le_bytes());
     std::fs::write(dir.join("older.pcm"), bmi::write(&file)).unwrap();
     let note =
-        format!("replayed 'm': its declaration image version is {BEFORE}, expected {version}");
+        format!("replayed 'm': its declaration image version is {before}, expected {version}");
     let args = ["-fkiln-bmi-image", "-fmodule-file=m=older.pcm"];
     assert_eq!(keys(&dir, "22", &args, &note), CERTIFIED);
 }
@@ -504,6 +505,52 @@ const NAMING: [(&str, &str, &str); 9] = [
     ),
 ];
 
+/// A specialization whose array bound calls a function that substitution alone
+/// chose: its own check counts, and the bit of the template waits for the end
+/// of the unit. A module with it can still have an image.
+const OPEN: &str = "struct Tag;\n\
+    template<class T> constexpr int p(T *, typename T::type * = 0) { return 0; }\n\
+    constexpr long p(...) { return 1; }\nconstexpr long v = p((Tag *)0);\n\
+    template<> struct H<int[v]> {};\n";
+
+/// (name, clause, what the module and the importer have before their use).
+/// - Judged, then open: the answer that the image carries is asked before the
+///   waiting bit, so the importer's second check gives no key.
+/// - Open, then judged: the check has a key in the module and names nothing.
+///   The importer has the key too, read from the image or, where the image
+///   cannot carry the clause, made again. It is not taken for a trivial check.
+const OPEN_HEADS: [(&str, &str, &str, &str); 3] = [
+    ("judged, then open", "!__is_abstract(T)", "", OPEN),
+    ("open, then judged", "!__is_abstract(T)", OPEN, ""),
+    ("open, then judged, key left out", "!__is_same(T, void) && requires { sizeof(T); }", OPEN, ""),
+];
+
+#[test]
+fn an_open_head_and_a_check_read_from_a_real_image() {
+    let dir = scratch("constraint-trivial-checks-open-image");
+    for (name, clause, before, after) in OPEN_HEADS {
+        let made = format!(
+            "struct P {{ int i; }};\ntemplate<class T> requires ({clause}) struct H {{}};\n\
+             template<class T> using A = H<T>;\ntemplate<class T> using B = H<T>;\n\
+             {before}extern A<P> *x;\n"
+        );
+        let rest = format!("{after}extern A<P> *a;\nextern B<P> *b;\n");
+        for level in ["22", "19"] {
+            std::fs::write(dir.join("a.cpp"), format!("{made}{rest}")).unwrap();
+            let expected = keys(&dir, level, &[], "");
+            let has_key = expected.iter().any(|k| k.starts_with("sat:H<P> "));
+            assert_eq!(has_key, !before.is_empty(), "{name}: {expected:#?}");
+            assert!(expected.iter().all(|k| k.ends_with(" cert=1")), "{name}: {expected:#?}");
+            let all = carried(&dir, level, [&made, "", ""], &rest);
+            // Read from the image, not replayed: `carried` asserts the notes.
+            assert!(all.iter().any(|a| a.0 == "-fkiln-bmi-image"), "{name}: no image");
+            for (carrier, found) in all {
+                assert_eq!(found, expected, "{name}, level {level}, {carrier}");
+            }
+        }
+    }
+}
+
 /// A key that an image leaves out is made again by the importer. The check was
 /// complete in the module, and a declaration that follows it there changes
 /// nothing: the keys are those of the text.
@@ -620,8 +667,20 @@ const CHANGED: [(&str, &str, &str, &str, u32); 6] = [
     ),
 ];
 
+///
+/// The number of misses is compared as "none" or "some": the importer makes the
+/// key of `K<Z>` when `Z` is complete, so it lacks the miss for the operand that
+/// the text skipped (§18.14.15), and has the one for the type `Z` is made from.
 #[test]
 fn a_change_in_the_importer_gives_no_certificate_that_the_text_has_not() {
+    let some = |keys: Vec<String>| -> Vec<String> {
+        let one = |k: &String| {
+            let (name, rest) = k.split_once(" unaccounted=").unwrap();
+            let (n, rest) = rest.split_once(' ').unwrap();
+            format!("{name} unaccounted={} {rest}", if n == "0" { "none" } else { "some" })
+        };
+        keys.iter().map(one).collect()
+    };
     let dir = scratch("constraint-trivial-checks-changed");
     for (name, clause, late, arg, bound) in CHANGED {
         for (concept, used) in [
@@ -640,7 +699,7 @@ fn a_change_in_the_importer_gives_no_certificate_that_the_text_has_not() {
             let rest =
                 format!("{late}extern B<{arg}> y;\nextern int y[{bound}];\nextern A<{arg}> z;\n");
             std::fs::write(dir.join("a.cpp"), format!("{made}{rest}")).unwrap();
-            let expected = all_keys(&dir, &[]);
+            let expected = some(all_keys(&dir, &[]));
             assert!(expected.iter().filter(|k| k.starts_with("alias:")).count() == 2, "{name}");
             std::fs::write(
                 dir.join("m.cppm"),
@@ -650,7 +709,7 @@ fn a_change_in_the_importer_gives_no_certificate_that_the_text_has_not() {
             std::fs::write(dir.join("a.cpp"), format!("import m;\n{rest}")).unwrap();
             let image = "-fkiln-bmi-image";
             kiln(&dir, "22", false, &[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
-            let found = all_keys(&dir, &[image, "-fmodule-file=m=m.pcm"]);
+            let found = some(all_keys(&dir, &[image, "-fmodule-file=m=m.pcm"]));
             assert_eq!(found, expected, "{name}, {used}");
         }
     }

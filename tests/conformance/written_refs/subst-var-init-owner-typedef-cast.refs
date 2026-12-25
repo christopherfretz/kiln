@@ -888,6 +888,7 @@ keys  key=base-clause:UseByMissPartial@125:27<NoThrow> place=written:template@12
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> root[0]=Probe<NoThrow, ByMissPartial<NoThrow>::npos>
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> unaccounted-misses=1
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:UseByMissPartial@125:27<Thrower> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> delegation=partial:TrM@118:27<Thrower, void>
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> place=written:template@126:1
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> root[0]=Probe<Thrower, ByMissPartial<Thrower>::npos>
@@ -1110,7 +1111,10 @@ keys  key=partial:TrM@118:27<NoThrow, void> place=unplaced reason=unrecorded-sel
 keys  key=partial:TrM@118:27<NoThrow, void> root[0]=NoThrow
 keys  key=partial:TrM@118:27<NoThrow, void> root[1]=typename Cond<noexcept(NoThrow()), void, int>::type
 keys  key=partial:TrM@118:27<NoThrow, void> unaccounted-misses=1
-keys  key=partial:TrM@118:27<Thrower, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:TrM@118:27<Thrower, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:TrM@118:27<Thrower, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:TrM@118:27<Thrower, void> skipped-reason=unknown:1
+keys  key=partial:TrM@118:27<Thrower, void> skipped-at=118:31 reason=unknown
 keys  key=partial:TrM@118:27<Thrower, void> fail=mismatch
 keys  key=partial:TrM@118:27<Thrower, void> place=spec-entry:nns@122:20 in=ByMissPartial<Thrower>@121:27
 keys  key=partial:TrM@118:27<Thrower, void> place=unplaced reason=unrecorded-selection

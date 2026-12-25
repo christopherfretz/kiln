@@ -50,15 +50,15 @@ struct SplitNames {
 }
 
 #[derive(Clone, Copy)]
-struct Unit<'a> {
-    ast: &'a Ast,
-    sm: &'a SourceManager,
-    pp: &'a PpRecord,
-    main_file: FileId,
+pub(super) struct Unit<'a> {
+    pub(super) ast: &'a Ast,
+    pub(super) sm: &'a SourceManager,
+    pub(super) pp: &'a PpRecord,
+    pub(super) main_file: FileId,
 }
 
 impl<'a> Unit<'a> {
-    fn from_front_end(fe: &'a FrontEnd<'a, '_>) -> Self {
+    pub(super) fn from_front_end(fe: &'a FrontEnd<'a, '_>) -> Self {
         Self {
             ast: fe.ast,
             sm: fe.sm,
@@ -595,7 +595,7 @@ fn retained_declarator_replays_even_when_a_rooted_replacement_would_glue() {
 
 const OWN_YAML: &str = "namespace legacy { struct Moved {}; namespace yaml { struct Own {}; } }";
 
-fn with_restored_pch(
+pub(super) fn with_restored_pch(
     dir: &Path,
     header: &str,
     consumer: &str,
@@ -1399,5 +1399,38 @@ fn guard_stub_refuses_invalid_inputs_and_non_namespace_collisions() {
                 "c{compat}, ordinary non-namespace collision"
             );
         });
+    }
+}
+
+/// A new root that the unit opens already can have the counterpart of the
+/// retained namespace (WP-6068). Its members, and what nominates it, count.
+#[test]
+fn a_counterpart_that_exists_already_has_its_own_contents() {
+    for compat in ["19", "22"] {
+        for (open, member) in [
+            ("", None),
+            ("namespace mason { int other; }", None),
+            ("namespace mason { namespace yaml { } }", None),
+            ("namespace mason { namespace yaml { struct Theirs; } }", Some("Theirs")),
+            ("namespace mason { namespace yaml { } using namespace yaml; }", Some("")),
+            ("namespace mason { namespace yaml { } namespace y = yaml; }", Some("y")),
+        ] {
+            let source = format!("{open}\n{SOURCE_START}{MAIN}");
+            Sources::new(HEADER, &source).check(compat, |fe| {
+                let names = SplitNames::at(fe, &source);
+                let NsRef::Real(yaml) = names.yaml else { unreachable!() };
+                let root = opening(fe, "main.cpp", "legacy");
+                let session = pair_session(fe, &source, &names, (&[root], &[moved(root)]), None);
+                let found = match session.split_nominee_emptiness(yaml).unwrap() {
+                    SplitNomineeEmptiness::Empty => None,
+                    SplitNomineeEmptiness::Declaration(decl) => {
+                        let name = fe.ast.decls.get(decl).name().as_ident();
+                        Some(name.map_or("", |s| fe.ast.symbols().as_str(s)))
+                    }
+                    other => panic!("{open}: {other:?}"),
+                };
+                assert_eq!(found, member, "c{compat} {open}");
+            });
+        }
     }
 }

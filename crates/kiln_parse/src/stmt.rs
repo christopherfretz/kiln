@@ -46,6 +46,7 @@ impl Parser<'_, '_> {
         let fp_outer = self.s.fp_pragma_state();
         let eval_outer = self.fp_eval_pragma();
         self.take_fp_pragmas(FpAt::Compound);
+        let lexical = self.s.open_lexical_stmt();
         let mut stmts = Vec::new();
         self.parse_local_labels(&mut stmts);
         while !self.at(Punct::RBrace) && !self.at_eof() {
@@ -72,6 +73,7 @@ impl Parser<'_, '_> {
         self.s.set_fp_pragma_state(fp_outer);
         self.set_fp_eval_pragma(eval_outer);
         let block = self.s.act_on_compound_fp(&stmts, lbrace, rbrace, fp);
+        self.s.close_lexical_stmt(lexical, Some(block));
         self.s.check_empty_loop_bodies(&stmts);
         if let Some(h) = saved_heads {
             self.template_decl_kind = saved_tmpl_kind;
@@ -145,9 +147,23 @@ impl Parser<'_, '_> {
         self.parse_statement().unwrap_or_else(|| self.s.act_on_null_stmt(loc))
     }
 
+    /// The statement `f` parses, with the classes first declared inside it
+    /// and in no statement or class within it (spec/ast.md §6.1 "Lexical
+    /// lists").
+    fn in_lexical_stmt(&mut self, f: impl FnOnce(&mut Self) -> Option<StmtId>) -> Option<StmtId> {
+        let lexical = self.s.open_lexical_stmt();
+        let s = f(self);
+        self.s.close_lexical_stmt(lexical, s);
+        s
+    }
+
     /// statement ([stmt.pre]). `None` if the statement was dropped after a
     /// syntax error.
     pub fn parse_statement(&mut self) -> Option<StmtId> {
+        self.in_lexical_stmt(Self::parse_statement_with_hints)
+    }
+
+    fn parse_statement_with_hints(&mut self) -> Option<StmtId> {
         if !self.stack_ok() {
             return None;
         }
@@ -583,6 +599,10 @@ impl Parser<'_, '_> {
     }
 
     fn parse_statement_after_attrs_inner(&mut self) -> Option<StmtId> {
+        self.in_lexical_stmt(Self::parse_unattributed_statement)
+    }
+
+    fn parse_unattributed_statement(&mut self) -> Option<StmtId> {
         let lead_attrs = std::mem::take(&mut self.stmt_attrs);
         let lead_loc = self.stmt_attrs_loc.take();
         let in_stmt_expr = std::mem::take(&mut self.in_stmt_expr);
@@ -920,7 +940,7 @@ impl Parser<'_, '_> {
         let mut init = None;
         if self.condition_has_init_statement() {
             init = if self.at_kw(Kw::Using) {
-                self.parse_alias_init_statement()
+                self.in_lexical_stmt(Self::parse_alias_init_statement)
             } else {
                 self.parse_statement()
             };
@@ -1161,6 +1181,10 @@ impl Parser<'_, '_> {
     /// compound statement's outermost block may not redeclare
     /// ([basic.scope.block]/2).
     fn parse_handler(&mut self, fn_try: bool) -> Option<StmtId> {
+        self.in_lexical_stmt(|p| p.parse_handler_parts(fn_try))
+    }
+
+    fn parse_handler_parts(&mut self, fn_try: bool) -> Option<StmtId> {
         let loc = self.bump().span.lo;
         let Some(lparen) = self.eat(Punct::LParen) else {
             let d = self.s.diag(DiagId::parse_expected, self.loc()).arg("'('");
@@ -1786,19 +1810,7 @@ impl Parser<'_, '_> {
             None
         } else {
             let first = self.loc();
-            let init = if self.at(Punct::Semi) {
-                self.bump();
-                None
-            } else if self.at_kw(Kw::Using) {
-                self.parse_alias_init_statement()
-            } else if self.is_cxx_declaration_statement(true) {
-                let decls = self.parse_simple_declaration(DeclaratorContext::ForInit, false);
-                let s = self.s.act_on_decl_stmt(&decls, first);
-                self.record_stmt_end(s, self.prev_semi());
-                Some(s)
-            } else {
-                self.parse_expression_statement(false)
-            };
+            let init = self.in_lexical_stmt(|p| p.parse_for_init_statement(first));
             if !self.at_for_range_head() {
                 let e = self.s.diag(DiagId::parse_expected, self.loc()).arg("':'");
                 self.emit(e);
@@ -1902,9 +1914,10 @@ impl Parser<'_, '_> {
         self.s.act_on_end_loop();
     }
 
-    fn parse_for_rest(&mut self, open: Loc, loc: Loc) -> Option<StmtId> {
-        let first = self.loc();
-        let init = if self.at(Punct::Semi) {
+    /// The init-statement of a `for` or an expansion statement, at `first`:
+    /// `None` for an empty one or one dropped after an error.
+    fn parse_for_init_statement(&mut self, first: Loc) -> Option<StmtId> {
+        if self.at(Punct::Semi) {
             self.bump();
             None
         } else if self.at_kw(Kw::Using) {
@@ -1916,7 +1929,12 @@ impl Parser<'_, '_> {
             Some(s)
         } else {
             self.parse_expression_statement(false)
-        };
+        }
+    }
+
+    fn parse_for_rest(&mut self, open: Loc, loc: Loc) -> Option<StmtId> {
+        let first = self.loc();
+        let init = self.in_lexical_stmt(|p| p.parse_for_init_statement(first));
         if self.at_for_range_head() {
             if self.std < Std::Cxx20 {
                 // clang reports at the start of the init-statement.
@@ -1965,7 +1983,7 @@ impl Parser<'_, '_> {
                 self.skip_sub_statement();
                 return None;
             };
-            inc = Some(e);
+            inc = Some(self.s.act_on_for_increment(e));
         }
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         self.note_non_gluing_rparen();
