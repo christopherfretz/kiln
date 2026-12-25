@@ -1716,6 +1716,11 @@ impl Sema<'_, '_> {
             // The member is an object of the deduced type: clang's
             // initialization of it rejects an abstract class.
             if !by_ref {
+                if !self.ast.types.is_dependent(ty)
+                    && let Some(r) = self.ast.types.as_record(ty)
+                {
+                    self.instantiate_for_init(r, loc);
+                }
                 self.require_non_abstract_alloc(loc, ty);
             }
             // A dependent initializer is kept for instantiation, as a
@@ -1971,12 +1976,33 @@ impl Sema<'_, '_> {
     /// ([`CaptureKind::VlaBound`]). A bound written inside the lambda is
     /// evaluated there and is not captured.
     pub(crate) fn note_vla_type_use(&mut self, q: QualType) {
-        use kiln_ast::types::{TypeFlags, TypeView};
-        if self.lambdas.is_empty()
-            || !self.ast.types.qflags(q).contains(TypeFlags::VARIABLY_MODIFIED)
-        {
+        if self.lambdas.is_empty() {
             return;
         }
+        for size in self.vla_bounds_in(q) {
+            let mut c = self.ctx;
+            for _ in 0..4096 {
+                let Some(l) = self.lambda_of_call_op(c) else { break };
+                let Some(s) = self.lambda_scope_mut(l) else { break };
+                // Built after the lambda started: evaluated in its body (or
+                // a nested lambda's), so neither it nor an enclosing one
+                // captures it.
+                if size.index() as usize > s.first_expr {
+                    break;
+                }
+                if !s.vla_bounds.contains(&size) {
+                    s.vla_bounds.push(size);
+                }
+                let Some(p) = self.lambda_parent(l) else { break };
+                c = p;
+            }
+        }
+    }
+
+    /// The variable length array bounds of type `q`, through pointers,
+    /// references and arrays, the outermost first.
+    pub(crate) fn vla_bounds_in(&self, q: QualType) -> Vec<ExprId> {
+        use kiln_ast::types::{TypeFlags, TypeView};
         let star = self.ast.types.vla_star_bound;
         let mut sizes = Vec::new();
         let mut t = q;
@@ -1999,24 +2025,7 @@ impl Sema<'_, '_> {
                 _ => break,
             }
         }
-        for size in sizes {
-            let mut c = self.ctx;
-            for _ in 0..4096 {
-                let Some(l) = self.lambda_of_call_op(c) else { break };
-                let Some(s) = self.lambda_scope_mut(l) else { break };
-                // Built after the lambda started: evaluated in its body (or
-                // a nested lambda's), so neither it nor an enclosing one
-                // captures it.
-                if size.index() as usize > s.first_expr {
-                    break;
-                }
-                if !s.vla_bounds.contains(&size) {
-                    s.vla_bounds.push(size);
-                }
-                let Some(p) = self.lambda_parent(l) else { break };
-                c = p;
-            }
-        }
+        sizes
     }
 
     /// The variable length array bounds lambda `id` captures (clang

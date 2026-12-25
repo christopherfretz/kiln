@@ -464,6 +464,7 @@ impl Substituter<'_, '_, '_> {
                     let (var, c) = self.condition(l.cond_var, l.cond, loc)?;
                     let c = c.map(|c| self.sema.act_on_condition_at(c, loc));
                     let inc = self.recovering_expr(l.inc, loc)?;
+                    let inc = inc.map(|e| self.sema.act_on_for_increment(e));
                     let body = l.body.map(|b| self.sub_stmt(b));
                     let body = body.unwrap_or_else(|| self.sema.act_on_null_stmt(loc));
                     Ok(self.sema.act_on_for(init, var, c, inc, body, loc))
@@ -836,6 +837,7 @@ impl Substituter<'_, '_, '_> {
                         (me.sema.ast.stmts.get(x).loc(), me.sema.uninit_stmt_end(x))
                     });
                     me.discarded.push((l, r));
+                    me.sema.drop_template_arg_uses(l, r);
                     me.sema.act_on_compound(&[], l, r)
                 };
                 let then = match d.then {
@@ -1182,13 +1184,16 @@ impl Substituter<'_, '_, '_> {
             DeclKind::Enum => {
                 // An opaque-enum-declaration after the definition names
                 // the defined enumeration in the pattern: it redeclares
-                // the instantiated one ([dcl.enum]/3), nothing more.
-                if let Some(super::DeclOrPack::Decl(x)) = self.locals.get(&d) {
-                    return Ok(*x);
+                // the instantiated one ([dcl.enum]/3), nothing more. Both
+                // are in one block: an instance found in another is an
+                // earlier element's, of a lambda in a pack expansion.
+                if let Some(&super::DeclOrPack::Decl(x)) = self.locals.get(&d)
+                    && let Some(name) = self.sema.ast.decls.get(d).name().as_ident()
+                    && self.sema.lookup_current_scope(name).contains(&x)
+                {
+                    return Ok(x);
                 }
-                let x = self.enum_decl(d)?;
-                self.locals.insert(d, super::DeclOrPack::Decl(x));
-                Ok(x)
+                self.enum_decl(d)
             }
             // A block-scope function declaration ([basic.scope.block],
             // [temp.inst]/3): declared again with the substituted

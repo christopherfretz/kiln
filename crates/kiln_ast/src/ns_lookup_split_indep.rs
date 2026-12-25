@@ -211,7 +211,9 @@ impl<'a, 'c> ProofContext<'a, 'c> {
             return Err(());
         }
         // A client respelling (WP-5432) is outside this proof: fail closed.
-        if split.retained_directives.is_empty() || !split.respelled.is_empty() {
+        // So is a destination that reopens a namespace of the unit: the proof
+        // reads the members of one half only.
+        if split.retained_directives.is_empty() || !split.respelled.is_empty() || split.joins() {
             return Err(());
         }
         let root = split.root;

@@ -1911,3 +1911,37 @@ namespace other { int unclosed;
         assert!(report.errors > 0, "c{compat}: expected parse error for unclosed namespace");
     }
 }
+
+/// A new root that the unit opens already is outside the proof (WP-6068):
+/// `Unknown`, where the same unit without that opening is `Independent`.
+#[test]
+fn a_new_root_that_is_open_already_is_unknown() {
+    let header = "namespace legacy { namespace sys { int unrelated; } }\n";
+    for compat in ["19", "22"] {
+        for (open, expected) in [
+            ("", SplitOpeningIndependence::Independent),
+            ("namespace other { }\n", SplitOpeningIndependence::Independent),
+            ("namespace mason { }\n", SplitOpeningIndependence::Unknown),
+        ] {
+            let source = format!("{open}{BASE_MAIN}");
+            multi_sources(&[("early.h", header), ("keep.h", KEEP_HEADER)], &source).check(
+                compat,
+                |fe| {
+                    let early = opening(fe, "early.h", "legacy");
+                    let main_moved = opening(fe, "main.cpp", "legacy");
+                    let keep = ref_in_main(fe, &source, "void cl::keep()", "keep", RefRole::Redecl);
+                    let session = build_pair_session(
+                        fe,
+                        &source,
+                        &[main_moved],
+                        ("using namespace cl;", "cl"),
+                        &["legacy", "cl"],
+                        None,
+                    );
+                    let answer = session.split_directive_pair_independence(&[early], &[keep]);
+                    assert_eq!(answer, expected, "c{compat} {open:?}");
+                },
+            );
+        }
+    }
+}

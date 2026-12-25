@@ -284,7 +284,8 @@ keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> root[0]=Same<decltype('a'), d
 keys  key=sat:ProbeNested@99:9<Bad> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:ProbeNested@99:9<Bad> skipped=1 unrecorded=0 text-only=1 through=1
 keys  key=sat:ProbeNested@99:9<Bad> skipped-reason=unknown:1
-keys  key=sat:ProbeNested@99:9<Bad> skipped-at=99:43 reason=unknown
+keys  key=sat:ProbeNested@99:9<Bad> skipped-after=99:34#1
+keys  key=sat:ProbeNested@99:9<Bad> skipped-at=99:43 reason=unknown after=99:34#1
 keys  key=sat:ProbeNested@99:9<Bad> delegation=nttp-type:NestedNT@95:8<Bad>#1
 keys  key=sat:ProbeNested@99:9<Bad> place=written:concept@101:16
 keys  key=sat:ProbeNested@99:9<Bad> root[0]=requires { }
@@ -296,7 +297,8 @@ keys  key=sat:ProbeNested@99:9<n1::A> root[0]=requires { }
 keys  key=sat:ProbeSat@49:9<Bad> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:ProbeSat@49:9<Bad> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:ProbeSat@49:9<Bad> skipped-reason=unknown:1
-keys  key=sat:ProbeSat@49:9<Bad> skipped-at=49:40 reason=unknown
+keys  key=sat:ProbeSat@49:9<Bad> skipped-after=49:31#1
+keys  key=sat:ProbeSat@49:9<Bad> skipped-at=49:40 reason=unknown after=49:31#1
 keys  key=sat:ProbeSat@49:9<Bad> delegation=nttp-type:NT@30:8<Bad>#1
 keys  key=sat:ProbeSat@49:9<Bad> place=written:concept@51:16
 keys  key=sat:ProbeSat@49:9<Bad> root[0]=requires { }
