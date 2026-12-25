@@ -43,6 +43,8 @@ pub use front_end::{
     SkippedDroppedDirReason, SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin,
     SkippedProbeOutcome,
 };
+mod gcc_options;
+pub mod gcc_selection;
 mod help;
 pub mod hod;
 mod host_test;
@@ -87,6 +89,7 @@ pub use placement::{
 mod using_decl;
 pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
 mod designator;
+mod output_input;
 pub mod pp_cmd;
 pub use designator::{
     DesignatorError, DesignatorOptions, DesignatorSession, designator_lookup,
@@ -172,9 +175,10 @@ use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions};
 use kiln_source::{SourceManager, Span};
 
 use crate::args::{Action, ArgError, Args, Lang};
+use crate::compiler_identity::CommandProgram;
 use crate::pp_cmd::{Job, JobResult};
 use crate::syntax_cmd::SyntaxJob;
-use crate::toolchain::{GccSearch, LangStd, Target, Toolchain};
+use crate::toolchain::{GccRequest, LangStd, Target, Toolchain};
 
 /// A [`Write`]r shared between the driver and its diagnostic engines.
 #[derive(Clone)]
@@ -479,11 +483,7 @@ fn delegate(
     i32::from(!ok)
 }
 
-pub(crate) fn print_version(
-    w: &mut dyn Write,
-    tc: &Toolchain,
-    verbose_compat: Option<(kiln_pp::ClangCompat, args::ClangCompatSource)>,
-) {
+pub(crate) fn print_version(w: &mut dyn Write, tc: &Toolchain, args: &Args, verbose: bool) {
     let dir = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|p| p.display().to_string()))
@@ -500,7 +500,8 @@ pub(crate) fn print_version(
         Ok(i) => writeln!(w, "LLVM backend: {} ({})", i.major, i.dir.display()),
         Err(_) => writeln!(w, "LLVM backend: none (kiln supports LLVM {})", llvm::supported_text()),
     };
-    if let Some((compat, source)) = verbose_compat {
+    if verbose {
+        let (compat, source) = (args.predef.clang_compat, args.predef.clang_compat_source);
         let _ = writeln!(w, "Clang compat: {} ({})", compat.major(), source.label());
     }
     // A wrapper with an in-process back end names it (spec/driver.md
@@ -508,9 +509,19 @@ pub(crate) fn print_version(
     if let Some(l) = version::built_in_backend() {
         let _ = writeln!(w, "{l}");
     }
-    if verbose_compat.is_some()
-        && let Some(g) = &tc.gcc
-    {
+    if let Some(reason) = tc.gcc_program_unused.as_ref().filter(|_| verbose) {
+        let _ = writeln!(w, "GCC of the command's program '{}' not used: {reason}", args.argv0);
+    }
+    for option in args.gcc_ignored_options.iter().filter(|_| verbose) {
+        let limit = if gcc_options::has_limit(option) {
+            "; see the limit in docs/KNOWN_ISSUES.md, \"Flags and attributes\""
+        } else {
+            ""
+        };
+        let _ =
+            writeln!(w, "GCC option '{option}' of the command's program read and ignored{limit}");
+    }
+    if verbose && let Some(g) = &tc.gcc {
         for c in &tc.gcc_candidates {
             let _ = writeln!(w, "Found candidate GCC installation: {c}");
         }
@@ -522,7 +533,7 @@ pub(crate) fn print_version(
         );
     }
     // Which files this kiln reads back (spec/driver.md "Build identity").
-    let _ = writeln!(w, "{}", version::build_line(verbose_compat.is_some()));
+    let _ = writeln!(w, "{}", version::build_line(verbose));
 }
 
 /// The standard of an input in `lang`, or the error to report (also the
@@ -586,9 +597,10 @@ pub(crate) fn input_std(args: &Args, lang: Lang) -> Result<LangStd, Box<Diag>> {
 }
 
 /// Writes `text` to `path` (`-` is standard output), a relative path
-/// in `work_dir`.
+/// in `args`' working directory. An error if that is an input
+/// ([`output_input`]).
 pub(crate) fn write_output(
-    work_dir: &kiln_source::WorkDir,
+    args: &Args,
     path: Option<&str>,
     text: &str,
     stdout: &mut dyn Write,
@@ -598,13 +610,16 @@ pub(crate) fn write_output(
             .write_all(text.as_bytes())
             .and_then(|()| stdout.flush())
             .map_err(|e| e.to_string()),
-        Some(p) => std::fs::write(work_dir.join_str(p), text).map_err(|e| {
-            if e.kind() == io::ErrorKind::NotFound {
-                "No such file or directory".to_owned()
-            } else {
-                e.to_string()
-            }
-        }),
+        Some(p) => {
+            args.check_output(p)?;
+            std::fs::write(args.fs_path(p), text).map_err(|e| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    "No such file or directory".to_owned()
+                } else {
+                    e.to_string()
+                }
+            })
+        }
     }
 }
 
@@ -620,8 +635,9 @@ fn check_action(args: &Args, drv: &DiagEngine<'_>) {
     }
 }
 
-/// Writes the main output and the side dependency files; returns the exit
-/// status.
+/// Writes the main output (to `-o` only with `to_output`, see
+/// [`output_input::writes_output`]) and the side dependency files; returns
+/// the exit status.
 fn write_results(
     args: &Args,
     diag_opts: &DiagOptions,
@@ -629,9 +645,12 @@ fn write_results(
     output: &str,
     errors: u32,
     side_deps: Vec<(String, String)>,
+    to_output: bool,
 ) -> i32 {
     let mut status = i32::from(errors > 0);
-    let out_path = if args.deps.only.is_some() {
+    let out_path = if !to_output {
+        None
+    } else if args.deps.only.is_some() {
         args.deps.file.as_deref().or(args.output.as_deref())
     } else if args.action == Action::Precompile {
         // `-o` names the module file, written by the job.
@@ -641,14 +660,14 @@ fn write_results(
     };
     let to_file = out_path.is_some_and(|p| p != "-");
     if !(errors > 0 && to_file)
-        && let Err(e) = write_output(&args.work_dir, out_path, output, &mut io.stdout)
+        && let Err(e) = write_output(args, out_path, output, &mut io.stdout)
     {
         report_output_error(diag_opts, &io.stderr, out_path.unwrap_or("-"), &e);
         status = 1;
     }
     if errors == 0 {
         for (f, text) in side_deps {
-            if let Err(e) = write_output(&args.work_dir, Some(&f), &text, &mut io.stdout) {
+            if let Err(e) = write_output(args, Some(&f), &text, &mut io.stdout) {
                 report_output_error(diag_opts, &io.stderr, &f, &e);
                 status = 1;
             }
@@ -987,6 +1006,25 @@ pub(crate) fn existing_inputs<'a>(
 /// `--gcc-install-dir` / `--gcc-toolchain`, `--llvm-dir`), reporting a bad
 /// target, GCC directory or explicitly named LLVM to `drv`. Shared with the crash reproducer ([`crash`]).
 pub(crate) fn toolchain_of(args: &Args, drv: &DiagEngine<'_>) -> Toolchain {
+    toolchain_for(args, &CommandProgram::of(args), drv)
+}
+
+/// [`toolchain_of`] for `args`, whose program is `program`.
+pub(crate) fn toolchain_for(
+    args: &Args,
+    program: &CommandProgram,
+    drv: &DiagEngine<'_>,
+) -> Toolchain {
+    toolchain_with(args, program, toolchain::DEFAULT_GCC, drv)
+}
+
+/// [`toolchain_for`] in a kiln built with `KILN_DEFAULT_GCC=<default_gcc>`.
+fn toolchain_with(
+    args: &Args,
+    program: &CommandProgram,
+    default_gcc: Option<&str>,
+    drv: &DiagEngine<'_>,
+) -> Toolchain {
     let target = match &args.target {
         None => Target::host(),
         Some(t) => Target::parse(t).unwrap_or_else(|| {
@@ -998,7 +1036,7 @@ pub(crate) fn toolchain_of(args: &Args, drv: &DiagEngine<'_>) -> Toolchain {
     // working directory (spec/driver.md "Working directory").
     let dir =
         |d: &Option<String>| d.as_deref().map(|d| args.fs_path(d).to_string_lossy().into_owned());
-    let mut tc = Toolchain::new_in(
+    let mut tc = Toolchain::without_gcc(
         target,
         dir(&args.sysroot).as_deref(),
         dir(&args.resource_dir).as_deref(),
@@ -1012,17 +1050,26 @@ pub(crate) fn toolchain_of(args: &Args, drv: &DiagEngine<'_>) -> Toolchain {
         e.emit(drv);
     }
     let (install_dir, gcc_toolchain) = (dir(&args.gcc_install_dir), dir(&args.gcc_toolchain));
-    let gcc_search = match (&install_dir, &gcc_toolchain) {
-        (Some(d), _) => GccSearch::InstallDir(d),
-        (None, Some(d)) => GccSearch::Toolchain(d),
-        (None, None) => GccSearch::Default,
+    let header_sysroot = dir(if args.isysroot.is_some() { &args.isysroot } else { &args.sysroot });
+    let request = GccRequest {
+        install_dir: install_dir.as_deref(),
+        toolchain: gcc_toolchain.as_deref(),
+        program: Some((&args.argv0, program)),
+        header_sysroot: header_sysroot.as_deref(),
+        default_gcc,
     };
-    if gcc_search != GccSearch::Default
-        && let Err(dir) = tc.select_gcc(gcc_search)
-    {
+    if let Err(dir) = tc.choose_gcc(&request, &args.env) {
         Diag::new(DiagId::drv_invalid_gcc_install_dir, Span::INVALID).arg(dir).emit(drv);
     }
     tc
+}
+
+/// [`toolchain_of`] with its diagnostics dropped.
+pub(crate) fn quiet_toolchain_of(args: &Args) -> Toolchain {
+    let dsm = SourceManager::new();
+    let diag_opts = DiagOptions::default();
+    let drv = make_engine(&dsm, &diag_opts, SharedWriter::new(io::sink()), None);
+    toolchain_of(args, &drv)
 }
 
 /// The realized header search list of parsed command-line `args` (WP-4220):
@@ -1034,10 +1081,7 @@ pub(crate) fn toolchain_of(args: &Args, drv: &DiagEngine<'_>) -> Toolchain {
 /// The C++ vs C mode follows the first input's language ([`Args::input_lang`])
 /// when an input is present, else `-std=` when recognized, else [`Args::mode`].
 pub fn search_list(args: &Args) -> kiln_pp::SearchList {
-    let dsm = SourceManager::new();
-    let diag_opts = DiagOptions::default();
-    let drv = make_engine(&dsm, &diag_opts, SharedWriter::new(io::sink()), None);
-    let tc = toolchain_of(args, &drv);
+    let tc = quiet_toolchain_of(args);
     let cplusplus = args
         .inputs
         .first()
@@ -1103,8 +1147,12 @@ pub(crate) fn unsupported_clang_command(args: &Args) -> Option<&ArgError> {
         .find(|e| matches!(e, ArgError::ClangClMode { .. } | ArgError::WindowsResponseFiles))
 }
 
-pub(crate) fn refuse_clang_command(args: &Args, drv: &DiagEngine<'_>) -> bool {
-    if clang_config::refuse(args, drv) {
+pub(crate) fn refuse_clang_command(
+    args: &Args,
+    program: &CommandProgram,
+    drv: &DiagEngine<'_>,
+) -> bool {
+    if clang_config::refuse(args, program, drv) {
         return true;
     }
     if let Some(error) = unsupported_clang_command(args) {
@@ -1232,7 +1280,7 @@ pub(crate) fn run_prepared_as(
     if scan_deps::is_scanner_name(args::program_basename(argv0)) {
         return scan_deps::run(argv0, &command_line, io);
     }
-    let args = if expanded {
+    let mut args = if expanded {
         Args::parse_expanded_as(argv0, &command_line)
     } else {
         Args::parse_as(argv0, &command_line)
@@ -1243,12 +1291,13 @@ pub(crate) fn run_prepared_as(
     let dsm = SourceManager::new();
     let drv =
         make_engine(&dsm, &driver_options(&diag_opts), io.stderr.clone(), Some(&args.program));
-    if refuse_clang_command(&args, &drv) {
+    let program = CommandProgram::of(&args);
+    if refuse_clang_command(&args, &program, &drv) {
         drv.flush();
         return 1;
     }
     command_line_checks(&args, &drv);
-    let tc = toolchain_of(&args, &drv);
+    let tc = toolchain_for(&args, &program, &drv);
     pch_snapshot::phase("toolchain");
     toolchain_checks(&args, &tc, &drv);
     if args.help {
@@ -1265,16 +1314,13 @@ pub(crate) fn run_prepared_as(
         return rc;
     }
     if args.version {
-        print_version(&mut io.stdout, &tc, None);
+        print_version(&mut io.stdout, &tc, &args, false);
         let _ = io.stdout.flush();
     }
     if args.verbose {
-        print_version(
-            &mut io.stderr,
-            &tc,
-            Some((args.predef.clang_compat, args.predef.clang_compat_source)),
-        );
+        print_version(&mut io.stderr, &tc, &args, true);
     }
+    args.input_files = output_input::InputFiles::of(&args, &tc);
     let inputs = existing_inputs(&args, None, &drv);
     if no_inputs(&args, &inputs)
         && (args.version || args.verbose)
@@ -1597,7 +1643,7 @@ fn run_jobs(
         // WP-1745: `-###` with `-E`, `-M` or `-fsyntax-only`: the version
         // block, then the in-process step of each input (spec/driver.md
         // "`-###`"); nothing runs.
-        print_version(&mut io.stderr, tc, None);
+        print_version(&mut io.stderr, tc, args, false);
         let mut err = io.stderr.clone();
         for input in inputs.iter().filter(|i| i.asm != Some(args::AsmKind::Plain)) {
             let line = if args.action == Action::SyntaxOnly && input.asm.is_none() {
@@ -1617,8 +1663,11 @@ fn run_jobs(
         return codegen_cmd::compile(args, tc, &inputs, stdin_text.as_deref(), diag_opts, io);
     }
 
+    let to_output = output_input::writes_output(args, &inputs);
     let mut output = String::new();
     let mut errors = 0u32;
+    // An error that keeps no other output from being written.
+    let mut refused_trace = false;
     let mut side_deps: Vec<(String, String)> = Vec::new();
     let stats_log = matches!(args.action, Action::SyntaxOnly | Action::Precompile)
         .then(|| stats::log_path(&args.env))
@@ -1632,10 +1681,12 @@ fn run_jobs(
             inputs.iter().map(|&input| cdb::CdbJob { input, output: out.clone() }).collect();
         let sm = SourceManager::new();
         let e = make_engine(&sm, diag_opts, io.stderr.clone(), Some(&args.program));
-        if !cdb::write(args, tc, &jobs, &e) {
-            errors += 1;
-        }
+        let written = cdb::write(args, tc, &jobs, &e);
         e.flush();
+        // As clang, no job runs without it.
+        if !written {
+            return 1;
+        }
     }
     for input in inputs {
         // spec/driver.md "Assembler inputs": `-E`, `-M` and
@@ -1708,10 +1759,7 @@ fn run_jobs(
             }
             if let Some(mut t) = trace {
                 t.failed = r.errors > 0;
-                if let Err((path, e)) = t.finish(&args.program) {
-                    // clang: reported, the exit status unchanged.
-                    report_output_error(diag_opts, &io.stderr, &path, &e);
-                }
+                refused_trace |= t.finish_or_report(args, diag_opts, &io.stderr);
             }
             errors += r.errors;
             output.push_str(&r.output);
@@ -1745,10 +1793,7 @@ fn run_jobs(
         errors += r.errors;
         if let Some(mut t) = trace {
             t.failed = r.errors > 0;
-            if let Err((path, e)) = t.finish(&args.program) {
-                // clang: reported, the exit status unchanged.
-                report_output_error(diag_opts, &io.stderr, &path, &e);
-            }
+            refused_trace |= t.finish_or_report(args, diag_opts, &io.stderr);
         }
         output.push_str(&r.output);
         if let Some(files) = r.deps {
@@ -1760,7 +1805,8 @@ fn run_jobs(
         }
     }
 
-    write_results(args, diag_opts, io, &output, errors, side_deps)
+    write_results(args, diag_opts, io, &output, errors, side_deps, to_output)
+        .max(i32::from(refused_trace))
 }
 
 /// A module file input (spec/modules.md §11.6): a `.pcm` with no `-x`

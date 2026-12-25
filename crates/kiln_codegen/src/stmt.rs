@@ -330,6 +330,132 @@ impl Cg<'_> {
         }
     }
 
+    /// The expressions `s` evaluates itself (not those of its
+    /// [`Cg::stmt_children`]).
+    fn stmt_exprs(&self, s: StmtId) -> Vec<ExprId> {
+        let st = &self.ast.stmts;
+        let init = |v: DeclId| self.ast.decls.var(v).and_then(|v| v.init);
+        match st.get(s).kind() {
+            StmtKind::ExprStmt => vec![st.expr_stmt_expr(s)],
+            StmtKind::ReturnStmt => st.return_value(s).into_iter().collect(),
+            StmtKind::IndirectGotoStmt => vec![st.indirect_goto_target(s)],
+            StmtKind::DeclStmt => self
+                .ast
+                .lists
+                .iter::<DeclId>(st.decl_stmt_decls(s))
+                .flat_map(|d| self.declared_bounds(d).into_iter().chain(init(d)))
+                .collect(),
+            StmtKind::IfStmt => {
+                let d = st.if_data(s);
+                d.cond_var.and_then(init).into_iter().chain(d.cond).collect()
+            }
+            StmtKind::SwitchStmt => {
+                let d = st.switch_data(s);
+                d.cond_var.and_then(init).into_iter().chain(Some(d.cond)).collect()
+            }
+            StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                let d = st.loop_data(s);
+                d.cond_var.and_then(init).into_iter().chain(d.cond).chain(d.inc).collect()
+            }
+            StmtKind::GCCAsmStmt => st.asm_operands(s).iter().map(|o| o.expr).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The variable length array bounds in the type of the variable or
+    /// typedef `d`, as clang's `StmtIterator` visits them: of an array
+    /// written there, not through a pointer and not behind a type's name.
+    fn declared_bounds(&self, d: DeclId) -> Vec<ExprId> {
+        let decls = &self.ast.decls;
+        let mut ty = match decls.get(d).kind() {
+            DeclKind::Var => decls.get(d).ty(),
+            DeclKind::Typedef | DeclKind::TypeAlias => decls.typedef(d).map(|t| t.underlying),
+            _ => None,
+        };
+        let mut bounds = Vec::new();
+        while let Some(q) = ty {
+            use kiln_ast::types::TypeView as V;
+            ty = match self.ast.types.view(q.ty()) {
+                V::VariableArray { elem, size } => {
+                    bounds.push(size);
+                    Some(elem)
+                }
+                V::ConstantArray(a) => Some(a.elem),
+                V::IncompleteArray(elem) => Some(elem),
+                _ => None,
+            };
+        }
+        bounds
+    }
+
+    /// Whether `d` defines a variable whose destructor runs. That of a
+    /// variable length array always does: how many elements it has is not
+    /// known where constant destruction is decided.
+    fn declares_destroyed_object(&self, d: DeclId) -> bool {
+        if self.ast.decls.var(d).is_none() || !self.ast.is_var_definition(d) {
+            return false;
+        }
+        let Some(q) = self.ast.decls.get(d).ty() else { return false };
+        let class =
+            if self.ast.types.qflags(q).contains(kiln_ast::types::TypeFlags::VARIABLY_MODIFIED) {
+                self.destructed_class(q)
+            } else {
+                self.var_destructed_class(d, q)
+            };
+        class.is_some()
+    }
+
+    /// Whether the operand of `__builtin_constant_p` may have side effects:
+    /// unlike [`Cg::may_have_side_effects`], a statement expression has those
+    /// of the expressions in its body (clang `SideEffectFinder`), so the
+    /// optimizer still answers for one that only computes, and a call to a
+    /// `const` or `pure` function has those of its arguments only. A
+    /// statement whose parts are not looked at here counts as an effect.
+    pub(crate) fn operand_may_have_side_effects(&self, e: ExprId) -> bool {
+        let std_builtin = |d| self.is_std_builtin(d);
+        let effects = |x, stmts: &mut Vec<StmtId>| {
+            let known = &mut self.const_or_pure.borrow_mut();
+            self.em().may_have_side_effects_outside_bodies(x, stmts, known, self.sm, &std_builtin)
+        };
+        let mut stmts = Vec::new();
+        if effects(e, &mut stmts) {
+            return true;
+        }
+        while let Some(s) = stmts.pop() {
+            if matches!(
+                self.ast.stmts.get(s).kind(),
+                StmtKind::CXXForRangeStmt
+                    | StmtKind::CXXExpansionStmt
+                    | StmtKind::CoroutineBodyStmt
+                    | StmtKind::CoreturnStmt
+                    | StmtKind::ContractAssertStmt
+            ) || self.stmt_exprs(s).into_iter().any(|x| effects(x, &mut stmts))
+            {
+                return true;
+            }
+            // A variable's destructor is not in its initializer.
+            if self.ast.stmts.get(s).kind() == StmtKind::DeclStmt
+                && self
+                    .ast
+                    .lists
+                    .iter::<DeclId>(self.ast.stmts.decl_stmt_decls(s))
+                    .any(|d| self.declares_destroyed_object(d))
+            {
+                return true;
+            }
+            stmts.extend(self.stmt_children(s));
+            match self.ast.stmts.get(s).kind() {
+                StmtKind::CXXTryStmt => {
+                    stmts.push(self.ast.stmts.try_block(s));
+                    stmts.extend(self.ast.lists.iter::<StmtId>(self.ast.stmts.try_handlers(s)));
+                }
+                StmtKind::CXXCatchStmt => stmts.push(self.ast.stmts.catch_block(s)),
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// clang `ContainsLabel` (with `IgnoreCaseStmts` = false).
     fn contains_label(&self, s: StmtId) -> bool {
         let k = self.ast.stmts.get(s).kind();

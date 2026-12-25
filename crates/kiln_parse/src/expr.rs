@@ -1382,11 +1382,16 @@ impl Parser<'_, '_> {
             n += 1;
         }
         let ty_loc = self.peek(n).span.lo;
-        let ty = self.parse_type_id();
+        let ty = self.parse_type_id_headed();
         let ok = self.at(Punct::RParen);
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-        let (e, ty) = (e?, ty?);
-        ok.then(|| self.s.act_on_va_arg(e, ty, ty_loc, loc, rparen))
+        let (e, (ty, head)) = (e?, ty?);
+        let place = self.s.performer_from_type_head(head);
+        ok.then(|| {
+            let r = self.s.act_on_va_arg(e, ty, ty_loc, place, loc, rparen);
+            self.s.note_expr_type_place(r, place);
+            r
+        })
     }
 
     /// GCC's `__builtin_has_attribute ( type-id-or-expression ,
@@ -1674,9 +1679,9 @@ impl Parser<'_, '_> {
             return None;
         };
         let saved = self.offsetof_at.replace(loc);
-        let ty = self.parse_type_id();
+        let ty = self.parse_type_id_headed();
         self.offsetof_at = saved;
-        let Some(ty) = ty else {
+        let Some((ty, head)) = ty else {
             self.skip_until(&[Punct::RParen], true, true);
             return None;
         };
@@ -1708,7 +1713,12 @@ impl Parser<'_, '_> {
             } else {
                 let ok = self.at(Punct::RParen);
                 let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-                return ok.then(|| self.s.act_on_builtin_offsetof(loc, ty, &comps, rparen));
+                let place = self.s.performer_from_type_head(head);
+                return ok.then(|| {
+                    let r = self.s.act_on_builtin_offsetof(loc, ty, place, &comps, rparen);
+                    self.s.note_expr_type_place(r, place);
+                    r
+                });
             }
         }
     }
@@ -2154,6 +2164,7 @@ impl Parser<'_, '_> {
             let name_span = self.bump().span;
             let nl = name_span.lo;
             self.note_wname_dtor(tl, nl, link);
+            self.wname_dtor_qual = link;
             if self.at(Punct::Less)
                 && let Some(sf) = self.s.dependent_destructor_prefix(e, arrow, q)
             {
@@ -2440,9 +2451,13 @@ impl Parser<'_, '_> {
         } else {
             None
         };
-        let (first, fl, first_ty) = self.parse_pseudo_dtor_first(qual, cc, link, (e, arrow))?;
+        let (first, fl, first_ty, first_id) =
+            self.parse_pseudo_dtor_first(qual, cc, link, (e, arrow))?;
         self.bump();
         let tl = self.bump().span.lo;
+        if let Some(id) = first_id {
+            self.wname_dtor_qual = RefQualifier::entry(id);
+        }
         if self.at_kw(Kw::Decltype) {
             // `p->~decltype(*p)()`: the decltype-specifier denotes the
             // destroyed type ([expr.prim.id.dtor]/1, [expr.prim.id.unqual]/1).
@@ -2493,14 +2508,20 @@ impl Parser<'_, '_> {
     /// Parses and records the first type-name `F` (possibly a
     /// simple-template-id) of a pseudo-destructor-name `p->[S::]F::~Q`,
     /// attaching any selection attempts raised by `F<args>` to `F`'s written
-    /// type row.
+    /// type row. Returns `F`'s name, location, type (a simple-template-id's)
+    /// and entry.
     fn parse_pseudo_dtor_first(
         &mut self,
         qual: Option<kiln_sema::using::Qualifier>,
         cc: usize,
         link: RefQualifier,
         object: (ExprId, bool),
-    ) -> Option<(kiln_source::symbol::Symbol, Loc, Option<QualType>)> {
+    ) -> Option<(
+        kiln_source::symbol::Symbol,
+        Loc,
+        Option<QualType>,
+        Option<kiln_ast::written_refs::WrittenRefId>,
+    )> {
         let first = self.ident()?;
         let fl = self.bump().span.lo;
         let mut first_attempts = kiln_sema::AttemptBuf::new();
@@ -2544,7 +2565,7 @@ impl Parser<'_, '_> {
             );
             self.s.attach_selection_attempts(performer, first_attempts);
         }
-        Some((first, fl, first_ty))
+        Some((first, fl, first_ty, first_id))
     }
 
     /// Records the first type-name `F` of a pseudo-destructor-name
@@ -3269,6 +3290,7 @@ impl Parser<'_, '_> {
             let name = self.ident()?;
             let nl = self.bump().span.lo;
             self.note_wname_dtor(tl, nl, link);
+            self.wname_dtor_qual = link;
             let this = self.s.act_on_implicit_this(begin);
             return Some(self.collect_wname_attempts(|p| {
                 p.s.act_on_member_destructor_q(this, Some(q), None, name, tl, nl, begin, true)

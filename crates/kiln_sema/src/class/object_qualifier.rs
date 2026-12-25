@@ -419,7 +419,8 @@ impl Sema<'_, '_> {
     /// Whether the type of `x` is not `<dependent type>` for clang. kiln has
     /// the type of some expressions for which clang has not: `h.z` with a
     /// member class `H`, a call of a member function, what is made from
-    /// these.
+    /// these. This is an approximation: clang stores the answer when it
+    /// builds the expression, which is to replace this walk (WP-6424).
     ///
     /// By default an expression has a known type if each operand has one that
     /// is not dependent, so one such operand, condition or argument, at any
@@ -433,8 +434,9 @@ impl Sema<'_, '_> {
     /// - a name, if it is not declared with `auto`, and a member of such an
     ///   object if its class is the current instantiation or not dependent;
     /// - a call: always unknown here, so that nothing is an error that clang
-    ///   accepts. clang knows a call of a function that is no overloaded
-    ///   member if the arguments are known.
+    ///   accepts. clang knows a call if the arguments are known and the
+    ///   function is named without an object and is no overloaded or
+    ///   non-static member.
     fn has_known_type(&self, x: ExprId) -> bool {
         let ex = &self.ast.exprs;
         let t = &self.ast.types;
@@ -516,6 +518,10 @@ impl Sema<'_, '_> {
                 }
                 // An operand's type is checked above; this is `x` itself.
                 _ if t.is_dependent(self.ety(e)) => return false,
+                // An operand of dependent type makes the whole unknown. Each
+                // kind seen here has a dependent type itself then (`delete p`,
+                // `throw t`), so the arm above answers; the flag is for a kind
+                // that has not.
                 _ => {
                     ex.children_into(e, &self.ast.lists, &mut kids);
                     todo.extend(kids.drain(..).map(|c| (c, true)));

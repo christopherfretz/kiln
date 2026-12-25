@@ -23,10 +23,16 @@ use crate::mem::MemRow;
 use crate::names::{DeclName, DeclNameView};
 use crate::types::TypeNames;
 
+#[path = "written_refs_attempts.rs"]
+mod attempts;
+#[path = "written_refs_candidates.rs"]
+mod candidates;
 #[path = "written_refs_carry.rs"]
 mod carry;
 #[path = "written_refs_def_only.rs"]
 mod def_only;
+#[path = "written_refs_entities.rs"]
+mod entities;
 #[path = "written_refs_formed.rs"]
 mod formed;
 #[path = "written_refs_made_by.rs"]
@@ -37,6 +43,8 @@ mod marks;
 mod ns_layout;
 #[path = "written_refs_outcome.rs"]
 mod outcome;
+#[path = "written_refs_pseudo_dtor.rs"]
+mod pseudo_dtor;
 #[path = "written_refs_search.rs"]
 mod search;
 #[path = "written_refs_selcov.rs"]
@@ -46,16 +54,22 @@ pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,
 };
+#[path = "written_refs_named.rs"]
+mod named;
+#[path = "written_refs_skips.rs"]
+mod skips;
 #[path = "written_refs_spelling.rs"]
 mod spelling;
 #[path = "written_refs_subst.rs"]
 mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
+pub use candidates::{CallCandidates, FOUND_INCOMPLETE_CAUSES};
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
 pub use def_only::{
     DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, RoutePathMark,
 };
+pub use entities::KeyEntities;
 pub use formed::FormedType;
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
@@ -70,11 +84,13 @@ pub use outcome::{
     OutcomeRouteStep, OutcomeRoutes, OutcomeRow, OutcomeRowRef, SubstKeyIdentity, SubstKeyOutcome,
     SubstKeyOutcomeHandles, SubstKeyOwner, SubstOutcomeContext, SubstOutcomeIndex,
 };
+pub use pseudo_dtor::PseudoDtorLink;
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
 };
+pub use skips::{ExemptReach, ExemptReason, KeySkips, SkipCommit, SkipReason, SkippedName};
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };
@@ -95,7 +111,7 @@ impl WrittenRefId {
         (self.0.get() - 1) as usize
     }
 
-    pub(crate) fn from_index(i: usize) -> Self {
+    pub fn from_index(i: usize) -> Self {
         // Below the qualifier's global bit (`RefQualifier`).
         let n = u32::try_from(i + 1)
             .ok()
@@ -582,6 +598,9 @@ pub struct AdlSet {
     /// Flat list of bringer `DeclId`s per associated namespace (first
     /// declarations).
     bringers: Box<[DeclId]>,
+    /// The candidates the lookup found in the set, for every name it looked
+    /// up (spec/ast.md §18.13.11, WP-5763); part of the interned content.
+    found: Option<FoundSetId>,
 }
 
 impl AdlSet {
@@ -595,6 +614,7 @@ impl AdlSet {
             classes: classes.len() as u32,
             bringer_ends: Box::new([]),
             bringers: Box::new([]),
+            found: None,
         }
     }
 
@@ -622,6 +642,7 @@ impl AdlSet {
             classes: classes.len() as u32,
             bringer_ends: bringer_ends.into_boxed_slice(),
             bringers: bringers.into_boxed_slice(),
+            found: None,
         }
     }
 
@@ -641,6 +662,7 @@ impl AdlSet {
             classes: classes.len() as u32,
             bringer_ends: bringer_ends.into_boxed_slice(),
             bringers: bringers.into_boxed_slice(),
+            found: None,
         }
     }
 
@@ -653,6 +675,21 @@ impl AdlSet {
         let by_ns = assoc.bringers_by_namespace();
         let slices: Vec<&[DeclId]> = by_ns.iter().map(Vec::as_slice).collect();
         AdlSet::with_bringers(&assoc.namespaces, &assoc.classes, &assoc.enums, &slices)
+    }
+
+    /// The set with the candidates its lookup found (an interned found set,
+    /// `how` [`RefLookup::Adl`]).
+    #[must_use]
+    pub fn with_found(mut self, found: Option<FoundSetId>) -> AdlSet {
+        self.found = found;
+        self
+    }
+
+    /// The candidates argument-dependent lookup found in this set; `None`
+    /// when it is a scope set of another lookup, or no site recorded them
+    /// (spec/ast.md §18.13.11).
+    pub fn found(&self) -> Option<FoundSetId> {
+        self.found
     }
 
     /// The associated namespaces (the translation unit for the global
@@ -1078,6 +1115,36 @@ pub const FOUND_DEPENDENT_BASE: u8 = 2;
 /// [`FoundSet::flags`]: an element is a dependent using-declarator,
 /// whose target exists per specialization only.
 pub const FOUND_UNRESOLVED_USING: u8 = 4;
+/// [`FoundSet::flags`]: a candidate has no declaration in this translation
+/// unit's table and is not listed (an imported set, spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_UNMAPPED: u8 = 8;
+/// [`FoundSet::flags`]: the resolution's own lookup result did not reach
+/// the row; the elements are those of a lookup made for the record, which
+/// can miss a candidate or list one the resolution did not have
+/// (spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_UNRECORDED: u8 = 16;
+/// [`FoundSet::flags`]: an argument is a template-id naming functions whose
+/// explicit template arguments have associated entities the lookup did not
+/// search ([basic.lookup.argdep]/3): kiln and clang leave them out, g++
+/// searches them (spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_TEMPLATE_ID: u8 = 32;
+/// [`FoundSet::flags`]: the walk over the types of the arguments stopped at
+/// its depth limit ([`crate::assoc::MAX_ASSOC_DEPTH`]; 32 nested template
+/// arguments are whole), so an associated entity can be missing
+/// (spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_DEPTH: u8 = 64;
+/// [`FoundSet::flags`]: the lookup did not search a namespace or class that
+/// [basic.lookup.argdep] or another compiler searches for these arguments
+/// (the list is spec/ast.md §18.13.11's), as
+/// [`FOUND_INCOMPLETE_TEMPLATE_ID`] for a cause other than a template-id.
+/// The byte has no free bit after it.
+pub const FOUND_INCOMPLETE_UNSEARCHED: u8 = 128;
+/// Every cause of an incomplete candidate set.
+pub const FOUND_INCOMPLETE: u8 = FOUND_INCOMPLETE_UNMAPPED
+    | FOUND_INCOMPLETE_UNRECORDED
+    | FOUND_INCOMPLETE_TEMPLATE_ID
+    | FOUND_INCOMPLETE_DEPTH
+    | FOUND_INCOMPLETE_UNSEARCHED;
 
 /// The found set of a dependent entry (spec/ast.md §18.12): what the
 /// lookup at the template definition found, and how an instantiation can
@@ -1406,7 +1473,7 @@ pub enum TokenLessRole {
     DecltypeScope = 31,
     /// `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (at `return`), or GNU statement-expression result copy-initialization.
     ReturnInit = 32,
-    /// `sizeof(e)`, `alignof(e)`, `typeid(e)`, or type-query / type-trait operand without a written type ref (at the keyword).
+    /// `sizeof(e)`, `alignof(e)`, `typeid(e)`, or type-query / type-trait operand without a written type ref (at the keyword), or a token that completes a class no type names (`++p`, `p[i]`, `?:`, `switch`; at that token, WP-5819).
     TypeQuery = 33,
     /// `throw e;` exception-object copy-initialization, completion, or destructor check (at `throw`).
     ThrowInit = 34,
@@ -1889,6 +1956,10 @@ pub struct WrittenRefs {
     /// (spec/ast.md §18.4, WP-4721). Empty (0 bytes) when recording is off or
     /// no class destructor call has a companion type row.
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The written qualifier and destroyed type's name of each qualified
+    /// `CXXPseudoDestructorExpr`, strictly sorted by expression (§18.11.1,
+    /// WP-5579): empty, and never allocated, when off.
+    pseudo_dtors: pseudo_dtor::PseudoDtorTable,
     /// The location of every leading `::` handed out as a link
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
@@ -1915,6 +1986,9 @@ pub struct WrittenRefs {
     /// What each class or alias template-id row formed (§18.12.10 (b),
     /// WP-5450): empty, and never allocated, when off.
     formed: formed::FormedTable,
+    /// The ordinary candidates of resolved calls and operators
+    /// (§18.13.11, WP-5763).
+    candidates: candidates::CandidateTable,
     /// Token-less selections (§18.15, WP-3706): compiler-initiated lookups
     /// and calls with no written token of their own. Empty when off.
     token_less: Vec<TokenLessSelection>,
@@ -2108,6 +2182,8 @@ struct SubstTable {
     /// The dump prints each key's spelling lines (§18.14.13,
     /// `-fkiln-dump-written-ref-spellings`). Never carried.
     spelling_dump: bool,
+    /// Print each skipping key's files and namespaces.
+    entity_dump: bool,
     /// Bumped whenever a committed key's account grows or a key gains an
     /// attempt edge: a memo of certification verdicts
     /// ([`WrittenRefs::subst_certified`]) taken at another epoch is stale.
@@ -2170,6 +2246,14 @@ struct SubstTable {
     key_reach_short_spans: HashMap<SubstKeyId, (u32, u32)>,
     /// Entry pool for `key_reach_short_spans`.
     key_reach_short: Vec<WrittenRefId>,
+    /// What each key skipped or could not record (§18.14.15, WP-5745), stored
+    /// only when there is something to say.
+    key_skips: FxHashMap<SubstKeyId, skips::KeySkipRec>,
+    /// The skipped places, one contiguous run per key of `key_skips`.
+    skipped_names: Vec<SkippedName>,
+    /// The keys each key reached at a place its certificate leaves out
+    /// (§18.14.11, WP-5745), stored only when there are any.
+    key_exempt: FxHashMap<SubstKeyId, Box<[ExemptReach]>>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
@@ -2232,6 +2316,10 @@ struct SubstTable {
     /// WP-5001): a pass contradicts the key when its regions contain one
     /// of them. Carried with the passes.
     deduction_failed_regions: FxHashSet<SubstDelegation>,
+    /// The closures a repeated failed deduction made and those of the first
+    /// attempt they stand for (§18.14.3, WP-5613; transient, read again
+    /// from the closures' owners after a restore).
+    attempts: attempts::AttemptClosures,
     /// The pattern nodes reached through an alias template-id kept only
     /// as its expansion (§18.14.2, [`SUBST_EXPANDED`]).
     expanded_nodes: HashSet<PatternNode>,
@@ -3832,6 +3920,13 @@ pub struct RegionSpan {
     pub index: u16,
 }
 
+impl RegionSpan {
+    /// Whether `entry` is in the span.
+    pub fn contains(&self, entry: WrittenRefId) -> bool {
+        (self.lo as usize..self.hi as usize).contains(&entry.index())
+    }
+}
+
 /// Whether a delegation edge on a substitution key was produced directly by
 /// the key's own pattern substitution or recorded only because an attempt /
 /// candidate bookkeeping path ran under it (spec/ast.md §18.14.12, WP-5479).
@@ -3997,6 +4092,9 @@ pub struct SubstAccountCommit<'a> {
     pub diverged: bool,
     /// Multi-reach region entries whose qualifying rows fell short of reaches.
     pub reach_short: &'a [WrittenRefId],
+    /// What the substitution skipped; its `charged` count is already part of
+    /// `unaccounted`.
+    pub skips: SkipCommit<'a>,
 }
 
 impl Default for SubstAccountCommit<'_> {
@@ -4013,6 +4111,7 @@ impl Default for SubstAccountCommit<'_> {
             failure: None,
             diverged: false,
             reach_short: &[],
+            skips: SkipCommit::default(),
         }
     }
 }
@@ -4341,6 +4440,12 @@ impl WrittenRefs {
     /// (§18.14.13, `-fkiln-dump-written-ref-spellings`).
     pub fn set_spelling_dump(&mut self, on: bool) {
         self.subst.spelling_dump = on;
+    }
+
+    /// Makes [`Self::dump`] print the files and namespaces of each key with
+    /// skipped places (`-fkiln-dump-key-entities`, spec/ast.md §18.14.15).
+    pub fn set_entity_dump(&mut self, on: bool) {
+        self.subst.entity_dump = on;
     }
 
     /// The sources this table has no entries for although it is on
@@ -6310,6 +6415,13 @@ impl WrittenRefs {
         self.spec_pending.contains_key(&x) || self.subst.pending.contains_key(&x)
     }
 
+    /// The pattern entry the rebuilt overload set `x` stands for while it
+    /// awaits resolution, for a specialization or for a key scope alone.
+    pub fn pending_entry(&self, x: ExprId) -> Option<WrittenRefId> {
+        let spec = self.spec_pending.get(&x).map(|&(entry, _)| entry);
+        spec.or_else(|| self.subst.pending.get(&x).map(|&(entry, _)| entry))
+    }
+
     /// Takes the pending specialization row of `x` (it is being resolved).
     pub fn take_spec_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, DeclId)> {
         let pair = self.spec_pending_for(x)?;
@@ -7358,6 +7470,7 @@ impl WrittenRefs {
             }
             self.token_less.truncate(tl);
             self.token_less_udir_candidates.retain(|id, _| id.index() < tl);
+            self.truncate_token_less_candidates(tl);
             let k = self.token_less_pinned.partition_point(|&i| (i as usize) < tl);
             self.token_less_pinned.truncate(k);
         }
@@ -7404,11 +7517,13 @@ impl WrittenRefs {
         self.entries_truncation_gen = self.entries_truncation_gen.wrapping_add(1);
         self.truncate_marks(n);
         self.truncate_search(n);
+        self.truncate_candidates(n);
         self.leads.retain(|l| l.entry.index() < n);
         if !self.dtor_companions.is_empty() {
             let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
             self.dtor_companions.truncate(k);
         }
+        self.truncate_pseudo_dtors(n);
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
@@ -8102,6 +8217,15 @@ impl WrittenRefs {
             if let Some(s) = self.search(id) {
                 self.dump_search(s, ast, &pos, &decl, &mut out);
             }
+            // The other candidates (§18.13.11).
+            self.dump_candidates(
+                self.call_candidates(id),
+                (r.entity, r.found),
+                (self.route_set_id(id), self.search(id).is_some(), r.flags & REF_UNRESOLVED != 0),
+                ast,
+                &decl,
+                &mut out,
+            );
             // The lookup-time mark (§18.17.4).
             if let Some(m) = &marks {
                 m.write("mark", self.marks.rows[i], ast, &pos, &mut out);
@@ -8157,7 +8281,7 @@ impl WrittenRefs {
     #[allow(clippy::type_complexity, reason = "the dump's paired printers")]
     fn write_token_less_row(
         &self,
-        r: &TokenLessSelection,
+        (id, r): (TokenLessId, &TokenLessSelection),
         ast: &crate::Ast,
         (names, canon): (&crate::diag_names::DiagNames<'_>, &crate::diag_names::DiagNames<'_>),
         pos: &dyn Fn(Loc) -> String,
@@ -8230,6 +8354,14 @@ impl WrittenRefs {
         if let Some(rs) = r.routes {
             self.dump_routes(rs, ast, fmt_names, pos, fmt_decl, l);
         }
+        self.dump_candidates(
+            self.token_less_call_candidates(id),
+            (r.entity, r.found),
+            (r.routes, false, false),
+            ast,
+            fmt_decl,
+            l,
+        );
         (entity_str, spec_str)
     }
 
@@ -8251,10 +8383,16 @@ impl WrittenRefs {
         type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
         let loc_key = |l: Loc| Self::dump_loc_key(sm, main, l);
         let mut lines: Vec<(TokenLessSortKey, String)> = Vec::new();
-        for r in self.token_less_selections() {
+        for (id, r) in self.token_less_entries() {
             let mut l = String::from("token-less  ");
-            let (entity_str, spec_str) =
-                self.write_token_less_row(r, ast, (names, canon), pos, (decl, canon_decl), &mut l);
+            let (entity_str, spec_str) = self.write_token_less_row(
+                (id, r),
+                ast,
+                (names, canon),
+                pos,
+                (decl, canon_decl),
+                &mut l,
+            );
             l.push('\n');
             let (f, ln, col) = loc_key(r.loc);
             lines.push(((f, ln, col, r.role as u8, r.index, spec_str, entity_str), l));
@@ -8444,6 +8582,19 @@ impl WrittenRefs {
         if let Some(s) = self.spec_search(sid) {
             self.dump_search(s, ast, pos, decl, l);
         }
+        self.dump_candidates(
+            // The entry's `def=` lines list the ordinary part.
+            self.spec_call_candidates(sr).map(|c| CallCandidates { ordinary: None, ..c }),
+            (sr.entity, sr.found),
+            (
+                sr.routes,
+                self.spec_search(sid).is_some_and(|s| !s.per_instantiation()),
+                sr.entity.is_none() && sr.flags & SPEC_BUILTIN == 0,
+            ),
+            ast,
+            decl,
+            l,
+        );
         // The instantiation's argument-dependent lookup mark
         // (§18.17.4).
         if let Some(m) = marks
@@ -9474,6 +9625,76 @@ mod tests {
             flags: 0,
             how: RefLookup::Member,
             unkeyed: 0,
+        }
+    }
+
+    /// The accessor of every kind of row returns the causes of either part
+    /// of its set (spec/ast.md §18.13.11, WP-5763), and nothing at all for a
+    /// row without a record.
+    #[test]
+    fn every_cause_is_answered() {
+        for cause in [
+            FOUND_INCOMPLETE_UNMAPPED,
+            FOUND_INCOMPLETE_UNRECORDED,
+            FOUND_INCOMPLETE_TEMPLATE_ID,
+            FOUND_INCOMPLETE_DEPTH,
+            FOUND_INCOMPLETE_UNSEARCHED,
+            FOUND_DEPENDENT_BASE,
+            FOUND_UNRESOLVED_USING,
+        ] {
+            let mut t = WrittenRefs::default();
+            t.set_on(true);
+            let set = |t: &mut WrittenRefs, how, flags| t.intern_found(&[], how, flags);
+            let ordinary = set(&mut t, RefLookup::Unqualified, cause);
+            let complete = set(&mut t, RefLookup::Unqualified, 0);
+            let open = set(&mut t, RefLookup::Adl, cause);
+            let closed = set(&mut t, RefLookup::Adl, 0);
+            let open = AdlSet::new(&[], &[], &[]).with_found(Some(open));
+            let closed = AdlSet::new(&[], &[], &[]).with_found(Some(closed));
+
+            let main =
+                [(ordinary, &closed), (complete, &open), (complete, &closed)].map(|(o, a)| {
+                    let w = t.push(entry(None)).unwrap();
+                    t.set_ordinary_candidates(w, o);
+                    t.set_adl(w, a.clone());
+                    w
+                });
+            let bare = t.push(entry(None)).unwrap();
+            assert_eq!(main.map(|w| t.call_candidates(w).unwrap().incomplete()), [cause, cause, 0]);
+            assert_eq!(t.call_candidates(bare), None);
+
+            let dependent = WrittenRef { flags: REF_DEPENDENT, ..entry(None) };
+            let w = t.push(dependent).unwrap();
+            t.set_found(w, ordinary);
+            assert_eq!(t.call_candidates(w), None, "its rows answer");
+            let r = SpecRef { adl: Some(t.intern_adl(closed.clone())), ..spec_row(w, 10, 20) };
+            let bare = SpecRef { adl: None, ..r };
+            assert_eq!(t.spec_call_candidates(&r).unwrap().incomplete(), cause);
+            assert_eq!(t.spec_call_candidates(&bare), None);
+            let keyed = |r| SubstRef::of_spec(r);
+            assert_eq!(t.subst_call_candidates(&keyed(&r)).unwrap().incomplete(), cause);
+            assert_eq!(t.subst_call_candidates(&keyed(&bare)), None);
+
+            let row = TokenLessSelection {
+                cause: TokenLessCause::Decl(DeclId::new(10)),
+                loc: Loc::INVALID,
+                holder: None,
+                spec: None,
+                entity: None,
+                found: None,
+                udir: None,
+                adl: Some(t.intern_adl(open)),
+                routes: None,
+                index: 0,
+                role: TokenLessRole::RangeNe,
+                how: RefLookup::Adl,
+                flags: 0,
+            };
+            let tl = t.push_token_less(row).unwrap();
+            let bare = TokenLessSelection { adl: None, index: 1, ..row };
+            let bare = t.push_token_less(bare).unwrap();
+            assert_eq!(t.token_less_call_candidates(tl).unwrap().incomplete(), cause);
+            assert_eq!(t.token_less_call_candidates(bare), None);
         }
     }
 
