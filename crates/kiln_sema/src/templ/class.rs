@@ -2760,26 +2760,6 @@ impl Sema<'_, '_> {
         self.note_var_reference_inner(v, loc, odr, decl_only);
     }
 
-    /// Whether variable `v`, which an expression kept from a template's
-    /// definition names, still waits for an odr-use to instantiate it:
-    /// the definition was written in a discarded statement
-    /// ([`Self::in_discarded_template`]). Any other one queued it. A
-    /// default argument that a generic lambda's call instantiates in the
-    /// statement itself is no such use ([`Self::default_use_discarded`]).
-    pub(crate) fn var_use_held_back(&self, v: DeclId) -> bool {
-        let outer = self.fn_saved.last().and_then(|s| s.func.as_ref());
-        if self.func.is_none() && outer.is_some_and(|f| f.discarded > 0) {
-            return false;
-        }
-        match self.inst.undefined_var_uses.get(&v) {
-            Some(&(_, used)) => !used,
-            None => {
-                (self.inst.member_defs.contains(&v) || self.inst.deferred_inits.contains(&v))
-                    && !self.inst.queued.contains(&v)
-            }
-        }
-    }
-
     /// A reference to variable `v` that a declaration image's importer
     /// makes again for one its unit's bodies made (spec/modules.md
     /// "Templates as patterns"): `odr` when the unit odr-used `v`, else
@@ -3773,19 +3753,14 @@ impl Sema<'_, '_> {
     /// declaration context, queue the instantiations deferred while building it.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
         let Some(uses) = self.deferred_default_arg_uses(p).map(<[_]>::to_vec) else { return };
-        if self.default_use_discarded() {
-            // Written in another initializer, which a use outside the
-            // statement may still evaluate: held back with that one's.
-            for (d, at) in uses {
-                self.defer_default_use(d, at);
-            }
-            return;
-        }
         // Left by a dependent cast: the first other use makes them, also in
         // a template definition, as clang's instantiates the argument.
         let left = uses.first().is_some_and(|&(d, _)| d == p);
         let uses = uses[usize::from(left)..].to_vec();
-        if self.inst.dependent_cast {
+        if self.default_use_discarded() || self.inst.dependent_cast {
+            // Written in another initializer, which a use outside the
+            // discarded statement, or a later one, may still evaluate: held
+            // back with that one's.
             for (d, at) in uses {
                 self.defer_default_use(d, at);
             }

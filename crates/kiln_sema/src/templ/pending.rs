@@ -86,7 +86,8 @@ impl Sema<'_, '_> {
     /// instantiated with a definition, so its use is made here (WP-5674).
     /// So is one in a default argument or default member initializer outside
     /// a template, used or not: the argument is converted and `A<&v<int>>`
-    /// instantiated here (clang and GCC).
+    /// instantiated here (clang and GCC). An instantiation of such an
+    /// initializer whose uses are kept with it keeps this one too (WP-6439).
     pub(crate) fn note_template_arg_vars(&mut self, e: ExprId) {
         let in_template = self.in_template();
         if self.unevaluated > 0 || !in_template && !self.in_default_arg_uses() {
@@ -102,6 +103,9 @@ impl Sema<'_, '_> {
                             || self.ast.instantiated_from(v).is_some())
                     {
                         let loc = self.eloc(x);
+                        if self.in_default_instantiation() && self.defer_default_use(v, loc) {
+                            continue;
+                        }
                         if !in_template || !self.record_template_arg_use(v, loc) {
                             self.odr_use_var_named_before(v, loc);
                         }
@@ -238,7 +242,10 @@ impl Sema<'_, '_> {
 
     fn make_template_arg_use(&mut self, d: DeclId, at: Loc) {
         if self.kind_of(d) == DeclKind::Var {
-            self.use_var_named_before(d, at);
+            // In an instantiated default initializer whose uses are kept.
+            if !self.in_default_instantiation() || !self.defer_default_use(d, at) {
+                self.use_var_named_before(d, at);
+            }
         } else {
             self.mark_function_referenced(d, at);
         }

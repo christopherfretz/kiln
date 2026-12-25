@@ -234,63 +234,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Marks the variables that the shared expression `e` names and that
-    /// its definition, written in a discarded statement, held back
-    /// ([`Self::var_use_held_back`]): in the order they are written, and
-    /// before what a function used in `e` names, as a definition written
-    /// anywhere else queued them.
-    fn mark_held_back_vars(&mut self, e: ExprId) {
-        // Only a definition written in a function can be written in a
-        // discarded statement: a lambda, a member of a local class, or
-        // their default arguments and initializers (outside a body).
-        if let Some(f) = &self.func {
-            let class = self.ast.decls.get(f.decl).ctx();
-            if !class
-                .is_some_and(|c| self.kind_of(c) == DeclKind::CXXRecord && self.is_local_class(c))
-            {
-                return;
-            }
-        }
-        let mut held = Vec::new();
-        let mut stack = self.take_walk_stack(e);
-        while let Some(x) = stack.pop() {
-            match self.ast.exprs.get(x).kind() {
-                // Unevaluated operands and lambda bodies, as in
-                // [`Self::mark_shared_expr_referenced`].
-                ExprKind::ExpressionTraitExpr
-                | ExprKind::RequiresExpr
-                | ExprKind::ConceptSpecializationExpr
-                | ExprKind::LambdaExpr
-                | ExprKind::UnaryExprOrTypeTraitExpr
-                | ExprKind::CXXNoexceptExpr => continue,
-                ExprKind::CXXTypeidExpr if !self.ast.exprs.typeid_potentially_evaluated(x) => {
-                    continue;
-                }
-                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    let d = self.ast.exprs.decl(x);
-                    if self.ast.decls.get(d).kind() == DeclKind::Var && self.var_use_held_back(d) {
-                        held.push((d, self.eloc(x)));
-                    }
-                    if let Some(l) = self.ast.exprs.decl_ref_extra(x).and_then(|r| r.template_args)
-                    {
-                        for a in self.ast.types.args(l) {
-                            if let ArgView::Expr { expr, .. } = a.view() {
-                                stack.push(expr);
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
-        }
-        self.put_walk_stack(stack);
-        // The walk visits an operand after the ones to its right.
-        for (d, loc) in held.into_iter().rev() {
-            self.note_var_referenced(d, loc);
-        }
-    }
-
     /// Marks the functions that the shared expression `e` odr-uses
     /// referenced (which defines or instantiates them on use), warns
     /// again about its null dereferences ([`Sema::reissue_null_derefs`]),
@@ -326,7 +269,6 @@ impl Sema<'_, '_> {
             self.replay_shared_unevaluated_defaults(e);
             return;
         }
-        self.mark_held_back_vars(e);
         let rewarn = self.null_deref_rewarn_active();
         let track_imm = !self.immediate_exempt();
         let mut derefs = Vec::new();
