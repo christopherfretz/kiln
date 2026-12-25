@@ -456,10 +456,21 @@ fn a_pch_does_not_depend_on_them() {
 /// with, for `words` after its format. The scanner is a process: it goes to
 /// the directory of a database's entry.
 fn scanned_hash(words: &[&str]) -> String {
+    scanned_hash_with_input(words, "")
+}
+
+/// The same with `input` as the scanner's standard input.
+fn scanned_hash_with_input(words: &[&str], input: &str) -> String {
+    use std::io::Write as _;
+    use std::process::Stdio;
     let mut scanner = std::process::Command::new(
         Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln-scan-deps"),
     );
-    let output = scanner.arg("-format=experimental-full").args(words).output().unwrap();
+    scanner.arg("-format=experimental-full").args(words);
+    scanner.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = scanner.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
     let err = String::from_utf8(output.stderr).unwrap();
     assert_eq!((output.status.code(), &*err), (Some(0), ""), "{words:?}");
     let out = String::from_utf8(output.stdout).unwrap();
@@ -521,6 +532,31 @@ fn a_context_hash_does_not_depend_on_them() {
     for moved in [&["-Wp,-DB,-DC"][..], &["-Xpreprocessor", "-DD"]] {
         assert_eq!(hash(&[moved, &["-fgcse", "-O2"]].concat()), hash(&[moved, &["-O2"]].concat()));
         assert_ne!(hash(&[moved, &["-fgcse", "-O1"]].concat()), hash(&[moved, &["-O2"]].concat()));
+    }
+}
+
+/// The hash is of the words that the command was parsed from: a response
+/// file on standard input cannot be read a second time.
+#[cfg(unix)]
+#[test]
+fn a_context_hash_reads_a_response_file_once() {
+    let host = host("gcc-options-hash-once");
+    let without = context_hash(&host, &["-O2"]);
+    let words = |options: &str| format!("{TARGET} -c {options} {}", host.main);
+    let entry = format!(
+        "[{{\"directory\": \"{}\", \"file\": \"{}\", \"arguments\": [\"{}\", \"@/dev/stdin\"]}}]",
+        host.root.display(),
+        host.main,
+        host.gxx
+    );
+    let database = text(&host.root.join("compile_commands.json"));
+    fs::write(&database, entry).unwrap();
+    for command in [&["--", &*host.gxx, "@/dev/stdin"], &["-compilation-database", &*database][..]]
+    {
+        let hash = |options: &str| scanned_hash_with_input(command, &words(options));
+        assert_eq!(hash("-O2"), without, "{command:?}");
+        assert_eq!(hash("-fgcse -O2 --param inline-unit-growth=40"), without, "{command:?}");
+        assert_ne!(hash("-fgcse -O1"), without, "{command:?}");
     }
 }
 

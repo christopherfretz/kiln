@@ -1,0 +1,69 @@
+7:34-7:36  type  'B2' -> B2@6:8 in=HN::N::B@7:30 routes=ord(::->B2@6:8)
+7:51-7:53  type  'B2' -> B2@6:8 in=HN::N::Only@7:44 routes=ord(::->B2@6:8)
+9:25-9:26  nns  'Z' -> Z@8:11 in=N::B@9:21 routes=ord(::->Z@8:11)
+9:28-9:30  type  'B1' -> Z::B1@8:22 q=9:25 in=N::B@9:21 routes=qual(Z@8:11->Z::B1@8:22)
+10:7-10:8  nns  'Z' -> Z@8:11 in=B1@10:10 routes=ord(::->Z@8:11)
+10:10-10:12  using-decl  'B1' -> Z::B1@8:22 q=10:7 in=B1@10:10 routes=qual(Z@8:11->Z::B1@8:22)
+11:14-11:15  nns  'Z' -> Z@8:11 in=Has@11:8 routes=ord(::->Z@8:11)
+11:17-11:19  base  'B1' -> Z::B1@8:22 q=11:14 in=Has@11:8 routes=qual(Z@8:11->Z::B1@8:22)
+11:21-11:23  base  'B2' -> B2@6:8 in=Has@11:8 routes=ord(::->B2@6:8)
+11:25-11:27  base  'HN' -> HN@7:8 in=Has@11:8 routes=ord(::->HN@7:8)
+12:15-12:16  nns  'Z' -> Z@8:11 in=Same@12:8 routes=ord(::->Z@8:11)
+12:18-12:20  base  'B1' -> Z::B1@8:22 q=12:15 in=Same@12:8 routes=qual(Z@8:11->Z::B1@8:22)
+13:33-13:34  type  'T' -> T@13:17 in=t@13:36
+13:41-13:42  expr  't' -> t@13:36 in=destroy@13:25
+13:44-13:45  nns  'N' -> N@9:11 in=destroy@13:25 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+13:44-13:45  nns  'N' -> HN::N@7:20 spec=destroy<Has>@13:25
+13:47-13:48  type  'B' -> N::B@9:21 q=13:44 in=destroy@13:25 def-only=dependent-object,base=unknown:qual(N@9:11->N::B@9:21)
+13:47-13:48  type  'B' -> HN::N::B@7:30 spec=destroy<Has>@13:25
+13:51-13:52  type  'B' -> N::B@9:21 q=13:44 tilde=13:50 in=destroy@13:25 def-only=dependent-object,base=unknown:qual(N@9:11->N::B@9:21)
+13:51-13:52  type  'B' -> HN::N::B@7:30 spec=destroy<Has>@13:25
+14:38-14:39  type  'T' -> T@14:17 in=t@14:41
+14:46-14:47  expr  't' -> t@14:41 in=destroy_only@14:25
+14:49-14:50  nns  'N' -> N@9:11 in=destroy_only@14:25 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+14:49-14:50  nns  'N' -> HN::N@7:20 spec=destroy_only<Has>@14:25
+14:52-14:56  type  'Only' -> (dependent) q=14:49 in=destroy_only@14:25 def-only=dependent-object,base=unknown:incomplete
+14:52-14:56  type  'Only' -> HN::N::Only@7:44 spec=destroy_only<Has>@14:25
+14:59-14:63  type  'Only' -> (dependent) q=14:49 tilde=14:58 in=destroy_only@14:25 def-only=dependent-object,base=unknown:incomplete
+14:59-14:63  type  'Only' -> HN::N::Only@7:44 spec=destroy_only<Has>@14:25
+15:38-15:39  type  'T' -> T@15:17 in=t@15:41
+15:46-15:47  expr  't' -> t@15:41 in=destroy_same@15:25
+15:49-15:51  type  'B1' -> Z::B1@8:22 found=B1@10:10 in=destroy_same@15:25
+15:54-15:56  type  'B1' -> Z::B1@8:22 found=B1@10:10 tilde=15:53 in=destroy_same@15:25
+16:23-16:25  type  'B2' -> B2@6:8 in=HB::B@16:19 routes=ord(::->B2@6:8)
+17:16-17:18  base  'HB' -> HB@16:8 in=HasHB@17:8 routes=ord(::->HB@16:8)
+17:20-17:22  base  'B2' -> B2@6:8 in=HasHB@17:8 routes=ord(::->B2@6:8)
+18:41-18:42  type  'T' -> T@18:17 in=t@18:44
+18:49-18:50  expr  't' -> t@18:44 in=destroy_same_in@18:25
+18:52-18:54  nns  'HB' -> HB@16:8 in=destroy_same_in@18:25
+18:52-18:54  nns  'HB' -> HB@16:8 spec=destroy_same_in<HasHB>@18:25 how=member
+18:56-18:57  type  'B' -> HB::B@16:19 q=18:52 in=destroy_same_in@18:25
+18:60-18:61  type  'B' -> HB::B@16:19 q=18:52 tilde=18:59 in=destroy_same_in@18:25
+20:45-20:46  template  'V' -> V@19:27 in=N::TV@20:40 routes=ord(::->V@19:27)
+21:16-21:17  base  'V' -> V@19:27 in=HasTV@21:8 routes=ord(::->V@19:27)
+21:25-21:26  base  'V' -> V@19:27 in=HasTV@21:8 routes=ord(::->V@19:27)
+21:75-21:76  template  'V' -> V@19:27 found=V@19:27 in=HasTV::N::TV@21:70 how=injected
+22:45-22:46  type  'T' -> T@22:17 in=t@22:48
+22:53-22:54  expr  't' -> t@22:48 in=destroy_template_id@22:25
+22:56-22:57  nns  'N' -> N@9:11 in=destroy_template_id@22:25 def-only=dependent-object,base=unknown:ord(::->N@20:11)
+22:56-22:57  nns  'N' -> HasTV::N@21:41 spec=destroy_template_id<HasTV>@22:25
+22:71-22:72  type  'T' -> T@22:17 in=destroy_template_id@22:25
+22:68-22:70  nns  'TV' -> N::TV@20:40 q=22:56 in=destroy_template_id@22:25 def-only=dependent-object,base=unknown:qual(N@9:11->N::TV@20:40)
+22:68-22:70  nns  'TV' -> HasTV::N::TV@21:70 spec=destroy_template_id<HasTV>@22:25
+22:79-22:80  type  'T' -> T@22:17 in=destroy_template_id@22:25
+22:76-22:78  type  'TV' -> N::TV@20:40 q=22:56 tilde=22:75 in=destroy_template_id@22:25 def-only=dependent-object,base=unknown:qual(N@9:11->N::TV@20:40)
+22:76-22:78  type  'TV' -> HasTV::N::TV@21:70 spec=destroy_template_id<HasTV>@22:25
+23:8-23:11  type  'Has' -> Has@11:8 in=h@23:13 routes=ord(::->Has@11:8)
+23:16-23:20  type  'Same' -> Same@12:8 in=s@23:22 routes=ord(::->Same@12:8)
+23:25-23:30  type  'HasHB' -> HasHB@17:8 in=z@23:32 routes=ord(::->HasHB@17:8)
+23:35-23:40  type  'HasTV' -> HasTV@21:8 in=v@23:42 routes=ord(::->HasTV@21:8)
+24:3-24:10  expr  'destroy' -> destroy<Has>@13:25 found=destroy@13:25 in=f@23:6 how=both adl-ns=::,Z@8:11 adl-cls=Has@11:8,Z::B1@8:22,B2@6:8,HN@7:8 adl-bring=::<-Has@11:8,B2@6:8,HN@7:8;Z@8:11<-Z::B1@8:22 routes=ord(::->destroy@13:25),adl-ns(::->destroy@13:25)
+24:11-24:12  expr  'h' -> h@23:13 in=f@23:6
+25:3-25:15  expr  'destroy_only' -> destroy_only<Has>@14:25 found=destroy_only@14:25 in=f@23:6 how=both adl-ns=::,Z@8:11 adl-cls=Has@11:8,Z::B1@8:22,B2@6:8,HN@7:8 adl-bring=::<-Has@11:8,B2@6:8,HN@7:8;Z@8:11<-Z::B1@8:22 routes=ord(::->destroy_only@14:25),adl-ns(::->destroy_only@14:25)
+25:16-25:17  expr  'h' -> h@23:13 in=f@23:6
+26:3-26:15  expr  'destroy_same' -> destroy_same<Same>@15:25 found=destroy_same@15:25 in=f@23:6 how=both adl-ns=::,Z@8:11 adl-cls=Same@12:8,Z::B1@8:22 adl-bring=::<-Same@12:8;Z@8:11<-Z::B1@8:22 routes=ord(::->destroy_same@15:25),adl-ns(::->destroy_same@15:25)
+26:16-26:17  expr  's' -> s@23:22 in=f@23:6
+27:3-27:18  expr  'destroy_same_in' -> destroy_same_in<HasHB>@18:25 found=destroy_same_in@18:25 in=f@23:6 how=both adl-ns=:: adl-cls=HasHB@17:8,HB@16:8,B2@6:8 adl-bring=::<-HasHB@17:8,HB@16:8,B2@6:8 routes=ord(::->destroy_same_in@18:25),adl-ns(::->destroy_same_in@18:25)
+27:19-27:20  expr  'z' -> z@23:32 in=f@23:6
+28:3-28:22  expr  'destroy_template_id' -> destroy_template_id<HasTV>@22:25 found=destroy_template_id@22:25 in=f@23:6 how=both adl-ns=:: adl-cls=HasTV@21:8,V@19:27,V@19:27 adl-bring=::<-HasTV@21:8,V@19:27,V@19:27 routes=ord(::->destroy_template_id@22:25),adl-ns(::->destroy_template_id@22:25)
+28:23-28:24  expr  'v' -> v@23:42 in=f@23:6

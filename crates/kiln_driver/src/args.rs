@@ -955,6 +955,10 @@ pub struct Args {
     /// with substitution keys, and each key's spelling lines (spec/ast.md
     /// §18.14.13, WP-5118).
     pub dump_written_ref_spellings: bool,
+    /// `-fkiln-dump-key-entities`: `-fkiln-dump-written-refs` with
+    /// substitution keys, and the files and namespaces of each key with
+    /// skipped places (spec/ast.md §18.14.15, WP-5745).
+    pub dump_key_entities: bool,
     /// `-fkiln-dump-deduction-inputs`: record written references and
     /// substitution keys and dump each live function-template deduction-input
     /// provenance record (spec/ast.md §18.14.12, WP-5232).
@@ -1096,6 +1100,11 @@ pub struct Args {
     /// that phase ([`kiln_source::activity`]), to test the internal
     /// compiler error report.
     pub crash_for_testing: Option<kiln_source::activity::Phase>,
+    /// The hidden `-fkiln-omit-completion-places-for-testing`: the choice
+    /// made by a completion that no type names keeps no place of its own
+    /// ([`kiln_parse::ParseOptions::omit_completion_places`]), so a program
+    /// has a key with a bare missing place. It only takes a place away.
+    pub omit_completion_places: bool,
     /// The hidden `-fkiln-host-call-test-handler`: register kiln's test
     /// host-call handler (`host_test.rs`; spec/host-calls.md §7). For
     /// kiln's own tests only.
@@ -1117,6 +1126,11 @@ pub struct Args {
     /// library entry's own ([`Args::resolve_work_dir`]); without either,
     /// the process's, nothing joined. Not a command-line option.
     pub work_dir: kiln_source::WorkDir,
+    /// The run's input files, which no output may be ([`Args::check_output`];
+    /// WP-6287). Set by the driver before its jobs; empty in a library
+    /// entry's job and in the build of a cached module, which write no
+    /// output of this command line. Not a command-line option.
+    pub input_files: crate::output_input::InputFiles,
     /// A library entry's job (spec/driver.md "Front-end library entry",
     /// spec/eval-session.md §2): nothing is written outside the call, and
     /// the `std` module cache is only read (a valid entry is used, no
@@ -2750,6 +2764,12 @@ impl Args {
                 self.dump_written_refs = true;
                 self.dump_written_ref_spellings = true;
             }
+            "-fkiln-dump-key-entities" => {
+                self.written_refs = true;
+                self.written_ref_keys = true;
+                self.dump_written_refs = true;
+                self.dump_key_entities = true;
+            }
             "-fkiln-dump-deduction-inputs" => {
                 self.written_refs = true;
                 self.written_ref_keys = true;
@@ -2842,6 +2862,7 @@ impl Args {
             }
             "-fpermissive" => self.permissive = true,
             "-fkiln-host-call-test-handler" => self.host_call_test_handler = true,
+            "-fkiln-omit-completion-places-for-testing" => self.omit_completion_places = true,
             "-frange-for-ext-temps" => self.range_for_ext_temps = Some(true),
             "-fno-range-for-ext-temps" => self.range_for_ext_temps = Some(false),
             _ => {

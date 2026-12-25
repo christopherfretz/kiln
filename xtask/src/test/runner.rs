@@ -30,6 +30,22 @@ mod oracle_retry;
 mod pch_diff;
 pub use pch_diff::{ProducerShapes, SyntheticPchs};
 
+const VERIFY_HELD_VARS: &str = "KILN_VERIFY_HELD_VARS";
+
+/// Switches the held-variable check (spec/ast.md §5.1), whose faults are
+/// errors, on for `cmd`, a kiln++ the harness runs, unless its variable is
+/// `set` in the harness's own environment, which the compiler inherits.
+pub(super) fn verify_held_vars_unless(cmd: &mut Command, set: bool) {
+    if !set {
+        cmd.env(VERIFY_HELD_VARS, "1");
+    }
+}
+
+/// [`verify_held_vars_unless`], as the harness's environment has the variable.
+pub(super) fn verify_held_vars(cmd: &mut Command) {
+    verify_held_vars_unless(cmd, std::env::var_os(VERIFY_HELD_VARS).is_some());
+}
+
 /// Everything a worker needs; shared read-only between threads.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // independent command-line switches
@@ -1488,13 +1504,22 @@ impl Test<'_> {
     /// whose `requires: clang>=N` / `clang<N` the oracle does not meet
     /// runs kiln alone, imitating the clang it requires: the nearest
     /// level kiln has on that side ([`crate::oracle::SUPPORTED`]).
+    /// `--written-ref-keys-sweep` runs no oracle and takes the release of
+    /// `KILN_ORACLE` instead (WP-6250), which every test it sweeps meets
+    /// ([`written_ref_keys_sweep_skip`]).
     fn clang_compat(&self, program: &Path, spec: &TestSpec) -> Option<u32> {
         let kiln = program == self.cfg.compiler && self.cfg.compiler_kind == CompilerKind::Kiln;
-        if !kiln || self.cfg.oracle_kind != CompilerKind::Clang {
+        if !kiln {
             return None;
         }
-        let oracle = self.cfg.oracle_clang.map(|v| v[0])?;
-        Some(compat_for(oracle, spec.requires_clang, spec.requires_clang_below))
+        let release = if self.cfg.written_ref_keys_sweep {
+            self.cfg.llvm_major
+        } else if self.cfg.oracle_kind == CompilerKind::Clang {
+            self.cfg.oracle_clang.map(|v| v[0])?
+        } else {
+            return None;
+        };
+        Some(compat_for(release, spec.requires_clang, spec.requires_clang_below))
     }
 
     /// The header-differential mode's flags, ahead of the test's `args:`:
@@ -1618,9 +1643,11 @@ impl Test<'_> {
         })
     }
 
-    /// [`set_kiln_env`] with the toolchain of this run.
+    /// [`set_kiln_env`] with the toolchain of this run, and
+    /// [`verify_held_vars`].
     fn kiln_env(&self, cmd: &mut Command) {
         set_kiln_env(cmd, self.cfg.llvm_dir.as_ref());
+        verify_held_vars(cmd);
     }
 
     /// Verify declarative rows in a written-reference test's source unit, or

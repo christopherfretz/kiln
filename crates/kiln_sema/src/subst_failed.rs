@@ -741,6 +741,28 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Emits the violations of the held-variable contract as errors at the
+    /// variables (`KILN_VERIFY_HELD_VARS=1`, spec/ast.md §5.1).
+    pub fn report_held_var_faults(&self) {
+        use kiln_ast::held::HeldVarFault;
+        for f in self.ast.held_var_faults() {
+            let n = self.ast.decls.get(f.var());
+            let of = n.ctx().map_or_else(String::new, |c| format!(" of '{}'", self.decl_name(c)));
+            let what = match f {
+                HeldVarFault::Unheld(_) => {
+                    "has an initializer and is declared by no statement".to_owned()
+                }
+                HeldVarFault::NamedBy(_, e) => {
+                    let kind = self.ast.exprs.get(e).kind();
+                    format!("is declared by no statement and named by an expression ({kind:?})")
+                }
+                _ => "is declared by no statement and named by a record".to_owned(),
+            };
+            let msg = format!("variable '{}'{of} {what}", self.decl_name(f.var()));
+            self.diag(DiagId::drv_verify_held_vars, n.loc()).arg(msg).emit(self.diags);
+        }
+    }
+
     /// Emits the violations of the declaration-order contract as errors
     /// (`KILN_DECL_ORDER_VERIFY=1`, spec/ast.md §4.6).
     pub fn report_decl_order_violations(&self, sm: &kiln_source::SourceManager) {

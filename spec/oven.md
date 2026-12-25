@@ -4389,8 +4389,14 @@ every union subobject of the allocation's type (`(0, 0)` without one;
 `Types::union_hull`, computed at layout), and the access to the whole
 object (offset 0, the allocation's own type), the walk's first step;
 an access outside the hull crosses no union and checks nothing.
-The union subobjects of a type (`Types::unions`, the `union_pos` runs
-the hull, a copy, a destruction and a release walk) are listed once per
+The union subobjects of a type (`Types::unions`, what the hull, a copy, a
+destruction, a release and a thaw walk) are not stored for an array
+(WP-5906): `union_pos` has a run for each class and union, and `Unions`
+repeats the run of the class at the end of the array types, once per
+element. A bound says nothing of the memory at hand while no object of
+the type exists (`U (*p)[1L << 40]`), and the hull of an array comes from
+its first and last element. The run is private to `ty.rs`, so no reader can
+take an array's empty run for "no union". They are listed once per
 `(offset, union type)`, the key of their active-member entry
 (`mem::UKey`): two members of one union that hold the same union at
 the same offset (`union { N a; N b; }`) share one entry, so the list
@@ -5819,7 +5825,7 @@ Specified in **`spec/reflection.md`** §3:
 - the purity classes and the per-op table (§3.3);
 - `MetaCtx` (§3.4) and materialized results (§3.5);
 - memoization (§3.6);
-- provisional class slots in the type table (§3.7);
+- provisional class, enumeration and array slots in the type table (§3.7);
 - accounting (§3.8).
 
 The VM half is `vm/meta.rs`; the op tables are in `meta/`.
@@ -6014,6 +6020,10 @@ pub trait SemaBridge {
     fn ast(&self) -> &Ast;                                        // re-borrowed per use, never held
     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>; // instantiates / defines implicit members if needed; may evaluate (nested)
     fn ensure_layout(&mut self, record: DeclId) -> &RecordLayout; // via kiln_abi
+    // the same for a class only named behind a pointer or reference, and
+    // whether its first use by value is to be told (spec/sema.md §4.2)
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout>;
+    fn awaits_layout_use(&self, record: DeclId) -> bool;
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32);  // via kiln_abi: size/align of a vector type (WP-151, WP-173) or attributed typedef; default (0, 1), so bridges that fold vectors implement it (`_BitInt(N)` falls back to `TargetTypes`, WP-3758)
     fn final_overrider(&mut self, most_derived: DeclId, at: SubobjectId, method: DeclId)
         -> Option<(DeclId, SubobjectId)>;                         // spec/sema-class.md §3.5
@@ -6269,7 +6279,9 @@ canonical type model drops it, WP-335; the sugar walk, `leaf.rs`
 `typedef_attributed`, also passes through a cv-qualified array, whose
 `desugar_once` is canonical, to its unqualified base, and through an
 array to its element, so `alignof(const T)`, `alignof(T[2])` and
-`alignof(const T[2])` are `T`'s, WP-1567);
+`alignof(const T[2])` are `T`'s, WP-1567; `alignof(T[])` is `T`'s too,
+the one property such an entry of the type table has: its size is 0 and
+never asked for; `alignof(T[n])` of a variable bound likewise, WP-5906);
 string literals (each evaluation of a `StringLiteral` is a distinct object;
 frozen pointers keep it through `PtrBase::StringLit { lit, origin }`, so
 `p + 1 != q` for `constexpr const char *p = "ab", *q = "ab";` is rejected

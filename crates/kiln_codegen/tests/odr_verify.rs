@@ -88,3 +88,24 @@ fn v2_is_clean_without_the_mutation() {
     let (v1, v2) = faults(&SRC.replace("odr_verify_dropped_mark", "kept_mark"));
     assert!(v1.is_empty() && v2.is_empty(), "{v1:?} {v2:?}");
 }
+
+/// A function that a template redeclares in a block is still defined on
+/// use, so its lost mark is a fault (WP-5913): with the answer "no symbol:
+/// dependent" for it, V2 passed this program.
+#[test]
+fn v2_reports_a_dropped_mark_of_a_function_redeclared_in_a_template() {
+    for place in [
+        "template <class T> int t() { int odr_verify_dropped_mark(); return 0; }",
+        "int g() { auto l = [](auto) { int odr_verify_dropped_mark(); return 0; }; return 0; }",
+    ] {
+        let (_, v2) = faults(&format!(
+            "inline int odr_verify_dropped_mark() {{ return 1; }}\n{place}\n\
+             int caller() {{ return odr_verify_dropped_mark(); }}\n"
+        ));
+        assert_eq!(
+            v2,
+            ["V2: 'odr_verify_dropped_mark' is defined by the module on use but answers not-used"],
+            "{place}"
+        );
+    }
+}

@@ -343,7 +343,8 @@ impl Parser<'_, '_> {
         // A declarative name names its entity's key (`Ast::entity_key`).
         let first = ast.entity_key(target);
         let (entity, role) = if let Some(t) = spec {
-            (Some(t), RefRole::SpecTarget)
+            let friend_role = kiln_sema::Sema::deduced_friend_rows().0;
+            (Some(t), if friend { friend_role } else { RefRole::SpecTarget })
         } else if qualified || first != target {
             let role = if friend { RefRole::Elaborated } else { RefRole::Redecl };
             (Some(first).filter(|&f| f != target), role)
@@ -395,6 +396,9 @@ impl Parser<'_, '_> {
             self.s.note_written_decl_name_at(range, entity, RefRole::Elaborated, d.id_link, dep);
         if let Some(id) = id {
             self.s.ast.written_refs.set_declared(id, decl);
+            if dep {
+                self.s.note_written_deduced_friend(id, decl);
+            }
         }
         self.note_decl_tilde(id, tilde);
         Err(id)
