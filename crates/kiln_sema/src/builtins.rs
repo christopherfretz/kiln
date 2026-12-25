@@ -4348,6 +4348,9 @@ impl Sema<'_, '_> {
     /// Whether [`Sema::build_omitted_for_constant`] can have something to
     /// build for the constant expression `e`.
     pub(crate) fn needs_omitted_inits(&mut self, e: ExprId) -> bool {
+        if !self.ast.exprs.has_source_loc_values() {
+            return false;
+        }
         let bits = self.srcloc_bits_in(e);
         bits & ARRAY_NEW_BIT != 0 && bits != ARRAY_NEW_BIT
     }

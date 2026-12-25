@@ -545,7 +545,6 @@ impl Oven {
         addr: bool,
     ) -> u32 {
         let root = self.srcloc_root.take();
-        b.build_omitted_inits(e, root.map(|s| s.at), self);
         if let Some(s) = root {
             // A fold of a part of the use's initializer is made once per
             // use ([`Oven::fold_rvalue_in`]): neither read nor kept here.
@@ -563,6 +562,8 @@ impl Oven {
             // invocations) must not answer for the initialization (WP-640).
             return f;
         }
+        // Code that is kept holds no list that waits for its initializer.
+        b.build_omitted_inits(e, root.map(|s| s.at), self);
         #[cfg(feature = "op-stats")]
         crate::trial_stats::note_thunk();
         let idx = self.funcs.len() as u32;
