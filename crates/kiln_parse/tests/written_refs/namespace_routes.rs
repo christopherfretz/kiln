@@ -1939,7 +1939,7 @@ fn a_friend_specialization_of_a_hidden_friend_template_has_its_route() {
              template <class T> friend void every(Engine &, T *, T *);\n}};\n}}\n\
              struct Friends {{\n  friend void legacy::every(legacy::Engine &, int);\n}};\n"
         );
-        let (out, _) = parse_with_ast(&source, CompatLevel::DEFAULT, |ast, sm| {
+        with_ast(&source, |ast, sm| {
             let id = row(ast, sm, 9, "every");
             let refs = &ast.written_refs;
             assert_eq!(refs.get(id).role, RefRole::SpecTarget);
@@ -1956,6 +1956,38 @@ fn a_friend_specialization_of_a_hidden_friend_template_has_its_route() {
                 assert_eq!(found, [(1, false), friend]);
             }
         });
-        assert_eq!(out.error_count, 0, "{out:?}");
     }
+}
+
+/// WP-6391: the same key for a class template that a friend of a class
+/// template declares first, as libstdc++'s `<forward_list>` does. A class
+/// that only a friend declaration declares stays without a route (WP-6397).
+#[test]
+fn a_class_template_a_template_friend_keys_has_its_route() {
+    let src = "\
+namespace legacy {
+template <class T> struct Iterator {
+  template <class> friend class List;
+  friend class Plain;
+};
+template <class T> class List;
+class Plain;
+}
+template <class T> struct Dependent { template <class> friend class legacy::List; };
+struct Host {
+  template <class> friend class legacy::List;
+  friend class legacy::Plain;
+};
+template <class T> class legacy::List {};
+";
+    with_ast(src, |ast, sm| {
+        for (line, spelling, found) in
+            [(9, "List", 6), (11, "List", 6), (12, "Plain", 7), (14, "List", 6)]
+        {
+            let id = row(ast, sm, line, spelling);
+            assert_eq!(selected_line(ast, sm, id, "legacy", &[]), found, "{spelling} on {line}");
+            let entity = ast.written_refs.get(id).entity.expect("an entity");
+            assert!([3, 4].contains(&line_col(sm, ast.decls.get(entity).loc()).0));
+        }
+    });
 }

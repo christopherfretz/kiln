@@ -27076,9 +27076,9 @@ function declaration). Specifically, after the redeclaration forms of
   (WP-6397). A friend declaration that names a specialization of a hidden
   friend template (role `SpecTarget`) has the route to that template by
   the same rule.
-- For a function whose first declaration is a friend in a class template's
-  pattern (`Ast::entity_key`, §4.4), the row's entity is that friend while
-  the table holds a later declaration. Completeness and
+- For a function or a class template whose first declaration is a friend in
+  a class template's pattern (`Ast::entity_key`, §4.4), the row's entity is
+  that friend while the table holds a later declaration. Completeness and
   `WrittenRefs::route_selected` compare the two by `entity_key`
   (WP-6391).
 - After a **block-scope function declaration** (`int f();` inside function
