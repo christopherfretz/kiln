@@ -18033,16 +18033,16 @@ struct R {{
 /// of times, not a number exponential in its length: at depth 2 every
 /// initializer is proved, and the key misses only the classes of its
 /// conversions (WP-6409); depth 24 charges an initializer (its read graph is 16
-/// deep), which the census counts under `b`. So do a chain of 60 and a DAG of
-/// 30 (two guards per constructor, `A` and `B`) whose bottom `Bot` holds the
-/// missed `H<long>`: every holder that reads it is charged, and the holder-free
-/// memo of charged reads and the work budget keep the many holders of the
-/// reader's deduction from evaluating the graph again each. The accounts are
-/// the same through a PCH, a module (image and replay) and when the middle of
-/// the chain was evaluated first. The bound on the work is pinned by counting
-/// trait-form evaluations, in `wp5059_trait_initializer_work_is_bounded`
-/// (`kiln_parse`'s `tests/written_refs.rs`); the time limit here only stops a
-/// hang.
+/// deep), which the census counts under `b`. So do, for the exception
+/// specification of `W` (`d`), a chain of 60 and a DAG of 30 (two guards per
+/// constructor, `A` and `B`) whose bottom `Bot` holds the missed `H<long>`:
+/// every holder that reads it is charged, and the holder-free memo of charged
+/// reads and the work budget keep the many holders of the reader's deduction
+/// from evaluating the graph again each. The accounts are the same through a
+/// PCH, a module (image and replay) and when the middle of the chain was
+/// evaluated first. The bound on the work is pinned by counting trait-form
+/// evaluations, in `wp5059_trait_initializer_work_is_bounded` (`kiln_parse`'s
+/// `tests/written_refs.rs`); the time limit here only stops a hang.
 #[test]
 fn wp5059_trait_initializer_chain_is_bounded() {
     let dir = scratch("wp5059-trait-init-chain");
@@ -18090,8 +18090,8 @@ static_assert(s::value);
     let keys = "-fkiln-written-ref-keys";
     let image = "-fkiln-bmi-image";
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        for (depth, bot, proved) in
-            [(2, None, true), (24, None, false), (60, Some(false), false), (30, Some(true), false)]
+        for (depth, bot, reason) in
+            [(2, None, "k"), (24, None, "b"), (60, Some(false), "d"), (30, Some(true), "d")]
         {
             let want = "0 unaccounted=1";
             let shared = shared(depth, bot);
@@ -18121,7 +18121,14 @@ static_assert(s::value);
             let census = "-fkiln-dump-written-ref-census";
             let census = run(&[std, compat, keys, "-fsyntax-only", census, "one.cpp"]);
             let charges = census.lines().find(|l| l.starts_with("census-extent-charges "));
-            assert_eq!(charges.map(|l| l.contains(" b=0 ")), Some(proved), "{at}: {charges:?}");
+            let reasons: Vec<&str> = charges
+                .unwrap_or_default()
+                .split(' ')
+                .filter_map(|t| t.split_once('='))
+                .filter(|&(letter, n)| n != "0" && !matches!(letter, "g" | "i"))
+                .map(|(letter, _)| letter)
+                .collect();
+            assert_eq!(reasons, [reason], "{at}: {charges:?}");
             assert_eq!(accounts(&["first.cpp"]), one, "{at}: middle of the chain first");
             let _ = run(&[std, compat, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
             assert_eq!(accounts(&["-include-pch", "h.pch", "use.cpp"]), one, "{at}: PCH");
