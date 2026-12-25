@@ -5,7 +5,7 @@
 //! instantiated when used (`instantiate_function_definition`,
 //! [temp.inst]/4).
 
-use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, SubstFailedKind, TagKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, PayloadClass, SubstFailedKind, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -3679,7 +3679,32 @@ impl Sema<'_, '_> {
             let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
             ctx = self.ast.redecl_context(parent);
         }
-        self.is_dependent_decl_context(ctx)
+        self.is_dependent_decl_context(self.outside_default_arg_lambdas(ctx))
+    }
+
+    /// The template, or the namespace or function, around `ctx` when every open
+    /// template head is invented: a lambda that is not generic is then in a
+    /// default argument, `g(auto, int i = [] { return v<4>; }())`. clang 22
+    /// does not take it for a part of the template, and its body, with the
+    /// local classes there, makes its uses where it is written; before, it is
+    /// one, as with a written head. A member function's default argument is
+    /// parsed again under a written head
+    /// ([`Sema::act_on_reenter_template_scopes`]), as in clang (WP-6492).
+    fn outside_default_arg_lambdas(&self, ctx: DeclId) -> DeclId {
+        let heads = &self.templ.heads;
+        if self.clang_compat < 22 || heads.is_empty() || !heads.iter().all(|h| h.invented) {
+            return ctx;
+        }
+        let mut outer = ctx;
+        while (self.kind_of(outer).is_function()
+            || self.kind_of(outer).payload() == PayloadClass::Record)
+            && self.ast.described_template(outer).is_none()
+            && self.ast.partial_spec_info(outer).is_none()
+            && let Some(parent) = self.ast.decls.get(outer).ctx()
+        {
+            outer = self.ast.redecl_context(parent);
+        }
+        outer
     }
 
     /// A call uses parameter `p`'s default argument. Outside a dependent

@@ -3755,7 +3755,16 @@ reports a dropped statement, part or declaration lookup.
   `temp.inst/member-template-default-argument-variable-run.cpp`). In a
   discarded statement nothing is used there at compat 22, as in clang 22; before,
   a lambda's or local class's default argument or member initializer written in
-  one is (WP-6492, `…-variable-discarded-run.cpp`). A class
+  one is (WP-6492, `…-variable-discarded-run.cpp`). A lambda in the default
+  argument of a function or generic lambda is part of the template: its body's
+  uses are made at a call, and what it names only as a template argument, never,
+  as in clang. At compat 22 the body of one that is not generic, with the local
+  classes there, is ordinary code when every template parameter is invented
+  (`g(auto, int i = [] { return v<4>; }())`) and no template encloses the
+  function: its uses, of variables and functions, are made where it is written.
+  A member function's stays part of the template, and a lambda's in a member
+  initializer does not (`Sema::outside_default_arg_lambdas`,
+  `temp.inst/default-argument-lambda-body-variable-run.cpp`). A class
   template's member declarations have such a record under the class, replayed
   when the class is instantiated (`mark_class_template_arg_uses`), and the
   initializer of a data member one under the member, replayed when that
