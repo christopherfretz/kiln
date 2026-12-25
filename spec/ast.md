@@ -14817,19 +14817,22 @@ certified (§18.14.11): one unaccounted miss stays, as for the type-id
 operand `^^typename T::M`. A key that needs only its type (`requires {
 ^^T::a; }`, `decltype(^^T::a)`) is. A deduction or a partial
 specialization that fails on the operand commits its `Failed` key with
-the operand's row (§18.14.12), as over the same name without `^^`. In
+the operand's row (§18.14.12), as over the same name without `^^`,
+except where a key would have the header of another (§18.14.3): a
+deduction whose signature, template argument or `noexcept` operand holds
+the `^^` commits none, and its recording caller is charged one miss. In
 the row of a substitution, a function template-id that names no
 specialization has the routes of its name's lookup, as in the row of a
-failed call; a row written outside a substitution (`^^bf<int>`) has none,
-as that of `&bf<int>`. The key of a constraint that is unsatisfied for its
-operand (`sizeof(^^T::zz) > 0`) has the operand's row as well, but an
-`(unresolved)` row of a satisfaction key has no `found`: one inaccessible
-member, or one found by a using-declaration, reads there as no member
-does. An operand
-that names an overload set, which no row lists, charges the key a miss, in
-a failed attempt and in a constraint; so does a function template-id that
-names no specialization, and in a failed attempt an operand that recorded
-nothing. A requirement that fails on the operand is not certified.
+failed call; a row written outside a substitution (`^^bf<int>`) has
+none, as that of `&bf<int>`. The key of a constraint that is unsatisfied
+for its operand (`sizeof(^^T::zz) > 0`) has the operand's row as well,
+but an `(unresolved)` row of a satisfaction key has no `found`: one
+inaccessible member, or one found by a using-declaration, reads there as
+no member does. An operand that names an overload set, which no row
+lists, charges the key a miss, in a failed attempt and in a constraint;
+so does a function template-id that names no specialization, and in a
+failed attempt an operand that recorded nothing. A requirement that
+fails on the operand is not certified.
 
 **Splices.** The operand of a splice is an ordinary constant expression,
 so `[: ^^X :]` has the entry of `^^X`, whatever the splice stands for: a
