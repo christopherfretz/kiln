@@ -1772,9 +1772,17 @@ impl Sema<'_, '_> {
     /// pack (recorded); those declared by the lambda itself (an
     /// init-capture pack, a parameter pack, a template parameter pack of
     /// a generic lambda) are returned, for the caller to diagnose. Empty
-    /// outside a lambda body.
+    /// outside a lambda body, and in what is instantiated from one
+    /// ([`Sema::lambda_base`]): the body of `cf<sizeof(T *) == 8>` called in
+    /// `([] { return cf<sizeof(T *) == 8>(); }() + ...)` names no pack of
+    /// the lambda. Below clang compat 22, where that argument is a value
+    /// over the pack (WP-6382).
     pub(crate) fn lambda_unexpanded(&mut self, op: crate::templ::pack::PackOperand) -> Vec<DeclId> {
-        if !self.lambdas.last().is_some_and(|top| top.body_open) {
+        // At 22 the mark is all that keeps a type trait over a pack from being
+        // read before the expansion.
+        let base = if self.clang_compat < 22 { self.lambda_base } else { 0 };
+        let own = self.lambdas.get(base..).unwrap_or_default();
+        if !own.last().is_some_and(|top| top.body_open) {
             return Vec::new();
         }
         self.split_lambda_packs(op)

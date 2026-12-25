@@ -1553,6 +1553,16 @@ expression statement; a pack expansion around the lambda expands it;
 lambda; `expr_packs` reads the call operator's type). Test:
 `temp.variadic/p5-lambda-param-unexpanded.cpp` (WP-385).
 
+A pack is recorded only on a lambda opened in the current instantiation
+context (`Sema::lambda_base`), below level 22. A function called in the
+lambda's body can be instantiated while the lambda is rebuilt for an element
+of the expansion; its argument, a value over the pack (§4.10), still has the
+pack in its written form, and the value stands in the function's body. That
+pack is not the caller's lambda's: recording it kept the fold in the
+instantiated function. Members of a local class and lambdas written in the
+body are of the lambda's own context. Test:
+`temp.alias/inst-dependent-value-pack-lambda-run.cpp` (WP-6382).
+
 **Fold expressions** ([expr.prim.fold]) take the 32 fold-operators.
 After `(`:
 1. If the next token is `...`, it is a left fold: `( ... op cast-expr )`.
