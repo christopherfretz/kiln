@@ -5380,29 +5380,39 @@ here because the GCC cases reaching them are template tests:
   - the type is the operator's: `sizeof`, `alignof`, `noexcept`,
     `offsetof`, `typeid`, `throw`, `delete`, a *requires-expression*, a
     *concept-id*, a type or expression trait;
-  - `*e`, `!e`, `+e` and `({ e; })` with an `e` that is an array or a
-    pointer. clang looks for an overloaded operator only where the operand
-    can be of a class, and builds these at the definition, also when the
-    bound or the pointee is not known. They have the element's type,
-    `bool`, and the type of a pointer to the element. With `int
-    k[sizeof(h.z)]`, `*k`, `!k`, `(*k)++`, `*({ k; })` and `({ k; })[0]`
-    are settled, with `int k[2][sizeof(h.z)]` `**k` and `*k[0]`, with
-    `__typeof__(h.z) *p` `!p`; `*p` is not. The default rule holds for
-    `k[0]`, `*(k + 0)`, `*&k[0]`, `**&k`, `k == nullptr`, `k ? 0 : 0`:
-    unsettled. `e` is a variable or a data member of this class (its
-    declared type, seen through typedefs, references and alias templates),
-    a cast, a compound literal, a `new`, or one of these operators, an
-    `__extension__`, a subscript or a selected operand over them
-    (`Walk::built_in`). `auto *k` is a pointer to something that the
-    initializer gives. An array that `_Generic` selects by is a pointer
-    there: it counts with its element type; - the type is one operand's:
-    the selected association of `_Generic` and the selected operand of
-    `__builtin_choose_expr` (unsettled also when the controlling type, an
-    association's type, selected or not, or the condition's value is), and
-    the last expression of a statement expression;
-  - otherwise `e`, `(e)`, `*e`, `!e`, `+e`, `-e`, `~e`, `++e`, `e++`, `--e`, `e--` and
-    `__extension__ e` are as `e`; `a[i]` is as `a`, and unsettled with an
-    unsettled `i`, in either order of writing.
+  - the type is one operand's: the selected association of `_Generic` and
+    the selected operand of `__builtin_choose_expr` (unsettled also when
+    the controlling type, an association's type, selected or not, or the
+    condition's value is), and the last expression of a statement
+    expression;
+  - `e`, `(e)`, `*e`, `!e`, `+e`, `-e`, `~e`, `++e`, `e++`, `--e`, `e--`
+    and `__extension__ e` are as `e`; `a[i]` is as `a`, and unsettled with
+    an unsettled `i`, in either order of writing.
+
+  An *array, pointer or function* whose bound, pointee or parameters only
+  are not known (`int k[sizeof(h.z)]`, `__typeof__(h.z) *p`, `int
+  f(__typeof__(h.z))`) is the other way round. clang looks for an
+  overloaded operator only where the operand can be of a class, and builds
+  the others at the definition. By default such an operand does not count,
+  whatever the form is. It counts in the forms to which clang gives a
+  dependent type (`is_open_over_pointer`): a binary, comma or compound
+  assignment operator, a conditional operator, a call and `&e` (`k ==
+  nullptr`, `*(k + 0)`, `**&k`, `k ? 0 : 0`). A form that is on no list
+  keeps the definition's `N`. What is read from it has a type of its own
+  (`Walk::built_in`):
+  - `*e` is the element: settled for `int k[sizeof(h.z)]` (`*k`, `(*k)++`,
+    `*({ k; })`; `**k` and `*k[0]` with `int k[2][sizeof(h.z)]`), not for
+    `__typeof__(h.z) *p`. The object of `k->m` is `*k`;
+  - `!e` is a `bool`: `!k`, `!p`, `!p++`, `!f`, `!*f`;
+  - `+e` and `({ e; })` are a pointer to the element (`({ k; })[0]` is
+    settled), and so is an array that `_Generic` selects by; `e++` and the
+    others of its kind have the type of `e`;
+  - `k[0]` has no type while the bound is not known, and is unsettled;
+    with `int k[sizeof(h.z)][2]`, `(*k)[0]` is settled.
+  The type of `e` is the declared one, seen through typedefs, references
+  and alias templates, or the one written in a cast, a compound literal, a
+  `new` or `Q()`. `auto *k` is a pointer to something that the initializer
+  gives.
 
   Where the *value* of an expression is part of a type (an array bound, a
   template argument, the condition of `__builtin_choose_expr`), more

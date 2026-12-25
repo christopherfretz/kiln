@@ -7,7 +7,7 @@
 // definition's: 4, as in clang 19 and 22 (WP-6021). GCC has not every form.
 //@ expect: run
 //@ std: c++20
-//@ stdout: 146 rows
+//@ stdout: 159 rows
 extern "C" int printf(const char *, ...);
 namespace std { class type_info; }
 void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
@@ -181,7 +181,21 @@ template <class U, class V = U *> using Dp = V;
   R(pointee_not_alias, !k, Dp<__typeof__(h.z)> k = os)                                         \
   R(pointee_not_deduced, !k, int n[sizeof(h.z)] = {}; auto *k = n)                             \
   R(pointee_not_new, !new auto(h.z), )                                                         \
-  R(pointee_dropped, *k, Un<Al<__typeof__(h.z)>, 4> k = {})
+  R(pointee_dropped, *k, Un<Al<__typeof__(h.z)>, 4> k = {})                                       \
+  R(function_not, !sf, )                                                                          \
+  R(function_result_not, !orr, )                                                                  \
+  R(function_reference_not, !k, int (&k)(__typeof__(h.z)) = gi)                                   \
+  R(function_reference_deref_not, !*k, int (&k)(__typeof__(h.z)) = gi)                            \
+  R(function_pointer_deref_not, !*k, int (*k)(__typeof__(h.z)) = gi)                              \
+  R(function_statement_not, !({ k; }), int (&k)(__typeof__(h.z)) = gi)                            \
+  R(array_arrow, k->i, D k[sizeof(h.z)] = {})                                                     \
+  R(array_arrow_call, k->f(), D k[sizeof(h.z)] = {})                                              \
+  R(pointee_increment, !k++, __typeof__(h.z) *k = os)                                             \
+  R(pointee_decrement, !--k, __typeof__(h.z) *k = os + 1)                                         \
+  R(pointee_value, !Q() - 1, typedef __typeof__(h.z) *Q)                                          \
+  R(pointee_bit_cast, !__builtin_bit_cast(Q, k), typedef __typeof__(h.z) *Q; int *k = os)         \
+  R(pointee_bit_cast_noexcept, k[0],                                                              \
+    typedef __typeof__(h.z) *Q; int *j = 0; int k[noexcept(!__builtin_bit_cast(Q, j))] = {})
 template <class T> struct C : T, B1, Bn {
   struct H {
     int z; bool b; int *q; C *p; D d; Eq e; Ptr r; V4 v; int a[2]; _Atomic(int) t; __builtin_va_list l;
@@ -193,6 +207,7 @@ template <class T> struct C : T, B1, Bn {
   __typeof__(((H *)0)->z) ot = 0;
   int ob[sizeof(((H *)0)->z)] = {}, os[sizeof(int)] = {};
   static __typeof__(((H *)0)->z) orr() { return 0; }
+  static int sf(int (*)[sizeof(((H *)0)->z)]) { return 0; }
   static int si(int) { return 0; }
   static int sd(int, int = sizeof(((H *)0)->z)) { return 0; }
   int f0() { return 0; }
