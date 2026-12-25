@@ -1667,8 +1667,8 @@ name's forms wins.
 | `-fno-lifetime-dse`, `-flifetime-dse=0` | A `new` or `delete` calls a replaceable global function as it calls any other one (spec/codegen.md "Calls"). So what a replacement wrote before the constructor and what the destructor wrote stay |
 | `-flifetime-dse=1` | the same for `new` only |
 | `-flifetime-dse`, `=2` | nothing: the default |
-| `-fstack-reuse=none` | kiln writes no lifetime marker for a variable or a temporary, and the code generator puts no two in one place (`llc -no-stack-coloring`), inlined functions' and coroutines' too. An address or memory sanitizer keeps its markers |
-| `-fstack-reuse=named_vars` | temporaries have no markers; variables do, and with them temporaries bound to a reference variable, as g++ 13, 14 and 16 treat them. The code generator puts no two objects in one place here either |
+| `-fstack-reuse=none` | kiln writes no lifetime marker for a variable or a temporary, and the code generator puts no two in one place (`llc -no-stack-coloring`), inlined functions' and coroutines' too, but for variable length arrays. An address, hardware-address or memory sanitizer keeps its markers |
+| `-fstack-reuse=named_vars` | temporaries have no markers; variables do, and with them temporaries bound to a reference variable, as g++ 13, 14 and 16 treat them. The code generator puts no two objects in one place here either, but for variable length arrays; two variables of a coroutine that live across a suspension can still share a place in its frame |
 | `-fstack-reuse=all` | nothing: the default |
 | `-fno-optimize-sibling-calls` | a call in tail position returns to its caller, with every program ("Codegen flags") |
 | `-falign-functions=<n>` | the alignment of functions, with every program ("Codegen flags") |
@@ -1689,12 +1689,16 @@ destructor, kiln keeps such stores with every value. Differences from GCC:
 - With `named_vars` variables take as much stack as with `none`. LLVM's inliner
   gives the temporaries of an inlined function markers of its own, and the code
   generator cannot tell them from the variables'.
+- GCC reads the value of `-flifetime-dse=` as a number and takes `--` before an
+  `f` option's name. In kiln `-flifetime-dse=00` and `--stack-reuse=none` are
+  `unknown argument` (WP-6456).
 - With `-flto` the link's own `-fstack-reuse=` says whether the code generator
   puts two objects in one place, in all of its files.
 
 `-fstack-reuse=` does not keep every store. With `none` kiln writes no lifetime
-end, and no two objects share a place. LLVM's inliner still gives the objects of
-an inlined function an end of their own. The code generator does not share their
+end, and no two objects share a place but variable length arrays, whose storage
+ends with their scope as in g++. LLVM's inliner still gives the objects of an
+inlined function an end of their own. The code generator does not share their
 storage (with `-flto`: when the link has the option), but LLVM can remove a store
 that nothing reads by the language's rules, as g++ can. The value is then not
 kept, and need not be 0:
@@ -1702,10 +1706,14 @@ kept, and need not be 0:
 | `int *g;`, `*g` read after a call of the inlined function | g++ 13 | g++ 14, 16 | kiln |
 |---|---|---|---|
 | `void f(int v) { int x = v; g = &x; }` | lost from `-O1` on | lost from `-O1` on | lost from `-O1` on |
-| `void f(int v) { int x; fill(&x, v); g = &x; }`, `fill` not inlined, its body in the file | kept | lost from `-O1` on | lost from `-O2` on |
+| `void f(int v) { int x; fill(&x, v); g = &x; }`, `fill` not inlined, its body in the file | lost from `-O1` on, but see below | lost from `-O1` on | lost from `-O2` on |
 | the same, but the compiler cannot see which function `fill` is | kept | kept | kept |
 
-Keeping the store of the second row with `none`, as g++ 13 does, is WP-6399.
+The answers are the same for `void f`, `static void f`, `inline void f`,
+`static inline void f` and `inline __attribute__((always_inline)) void f`. Only
+with `static inline __attribute__((always_inline)) void f` does g++ 13 keep the
+store of the second row, at every level, and not when the program also takes the
+address of `fill`. Keeping it there is WP-6399.
 
 **Forms that are refused.** An option is refused when it withdraws an
 assumption that kiln makes, or promises something that a program can observe,

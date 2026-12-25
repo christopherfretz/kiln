@@ -1658,8 +1658,11 @@ Tests: `conformance/target.acle/` (`ir-*-19.cpp` exact under oracle 19,
   condition and an empty body clears `mustprogress` on the function and
   gets no `mustprogress` entry; a range-based for loop never gets one.
   `CodegenOptions::finite_loops` (WP-6267, clang `FiniteLoops`): with
-  `-fno-finite-loops` no function and no loop has `mustprogress`; with
-  `-ffinite-loops` C's loops follow the rule for C++'s.
+  `-fno-finite-loops` no function and no loop has `mustprogress`, but for the
+  `__await_suspend_wrapper__` functions of a coroutine, as in clang; with
+  `-ffinite-loops` C's loops follow the rule for C++'s. kiln takes a `for`
+  with an increment and no other body for an empty one, and in C `1.5` for no
+  constant; such a loop lacks an entry that clang gives it (WP-6456).
 - **C** (`CodegenOptions::c`, WP-1275): a function gets no
   `mustprogress` attribute and `main` no `norecurse` (clang: C++11 / C++
   only), and no return attribute is strict (`HasStrictReturn` is C++'s).

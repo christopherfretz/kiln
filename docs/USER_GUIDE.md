@@ -740,11 +740,12 @@ database does), it uses that driver's own GCC instead. Such a command may
 also have GCC's code-generation options. kiln does what
 `-fno-lifetime-dse`, `-fstack-reuse=`, `-falign-functions=` and
 `-malign-functions=` ask for. With `-fstack-reuse=none` no two objects of a
-function share a place; a store that nothing reads by the language's rules can
-still be removed, as in g++. kiln ignores an option that only chooses how GCC
-optimizes; `-v` lists those. Any other option of GCC's that kiln does not
-know is an `unknown argument` error, as it is with every other program
-(spec/driver.md, "Options of a GCC driver's command", has both lists).
+function share a place, variable length arrays excepted; a store that nothing
+reads by the language's rules can still be removed, as in g++. kiln ignores an
+option that only chooses how GCC optimizes; `-v` lists those. Any other option
+of GCC's that kiln does not know is an `unknown argument` error, as it is with
+every other program (spec/driver.md, "Options of a GCC driver's command", has
+both lists).
 
 Experimental: `cargo xtask kiln-hod build --profile release` builds a
 `kiln`/`kiln++` with the hod back end linked in (the `kiln_hod/`

@@ -831,6 +831,40 @@ fn no_shared_places() {
         let link = command(&["-flto", option]);
         let word = "\"-Wl,-plugin-opt=-no-stack-coloring\"";
         assert_eq!(link.contains(word), wanted, "{link}");
+        // A linker without the plugin does not know the word.
+        let link = command(&["-fno-lto", option]);
+        assert!(link.contains("\"-o\"") && !link.contains("-plugin-opt"), "{link}");
+    }
+}
+
+/// How many objects have a lifetime with each value of `-fstack-reuse=`:
+/// a temporary bound to a reference variable is one of the variables, and a
+/// sanitizer that looks for uses after a scope keeps every marker.
+#[test]
+fn who_has_a_lifetime() {
+    let host = host("gcc-options-lifetimes");
+    let program = "struct T { int v[8]; T(int); }; void see(const T &); \
+                   void f() { { const T &r = T(1); see(r); } { T t(2); see(t); } see(T(3)); }\n";
+    fs::write(&host.main, program).unwrap();
+    let count = |words: &[&str]| {
+        let words = [&[TARGET, &*host.main], words].concat();
+        ir(&host, &words).matches("call void @llvm.lifetime.start").count()
+    };
+    let reuse = ["-fstack-reuse=all", "-fstack-reuse=named_vars", "-fstack-reuse=none"];
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        // `T(1)`, `r`, `t` and `T(3)`.
+        assert_eq!(reuse.map(|r| count(&[level, r])), [4, 3, 0], "{level}");
+        for sanitizer in ["address", "memory", "hwaddress"] {
+            let sanitize = format!("-fsanitize={sanitizer}");
+            // They have markers at `-O0` too.
+            for optimize in ["-O0", "-O2"] {
+                let all = count(&[level, optimize, &sanitize, reuse[0]]);
+                assert!(all >= 4, "{level} {optimize} {sanitize}: {all}");
+                for r in &reuse[1..] {
+                    assert_eq!(count(&[level, optimize, &sanitize, r]), all, "{sanitize} {r}");
+                }
+            }
+        }
     }
 }
 
@@ -862,10 +896,12 @@ const DECIDING: &str = r"
 ";
 
 /// A command's options, what [`decided`] says of [`DECIDING`] with them.
-const DECISIONS: [(&[&str], Decided); 9] = [
+const DECISIONS: [(&[&str], Decided); 11] = [
     (&[], (true, true, 2)),
     (&["-ffinite-loops", "-flifetime-dse=2", "-fstack-reuse=all"], (true, true, 2)),
     (&["-fno-finite-loops"], (false, true, 2)),
+    (&["-ffinite-loops", "-fno-finite-loops"], (false, true, 2)),
+    (&["-fno-finite-loops", "-ffinite-loops"], (true, true, 2)),
     (&["-fno-lifetime-dse"], (true, false, 2)),
     (&["-flifetime-dse=0"], (true, false, 2)),
     (&["-flifetime-dse=1"], (true, true, 2)),
