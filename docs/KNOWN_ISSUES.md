@@ -358,9 +358,9 @@ template <class T> struct G { G(T); }; };`), named without `typename`:
 - `M<decltype(val<Always<Q>>())>::G(x)`, with `template <class> using Always
   = Y;` and a function template `val`, is taken for the type in `M<Y>` where
   `G` has no constraint (WP-6581); so is `decltype(y.Always<Q>::n)` with a
-  member access. clang and GCC reject it. In the signature of an overload they drop that overload; kiln keeps it and can
-  call another function than they do, without a message. The class and its
-  value are right.
+  member access. clang and GCC reject it. In the signature of an overload they
+  drop that overload; kiln keeps it and can call another function than they
+  do, without a message. The class and its value are right.
 
 Diagnostic wording follows clang's but is not always identical, and some
 warnings clang has are missing. Wording is not covered by

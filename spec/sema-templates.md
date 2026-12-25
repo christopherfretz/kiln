@@ -2268,8 +2268,8 @@ there. `Sema::is_unknown_member` then decides from its scope:
   unknown where an operand names a template parameter
   (`Sema::names_template_param`; also one that an alias template ignores,
   `Always<Q>::n`, as written or through a typedef), the arguments of a member
-  class template are to be deduced and it has a constraint. Otherwise the name stays a type, and
-  the instantiation refuses it as a substitution failure where it finds a
+  class template are to be deduced and it has a constraint. Otherwise the name
+  stays a type, and the instantiation refuses it as a substitution failure where it finds a
   constrained template of another class than the qualifier names, with such an
   operand and no declaration or new-expression
   (`Substituter::placeholder_template_name`). This split is no rule of the
@@ -2280,8 +2280,8 @@ there. `Sema::is_unknown_member` then decides from its scope:
   operand names a member of the current instantiation by a plain name: with
   `static constexpr int n = 1;` in the class template `F<Q>` around the use,
   `M<decltype(n)>` is a known class for them and for GCC. For kiln the name is
-  a type there, and also with `decltype(F::n)` and `decltype(F<Q>::n)`, as for
-  GCC: the operand is not type-dependent, so the type is not dependent
+  a type there, and also with `decltype(F::n)` and `decltype(F<Q>::n)`, and
+  with `decltype(m)` and `decltype(sizeof(m))` for `static int m;`, as for GCC: the operand is not type-dependent, so the type is not dependent
   ([temp.type]/4, CWG2064). clang 19 and 22 refuse these
   (docs/status/deviations.md). With an `n` of a dependent type or from a
   dependent base the name is unknown for all. GCC 14 and 16.1 refuse
@@ -2294,10 +2294,11 @@ there. `Sema::is_unknown_member` then decides from its scope:
   `M<decltype(val<Always<Q>>())>` is `M<Y>` at once. For a member class
   template with a constraint `Sema::decltype_names_template_param` finds the
   parameter in the qualifier as written, also below an array, a function
-  type, a cast, `sizeof` or an alias template that uses the argument, and the name is unknown, as for clang and GCC. A
-  search that takes too many steps answers the same. Without a constraint the
-  member is taken for a type, and another overload can be selected (WP-6581;
-  `-known-decltype-run.cpp` pins both). A C-style cast in a template records
+  type, a cast, `sizeof` or an alias template that uses the argument, and the
+  name is unknown, as for clang and GCC. A search that takes too many steps
+  answers the same. Without a constraint the member is taken for a type, and
+  another overload can be selected (WP-6581; `-known-decltype-run.cpp` pins
+  both). A C-style cast in a template records
   its type as written where dropping `const` would lose such a `decltype`.
 
 Not covered: a declaration without `typename` (`M<Q>::G g(x);`) is accepted

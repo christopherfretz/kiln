@@ -48,6 +48,7 @@ const MAX_STEPS: u32 = 1 << 16;
 /// The parameters of one depth found so far, one bit per index.
 /// With no depth, the walk stops at nodes that can need dependent lookup.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools, reason = "independent switches and findings of one walk")]
 struct Used {
     level: Option<u32>,
     mask: u64,
