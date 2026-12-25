@@ -813,27 +813,21 @@ fn block_scope_names_are_carried() {
     let body = BLOCK.split("int main()").next().unwrap();
     let use_of = "int use(C<int> c) { return c.a(); }\n";
     let refused = "no declaration image: a written name of a declaration the image does not carry";
-    carried_or("def_only_carried_block", body, use_of, 11, Some(refused), &[]);
+    carried_or("def_only_carried_block", body, use_of, 11, Some(refused));
     let aliases: String =
         body.split_inclusive('\n').filter(|l| !l.contains("{ using P::")).collect();
     carried("def_only_carried_alias", &aliases, use_of, 6);
 }
 
 /// As [`carried_like_the_text`] for every dependent-base answer.
-///
-/// Between the text and the module the scope of two routes is left out: in a
-/// member of `A<T>::O` and of `D<T>::O`, defined outside the export
-/// declaration that declares the class template, the module's records give
-/// that export declaration as the scope, not the translation unit. This is
-/// not specific to these records: proven routes have it too, and an
-/// `extern "C++"` block does the same. WP-5997 corrects the scope and
-/// removes this exception.
+/// A member of `A<T>::O` and of `D<T>::O` is defined outside the export
+/// declaration that declares the class template: the scope is the
+/// translation unit there too (WP-5997).
 #[test]
 fn object_dependent_base_is_carried() {
     let body = OBJECT_BASE.split("int main()").next().unwrap();
     let use_of = "int use() { return legacy::B{}.m(); }\n";
-    let no_scope = ["h.h:17:68-", "h.h:23:67-"];
-    carried_or("def_only_carried_base", body, use_of, 30, None, &no_scope);
+    carried("def_only_carried_base", body, use_of, 30);
 }
 
 /// One of two routes goes through a using-directive in an unnamed namespace,
@@ -885,30 +879,12 @@ export template <class T> int f(T t) { return t.w::B::m(); }
 /// without keys: the whole dump line of each, every position included, with
 /// only the name of the file replaced.
 fn carried(label: &str, body: &str, use_of: &str, count: usize) {
-    carried_or(label, body, use_of, count, None, &[]);
+    carried_or(label, body, use_of, count, None);
 }
 
 /// [`carried`], or without the image when its writer refuses the unit with
-/// the message `refused`. The replayed rows at the positions `no_scope` are
-/// compared with the text without the scope of their one route.
-fn carried_or(
-    label: &str,
-    body: &str,
-    use_of: &str,
-    count: usize,
-    refused: Option<&str>,
-    no_scope: &[&str],
-) {
-    let cut = |rows: &[String]| -> Vec<String> {
-        let cut = |l: &String| {
-            if !no_scope.iter().any(|&p| l.starts_with(p)) {
-                return l.clone();
-            }
-            let (row, route) = l.split_once(":ord(").unwrap();
-            format!("{row}:ord({}", &route[route.find("->").unwrap()..])
-        };
-        rows.iter().map(cut).collect()
-    };
+/// the message `refused`.
+fn carried_or(label: &str, body: &str, use_of: &str, count: usize, refused: Option<&str>) {
     let dir = scratch(label);
     // Every line of `body` has the same line and columns in both files.
     std::fs::write(dir.join("h.h"), format!("\n{body}")).unwrap();
@@ -935,7 +911,7 @@ fn carried_or(
             run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
             let at_import = ["-fmodule-file=m=m.pcm", "imp.cpp"];
             let replayed = read(&at_import, "");
-            assert_eq!(cut(&replayed), cut(&text), "{level} {keys:?} replayed unit");
+            assert_eq!(replayed, text, "{level} {keys:?} replayed unit");
             let (_, err) =
                 run(&["-fkiln-bmi-image", "-v", "--precompile", "m.cppm", "-o", "m.pcm"]);
             if let Some(refused) = refused {

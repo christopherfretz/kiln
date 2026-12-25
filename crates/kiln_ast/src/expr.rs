@@ -333,6 +333,13 @@ impl ExprFlags {
     /// (`.a.y = 3`'s list of `a`): it has no written extent (spec/ast.md
     /// §21.2).
     pub const DESIGNATED: ExprFlags = ExprFlags(1 << 4);
+    /// `CXXFunctionalCastExpr`: `T{y}` whose element `y` is a prvalue of
+    /// the class `T` and initializes the object itself ([dcl.init.list]/3,
+    /// [dcl.init.general]/16.6.1). The no-op cast only carries the written
+    /// extent of `T{y}` (spec/ast.md §21.2, WP-6087); the flag tells it
+    /// from `T(y)` in expression identity and in mangled names
+    /// ([`ExprArena::elided_list_element`]).
+    pub const ELIDED_LIST: ExprFlags = ExprFlags(1 << 4);
     /// `CXXNewExpr` / `CXXDeleteExpr`: `::new` / `::delete` (dump `global`).
     pub const GLOBAL: ExprFlags = ExprFlags(1 << 4);
     /// `CXXNewExpr`: an array new; `CXXDeleteExpr`: deletes an array
@@ -2647,6 +2654,14 @@ impl ExprArena {
         let n = &mut self.nodes[e.index() as usize];
         assert!(n.kind == ExprKind::MemberExpr, "expected a member access, found {:?}", n.kind);
         n.bits |= ExprFlags::SPLICED.0;
+    }
+
+    /// The element `y` of `e`, a `T{y}` that is `y` itself
+    /// ([`ExprFlags::ELIDED_LIST`]).
+    pub fn elided_list_element(&self, e: ExprId) -> Option<ExprId> {
+        let n = self.get(e);
+        (n.kind() == ExprKind::CXXFunctionalCastExpr && n.has(ExprFlags::ELIDED_LIST))
+            .then(|| self.operand(e))
     }
 
     /// Marks the brace-less list `e` as opened by a designator
