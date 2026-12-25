@@ -625,6 +625,7 @@ tests/conformance/temp.variadic/expansion-empty-first-pack-checks-other-packs-ru
 tests/conformance/temp.variadic/p5-member-nttp-pack-expansion.cpp unrecorded-selection=1
 tests/conformance/temp.variadic/p7-empty-pack-skips-non-pack-operand.cpp unrecorded-selection=47
 tests/conformance/temp.variadic/p7-template-template-pack-member-expansion-run.cpp unrecorded-selection=2
+tests/conformance/temp.variadic/p8-pack-behind-failed-requirement-clause-run.cpp unrecorded-selection=2
 tests/conformance/temp.variadic/template-template-expansion-own-template.cpp unrecorded-selection=1
 tests/conformance/temp.variadic/template-template-pack-expansion-partial-spec-run.cpp unrecorded-selection=3
 tests/conformance/temp.variadic/tuple-cat-concater-two-parameter-packs.cpp unrecorded-selection=38
@@ -775,6 +776,7 @@ tests/conformance/written_refs/subst-child-charges.cpp unrecorded-selection=6
 tests/conformance/written_refs/subst-constexpr-body-closed-grammar-charge.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-macro-lambda.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-requires-param-miss.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-fold-requirement-fails-before-pack.cpp unrecorded-selection=7
 tests/conformance/written_refs/subst-member-delegated-default.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-member-macro-occurrences.cpp unrecorded-selection=4
 tests/conformance/written_refs/subst-member-pointer-qualifiers.cpp unrecorded-selection=1
