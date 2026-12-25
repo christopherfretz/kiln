@@ -311,6 +311,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `e` begins between `at` and `end`; no when `end` is not known.
+    /// No program is known in which a value behind `end` needs the test for it.
     fn value_is_in(&self, e: ExprId, at: Loc, end: Option<Loc>) -> bool {
         let l = self.begin_loc(e);
         end.is_some_and(|end| self.miss_is_behind(l, at) && self.miss_is_behind(end, l))
@@ -553,9 +554,10 @@ impl Sema<'_, '_> {
     /// without an argument list (the constraint of a requirement's type), an
     /// alias template of a dependent type with each of its arguments dependent
     /// and no other parameter in use ([`Self::fills_parameters`]), a variable
-    /// of a type that is no specialization, a function parameter (of a
-    /// requires-expression) of a builtin type or a pointer to one, and a
-    /// complete enumeration that no template surrounds, with its enumerators.
+    /// of a builtin type or, as the object of a call, of a class that is no
+    /// specialization, a function parameter (of a requires-expression) of a
+    /// builtin type or a pointer to one, and a complete enumeration that no
+    /// template surrounds, with its enumerators.
     fn only_dependent_names(&self, region: DeclId, range: Span, conjunct: bool) -> bool {
         use DeclKind as K;
         let sm = self.diags.sm();
@@ -649,14 +651,19 @@ impl Sema<'_, '_> {
                     })
             }
             // `var<sizeof(N)>` names a specialization made at the
-            // definition, or the pattern of the template.
+            // definition, or the pattern of the template (no program is known
+            // that needs the test for the pattern).
             (Some(K::Var), Some(d)) => {
                 self.ast.described_template(d).is_none()
                     && self.ast.spec_info(d).is_none()
                     && self.ast.decls.get(d).ty().is_some_and(|t| {
                         let of = self.ast.types.canonical(t);
                         match self.ast.types.view(of.ty()) {
-                            TypeView::Record(c) => self.ast.spec_info(c).is_none(),
+                            // A conversion of the object can instantiate a
+                            // function; as the object of a call it has none.
+                            TypeView::Record(c) => {
+                                self.ast.spec_info(c).is_none() && self.is_followed_by(at, '(')
+                            }
                             _ => builtin(of),
                         }
                     })
@@ -679,9 +686,13 @@ impl Sema<'_, '_> {
 
     /// Whether a `<` stands at `at`.
     fn has_written_list(&self, at: Loc) -> bool {
+        self.is_followed_by(at, '<')
+    }
+
+    /// Whether `c` is the next character from `at` on that is no whitespace.
+    fn is_followed_by(&self, at: Loc, c: char) -> bool {
         let sm = self.diags.sm();
-        sm.offset_of(at)
-            .is_some_and(|(f, o)| sm.text(f)[o as usize..].trim_start().starts_with('<'))
+        sm.offset_of(at).is_some_and(|(f, o)| sm.text(f)[o as usize..].trim_start().starts_with(c))
     }
 
     /// Notes that a pack expansion failed at one element. `starts` are the
@@ -1591,9 +1602,8 @@ impl Sema<'_, '_> {
             let punct = match token.kind {
                 TokKind::Punct(p) => p,
                 TokKind::Identifier(name) if angles > 0 => {
-                    let after = matches!(arg.last(), Some(ArgToken::Access));
                     let known = names.iter().find(|r| r.range.lo == token.span.lo);
-                    arg.push(self.arg_name(known.copied(), self.ast.symbols().as_str(name), after));
+                    arg.push(self.arg_name(known.copied(), self.ast.symbols().as_str(name)));
                     continue;
                 }
                 TokKind::PpNumber | TokKind::CharLit(_) | TokKind::StringLit(_) if angles > 0 => {
@@ -1647,8 +1657,8 @@ impl Sema<'_, '_> {
     }
 
     /// The token of an identifier `text` in a template argument: `known` is
-    /// the name recorded there; `after`: it stands behind `.`, `->` or `::`.
-    fn arg_name(&self, known: Option<&WrittenRef>, text: &str, after: bool) -> ArgToken {
+    /// the name recorded there.
+    fn arg_name(&self, known: Option<&WrittenRef>, text: &str) -> ArgToken {
         use DeclKind as K;
         let ast = &self.ast;
         if let Some(r) = known {
@@ -1674,8 +1684,9 @@ impl Sema<'_, '_> {
             "void" | "bool" | "char" | "wchar_t" | "char8_t" | "char16_t" | "char32_t"
             | "short" | "int" | "long" | "signed" | "unsigned" | "float" | "double" | "true"
             | "false" | "nullptr" | "static_cast" => ArgToken::Other,
-            _ if after || text.starts_with("__is_") || text.starts_with("__has_") => ArgToken::Name,
-            // A macro, or an operator whose operand is not evaluated.
+            _ if text.starts_with("__is_") || text.starts_with("__has_") => ArgToken::Name,
+            // A macro, also behind `.`, `->` or `::` (it can write a comma),
+            // or an operator whose operand is not evaluated.
             _ => ArgToken::Unknown,
         }
     }
@@ -1707,15 +1718,15 @@ impl Sema<'_, '_> {
         }
         params.iter().skip(written).all(|&p| {
             let Some(own) = ast.template_parm(p) else { return false };
-            !own.pack
-                && self.template_default(p).is_some_and(|def| match def.view() {
-                    ArgView::Type(t) => matches!(
-                        ast.types.view(ast.types.canonical(t).ty()),
-                        TypeView::CanonTemplateTypeParm { depth, pack: false, .. }
-                            if depth == u32::from(own.depth)
-                    ),
-                    _ => false,
-                })
+            // A pack has no default argument.
+            self.template_default(p).is_some_and(|def| match def.view() {
+                ArgView::Type(t) => matches!(
+                    ast.types.view(ast.types.canonical(t).ty()),
+                    TypeView::CanonTemplateTypeParm { depth, pack: false, .. }
+                        if depth == u32::from(own.depth)
+                ),
+                _ => false,
+            })
         })
     }
 

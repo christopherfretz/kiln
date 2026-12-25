@@ -25532,8 +25532,13 @@ operand; see WP-6343 for the cases where another compiler does. It is given
 only in the constraint of a concept, and in that of a template that is no
 friend and stands in no class template, no specialization of one and no lambda.
 It is never given for `&&` inside one atomic constraint, and not for an operand
-with a fold, with a part that depends on no parameter, written by a macro, or
-in front of a function body (`requires A<T> && B<T> { ... }`). An alias
+with a fold, with a part that depends on no parameter, written as a whole by a
+macro, or in front of a function body (`requires A<T> && B<T> { ... }`). *Limit
+(WP-6673).* A part that a macro writes inside an operand is not seen, but in the
+arguments of an alias template (below), and the word can be wrong there:
+`requires { typename T::a; REQ; }` has it with `typename Inj<short>::type` for
+`REQ`, and `Inj<short>` is made at the definition. The same holds for
+`disjunct-after-satisfied`. An alias
 template is replaced where the operand is written, so the operand has the word
 only when every argument written for the alias is dependent by itself. Naming a
 parameter is not enough: with `int N`, `sizeof(N)` is a constant at the
@@ -25546,18 +25551,21 @@ parameter `auto V`, or with a default argument in use, unless that is another
 parameter of the alias (`class U = T`). A class template, a variable template,
 a concept or a function template named with an argument list needs one such
 argument; that holds for `disjunct-after-satisfied` too. Four names that depend
-on no parameter are allowed in the operand, because naming them instantiates
-nothing: a variable of a builtin type or of a class that is no template
-specialization (a function object), a parameter of a requires-expression of a
-builtin type or a pointer to one, an enumerator of a complete enumeration that
-is not a member of a class template (however it is found), and that
-enumeration's name. With a variable or a parameter of another non-dependent
-type, an enumeration that is only declared (`enum E : int;`) or one of a class
-template, or a class written in front of the enumerator, the operand stays
-`unknown`. An argument that a concept-id hands to the conjunction is no part of
-the operand: in `C2<T, typename Inj<T>::type>` with `C2 = A<T> && Any<U>` clang
-and kiln substitute the argument before they check `C2`, and its lookup is on
-the key of the clause it is written in. In a nested requirement
+on no parameter are allowed in the operand, because they instantiate nothing
+there: a variable of a builtin type or, directly in front of the `(` of a call,
+of a class that is no template specialization (a function object, `fn(t)`), a
+parameter of a requires-expression of a builtin type or a pointer to one, an
+enumerator of a complete enumeration that is not a member of a class template
+(however it is found), and that enumeration's name. A class variable in any
+other place can be converted (`fn ? N : 1`, `!fn`), and that can instantiate a
+conversion function at the definition. With one, with a variable or a parameter
+of another non-dependent type, an enumeration that is only declared
+(`enum E : int;`) or one of a class template, or a class written in front of the
+enumerator, the operand stays `unknown`. An argument that a concept-id hands to
+the conjunction is no part of the operand: in `C2<T, typename Inj<T>::type>`
+with `C2 = A<T> && Any<U>` clang and kiln substitute the argument before they
+check `C2`, and its lookup is on the key of the clause it is written in. In a
+nested requirement
 (`requires { requires A<T> && B<T>; }`) kiln itself instantiates the right side of a false
 `&&`, which the other compilers do not: such an operand has no word, it stays
 `unknown` and counts. The word alone does not name the false operand (WP-6273).
@@ -25643,10 +25651,12 @@ keys  key=<text> miss-at=<position> reason=<word>
   is a lower bound for some reads: a miss that the key takes when it has one
   already can leave the number alone, and its place is printed all the same.
 - The place that reads another template is among the lines. The trait or value
-  inside of that template is not always: a trait in the initializer of a variable
-  template of the same file is printed as a rule, but not in that of a partial
-  specialization, nor for a variable template that is defined behind the
-  concept.
+  inside of that template need not be. A trait in the initializer of a variable
+  template of the same file is printed only when it is the whole initializer and
+  its operands are parameters as they are (`= __is_convertible_to(T, U)`, not
+  with `const U &` or behind `!`), and not in that of a partial specialization
+  nor for a variable template that is defined behind the concept. That a key has
+  no `miss-in-trait` line does not show that such a template has no trait.
 - Not every miss of the pattern's own text that depends on no parameter
   (`sizeof(K<int>)`) has a place: as an atomic constraint or a nested requirement
   it has one, elsewhere `miss-in-key` stands for it, and only in a key with no
@@ -25660,10 +25670,14 @@ keys  key=<text> miss-at=<position> reason=<word>
 - Only positions that no macro writes, in a file that declares the key's
   template, are given, so text, a PCH, both kinds of module file and an image
   print the same lines, by file (in the order of the declarations of the
-  template) and by position. For a trait or a value elsewhere (`is_convertible_v`
-  in another header, a macro) only the requirement or the atomic constraint that
-  reads it is printed. Places are stored behind the skipped places of
-  the key; `miss-in-key` is computed for each call and never stored.
+  template) and by position. This holds for a PCH that was made with
+  `-fkiln-written-ref-keys`. For one that was not, the table lists the prefix
+  under `unrecorded()`: a key can then lack places, have a lower count of misses,
+  and read `cert=1` where it reads `cert=0` from text (WP-6643). For a trait or a
+  value elsewhere (`is_convertible_v` in another header, a macro) only the
+  requirement or the atomic constraint that reads it is printed. Places are
+  stored behind the skipped places of the key; `miss-in-key` is computed for each
+  call and never stored.
 
 **The entities** (`subst_key_entities`, computed for each call): the
 template as written; every declaration its arguments name, at any depth,
