@@ -15440,8 +15440,8 @@ classification for the supported patterns.
   (`WB::f`). The row of the first component says where it was looked up:
   `how` is `Member` and `naming_class` the class of the object, also when a base
   of it has the name (`'acme' -> Base::acme naming=W`), when it is found through
-  a using-declaration (`found=`) and when the pattern found no `acme` and its
-  entry is dependent (`Sema::note_relooked_root`, WP-6274). An `acme` added to
+  a using-declaration in `W` (the row does not say through which one) and when
+  the pattern found no `acme` and its entry is dependent (`Sema::note_relooked_root`, WP-6274). An `acme` added to
   `W` then hides the one in `Base`, so a reader must know that `W` was searched
   (`tests/conformance/written_refs/spec-destructor-qualifier-inherited-name.cpp`).
   A specialization whose class has no `acme` adds no qualifier rows (WP-3406;
