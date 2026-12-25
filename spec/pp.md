@@ -1855,6 +1855,85 @@ replacement list), and what made it:
   macro-body range of an invalid `Paste` row (it may stop at the failing
   `##` rather than spanning the right-hand operand).
 
+*Paste chain of a body token (WP-6405).* `paste_chain(d, tok) ->
+Option<(u32, u32)>` gives the first and the last index of the `##` chain
+that token `tok` of definition `d`'s replacement list stands in, and
+`(tok, tok)` when nothing is pasted with it. The rule: two
+replacement-list tokens that end up in ONE token in SOME call give the
+same answer. It is a fact of the definition: the answer is the same for
+every call and for a macro that is never called, where a paste row has the
+tokens that one call joined. For `#define TWO(N, M) kw_##N##M`,
+`TWO(al, pha)` has a row over `b0..b4`, `TWO(beta, )` one over `b0..b2`
+and `TWO(, )` none; `paste_chain` is `(0, 4)` for each of the five tokens.
+`tok` counts as `Origin::Body`'s `tok`, `Origin::Arg`'s `use_tok`,
+`Origin::Made`'s `body`, `param_uses` and `body_tokens` do, so a reader
+goes from a token to `origin`, to `exp(exp).def`, to the chain, and with
+`body_tokens(sm, d, first, last)` to its bytes. What is in a chain:
+
+- The operands that calls join, and the operators (`##`, `%:%:`) between
+  them. A chain starts and ends with an operand. A parameter counts as
+  empty and as not empty, each for itself: one call can join fewer tokens
+  than the chain has.
+- `#x` is one operand: `#x ## y` and `p ## #x` are both `(0, 3)`. (The
+  paste row of `p ## #x` ends at `b2`: a row's body range goes to the
+  start of its last operand, the `#`, while the chain ends at the last
+  token.) A `#x` that no `##` links is in no chain: the `#` and the `x`
+  answer for themselves.
+- `#__VA_OPT__( )` makes one string literal, so all its tokens, from the
+  `#` to the `)`, have one answer, with or without a `##` beside it.
+- A `##` before a `__VA_OPT__( )` joins the first operand of its contents,
+  one after it the last operand, each with the chain that it is in there.
+  A call without variadic arguments joins what stands outside. So in `a ##
+  __VA_OPT__(b ## c x) ## d` the tokens `a`, `b`, `c`, `x` and `d` all
+  answer `(a, d)`: calls give `abc xd` and `ad`. In `__VA_OPT__(p q) ##
+  __VA_OPT__(r s) ## b` no call joins `q` and `r` with `s` and `b`: these
+  are two chains. The other tokens of the contents are in the chains that
+  they form there (`__VA_OPT__(+ kw_ ## N)`: `kw_` and `N` answer
+  `(kw_, N)`, the `+` for itself), and `__VA_OPT__`, `(` and `)` answer for
+  themselves.
+- A `##` beside a comma links nothing, since no token has a comma and
+  another character: the comma, the operator, and the operand on the other
+  side unless something else links it, answer for themselves. The GNU
+  form `, ## __VA_ARGS__` is one such case. In `, ## __VA_ARGS__ ## N`
+  the parameters are a chain, `(__VA_ARGS__, N)`.
+- Only the definition's own text counts. A `##` that an argument brings is
+  no operator, and what another macro pasted has its chain in that macro's
+  definition.
+
+A range is no list of members. It covers every token between its ends,
+also ones that are in another chain or in none: in `a ## __VA_OPT__(b m c)
+## d`, `m` lies in `(a, d)` and answers for itself. Equal answers mean the
+same chain, not a place in the range. And equal answers do not mean that
+one call joins the two: above, `a` and `x` are each in one token with `d`,
+in different calls, and never with each other. The rule asks for one answer
+there, so the range is longer than any one token.
+
+Beyond the comma the query does not judge whether a paste is valid. `N ##
++ ## M` answers `(0, 4)`, though every call that would join its tokens is
+an error; the call with both arguments empty is accepted and joins nothing.
+In a row marked `invalid` the last operand was not joined; the ones
+before it were.
+
+`None` means that `d` or `tok` is not recorded (an index out of range, a
+builtin, which has no list, a `Structure` record), or that the list has two
+`##` in a row. With an empty operand beside such a run, a `##` of it is
+applied to a token further away (as in clang: `x N ## ## b` gives `xb`, `a
+## ## N c` gives `ac`), so no chain can be read from the text, and every
+token of the list answers `None`.
+
+Each `#define` that defines a macro has its own `DefIx`, so a redefinition
+(an identical one too) and each inclusion of a file that defines a macro
+anew are asked separately. A definition refused with an error (`##` at an
+end of the list) has none, and the definition before it stays. The
+definition is at hand from the source text, the command line, a PCH
+snapshot with its record, a header unit, and a named module replayed as
+source. Two carriers do not have it, and then there is no `DefIx` to ask
+with: a definition from a PCH built without the record that this compile
+has not met (`RESTORED`), and one of a named module read from its
+declaration image (`Origin::Imported`, `IMPORTED`; "Carriage"). The query
+scans the definition's list and stores nothing: nothing is computed for a
+definition that is not asked about, and no dump prints it.
+
 `mades()` lists every made entry's base in order, `mades_of(e)` those of
 expansion `e`, `made_text(sm, loc)` the spelling of the whole entry, and
 `made_buffer(sm, loc)` the scratch buffer it is spelled in (two made
@@ -2628,6 +2707,7 @@ nothing was recorded:
 | `args(e)` | empty iterator (`len() == 0`) |
 | `param_locs(d)` | `&[]` |
 | `param_uses(d, p)` | empty `Vec` |
+| `paste_chain(d, tok)` | `None` |
 | `expansions_of(d)` | empty iterator |
 | `undefs()` | `&[]` |
 | `skipped_macros()`, `skipped_macros_in(span)` | `&[]` / empty iterator |

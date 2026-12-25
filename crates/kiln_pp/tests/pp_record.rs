@@ -18,9 +18,9 @@ use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, Std, TokKind};
 use kiln_pp::state::PpState;
 use kiln_pp::{
-    ClangFeatures, CondIx, CondKind, CondOutcome, DefSource, DirGroup, ExpFlags, ExpIx,
-    HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, LineDirective, MadeKind,
-    MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
+    ClangFeatures, CondIx, CondKind, CondOutcome, DefIx, DefSource, DirGroup, ExpFlags, ExpIx,
+    HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, LineDirective, Made,
+    MadeKind, MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
     Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags, RestoredWhy,
     SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
     SpelledIn, StackEvent, StackKind,
@@ -39,6 +39,16 @@ fn with_record<R>(
     r: MemoryResolver,
     f: impl FnOnce(&SourceManager, &Interner, &PpRecord, &[(Loc, String)]) -> R,
 ) -> R {
+    with_record_opts(src, r, |_| {}, f)
+}
+
+/// [`with_record`] with the options changed by `set`.
+fn with_record_opts<R>(
+    src: &str,
+    r: MemoryResolver,
+    set: impl FnOnce(&mut PpOptions),
+    f: impl FnOnce(&SourceManager, &Interner, &PpRecord, &[(Loc, String)]) -> R,
+) -> R {
     let interner = Interner::new();
     let sm = SourceManager::new();
     let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
@@ -47,6 +57,7 @@ fn with_record<R>(
     PREDEFINES.clone_into(&mut opts.predefines);
     opts.reproducible_time = Some(("Jan  1 2000".to_owned(), "00:00:00".to_owned()));
     opts.pp_record = true;
+    set(&mut opts);
     let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
     pp.set_include_resolver(Box::new(r));
     pp.enter_main_file(main);
@@ -532,6 +543,544 @@ fn all_exps(rec: &PpRecord) -> Vec<ExpIx> {
     v
 }
 
+/// The index of the body token that put the token at `loc` into `e`'s
+/// result: its own, its parameter's, or the first one of what made it.
+fn body_index(sm: &SourceManager, rec: &PpRecord, loc: Loc, e: ExpIx) -> Option<u32> {
+    match rec.origin(sm, loc) {
+        Origin::Body { exp, tok } => (exp == e).then_some(tok),
+        Origin::Arg { exp, use_tok, .. } => (exp == e).then_some(use_tok),
+        Origin::Made { exp, body, .. } => body.filter(|_| exp == Some(e)).map(|b| b.0),
+        _ => None,
+    }
+}
+
+/// The operands that are in the token which paste `m` made: all, but the
+/// last one of an `invalid` paste, which stays a token.
+fn joined_operands<'a>(m: &Made<'a>) -> &'a [Loc] {
+    &m.operands[..m.operands.len() - usize::from(m.invalid)]
+}
+
+/// `paste_chain` against every token made: the body tokens that a paste
+/// joined, and those of a `#__VA_OPT__( )`, have equal answers, with
+/// both ends of the row's body range in the chain (spec/pp.md "Paste chain
+/// of a body token"). Returns the number of pastes compared.
+fn check_chains(sm: &SourceManager, rec: &PpRecord) -> usize {
+    let mut pastes = 0;
+    for base in rec.mades() {
+        let Some(m) = rec.made(sm, base) else { continue };
+        let (Some(e), Some((a, b))) = (m.exp, m.body) else { continue };
+        let d = rec.exp(e).def;
+        let chain = rec.paste_chain(d, a);
+        if m.kind == MadeKind::Stringize && m.va_opt {
+            assert!((a..=b).all(|t| rec.paste_chain(d, t) == chain));
+        }
+        if m.kind != MadeKind::Paste || joined_operands(&m).len() < 2 {
+            continue;
+        }
+        for &op in joined_operands(&m) {
+            let tok = body_index(sm, rec, op, e).expect("an operand of this expansion");
+            assert_eq!(rec.paste_chain(d, tok), chain, "operand b{tok} of {a}..{b}");
+        }
+        if m.invalid {
+            continue;
+        }
+        assert_eq!(rec.paste_chain(d, b), chain);
+        // `None`: a list with two `##` in a row.
+        assert!(chain.is_none_or(|c| c.0 <= a && b <= c.1 && a < b), "{chain:?} for {a}..{b}");
+        pastes += 1;
+    }
+    pastes
+}
+
+/// The definition `name` that is made last.
+fn last_def(rec: &PpRecord, interner: &Interner, name: &str) -> DefIx {
+    let i = rec.defs().iter().rposition(|d| interner.as_str(d.def.name()) == name);
+    DefIx::from_index(i.unwrap_or_else(|| panic!("no definition of {name}")))
+}
+
+/// `d`'s chains, one character per body token: a letter per chain, `.` for
+/// a token in none. A chain's letter must begin and end where the query
+/// says that the chain does.
+fn chain_map(rec: &PpRecord, d: DefIx) -> String {
+    let n = u32::try_from(rec.def(d).def.body().len()).unwrap();
+    let mut chains: Vec<(u32, u32)> = Vec::new();
+    let mut map = String::new();
+    for tok in 0..n {
+        let c = rec.paste_chain(d, tok).expect("a recorded token");
+        if c == (tok, tok) {
+            map.push('.');
+            continue;
+        }
+        let k = chains.iter().position(|&x| x == c).unwrap_or_else(|| {
+            chains.push(c);
+            chains.len() - 1
+        });
+        map.push(char::from(b'A' + u8::try_from(k).unwrap()));
+    }
+    for (k, &(first, last)) in chains.iter().enumerate() {
+        let letter = char::from(b'A' + u8::try_from(k).unwrap());
+        let ends = (map.find(letter).unwrap(), map.rfind(letter).unwrap());
+        assert_eq!(ends, (first as usize, last as usize), "{map}");
+    }
+    assert_eq!(rec.paste_chain(d, n), None);
+    assert_eq!(rec.paste_chain(d, u32::MAX), None);
+    map
+}
+
+/// spec/pp.md "Paste chain of a body token": the chain is a fact of the
+/// definition, so a call with empty arguments, whose paste row is shorter
+/// or missing, gives the same one ([cpp.concat]).
+#[test]
+fn paste_chain_is_the_definitions() {
+    let src = "\
+enum { kw_alpha, kw_beta, kw_ };
+#define TWO(N, M) kw_##N##M
+int a = TWO(al, pha), b = TWO(beta, ), c = TWO(, ), d = TWO(, beta);
+#define ARG(N, M) N##M
+int e = ARG(kw_al, pha), f = ARG(kw_, );
+#define ONLY(N) kw_##N
+int g = ONLY();
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        let def = |name| last_def(rec, interner, name);
+        assert_eq!(chain_map(rec, def("TWO")), "AAAAA");
+        assert_eq!(chain_map(rec, def("ARG")), "AAA");
+        assert_eq!(chain_map(rec, def("ONLY")), "AAA");
+        // What the reader starts from: the initializer's token of each call.
+        let at = |var: &str| toks[toks.iter().position(|t| t.1 == var).unwrap() + 2].0;
+        let made = |var| rec.made(sm, at(var)).and_then(|m| m.body);
+        assert_eq!(made("a"), Some((0, 4)));
+        assert_eq!(made("b"), Some((0, 2)));
+        assert_eq!(made("d"), Some((0, 4)));
+        assert_eq!(made("e"), Some((0, 2)));
+        for var in ["c", "f", "g"] {
+            assert_eq!(made(var), None, "{var}");
+        }
+        let chain = |var| {
+            let (exp, tok) = match rec.origin(sm, at(var)) {
+                Origin::Body { exp, tok } => (exp, tok),
+                Origin::Arg { exp, use_tok, .. } => (exp, use_tok),
+                Origin::Made { exp: Some(exp), body: Some((first, _)), .. } => (exp, first),
+                o => panic!("{var}: {o:?}"),
+            };
+            rec.paste_chain(rec.exp(exp).def, tok)
+        };
+        for (var, last) in [("a", 4), ("b", 4), ("c", 4), ("d", 4), ("e", 2), ("f", 2), ("g", 2)] {
+            assert_eq!(chain(var), Some((0, last)), "{var}");
+        }
+        assert_eq!(check_chains(sm, rec), 4);
+    });
+}
+
+/// A list with a comma or another token that cannot be pasted. The paste
+/// row of a call that tries is marked `invalid` and its two tokens stay;
+/// the comma answers for itself all the same. Of `+` the query does not
+/// know, so it answers the whole range, also for the one call that is
+/// accepted, which joins nothing.
+#[test]
+fn paste_chain_beside_invalid_pastes() {
+    let src = "\
+#define C(f, N, ...) f , ## __VA_ARGS__ ## N
+C(f, n)
+#define P(N, M) N ## + ## M
+P(,)
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        let text: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
+        assert_eq!(text, ["f", ",", "n", "+"]);
+        let mut rows: Vec<_> = rec.mades().filter_map(|b| rec.made(sm, b)).collect();
+        rows.retain(|m| m.kind == MadeKind::Paste);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].invalid);
+        assert_eq!(rows[0].body, Some((1, 2)));
+        let ask = |name: &str, tok| rec.paste_chain(last_def(rec, interner, name), tok);
+        assert_eq!(ask("C", 1), Some((1, 1)));
+        assert_eq!(ask("C", 3), Some((3, 5)));
+        assert_eq!(ask("C", 5), Some((3, 5)));
+        assert!(matches!(rec.origin(sm, toks[3].0), Origin::Body { tok: 2, .. }));
+        for tok in 0..5 {
+            assert_eq!(ask("P", tok), Some((0, 4)));
+        }
+    });
+}
+
+/// Generated definitions, each called with every combination of empty and
+/// other arguments. Two body tokens have equal answers exactly when a chain
+/// of calls joins them: what one call pastes into one token is in one
+/// chain, and no chain has more than such calls explain. The second half is
+/// asked only without `#` operands, which not every token can stand beside.
+#[test]
+fn paste_chain_is_what_some_call_joins() {
+    const DEFS: usize = 600;
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut below = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) % n
+    };
+    let mut list = |n: u64, group: bool, hash: bool| {
+        // Written without recursion: the contents of a group are a list too.
+        let mut out = String::new();
+        let mut inner = 0u64;
+        let mut left = n;
+        loop {
+            if inner == 0 && left == 0 {
+                break;
+            }
+            let operand = if group && inner == 0 && below(4) == 0 {
+                left -= 1;
+                match below(4) {
+                    0 => "__VA_OPT__()",
+                    k => {
+                        inner = k + 1;
+                        "__VA_OPT__("
+                    }
+                }
+            } else {
+                if inner > 0 {
+                    inner -= 1
+                } else {
+                    left -= 1
+                }
+                match below(if hash { 9 } else { 7 }) {
+                    0 | 1 => "a",
+                    2 => "b",
+                    3 => "N",
+                    4 => "M",
+                    5 => "__VA_ARGS__",
+                    6 => ",",
+                    7 => "#N",
+                    _ => "#__VA_ARGS__",
+                }
+            };
+            out += operand;
+            out.push(' ');
+            if operand.ends_with('(') {
+                continue;
+            }
+            if inner == 1 {
+                inner = 0;
+                out += ") ";
+            }
+            if (inner > 0 || left > 0) && below(5) < 3 {
+                out += "## ";
+            }
+        }
+        out
+    };
+    let mut src = String::from("#define E\n");
+    for i in 0..DEFS {
+        let _ =
+            writeln!(src, "#define F{i}(N, M, ...) {}", list(2 + i as u64 % 4, true, i % 3 == 0));
+        for va in ["", ",", ", v", ", v w", ", v, w", ", E"] {
+            for (n, m) in [("", ""), ("n", ""), ("", "m"), ("n", "m")] {
+                let _ = writeln!(src, "F{i}({n}, {m}{va})");
+            }
+        }
+    }
+    with_record(&src, MemoryResolver::new(), |sm, interner, rec, _| {
+        // The classes that the calls give, per definition.
+        let mut joined: Vec<Vec<usize>> = (0..DEFS)
+            .map(|i| {
+                let d = last_def(rec, interner, &format!("F{i}"));
+                (0..rec.def(d).def.body().len()).collect()
+            })
+            .collect();
+        for base in rec.mades() {
+            let m = rec.made(sm, base).unwrap();
+            if m.kind != MadeKind::Paste {
+                continue;
+            }
+            let e = m.exp.unwrap();
+            let name = interner.as_str(rec.def(rec.exp(e).def).def.name());
+            let class = &mut joined[name[1..].parse::<usize>().unwrap()];
+            let toks: Vec<usize> = joined_operands(&m)
+                .iter()
+                .map(|&o| body_index(sm, rec, o, e).unwrap() as usize)
+                .collect();
+            for t in &toks[1..] {
+                let (from, to) = (class[*t], class[toks[0]]);
+                class.iter_mut().filter(|c| **c == from).for_each(|c| *c = to);
+            }
+        }
+        let (mut same, mut long) = (0, 0);
+        for (i, class) in joined.iter().enumerate() {
+            let d = last_def(rec, interner, &format!("F{i}"));
+            let def = &rec.def(d).def;
+            let map = chain_map(rec, d);
+            let pasted = |k: usize| match def.body().nth(k).unwrap().kind {
+                TokKind::Identifier(name) => interner.as_str(name) != "__VA_OPT__",
+                _ => false,
+            };
+            let hash = i % 3 == 0;
+            let row = src.lines().find(|l| l.starts_with(&format!("#define F{i}("))).unwrap();
+            for x in (0..class.len()).filter(|&k| pasted(k)) {
+                for y in (x + 1..class.len()).filter(|&k| pasted(k)) {
+                    let ask = |k: usize| rec.paste_chain(d, u32::try_from(k).unwrap()).unwrap();
+                    let (by_calls, by_query) = (class[x] == class[y], ask(x) == ask(y));
+                    assert!(!by_calls || by_query, "a call joins b{x} and b{y}: {row} {map}");
+                    assert!(
+                        by_calls || !by_query || hash,
+                        "no call joins b{x} and b{y}: {row} {map}"
+                    );
+                    same += usize::from(by_calls);
+                    long += usize::from(!by_calls);
+                }
+            }
+        }
+        assert!(same > 500 && long > 500, "{same} {long}");
+    });
+}
+
+/// Every form of a chain ("Paste chain of a body token"), none of the
+/// macros called ([cpp.concat], [cpp.stringize], [cpp.subst]).
+#[test]
+fn paste_chain_forms() {
+    let forms = [
+        // Plain chains, several in one list, and tokens beside them.
+        ("NEVER(N) kw_##N##_t", "AAAAA"),
+        ("SEP(a, b) a ## 1 + 2 ## b, a", "AAA.BBB.."),
+        ("PLAIN(a) f(a)", "...."),
+        ("OBJ kw_ ## a", "AAA"),
+        ("HH # ## #", "AAA"),
+        ("DIGRAPH(N) kw_ %:%: N", "AAA"),
+        ("SPLICE(N) kw_ /* one */ ## \\\n N /* two */ #\\\n# b c", "AAAAA."),
+        // `#x` is one operand.
+        ("HL(x, y) #x ## y", "AAAA"),
+        ("HR(p, x) p ## #x", "AAAA"),
+        ("HM(p, x, s) f(p ## #x ## s)", "..AAAAAA."),
+        ("STR(x) #x x ## 1", "..AAA"),
+        // The end tokens of a `__VA_OPT__( )` are joined with what stands
+        // outside, with the chains that they are in.
+        ("VR(...) kw_ ## __VA_OPT__(a)", "AA..A."),
+        ("VL(...) __VA_OPT__(kw_) ## a", "..A.AA"),
+        ("VE(...) a ## __VA_OPT__() ## b", "AA...AA"),
+        ("VZ(...) a ## __VA_OPT__()", "....."),
+        ("VM(...) a ## __VA_OPT__(b m c) ## d", "AA..A.A.AA"),
+        ("VF(...) a ## __VA_OPT__(b c) d", "AA..A..."),
+        ("VB(...) a __VA_OPT__(b c) ## d", "....A.AA"),
+        ("VP(...) __VA_OPT__(f(b) g(c)) ## d", ".........A.AA"),
+        ("VN(N, ...) x __VA_OPT__(& kw_ ## N ## b) + 0", "....AAAAA..."),
+        ("VK(N, ...) __VA_OPT__(+ tok::kw_ ## N)", ".....AAA."),
+        ("VC(N, ...) a ## __VA_OPT__(N ## c m)", "AA..AAA.."),
+        ("VD(...) a ## __VA_OPT__(b ## c x) ## d", "AA..AAAA.AA"),
+        ("VX(N, ...) __VA_OPT__(m a ## N) ## c", "...AAA.AA"),
+        ("VI(N, ...) a ## __VA_OPT__(b m ## N c) ## d", "AA..ABBBA.AA"),
+        ("VS(x, ...) a ## __VA_OPT__(#x m #x) ## b", "AA..AA.AA.AA"),
+        // No call joins the two ends of a `__VA_OPT__( )` when nothing
+        // stands outside on both sides.
+        ("VV(...) __VA_OPT__(a m) ## __VA_OPT__(m b)", "...A.A..A.."),
+        ("VW(...) __VA_OPT__(p q) ## __VA_OPT__(r s) ## b", "...A.A..AB.BB"),
+        ("VY(...) a ## __VA_OPT__(p q) ## __VA_OPT__(r s) ## b", "AA..AB.B..BA.AA"),
+        // `#__VA_OPT__( )` makes one token of all that it has.
+        ("SV(...) L ## #__VA_OPT__(a ## b c)", "AAAAAAAAAA"),
+        ("SO(...) #__VA_OPT__(a ## b c) x", "AAAAAAAA."),
+        // Without `...`, `__VA_OPT__` is a name like any other.
+        ("NV(a) a ## __VA_OPT__(b c)", "AAA...."),
+        // A `##` beside a comma joins nothing, of the GNU form
+        // `, ## __VA_ARGS__` or not.
+        ("GC(f, ...) g(f, ##__VA_ARGS__)", "......."),
+        ("GN(f, r...) g(f, ## r)", "......."),
+        ("GM(f, ...) g(f, ##__VA_ARGS__ ## 2)", ".....AAA."),
+        ("GL(f, ...) f ## , ##__VA_ARGS__", "....."),
+        ("GV(...) __VA_OPT__(, ##__VA_ARGS__) ## 2", "....A.AA"),
+        ("GX(a, b, ...) g(a, ## b)", "......."),
+        ("GZ(a, b) g(a, ## b)", "......."),
+        ("GY(a, ...) g(a ; ## __VA_ARGS__)", "...AAA."),
+        // `q ## <empty> ## E` without variadic arguments but an empty macro.
+        ("GO(...) q ## __VA_OPT__(,) ## __VA_ARGS__", "A......A"),
+        // Other tokens that cannot be pasted are not judged.
+        ("HP(N, M) N ## + ## M", "AAAAA"),
+        ("EMPTY", ""),
+    ];
+    let mut src = String::new();
+    for (def, _) in forms {
+        let _ = writeln!(src, "#define {def}");
+    }
+    src += "\
+int l = __LINE__;
+#define RA(N) x N ## ## b
+#define RB(a, ...) g(a, ## %:%: __VA_ARGS__)
+#define RC(...) x __VA_OPT__(a ## ## b)
+";
+    with_record(&src, MemoryResolver::new(), |_, interner, rec, _| {
+        assert!(rec.exps().iter().all(|e| rec.def(e.def).source != DefSource::File));
+        for (def, want) in forms {
+            let name = &def[..def.find(['(', ' ']).unwrap_or(def.len())];
+            assert_eq!(chain_map(rec, last_def(rec, interner, name)), want, "{def}");
+        }
+        // With two `##` in a row no token of the list has an answer.
+        for name in ["RA", "RB", "RC"] {
+            let d = last_def(rec, interner, name);
+            for tok in 0..u32::try_from(rec.def(d).def.body().len()).unwrap() {
+                assert_eq!(rec.paste_chain(d, tok), None, "{name} b{tok}");
+            }
+        }
+        // A builtin has no replacement list, and an index past the end of
+        // the definitions names none.
+        let builtin = rec.def(last_def(rec, interner, "__LINE__"));
+        assert!(builtin.def.is_builtin());
+        assert_eq!(rec.paste_chain(last_def(rec, interner, "__LINE__"), 0), None);
+        for i in [rec.defs().len(), u32::MAX as usize] {
+            assert_eq!(rec.paste_chain(DefIx::from_index(i), 0), None);
+        }
+    });
+}
+
+/// One numbering of the body tokens: the index that `origin` gives for a
+/// body token, a parameter's use and a made token is the one `body()`,
+/// `param_uses`, `body_tokens` and `paste_chain` count by, also behind a
+/// `##`, a `#`, a `__VA_OPT__` and a parameter.
+#[test]
+fn paste_chain_counts_like_origin() {
+    let src = "\
+#define F(a, b, ...) p1 a b ## 1 #a p2 ## b __VA_OPT__(p3 a ## p4 b __VA_ARGS__) ## p5 p6 b
+F(x, y, z w) F(, , z) F(x, y)
+#define G(a, ...) a ## __VA_OPT__(a p1 #a ## _s) ## p2 #__VA_OPT__(p3 ## a p4) a p5, ##__VA_ARGS__
+G(x, y) G(, y) G(x)
+#define O p1 ## p2 p3 O ## p4 p5
+O F(O, G(x, y), O)
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        let text = |lo: Loc, hi: Loc| {
+            let (f, a) = sm.offset_of(sm.spelling_loc(lo)).unwrap();
+            sm.text(f)[a as usize..(a + hi.to_raw() - lo.to_raw()) as usize].to_owned()
+        };
+        let mut seen = HashSet::new();
+        let mut kinds = [0usize; 3];
+        let mut work: Vec<Loc> = toks.iter().map(|t| t.0).collect();
+        while let Some(loc) = work.pop() {
+            if !seen.insert(loc) {
+                continue;
+            }
+            let written = |d: DefIx, tok: u32| {
+                let w = rec.body_tokens(sm, d, tok, tok).expect("a file definition");
+                let t = rec.def(d).def.body().nth(tok as usize).unwrap();
+                let w = sm.text(w.file)[w.lo as usize..w.hi as usize].to_owned();
+                assert_eq!(w, text(t.span.lo, t.span.hi));
+                let (first, last) = rec.paste_chain(d, tok).unwrap();
+                assert!(first <= tok && tok <= last);
+                w
+            };
+            match rec.origin(sm, loc) {
+                Origin::Body { exp, tok } => {
+                    let w = written(rec.exp(exp).def, tok);
+                    let hi = loc.with_offset(u32::try_from(w.len()).unwrap());
+                    assert_eq!(w, text(loc, hi));
+                    kinds[0] += 1;
+                }
+                Origin::Arg { exp, arg, use_tok, from, .. } => {
+                    let d = rec.exp(exp).def;
+                    let name = rec.def(d).def.params()[arg as usize];
+                    assert_eq!(written(d, use_tok), interner.as_str(name));
+                    assert!(rec.param_uses(d, arg as usize).iter().any(|u| u.tok == use_tok));
+                    work.push(from);
+                    kinds[1] += 1;
+                }
+                Origin::Made { exp: Some(e), kind, body: Some((first, last)), .. } => {
+                    let d = rec.exp(e).def;
+                    written(d, last);
+                    let m = rec.made(sm, loc).unwrap();
+                    match kind {
+                        MadeKind::Paste => {
+                            assert_eq!(body_index(sm, rec, m.operands[0], e), Some(first));
+                            let end = *m.operands.last().unwrap();
+                            assert_eq!(body_index(sm, rec, end, e), Some(last));
+                        }
+                        MadeKind::Stringize if m.va_opt => {
+                            assert_eq!(written(d, first), "__VA_OPT__");
+                            assert_eq!(written(d, last), ")");
+                        }
+                        MadeKind::Stringize => assert_eq!(written(d, first), "#"),
+                        k => panic!("{k:?}"),
+                    }
+                    work.extend(m.operands);
+                    kinds[2] += 1;
+                }
+                Origin::File(_) => {}
+                o => panic!("{o:?}"),
+            }
+        }
+        assert!(kinds.iter().all(|&n| n > 15), "{kinds:?}");
+        assert!(check_chains(sm, rec) > 20);
+        let map = |name| chain_map(rec, last_def(rec, interner, name));
+        assert_eq!(map("F"), "..AAA..BBB...CCC.D.DD..");
+    });
+}
+
+/// Which definition answers: each `#define` met has its own row, so an
+/// identical or a changed redefinition, one after `#undef` and each
+/// inclusion of an X-macro file have their own chain; a nested macro's
+/// belongs to its own definition; a `##` that an argument brings is in no
+/// definition; and a rejected definition has no row.
+#[test]
+fn paste_chain_per_definition() {
+    let src = "\
+#define D(N) kw_##N
+D(a)
+#define D(N) kw_##N
+D(a)
+#undef D
+#define D(N) x N##_kw
+D(a)
+#include \"x.def\"
+#define SECOND
+#include \"x.def\"
+#define IN(N) kw_##N
+#define OUT(N, M) IN(N##M)
+OUT(a, b)
+#define ID(x) x
+ID(a ## b)
+#define KEPT(N) N##1
+#define KEPT(N) N##
+#define BAD(N) ##N
+#define BADO N##
+#define BADV(...) a __VA_OPT__(b ##)
+CMD(a)
+";
+    let x = "\
+#ifdef SECOND
+#define X(N) N##_second
+#else
+#define X(N) y first_##N##_t
+#endif
+X(a)
+#undef X
+";
+    let set = |o: &mut PpOptions| o.defines.push(("CMD(N)".to_owned(), Some("q c##N".to_owned())));
+    let r = MemoryResolver::new().with_header("x.def", x);
+    with_record_opts(src, r, set, |sm, interner, rec, _| {
+        let maps = |name: &str| -> Vec<String> {
+            let named = |d: &kiln_pp::Definition| interner.as_str(d.def.name()) == name;
+            let ix = (0..rec.defs().len()).filter(|&i| named(&rec.defs()[i]));
+            ix.map(|i| chain_map(rec, DefIx::from_index(i))).collect()
+        };
+        assert_eq!(maps("D"), ["AAA", "AAA", ".AAA"]);
+        assert_eq!(maps("X"), [".AAAAA", "AAA"]);
+        assert_eq!(maps("IN"), ["AAA"]);
+        assert_eq!(maps("OUT"), ["..AAA."]);
+        assert_eq!(maps("ID"), ["."]);
+        assert_eq!(maps("KEPT"), ["AAA"]);
+        for name in ["BAD", "BADO", "BADV"] {
+            assert!(maps(name).is_empty(), "{name}");
+        }
+        let cmd = last_def(rec, interner, "CMD");
+        assert_eq!(rec.def(cmd).source, DefSource::CommandLine);
+        assert_eq!(chain_map(rec, cmd), ".AAA");
+        // Each call asks its own definition.
+        let mut used: Vec<_> = rec
+            .mades()
+            .filter_map(|b| rec.made(sm, b))
+            .filter(|m| m.kind == MadeKind::Paste)
+            .map(|m| rec.exp(m.exp.unwrap()).def)
+            .collect();
+        used.dedup();
+        assert_eq!(used.len(), 8, "{used:?}");
+        assert_eq!(check_chains(sm, rec), 8);
+    });
+}
+
 /// One definition expanded 500 times: one definition, 500 expansions of
 /// it, and each `L` is body token 0 of its own expansion.
 #[test]
@@ -967,7 +1516,8 @@ fn check_stringize_made(sm: &SourceManager, rec: &PpRecord, base: Loc, m: &kiln_
 /// condition has reads, is partial or is literally constant, each
 /// `#ifdef` form has exactly one `tested` read, a condition not evaluated
 /// has none, and the `expanded` reads are exactly the expansions entered
-/// in the directive.
+/// in the directive; and every paste lies in one chain of its definition
+/// ([`check_chains`]).
 fn check_complete(sm: &SourceManager, rec: &PpRecord, toks: &[Loc]) -> Coverage {
     let mut cov = Coverage::default();
     for &t in toks {
@@ -1063,6 +1613,7 @@ fn check_complete(sm: &SourceManager, rec: &PpRecord, toks: &[Loc]) -> Coverage 
         assert_eq!(expanded, entered, "the expansions of `{text}`");
     }
     check_inc_reads(rec, &in_dir);
+    check_chains(sm, rec);
     cov
 }
 
@@ -1257,7 +1808,7 @@ fn push_and_pop_pairs() {
         assert_eq!(kinds, [Push, Push, Push, Pop, Pop, Pop, PopUnmatched]);
         let pairs: Vec<_> = (0..ev.len()).map(|i| rec.push_of(i)).collect();
         assert_eq!(pairs, [None, None, None, Some(2), Some(1), Some(0), None]);
-        let name = |d: Option<kiln_pp::DefIx>| d.map(|d| interner.as_str(rec.def(d).def.name()));
+        let name = |d: Option<DefIx>| d.map(|d| interner.as_str(rec.def(d).def.name()));
         assert_eq!(name(ev[0].def()), Some("A"));
         assert_eq!(ev[3].def(), ev[0].def(), "restores the saved definition");
         assert_eq!(ev[3].replaced(), None, "A was undefined");
@@ -1752,6 +2303,47 @@ fn carriage_on_and_off() {
     assert_eq!(c, RecordCarry::Restored);
     // WP-5043: the prefix's fate logs are carried; the record is complete.
     assert!(dump.unwrap().ends_with("\nrecord complete\n"));
+}
+
+/// `paste_chain` for a definition of a restored prefix: with its record
+/// carried, for every definition; without, for the ones met in the main
+/// file, while one that is not met has no `DefIx` to ask with (and the
+/// record is incomplete).
+#[test]
+fn paste_chain_of_a_restored_prefix() {
+    let s = Setup::memory(MemoryResolver::new());
+    let prefix = "#define USED(N, ...) p kw_##N ## __VA_OPT__(b c)\n#define UNUSED(N) N##_t\n";
+    for on in [true, false] {
+        let snap = {
+            let interner = Interner::new();
+            let sm = SourceManager::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut pp = s.preprocessor(&sm, &engine, &interner, on);
+            pp.enter_main_file(sm.add_virtual("prefix.h", prefix.to_owned()).unwrap());
+            all_locs(&mut pp);
+            pp.end_main_file().unwrap();
+            snapshot_with_record(&interner, &sm, &engine, &pp)
+        };
+        let interner: Interner = from_bytes(&snap.bytes[0]).unwrap();
+        let sm: SourceManager = from_bytes(&snap.bytes[1]).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut pp = s.preprocessor(&sm, &engine, &interner, true);
+        let mut r = Reader::new(&snap.bytes[3]);
+        pp.snap_restore(&mut r).unwrap();
+        pp.snap_restore_record(&mut r).unwrap();
+        r.finish().unwrap();
+        let src = "USED(a) USED(, 1) USED()\n".to_owned();
+        pp.enter_next_main_file(sm.add_virtual("t.cpp", src).unwrap()).unwrap();
+        all_locs(&mut pp);
+        let rec = pp.record().unwrap();
+        assert_eq!(rec.is_complete(), on);
+        let current =
+            |name: &str| rec.def_of(pp.macros().get(interner.get(name).unwrap()).expect("defined"));
+        assert_eq!(chain_map(rec, current("USED").unwrap()), ".AAAA..A..", "record {on}");
+        assert_eq!(check_chains(&sm, rec), 2);
+        let unused = current("UNUSED").map(|d| chain_map(rec, d));
+        assert_eq!(unused.as_deref(), on.then_some("AAA"));
+    }
 }
 
 /// A damaged record is refused with an error, never a panic: cut short
@@ -2388,6 +2980,7 @@ const unsigned char b[] = {
     assert_eq!(rec.args(e0).len(), 0);
     assert!(rec.param_locs(foreign_def).is_empty());
     assert!(rec.param_uses(foreign_def, 0).is_empty());
+    assert_eq!(rec.paste_chain(foreign_def, 0), None);
     assert_eq!(rec.expansions_of(foreign_def).count(), 0);
     assert!(rec.undefs().is_empty());
 
