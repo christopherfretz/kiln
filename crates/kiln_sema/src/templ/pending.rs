@@ -92,6 +92,9 @@ impl Sema<'_, '_> {
         if self.unevaluated > 0 || !in_template && !self.in_default_arg_uses() {
             return;
         }
+        // A lambda or local class written in a discarded statement: clang uses
+        // the argument there before clang 22 (WP-6492).
+        let discarded = self.clang_compat >= 22 && self.in_discarded_statement();
         let mut stack = self.take_walk_stack(e);
         while let Some(x) = stack.pop() {
             match self.ast.exprs.get(x).kind() {
@@ -102,7 +105,7 @@ impl Sema<'_, '_> {
                             || self.ast.instantiated_from(v).is_some())
                     {
                         let loc = self.eloc(x);
-                        if !in_template || !self.record_template_arg_use(v, loc) {
+                        if (!in_template || !self.record_template_arg_use(v, loc)) && !discarded {
                             self.odr_use_var_named_before(v, loc);
                         }
                     }

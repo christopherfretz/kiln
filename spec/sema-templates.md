@@ -3752,7 +3752,10 @@ reports a dropped statement, part or declaration lookup.
   argument of a member template of an ordinary class, or of a generic lambda in
   an ordinary function, is used where it is written, called or not, as in clang
   and GCC (WP-6464,
-  `temp.inst/member-template-default-argument-variable-run.cpp`). A class
+  `temp.inst/member-template-default-argument-variable-run.cpp`). In a
+  discarded statement nothing is used there at compat 22, as in clang 22; before,
+  a lambda's or local class's default argument or member initializer written in
+  one is (WP-6492, `…-variable-discarded-run.cpp`). A class
   template's member declarations have such a record under the class, replayed
   when the class is instantiated (`mark_class_template_arg_uses`), and the
   initializer of a data member one under the member, replayed when that
