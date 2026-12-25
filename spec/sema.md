@@ -7753,28 +7753,44 @@ the initializer, or after default initialization, and before the
     diagnostics are dropped for the generic message
     (`expr.static.cast/cast-to-array*.cpp`; WP-1497).
 - **Which class a cast completes** ([expr.static.cast]/2, [temp.inst]/2;
-  WP-6353). A `static_cast` of an lvalue to a reference, or of a glvalue to
-  an rvalue reference, completes the operand's class and the referent before
-  the base/derived relation is asked, also when both are the same class:
-  `static_cast<U &>(u)` and a forwarding `static_cast<T &&>(t)` instantiate
-  `U`, as in clang (`TryStaticDowncast`), and an ill-formed definition is an
-  error there, in a requirement too. An undefined class is no error. An array
-  completes its element class (clang; g++ 14 and 16 do not). The body of an
-  implicitly instantiated `std::move`, `std::forward` or other library
-  function clang treats as a builtin (`is_non_addressable_std_fn`: not under
-  `-fno-builtin`) completes nothing by such a cast, because clang does not
-  instantiate it: `std::move(u)` leaves `U` alone, a user's own `move` does
-  not (`in_std_cast_function_inst`). Nothing is
-  completed by a `static_cast` of an xvalue to `const U &`; by a C-style or
-  functional cast to a reference to the same class, which is a `const_cast`
-  first; by `const_cast` and `reinterpret_cast`; by a cast to a pointer to
-  the same class or to or from `void *` (`dynamic_cast` excepted); and by a
-  cast to `void`. Between a class and its base, a derived or an unrelated
+  WP-6353). A `static_cast` of an lvalue to a reference, or of any operand to
+  an rvalue reference, first completes the operand's type and then, if that is
+  complete now, the referent (clang `TryStaticDowncast`), also when both are
+  the same class and when one of them is no class: `static_cast<U &>(u)`, a
+  forwarding `static_cast<T &&>(t)` and the invalid `static_cast<U &>(i)` of
+  an `int` instantiate `U`. An ill-formed definition is an error there, in a
+  requirement too; an undefined class is none. An array of known bound
+  completes its element class (clang; g++ 14 and 16 do not); an array of
+  unknown bound is an incomplete type and completes nothing.
+
+  The body of an implicit instantiation of `std::move`, `std::forward` or
+  another library function clang treats as a builtin
+  (`is_non_addressable_std_fn`: not under `-fno-builtin`) completes nothing by
+  such a cast, nor do the lambdas and local classes in it, because clang does
+  not instantiate that body for a call (`in_unneeded_std_fn_body`). It does
+  when the function's address is taken (allowed before C++20) or the function
+  is explicitly instantiated; the classes are completed there, also when a
+  call came first (`complete_std_fn_casts`). An explicit specialization, a
+  function that is no template and a user's own `move` are functions as any
+  other.
+
+  These complete nothing: a `static_cast` of an xvalue to `const U &`; a
+  C-style or functional cast to a reference to the same class, which is a
+  `const_cast` first; `const_cast` and `reinterpret_cast`; a cast to a pointer
+  to the same class or to or from `void *` (`dynamic_cast` excepted); and a
+  cast to `void` of a glvalue that is not volatile (a volatile one: "discarded
+  volatile glvalues"). Between a class and its base, a derived or an unrelated
   class, `static_cast` and the C-style and functional casts complete the
-  classes, through pointers too, as `dynamic_cast` always does. Tests:
-  `expr.static.cast/completes-the-class.cpp` (every form),
-  `completes-the-class-run.cpp`, `completes-ill-formed-class.cpp`,
-  `std-move-completes-nothing.cpp`, `std-move-function-list.cpp`,
+  classes, through pointers too, as `dynamic_cast` always does. Not completed,
+  where clang does complete: the referent of a C-style or functional cast
+  whose operand is no class or an array, the element class of an array in such
+  a cast or behind a pointer, and the class of a pointer cast to an unrelated
+  pointer or, by `static_cast` from a pointer to const, to `void *` (WP-6451).
+  Tests: `expr.static.cast/completes-the-class.cpp`,
+  `completes-the-class-operands.cpp`, `completes-the-class-run.cpp`,
+  `completes-the-class-unknown-bound-run.cpp`,
+  `completes-ill-formed-class.cpp`, `std-move-completes-nothing.cpp`,
+  `std-move-body-needed.cpp`, `std-move-function-list.cpp`,
   `std-move-no-builtin.cpp`.
 - **Member-pointer conversions through a base** ([conv.mem]/2,
   [expr.static.cast]/12, [expr.cast]/4; WP-1539): the implicit

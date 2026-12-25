@@ -3455,6 +3455,8 @@ impl Sema<'_, '_> {
                 let msg =
                     self.diag(DiagId::sema_cxx20_compat_address_of_non_addressable_std_fn, loc);
                 self.emit(msg);
+                // clang instantiates the body now (WP-6353).
+                self.complete_std_fn_casts(self.ast.exprs.decl(x), loc);
             }
             false
         }

@@ -1,12 +1,14 @@
-// [expr.static.cast]/2, [temp.inst]/2: which casts complete a class template
-// specialization. A `static_cast` of a glvalue to a reference first asks
-// whether the referent is derived from the operand's class, so it completes
-// the class even when both are the same (not for an xvalue as an lvalue
-// reference, which is no such cast). C-style and functional casts are a
-// `const_cast` before that. The definition of `X<N>` defines the friend
-// `flag(Tag<N>)`, whose deduced type makes `Seen<N>` true; every line uses
-// its own `N`. clang 19 and 22 and g++ 14 and 16 agree on every cast but the
-// array (g++ completes nothing there; kiln follows clang). WP-6353.
+// [expr.static.cast]/2, [temp.inst]/2: which casts of a class template
+// specialization, or of its base, a derived or an unrelated class, complete
+// it. A `static_cast` of an lvalue to a reference, or of a glvalue to an
+// rvalue reference, first asks whether the referent is derived from the
+// operand's class, so it completes the class even when both are the same.
+// C-style and functional casts are a `const_cast` before that. The definition
+// of `X<N>` defines the friend `flag(Tag<N>)`, whose deduced type makes
+// `Seen<N>` true; every line uses its own `N`. clang 19 and 22 and g++ 14 and
+// 16 agree on every cast here but the array (g++ completes nothing there;
+// kiln follows clang). Operands of no class type and arrays of other bounds:
+// completes-the-class-operands.cpp. WP-6353.
 //@ expect: compile-ok
 //@ args: -Wno-everything
 template <int N> struct Tag {
@@ -110,8 +112,8 @@ ROW(74, false, false, dynamic_cast<U>(u))
 ROW(75, true, false, u)
 ROW(76, true, true, sizeof(u))
 
-// The same casts evaluated in a function, in a function template's body, as
-// a user-written `move` and `forward`, and in `decltype`.
+// The casts to the same class evaluated in a function, in a function template's
+// body, as a user-written `move` and `forward`, and in `decltype`.
 #define EVAL(N, SEEN, ...)                                                    \
   void e##N(X<N> &u, X<N> *p, X<N> &&(*xf)()) { (__VA_ARGS__); }              \
   static_assert(Seen<N> == SEEN);

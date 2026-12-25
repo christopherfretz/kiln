@@ -1,7 +1,8 @@
 // [expr.static.cast]/2, [namespace.std]/6: `std::move` and `std::forward` are
-// builtins for clang, which never instantiates their bodies, so the cast in
-// them does not instantiate an ill-formed class (g++ instantiates the body at
-// the end of the unit and rejects). The bodies are the libraries' own; a
+// builtins for clang, which does not instantiate their bodies for a call
+// (other uses: std-move-body-needed.cpp), so the cast in them does not
+// instantiate an ill-formed class (g++ instantiates the body at the end of the
+// unit and rejects). The bodies are the libraries' own; a
 // `static_cast` written by the user does complete the class
 // (completes-the-class.cpp). WP-6353.
 //@ expect: compile-ok
