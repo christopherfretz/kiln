@@ -2690,6 +2690,12 @@ extern const int &through; const int &through = b + 1;
 extern const int &enumerator; const int &enumerator = E(5) + 1;
 extern const int &through_enumerator; const int &through_enumerator = a + 1;
 extern const int &only_lax; const int &only_lax = (int)d0 + 1;
+extern const int &note_first; const int &note_first = (__builtin_constant_p(1) ? b : 0) + (int)d0;
+extern const int &lax_first; const int &lax_first = (int)d0 + (__builtin_constant_p(1) ? b : 0);
+struct N { int x; constexpr N() : x(1) {} };
+struct Q { int k; N a[2]; constexpr Q(int k) : k(k) {} };
+extern const int &array; const int &array = Q(1).a[1].x + 1;
+extern const int &array_after_lax; const int &array_after_lax = Q((int)d0).a[1].x + 1;
 ";
 
 const READS: &str = r"
@@ -2741,7 +2747,10 @@ fn kept(fe: &kiln_driver::front_end::FrontEnd<'_, '_>) -> Kept {
 /// A variable that is not constant keeps the value its declaration folded
 /// (WP-5804) and what that fold relied on: a read relies on it too, and a
 /// temporary gets no value from an evaluation that clang notes something
-/// about, whether it says so itself or reads such a variable. The same from
+/// about, whether it says so itself or reads such a variable. A lax read is
+/// noted in an evaluation that is not checked too (the overflow check): what a
+/// `__builtin_constant_p` conditional relied on after one is not dropped, and
+/// an array that constructors initialize after one does not fold. The same from
 /// text, a module file and a declaration image; from a precompiled header:
 /// `pch_snapshot::tests::fold_flags_survive_a_pch_restore`.
 #[test]
@@ -2777,6 +2786,10 @@ fn a_read_relies_on_what_the_fold_of_the_variable_relied_on() {
             ("enumerator", enumerator),
             ("through_enumerator", enumerator),
             ("only_lax", Some(6)),
+            ("note_first", Some(10)),
+            ("lax_first", None),
+            ("array", Some(2)),
+            ("array_after_lax", None),
         ]
         .map(|(name, value)| (name.to_owned(), value))
         .to_vec()
