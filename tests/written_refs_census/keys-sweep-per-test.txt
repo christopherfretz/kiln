@@ -577,6 +577,7 @@ tests/conformance/temp.over.link/substituted-pack-two-units-run.cpp unrecorded-s
 tests/conformance/temp.param/class-template-placeholder-nttp.cpp unrecorded-selection=3
 tests/conformance/temp.pre/p6-template-cxx-linkage-ok.cpp unswept:spec-replay=2 unrecorded-selection=93
 tests/conformance/temp.res.general/nothrow-trait-held-only-errors.cpp unrecorded-selection=2
+tests/conformance/temp.res.general/nothrow-trait-put-back-comparison-array-run.cpp unrecorded-selection=29
 tests/conformance/temp.res/dependent-call-braced-args.cpp unrecorded-selection=3
 tests/conformance/temp.res/dependent-delete.cpp unrecorded-selection=4
 tests/conformance/temp.res/qualified-name-from-specialization.cpp unrecorded-selection=6
