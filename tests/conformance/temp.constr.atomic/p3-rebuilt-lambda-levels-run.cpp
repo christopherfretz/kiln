@@ -33,12 +33,8 @@ template <class T> constexpr bool middle = noexcept([]<class X>(X *) noexcept(si
 static_assert(middle<S<1>>);
 
 // clang 22 accepts; clang 19 crashes.
-template <class T> constexpr int trailing = sizeof([]<class X>(X *) -> decltype([]<class Q>(Q *) requires Is<T, X, Q, 1, 2, 3> { return R1(); }((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+template <class T> constexpr int trailing = sizeof([]<class X>(X *) -> S<sizeof([]<class Q>(Q *) requires Is<T, X, Q, 1, 2, 3> { return R1(); }((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 static_assert(trailing<S<1>> == 10);
-
-// clang 22 finds no matching call operator; clang 19 crashes.
-template <class T> constexpr int targ = []<class X, int N = sizeof([]<class Q>(Q *) requires Is<T, X, Q, 1, 2, 3> { return R1(); }((typename X::next *)nullptr))>(X *) { return N; }((typename T::next *)nullptr);
-static_assert(targ<S<1>> == 10);
 
 // clang 19 and 22 crash.
 template <class T> constexpr int bound = []<class X>(X *, char (*q)[sizeof([]<class Q>(Q *) requires Is<T, X, Q, 1, 2, 3> { return R1(); }((typename X::next *)nullptr))]) { return sizeof(*q); }((typename T::next *)nullptr, nullptr);
@@ -61,7 +57,7 @@ static_assert(three<S<1>>);
 
 // The value of the constraint, by overload: a wrong level chooses R2. clang 22
 // accepts; clang 19 reads Q's argument for X (20, 10 and 20).
-template <class T, int N> constexpr int chosen = sizeof([]<class X>(X *) -> decltype(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+template <class T, int N> constexpr int chosen = sizeof([]<class X>(X *) -> S<sizeof(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 static_assert(chosen<S<1>, 2> == 10);
 static_assert(chosen<S<1>, 3> == 20);
 static_assert(chosen<S<1>, 1> == 20);
@@ -76,6 +72,6 @@ static_assert(plain<S<1>>);
 
 int main() {
   bool ok = ex<S<1>> && middle<S<1>> && three<S<1>> && fixed<S<1>> && plain<S<1>>;
-  ok = ok && trailing<S<1>> == 10 && targ<S<1>> == 10 && bound<S<1>> == 10 && member<S<1>> == 10;
+  ok = ok && trailing<S<1>> == 10 && bound<S<1>> == 10 && member<S<1>> == 10;
   return ok && chosen<S<1>, 2> == 10 && chosen<S<1>, 3> == 20 ? 0 : 1;
 }

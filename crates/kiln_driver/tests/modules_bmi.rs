@@ -2231,9 +2231,9 @@ export template <class... L> struct Over : L... { using L::operator()...; };
 export template <class... L> Over(L...) -> Over<L...>;
 export template <int N, int M> concept Same = N == M;
 export template <class T, int N> constexpr int size() {
-  return sizeof([]<class X>(X *) -> decltype(Over{
+  return sizeof([]<class X>(X *) -> S<sizeof(Over{
       []<class Q>(Q *) requires Same<sizeof(X), N> { return R1(); },
-      [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+      [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 }
 export inline constexpr int k = size<S<1>, 2>(), k3 = size<S<1>, 3>();
 export enum E { e = size<S<1>, 2>() };

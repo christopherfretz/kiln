@@ -25,7 +25,7 @@ template <class... L> Over(L...) -> Over<L...>;
 template <int N, int M> concept Same = N == M;
 
 template <class T, int N> int size() {
-  return sizeof([]<class X>(X *) -> decltype(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+  return sizeof([]<class X>(X *) -> S<sizeof(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 }
 
 int main() {

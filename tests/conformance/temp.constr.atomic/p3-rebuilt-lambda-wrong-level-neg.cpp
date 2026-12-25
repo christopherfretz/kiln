@@ -20,6 +20,6 @@ template <int N> struct S {
   using next = S<N + 1>;
 };
 template <class T> constexpr bool in_noexcept = noexcept([]<class X>(X *) noexcept(sizeof([]<class Q>(Q *) requires(sizeof(X) == 3) { return S<7>(); }((typename X::next *)nullptr)) == 7) { return 0; }((typename T::next *)nullptr));
-template <class T> constexpr int in_return = sizeof([]<class X>(X *) -> decltype([]<class Q>(Q *) requires(sizeof(X) == 3) { return S<7>(); }((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+template <class T> constexpr int in_return = sizeof([]<class X>(X *) -> S<sizeof([]<class Q>(Q *) requires(sizeof(X) == 3) { return S<7>(); }((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 bool a = in_noexcept<S<1>>;
 int b = in_return<S<1>>;

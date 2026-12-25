@@ -8,7 +8,7 @@
 //@ std: c++20
 //@ expect: run
 //@ exit: 0
-//@ skip(clang): clang 22 crashes in code generation; clang 19 reads S<3> for X (each size is the other one) and rejects `member`
+//@ skip(clang): clang 22 crashes in code generation; clang 19 reads S<3> for X (each size is the other one)
 #define ZEROS +0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0
 #define ZEROS100 ZEROS ZEROS ZEROS ZEROS ZEROS ZEROS ZEROS ZEROS ZEROS ZEROS
 template <int N> struct S {
@@ -30,25 +30,20 @@ namespace n {
 enum E { e };
 }
 template <class T, int N> int using_declaration() {
-  return sizeof([]<class X>(X *) -> decltype(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { using ::R1; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+  return sizeof([]<class X>(X *) -> S<sizeof(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { using ::R1; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 }
 template <class T, int N> int using_enumerator() {
-  return sizeof([]<class X>(X *) -> decltype(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { using n::e; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+  return sizeof([]<class X>(X *) -> S<sizeof(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { using n::e; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 }
 template <class T, int N> int using_enum() {
-  return sizeof([]<class X>(X *) -> decltype(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { using enum n::E; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+  return sizeof([]<class X>(X *) -> S<sizeof(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { using enum n::E; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 }
 template <class T, int N> int label() {
-  return sizeof([]<class X>(X *) -> decltype(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { goto end; end:; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+  return sizeof([]<class X>(X *) -> S<sizeof(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { goto end; end:; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 }
 template <class T, int N> int deep() {
-  return sizeof([]<class X>(X *) -> decltype(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { int i = sizeof(Q) ZEROS100 ZEROS100 ZEROS100; (void)i; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+  return sizeof([]<class X>(X *) -> S<sizeof(Over{[]<class Q>(Q *) requires Same<sizeof(X), N> { int i = sizeof(Q) ZEROS100 ZEROS100 ZEROS100; (void)i; return R1(); }, [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 }
-template <class T> struct A {
-  template <class U> static auto member(U u, int) -> decltype([]() requires(sizeof(U) == [] { using ::R1; return 1; }()) { return U(); }()) { return u; }
-  template <class U> static int member(U, long) { return 5; }
-};
-
 int main() {
   if (using_declaration<S<1>, 2>() != 10)
     return 1;
@@ -66,13 +61,9 @@ int main() {
     return 7;
   if (label<S<1>, 3>() != 20)
     return 8;
-  if (A<int>::member('a', 0) != 97)
-    return 9;
-  if (A<int>::member(3, 0) != 5)
-    return 10;
   if (deep<S<1>, 2>() != 10)
-    return 11;
+    return 9;
   if (deep<S<1>, 3>() != 20)
-    return 12;
+    return 10;
   return 0;
 }

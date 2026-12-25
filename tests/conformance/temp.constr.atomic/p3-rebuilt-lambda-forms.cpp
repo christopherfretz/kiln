@@ -21,6 +21,9 @@ template <int N> struct Z {
 };
 template <class P> concept Has = requires(P p) { p->size; };
 
+template <int N> struct Size {
+  char c[N];
+};
 template <class... L> struct Over : L... {
   using L::operator()...;
 };
@@ -37,7 +40,7 @@ template <class T> struct Member {
 static_assert(Member<S>().n == 7);
 
 // The trailing return type, a default argument, the body, a requires-clause.
-template <class T> constexpr int trailing = sizeof([]<class X>(X *) -> decltype([](auto *q) requires Has<decltype(q)> { return R1(); }((X *)nullptr)) { return {}; }((T *)nullptr));
+template <class T> constexpr int trailing = sizeof([]<class X>(X *) -> Size<sizeof([](auto *q) requires Has<decltype(q)> { return R1(); }((X *)nullptr))> { return {}; }((T *)nullptr));
 static_assert(trailing<S> == 10);
 template <class T> constexpr int arg = []<class X>(X *, int i = sizeof([](auto *q) requires Has<decltype(q)> { return R1(); }((X *)nullptr))) { return i; }((T *)nullptr);
 static_assert(arg<S> == 10);
@@ -47,7 +50,7 @@ template <class T> constexpr int clause = []<class X>(X *) requires(sizeof([](au
 static_assert(clause<S> == 7);
 
 // A false constraint leaves the other overload.
-template <class T> constexpr int chosen = sizeof([]<class X>(X *) -> decltype(Over{[](auto *q) requires Has<decltype(q)> { return R1(); }, [](const void *) { return R2(); }}((X *)nullptr)) { return {}; }((T *)nullptr));
+template <class T> constexpr int chosen = sizeof([]<class X>(X *) -> Size<sizeof(Over{[](auto *q) requires Has<decltype(q)> { return R1(); }, [](const void *) { return R2(); }}((X *)nullptr))> { return {}; }((T *)nullptr));
 static_assert(chosen<S> == 10);
 static_assert(chosen<N> == 20);
 

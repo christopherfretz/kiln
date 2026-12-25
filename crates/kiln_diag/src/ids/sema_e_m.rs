@@ -358,8 +358,6 @@ sema_keyword_wrong_decl_type = Error (2) "{0} only applies to {1}";
 sema_lambda_capture_anonymous_var = Error (0) "unnamed variable cannot be implicitly captured in a lambda expression";
 sema_lambda_capture_default_arg = Error (0) "lambda expression in default argument cannot capture any entity";
 sema_lambda_capture_default_non_local = Error (0) "non-local lambda expression cannot have a capture-default";
-// Kiln only (spec/sema-lambda.md §9): each use has a closure type of its own.
-sema_lambda_default_arg_per_use = Error (0) "calling a lambda in a default template argument of a member template is not supported when it names a template parameter of that template";
 sema_lambda_impcap = Error (1) "variable '{0}' cannot be implicitly captured in a lambda with no capture-default specified";
 sema_lambda_in_constant_expression = Error (0) "a lambda expression may not appear inside of a constant expression";
 // C++17 [expr.prim.lambda]/2 (clang `err_lambda_in_invalid_context`): a

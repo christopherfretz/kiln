@@ -16,11 +16,12 @@
 //! template parameters are implicit in it (WP-883).
 //! Only what it cannot see answers `None` and keeps the whole mapping
 //! (two atoms then compare as before, never more loosely): a local class
-//! declared outside the walk, a type an unresolved using-declaration
-//! names, nesting deeper than [`MAX_DEPTH`] and a parameter index past 64.
+//! declared outside the walk, an unresolved using-declaration, a
+//! declaration kind a body cannot be seen through (a friend, a
+//! using-declaration), and a parameter index past 64.
 
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::{DeclKind, FriendTarget};
+use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{ExprDeps, ExprKind, OffsetofComponent, TypeidOperand};
 
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -63,8 +64,6 @@ struct Used {
     /// level too) inside what is walked: the parameters at its depth and
     /// deeper are declared there.
     inner_head: Option<u16>,
-    /// The outermost lambda's own constraints are left out.
-    skip_constraints: bool,
     /// The lambdas walked (each once: its closure type may recur).
     lambdas: Vec<LambdaId>,
     /// The local classes and enumerations whose declarations were walked,
@@ -732,7 +731,6 @@ impl Sema<'_, '_> {
         u.lambdas.push(l);
         let d = depth + 1;
         let data = self.ast.exprs.lambdas.get(l);
-        let constraints = depth > 0 || !u.skip_constraints;
         if let Some(inits) = data.inits {
             for e in self.ast.lists.iter::<ExprId>(inits) {
                 self.used_in_expr(e, u, d)?;
@@ -749,22 +747,18 @@ impl Sema<'_, '_> {
         if let Some(op) = data.call_op {
             let template = self.ast.described_template(op);
             // The constraints of a rebuilt call operator are the original's.
-            let rebuilt = constraints
-                && u.want == Want::Depths
+            let rebuilt = u.want == Want::Depths
                 && self.used_in_rebuilt_constraints(template.unwrap_or(op), u, d)?;
             if let Some(t) = template {
                 let params = self.ast.template_info(t)?.params;
-                self.used_in_template_params(params, constraints && !rebuilt, u, d)?;
+                self.used_in_template_params(params, !rebuilt, u, d)?;
             }
             if let Some(f) = self.ast.decls.function(op) {
                 for p in self.ast.lists.iter::<DeclId>(f.params) {
                     self.used_in_local_decl(p, u, d)?;
                 }
             }
-            if constraints
-                && !rebuilt
-                && let Some(&r) = self.ast.templates.trailing_requires.get(op)
-            {
+            if !rebuilt && let Some(&r) = self.ast.templates.trailing_requires.get(op) {
                 self.used_in_expr(r, u, d)?;
             }
         }
@@ -780,62 +774,18 @@ impl Sema<'_, '_> {
     }
 
     /// The depths of the parameters declared outside lambda `l` that it
-    /// names (without its own constraints unless `constraints`), one bit
-    /// per depth; `None` when the walk cannot tell.
-    pub(crate) fn lambda_outer_depths(&self, l: LambdaId, constraints: bool) -> Option<u64> {
-        let mut u = Used { want: Want::Depths, skip_constraints: !constraints, ..Used::default() };
+    /// names, one bit per depth; `None` when the walk cannot tell.
+    pub(crate) fn lambda_outer_depths(&self, l: LambdaId) -> Option<u64> {
+        let mut u = Used { want: Want::Depths, ..Used::default() };
         self.used_in_lambda(l, &mut u, 0)?;
         Some(u.outer_depths())
     }
 
-    /// The depths of the parameters declared outside lambda `l` that its
-    /// own constraints name, one bit per depth; `None` when the walk cannot
-    /// tell.
-    pub(crate) fn lambda_constraint_depths(&self, l: LambdaId) -> Option<u64> {
+    /// Lambda `l` and the lambdas in it; `None` when the walk cannot tell.
+    pub(crate) fn lambdas_in(&self, l: LambdaId) -> Option<Vec<LambdaId>> {
         let mut u = Used { want: Want::Depths, ..Used::default() };
-        let Some(op) = self.ast.exprs.lambdas.get(l).call_op else { return Some(0) };
-        let template = self.ast.described_template(op);
-        if let Some(t) = template {
-            u.enter_head(self.ast.templates.param_list(self.ast.template_info(t)?.params).depth);
-        }
-        if !self.used_in_rebuilt_constraints(template.unwrap_or(op), &mut u, 0)? {
-            if let Some(t) = template {
-                for c in self.associated_constraints(t) {
-                    self.used_in_expr(c, &mut u, 0)?;
-                }
-            } else if let Some(&r) = self.ast.templates.trailing_requires.get(op) {
-                self.used_in_expr(r, &mut u, 0)?;
-            }
-        }
-        Some(u.outer_depths())
-    }
-
-    /// The lambdas in template argument `a`, or in lambda `l` and itself;
-    /// `None` when the walk cannot tell.
-    pub(crate) fn lambdas_in(
-        &self,
-        a: Option<TemplateArg>,
-        l: Option<LambdaId>,
-    ) -> Option<Vec<LambdaId>> {
-        let mut u = Used { want: Want::Depths, ..Used::default() };
-        if let Some(a) = a {
-            self.used_in_arg(a, &mut u, 0)?;
-        }
-        if let Some(l) = l {
-            self.used_in_lambda(l, &mut u, 0)?;
-        }
+        self.used_in_lambda(l, &mut u, 0)?;
         Some(u.lambdas)
-    }
-
-    /// Whether `e` names a template parameter at depth `level` or deeper
-    /// that is declared outside `e` (not one of a generic lambda or an
-    /// expansion statement in `e`). `false` when the walk cannot tell: the
-    /// caller then checks the constraint, and one that does name such a
-    /// parameter stops with an internal error, where `true` would leave a
-    /// false constraint unchecked.
-    pub(crate) fn names_level_past(&self, e: ExprId, level: usize) -> bool {
-        let mut u = Used { want: Want::Depths, ..Used::default() };
-        self.used_in_expr(e, &mut u, 0).is_some() && level < 64 && u.outer_depths() >> level != 0
     }
 
     /// [`Want::Depths`] of the constraints of `d`, a function or template
@@ -911,9 +861,7 @@ impl Sema<'_, '_> {
     /// typedef's type, a static assertion, a local enumeration's
     /// enumerators, a local class's bases and members (a member
     /// function's type, parameters, requires-clause, ctor-initializers
-    /// and body), a using-declaration's qualifier, a using-enum's
-    /// enumeration, a friend's type. A kind not listed answers `None`.
-    #[allow(clippy::too_many_lines, reason = "one arm per declaration kind")]
+    /// and body). A kind not listed answers `None`.
     fn used_in_local_decl(&self, v: DeclId, u: &mut Used, depth: u32) -> Option<()> {
         if depth > MAX_DEPTH {
             return None;
@@ -1007,30 +955,10 @@ impl Sema<'_, '_> {
                     None => Some(()),
                 }
             }
-            // A using-declaration names what its qualifier names (its
-            // shadows are found through it).
-            DeclKind::Using
-            | DeclKind::UnresolvedUsingValue
-            | DeclKind::UnresolvedUsingTypename => {
-                self.used_in_nns(self.ast.using_qualifier(v)?, u, d)
-            }
-            DeclKind::UsingEnum => {
-                if let Some(q) = self.ast.decl_qualifier(v) {
-                    self.used_in_nns(q, u, d)?;
-                }
-                self.used_in_tag(self.ast.using_target(v)?, u, d)
-            }
-            DeclKind::Friend => match decls.friend_target(v) {
-                FriendTarget::Type { ty, .. } => self.used_in_type(ty, u, d),
-                FriendTarget::Decl(f) => self.used_in_type(decls.get(f).ty()?, u, d),
-            },
             DeclKind::Empty
             | DeclKind::AccessSpec
             | DeclKind::IndirectField
             | DeclKind::UsingDirective
-            | DeclKind::UsingShadow
-            | DeclKind::ConstructorUsingShadow
-            | DeclKind::Label
             | DeclKind::NamespaceAlias => Some(()),
             _ => None,
         }

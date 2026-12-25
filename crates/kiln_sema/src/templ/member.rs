@@ -18,7 +18,7 @@ use crate::decl::TagUse;
 use crate::declspec::DeclaratorContext;
 use crate::scope::{Ns, Scope, ScopeKind};
 use crate::templ::HeadBuild;
-use crate::templ::subst::{DeclOrPack, LambdaRoot, SubstFail, SubstResult, Substituter};
+use crate::templ::subst::{DeclOrPack, SubstFail, SubstResult, Substituter};
 
 impl Substituter<'_, '_, '_> {
     /// Redeclares member template `t` of the pattern class in the
@@ -28,9 +28,8 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn member_template(&mut self, t: DeclId) -> SubstResult<DeclId> {
         let Some(info) = self.sema.ast.template_info(t).copied() else { return Err(SubstFail) };
         let Some(pattern) = info.pattern else { return Err(SubstFail) };
-        let r = self.with_open_member_template(|s| {
-            s.open_substituted_head(info.params).map(|()| s.member_template_pattern(pattern))
-        })?;
+        self.open_substituted_head(info.params)?;
+        let r = self.with_own_levels(|s| s.member_template_pattern(pattern));
         self.sema.act_on_finish_template_decl();
         self.sema.templ.cur = None;
         let d = r?;
@@ -43,15 +42,6 @@ impl Substituter<'_, '_, '_> {
             return Ok(x);
         }
         Err(SubstFail)
-    }
-
-    /// Runs `f`, which substitutes the head and the declarator of a member
-    /// or friend template (`TemplState::open_member_templates`).
-    fn with_open_member_template<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        self.sema.templ.open_member_templates += 1;
-        let r = f(self);
-        self.sema.templ.open_member_templates -= 1;
-        r
     }
 
     /// Redeclares a class-scope explicit specialization of a member
@@ -259,7 +249,7 @@ impl Substituter<'_, '_, '_> {
     /// original partial's definition, recorded as its pattern, with the
     /// enclosing arguments as the outer levels (§4.6).
     pub(crate) fn member_partial_spec(&mut self, m: DeclId) -> SubstResult<()> {
-        self.with_open_member_template(|s| s.redeclare_partial_spec(m))
+        self.with_own_levels(|s| s.redeclare_partial_spec(m))
     }
 
     fn redeclare_partial_spec(&mut self, m: DeclId) -> SubstResult<()> {
@@ -477,7 +467,7 @@ impl Substituter<'_, '_, '_> {
     ) -> SubstResult<DeclId> {
         let Some(info) = self.sema.ast.template_info(t).copied() else { return Err(SubstFail) };
         let Some(pattern) = info.pattern else { return Err(SubstFail) };
-        let list = self.with_open_member_template(|s| s.param_list(info.params))?;
+        let list = self.param_list(info.params)?;
         let l = *self.sema.ast.templates.param_list(list);
         let params: Vec<DeclId> = self.sema.ast.lists.iter::<DeclId>(l.params).collect();
         self.sema.templ.heads.push(HeadBuild {
@@ -522,9 +512,8 @@ impl Substituter<'_, '_, '_> {
         let saved_pending = std::mem::replace(&mut self.sema.pending_friend_cmp, pending);
         let saved_apart = std::mem::replace(&mut self.sema.friend_template_apart, apart);
         let saved = std::mem::replace(&mut self.sema.instantiating_friend_template, true);
-        let r = self.with_open_member_template(|s| {
-            s.function_decl(pattern, DeclaratorContext::Member, Some(loc))
-        });
+        let r = self
+            .with_own_levels(|s| s.function_decl(pattern, DeclaratorContext::Member, Some(loc)));
         self.sema.instantiating_friend_template = saved;
         self.sema.friend_cmp_constraints = saved_cmp;
         self.sema.pending_friend_cmp = saved_pending;
@@ -600,12 +589,7 @@ impl Substituter<'_, '_, '_> {
     fn member_template_pattern(&mut self, p: DeclId) -> SubstResult<DeclId> {
         match self.sema.kind_of(p) {
             DeclKind::CXXRecord => self.member_class_decl(p),
-            DeclKind::TypeAlias | DeclKind::Typedef => {
-                let ty = std::mem::replace(&mut self.member_pattern_type, true);
-                let r = self.typedef_decl(p);
-                self.member_pattern_type = ty;
-                r
-            }
+            DeclKind::TypeAlias | DeclKind::Typedef => self.typedef_decl(p),
             DeclKind::Var => self.member_var_template_pattern(p),
             k if k.payload() == kiln_ast::decl::PayloadClass::Function => {
                 self.function_decl(p, DeclaratorContext::Member, None)
@@ -684,10 +668,7 @@ impl Substituter<'_, '_, '_> {
         let t = self.decl_ty(p);
         // At its own written occurrence (§5.8).
         let scope = self.decl_written_scope(p, loc);
-        let member = std::mem::replace(&mut self.member_pattern_type, true);
-        let ty = self.with_written_scope(scope, |s| s.ty(t, loc));
-        self.member_pattern_type = member;
-        let ty = ty?;
+        let ty = self.with_written_scope(scope, |s| s.ty(t, loc))?;
         let var_place = self.sema.decl_type_performer(p);
         let mut ds = self.pattern_declspec(p, ty);
         ds.inline = None;
@@ -777,7 +758,7 @@ impl Substituter<'_, '_, '_> {
         let old: Vec<DeclId> = self.sema.ast.lists.iter::<DeclId>(l.params).collect();
         let mut new = Vec::with_capacity(old.len());
         for p in old {
-            new.push(self.subst_template_parm(p, depth, true)?);
+            new.push(self.with_own_levels(|s| s.subst_template_parm(p, depth, true))?);
         }
         Ok(self.sema.builder().template_param_list(
             l.template_loc,
@@ -815,11 +796,8 @@ impl Substituter<'_, '_, '_> {
                 let t = self.decl_ty(p);
                 // Its type is written in its parameter declaration (spec/sema-templates.md §5.8).
                 let scope = self.sema.nttp_written_scope(p, None, n.loc());
-                let member = !self.sema.kind_of(self.sema.ctx).is_function();
-                let member = std::mem::replace(&mut self.member_pattern_type, member);
-                let ty = self.with_written_scope(scope, |s| s.nttp_param_ty(t, pi.pack, n.loc()));
-                self.member_pattern_type = member;
-                let (ty, expanded) = ty?;
+                let (ty, expanded) =
+                    self.with_written_scope(scope, |s| s.nttp_param_ty(t, pi.pack, n.loc()))?;
                 let np =
                     self.sema.builder().non_type_template_parm(h, ty, depth, pi.index, pi.pack);
                 self.sema.ast.templates.set_instantiated_from(np, p);
@@ -859,9 +837,6 @@ impl Substituter<'_, '_, '_> {
             // In the member template's head: its parameters are open,
             // so a closure type created here is dependent.
             let head = std::mem::replace(&mut self.sema.templ.member_head_default, true);
-            if !head {
-                self.sema.templ.member_head_lambdas = self.sema.lambdas.len();
-            }
             self.sema.ast.templates.dependent_depth += 1;
             // Written after the parameter's name (spec/sema-templates.md
             // §5.8), from its `=` when that was recorded.
@@ -870,21 +845,7 @@ impl Substituter<'_, '_, '_> {
                 bound: from,
                 ..crate::templ::written::WrittenScope::after(n.loc())
             };
-            let root = self.lambda_root;
-            if root.is_none() || !self.sema.kind_of(self.sema.ctx).is_function() {
-                self.lambda_root = Some(LambdaRoot::Default(a));
-            }
-            let integral = std::mem::replace(
-                &mut self.integral_default,
-                n.kind() == DeclKind::NonTypeTemplateParm
-                    && self.sema.ast.decls.get(np).ty().is_some_and(|t| {
-                        let ty = &self.sema.ast.types;
-                        ty.is_integral(t) || ty.as_enum(t).is_some()
-                    }),
-            );
             let a = self.with_written_scope(scope, |s| s.template_arg(a, n.loc()));
-            self.integral_default = integral;
-            self.lambda_root = root;
             self.sema.ast.templates.dependent_depth -= 1;
             self.sema.templ.member_head_default = head;
             self.sema.act_on_end_template_param_default(saved);

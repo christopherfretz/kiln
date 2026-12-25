@@ -12,19 +12,19 @@ template <int N> struct S {
   using next = S<N + 1>;
 };
 template <class T> int one() {
-  return sizeof([]<class X>(X *p) -> decltype([]<class Q>(Q *) requires(sizeof(*p) == 2) { return S<10>(); }((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+  return sizeof([]<class X>(X *p) -> S<sizeof([]<class Q>(Q *) requires(sizeof(*p) == 2) { return S<10>(); }((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 }
 template <class T> int fold() {
-  return sizeof([]<class... X>(X *...p) -> decltype([]<class Q>(Q *) requires((sizeof(*p) + ...) == 5 && sizeof...(p) == 2) { return S<10>(); }((T *)nullptr)) { return {}; }((typename T::next *)nullptr, (S<3> *)nullptr));
+  return sizeof([]<class... X>(X *...p) -> S<sizeof([]<class Q>(Q *) requires((sizeof(*p) + ...) == 5 && sizeof...(p) == 2) { return S<10>(); }((T *)nullptr))> { return {}; }((typename T::next *)nullptr, (S<3> *)nullptr));
 }
 template <class T> int types() {
-  return sizeof([]<class... X>(X *...) -> decltype([]<class Q>(Q *) requires((sizeof(X) + ...) == 5 && sizeof...(X) == 2) { return S<10>(); }((T *)nullptr)) { return {}; }((typename T::next *)nullptr, (S<3> *)nullptr));
+  return sizeof([]<class... X>(X *...) -> S<sizeof([]<class Q>(Q *) requires((sizeof(X) + ...) == 5 && sizeof...(X) == 2) { return S<10>(); }((T *)nullptr))> { return {}; }((typename T::next *)nullptr, (S<3> *)nullptr));
 }
 template <class T> int length() {
-  return sizeof([]<class... X>(X *...p) -> decltype([]<class Q>(Q *) requires(sizeof...(p) == 2) { return S<sizeof...(p) * 5>(); }((T *)nullptr)) { return {}; }((typename T::next *)nullptr, (S<3> *)nullptr));
+  return sizeof([]<class... X>(X *...p) -> S<sizeof([]<class Q>(Q *) requires(sizeof...(p) == 2) { return S<sizeof...(p) * 5>(); }((T *)nullptr))> { return {}; }((typename T::next *)nullptr, (S<3> *)nullptr));
 }
 template <class T> int body() {
-  return sizeof([]<class... X>(X *...p) -> decltype([]<class Q>(Q *) { return S<sizeof...(p) * 5>(); }((T *)nullptr)) { return {}; }((typename T::next *)nullptr, (S<3> *)nullptr));
+  return sizeof([]<class... X>(X *...p) -> S<sizeof([]<class Q>(Q *) { return S<sizeof...(p) * 5>(); }((T *)nullptr))> { return {}; }((typename T::next *)nullptr, (S<3> *)nullptr));
 }
 template <class T> bool exception() {
   return noexcept([]<class... X>(X *...p) noexcept(sizeof([](auto) requires(sizeof...(p) == 2 && (sizeof(*p) + ...) == 5) { return 1; }(0)) != 0) {}((typename T::next *)nullptr, (S<3> *)nullptr));

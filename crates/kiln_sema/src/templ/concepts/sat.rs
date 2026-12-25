@@ -141,20 +141,12 @@ impl Sema<'_, '_> {
         // A redeclared member template: the pattern's constraints with
         // the specialization's levels outside the template's own.
         let remapped;
-        let (levels, remapped_member) = if let Some((pattern, outer)) =
+        let (levels, remapped_member) = if let Some((_, outer)) =
             self.inst.concepts.member_constraints.get(&tmpl)
             && self.ast.template_info(tmpl).is_some()
             && let Some(own) = levels.levels.last()
         {
             let mut m = outer.clone();
-            // A level between the recorded ones and the template's own is
-            // not known yet (retained): the constraints name the template's
-            // parameters at the pattern's depth.
-            if !self.in_shared_member_closure(tmpl) {
-                for _ in m.depth()..usize::from(self.template_param_depth(*pattern)) {
-                    m.push(ArgListId::EMPTY, tmpl, LevelMode::Retain);
-                }
-            }
             m.levels.push(*own);
             remapped = m;
             (&remapped, true)
@@ -248,14 +240,6 @@ impl Sema<'_, '_> {
         }))
     }
 
-    /// Whether `op` is a member of a closure type that serves every use of
-    /// a member template whose parameters its constraints name
-    /// (`ConceptState::shared_member_closures`).
-    fn in_shared_member_closure(&self, op: DeclId) -> bool {
-        let shared = &self.inst.concepts.shared_member_closures;
-        !shared.is_empty() && self.ast.decls.get(op).ctx().is_some_and(|c| shared.contains(&c))
-    }
-
     /// The satisfaction of the trailing requires-clause of non-template
     /// function `f` ([over.match.viable]/3), when `f` is a member of a
     /// class template specialization redeclared from a constrained
@@ -270,30 +254,7 @@ impl Sema<'_, '_> {
             return Some(self.check_constraints(f, &[r], &none, ArgListId::EMPTY, loc));
         }
         let (_, outer) = self.inst.concepts.member_constraints.get(&f)?;
-        // A retained level is one of a member template being redeclared,
-        // or of a pattern (below); past both, its parameter is known to no
-        // later check, and only an atom that names it is left out.
-        let open = self.templ.open_member_templates > 0;
-        let known = MultiLevelArgs {
-            levels: outer
-                .levels
-                .iter()
-                .filter(|l| open || l.mode == LevelMode::Substitute)
-                .copied()
-                .collect(),
-        };
-        if self.levels_dependent(&known) {
-            return None;
-        }
-        // A lambda's in a member template's signature, substituted for the
-        // class alone, may name the member template's parameters, which no
-        // recorded level holds yet: it (and the closure's conversion
-        // function, constrained the same) is checked with them.
-        if self.ast.decls.get(f).ctx().is_some_and(|c| self.ast.closure_lambda(c).is_some())
-            && open
-            && self.names_level_past(r, outer.depth())
-            && !self.in_shared_member_closure(f)
-        {
+        if self.levels_dependent(outer) {
             return None;
         }
         // A function in a dependent context (a member of a local class in
@@ -1183,15 +1144,8 @@ impl Sema<'_, '_> {
         if self.expr_is_value_dependent(x) {
             // Dependent arguments (an enclosing template's parameters are
             // retained): checked again when instantiated, as clang treats
-            // constraints with dependent arguments as satisfied. While no
-            // member template is redeclared nothing checks it again, and a
-            // level `check_constraints` had to add to the recorded ones is
-            // one that is missing. (In a template's definition nothing is
-            // recorded, and `prior_levels` retains the levels around it.)
-            let missing = self.templ.open_member_templates == 0
-                && self.inst.concepts.member_constraints.contains_key(&entity)
-                && levels.levels.iter().any(|l| l.mode == LevelMode::Retain && l.assoc == entity);
-            if self.levels_dependent(levels) && !missing {
+            // constraints with dependent arguments as satisfied.
+            if self.levels_dependent(levels) {
                 return true;
             }
             // Concrete arguments reach every level the atom names (a

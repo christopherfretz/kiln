@@ -329,16 +329,6 @@ impl Sema<'_, '_> {
                 c = p;
                 continue;
             }
-            // The declarator of a generic lambda, substituted once its
-            // closure is complete: outside its body, a lambda there
-            // captures from what is around the closure, as in the pattern.
-            if let Some(l) = self.ast.closure_lambda(c)
-                && !chain.is_empty()
-                && let Some(p) = self.lambda_parent(l)
-            {
-                c = p;
-                continue;
-            }
             // [basic.def.odr]/10: a local class's or enumeration's scope
             // between the variable's and the odr-use (a bit-field width,
             // an enumerator's value, a member's array bound) makes the

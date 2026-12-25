@@ -1104,9 +1104,9 @@ template <class... L> struct Over : L... { using L::operator()...; };
 template <class... L> Over(L...) -> Over<L...>;
 template <int N, int M> concept Same = N == M;
 template <class T, int N> constexpr int size() {
-  return sizeof([]<class X>(X *) -> decltype(Over{
+  return sizeof([]<class X>(X *) -> S<sizeof(Over{
       []<class Q>(Q *) requires Same<sizeof(X), N> { return R1(); },
-      [](const void *) { return R2(); }}((typename X::next *)nullptr)) { return {}; }((typename T::next *)nullptr));
+      [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
 }
 #if V == 1 // what the older build stored
 inline constexpr int k = 20, k3 = 10;

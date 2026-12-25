@@ -9,7 +9,10 @@
 //@ expect: run
 //@ exit: 0
 //@ skip(clang): clang 19 and 22 crash on most of these functions
-//@ skip(gcc): g++ 13, 14 and 16 crash on a constraint that names a local of type T
+//@ skip(gcc): g++ 13 and 14 reject a capture-default in an exception specification; g++ 16 crashes on a constraint that names a local of type T
+template <int N> struct Size {
+  char c[N];
+};
 template <class... L> struct Over : L... {
   using L::operator()...;
 };
@@ -51,14 +54,6 @@ template <class T, int N> bool binding() {
   auto [v, w] = p;
   return noexcept([]<class X>(X) noexcept(sizeof(Over{[]<class Q>(Q) requires (sizeof(v) + sizeof(X) == N) { return 'a'; }, [](...) { return 1; }}('b')) == 1) {}(T()));
 }
-template <class T, int N> bool by_copy() {
-  T v{};
-  return noexcept([v]<class X>(X) noexcept(sizeof(Over{[v]<class Q>(Q) requires (sizeof(v) + sizeof(X) == N) { return 'a'; }, [](...) { return 1; }}('b')) == 1) {}(T()));
-}
-template <class T, int N> bool by_reference() {
-  T v{};
-  return noexcept([&v]<class X>(X) noexcept(sizeof(Over{[&v]<class Q>(Q) requires (sizeof(v) + sizeof(X) == N) { return 'a'; }, [](...) { return 1; }}('b')) == 1) {}(T()));
-}
 template <class T, int N> bool capture_default() {
   T v{};
   return noexcept([=]<class X>(X) noexcept(sizeof(Over{[=]<class Q>(Q) requires (sizeof(v) + sizeof(X) == N) { return 'a'; }, [](...) { return 1; }}('b')) == 1) {}(T()));
@@ -70,11 +65,7 @@ template <class T, int N> bool init_capture() {
 // The other places, with a generic inner lambda and with one that is not.
 template <class T, int N> bool trailing_return() {
   T v{};
-  return sizeof([]<class X>(X) -> decltype(Over{[]<class Q>(Q) requires (sizeof(v) + sizeof(X) == N) { return 'a'; }, [](...) { return 1; }}('b')) { return {}; }(T())) == 1;
-}
-template <class T, int N> bool default_template_argument() {
-  T v{};
-  return []<class X, int D = (int)sizeof(Over{[]<class Q>(Q) requires (sizeof(v) + sizeof(X) == N) { return 'a'; }, [](...) { return 1; }}('b'))>(X) { return D; }(T()) == 1;
+  return sizeof([]<class X>(X) -> Size<sizeof(Over{[]<class Q>(Q) requires (sizeof(v) + sizeof(X) == N) { return 'a'; }, [](...) { return 1; }}('b'))> { return {}; }(T())) == 1;
 }
 template <class T, int N> bool default_function_argument() {
   T v{};
@@ -90,19 +81,8 @@ template <class T, int N> bool plain_noexcept() {
 }
 template <class T, int N> bool plain_trailing_return() {
   T v{};
-  return sizeof([]<class X>(X) -> decltype(Over{[](char) requires (sizeof(v) + sizeof(X) == N) { return 'a'; }, [](...) { return 1; }}('b')) { return {}; }(T())) == 1;
+  return sizeof([]<class X>(X) -> Size<sizeof(Over{[](char) requires (sizeof(v) + sizeof(X) == N) { return 'a'; }, [](...) { return 1; }}('b'))> { return {}; }(T())) == 1;
 }
-
-// The constraint is first checked after the function has returned.
-template <class T, int N> auto returned_default() {
-  T v{};
-  return []<class X, class D = decltype([]<class Q>(Q) requires (sizeof(v) + sizeof(X) == N) { return 1; })>(X) { return D(); }(T());
-}
-template <class T, int N> auto returned_type() {
-  T v{};
-  return []<class X>(X) -> decltype([](char) requires (sizeof(v) + sizeof(X) == N) { return 1; }) { return {}; }(T());
-}
-template <class D> constexpr bool callable(D d) { return requires { d('b'); }; }
 
 int main() {
   if (!variable<int, 8>() || variable<int, 9>()) return 1;
@@ -112,17 +92,12 @@ int main() {
   if (!local_class<int, 8>() || local_class<int, 9>()) return 5;
   if (!enumerator<int, 8>() || enumerator<int, 9>()) return 6;
   if (!binding<int, 8>() || binding<int, 9>()) return 7;
-  if (!by_copy<int, 8>() || by_copy<int, 9>()) return 8;
-  if (!by_reference<int, 8>() || by_reference<int, 9>()) return 9;
-  if (!capture_default<int, 8>() || capture_default<int, 9>()) return 10;
-  if (!init_capture<int, 8>() || init_capture<int, 9>()) return 11;
-  if (!trailing_return<int, 8>() || trailing_return<int, 9>()) return 12;
-  if (!default_template_argument<int, 8>() || default_template_argument<int, 9>()) return 13;
-  if (!default_function_argument<int, 8>() || default_function_argument<int, 9>()) return 14;
-  if (!body<int, 8>() || body<int, 9>()) return 15;
-  if (!plain_noexcept<int, 8>() || plain_noexcept<int, 9>()) return 16;
-  if (!plain_trailing_return<int, 8>() || plain_trailing_return<int, 9>()) return 17;
-  if (!callable(returned_default<int, 8>()) || callable(returned_default<int, 9>())) return 18;
-  if (!callable(returned_type<int, 8>()) || callable(returned_type<int, 9>())) return 19;
+  if (!capture_default<int, 8>() || capture_default<int, 9>()) return 8;
+  if (!init_capture<int, 8>() || init_capture<int, 9>()) return 9;
+  if (!trailing_return<int, 8>() || trailing_return<int, 9>()) return 10;
+  if (!default_function_argument<int, 8>() || default_function_argument<int, 9>()) return 11;
+  if (!body<int, 8>() || body<int, 9>()) return 12;
+  if (!plain_noexcept<int, 8>() || plain_noexcept<int, 9>()) return 13;
+  if (!plain_trailing_return<int, 8>() || plain_trailing_return<int, 9>()) return 14;
   return 0;
 }

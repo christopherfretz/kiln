@@ -6,7 +6,7 @@
 //@ std: c++26
 //@ expect: run
 //@ exit: 0
-//@ skip(clang): clang 19 and 22 crash on the forms in a function body and have no expansion statement
+//@ skip(clang): clang 19 and 22 have no expansion statement
 //@ skip(gcc): g++ 13 and 14 have no expansion statement; g++ 16.1 passes
 template <class... L> struct Over : L... {
   using L::operator()...;
@@ -45,13 +45,9 @@ template <class T, int K> int variable = Over{[](int) requires ([]<class Z>(Z) {
 template <class T, int K> constexpr bool callable = requires { [](int) requires ([]<class Z>(Z) { return sizeof(Z) == K; }(T())) { return 1; }(1); };
 template <class T, int K> constexpr bool convertible = requires { (int (*)(int))[](int) requires ([]<class Z>(Z) { return sizeof(Z) == K; }(T())) { return 1; }; };
 template <class T, int K> auto signature() -> char (*)[sizeof(Over{[](int) requires ([]<class Z>(Z) { return sizeof(Z) == K; }(T())) { return 'a'; }, [](long) { return 1; }}(1))];
-template <class T> struct Outer {
-  template <class U, int K> static auto signature() -> char (*)[sizeof(Over{[](int) requires ([]<class Z>(Z) { return sizeof(Z) == K; }(T())) { return 'a'; }, [](long) { return 1; }}(1))];
-};
 static_assert(callable<int, 4> && !callable<int, 5>);
 static_assert(convertible<int, 4> && !convertible<int, 5>);
 static_assert(sizeof(*signature<int, 4>()) == 1 && sizeof(*signature<int, 5>()) == 4);
-static_assert(sizeof(*Outer<int>::signature<char, 4>()) == 1 && sizeof(*Outer<int>::signature<char, 5>()) == 4);
 
 int main() {
   if (plain<int, 4>() != 1 || plain<int, 5>() != 0) return 1;

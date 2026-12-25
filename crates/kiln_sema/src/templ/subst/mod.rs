@@ -88,12 +88,22 @@ pub(crate) enum OwnFnPart {
     ExcSpec,
 }
 
-/// [`Substituter::lambda_root`]: the outermost generic lambda being
-/// rebuilt, or the default template argument of a member template.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum LambdaRoot {
-    Lambda(kiln_ast::LambdaId),
-    Default(TemplateArg),
+/// [`Substituter::lambda_site`]: where the lambda-expressions rebuilt here
+/// stand.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LambdaSite {
+    /// The outermost generic lambda being rebuilt.
+    pub(crate) root: Option<kiln_ast::LambdaId>,
+    /// A place closures cannot leave: the operand of `sizeof`, `alignof` or
+    /// `noexcept`, or an exception specification, in [`Self::root`] or around
+    /// it.
+    pub(crate) enclosed: bool,
+    /// A place whose lambdas are rebuilt for the levels substituted alone:
+    /// the head of a generic lambda or of a member template, and what else a
+    /// class template's instantiation declares of a member or friend
+    /// template; a lambda taken as final, or a generic one in the body of
+    /// another.
+    pub(crate) own_levels: bool,
 }
 
 /// One substitution (clang's `TemplateInstantiator`, §5.2).
@@ -297,19 +307,9 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// Whether [`Self::enclosing_fns`] have already been expanded into
     /// [`Self::locals`].
     pub(crate) enclosing_locals_seeded: bool,
-    /// What the generic lambdas rebuilt here are rebuilt together with
-    /// (`Substituter::lambda_group`).
-    pub(crate) lambda_root: Option<LambdaRoot>,
-    /// The default template argument being substituted is one of integral
-    /// or enumeration type.
-    pub(crate) integral_default: bool,
-    /// The type of a member alias or variable template, or of a non-type
-    /// parameter of a member template, is being substituted for a class
-    /// template specialization. Its uses substitute what is
-    /// built here, not the original pattern as those of a member function
-    /// template do, so a lambda in it has one closure type for all uses. Also
-    /// set in a lambda of a default template argument that has one.
-    pub(crate) member_pattern_type: bool,
+    /// Where the lambda-expressions rebuilt here stand
+    /// (`Substituter::rebuilt_with_enclosing_lambda`).
+    pub(crate) lambda_site: LambdaSite,
     /// Deepest failing dependent nested-name-specifier component encountered
     /// during the current `nns()` call so the enclosing type or expression can
     /// record bound prefix rows (and, when `mark_unresolved` is true, attribute
@@ -408,9 +408,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             unsubst_range: None,
             enclosing_fns: Vec::new(),
             enclosing_locals_seeded: false,
-            lambda_root: None,
-            integral_default: false,
-            member_pattern_type: false,
+            lambda_site: LambdaSite::default(),
             failed_nns: None,
             subst_expr_nns: None,
             nns_qual_entry: None,

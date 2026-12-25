@@ -248,7 +248,6 @@ impl Sema<'_, '_> {
             return;
         }
         let first = self.ast.first(f);
-        self.check_unnumbered_use(first, loc);
         if self.func.as_ref().is_some_and(|s| self.ast.first(s.decl) == first) {
             // A recursive use from the function's own body: recorded,
             // `USED` stays as it is ([basic.def.odr]/4 still makes it an
