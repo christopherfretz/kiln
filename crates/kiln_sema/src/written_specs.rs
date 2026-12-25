@@ -2164,18 +2164,11 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether the object's class supplied a component of `nns`, the qualifier
-    /// of a member access ([`crate::templ::TemplState::relooked_nns`]).
-    fn is_relooked_qualifier(&self, nns: NnsId) -> bool {
-        !self.templ.relooked_nns.is_empty()
-            && std::iter::successors(Some(nns), |&n| self.ast.types.nns_prefix(n))
-                .any(|n| self.templ.relooked_nns.contains(&n))
-    }
-
     /// The substituter resolved the dependent type or template name of
     /// pattern node `node` (`PatternNode::Type` with §5.8's occurrence of
     /// its name, or `PatternNode::Template`) as naming `entity` (found as
-    /// `found`) after the substituted qualifier `nns` (§18.9.4).
+    /// `found`) after the substituted qualifier `nns` (§18.9.4). `relooked`:
+    /// this access looked `nns` up again in the class of its object.
     pub(crate) fn note_written_spec_node(
         &mut self,
         node: PatternNode,
@@ -2183,6 +2176,7 @@ impl Sema<'_, '_> {
         found: Option<DeclId>,
         nns: Option<NnsId>,
         naming: Option<DeclId>,
+        relooked: bool,
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(node) else {
             let (PatternNode::Type(_, loc) | PatternNode::Template(_, loc)) = node else { return };
@@ -2207,9 +2201,9 @@ impl Sema<'_, '_> {
                 // A name that the definition looked up elsewhere is looked up
                 // in `S` only because the object's class has the qualifier's
                 // first name: the key says so, a constraint's too (WP-6274).
-                if self.records_unresolved_prefix(k)
-                    || nns.is_some_and(|n| self.is_relooked_qualifier(n))
-                {
+                // `TemplState::relooked_nns` does not tell: it holds the
+                // qualifiers of every access of the unit so far.
+                if relooked || self.records_unresolved_prefix(k) {
                     self.note_written_spec_qualifiers(
                         w,
                         RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },

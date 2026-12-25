@@ -15454,8 +15454,14 @@ classification for the supported patterns.
   `tests/conformance/written_refs/spec-destructor-qualifier-template-id.cpp`).
   If a lookup in `W::acme` fails, a key gets a row `(unresolved)` for the name
   that failed, be it the last one, a template-id or a name before the last
-  one, and the rows of the names before it, `acme` first; in a constraint too,
-  where the names of a failed lookup's dependent qualifier are not recorded.
+  one, and the rows of the names before it, `acme` first; in a constraint too.
+  There any other failed lookup leaves the dependent names of its qualifier
+  without a row, and the key without a certificate for it: whether this
+  access looked `acme` up in the object's class decides, not whether another
+  access of the unit did (`Substituter::relooked_name`). The failed row names
+  as `found=` what the name found and could not use: a template without
+  arguments, an incomplete class, a template that does not take the arguments
+  (`tests/conformance/written_refs/spec-destructor-qualifier-unusable-name.cpp`).
   The entries are resolved at the definition (but not a name before the `~`
   that is no type there), so no account of the key misses their rows: without
   them the key would pass as complete and not say that `W::acme` was

@@ -5549,3 +5549,138 @@ static_assert(sizeof(def<Other>(0)) == 1 && Partial<Other>::v == 1);
         }
     }
 }
+
+/// A constraint of `S` whose own qualifier fails has the same key whether or
+/// not `t.N::B::~B()` was looked up in `S` before it, and whether that was in
+/// the unit's text, in a precompiled header's snapshot or in a module file
+/// (WP-6274). `N` stands in `S` itself, so it is the component that the
+/// destructor name found there.
+#[test]
+fn a_constraint_key_does_not_depend_on_an_earlier_destructor_name() {
+    let templates = r"
+template <class T> T dv() noexcept;
+namespace N { struct B {}; }
+struct S {
+  struct N { template <class X> struct W { struct M {}; }; };
+  template <class T> requires (sizeof(typename N::template W<T>::M::type) > 0) static int g(int);
+  template <class T> static char g(...);
+};
+template <class T> concept HasDtor = noexcept(dv<T &>().N::B::~B());
+";
+    let earlier = "static_assert(!HasDtor<S>);\n";
+    // On line 2 in both units: a key's `place=` names it.
+    let uses = "\nstatic_assert(sizeof(S::g<int>(0)) == 1);\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let dir = scratch(&format!("earlier_dtor_name_{}", &level[15..]));
+        let run = |args: &[&str]| {
+            let out = Command::new(kiln_bin())
+                .current_dir(&dir)
+                .args(["--target=aarch64-unknown-linux-gnu", "-std=c++20", level])
+                .arg("-fkiln-written-ref-keys")
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{level} {args:?}\n{stderr}");
+            (String::from_utf8_lossy(&out.stdout).into_owned(), stderr)
+        };
+        let key = |route: &str, args: &[&str], note: &str| {
+            let dump = ["-v", "-fkiln-dump-written-refs", "-fsyntax-only"];
+            let (out, stderr) = run(&[&dump[..], args].concat());
+            assert!(stderr.contains(note), "{level} {route}: not used\n{stderr}");
+            let mut lines: Vec<_> = out
+                .lines()
+                .filter(|l| l.contains(" key=sat:S::g") && !l.contains(" discarded-only="))
+                .map(|l| l.replace("m.cppm:", "h.h:").replace("@m", ""))
+                .collect();
+            lines.sort();
+            lines
+        };
+        fs::write(dir.join("use.cpp"), uses).unwrap();
+        fs::write(dir.join("import.cpp"), format!("import m;{uses}")).unwrap();
+        fs::write(dir.join("h.h"), templates).unwrap();
+        let alone = key("alone", &["-include", "h.h", "use.cpp"], "");
+        let row = |l: &String| l.contains("'M' -> ") && !l.contains(" made=");
+        assert!(!alone.iter().any(row), "{level}\n{alone:#?}");
+        assert!(alone.iter().any(|l| l.contains(" cert=0")), "{level}\n{alone:#?}");
+        fs::write(dir.join("h.h"), format!("{templates}{earlier}")).unwrap();
+        fs::write(
+            dir.join("m.cppm"),
+            format!("export module m; export {{{templates}}}\n{earlier}"),
+        )
+        .unwrap();
+        run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+        for (kind, file) in [("-fkiln-bmi-kind=1", "m1.pcm"), ("-fkiln-bmi-kind=2", "m2.pcm")] {
+            run(&[kind, "--precompile", "m.cppm", "-o", file]);
+        }
+        assert_eq!(key("text", &["-include", "h.h", "use.cpp"], ""), alone, "{level}");
+        let pch = ["-include-pch", "h.pch", "use.cpp"];
+        assert_eq!(key("snapshot", &pch, "matches; restoring it"), alone, "{level}");
+        for module in ["-fmodule-file=m=m1.pcm", "-fmodule-file=m=m2.pcm"] {
+            assert_eq!(key(module, &[module, "import.cpp"], ""), alone, "{level} {module}");
+        }
+    }
+}
+
+/// Two deductions that need the same failed alias: the second attempt finds
+/// the failure on record, and its key agrees with the first (WP-6274).
+#[test]
+fn a_repeated_failure_of_a_destructor_name_does_not_diverge() {
+    let src = r"
+template <class T> T dv() noexcept;
+namespace N { template <class> struct W {}; }
+struct S { struct N {}; };
+template <class T> using AL = decltype(dv<T &>().N::template W<int>::~W<int>());
+template <class T> int f1(AL<T> *);
+template <class T> char f1(...);
+template <class T> int f2(int, AL<T> *);
+template <class T> char f2(...);
+static_assert(sizeof(f1<S>(0)) == 1 && sizeof(f2<S>(0, 0)) == 1);
+";
+    for level in ["22", "19"] {
+        let name = format!("dtor_lookup_repeat_{level}");
+        parse_with_keys_args(&name, src, &[format!("-fclang-compat={level}")], |fe| {
+            let wr = &fe.ast.written_refs;
+            let certified = wr.subst_certified(fe.ast);
+            let mut kinds: Vec<_> = wr
+                .subst_keys()
+                .map(|(id, k)| (k.kind, wr.subst_diverged(id), certified[id.index()]))
+                .collect();
+            kinds.sort_by_key(|k| k.0 as u8);
+            assert_eq!(kinds.len(), 3, "{level} {kinds:?}");
+            assert!(kinds.iter().all(|k| !k.1 && k.2), "{level} {kinds:?}");
+        });
+    }
+}
+
+/// An instantiation that fails for good keeps the rows of the qualifier that the
+/// object's class supplied: `f<S>` names `S::N` and `S::N::W` (WP-6274).
+#[test]
+fn a_hard_failure_of_a_destructor_name_keeps_its_rows() {
+    let src = r"
+template <class T> T dv() noexcept;
+namespace N { template <class> struct W {}; }
+struct S { struct N { template <class> struct W {}; }; };
+template <class T> void f() { dv<T &>().N::template W<int>::~W<int>(); }
+template void f<S>();
+";
+    let dir = scratch("dtor_lookup_hard");
+    fs::write(dir.join("a.cpp"), src).unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let out = Command::new(kiln_bin())
+            .current_dir(&dir)
+            .args(["--target=aarch64-unknown-linux-gnu", "-std=c++20", level])
+            .args(["-fkiln-written-ref-keys", "-fkiln-dump-written-refs", "-fsyntax-only", "a.cpp"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{level}");
+        let dump = String::from_utf8_lossy(&out.stdout);
+        let rows =
+            |s: &str| dump.lines().filter(|l| l.contains(s) && l.contains(" spec=f<S>")).count();
+        let got =
+            [rows("'N' -> S::N@"), rows("nns  'W' -> S::N::W@"), rows("type  'W' -> S::N::W@")];
+        assert_eq!(got, [1, 1, 1], "{level}\n{dump}");
+    }
+}

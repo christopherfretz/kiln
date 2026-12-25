@@ -60,3 +60,8 @@ static_assert(sizeof(middle_default<None>(0)) == 1);
 static_assert(sizeof(in_constraint<Other>(0)) == 1 && !Dtor<Other>);
 static_assert(sizeof(in_return<Other>(0)) == 1 && sizeof(in_default<Other>(0)) == 1);
 static_assert(sizeof(id_return<Other>(0)) == 1 && sizeof(middle_return<Other>(0)) == 1);
+
+// `M` is no type at the definition: it is first looked up as one in `None::N`.
+template <class T> requires (noexcept(dv<T &>().N::M::~B())) int type_constraint(int);
+template <class T> char type_constraint(...);
+static_assert(sizeof(type_constraint<None>(0)) == 1 && sizeof(type_constraint<Other>(0)) == 1);

@@ -1,0 +1,92 @@
+11:20-11:21  type  'T' -> T@11:17 in=dv@11:22
+23:51-23:52  type  'T' -> T@23:17 in=first@23:25
+23:48-23:50  expr  'dv' -> (dependent) in=first@23:25 held def=1+adl
+23:48-23:50  expr  'dv' def=dv@11:22
+23:48-23:50  expr  'dv' -> dv<PrivateB &>@11:22 found=dv@11:22 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+23:48-23:50  expr  'dv' -> dv<PrivateN &>@11:22 found=dv@11:22 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateN>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+23:48-23:50  expr  'dv' -> dv<Template &>@11:22 found=dv@11:22 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Template>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+23:58-23:59  nns  'N' -> N@12:11 in=first@23:25 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+23:58-23:59  nns  'N' -> (unresolved) found=Template::N@17:43 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Template>#signature/e1 failed
+23:58-23:59  nns  'N' -> PrivateB::N@21:25 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 failed
+23:58-23:59  nns  'N' -> PrivateN::N@20:25 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateN>#signature/e1 failed
+23:61-23:62  type  'B' -> N::B@13:8 q=23:58 in=first@23:25 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@13:8)
+23:61-23:62  type  'B' -> PrivateB::N::B@21:36 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 failed
+23:61-23:62  type  'B' -> PrivateN::N::B@20:36 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateN>#signature/e1 failed
+23:65-23:66  type  'B' -> N::B@13:8 q=23:58 tilde=23:64 in=first@23:25 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@13:8)
+23:65-23:66  type  'B' -> PrivateB::N::B@21:36 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 failed
+23:65-23:66  type  'B' -> PrivateN::N::B@20:36 key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateN>#signature/e1 failed
+23:68-23:69  operator  ',' -> (dependent) in=first@23:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+25:52-25:53  type  'T' -> T@25:17 in=middle@25:25
+25:49-25:51  expr  'dv' -> (dependent) in=middle@25:25 held def=1+adl
+25:49-25:51  expr  'dv' def=dv@11:22
+25:49-25:51  expr  'dv' -> dv<Incomplete &>@11:22 found=dv@11:22 key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+25:59-25:60  nns  'N' -> N@12:11 in=middle@25:25 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+25:59-25:60  nns  'N' -> Incomplete::N@18:28 key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 failed
+25:62-25:63  nns  'M' -> N::M@15:11 q=25:59 in=middle@25:25 def-only=dependent-object,base=unknown:qual(N@12:11->N::M@15:11)
+25:62-25:63  nns  'M' -> (unresolved) found=Incomplete::N::M@18:39 key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 naming=Incomplete::N@18:28 failed
+25:65-25:66  type  'B' -> N::M::B@15:22 q=25:62 in=middle@25:25 def-only=dependent-object,base=unknown:qual(N::M@15:11->N::M::B@15:22)
+25:69-25:70  type  'B' -> N::M::B@15:22 q=25:62 tilde=25:68 in=middle@25:25 def-only=dependent-object,base=unknown:qual(N::M@15:11->N::M::B@15:22)
+25:72-25:73  operator  ',' -> (dependent) in=middle@25:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+27:48-27:49  type  'T' -> T@27:17 in=id@27:25
+27:45-27:47  expr  'dv' -> (dependent) in=id@27:25 held def=1+adl
+27:45-27:47  expr  'dv' def=dv@11:22
+27:45-27:47  expr  'dv' -> dv<NoType &>@11:22 found=dv@11:22 key=deduce:id(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><NoType>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+27:55-27:56  nns  'N' -> N@12:11 in=id@27:25 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+27:55-27:56  nns  'N' -> NoType::N@19:24 key=deduce:id(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><NoType>#signature/e1 failed
+27:67-27:68  nns  'W' -> N::W@14:25 q=27:55 in=id@27:25 def-only=dependent-object,base=unknown:qual(N@12:11->N::W@14:25)
+27:76-27:77  type  'W' -> N::W@14:25 q=27:67 tilde=27:75 in=id@27:25
+27:76-27:77  type  'W' -> (unresolved) found=NoType::N::W@19:50 key=deduce:id(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><NoType>#signature/e1 naming=NoType::N@19:24 failed
+27:84-27:85  operator  ',' -> (dependent) in=id@27:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+29:51-29:52  type  'T' -> T@29:17 in=in_id@29:25
+29:48-29:50  expr  'dv' -> (dependent) in=in_id@29:25 held def=1+adl
+29:48-29:50  expr  'dv' def=dv@11:22
+29:48-29:50  expr  'dv' -> dv<NoType &>@11:22 found=dv@11:22 key=deduce:in_id(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><NoType>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+29:58-29:59  nns  'N' -> N@12:11 in=in_id@29:25 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+29:58-29:59  nns  'N' -> NoType::N@19:24 key=deduce:in_id(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><NoType>#signature/e1 failed
+29:70-29:71  nns  'W' -> N::W@14:25 q=29:58 in=in_id@29:25 def-only=dependent-object,base=unknown:qual(N@12:11->N::W@14:25)
+29:70-29:71  nns  'W' -> (unresolved) found=NoType::N::W@19:50 key=deduce:in_id(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><NoType>#signature/e1 naming=NoType::N@19:24 failed
+29:78-29:79  type  'B' -> N::W<int>::B@14:36 q=29:70 in=in_id@29:25
+29:82-29:83  type  'B' -> N::W<int>::B@14:36 q=29:70 tilde=29:81 in=in_id@29:25
+29:85-29:86  operator  ',' -> (dependent) in=in_id@29:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+31:28-31:36  type  'Template' -> Template@17:8 in=static_assert@31:1 routes=ord(::->Template@17:8)
+31:22-31:27  expr  'first' -> first<Template>@24:25 found=first@24:25 in=static_assert@31:1 adl-ns= routes=ord(::->first@24:25)
+31:64-31:74  type  'Incomplete' -> Incomplete@18:8 in=static_assert@31:1 routes=ord(::->Incomplete@18:8)
+31:57-31:63  expr  'middle' -> middle<Incomplete>@26:25 found=middle@26:25 in=static_assert@31:1 adl-ns= routes=ord(::->middle@26:25)
+32:25-32:31  type  'NoType' -> NoType@19:8 in=static_assert@32:1 routes=ord(::->NoType@19:8)
+32:22-32:24  expr  'id' -> id<NoType>@28:25 found=id@28:25 in=static_assert@32:1 adl-ns= routes=ord(::->id@28:25)
+32:58-32:64  type  'NoType' -> NoType@19:8 in=static_assert@32:1 routes=ord(::->NoType@19:8)
+32:52-32:57  expr  'in_id' -> in_id<NoType>@30:25 found=in_id@30:25 in=static_assert@32:1 adl-ns= routes=ord(::->in_id@30:25)
+33:28-33:36  type  'PrivateN' -> PrivateN@20:7 in=static_assert@33:1 routes=ord(::->PrivateN@20:7)
+33:22-33:27  expr  'first' -> first<PrivateN>@24:25 found=first@24:25 in=static_assert@33:1 adl-ns= routes=ord(::->first@24:25)
+33:63-33:71  type  'PrivateB' -> PrivateB@21:8 in=static_assert@33:1 routes=ord(::->PrivateB@21:8)
+33:57-33:62  expr  'first' -> first<PrivateB>@24:25 found=first@24:25 in=static_assert@33:1 adl-ns= routes=ord(::->first@24:25)
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 rows=4 unaccounted=0 failed cert=1
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 fail=sema_access_member at=23:65
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 place=written:expr@33:57
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 discarded-only=candidate:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@23:25 for=written:expr@33:57@33:57
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateN>#signature/e1 rows=4 unaccounted=0 failed cert=1
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateN>#signature/e1 fail=sema_access_member at=23:65
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateN>#signature/e1 place=written:expr@33:22
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateN>#signature/e1 discarded-only=candidate:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@23:25 for=written:expr@33:22@33:22
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Template>#signature/e1 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Template>#signature/e1 fail=sema_template_requires_args at=23:58
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Template>#signature/e1 place=written:expr@31:22
+keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Template>#signature/e1 discarded-only=candidate:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@23:25 for=written:expr@31:22@31:22
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><NoType>#signature/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><NoType>#signature/e1 fail=sema_template_arg_must_be_expr at=27:76
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><NoType>#signature/e1 place=written:expr@32:22
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><NoType>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0>@27:25 for=written:expr@32:22@32:22
+keys  key=deduce:in_id(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><NoType>#signature/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:in_id(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><NoType>#signature/e1 fail=sema_template_arg_must_be_expr at=29:70
+keys  key=deduce:in_id(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><NoType>#signature/e1 place=written:expr@32:52
+keys  key=deduce:in_id(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><NoType>#signature/e1 discarded-only=candidate:in_id(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@29:25 for=written:expr@32:52@32:52
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 fail=sema_incomplete_nested_name_spec at=25:62
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 place=written:expr@31:57
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@25:25 for=written:expr@31:57@31:57
+token-less  31:45  builtin-conversion -> (builtin) in=static_assert@31:1 how=builtin
+token-less  31:83  builtin-conversion -> (builtin) in=static_assert@31:1 how=builtin
+token-less  32:40  builtin-conversion -> (builtin) in=static_assert@32:1 how=builtin
+token-less  32:73  builtin-conversion -> (builtin) in=static_assert@32:1 how=builtin
+token-less  33:45  builtin-conversion -> (builtin) in=static_assert@33:1 how=builtin
+token-less  33:80  builtin-conversion -> (builtin) in=static_assert@33:1 how=builtin

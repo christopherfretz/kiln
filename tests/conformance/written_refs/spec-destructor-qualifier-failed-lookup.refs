@@ -170,6 +170,28 @@
 62:22-62:31  expr  'id_return' -> id_return<Other>@40:25 found=id_return@40:25 in=static_assert@62:1 adl-ns= routes=ord(::->id_return@40:25)
 62:72-62:77  type  'Other' -> Other@19:8 in=static_assert@62:1 routes=ord(::->Other@19:8)
 62:58-62:71  expr  'middle_return' -> middle_return<Other>@48:25 found=middle_return@48:25 in=static_assert@62:1 adl-ns= routes=ord(::->middle_return@48:25)
+65:42-65:43  type  'T' -> T@65:17 in=type_constraint@65:66
+65:39-65:41  expr  'dv' -> (dependent) in=type_constraint@65:66 held def=1+adl
+65:39-65:41  expr  'dv' def=dv@11:22
+65:39-65:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 spec=type_constraint@65:66 adl-ns= routes=ord(::->dv@11:22)
+65:39-65:41  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 spec=type_constraint@65:66 adl-ns= routes=ord(::->dv@11:22)
+65:39-65:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:type_constraint@65:66<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+65:39-65:41  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=sat:type_constraint@65:66<Other> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+65:49-65:50  nns  'N' -> N@13:11 in=type_constraint@65:66 def-only=dependent-object,base=unknown:ord(::->N@13:11)
+65:49-65:50  nns  'N' -> Other::N@20:10 spec=type_constraint@65:66
+65:49-65:50  nns  'N' -> None::N@18:26 key=sat:type_constraint@65:66<None> unsatisfied
+65:49-65:50  nns  'N' -> Other::N@20:10 key=sat:type_constraint@65:66<Other> unsatisfied
+65:52-65:53  type  'M' -> (dependent) q=65:49 in=type_constraint@65:66 def-only=dependent-object,base=unknown:incomplete
+65:52-65:53  type  'M' -> Other::N::M@23:12 spec=type_constraint@65:66
+65:52-65:53  type  'M' -> (unresolved) key=sat:type_constraint@65:66<None> unsatisfied
+65:52-65:53  type  'M' -> Other::N::M@23:12 key=sat:type_constraint@65:66<Other> unsatisfied
+65:56-65:57  type  'B' -> (dependent) q=65:49 tilde=65:55 in=type_constraint@65:66 def-only=dependent-object,base=unknown:incomplete
+65:56-65:57  type  'B' -> Other::N::B@21:12 spec=type_constraint@65:66
+65:56-65:57  type  'B' -> Other::N::B@21:12 key=sat:type_constraint@65:66<Other> unsatisfied
+67:38-67:42  type  'None' -> None@18:8 in=static_assert@67:1 routes=ord(::->None@18:8)
+67:22-67:37  expr  'type_constraint' -> type_constraint<None>@66:25 found=type_constraint@66:25 in=static_assert@67:1 adl-ns= routes=ord(::->type_constraint@66:25)
+67:79-67:84  type  'Other' -> Other@19:8 in=static_assert@67:1 routes=ord(::->Other@19:8)
+67:63-67:78  expr  'type_constraint' -> type_constraint<Other>@66:25 found=type_constraint@66:25 in=static_assert@67:1 adl-ns= routes=ord(::->type_constraint@66:25)
 keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 fail=sema_no_member at=41:68
 keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 place=written:expr@55:22
@@ -244,6 +266,20 @@ keys  key=sat:middle_constraint@45:69<None> place=written:expr@56:22
 keys  key=sat:middle_constraint@45:69<None> made=spec:45:39-45:41 expr 'dv' -> dv<None &>@11:22 found=dv@11:22 spec=middle_constraint@45:69 adl-ns= routes=ord(::->dv@11:22)
 keys  key=sat:middle_constraint@45:69<None> discarded-only=candidate:middle_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~B())))@45:69 for=written:expr@56:22@56:22
 keys  key=sat:middle_constraint@45:69<None> root[0]=failed
+keys  key=sat:type_constraint@65:66<None> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:type_constraint@65:66<None> place=written:expr@67:22
+keys  key=sat:type_constraint@65:66<None> made=spec:65:39-65:41 expr 'dv' -> dv<None &>@11:22 found=dv@11:22 spec=type_constraint@65:66 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:type_constraint@65:66<None> discarded-only=candidate:type_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~N::B())))@65:66 for=written:expr@67:22@67:22
+keys  key=sat:type_constraint@65:66<None> root[0]=failed
+keys  key=sat:type_constraint@65:66<None> unaccounted-silent=65:56 type 'B'
+keys  key=sat:type_constraint@65:66<Other> rows=4 unaccounted=0 unsatisfied cert=1
+keys  key=sat:type_constraint@65:66<Other> place=written:expr@67:63
+keys  key=sat:type_constraint@65:66<Other> made=spec:65:39-65:41 expr 'dv' -> dv<Other &>@11:22 found=dv@11:22 spec=type_constraint@65:66 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:type_constraint@65:66<Other> made=spec:65:49-65:50 nns 'N' -> Other::N@20:10 spec=type_constraint@65:66
+keys  key=sat:type_constraint@65:66<Other> made=spec:65:52-65:53 type 'M' -> Other::N::M@23:12 spec=type_constraint@65:66
+keys  key=sat:type_constraint@65:66<Other> made=spec:65:56-65:57 type 'B' -> Other::N::B@21:12 spec=type_constraint@65:66
+keys  key=sat:type_constraint@65:66<Other> discarded-only=candidate:type_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~N::B())))@65:66 for=written:expr@67:63@67:63
+keys  key=sat:type_constraint@65:66<Other> root[0]=failed
 token-less  52:49  builtin-conversion -> (builtin) in=static_assert@52:1 how=builtin
 token-less  53:45  builtin-conversion -> (builtin) in=static_assert@53:1 how=builtin
 token-less  53:81  builtin-conversion -> (builtin) in=static_assert@53:1 how=builtin
@@ -258,3 +294,5 @@ token-less  61:46  builtin-conversion -> (builtin) in=static_assert@61:1 how=bui
 token-less  61:83  builtin-conversion -> (builtin) in=static_assert@61:1 how=builtin
 token-less  62:46  builtin-conversion -> (builtin) in=static_assert@62:1 how=builtin
 token-less  62:86  builtin-conversion -> (builtin) in=static_assert@62:1 how=builtin
+token-less  67:51  builtin-conversion -> (builtin) in=static_assert@67:1 how=builtin
+token-less  67:93  builtin-conversion -> (builtin) in=static_assert@67:1 how=builtin

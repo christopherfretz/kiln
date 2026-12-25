@@ -3506,7 +3506,7 @@ impl Substituter<'_, '_, '_> {
                 let (_, n) = self.member_nns(nns, base, arrow, root_at, None)?;
                 let t = self.sema.ast.types.dependent_name(keyword, n, name);
                 self.alias_pattern_type(q, loc, t);
-                self.ty(t, loc)
+                self.relooked_ty(t, loc)
             }
             // `Self::template TI<int>` (WP-1192).
             TypeView::DependentTemplateSpecialization { keyword, nns, name, args }
@@ -3521,10 +3521,19 @@ impl Substituter<'_, '_, '_> {
                 let t =
                     self.sema.ast.types.dependent_template_specialization(keyword, n, name, args);
                 self.alias_pattern_type(q, loc, t);
-                self.ty(t, loc)
+                self.relooked_ty(t, loc)
             }
             _ => self.ty(q, loc),
         }
+    }
+
+    /// The type `t`, a name `S::Q` whose `S` this access looked up in the class
+    /// of its object just now ([`Substituter::relooked_name`]).
+    fn relooked_ty(&mut self, t: QualType, loc: Loc) -> SubstResult<QualType> {
+        let saved = self.relooked_name.replace(t.without_quals());
+        let r = self.ty(t, loc);
+        self.relooked_name = saved;
+        r
     }
 
     /// True if specifier `n` starts with a dependent `name::` of a
@@ -3958,7 +3967,7 @@ impl Substituter<'_, '_, '_> {
             let kw = kiln_ast::types::TagKeyword::None;
             let t = self.sema.ast.types.dependent_name(kw, s.1, name);
             self.alias_pattern_type(was, loc, t);
-            return self.ty(t, loc);
+            return self.relooked_ty(t, loc);
         }
         // `p->S::F<A>::~F<A>()`.
         let (_, n) = self.relook_member_component(s, comp, loc).map_err(|stop| {
