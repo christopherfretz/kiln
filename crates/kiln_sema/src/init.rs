@@ -2311,6 +2311,30 @@ impl Sema<'_, '_> {
         e
     }
 
+    /// The elements of `int x = {{1}};` ([dcl.init.list]/3.9 with a nested
+    /// list `inner`): clang warns and initializes from the inner list. An
+    /// instantiation warns again, for it starts from the written list.
+    fn nested_scalar_list(
+        &mut self,
+        ty: QualType,
+        inner: &InitList,
+        entity: Option<Loc>,
+    ) -> Vec<ExprId> {
+        let msg = self.diag(DiagId::sema_many_braces_around_scalar, inner.lbrace);
+        self.emit(msg.per_instantiation());
+        let e = self.init_from_list_at(ty, inner, entity);
+        let list = self.ast.exprs.init_list_inits(e);
+        let mut elements: Vec<ExprId> = self.ast.lists.iter(list).collect();
+        if self.in_template() {
+            // A pattern keeps the inner braces too: `const int &r = {{i}};`
+            // binds to a copy, `{i}` to `i` ([dcl.init.list]/3.9, /3.10).
+            for x in &mut elements {
+                *x = self.builder().braced_element(*x, inner.lbrace, inner.rbrace);
+            }
+        }
+        elements
+    }
+
     fn init_from_list_in(&mut self, ty: QualType, l: &InitList, entity: Option<Loc>) -> ExprId {
         // `__mfp8` is neither scalar nor aggregate: no braces, even around
         // one `__mfp8` (clang `InitListChecker::CheckListElementTypes`,
@@ -2408,25 +2432,7 @@ impl Sema<'_, '_> {
             Some(InitItem { value: InitValue::List(inner), designator })
                 if designator.is_empty() =>
             {
-                // `int x = {{1}};` ([dcl.init.list]/3.9 with a nested
-                // list): clang warns and initializes from the inner list.
-                // Again at each instantiation, which initializes from the
-                // written list.
-                let msg = self.diag(DiagId::sema_many_braces_around_scalar, inner.lbrace);
-                self.emit(msg.per_instantiation());
-                let e = self.init_from_list_at(ty, inner, entity);
-                let list = self.ast.exprs.init_list_inits(e);
-                let elements: Vec<ExprId> = self.ast.lists.iter(list).collect();
-                for x in elements {
-                    // A pattern keeps the inner braces too: `const int &r =
-                    // {{i}};` binds to a copy, `{i}` to `i`
-                    // ([dcl.init.list]/3.9, /3.10).
-                    inits.push(if self.in_template() {
-                        self.builder().braced_element(x, inner.lbrace, inner.rbrace)
-                    } else {
-                        x
-                    });
-                }
+                inits = self.nested_scalar_list(ty, inner, entity);
             }
             _ => {}
         }
