@@ -2830,7 +2830,8 @@ impl Sema<'_, '_> {
         else {
             return None;
         };
-        let extra = args.map(|a| self.placeholder_args_of(a)).unwrap_or_default();
+        let written = args.map(|key| self.written_placeholder_args(t).unwrap_or(key));
+        let extra = written.map(|a| self.placeholder_args_of(a)).unwrap_or_default();
         Some((keyword == kiln_ast::types::AutoKeyword::DecltypeAuto, concept.map(|c| (c, extra))))
     }
 

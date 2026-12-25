@@ -656,7 +656,8 @@ impl Sema<'_, '_> {
                 _ => None,
             }
         });
-        let Some((c, extra)) = found else { return true };
+        let Some((c, key)) = found else { return true };
+        let extra = key.map(|k| self.written_placeholder_args(declared).unwrap_or(k));
         if self.ast.types.is_dependent(deduced) || self.is_error_type(deduced) {
             return true;
         }
@@ -812,7 +813,8 @@ impl Sema<'_, '_> {
                 _ => None,
             }
         });
-        let Some((c, x)) = found else { return true };
+        let Some((c, key)) = found else { return true };
+        let x = self.written_placeholder_args(declared).unwrap_or(key);
         let written = self.placeholder_args_of(x);
         self.type_constraint_args_ok(c, &written, true, arg_locs, auto_at)
     }
@@ -925,7 +927,10 @@ impl Sema<'_, '_> {
     /// The type-constraint arguments of the undeduced placeholder in
     /// `declared` (as [`Sema::placeholder_step`] walks it) as written,
     /// sugar kept.
-    fn written_placeholder_args(&self, declared: QualType) -> Option<kiln_ast::ids::ArgListId> {
+    pub(crate) fn written_placeholder_args(
+        &self,
+        declared: QualType,
+    ) -> Option<kiln_ast::ids::ArgListId> {
         let t = &self.ast.types;
         let mut cur = declared;
         for _ in 0..256 {

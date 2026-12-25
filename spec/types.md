@@ -853,8 +853,15 @@ canonical form of a dependent type must identify *equivalent* types:
   (`Sema::placeholder_args_as_written`). `C<1> auto f(T)` is one template
   when it is written twice, and `C<1> auto f(T)` and `C<2 - 1> auto f(T)`
   are two, which their mangled names tell apart. Clang does the same; GCC
-  takes them for one. A check converts the expression when the type is
-  deduced (`Sema::placeholder_args_of`). In a template-head, two
+  takes them for one. The canonical type holds only the profile, so
+  `Sema::placeholder_args_of` of its list gives the first expression of the
+  unit that has it. A check therefore reads the list of the declared type
+  itself (`Sema::written_placeholder_args`), which holds the expression this
+  placeholder is written with, and converts it when the type is deduced:
+  the errors and rows are at its position, and the `__builtin_LINE()` of
+  `C<__builtin_LINE()> auto v` has the value of its own line (tests
+  `temp.param/p4-type-constraint-argument-repeated*.cpp`,
+  `written_refs/type-constraint-argument-repeated.cpp`). In a template-head, two
   parameters `C<1> auto V` and `C<2 - 1> auto V` are one: their types
   compare as `auto` (`TypeContext::same_auto_but_constraint`, clang's
   `getUnconstrainedType`), and the constraint that each adds to the head
