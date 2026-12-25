@@ -11539,6 +11539,23 @@ fn unit_with_friends_in_its_private_fragment_has_no_image() {
     }
 }
 
+/// A definition that comes later in the importer: the instantiation the unit
+/// requires waits for the importer's end, and no warning says that the
+/// definition is missing, as clang.
+#[test]
+fn early_instantiations_wait_for_a_definition() {
+    let d = scratch("wp6408-wait");
+    std::fs::write(d.join("v.h"), "template <class T> struct V { static int v; };\n").unwrap();
+    let unit = "module;\n#include \"v.h\"\nexport module m;\nexport int in();\nmodule :private;\n\
+                struct A { friend int g(A &) { return 1; } };\nint in() { return V<A>::v; }\n";
+    std::fs::write(d.join("m.cppm"), unit).unwrap();
+    let user = "#include \"v.h\"\nimport m;\ntemplate <class T> int V<T>::v = sizeof(T);\n";
+    std::fs::write(d.join("u.cpp"), user).unwrap();
+    ok(&d, &["--precompile", "m.cppm", "-o", "m.pcm"]);
+    let o = kiln(&d, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+    assert_eq!((o.code, o.stderr.as_str()), (0, ""));
+}
+
 /// The importer makes the instantiations of such a unit before its own text
 /// goes on, so an error in one of them comes first (here one that only the
 /// importer has, with a lower limit; it is fatal and ends the compilation).

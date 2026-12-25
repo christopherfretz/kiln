@@ -92,3 +92,7 @@ int h(F) { return 1; }
 extern "C++" { struct LE; int lg(LE); }
 export extern "C++" { struct LE { friend int lg(LE); }; }
 extern "C++" { int lg(LE) { return 1; } }
+
+// A friend of a class that is not exported: not found, like any other function.
+struct Inner { friend int inner(int); };
+int inner(int) { return 1; }

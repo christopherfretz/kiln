@@ -1,16 +1,15 @@
 // [temp.point]/7: the module's unit requires specializations of templates of the
-// global module that it does not define. The importer defines the templates, and
-// the instantiations wait for its end; they find the friend, as the module's unit
-// required them (WP-6408).
+// global module that it does not define. The importer defines the templates, so it
+// makes these instantiations at its end; they find the friend of the class of the
+// private module fragment, as the module's unit required them, and so does what
+// they require. Another unit has the explicit instantiations ([temp.pre]/10). The
+// importer does not import it: the class is reachable in the module only (WP-6408).
 //@ expect: run
 //@ std: c++20
 //@ module: fcl=Inputs/friend-class-defined-later.cppm
-//@ skip(clang): clang 22 refuses the calls of `g`, and with clang 19 the program does not link
+//@ module: fcl_instances=Inputs/friend-class-defined-later-instances.cppm
 #include "Inputs/friend-class-defined-later.h"
 import fcl;
+#include "Inputs/friend-class-defined-later-definitions.h"
 
-template <class T> int later(T &t) { return g(t); }
-template <class T> int Lazy<T>::f() { return g(static_cast<T &>(make())); }
-template <class T> int Lazy<T>::v = g(static_cast<T &>(make()));
-
-int main() { return in() + later(make()) + Lazy<E>{}.f() + Lazy<E>::v == 6 ? 0 : 1; }
+int main() { return in() == 3 ? 0 : 1; }

@@ -9,14 +9,15 @@
 //@ module: fne:part=Inputs/friend-not-exported-part.cppm
 //@ module: fne=Inputs/friend-not-exported.cppm
 //@ skip(clang): clang 19 finds the functions that were declared first without `export`, clang 19 and 22 the one of the linkage specification; the text is kiln's own
-//@ diag: 22:24 error "'g' is declared in module 'fne' but is not exported: a friend declaration does not export it"
-//@ diag: 23:25 error "'g' is declared in module 'fne' but is not exported: a friend declaration does not export it"
-//@ diag: 24:12 error "'lg' is declared in module 'fne' but is not exported: a friend declaration does not export it"
-//@ diag: 25:13 error "'lg' is declared in module 'fne' but is not exported: a friend declaration does not export it"
-//@ diag: 27:25 error "'h' is declared in module 'fne' but is not exported: a friend declaration does not export it"
-//@ diag: 28:11 error "'lg' is declared in module 'fne' but is not exported: a friend declaration does not export it"
-//@ diag: 28:11 error "no matching function for call to 'lg'"
-//@ diag: 29:12 error "'pg' is declared in module 'fne' but is not exported: a friend declaration does not export it"
+//@ diag: 23:24 error "'g' is declared in module 'fne' but is not exported: a friend declaration does not export it"
+//@ diag: 24:25 error "'g' is declared in module 'fne' but is not exported: a friend declaration does not export it"
+//@ diag: 25:12 error "'lg' is declared in module 'fne' but is not exported: a friend declaration does not export it"
+//@ diag: 26:13 error "'lg' is declared in module 'fne' but is not exported: a friend declaration does not export it"
+//@ diag: 28:25 error "'h' is declared in module 'fne' but is not exported: a friend declaration does not export it"
+//@ diag: 29:11 error "'lg' is declared in module 'fne' but is not exported: a friend declaration does not export it"
+//@ diag: 29:11 error "no matching function for call to 'lg'"
+//@ diag: 30:12 error "'pg' is declared in module 'fne' but is not exported: a friend declaration does not export it"
+//@ diag: 31:12 error "use of undeclared identifier 'inner'"
 import fne;
 int f(plain_first::E pe, friend_first::E fe, LE le, PE qe) {
   int a = plain_first::g(pe);
@@ -27,5 +28,6 @@ int f(plain_first::E pe, friend_first::E fe, LE le, PE qe) {
   int h = friend_first::h(&fe);
   int i = lg(1);
   int j = (pg)(qe);
-  return a + b + c + d + e + h + i + j;
+  int k = (inner)(1);
+  return a + b + c + d + e + h + i + j + k;
 }
