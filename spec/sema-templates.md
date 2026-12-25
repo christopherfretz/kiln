@@ -5347,35 +5347,71 @@ here because the GCC cases reaching them are template tests:
     in `H` is not in `H`. An anonymous union's or struct's member is a
     member of the class that holds the union. `this->m` is unsettled too
     when `m` is found in a base and the class has a dependent base, which
-    can hide it; `m` and `this->Bn::m` are not. A member function is
-    unsettled except a static one named without an object;
+    can hide it; `m` and `this->Bn::m` are not. A non-static member
+    function of any class of the template is unsettled, also of the one that
+    encloses the access and with no object written (`a[f()]->`): the call's
+    type is that of the function `f` names for the object of the
+    instantiation. A static one named through an object, `this->` included,
+    is as well. One named without an object is settled, except through a
+    qualifier whose class is dependent and does not enclose the name
+    (`L::f()` outside the local class `L`);
   - a variable, parameter or binding is unsettled when its declared type is
     dependent, and, where the initializer gives the type (`auto`, a
     deduced class template, `int a[] = { ... }`, a structured binding), when
     the initializer is.
 
   The *exceptions* are the forms whose type does not come from the operand.
-  For them only what is written counts:
+  For them only what is written counts, and a written type counts with the
+  expressions in it (`(__typeof__(h.z))0`, `I()` with `typedef
+  __typeof__(h.z) I`). An alias template counts as the type it names, with
+  those of its arguments that this type names, also through a default
+  argument (`Id<__typeof__(h.z)>` with `template <class U> using Id = U`),
+  and without the others (`Al<__typeof__(h.z)>` with `template <class>
+  using Al = int` is `int`):
   - the type is written: a C-style, functional, `static_cast`,
     `const_cast`, `reinterpret_cast`, `dynamic_cast` or
-    `__builtin_bit_cast` cast, `S{...}`, `S(...)`, a compound literal,
-    `new S`, `__builtin_convertvector`, `__builtin_va_arg`. A placeholder
-    (`auto(e)`, `new auto(e)`, `SP{e}`) or an array bound that the
-    initializer gives is not written, and the operands count;
+    `__builtin_bit_cast` cast, `S{...}`, `S(...)`, `S()`, a compound
+    literal, `new S`, `__builtin_convertvector`, `__builtin_va_arg`. A
+    placeholder (`auto(e)`, `new auto(e)`, `SP{e}`) or an array bound that
+    the initializer gives (`(int[]){e}`) is not written, and the operands
+    count;
   - the type is the operator's: `sizeof`, `alignof`, `noexcept`,
     `offsetof`, `typeid`, `throw`, `delete`, a *requires-expression*, a
     *concept-id*, a type or expression trait, and `!e` for a pointer `e`;
   - the type is one operand's: the selected association of `_Generic` and
     the selected operand of `__builtin_choose_expr` (unsettled also when
-    the controlling type, or the condition's value, is), and the last
-    expression of a statement expression;
+    the controlling type, an association's type, selected or not, or the
+    condition's value is), and the last expression of a statement
+    expression;
   - `e`, `(e)`, `*e`, `+e`, `-e`, `~e`, `++e`, `e++`, `--e`, `e--` and
     `__extension__ e` are as `e`; `a[i]` is as `a`, and unsettled with an
     unsettled `i`, in either order of writing.
 
   Where the *value* of an expression is part of a type (an array bound, a
-  template argument, the condition of `__builtin_choose_expr`), a form of
-  the first two groups counts with its operands (`int[sizeof(h.z)]`).
+  template argument, the condition of `__builtin_choose_expr`), more
+  counts:
+  - a form with a written type counts with the value of its operands
+    (`int[(int)sizeof(h.z)]`), `sizeof` and `alignof` with the type of
+    theirs (`int[sizeof(h.z)]`), the other operators with the value of
+    theirs;
+  - `noexcept(e)` counts only when it is open whether `e` can throw
+    ([expr.unary.noexcept]; clang's `canThrow`). In the evaluated part of
+    `e`: something that throws for certain settles it, whatever else is in
+    `e`. A call, a subscript, an operator, a new- or delete-expression of
+    unsettled type, a functional cast with an unsettled operand (`Q(i)`),
+    a member whose object is unsettled (`h.z`) and the reading of a pointer
+    `p` of type `C *` in `!p` and `p->m` leave it open. A variable alone
+    (`i` with `auto i = h.z`) and an unevaluated operand (`sizeof(h.z)`) do
+    not. For an operand of something unsettled, the conversions, the
+    temporaries and the default arguments that kiln has chosen do not
+    count, since nothing is chosen there yet (`g(i, 0)` with a parameter
+    that a throwing constructor converts `0` to is open); in `new (i) T`
+    it is the allocation function that is not chosen, and that counts as
+    one that throws;
+  - a variable counts with the value of its initializer when it is a
+    reference or a `const` integer or enumerator that is not `volatile`, or
+    `constexpr`; its declared type always counts.
+
   `tests/conformance/basic.lookup.qual.general/` has one row for each form:
   `p3-member-qualifier-unsettled-operand-run.cpp`,
   `p3-member-qualifier-settled-operand-run.cpp` and
@@ -5383,15 +5419,28 @@ here because the GCC cases reaching them are template tests:
   The class of an object is read from the type as written, not from the
   canonical type, in which `C` of `template <int I> struct C` is a `C<I>`
   (`p3-member-qualifier-own-class-parameter-kinds-run.cpp`).
-  Three forms are unsettled here and settled in clang, all kiln's own
-  typing: an unscoped enumerator of a member enumeration, `!p && z` and
-  `!!p * 0` with a pointer `p`, and a written
-  `std::initializer_list<int>{h.z}`, whose written type the tree does not
-  keep.
+  *Known differences*, each a row in docs/status/deviations.md, none of
+  them a closed list. Unsettled here and settled in clang, where the
+  dependence that kiln gives an expression when it is built is larger
+  (WP-6424): an unscoped enumerator of a member enumeration and a variable of
+  its type, `!p && z`, `!!p * 0`, `auto k = !p` with a pointer `p`, a bound
+  `requires { z; }`, `noexcept(this)` or `noexcept(s())` with a static
+  function `s` of the class, and `decltype(K) k` with a static constant `K`.
+  Settled here and unsettled in clang: a bound that `new` reads through an
+  alias (`(new AA{})[0]` with `using AA = int[sizeof(h.z)]`); what
+  `__builtin_offsetof` is written with; `alignof` of a variable with
+  `alignas(sizeof(h.z))`; an index in a designator that gives a bound
+  (`int k[] = {[sizeof(h.z) - 4] = 0}`); an operand declared with
+  `__typeof__(sizeof(h.z))` (`k + 0`); an argument for an alias template
+  with a template template parameter (`Tt<Id, __typeof__(h.z)>`); the type
+  of a lambda's call written in an alias template; and, against clang 19
+  only, an array bound in a parameter of a function type
+  (`int (*k)(int[sizeof(h.z)])`), for which clang 22 agrees with kiln.
 
   In the member functions of `H`, of its nested classes and in their
-  lambdas `H` is the current instantiation, and `p->N::f()` and
-  `h.p->N::f()` are settled. The qualifier of a settled object must find its
+  lambdas `H` is the current instantiation, and the data members in
+  `p->N::f()` and `h.p->N::f()` are settled; its member functions are not
+  (`a[f()]->N::f()`). The qualifier of a settled object must find its
   first name at the definition; that of an unsettled one need not
   (`h.p->A::f()` in a class template that has no `A` and no base). For a
   settled object whose class has a dependent base this is stricter than the

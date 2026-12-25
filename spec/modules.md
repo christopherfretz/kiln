@@ -2835,6 +2835,11 @@ specification" (before WP-1278), or "a declaration the image does not
 carry yet" for the rest. Inside a carried
 body, the expression, statement and local-declaration kinds are those of
 "Bodies" below; any other node falls back with its own reason.
+A new-expression with a placeholder type (`new auto(e)`, `new C(e)` with a
+deduced `C`) falls back too: `ConceptState::new_auto_locs`, which tells its
+type from a written one, is not carried, and the instantiation asks for it
+(WP-6021, spec/sema-templates.md "Settled objects";
+`p3-member-qualifier-new-placeholder-image-run.cpp`).
 
 **Remapping per id space.** This is the "Identity" design, restricted to
 what 2a carries:
