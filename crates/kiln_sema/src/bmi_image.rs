@@ -9175,6 +9175,10 @@ mod tests {
     #[test]
     fn local_shadow_links() {
         type Corrupt = (&'static str, fn(&mut Image));
+        /// The links of the shadow of `using na::v;`.
+        fn set(i: &mut Image, using: u32, named: u32) {
+            i.decls[21].payload = Payload::Shadow { target: 6, using, hidden: NONE, named };
+        }
         // The shadows of function 2 (`f`): 19 of `using na::f;` (18), found
         // through the namespace-scope shadow 11, and 21 of `using na::v;`
         // (20), found through 16. 23 is the shadow of enumerator `a` that
@@ -9218,9 +9222,6 @@ mod tests {
         img.decls[21].payload =
             Payload::Shadow { target: 6, using: NONE, hidden: NONE, named: NONE };
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
-        fn set(i: &mut Image, using: u32, named: u32) {
-            i.decls[21].payload = Payload::Shadow { target: 6, using, hidden: NONE, named };
-        }
         let corrupt: [Corrupt; 21] = [
             ("using: another name of the function", |i| set(i, 18, 16)),
             ("using: itself", |i| set(i, 21, 16)),
