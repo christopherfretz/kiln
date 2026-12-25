@@ -117,8 +117,24 @@ const REQUIREMENTS: [(&str, &str); 7] = [
     ("CONCEPT(C$, sizeof(typename T::x) + sizeof(Inj<T>))", "T"),
 ];
 
+/// In a signature: the parameter in front of the failure was substituted, and
+/// stands in front of it also where a macro writes the failure.
+const SIGNATURES: [(&str, &str); 4] = [
+    ("SZ(typename T::x) + sizeof(Inj<T>)", "Inj"),
+    ("sizeof(BAD) + sizeof(Inj<T>)", "Inj"),
+    ("TWO(typename T::x, Inj<T>)", "T"),
+    ("sizeof(typename T::x) + SZ(Inj<T>)", "Inj"),
+];
+
 fn macros() -> Vec<Form> {
     let mut out = Vec::new();
+    for (operand, at) in SIGNATURES {
+        let program = format!(
+            "template <class T> auto c$(T) -> decltype({operand});
+char c$(...); constexpr int z$ = sizeof(c$(B{{}}));"
+        );
+        out.push((program, "deduce:c$(", vec![(at, OPEN)]));
+    }
     for (operand, at) in MACROS {
         for (program, key) in CONSTRAINTS {
             out.push((program.replace('@', operand), key, vec![(at, OPEN)]));
