@@ -508,12 +508,16 @@ impl Writer<'_, '_, '_> {
                 let Some(s) = types.inst_bound(&a) else {
                     // A written bound that is not instantiation-dependent
                     // (WP-3102): its section when the image can hold it,
-                    // else the value alone, as before (the canonical type
-                    // is the same).
+                    // else the value alone (the canonical type is the
+                    // same), unless an instantiation asks what the bound
+                    // is written with (WP-6021).
                     let elem = self.qref(a.elem)?;
                     let Some(s) = a.size_expr else { return Ok(Some(TyRec::CArray(elem, a.size))) };
                     return Ok(Some(match self.texpr(s) {
                         Ok(e) => TyRec::Ex(ExTy::WrittenArray { elem, size: a.size, e }),
+                        Err(_) if self.s.is_unsettled_bound(s) => {
+                            return Err("an array bound with an operand not known in its template");
+                        }
                         Err(_) => TyRec::CArray(elem, a.size),
                     }));
                 };

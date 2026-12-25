@@ -88,6 +88,15 @@ impl Sema<'_, '_> {
         walk.run()
     }
 
+    /// Whether the value of array bound `e` is unsettled, with every dependent
+    /// class taken for one that is not the current instantiation: then an
+    /// instantiation asks the written bound, and its number is not enough.
+    pub(crate) fn is_unsettled_bound(&self, e: ExprId) -> bool {
+        let mut walk = Walk::new(self, &|_| false);
+        walk.todo.push(Step::Expr(e, Asked::Value));
+        walk.run()
+    }
+
     /// Whether `q` is written with a placeholder (`auto *`, `const auto &`,
     /// `X` for a class template `X`), deduced or not.
     fn is_written_placeholder(&self, mut q: QualType) -> bool {

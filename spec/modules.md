@@ -2840,6 +2840,12 @@ deduced `C`) falls back too: `ConceptState::new_auto_locs`, which tells its
 type from a written one, is not carried, and the instantiation asks for it
 (WP-6021, spec/sema-templates.md "Settled objects";
 `p3-member-qualifier-new-placeholder-image-run.cpp`).
+An array bound whose expression the image cannot carry is written as its
+number, since the canonical type is the same. Where the value of the bound
+is unsettled (`int k[Any<__typeof__(h.z)>]` with a concept `Any`,
+`int k[sizeof(St<__typeof__(h.z)>)]`) an instantiation asks the expression,
+so such an interface falls back: "an array bound with an operand not known
+in its template" (`p3-member-qualifier-written-bound-image-run.cpp`).
 
 **Remapping per id space.** This is the "Identity" design, restricted to
 what 2a carries:
