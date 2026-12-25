@@ -559,7 +559,9 @@ impl<'a> DeclIdentityMove<'a> {
         let to = self.rename.to.len();
         let mut source: Vec<_> = enclosing(ast, ast.enclosing_namespace_by_ctx(u)).collect();
         source.reverse();
+        let leaves = source.get(from).is_none_or(|&ns| self.is_named_by_old_place(u, ns));
         let (first, name, kind) = match self.written_first(u) {
+            Written::Global if leaves => return FirstName::Unknown,
             Written::Global => return FirstName::Same,
             Written::Unreadable => return FirstName::Unknown,
             Written::Name(d) => (d, ast.decls.get(d).name(), LookupKind::Nested),
@@ -582,11 +584,30 @@ impl<'a> DeclIdentityMove<'a> {
         let first = written_entity(ast, first);
         if let Some(&(other, _)) = found.iter().find(|(d, _)| *d != first) {
             FirstName::Other(other)
-        } else if found.iter().any(|&(_, before)| before) {
+        } else if !leaves && found.iter().any(|&(_, before)| before) {
             FirstName::Same
         } else {
             FirstName::Unknown
         }
+    }
+
+    // Whether the qualifier of using-declaration `u` names `source`, the
+    // namespace that is left, or one that has its members too because it is
+    // inline. What moves is not found by that name any more.
+    fn is_named_by_old_place(&self, u: DeclId, source: DeclId) -> bool {
+        let ast = self.ast;
+        let outer = |ns| ast.semantic_parent(ns).map(|p| ast.first(p));
+        let around: Vec<_> = std::iter::successors(Some(ast.first(source)), |&ns| {
+            outer(ns).filter(|_| ast.is_inline_namespace(ns))
+        })
+        .collect();
+        std::iter::successors(ast.decl_qualifier(u), |&nns| ast.types.nns_prefix(nns)).any(|nns| {
+            match ast.types.nns_view(nns) {
+                Nns::Global => around.contains(&ast.first(ast.tu)),
+                Nns::Namespace { ns, .. } => around.contains(&ast.first(ns)),
+                _ => false,
+            }
+        })
     }
 
     fn written_first(&self, u: DeclId) -> Written {
