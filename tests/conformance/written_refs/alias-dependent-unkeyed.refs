@@ -39,3 +39,4 @@ keys  key=alias:Select@33:7<false, type-parameter-0-0, int> rows=1 unaccounted=0
 keys  key=alias:Select@33:7<false, type-parameter-0-0, int> place=written:template@34:31
 keys  key=alias:Select@33:7<false, type-parameter-0-0, int> made=spec:33:45-33:51 template 'Select' -> Choice<false>::Select@29:39 spec=Select@33:7
 keys  key=alias:Select@33:7<false, type-parameter-0-0, int> root[0]=long
+keys  key=alias:Select@33:7<false, type-parameter-0-0, int> reads-class=Choice<false>@25:19 from=explicit

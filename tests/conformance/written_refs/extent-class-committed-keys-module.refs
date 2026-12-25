@@ -188,22 +188,30 @@ keys  key=alias:LO@22:26<L1> place=written:template@37:13
 keys  key=alias:LO@22:26<L1> made=spec:22:43-22:44 expr 'o' -> L1::o@extent_class_committed_keys_mod.cppm:22:65 spec=LO@22:26
 keys  key=alias:LO@22:26<L1> root[0]=IC<long, L1::o>
 keys  key=alias:LO@22:26<L1> unaccounted-misses=1
+keys  key=alias:LO@22:26<L1> reads-class=L1@extent_class_committed_keys_mod.cppm:22:15
+keys  key=alias:LO@22:26<L1> miss-at=22:26 reason=miss-in-class
 keys  key=alias:LO@22:26<LD<n1::Tag>> rows=1 unaccounted=0 cert=1
 keys  key=alias:LO@22:26<LD<n1::Tag>> place=written:template@39:13
 keys  key=alias:LO@22:26<LD<n1::Tag>> made=spec:22:43-22:44 expr 'o' -> LD<n1::Tag>::o@extent_class_committed_keys_mod.cppm:23:78 spec=LO@22:26
 keys  key=alias:LO@22:26<LD<n1::Tag>> root[0]=IC<long, LD<n1::Tag>::o>
+keys  key=alias:LO@22:26<LD<n1::Tag>> reads-class=LD<n1::Tag>@extent_class_committed_keys_mod.cppm:23:34 from=primary
 keys  key=alias:LT@21:26<L1> rows=2 unaccounted=1 cert=0
 keys  key=alias:LT@21:26<L1> place=written:template@36:12
 keys  key=alias:LT@21:26<L1> made=spec:21:43-21:44 nns 't' -> L1::t@extent_class_committed_keys_mod.cppm:22:26 spec=LT@21:26
 keys  key=alias:LT@21:26<L1> made=spec:21:46-21:51 expr 'value' -> IC<long, 1>::value@extent_class_committed_keys_mod.cppm:2:63 spec=LT@21:26
 keys  key=alias:LT@21:26<L1> root[0]=IC<long, L1::t::value>
 keys  key=alias:LT@21:26<L1> unaccounted-misses=1
+keys  key=alias:LT@21:26<L1> reads-class=IC<long, 1>@extent_class_committed_keys_mod.cppm:2:39 from=primary
+keys  key=alias:LT@21:26<L1> reads-class=L1@extent_class_committed_keys_mod.cppm:22:15
+keys  key=alias:LT@21:26<L1> miss-at=21:26 reason=miss-in-class
 keys  key=alias:LT@21:26<LD<n1::Tag>> rows=2 unaccounted=1 cert=0
 keys  key=alias:LT@21:26<LD<n1::Tag>> place=written:template@38:13
 keys  key=alias:LT@21:26<LD<n1::Tag>> made=spec:21:43-21:44 nns 't' -> LD<n1::Tag>::t@extent_class_committed_keys_mod.cppm:23:45 spec=LT@21:26
 keys  key=alias:LT@21:26<LD<n1::Tag>> made=spec:21:46-21:51 expr 'value' -> IC<long, 1>::value@extent_class_committed_keys_mod.cppm:2:63 spec=LT@21:26
 keys  key=alias:LT@21:26<LD<n1::Tag>> root[0]=IC<long, LD<n1::Tag>::t::value>
 keys  key=alias:LT@21:26<LD<n1::Tag>> unaccounted-misses=1
+keys  key=alias:LT@21:26<LD<n1::Tag>> reads-class=IC<long, 1>@extent_class_committed_keys_mod.cppm:2:39 from=primary
+keys  key=alias:LT@21:26<LD<n1::Tag>> reads-class=LD<n1::Tag>@extent_class_committed_keys_mod.cppm:23:34 from=primary
 keys  key=alias:MI@19:26<N> rows=3 unaccounted=1 cert=0
 keys  key=alias:MI@19:26<N> place=written:template@29:13
 keys  key=alias:MI@19:26<N> made=spec:19:42-19:44 nns 'In' -> N::In@extent_class_committed_keys_mod.cppm:14:26 spec=MI@19:26
@@ -211,73 +219,96 @@ keys  key=alias:MI@19:26<N> made=spec:19:46-19:47 nns 't' -> N::In::t@extent_cla
 keys  key=alias:MI@19:26<N> made=spec:19:49-19:50 expr 'v' -> Other::v@extent_class_committed_keys_mod.cppm:7:44 spec=MI@19:26
 keys  key=alias:MI@19:26<N> root[0]=IC<int, N::In::t::v>
 keys  key=alias:MI@19:26<N> unaccounted-misses=1
+keys  key=alias:MI@19:26<N> reads-class=N::In@extent_class_committed_keys_mod.cppm:14:26
+keys  key=alias:MI@19:26<N> reads-class=N@extent_class_committed_keys_mod.cppm:14:15
+keys  key=alias:MI@19:26<N> miss-at=19:26 reason=miss-in-class
 keys  key=alias:MS@18:26<CD<long>> rows=1 unaccounted=0 cert=1
 keys  key=alias:MS@18:26<CD<long>> place=written:template@32:13
 keys  key=alias:MS@18:26<CD<long>> made=spec:18:42-18:43 expr 's' -> CD<long>::s@extent_class_committed_keys_mod.cppm:15:77 spec=MS@18:26
 keys  key=alias:MS@18:26<CD<long>> root[0]=IC<int, CD<long>::s>
+keys  key=alias:MS@18:26<CD<long>> reads-class=CD<long>@extent_class_committed_keys_mod.cppm:15:34 from=primary
 keys  key=alias:MS@18:26<CN<int>> rows=1 unaccounted=1 cert=0
 keys  key=alias:MS@18:26<CN<int>> place=written:template@34:13
 keys  key=alias:MS@18:26<CN<int>> made=spec:18:42-18:43 expr 's' -> CN<int>::s@extent_class_committed_keys_mod.cppm:16:80 spec=MS@18:26
 keys  key=alias:MS@18:26<CN<int>> root[0]=IC<int, CN<int>::s>
 keys  key=alias:MS@18:26<CN<int>> unaccounted-misses=1
+keys  key=alias:MS@18:26<CN<int>> reads-class=CN<int>@extent_class_committed_keys_mod.cppm:16:34 from=primary
+keys  key=alias:MS@18:26<CN<int>> miss-at=18:26 reason=miss-in-class
 keys  key=alias:MS@18:26<N> rows=1 unaccounted=1 cert=0
 keys  key=alias:MS@18:26<N> place=written:template@30:13
 keys  key=alias:MS@18:26<N> made=spec:18:42-18:43 expr 's' -> N::s@extent_class_committed_keys_mod.cppm:14:75 spec=MS@18:26
 keys  key=alias:MS@18:26<N> root[0]=IC<int, N::s>
 keys  key=alias:MS@18:26<N> unaccounted-misses=1
+keys  key=alias:MS@18:26<N> reads-class=N@extent_class_committed_keys_mod.cppm:14:15
+keys  key=alias:MS@18:26<N> miss-at=18:26 reason=miss-in-class
 keys  key=alias:MS@18:26<Y> rows=1 unaccounted=1 cert=0
 keys  key=alias:MS@18:26<Y> place=written:template@24:12
 keys  key=alias:MS@18:26<Y> made=spec:18:42-18:43 expr 's' -> Y::s@extent_class_committed_keys_mod.cppm:12:60 spec=MS@18:26
 keys  key=alias:MS@18:26<Y> root[0]=IC<int, Y::s>
 keys  key=alias:MS@18:26<Y> unaccounted-misses=1
+keys  key=alias:MS@18:26<Y> reads-class=Y@extent_class_committed_keys_mod.cppm:12:15
+keys  key=alias:MS@18:26<Y> miss-at=18:26 reason=miss-in-class
 keys  key=alias:MS@18:26<YC> rows=1 unaccounted=0 cert=1
 keys  key=alias:MS@18:26<YC> place=written:template@27:13
 keys  key=alias:MS@18:26<YC> made=spec:18:42-18:43 expr 's' -> YC::s@extent_class_committed_keys_mod.cppm:13:61 spec=MS@18:26
 keys  key=alias:MS@18:26<YC> root[0]=IC<int, YC::s>
+keys  key=alias:MS@18:26<YC> reads-class=YC@extent_class_committed_keys_mod.cppm:13:15
 keys  key=alias:MT@17:26<CD<long>> rows=2 unaccounted=1 cert=0
 keys  key=alias:MT@17:26<CD<long>> place=written:template@31:13
 keys  key=alias:MT@17:26<CD<long>> made=spec:17:42-17:43 nns 't' -> CD<long>::t@extent_class_committed_keys_mod.cppm:15:45 spec=MT@17:26
 keys  key=alias:MT@17:26<CD<long>> made=spec:17:45-17:46 expr 'v' -> Other::v@extent_class_committed_keys_mod.cppm:7:44 spec=MT@17:26
 keys  key=alias:MT@17:26<CD<long>> root[0]=IC<int, CD<long>::t::v>
 keys  key=alias:MT@17:26<CD<long>> unaccounted-misses=1
+keys  key=alias:MT@17:26<CD<long>> reads-class=CD<long>@extent_class_committed_keys_mod.cppm:15:34 from=primary
 keys  key=alias:MT@17:26<CDC<long>> rows=2 unaccounted=0 cert=1
 keys  key=alias:MT@17:26<CDC<long>> place=written:template@35:14
 keys  key=alias:MT@17:26<CDC<long>> made=spec:17:42-17:43 nns 't' -> CDC<long>::t@extent_class_committed_keys_mod.cppm:17:46 spec=MT@17:26
 keys  key=alias:MT@17:26<CDC<long>> made=spec:17:45-17:46 expr 'v' -> Meta::v@extent_class_committed_keys_mod.cppm:6:43 spec=MT@17:26
 keys  key=alias:MT@17:26<CDC<long>> root[0]=IC<int, CDC<long>::t::v>
+keys  key=alias:MT@17:26<CDC<long>> reads-class=CDC<long>@extent_class_committed_keys_mod.cppm:17:34 from=primary
 keys  key=alias:MT@17:26<CN<int>> rows=2 unaccounted=1 cert=0
 keys  key=alias:MT@17:26<CN<int>> place=written:template@33:13
 keys  key=alias:MT@17:26<CN<int>> made=spec:17:42-17:43 nns 't' -> CN<int>::t@extent_class_committed_keys_mod.cppm:16:45 spec=MT@17:26
 keys  key=alias:MT@17:26<CN<int>> made=spec:17:45-17:46 expr 'v' -> Other::v@extent_class_committed_keys_mod.cppm:7:44 spec=MT@17:26
 keys  key=alias:MT@17:26<CN<int>> root[0]=IC<int, CN<int>::t::v>
 keys  key=alias:MT@17:26<CN<int>> unaccounted-misses=1
+keys  key=alias:MT@17:26<CN<int>> reads-class=CN<int>@extent_class_committed_keys_mod.cppm:16:34 from=primary
+keys  key=alias:MT@17:26<CN<int>> miss-at=17:26 reason=miss-in-class
 keys  key=alias:MT@17:26<N::In> rows=2 unaccounted=1 cert=0
 keys  key=alias:MT@17:26<N::In> place=written:template@28:13
 keys  key=alias:MT@17:26<N::In> made=spec:17:42-17:43 nns 't' -> N::In::t@extent_class_committed_keys_mod.cppm:14:37 spec=MT@17:26
 keys  key=alias:MT@17:26<N::In> made=spec:17:45-17:46 expr 'v' -> Other::v@extent_class_committed_keys_mod.cppm:7:44 spec=MT@17:26
 keys  key=alias:MT@17:26<N::In> root[0]=IC<int, N::In::t::v>
 keys  key=alias:MT@17:26<N::In> unaccounted-misses=1
+keys  key=alias:MT@17:26<N::In> reads-class=N::In@extent_class_committed_keys_mod.cppm:14:26
+keys  key=alias:MT@17:26<N::In> miss-at=17:26 reason=miss-in-class
 keys  key=alias:MT@17:26<Y> rows=2 unaccounted=1 cert=0
 keys  key=alias:MT@17:26<Y> place=written:template@23:12
 keys  key=alias:MT@17:26<Y> made=spec:17:42-17:43 nns 't' -> Y::t@extent_class_committed_keys_mod.cppm:12:25 spec=MT@17:26
 keys  key=alias:MT@17:26<Y> made=spec:17:45-17:46 expr 'v' -> Other::v@extent_class_committed_keys_mod.cppm:7:44 spec=MT@17:26
 keys  key=alias:MT@17:26<Y> root[0]=IC<int, Y::t::v>
 keys  key=alias:MT@17:26<Y> unaccounted-misses=1
+keys  key=alias:MT@17:26<Y> reads-class=Y@extent_class_committed_keys_mod.cppm:12:15
+keys  key=alias:MT@17:26<Y> miss-at=17:26 reason=miss-in-class
 keys  key=alias:MT@17:26<YC> rows=2 unaccounted=0 cert=1
 keys  key=alias:MT@17:26<YC> place=written:template@26:13
 keys  key=alias:MT@17:26<YC> made=spec:17:42-17:43 nns 't' -> YC::t@extent_class_committed_keys_mod.cppm:13:26 spec=MT@17:26
 keys  key=alias:MT@17:26<YC> made=spec:17:45-17:46 expr 'v' -> Meta::v@extent_class_committed_keys_mod.cppm:6:43 spec=MT@17:26
 keys  key=alias:MT@17:26<YC> root[0]=IC<int, YC::t::v>
+keys  key=alias:MT@17:26<YC> reads-class=YC@extent_class_committed_keys_mod.cppm:13:15
 keys  key=alias:MZ@20:26<Y> rows=0 unaccounted=1 cert=0
 keys  key=alias:MZ@20:26<Y> place=written:template@25:12
 keys  key=alias:MZ@20:26<Y> made=tokenless:20:39  builtin-conversion -> (builtin) in=MZ@20:26 spec=MZ@20:26 how=builtin
 keys  key=alias:MZ@20:26<Y> root[0]=IC<int, sizeof(Y)>
 keys  key=alias:MZ@20:26<Y> unaccounted-misses=1
+keys  key=alias:MZ@20:26<Y> reads-class=Y@extent_class_committed_keys_mod.cppm:12:15
+keys  key=alias:MZ@20:26<Y> miss-at=20:26 reason=miss-in-class
 keys  key=alias:NC@extent_class_committed_keys_mod.cppm:11:33<long> rows=1 unaccounted=0 cert=1
 keys  key=alias:NC@extent_class_committed_keys_mod.cppm:11:33<long> place=written:template@extent_class_committed_keys_mod.cppm:13:30
 keys  key=alias:NC@extent_class_committed_keys_mod.cppm:11:33<long> made=spec:extent_class_committed_keys_mod.cppm:11:56-extent_class_committed_keys_mod.cppm:11:60 type 'type' -> TrBC<long>::type@extent_class_committed_keys_mod.cppm:9:47 spec=NC@extent_class_committed_keys_mod.cppm:11:33
 keys  key=alias:NC@extent_class_committed_keys_mod.cppm:11:33<long> place=unplaced reason=class-definition
 keys  key=alias:NC@extent_class_committed_keys_mod.cppm:11:33<long> root[0]=typename TrBC<long>::type
+keys  key=alias:NC@extent_class_committed_keys_mod.cppm:11:33<long> reads-class=TrBC<long>@extent_class_committed_keys_mod.cppm:9:34 from=primary
 keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> place=written:template@extent_class_committed_keys_mod.cppm:12:29
 keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> place=written:template@extent_class_committed_keys_mod.cppm:14:41
@@ -286,6 +317,7 @@ keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> made=spec:ex
 keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> place=unplaced reason=class-definition
 keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> root[0]=typename TrB<long>::type
 keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> unaccounted-misses=1
+keys  key=alias:NX@extent_class_committed_keys_mod.cppm:10:33<long> reads-class=TrB<long>@extent_class_committed_keys_mod.cppm:8:34 from=primary
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 skipped-at=extent_class_committed_keys_mod.cppm:19:57 reason=needs-failed-operand
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 fail=sema_undeclared_var_use at=extent_class_committed_keys_mod.cppm:19:52
@@ -296,6 +328,8 @@ keys  key=partial:Pick@extent_class_committed_keys_mod.cppm:5:37<false, Meta, Ot
 keys  key=partial:Pick@extent_class_committed_keys_mod.cppm:5:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@extent_class_committed_keys_mod.cppm:5:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@extent_class_committed_keys_mod.cppm:5:37<false, Meta, Other> root[2]=Other
+reads-class  in=TrBC<long>::type@extent_class_committed_keys_mod.cppm:9:47 part=declaration class=Pick<true, Meta, Other>@extent_class_committed_keys_mod.cppm:4:52 from=primary
+reads-class  in=ldo@extent_class_committed_keys_mod.cppm:25:23 part=declaration class=LD<n1::Tag>@extent_class_committed_keys_mod.cppm:23:34 from=primary
 token-less  20:39  builtin-conversion -> (builtin) in=MZ@20:26 spec=MZ@20:26 how=builtin
 token-less  40:84  builtin-conversion -> (builtin) in=static_assert@40:1 how=builtin
 token-less  extent_class_committed_keys_mod.cppm:20:40  builtin-conversion -> (builtin) in=p1@extent_class_committed_keys_mod.cppm:20:23 how=builtin

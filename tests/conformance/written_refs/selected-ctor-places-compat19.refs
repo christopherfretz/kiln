@@ -142,6 +142,7 @@ keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@25:48 for=spec-entry:type@58:3 in=Box<M>@57:27@?
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@25:48 for=spec-entry:type@63:3 in=Holder<M>@62:27@?
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M>#default1/e0 reads-class=M@20:8
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 skipped-at=25:50 reason=parameter-only
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 fail=sema_typename_nested_not_found at=25:42
@@ -188,6 +189,7 @@ keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><N>#default1/e0 discarded-only=candidate:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@33:48 for=spec-entry:base@67:39 in=Multi<M, N>@67:31@?
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><N>#default1/e0 discarded-only=candidate:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@33:48 for=spec-entry:type@58:3 in=Box<N>@57:27@?
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><N>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><N>#default1/e0 reads-class=N@28:8
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const N &>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const N &>#default1/e0 skipped-at=33:50 reason=parameter-only
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const N &>#default1/e0 fail=sema_nested_name_spec_non_tag at=33:42
@@ -231,12 +233,41 @@ keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><TmplCtor>#default1/e0 place=written:type@95:3
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><TmplCtor>#default1/e0 discarded-only=candidate:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@44:48 for=written:type@95:3@?
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><TmplCtor>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><TmplCtor>#default1/e0 reads-class=TmplCtor@41:8
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const TmplCtor &>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const TmplCtor &>#default1/e0 skipped-at=44:57 reason=parameter-only
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const TmplCtor &>#default1/e0 fail=sema_nested_name_spec_non_tag at=44:42
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const TmplCtor &>#default1/e0 place=written:type@95:3
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const TmplCtor &>#default1/e0 discarded-only=candidate:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@44:48 for=written:type@95:3@?
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const TmplCtor &>#default1/e0 place=unplaced reason=unrecorded-selection
+reads-class  in=Box<M>::Box@57:27 part=declaration class=M@20:8
+reads-class  in=Box<M>::operator=@57:27 part=declaration class=M@20:8
+reads-class  in=Box<M>::v@58:5 part=declaration class=M@20:8
+reads-class  in=Box<M>::~Box@57:27 part=declaration class=M@20:8
+reads-class  in=Box<M>@57:27 part=declaration class=M@20:8
+reads-class  in=Box<N>::Box@57:27 part=declaration class=N@28:8
+reads-class  in=Box<N>::operator=@57:27 part=declaration class=N@28:8
+reads-class  in=Box<N>::v@58:5 part=declaration class=N@28:8
+reads-class  in=Box<N>::~Box@57:27 part=declaration class=N@28:8
+reads-class  in=Box<N>@57:27 part=declaration class=N@28:8
+reads-class  in=DirectMem::DirectMem@94:8 part=declaration class=TmplCtor@41:8
+reads-class  in=DirectMem::operator=@94:8 part=declaration class=TmplCtor@41:8
+reads-class  in=DirectMem::~DirectMem@94:8 part=declaration class=TmplCtor@41:8
+reads-class  in=DirectMem@94:8 part=declaration class=TmplCtor@41:8
+reads-class  in=Holder<M>::Holder@62:27 part=declaration class=M@20:8
+reads-class  in=Holder<M>::operator=@62:27 part=declaration class=M@20:8
+reads-class  in=Holder<M>::v@63:5 part=declaration class=M@20:8
+reads-class  in=Holder<M>::~Holder@62:27 part=declaration class=M@20:8
+reads-class  in=Holder<M>@62:27 part=declaration class=M@20:8
+reads-class  in=Imm::Imm@53:13 part=body class=Imm@52:8
+reads-class  in=Multi<M, N>::Multi@67:31 part=declaration class=M@20:8
+reads-class  in=Multi<M, N>::Multi@67:31 part=declaration class=N@28:8
+reads-class  in=Multi<M, N>::operator=@67:31 part=declaration class=M@20:8
+reads-class  in=Multi<M, N>::operator=@67:31 part=declaration class=N@28:8
+reads-class  in=Multi<M, N>::~Multi@67:31 part=declaration class=M@20:8
+reads-class  in=Multi<M, N>::~Multi@67:31 part=declaration class=N@28:8
+reads-class  in=Multi<M, N>@67:31 part=declaration class=M@20:8
+reads-class  in=Multi<M, N>@67:31 part=declaration class=N@28:8
 token-less  59:11  selected-ctor -> M::M@22:3 in=Box::Box<T>@59:3 spec=Box<M>::Box@59:3 how=member
 token-less  59:11  selected-ctor -> N::N@30:3 in=Box::Box<T>@59:3 spec=Box<N>::Box@59:3 how=member
 token-less  64:47  selected-ctor -> M::M@23:3 in=Holder::Holder<T>@64:31 spec=Holder<M>::Holder<M &>@64:31 how=member

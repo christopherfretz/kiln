@@ -228,9 +228,16 @@ keys  key=alias:Asg@37:35<T4 &, Src2> rows=0 unaccounted=1 cert=0
 keys  key=alias:Asg@37:35<T4 &, Src2> place=written:template@54:12
 keys  key=alias:Asg@37:35<T4 &, Src2> root[0]=IC<bool, __is_assignable(T4 &, Src2)>
 keys  key=alias:Asg@37:35<T4 &, Src2> unaccounted-misses=1
+keys  key=alias:Asg@37:35<T4 &, Src2> reads-class=Dt<false>@22:20 from=explicit
+keys  key=alias:Asg@37:35<T4 &, Src2> reads-class=H<long>@29:27 from=primary
+keys  key=alias:Asg@37:35<T4 &, Src2> reads-class=P@50:8
+keys  key=alias:Asg@37:35<T4 &, Src2> reads-class=T4@52:8
+keys  key=alias:Asg@37:35<T4 &, Src2> miss-at=37:35 reason=miss-in-class
 keys  key=alias:Asg@37:35<T4C &, Src2> rows=0 unaccounted=0 cert=1
 keys  key=alias:Asg@37:35<T4C &, Src2> place=written:template@105:12
 keys  key=alias:Asg@37:35<T4C &, Src2> root[0]=IC<bool, __is_assignable(T4C &, Src2)>
+keys  key=alias:Asg@37:35<T4C &, Src2> reads-class=PC@101:8
+keys  key=alias:Asg@37:35<T4C &, Src2> reads-class=T4C@103:8
 keys  key=alias:Conv@34:35<Meta, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<Meta, Meta> place=written:template@128:13
 keys  key=alias:Conv@34:35<Meta, Meta> root[0]=IC<bool, __is_convertible(Meta, Meta)>
@@ -238,26 +245,47 @@ keys  key=alias:Conv@34:35<S11, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@34:35<S11, Meta> place=written:template@89:13
 keys  key=alias:Conv@34:35<S11, Meta> root[0]=IC<bool, __is_convertible(S11, Meta)>
 keys  key=alias:Conv@34:35<S11, Meta> unaccounted-misses=1
+keys  key=alias:Conv@34:35<S11, Meta> reads-class=DA@86:8
+keys  key=alias:Conv@34:35<S11, Meta> reads-class=DB@87:8
+keys  key=alias:Conv@34:35<S11, Meta> reads-class=S11@88:8
+keys  key=alias:Conv@34:35<S11, Meta> miss-at=34:35 reason=miss-in-class
 keys  key=alias:Conv@34:35<S11C, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<S11C, Meta> place=written:template@127:13
 keys  key=alias:Conv@34:35<S11C, Meta> root[0]=IC<bool, __is_convertible(S11C, Meta)>
+keys  key=alias:Conv@34:35<S11C, Meta> reads-class=DAC@124:8
+keys  key=alias:Conv@34:35<S11C, Meta> reads-class=DBC@125:8
+keys  key=alias:Conv@34:35<S11C, Meta> reads-class=S11C@126:8
 keys  key=alias:Conv@34:35<S15, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<S15, Meta> place=written:template@138:13
 keys  key=alias:Conv@34:35<S15, Meta> root[0]=IC<bool, __is_convertible(S15, Meta)>
+keys  key=alias:Conv@34:35<S15, Meta> reads-class=PS<long *>@135:27 from=partial:<T *>
+keys  key=alias:Conv@34:35<S15, Meta> reads-class=S15@137:8
 keys  key=alias:Conv@34:35<S6, Meta *> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@34:35<S6, Meta *> place=written:template@58:12
 keys  key=alias:Conv@34:35<S6, Meta *> root[0]=IC<bool, __is_convertible(S6, Meta *)>
 keys  key=alias:Conv@34:35<S6, Meta *> unaccounted-misses=1
+keys  key=alias:Conv@34:35<S6, Meta *> reads-class=D6@56:8
+keys  key=alias:Conv@34:35<S6, Meta *> reads-class=H<long>@29:27 from=primary
+keys  key=alias:Conv@34:35<S6, Meta *> miss-at=34:35 reason=miss-in-class
 keys  key=alias:Conv@34:35<S6C, Meta *> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<S6C, Meta *> place=written:template@108:12
 keys  key=alias:Conv@34:35<S6C, Meta *> root[0]=IC<bool, __is_convertible(S6C, Meta *)>
+keys  key=alias:Conv@34:35<S6C, Meta *> reads-class=D6C@106:8
+keys  key=alias:Conv@34:35<S6C, Meta *> reads-class=HC<long>@32:27 from=primary
 keys  key=alias:Conv@34:35<Src, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@34:35<Src, Meta> place=written:template@45:12
 keys  key=alias:Conv@34:35<Src, Meta> root[0]=IC<bool, __is_convertible(Src, Meta)>
 keys  key=alias:Conv@34:35<Src, Meta> unaccounted-misses=1
+keys  key=alias:Conv@34:35<Src, Meta> reads-class=D@43:8
+keys  key=alias:Conv@34:35<Src, Meta> reads-class=Dt<false>@22:20 from=explicit
+keys  key=alias:Conv@34:35<Src, Meta> reads-class=H<long>@29:27 from=primary
+keys  key=alias:Conv@34:35<Src, Meta> reads-class=Src@44:8
+keys  key=alias:Conv@34:35<Src, Meta> miss-at=34:35 reason=miss-in-class
 keys  key=alias:Conv@34:35<SrcC, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<SrcC, Meta> place=written:template@98:12
 keys  key=alias:Conv@34:35<SrcC, Meta> root[0]=IC<bool, __is_convertible(SrcC, Meta)>
+keys  key=alias:Conv@34:35<SrcC, Meta> reads-class=DC@96:8
+keys  key=alias:Conv@34:35<SrcC, Meta> reads-class=SrcC@97:8
 keys  key=alias:Conv@34:35<const char *, Str> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<const char *, Str> place=written:template@130:13
 keys  key=alias:Conv@34:35<const char *, Str> root[0]=IC<bool, __is_convertible(const char *, Str)>
@@ -265,73 +293,134 @@ keys  key=alias:Ctor@36:35<Agg, Src> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@36:35<Agg, Src> place=written:template@61:12
 keys  key=alias:Ctor@36:35<Agg, Src> root[0]=IC<bool, __is_constructible(Agg, Src)>
 keys  key=alias:Ctor@36:35<Agg, Src> unaccounted-misses=1
+keys  key=alias:Ctor@36:35<Agg, Src> reads-class=D@43:8
+keys  key=alias:Ctor@36:35<Agg, Src> reads-class=Dt<false>@22:20 from=explicit
+keys  key=alias:Ctor@36:35<Agg, Src> reads-class=H<long>@29:27 from=primary
+keys  key=alias:Ctor@36:35<Agg, Src> reads-class=Src@44:8
+keys  key=alias:Ctor@36:35<Agg, Src> miss-at=36:35 reason=miss-in-class
 keys  key=alias:Ctor@36:35<Agg, SrcC> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<Agg, SrcC> place=written:template@109:12
 keys  key=alias:Ctor@36:35<Agg, SrcC> root[0]=IC<bool, __is_constructible(Agg, SrcC)>
+keys  key=alias:Ctor@36:35<Agg, SrcC> reads-class=DC@96:8
+keys  key=alias:Ctor@36:35<Agg, SrcC> reads-class=SrcC@97:8
 keys  key=alias:Ctor@36:35<Meta, Src> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@36:35<Meta, Src> place=written:template@46:12
 keys  key=alias:Ctor@36:35<Meta, Src> root[0]=IC<bool, __is_constructible(Meta, Src)>
 keys  key=alias:Ctor@36:35<Meta, Src> unaccounted-misses=1
+keys  key=alias:Ctor@36:35<Meta, Src> reads-class=D@43:8
+keys  key=alias:Ctor@36:35<Meta, Src> reads-class=Dt<false>@22:20 from=explicit
+keys  key=alias:Ctor@36:35<Meta, Src> reads-class=H<long>@29:27 from=primary
+keys  key=alias:Ctor@36:35<Meta, Src> reads-class=Src@44:8
+keys  key=alias:Ctor@36:35<Meta, Src> miss-at=36:35 reason=miss-in-class
 keys  key=alias:Ctor@36:35<Meta, SrcC> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<Meta, SrcC> place=written:template@99:12
 keys  key=alias:Ctor@36:35<Meta, SrcC> root[0]=IC<bool, __is_constructible(Meta, SrcC)>
+keys  key=alias:Ctor@36:35<Meta, SrcC> reads-class=DC@96:8
+keys  key=alias:Ctor@36:35<Meta, SrcC> reads-class=SrcC@97:8
 keys  key=alias:Ctor@36:35<Q, Box<H<long>> *> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<Q, Box<H<long>> *> place=written:template@133:13
 keys  key=alias:Ctor@36:35<Q, Box<H<long>> *> root[0]=IC<bool, __is_constructible(Q, Box<H<long>> *)>
+keys  key=alias:Ctor@36:35<Q, Box<H<long>> *> reads-class=Q@132:8
 keys  key=alias:Ctor@36:35<T10, S10> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@36:35<T10, S10> place=written:template@83:13
 keys  key=alias:Ctor@36:35<T10, S10> root[0]=IC<bool, __is_constructible(T10, S10)>
 keys  key=alias:Ctor@36:35<T10, S10> unaccounted-misses=1
+keys  key=alias:Ctor@36:35<T10, S10> reads-class=Dt<false>@22:20 from=explicit
+keys  key=alias:Ctor@36:35<T10, S10> reads-class=H<long>@29:27 from=primary
+keys  key=alias:Ctor@36:35<T10, S10> reads-class=P@50:8
+keys  key=alias:Ctor@36:35<T10, S10> reads-class=S10@78:8
+keys  key=alias:Ctor@36:35<T10, S10> reads-class=T10@77:8
+keys  key=alias:Ctor@36:35<T10, S10> miss-at=36:35 reason=miss-in-class
 keys  key=alias:Ctor@36:35<T10C, S10C> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<T10C, S10C> place=written:template@123:13
 keys  key=alias:Ctor@36:35<T10C, S10C> root[0]=IC<bool, __is_constructible(T10C, S10C)>
+keys  key=alias:Ctor@36:35<T10C, S10C> reads-class=PC@101:8
+keys  key=alias:Ctor@36:35<T10C, S10C> reads-class=S10C@118:8
+keys  key=alias:Ctor@36:35<T10C, S10C> reads-class=T10C@117:8
 keys  key=alias:Ctor@36:35<T2, Src2> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@36:35<T2, Src2> place=written:template@53:12
 keys  key=alias:Ctor@36:35<T2, Src2> root[0]=IC<bool, __is_constructible(T2, Src2)>
 keys  key=alias:Ctor@36:35<T2, Src2> unaccounted-misses=1
+keys  key=alias:Ctor@36:35<T2, Src2> reads-class=Dt<false>@22:20 from=explicit
+keys  key=alias:Ctor@36:35<T2, Src2> reads-class=H<long>@29:27 from=primary
+keys  key=alias:Ctor@36:35<T2, Src2> reads-class=P@50:8
+keys  key=alias:Ctor@36:35<T2, Src2> reads-class=T2@51:8
+keys  key=alias:Ctor@36:35<T2, Src2> miss-at=36:35 reason=miss-in-class
 keys  key=alias:Ctor@36:35<T2C, Src2> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<T2C, Src2> place=written:template@104:12
 keys  key=alias:Ctor@36:35<T2C, Src2> root[0]=IC<bool, __is_constructible(T2C, Src2)>
+keys  key=alias:Ctor@36:35<T2C, Src2> reads-class=HC<long>@32:27 from=primary
+keys  key=alias:Ctor@36:35<T2C, Src2> reads-class=PC@101:8
+keys  key=alias:Ctor@36:35<T2C, Src2> reads-class=T2C@102:8
 keys  key=alias:EqTriv@39:26<X<Tag<long>>> rows=0 unaccounted=1 cert=0
 keys  key=alias:EqTriv@39:26<X<Tag<long>>> place=written:template@75:12
 keys  key=alias:EqTriv@39:26<X<Tag<long>>> root[0]=IC<bool, __is_trivially_equality_comparable(X<Tag<long>>)>
 keys  key=alias:EqTriv@39:26<X<Tag<long>>> unaccounted-misses=1
+keys  key=alias:EqTriv@39:26<X<Tag<long>>> reads-class=Tag<long>@68:27 from=primary
+keys  key=alias:EqTriv@39:26<X<Tag<long>>> reads-class=X<Tag<long>>@67:27 from=primary
+keys  key=alias:EqTriv@39:26<X<Tag<long>>> miss-at=39:26 reason=miss-in-class
 keys  key=alias:EqTriv@39:26<X<TagC<long>>> rows=0 unaccounted=0 cert=1
 keys  key=alias:EqTriv@39:26<X<TagC<long>>> place=written:template@116:12
 keys  key=alias:EqTriv@39:26<X<TagC<long>>> root[0]=IC<bool, __is_trivially_equality_comparable(X<TagC<long>>)>
+keys  key=alias:EqTriv@39:26<X<TagC<long>>> reads-class=TagC<long>@112:27 from=primary
+keys  key=alias:EqTriv@39:26<X<TagC<long>>> reads-class=X<TagC<long>>@67:27 from=primary
 keys  key=alias:Inv@38:35<R (*)(P), Src2> rows=0 unaccounted=1 cert=0
 keys  key=alias:Inv@38:35<R (*)(P), Src2> place=written:template@64:12
 keys  key=alias:Inv@38:35<R (*)(P), Src2> root[0]=IC<bool, __is_invocable(R (*)(P), Src2)>
 keys  key=alias:Inv@38:35<R (*)(P), Src2> unaccounted-misses=1
+keys  key=alias:Inv@38:35<R (*)(P), Src2> reads-class=Dt<false>@22:20 from=explicit
+keys  key=alias:Inv@38:35<R (*)(P), Src2> reads-class=H<long>@29:27 from=primary
+keys  key=alias:Inv@38:35<R (*)(P), Src2> reads-class=P@50:8
+keys  key=alias:Inv@38:35<R (*)(P), Src2> reads-class=R@63:8
+keys  key=alias:Inv@38:35<R (*)(P), Src2> miss-at=38:35 reason=miss-in-class
 keys  key=alias:Inv@38:35<RC (*)(PC), Src2> rows=0 unaccounted=0 cert=1
 keys  key=alias:Inv@38:35<RC (*)(PC), Src2> place=written:template@111:12
 keys  key=alias:Inv@38:35<RC (*)(PC), Src2> root[0]=IC<bool, __is_invocable(RC (*)(PC), Src2)>
+keys  key=alias:Inv@38:35<RC (*)(PC), Src2> reads-class=PC@101:8
+keys  key=alias:Inv@38:35<RC (*)(PC), Src2> reads-class=RC@110:8
 keys  key=alias:NtConv2@149:35<Src2, T3> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtConv2@149:35<Src2, T3> place=written:template@160:12
 keys  key=alias:NtConv2@149:35<Src2, T3> root[0]=IC<bool, __is_nothrow_convertible(Src2, T3)>
+keys  key=alias:NtConv2@149:35<Src2, T3> reads-class=T3@159:8
 keys  key=alias:NtConv@35:35<Src, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtConv@35:35<Src, Meta> place=written:template@47:12
 keys  key=alias:NtConv@35:35<Src, Meta> root[0]=IC<bool, __is_nothrow_convertible(Src, Meta)>
 keys  key=alias:NtConv@35:35<Src, Meta> unaccounted-misses=1
+keys  key=alias:NtConv@35:35<Src, Meta> reads-class=D@43:8
+keys  key=alias:NtConv@35:35<Src, Meta> reads-class=Dt<false>@22:20 from=explicit
+keys  key=alias:NtConv@35:35<Src, Meta> reads-class=H<long>@29:27 from=primary
+keys  key=alias:NtConv@35:35<Src, Meta> reads-class=Src@44:8
+keys  key=alias:NtConv@35:35<Src, Meta> miss-at=35:35 reason=miss-in-class
 keys  key=alias:NtConv@35:35<SrcC, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtConv@35:35<SrcC, Meta> place=written:template@100:12
 keys  key=alias:NtConv@35:35<SrcC, Meta> root[0]=IC<bool, __is_nothrow_convertible(SrcC, Meta)>
+keys  key=alias:NtConv@35:35<SrcC, Meta> reads-class=DC@96:8
+keys  key=alias:NtConv@35:35<SrcC, Meta> reads-class=SrcC@97:8
 keys  key=alias:NtCtor@147:26<Logger> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor@147:26<Logger> place=written:template@152:12
 keys  key=alias:NtCtor@147:26<Logger> root[0]=IC<bool, __is_nothrow_constructible(Logger, Src2)>
+keys  key=alias:NtCtor@147:26<Logger> reads-class=Logger@151:8
 keys  key=alias:NtCtor@147:26<LoggerC> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor@147:26<LoggerC> place=written:template@166:12
 keys  key=alias:NtCtor@147:26<LoggerC> root[0]=IC<bool, __is_nothrow_constructible(LoggerC, Src2)>
+keys  key=alias:NtCtor@147:26<LoggerC> reads-class=LoggerC@165:8
+keys  key=alias:NtCtor@147:26<LoggerC> reads-class=Nc<long>@162:27 from=primary
 keys  key=alias:NtCtor@147:26<LoggerM> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor@147:26<LoggerM> place=written:template@164:12
 keys  key=alias:NtCtor@147:26<LoggerM> root[0]=IC<bool, __is_nothrow_constructible(LoggerM, Src2)>
 keys  key=alias:NtCtor@147:26<LoggerM> unaccounted-misses=1
+keys  key=alias:NtCtor@147:26<LoggerM> reads-class=LoggerM@163:8
+keys  key=alias:NtCtor@147:26<LoggerM> reads-class=Nm<long>@161:27 from=primary
+keys  key=alias:NtCtor@147:26<LoggerM> miss-at=147:26 reason=miss-in-class
 keys  key=alias:NtCtor@147:26<T1> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor@147:26<T1> place=written:template@155:12
 keys  key=alias:NtCtor@147:26<T1> root[0]=IC<bool, __is_nothrow_constructible(T1, Src2)>
+keys  key=alias:NtCtor@147:26<T1> reads-class=B1@153:8
+keys  key=alias:NtCtor@147:26<T1> reads-class=T1@154:8
 keys  key=alias:NtInv@148:35<F2, Src2> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtInv@148:35<F2, Src2> place=written:template@157:12
 keys  key=alias:NtInv@148:35<F2, Src2> root[0]=IC<bool, __is_nothrow_invocable(F2, Src2)>
+keys  key=alias:NtInv@148:35<F2, Src2> reads-class=F2@156:8
 keys  key=base-clause:H@29:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@29:27<long> place=subst:alias:Asg@37:35<T4 &, Src2>
 keys  key=base-clause:H@29:27<long> place=subst:alias:Conv@34:35<S6, Meta *>
@@ -350,6 +439,8 @@ keys  key=base-clause:H@29:27<long> place=written:template@86:20
 keys  key=base-clause:H@29:27<long> place=written:template@87:20
 keys  key=base-clause:H@29:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
 keys  key=base-clause:H@29:27<long> unaccounted-misses=1
+keys  key=base-clause:H@29:27<long> reads-class=Pick<false, Meta, Other>@24:37 from=partial:<false, A, B2>
+keys  key=base-clause:H@29:27<long> reads-class=W<long>@20:27 from=primary
 keys  key=partial:PS@135:27<long *> rows=0 unaccounted=0 cert=1
 keys  key=partial:PS@135:27<long *> place=tokenless:type-query@34:51 in=Conv@34:35
 keys  key=partial:PS@135:27<long *> place=written:template@136:42
@@ -366,6 +457,48 @@ keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> place=unplaced reason=unr
 keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> root[0]=false
 keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> root[1]=X<Tag<long>>
 keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> root[2]=int
+reads-class  in=D6::D6@56:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=D6::~D6@56:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=D6C@106:8 part=declaration class=HC<long>@32:27 from=primary
+reads-class  in=D::D@43:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=D::~D@43:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=D::~D@43:8 part=noexcept class=D@43:8
+reads-class  in=D::~D@43:8 part=noexcept class=H<long>@29:27 from=primary
+reads-class  in=DA::DA@86:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=DA::~DA@86:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=DAC@124:8 part=declaration class=HC<long>@32:27 from=primary
+reads-class  in=DB::DB@87:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=DB::~DB@87:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=DBC@125:8 part=declaration class=HC<long>@32:27 from=primary
+reads-class  in=DC@96:8 part=declaration class=HC<long>@32:27 from=primary
+reads-class  in=Dt<false>::~Dt@22:32 part=noexcept class=Dt<false>@22:20 from=explicit
+reads-class  in=H<long>::H@29:27 part=declaration class=Dt<false>@22:20 from=explicit
+reads-class  in=H<long>::operator=@29:27 part=declaration class=Dt<false>@22:20 from=explicit
+reads-class  in=H<long>::~H@29:27 part=declaration class=Dt<false>@22:20 from=explicit
+reads-class  in=H<long>::~H@29:27 part=noexcept class=Dt<false>@22:20 from=explicit
+reads-class  in=H<long>::~H@29:27 part=noexcept class=H<long>@29:27 from=primary
+reads-class  in=LoggerC::@165:49 part=declaration class=Nc<long>@162:27 from=primary
+reads-class  in=LoggerC@165:8 part=declaration class=Nc<long>@162:27 from=primary
+reads-class  in=Nc<long>::~Nc@162:59 part=noexcept class=Nc<long>@162:27 from=primary
+reads-class  in=P::P@50:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=P::~P@50:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=P::~P@50:8 part=noexcept class=H<long>@29:27 from=primary
+reads-class  in=P::~P@50:8 part=noexcept class=P@50:8
+reads-class  in=PC::PC@101:8 part=declaration class=HC<long>@32:27 from=primary
+reads-class  in=PC@101:8 part=declaration class=HC<long>@32:27 from=primary
+reads-class  in=R::R@63:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=R::~R@63:8 part=declaration class=H<long>@29:27 from=primary
+reads-class  in=R::~R@63:8 part=noexcept class=H<long>@29:27 from=primary
+reads-class  in=R::~R@63:8 part=noexcept class=R@63:8
+reads-class  in=RC@110:8 part=declaration class=HC<long>@32:27 from=primary
+reads-class  in=T1::B1@154:28 part=declaration class=B1@153:8
+reads-class  in=T1::B1@154:28 part=noexcept class=B1@153:8
+reads-class  in=T1::B1@154:28 part=noexcept class=T1@154:8
+reads-class  in=T1::T1@154:8 part=declaration class=B1@153:8
+reads-class  in=T1@154:8 part=declaration class=B1@153:8
+reads-class  in=T3::~T3@159:8 part=noexcept class=T3@159:8
+reads-class  in=X<Tag<long>>::operator==@67:43 part=noexcept class=X<Tag<long>>@67:27 from=primary
+reads-class  in=X<TagC<long>>::operator==@67:43 part=noexcept class=X<TagC<long>>@67:27 from=primary
 token-less  34:51  type-query -> (none) in=Conv@34:35 spec=Conv@34:35
 token-less  39:44  type-query -> (none) in=EqTriv@39:26 spec=EqTriv@39:26
 token-less  67:43  defaulted-cmp-member[0] -> (builtin) in=X::operator==@67:43 spec=X<Tag<long>>@67:27 how=builtin routes=none

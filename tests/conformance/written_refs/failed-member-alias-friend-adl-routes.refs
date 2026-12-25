@@ -69,14 +69,23 @@ keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> made
 keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> made=spec:19:7-19:14 expr 'declval' -> smart::declval<user::Enabled *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
 keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> made=tokenless:19:7  builtin-conversion -> (builtin) in=smart::Holder<user::Enabled, 0>::base_t@17:9 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 how=builtin
 keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> root[0]=decltype(find_shared_base(declval<const RefCount<0> &>(), declval<user::Enabled *>()))
+keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> reads-class=smart::RefCount<0>@12:29 from=primary
+keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> reads-class=smart::SharedBase<user::Enabled, 0>@29:8 from=primary
+keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> reads-class=user::Enabled@40:8
 keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> rows=3 unaccounted=0 failed cert=1
 keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> fail=sema_undeclared_var_use at=17:27
 keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> place=subst:partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void>
 keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> made=spec:19:7-19:14 expr 'declval' -> smart::declval<user::Plain *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::Plain, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> reads-class=smart::Holder<user::Plain, 0>@15:8 from=primary
+keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> reads-class=smart::RefCount<0>@12:29 from=primary
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> rows=3 unaccounted=0 failed cert=1
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> fail=sema_ovl_no_viable_function_in_call at=17:27
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> place=subst:partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void>
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> made=spec:19:7-19:14 expr 'declval' -> smart::declval<user::WrongPolicy *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::WrongPolicy, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> reads-class=smart::RefCount<0>@12:29 from=primary
+keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> reads-class=smart::RefCount<1>@12:29 from=primary
+keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> reads-class=smart::SharedBase<user::WrongPolicy, 1>@29:8 from=primary
+keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> reads-class=user::WrongPolicy@39:8
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> delegation=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled>
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> place=written:nns@45:48
@@ -97,4 +106,6 @@ keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::Wron
 keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> root[0]=user::WrongPolicy
 keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> root[1]=failed
+reads-class  in=user::Enabled@40:8 part=declaration class=smart::SharedBase<user::Enabled, 0>@29:8 from=primary
+reads-class  in=user::WrongPolicy@39:8 part=declaration class=smart::SharedBase<user::WrongPolicy, 1>@29:8 from=primary
 token-less  19:7  builtin-conversion -> (builtin) in=smart::Holder<user::Enabled, 0>::base_t@17:9 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 how=builtin

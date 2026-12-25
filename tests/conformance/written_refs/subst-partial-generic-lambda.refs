@@ -13,3 +13,6 @@ keys  key=partial:G@15:8<H, void> place=written:nns@19:15
 keys  key=partial:G@15:8<H, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:G@15:8<H, void> root[0]=H
 keys  key=partial:G@15:8<H, void> root[1]=decltype(void(H()) , void(...))
+keys  key=partial:G@15:8<H, void> reads-class=(lambda at subst-partial-generic-lambda.cpp:15:38)@15:38
+reads-class  in=G<H>@15:8 part=declaration class=(lambda at subst-partial-generic-lambda.cpp:15:38)@15:38
+reads-class  in=G@15:8 part=declaration class=(lambda at subst-partial-generic-lambda.cpp:15:38)@15:38

@@ -93,6 +93,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@31:16@31:16
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@32:16@32:16
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@33:16@33:16 more=1
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> reads-class=dm::enable_if<false>@discard_mark.h:5:42 from=primary
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> rows=1 unaccounted=0 cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=tokenless:converting-ctor@18:26
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=tokenless:converting-ctor@19:26
@@ -130,6 +131,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=written:ex
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=written:expr@34:16
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> made=spec:discard_mark.h:7:81-discard_mark.h:7:85 type 'type' -> dm::enable_if<true>::type@discard_mark.h:6:54 spec=dm::enable_if_t@discard_mark.h:7:41
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> root[0]=typename enable_if<true, void>::type
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> reads-class=dm::enable_if<true>@discard_mark.h:6:27 from=partial:<true, T>
 keys  key=alias:dm::result_t@discard_mark.h:10:26<MakeStr> rows=2 unaccounted=0 cert=1
 keys  key=alias:dm::result_t@discard_mark.h:10:26<MakeStr> place=subst:deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><MakeStr>#default1/e0
 keys  key=alias:dm::result_t@discard_mark.h:10:26<MakeStr> place=tokenless:converting-ctor@18:26
@@ -262,6 +264,7 @@ keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<t
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><MakeStr>#default1/e0 discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@31:16@31:16
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><MakeStr>#default1/e0 discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@32:16@32:16
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><MakeStr>#default1/e0 discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@17:6 for=written:expr@33:16@33:16 more=1
+keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><MakeStr>#default1/e0 reads-class=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 from=primary
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> place=subst:alias:dm::enable_if_t@discard_mark.h:7:41<true, void>
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> root[0]=true
@@ -323,6 +326,8 @@ keys  key=partial:ref@9:26<dm::Str ()> place=written:expr@33:16
 keys  key=partial:ref@9:26<dm::Str ()> place=written:expr@34:16
 keys  key=partial:ref@9:26<dm::Str ()> place=written:template@16:26
 keys  key=partial:ref@9:26<dm::Str ()> root[0]=dm::Str ()
+reads-class  in=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=dm::is_convertible<dm::Str, dm::Str>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, true>@discard_mark.h:4:32 from=primary
 token-less  18:26  converting-ctor -> ref<dm::Str ()>::ref<MakeStr, enable_if_t<is_convertible<result_t<MakeStr>, dm::Str>::value>>@12:3 found=ref<dm::Str ()>::ref@12:3 in=use0@18:6 how=member
 token-less  19:26  converting-ctor -> ref<dm::Str ()>::ref<MakeStr, enable_if_t<is_convertible<result_t<MakeStr>, dm::Str>::value>>@12:3 found=ref<dm::Str ()>::ref@12:3 in=use1@19:6 how=member
 token-less  20:26  converting-ctor -> ref<dm::Str ()>::ref<MakeStr, enable_if_t<is_convertible<result_t<MakeStr>, dm::Str>::value>>@12:3 found=ref<dm::Str ()>::ref@12:3 in=use2@20:6 how=member

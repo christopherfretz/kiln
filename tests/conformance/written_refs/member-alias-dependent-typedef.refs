@@ -107,12 +107,14 @@ keys  key=alias:Direct<Traits>::Pointer@37:27<long> root[0]=typename Traits::poi
 keys  key=alias:FromBase<Traits>::Pointer@33:27<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:FromBase<Traits>::Pointer@33:27<int> place=unplaced reason=class-definition
 keys  key=alias:FromBase<Traits>::Pointer@33:27<int> root[0]=typename AT::pointer
+keys  key=alias:FromBase<Traits>::Pointer@33:27<int> reads-class=Base<Traits>@30:26 from=primary
 keys  key=alias:FromDecltype<Traits>::Pointer@45:27<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:FromDecltype<Traits>::Pointer@45:27<int> place=unplaced reason=class-definition
 keys  key=alias:FromDecltype<Traits>::Pointer@45:27<int> root[0]=typename decltype(Traits())::pointer
 keys  key=alias:FromTemplate<Traits>::Pointer@41:27<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:FromTemplate<Traits>::Pointer@41:27<int> place=unplaced reason=class-definition
 keys  key=alias:FromTemplate<Traits>::Pointer@41:27<int> root[0]=typename Base<Traits>::pointer
+keys  key=alias:FromTemplate<Traits>::Pointer@41:27<int> reads-class=Base<Traits>@30:26 from=primary
 keys  key=alias:Node<Other>::Pointer@21:27<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:Node<Other>::Pointer@21:27<int> place=unplaced reason=class-definition
 keys  key=alias:Node<Other>::Pointer@21:27<int> root[0]=typename AT::pointer
@@ -122,3 +124,28 @@ keys  key=alias:Node<Traits>::Pointer@21:27<int> root[0]=typename AT::pointer
 keys  key=alias:Node<Traits>::Pointer@21:27<long> rows=1 unaccounted=0 cert=1
 keys  key=alias:Node<Traits>::Pointer@21:27<long> place=written:template@53:28
 keys  key=alias:Node<Traits>::Pointer@21:27<long> root[0]=typename AT::pointer
+reads-class  in=Base<Traits>::Base@30:26 part=noexcept class=Base<Traits>@30:26 from=primary
+reads-class  in=Chained<Traits>::Chained@24:26 part=noexcept class=Chained<Traits>@24:26 from=primary
+reads-class  in=Direct<Other>::Direct@36:26 part=noexcept class=Direct<Other>@36:26 from=primary
+reads-class  in=Direct<Traits>::Direct@36:26 part=noexcept class=Direct<Traits>@36:26 from=primary
+reads-class  in=DirectLate@58:7 part=declaration class=Direct<Traits>@36:26 from=primary
+reads-class  in=FromBase<Traits>::FromBase@31:26 part=declaration class=Base<Traits>@30:26 from=primary
+reads-class  in=FromBase<Traits>::FromBase@31:26 part=noexcept class=Base<Traits>@30:26 from=primary
+reads-class  in=FromBase<Traits>::FromBase@31:26 part=noexcept class=FromBase<Traits>@31:26 from=primary
+reads-class  in=FromBase<Traits>::Pointer@33:27 part=declaration class=Base<Traits>@30:26 from=primary
+reads-class  in=FromBase<Traits>::~FromBase@31:26 part=declaration class=Base<Traits>@30:26 from=primary
+reads-class  in=FromBase<Traits>@31:26 part=declaration class=Base<Traits>@30:26 from=primary
+reads-class  in=FromDecltype<Traits>::FromDecltype@44:26 part=noexcept class=FromDecltype<Traits>@44:26 from=primary
+reads-class  in=FromTemplate<Traits>::FromTemplate@40:26 part=noexcept class=FromTemplate<Traits>@40:26 from=primary
+reads-class  in=FromTemplate<Traits>::Pointer@41:27 part=declaration class=Base<Traits>@30:26 from=primary
+reads-class  in=Late@53:7 part=declaration class=Node<Traits>@19:26 from=primary
+reads-class  in=Node<Other>::Node@19:26 part=noexcept class=Node<Other>@19:26 from=primary
+reads-class  in=Node<Traits>::Node@19:26 part=noexcept class=Node<Traits>@19:26 from=primary
+reads-class  in=base@51:18 part=declaration class=FromBase<Traits>@31:26 from=primary
+reads-class  in=chain@50:17 part=declaration class=Chained<Traits>@24:26 from=primary
+reads-class  in=direct@54:16 part=declaration class=Direct<Traits>@36:26 from=primary
+reads-class  in=direct_other@55:15 part=declaration class=Direct<Other>@36:26 from=primary
+reads-class  in=from_decltype@57:22 part=declaration class=FromDecltype<Traits>@44:26 from=primary
+reads-class  in=from_template@56:22 part=declaration class=FromTemplate<Traits>@40:26 from=primary
+reads-class  in=obj@49:14 part=declaration class=Node<Traits>@19:26 from=primary
+reads-class  in=other@52:13 part=declaration class=Node<Other>@19:26 from=primary

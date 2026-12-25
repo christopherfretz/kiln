@@ -152,3 +152,19 @@ keys  key=deduce:lib::tid_splice(type-parameter-0-0 &&, typename lib::Box<int>::
 keys  key=deduce:lib::tid_splice(type-parameter-0-0 &&, typename lib::Box<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=60:101
 keys  key=deduce:lib::tid_splice(type-parameter-0-0 &&, typename lib::Box<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@62:31
 keys  key=deduce:lib::tid_splice(type-parameter-0-0 &&, typename lib::Box<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::tid_splice(type-parameter-0-0 &&, typename lib::Box<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0>@60:24 for=written:expr@62:31@62:31
+reads-class  in=lib::chain_plain<int>@32:24 part=declaration class=lib::O::Nested@15:10
+reads-class  in=lib::chain_plain<int>@32:24 part=declaration class=lib::O@14:8
+reads-class  in=lib::chain_plain@32:24 part=declaration class=lib::O::Nested@15:10
+reads-class  in=lib::chain_plain@32:24 part=declaration class=lib::O@14:8
+reads-class  in=lib::chain_splice<int>@36:24 part=declaration class=lib::O::Nested@15:10
+reads-class  in=lib::chain_splice<int>@36:24 part=declaration class=lib::O@14:8
+reads-class  in=lib::chain_splice@36:24 part=declaration class=lib::O::Nested@15:10
+reads-class  in=lib::chain_splice@36:24 part=declaration class=lib::O@14:8
+reads-class  in=lib::cls_plain<int>@24:24 part=declaration class=lib::O@14:8
+reads-class  in=lib::cls_plain@24:24 part=declaration class=lib::O@14:8
+reads-class  in=lib::cls_splice<int>@28:24 part=declaration class=lib::O@14:8
+reads-class  in=lib::cls_splice@28:24 part=declaration class=lib::O@14:8
+reads-class  in=lib::tid_plain<int>@56:24 part=declaration class=lib::Box<int>@18:27 from=primary
+reads-class  in=lib::tid_plain@56:24 part=declaration class=lib::Box<int>@18:27 from=primary
+reads-class  in=lib::tid_splice<int>@60:24 part=declaration class=lib::Box<int>@18:27 from=primary
+reads-class  in=lib::tid_splice@60:24 part=declaration class=lib::Box<int>@18:27 from=primary

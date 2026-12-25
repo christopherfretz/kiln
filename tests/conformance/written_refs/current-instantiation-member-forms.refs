@@ -265,6 +265,34 @@
 68:41-68:42  member  'a' -> p16::O<int>::C<long>::a@66:88 in=p16::run@68:5
 68:47-68:48  expr  'c' -> p16::c@68:29 in=p16::run@68:5
 68:49-68:50  member  'b' -> p16::O<int>::C<long>::b@67:89 in=p16::run@68:5
+reads-class  in=p13::C::a@53:38 part=declaration class=p13::NB::Tm<int>@51:38 from=primary
+reads-class  in=p13::C::c@53:97 part=declaration class=p13::NB::Tm<int>@51:38 from=primary
+reads-class  in=p13::C<int>::C@52:26 part=declaration class=p13::NB@51:8
+reads-class  in=p13::C<int>::C@52:26 part=noexcept class=p13::C<int>@52:26 from=primary
+reads-class  in=p13::C<int>::C@52:26 part=noexcept class=p13::NB@51:8
+reads-class  in=p13::C<int>::a@55:63 part=declaration class=p13::NB::Tm<int>@51:38 from=primary
+reads-class  in=p13::C<int>::c@57:54 part=declaration class=p13::NB::Tm<int>@51:38 from=primary
+reads-class  in=p13::C<int>::~C@52:26 part=declaration class=p13::NB@51:8
+reads-class  in=p13::C<int>@52:26 part=declaration class=p13::NB@51:8
+reads-class  in=p13::C@52:26 part=declaration class=p13::NB@51:8
+reads-class  in=p13::NB::NB@51:8 part=noexcept class=p13::NB@51:8
+reads-class  in=p16::O<int>::C<long>::C@64:28 part=noexcept class=p16::O<int>::C<long>@64:28 from=primary
+reads-class  in=p16::O<int>::C<long>::b@67:89 part=declaration class=p16::O<int>::C<long>::Own@64:44 from=primary
+reads-class  in=p2::C::a@32:62 part=declaration class=p2::C::In@32:37
+reads-class  in=p2::C::c@32:79 part=declaration class=p2::C::In@32:37
+reads-class  in=p2::C::s@32:112 part=declaration class=p2::C::In@32:37
+reads-class  in=p2::C<int>::C@32:26 part=noexcept class=p2::C<int>@32:26 from=primary
+reads-class  in=p2::C<int>::a@34:49 part=declaration class=p2::C<int>::In@32:37 from=primary
+reads-class  in=p2::C<int>::c@35:40 part=declaration class=p2::C<int>::In@32:37 from=primary
+reads-class  in=p2::C<int>::s@32:112 part=declaration class=p2::C<int>::In@32:37 from=primary
+reads-class  in=p3::C<int>::C@25:26 part=noexcept class=p3::C<int>@25:26 from=primary
+reads-class  in=p8::C<int>::C@42:26 part=noexcept class=p8::C<int>@42:26 from=primary
+reads-class  in=pB::C::f@13:24 part=declaration class=W<int>@7:26 from=primary
+reads-class  in=pB::C::h@14:35 part=declaration class=W<int>@7:26 from=primary
+reads-class  in=pB::C::sm@15:31 part=declaration class=W<int>@7:26 from=primary
+reads-class  in=pB::C<A>::C@11:26 part=noexcept class=pB::C<A>@11:26 from=primary
+reads-class  in=pB::C<A>::f@17:61 part=declaration class=W<int>@7:26 from=primary
+reads-class  in=pB::C<A>::sm@15:31 part=declaration class=W<int>@7:26 from=primary
 token-less  17:74  builtin-conversion -> (builtin) in=pB::C::f@17:61 how=builtin
 token-less  19:66  builtin-conversion -> (builtin) in=pB::C::sm@19:61 how=builtin
 token-less  20:50  builtin-conversion -> (builtin) in=pB::run@20:5 how=builtin

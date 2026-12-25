@@ -123,21 +123,33 @@ keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> place=w
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> root[0]=S
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
+keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> reads-class=S::X::Z<int>@11:31 from=primary
+keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> reads-class=S::X@10:10
+keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> reads-class=S@9:8
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> rows=0 unaccounted=0 cert=1
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> place=written:nns@92:15
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> root[0]=S
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> root[1]=Foo<S, IntHolder>
+keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> reads-class=S::X::Z<int>@11:31 from=primary
+keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> reads-class=S::X@10:10
+keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> reads-class=S@9:8
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> rows=3 unaccounted=0 cert=1
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> place=written:nns@90:15
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> root[0]=S
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> root[1]=OuterHolder<IntHolder>
+keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> reads-class=S::X::Z<int>@11:31 from=primary
+keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> reads-class=S::X@10:10
+keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> reads-class=S@9:8
 keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0 cert=1
 keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> place=written:nns@82:15
 keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> root[0]=S
 keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
+keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> reads-class=S::X::Z<int>@11:31 from=primary
+keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> reads-class=S::X@10:10
+keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> reads-class=S@9:8
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> skipped-reason=unknown:1
@@ -147,6 +159,9 @@ keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> place=written:nns@83:1
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> root[0]=-
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> root[1]=-
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> reads-class=S::X::Z<int>@11:31 from=primary
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> reads-class=S::X@10:10
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> reads-class=S@9:8
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=3 failed cert=0
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped=3 unrecorded=0 text-only=1 through=0
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped-reason=unknown:3
@@ -165,10 +180,16 @@ keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> plac
 keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> root[0]=S
 keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> root[1]=PairHolder<nullptr, nullptr>
+keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> reads-class=S::X::Z<int>@11:31 from=primary
+keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> reads-class=S::X@10:10
+keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> reads-class=S@9:8
 keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0 cert=1
 keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> place=written:expr@86:15
 keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> root[0]=S
 keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
+keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> reads-class=S::X::Z<int>@11:31 from=primary
+keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> reads-class=S::X@10:10
+keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> reads-class=S@9:8
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> skipped-reason=unknown:1
@@ -177,6 +198,9 @@ keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> fail=mismatch
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> place=written:expr@87:15
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> root[0]=-
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> root[1]=-
+keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> reads-class=S::X::Z<int>@11:31 from=primary
+keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> reads-class=S::X@10:10
+keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> reads-class=S@9:8
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=3 failed cert=0
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped=3 unrecorded=0 text-only=1 through=0
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped-reason=unknown:3
@@ -189,6 +213,30 @@ keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> not-reached=afte
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> place=written:expr@88:15
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> root[0]=SBad
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
+reads-class  in=Enclosing<int>::MP<S, IntHolder<nullptr>>@77:10 part=declaration class=S::X::Z<int>@11:31 from=primary
+reads-class  in=Enclosing<int>::MP<S, IntHolder<nullptr>>@77:10 part=declaration class=S::X@10:10
+reads-class  in=Enclosing<int>::MP<S, IntHolder<nullptr>>@77:10 part=declaration class=S@9:8
+reads-class  in=PForeign<S, Foo<S, IntHolder>>@67:27 part=declaration class=S::X::Z<int>@11:31 from=primary
+reads-class  in=PForeign<S, Foo<S, IntHolder>>@67:27 part=declaration class=S::X@10:10
+reads-class  in=PForeign<S, Foo<S, IntHolder>>@67:27 part=declaration class=S@9:8
+reads-class  in=PNested<S, OuterHolder<IntHolder>>@44:8 part=declaration class=S::X::Z<int>@11:31 from=primary
+reads-class  in=PNested<S, OuterHolder<IntHolder>>@44:8 part=declaration class=S::X@10:10
+reads-class  in=PNested<S, OuterHolder<IntHolder>>@44:8 part=declaration class=S@9:8
+reads-class  in=PP<S, IntHolder<nullptr>>@28:8 part=declaration class=S::X::Z<int>@11:31 from=primary
+reads-class  in=PP<S, IntHolder<nullptr>>@28:8 part=declaration class=S::X@10:10
+reads-class  in=PP<S, IntHolder<nullptr>>@28:8 part=declaration class=S@9:8
+reads-class  in=PP<S, LongHolder<nullptr>>@24:36 part=declaration class=S::X::Z<int>@11:31 from=primary
+reads-class  in=PP<S, LongHolder<nullptr>>@24:36 part=declaration class=S::X@10:10
+reads-class  in=PP<S, LongHolder<nullptr>>@24:36 part=declaration class=S@9:8
+reads-class  in=PPair<S, PairHolder<nullptr, nullptr>>@56:8 part=declaration class=S::X::Z<int>@11:31 from=primary
+reads-class  in=PPair<S, PairHolder<nullptr, nullptr>>@56:8 part=declaration class=S::X@10:10
+reads-class  in=PPair<S, PairHolder<nullptr, nullptr>>@56:8 part=declaration class=S@9:8
+reads-class  in=var_pp<S, IntHolder<nullptr>>@35:15 part=declaration class=S::X::Z<int>@11:31 from=primary
+reads-class  in=var_pp<S, IntHolder<nullptr>>@35:15 part=declaration class=S::X@10:10
+reads-class  in=var_pp<S, IntHolder<nullptr>>@35:15 part=declaration class=S@9:8
+reads-class  in=var_pp<S, LongHolder<nullptr>>@33:43 part=declaration class=S::X::Z<int>@11:31 from=primary
+reads-class  in=var_pp<S, LongHolder<nullptr>>@33:43 part=declaration class=S::X@10:10
+reads-class  in=var_pp<S, LongHolder<nullptr>>@33:43 part=declaration class=S@9:8
 token-less  82:31  builtin-conversion -> (builtin) in=static_assert@82:1 how=builtin
 token-less  83:32  builtin-conversion -> (builtin) in=static_assert@83:1 how=builtin
 token-less  84:34  builtin-conversion -> (builtin) in=static_assert@84:1 how=builtin

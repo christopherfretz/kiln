@@ -247,6 +247,19 @@ keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In
 keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> made=spec:member-specialized-signature.h:16:59-member-specialized-signature.h:16:60 type 'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33
 keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> made=spec:member-specialized-signature.h:16:74-member-specialized-signature.h:16:75 type 'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33
 keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> root[0]=sizeof(Signature<typename In2::Z, typename In2::Z, typename In2::Z>) > 0
+keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> reads-class=Signature<short, short, short>@member-specialized-signature.h:3:44 from=primary
+reads-class  in=Member<Input>::constrained<In2>@member-specialized-signature.h:34:21 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Member<Input>::constrained@member-specialized-signature.h:15:33 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Member<Input>::exception<In2>@member-specialized-signature.h:13:33 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Member<Input>::exception@member-specialized-signature.h:13:33 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:12:21 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Member<Input>::params@member-specialized-signature.h:8:33 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Member<Input>::trail@member-specialized-signature.h:11:33 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Member<Input>::two@member-specialized-signature.h:10:33 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Member<Input>::with_default<In2>@member-specialized-signature.h:37:30 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Member<Input>::with_default@member-specialized-signature.h:17:42 part=declaration class=Member<Input>@member-specialized-signature.h:7:26 from=primary
+reads-class  in=Packed<int, long>::params@member-specialized-signature.h:48:33 part=declaration class=Packed<int, long>@member-specialized-signature.h:47:30 from=primary
+reads-class  in=converted@17:30 part=declaration class=Signature<In2, short, short>@member-specialized-signature.h:3:44 from=primary
 token-less  10:34  builtin-conversion -> (builtin) in=use@9:6 how=builtin
 token-less  15:37  builtin-conversion -> (builtin) in=use@9:6 how=builtin
 token-less  17:42  conversion-function -> Member<Input>::operator Signature<In2, short, short><In2>@member-specialized-signature.h:29:16 found=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:12:21 in=converted@17:30 how=member

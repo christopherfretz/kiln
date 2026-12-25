@@ -69,6 +69,9 @@ keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0,
 keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 discarded-only=candidate:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2>@33:89 for=written:type@39:1@39:7
 keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 place=unplaced reason=unrecorded-selection
 keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 unaccounted-misses=1
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 reads-class=B1<H1, SV>@29:51 from=primary
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 reads-class=En<false>@31:24 from=primary
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 miss-at=33:89 reason=miss-in-class
 keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 rows=2 unaccounted=1 failed parameter-only=1 cert=0
 keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 skipped-at=33:92 reason=parameter-only
@@ -78,12 +81,16 @@ keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0,
 keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 discarded-only=candidate:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2>@33:89 for=written:type@36:1@36:14
 keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 place=unplaced reason=unrecorded-selection
 keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 unaccounted-misses=1
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 reads-class=B1<H2, SV>@29:51 from=primary
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 reads-class=En<false>@31:24 from=primary
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 miss-at=33:89 reason=miss-in-class
 keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 skipped-at=41:51 reason=parameter-only
 keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 fail=mismatch at=41:45
 keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 place=written:type@44:1
 keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 discarded-only=candidate:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1>@41:48 for=written:type@44:1@44:14
 keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 reads-class=HB<H4>@40:27 from=primary
 keys  key=partial:B1@30:37<H1, SV, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:B1@30:37<H1, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:B1@30:37<H1, SV, void> skipped-reason=unknown:1
@@ -105,5 +112,11 @@ keys  key=partial:B1@30:37<H2, SV, void> discarded-only=candidate:QH::QH(type-pa
 keys  key=partial:B1@30:37<H2, SV, void> root[0]=H2
 keys  key=partial:B1@30:37<H2, SV, void> root[1]=SV
 keys  key=partial:B1@30:37<H2, SV, void> root[2]=failed
+reads-class  in=QH::~QH@33:8 part=noexcept class=QH@33:8
+reads-class  in=QI::~QI@41:8 part=noexcept class=QI@41:8
+reads-class  in=SQ@38:8 part=declaration class=QH@33:8
+reads-class  in=h2@36:4 part=declaration class=QH@33:8
+reads-class  in=h4@39:4 part=declaration class=SQ@38:8
+reads-class  in=qj@44:4 part=declaration class=QI@41:8
 token-less  37:20  converting-ctor -> SV::SV@28:13 in=h3@37:4 how=member
 token-less  40:57  builtin-conversion -> (builtin) in=HB::v@40:53 how=builtin

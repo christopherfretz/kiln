@@ -74,6 +74,7 @@ keys  key=partial:P@21:27<S, void> place=written:nns@22:27
 keys  key=partial:P@21:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@21:27<S, void> root[0]=S
 keys  key=partial:P@21:27<S, void> root[1]=typename R<S>::d
+keys  key=partial:P@21:27<S, void> reads-class=R<S>@19:58 from=primary
 keys  key=partial:has@16:16<S, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:has@16:16<S, void> place=written:expr@17:26
 keys  key=partial:has@16:16<S, void> root[0]=S
@@ -86,5 +87,9 @@ keys  key=sat:SizeMP@11:28<S> rows=1 unaccounted=0 cert=1
 keys  key=sat:SizeMP@11:28<S> place=written:concept@12:24
 keys  key=sat:SizeMP@11:28<S> made=spec:11:51-11:52 nns 'X' -> S::X@7:23 spec=SizeMP@11:28
 keys  key=sat:SizeMP@11:28<S> root[0]=sizeof(int S::X::*) > 0
+reads-class  in=P<S>@21:27 part=declaration class=R<S>@19:58 from=primary
+reads-class  in=Standalone<S>::Standalone@24:68 part=noexcept class=Standalone<S>@24:68 from=primary
+reads-class  in=delegated@22:15 part=declaration class=P<S>@21:27 from=partial:<T, typename R<T>::d>
+reads-class  in=independent@25:15 part=declaration class=Standalone<S>@24:68 from=primary
 token-less  11:59  builtin-conversion -> (builtin) in=SizeMP@11:28 how=builtin
 token-less  28:22  builtin-conversion -> (builtin) in=pointer@28:12 how=builtin

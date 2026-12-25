@@ -26,6 +26,7 @@ keys  key=alias:enable_if_t@8:40<false, int> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:enable_if_t@8:40<false, int> fail=sema_typename_nested_not_found_enable_if at=8:80
 keys  key=alias:enable_if_t@8:40<false, int> place=subst:deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0
 keys  key=alias:enable_if_t@8:40<false, int> place=subst:sat:HasPick@21:27<X>
+keys  key=alias:enable_if_t@8:40<false, int> reads-class=enable_if<false, int>@6:41 from=primary
 keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 skipped-at=18:48 reason=parameter-only
 keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 fail=child child=alias:enable_if_t@8:40<false, int>

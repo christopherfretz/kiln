@@ -47,6 +47,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:ded
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1>@12:58 for=written:expr@14:22@14:22
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1>@12:58 for=written:expr@17:22@17:22
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> reads-class=dm::enable_if<false>@discard_mark.h:5:42 from=primary
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, dm::Meta> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, dm::Meta> place=spec-entry:nns@11:60 in=Box<Meta2>::ok@11:55
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, dm::Meta> root[0]=integral_constant<bool, __is_convertible(Meta2, dm::Meta)>
@@ -60,6 +61,7 @@ keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0,
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><Meta2>#default1/e0 place=written:expr@17:22
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><Meta2>#default1/e0 discarded-only=candidate:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1>@12:58 for=written:expr@17:22@17:22
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><Meta2>#default1/e0 unaccounted-misses=1
+keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><Meta2>#default1/e0 reads-class=Box<Meta2>@11:27 from=primary
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 rows=1 unaccounted=1 failed parameter-only=1 cert=0
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 skipped-at=12:60 reason=parameter-only
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
@@ -67,3 +69,6 @@ keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0,
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=written:expr@14:22
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1>@12:58 for=written:expr@14:22@14:22
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 unaccounted-misses=1
+keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 reads-class=Box<dm::Str>@11:27 from=primary
+reads-class  in=dm::is_convertible<Meta2, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary

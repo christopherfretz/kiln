@@ -399,19 +399,23 @@ keys  key=alias:legacy::enable_if_t@78:40<true, void> place=subst:default:legacy
 keys  key=alias:legacy::enable_if_t@78:40<true, void> place=subst:partial:legacy::is_mask@80:26<legacy::Flags, void>
 keys  key=alias:legacy::enable_if_t@78:40<true, void> made=spec:78:80-78:84 type 'type' -> legacy::enable_if<true>::type@77:53 spec=legacy::enable_if_t@78:40
 keys  key=alias:legacy::enable_if_t@78:40<true, void> root[0]=typename enable_if<true, void>::type
+keys  key=alias:legacy::enable_if_t@78:40<true, void> reads-class=legacy::enable_if<true>@77:26 from=partial:<true, T>
 keys  key=alias:traits::remove_cv_t@38:25<const int> rows=1 unaccounted=0 cert=1
 keys  key=alias:traits::remove_cv_t@38:25<const int> made=spec:38:62-38:66 type 'type' -> traits::remove_cv<const int>::type@35:53 spec=traits::remove_cv_t@38:25
 keys  key=alias:traits::remove_cv_t@38:25<const int> place=unplaced reason=class-definition
 keys  key=alias:traits::remove_cv_t@38:25<const int> root[0]=typename remove_cv<const int>::type
+keys  key=alias:traits::remove_cv_t@38:25<const int> reads-class=traits::remove_cv<const int>@35:26 from=partial:<const T>
 keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> delegation=sat:soundness::HasBar@112:27<soundness::N::X>
 keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> place=spec-entry:base@123:36 in=soundness::Wrapper<soundness::BaseTrait<soundness::N::X>>@123:26
 keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> root[0]=Cond<HasBar<soundness::N::X>, Yes, No>::type
+keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> reads-class=soundness::Cond<false, soundness::Yes, soundness::No>@118:44 from=primary
 keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> delegation=sat:soundness::HasBar@112:27<soundness::N::X>
 keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> place=subst:partial:soundness::MatchSibling@127:26<soundness::N::X, void>
 keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> root[0]=PureBase<soundness::N::X>
 keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> root[1]=Cond<HasBar<soundness::N::X>, Yes, No>::type
+keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> reads-class=soundness::Cond<false, soundness::Yes, soundness::No>@118:44 from=primary
 keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> place=subst:default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2
 keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> root[0]=list<unsigned short, unsigned int>
@@ -435,79 +439,94 @@ keys  key=default:UseCond@89:53<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:UseCond@89:53<int>#1 place=written:nns@90:15
 keys  key=default:UseCond@89:53<int>#1 made=spec:89:39-89:44 expr 'value' -> CondOp<int, 3>::value@88:61 spec=UseCond@89:53
 keys  key=default:UseCond@89:53<int>#1 root[0]=1
+keys  key=default:UseCond@89:53<int>#1 reads-class=CondOp<int, 3>@88:31 from=primary
 keys  key=default:legacy::BitWidth@83:20<legacy::Flags>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:legacy::BitWidth@83:20<legacy::Flags>#1 delegation=alias:legacy::enable_if_t@78:40<true, void>
 keys  key=default:legacy::BitWidth@83:20<legacy::Flags>#1 delegation=partial:legacy::is_mask@80:26<legacy::Flags, void>
 keys  key=default:legacy::BitWidth@83:20<legacy::Flags>#1 place=written:expr@84:15
 keys  key=default:legacy::BitWidth@83:20<legacy::Flags>#1 made=spec:82:51-82:56 expr 'value' -> legacy::constant<true>::value@75:58 spec=legacy::BitWidth@83:20 naming=legacy::is_mask<legacy::Flags>@80:26
 keys  key=default:legacy::BitWidth@83:20<legacy::Flags>#1 root[0]=legacy::enable_if_t<is_mask<legacy::Flags>::value>
+keys  key=default:legacy::BitWidth@83:20<legacy::Flags>#1 reads-class=legacy::is_mask<legacy::Flags>@80:26 from=partial:<E, enable_if_t<(sizeof (E::last) >= 0)>>
 keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 place=written:nns@160:15
 keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 made=spec:140:37-140:38 expr 'a' -> soundness::N::a@107:10 spec=soundness::UseCmp@140:55
 keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 made=spec:140:41-140:46 expr 'value' -> soundness::CmpV<soundness::N::E, soundness::N::a>::value@139:60 spec=soundness::UseCmp@140:55
 keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 root[0]=true
 keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 reads-class=soundness::CmpV<soundness::N::E, soundness::N::a>@139:31 from=primary
 keys  key=default:soundness::UseCondConv@151:55<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:soundness::UseCondConv@151:55<int>#1 place=written:nns@166:15
 keys  key=default:soundness::UseCondConv@151:55<int>#1 made=spec:151:41-151:46 expr 'value' -> soundness::CondConv<int, 1>::value@150:63 spec=soundness::UseCondConv@151:55
 keys  key=default:soundness::UseCondConv@151:55<int>#1 root[0]=1
 keys  key=default:soundness::UseCondConv@151:55<int>#1 unaccounted-misses=1
+keys  key=default:soundness::UseCondConv@151:55<int>#1 reads-class=soundness::CondConv<int, 1>@150:31 from=primary
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 place=written:nns@165:15
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 made=spec:149:38-149:39 expr 'a' -> soundness::N::a@107:10 spec=soundness::UseCondEnum@149:56
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 made=spec:149:42-149:47 expr 'value' -> CondOp<soundness::N::E, soundness::N::a>::value@88:61 spec=soundness::UseCondEnum@149:56
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 root[0]=1
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 reads-class=CondOp<soundness::N::E, soundness::N::a>@88:31 from=primary
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 place=written:nns@159:15
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 made=spec:138:36-138:37 expr 'a' -> soundness::N::a@107:10 spec=soundness::UseEq@138:54
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 made=spec:138:40-138:45 expr 'value' -> soundness::EqV<soundness::N::E, soundness::N::a>::value@137:59 spec=soundness::UseEq@138:54
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 root[0]=true
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 reads-class=soundness::EqV<soundness::N::E, soundness::N::a>@137:31 from=primary
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 place=written:nns@158:15
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 made=spec:136:36-136:37 expr 'a' -> soundness::N::a@107:10 spec=soundness::UseNeg@136:54
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 made=spec:136:40-136:45 expr 'value' -> soundness::NegV<soundness::N::E, soundness::N::a>::value@135:59 spec=soundness::UseNeg@136:54
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 root[0]=-1
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 reads-class=soundness::NegV<soundness::N::E, soundness::N::a>@135:31 from=primary
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 place=written:nns@157:15
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 made=spec:134:35-134:36 expr 'a' -> soundness::N::a@107:10 spec=soundness::UseOr@134:53
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 made=spec:134:39-134:44 expr 'value' -> soundness::OrV<soundness::N::E, soundness::N::a>::value@133:58 spec=soundness::UseOr@134:53
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 root[0]=1
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 reads-class=soundness::OrV<soundness::N::E, soundness::N::a>@133:31 from=primary
 keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 rows=1 unaccounted=0 cert=1
 keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 place=written:nns@59:23
 keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 made=spec:44:78-44:83 expr 'value' -> traits::integral_constant<bool, false>::value@23:22 spec=traits::match_cv@45:8 naming=traits::is_volatile<void *const>@31:26
 keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 root[0]=false
+keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 reads-class=traits::is_volatile<void *const>@31:26 from=primary
 keys  key=default:traits::match_cv@45:8<void *const, void *>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:traits::match_cv@45:8<void *const, void *>#2 place=written:nns@59:23
 keys  key=default:traits::match_cv@45:8<void *const, void *>#2 made=spec:44:48-44:53 expr 'value' -> traits::integral_constant<bool, true>::value@23:22 spec=traits::match_cv@45:8 naming=traits::is_const<void *const>@30:26
 keys  key=default:traits::match_cv@45:8<void *const, void *>#2 root[0]=true
+keys  key=default:traits::match_cv@45:8<void *const, void *>#2 reads-class=traits::is_const<void *const>@30:26 from=partial:<const T>
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 rows=2 unaccounted=0 cert=1
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 place=written:nns@61:25
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 made=spec:53:48-53:50 operator '<=' -> (builtin) spec=traits::pick@53:68 how=builtin names=operator<=,operator<=> routes=none
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 made=spec:53:54-53:58 expr 'size' -> traits::list<unsigned char, unsigned short, unsigned int>::size@51:34 spec=traits::pick@53:68
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 root[0]=false
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 reads-class=traits::list<unsigned char, unsigned short, unsigned int>@50:38 from=partial:<T, U...>
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 rows=2 unaccounted=0 cert=1
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 place=subst:base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false>
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 made=spec:53:48-53:50 operator '<=' -> (builtin) spec=traits::pick@53:68 how=builtin names=operator<=,operator<=> routes=none
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 made=spec:53:54-53:58 expr 'size' -> traits::list<unsigned int>::size@51:34 spec=traits::pick@53:68
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 root[0]=true
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 reads-class=traits::list<unsigned int>@50:38 from=partial:<T, U...>
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 rows=2 unaccounted=0 cert=1
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 place=subst:base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false>
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 made=spec:53:48-53:50 operator '<=' -> (builtin) spec=traits::pick@53:68 how=builtin names=operator<=,operator<=> routes=none
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 made=spec:53:54-53:58 expr 'size' -> traits::list<unsigned short, unsigned int>::size@51:34 spec=traits::pick@53:68
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 root[0]=false
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 reads-class=traits::list<unsigned short, unsigned int>@50:38 from=partial:<T, U...>
 keys  key=default:traits::selector@47:8<const int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:traits::selector@47:8<const int>#1 place=written:nns@60:26
 keys  key=default:traits::selector@47:8<const int>#1 made=spec:46:42-46:47 expr 'value' -> traits::integral_constant<bool, true>::value@23:22 spec=traits::selector@47:8 naming=traits::is_integral<const int>@42:26
 keys  key=default:traits::selector@47:8<const int>#1 root[0]=true
+keys  key=default:traits::selector@47:8<const int>#1 reads-class=traits::is_integral<const int>@42:26 from=primary
 keys  key=partial:MatchPureBase@15:26<int, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:MatchPureBase@15:26<int, void> place=written:nns@18:15
 keys  key=partial:MatchPureBase@15:26<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:MatchPureBase@15:26<int, void> root[0]=int
 keys  key=partial:MatchPureBase@15:26<int, void> root[1]=typename PureDerived<int>::X
+keys  key=partial:MatchPureBase@15:26<int, void> reads-class=PureDerived<int>@11:26 from=primary
 keys  key=partial:legacy::enable_if@77:26<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:legacy::enable_if@77:26<true, void> place=subst:alias:legacy::enable_if_t@78:40<true, void>
 keys  key=partial:legacy::enable_if@77:26<true, void> root[0]=true
@@ -523,6 +542,7 @@ keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> place=wr
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> root[0]=soundness::N::X
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> root[1]=typename SiblingImpure<soundness::N::X>::X
+keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> reads-class=soundness::SiblingImpure<soundness::N::X>@125:26 from=primary
 keys  key=partial:traits::is_const@30:26<void *const> rows=0 unaccounted=0 cert=1
 keys  key=partial:traits::is_const@30:26<void *const> place=subst:default:traits::match_cv@45:8<void *const, void *>#2
 keys  key=partial:traits::is_const@30:26<void *const> root[0]=void *const
@@ -577,6 +597,7 @@ keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> made=spec:115:59-115:61
 keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> made=tokenless:115:62  builtin-conversion -> (builtin) in=soundness::BoxFour@115:27 spec=soundness::BoxFour@115:27 how=builtin
 keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> root[0]=SizeOf<Box<X>>::value == 4
 keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> unaccounted-misses=1
+keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> reads-class=soundness::SizeOf<soundness::Box<soundness::N::X>>@114:26 from=primary
 keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> rows=1 unaccounted=1 cert=0
 keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> made=spec:148:64-148:65 expr 'a' -> soundness::N::a@107:10 spec=soundness::DtCmp<soundness::N::E>::~DtCmp@148:34
 keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> place=unplaced reason=unswept:spec-replay
@@ -613,6 +634,42 @@ keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> delegation=base-clau
 keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> place=written:concept@154:16
 keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> made=spec:124:63-124:68 expr 'value' -> soundness::No::value@121:35 spec=soundness::ViaWrapper@124:27 naming=soundness::Wrapper<soundness::BaseTrait<soundness::N::X>>@123:26
 keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> root[0]=Wrapper<BaseTrait<soundness::N::X>>::value
+keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> reads-class=soundness::BaseTrait<soundness::N::X>@122:26 from=primary
+keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> reads-class=soundness::Wrapper<soundness::BaseTrait<soundness::N::X>>@123:26 from=primary
+reads-class  in=MatchPureBase<int>@15:26 part=declaration class=PureDerived<int>@11:26 from=primary
+reads-class  in=PureDerived<int>@11:26 part=declaration class=PureBase<int>@10:26 from=primary
+reads-class  in=legacy::BitWidth<legacy::Flags>@83:20 part=declaration class=legacy::constant<true>@75:25 from=primary
+reads-class  in=legacy::BitWidth@83:20 part=declaration class=legacy::constant<true>@75:25 from=primary
+reads-class  in=legacy::is_mask<legacy::Flags>@80:26 part=declaration class=legacy::constant<true>@75:25 from=primary
+reads-class  in=legacy::is_mask@79:40 part=declaration class=legacy::constant<false>@75:25 from=primary
+reads-class  in=legacy::is_mask@80:26 part=declaration class=legacy::constant<true>@75:25 from=primary
+reads-class  in=soundness::MatchSibling<soundness::N::X>@127:26 part=declaration class=soundness::SiblingImpure<soundness::N::X>@125:26 from=primary
+reads-class  in=soundness::SiblingImpure<soundness::N::X>@125:26 part=declaration class=PureBase<soundness::N::X>@10:26 from=primary
+reads-class  in=soundness::Wrapper<soundness::BaseTrait<soundness::N::X>>@123:26 part=declaration class=soundness::BaseTrait<soundness::N::X>@122:26 from=primary
+reads-class  in=std::operator==@97:25 part=body class=std::strong_ordering@94:8
+reads-class  in=std::strong_ordering::equal@96:38 part=declaration class=std::strong_ordering@94:8
+reads-class  in=std::strong_ordering::greater@96:45 part=declaration class=std::strong_ordering@94:8
+reads-class  in=std::strong_ordering::less@96:32 part=declaration class=std::strong_ordering@94:8
+reads-class  in=traits::cv_t@59:7 part=declaration class=traits::match_cv<void *const, void *>@45:8 from=primary
+reads-class  in=traits::is_const<void *const>@30:26 part=declaration class=traits::integral_constant<bool, true>@22:31 from=primary
+reads-class  in=traits::is_const@29:26 part=declaration class=traits::integral_constant<bool, false>@22:31 from=primary
+reads-class  in=traits::is_const@30:26 part=declaration class=traits::integral_constant<bool, true>@22:31 from=primary
+reads-class  in=traits::is_int_helper<int>@41:19 part=declaration class=traits::integral_constant<bool, true>@22:31 from=primary
+reads-class  in=traits::is_int_helper@40:26 part=declaration class=traits::integral_constant<bool, false>@22:31 from=primary
+reads-class  in=traits::is_integral<const int>@42:26 part=declaration class=traits::integral_constant<bool, true>@22:31 from=primary
+reads-class  in=traits::is_integral<const int>@42:26 part=declaration class=traits::is_int_helper<int>@41:19 from=explicit
+reads-class  in=traits::is_integral@42:26 part=declaration class=traits::integral_constant<bool, true>@22:31 from=primary
+reads-class  in=traits::is_volatile<void *const>@31:26 part=declaration class=traits::integral_constant<bool, false>@22:31 from=primary
+reads-class  in=traits::is_volatile@31:26 part=declaration class=traits::integral_constant<bool, false>@22:31 from=primary
+reads-class  in=traits::is_volatile@32:26 part=declaration class=traits::integral_constant<bool, true>@22:31 from=primary
+reads-class  in=traits::list<unsigned char, unsigned short, unsigned int>@50:38 part=declaration class=traits::list<unsigned short, unsigned int>@50:38 from=partial:<T, U...>
+reads-class  in=traits::list<unsigned int>@50:38 part=declaration class=traits::list<>@49:27 from=primary
+reads-class  in=traits::list<unsigned short, unsigned int>@50:38 part=declaration class=traits::list<unsigned int>@50:38 from=partial:<T, U...>
+reads-class  in=traits::pick<4, traits::list<unsigned char, unsigned short, unsigned int>>@57:8 part=declaration class=traits::pick<4, traits::list<unsigned short, unsigned int>>@57:8 from=partial:<Sz, list<U, Us...>, false>
+reads-class  in=traits::pick<4, traits::list<unsigned short, unsigned int>>@57:8 part=declaration class=traits::pick<4, traits::list<unsigned int>>@55:8 from=partial:<Sz, list<U, Us...>, true>
+reads-class  in=traits::picked@61:7 part=declaration class=traits::pick<4, traits::list<unsigned char, unsigned short, unsigned int>>@57:8 from=partial:<Sz, list<U, Us...>, false>
+reads-class  in=traits::picked@61:7 part=declaration class=traits::pick<4, traits::list<unsigned short, unsigned int>>@57:8 from=partial:<Sz, list<U, Us...>, false>
+reads-class  in=traits::sel_int@60:7 part=declaration class=traits::selector<const int>@47:8 from=primary
 token-less  66:58  builtin-conversion -> (builtin) in=is_size4@66:34 how=builtin
 token-less  67:58  builtin-conversion -> (builtin) in=is_size8@67:34 how=builtin
 token-less  70:39  builtin-conversion -> (builtin) in=static_assert@70:1 how=builtin

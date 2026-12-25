@@ -168,6 +168,7 @@ keys  key=partial:PLambda@74:8<Agg, void> place=written:nns@100:15
 keys  key=partial:PLambda@74:8<Agg, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PLambda@74:8<Agg, void> root[0]=Agg
 keys  key=partial:PLambda@74:8<Agg, void> root[1]=decltype(... , void())
+keys  key=partial:PLambda@74:8<Agg, void> reads-class=(lambda at subst-partial-designator.cpp:74:28)@74:28
 keys  key=partial:PPack@84:8<S, List<pack<>...>, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:PPack@84:8<S, List<pack<>...>, void> place=written:nns@101:15
 keys  key=partial:PPack@84:8<S, List<pack<>...>, void> place=unplaced reason=unrecorded-selection
@@ -189,4 +190,6 @@ keys  key=partial:var_desig@59:15<S, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:var_desig@59:15<S, void> place=written:expr@98:15
 keys  key=partial:var_desig@59:15<S, void> root[0]=S
 keys  key=partial:var_desig@59:15<S, void> root[1]=void_t<decltype(Agg{S::k, {...}, {...}})>
+reads-class  in=PLambda<Agg>@74:8 part=declaration class=(lambda at subst-partial-designator.cpp:74:28)@74:28
+reads-class  in=PLambda@74:8 part=declaration class=(lambda at subst-partial-designator.cpp:74:28)@74:28
 token-less  90:55  builtin-conversion -> (builtin) in=non_dep_fn@90:24 how=builtin

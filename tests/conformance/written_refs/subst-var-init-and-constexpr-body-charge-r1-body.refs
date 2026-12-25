@@ -223,43 +223,63 @@ keys  key=base-clause:u_by_value@91:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_by_value@91:8<int> place=written:nns@92:16
 keys  key=base-clause:u_by_value@91:8<int> root[0]=IC<bool, r1_by_value<int>::value>
 keys  key=base-clause:u_by_value@91:8<int> unaccounted-misses=1
+keys  key=base-clause:u_by_value@91:8<int> reads-class=r1_by_value<int>@83:8 from=primary
+keys  key=base-clause:u_by_value@91:8<int> miss-at=91:8 reason=miss-in-class
 keys  key=base-clause:u_decltype_probe@182:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_decltype_probe@182:8<int> place=written:nns@183:15
 keys  key=base-clause:u_decltype_probe@182:8<int> root[0]=IC<bool, r1_decltype_probe<int>::value>
 keys  key=base-clause:u_decltype_probe@182:8<int> unaccounted-misses=1
+keys  key=base-clause:u_decltype_probe@182:8<int> reads-class=r1_decltype_probe<int>@174:8 from=primary
+keys  key=base-clause:u_decltype_probe@182:8<int> miss-at=182:8 reason=miss-in-class
 keys  key=base-clause:u_declval_arg@150:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_declval_arg@150:8<int> place=written:nns@151:15
 keys  key=base-clause:u_declval_arg@150:8<int> root[0]=IC<bool, r1_declval_arg<int>::value>
 keys  key=base-clause:u_declval_arg@150:8<int> unaccounted-misses=1
+keys  key=base-clause:u_declval_arg@150:8<int> reads-class=r1_declval_arg<int>@142:8 from=primary
+keys  key=base-clause:u_declval_arg@150:8<int> miss-at=150:8 reason=miss-in-class
 keys  key=base-clause:u_default_targ@78:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_default_targ@78:8<int> place=written:nns@79:15
 keys  key=base-clause:u_default_targ@78:8<int> root[0]=IC<bool, r1_default_targ<int>::value>
 keys  key=base-clause:u_default_targ@78:8<int> unaccounted-misses=1
+keys  key=base-clause:u_default_targ@78:8<int> reads-class=r1_default_targ<int>@70:8 from=primary
+keys  key=base-clause:u_default_targ@78:8<int> miss-at=78:8 reason=miss-in-class
 keys  key=base-clause:u_dep_exc_addr@168:8<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_dep_exc_addr@168:8<char> delegation=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1
 keys  key=base-clause:u_dep_exc_addr@168:8<char> place=written:nns@170:16
 keys  key=base-clause:u_dep_exc_addr@168:8<char> root[0]=IC<bool, r1_dep_exc_addr<char>::value>
 keys  key=base-clause:u_dep_exc_addr@168:8<char> unaccounted-misses=1
+keys  key=base-clause:u_dep_exc_addr@168:8<char> reads-class=r1_dep_exc_addr<char>@160:8 from=primary
+keys  key=base-clause:u_dep_exc_addr@168:8<char> miss-at=168:8 reason=miss-in-class
 keys  key=base-clause:u_dep_exc_addr@168:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_dep_exc_addr@168:8<int> place=written:nns@169:15
 keys  key=base-clause:u_dep_exc_addr@168:8<int> root[0]=IC<bool, r1_dep_exc_addr<int>::value>
 keys  key=base-clause:u_dep_exc_addr@168:8<int> unaccounted-misses=1
+keys  key=base-clause:u_dep_exc_addr@168:8<int> reads-class=r1_dep_exc_addr<int>@160:8 from=primary
+keys  key=base-clause:u_dep_exc_addr@168:8<int> miss-at=168:8 reason=miss-in-class
 keys  key=base-clause:u_explicit_arg@120:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_explicit_arg@120:8<int> place=written:nns@121:15
 keys  key=base-clause:u_explicit_arg@120:8<int> root[0]=IC<bool, r1_explicit_arg<int>::value>
 keys  key=base-clause:u_explicit_arg@120:8<int> unaccounted-misses=1
+keys  key=base-clause:u_explicit_arg@120:8<int> reads-class=r1_explicit_arg<int>@112:8 from=primary
+keys  key=base-clause:u_explicit_arg@120:8<int> miss-at=120:8 reason=miss-in-class
 keys  key=base-clause:u_noexcept_param@52:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_noexcept_param@52:8<int> place=written:nns@53:15
 keys  key=base-clause:u_noexcept_param@52:8<int> root[0]=IC<bool, r1_noexcept_param<int>::value>
 keys  key=base-clause:u_noexcept_param@52:8<int> unaccounted-misses=1
+keys  key=base-clause:u_noexcept_param@52:8<int> reads-class=r1_noexcept_param<int>@44:8 from=primary
+keys  key=base-clause:u_noexcept_param@52:8<int> miss-at=52:8 reason=miss-in-class
 keys  key=base-clause:u_other_class@137:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_other_class@137:8<int> place=written:nns@138:15
 keys  key=base-clause:u_other_class@137:8<int> root[0]=IC<bool, r1_other_class<int>::value>
 keys  key=base-clause:u_other_class@137:8<int> unaccounted-misses=1
+keys  key=base-clause:u_other_class@137:8<int> reads-class=r1_other_class<int>@132:8 from=primary
+keys  key=base-clause:u_other_class@137:8<int> miss-at=137:8 reason=miss-in-class
 keys  key=base-clause:u_ret_array@65:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_ret_array@65:8<int> place=written:nns@66:15
 keys  key=base-clause:u_ret_array@65:8<int> root[0]=IC<bool, r1_ret_array<int>::value>
 keys  key=base-clause:u_ret_array@65:8<int> unaccounted-misses=1
+keys  key=base-clause:u_ret_array@65:8<int> reads-class=r1_ret_array<int>@57:8 from=primary
+keys  key=base-clause:u_ret_array@65:8<int> miss-at=65:8 reason=miss-in-class
 keys  key=base-clause:u_ret_param@204:8<bool> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_ret_param@204:8<bool> place=written:nns@205:15
 keys  key=base-clause:u_ret_param@204:8<bool> root[0]=IC<bool, ce_ret_param<bool>(true)>
@@ -272,15 +292,36 @@ keys  key=base-clause:u_using_decl@107:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_using_decl@107:8<int> place=written:nns@108:15
 keys  key=base-clause:u_using_decl@107:8<int> root[0]=IC<bool, r1_using_decl<int>::value>
 keys  key=base-clause:u_using_decl@107:8<int> unaccounted-misses=1
+keys  key=base-clause:u_using_decl@107:8<int> reads-class=r1_using_decl<int>@100:8 from=primary
+keys  key=base-clause:u_using_decl@107:8<int> miss-at=107:8 reason=miss-in-class
 keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
 keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 place=spec:expr@165:37 in=r1_dep_exc_addr<char>@160:8
 keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 discarded-only=candidate:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@162:15 for=spec:expr@165:37 in=r1_dep_exc_addr<char>@160:8@165:37
 keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 reads-class=DepStaticFn<char>@156:8 from=primary
 keys  key=partial:EI@16:8<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@16:8<true, void> place=spec:expr@75:37 in=r1_default_targ<int>@70:8
 keys  key=partial:EI@16:8<true, void> root[0]=true
 keys  key=partial:EI@16:8<true, void> root[1]=void
+reads-class  in=r1_using_decl::test@101:20 part=declaration class=BaseProbe@95:8
+reads-class  in=r1_using_decl::value@104:21 part=declaration class=BaseProbe@95:8
+reads-class  in=r1_using_decl<int>::test@101:20 part=declaration class=BaseProbe@95:8
+reads-class  in=r1_using_decl@100:8 part=declaration class=BaseProbe@95:8
+reads-class  in=u_by_value<int>@91:8 part=declaration class=IC<bool, false>@9:8 from=primary
+reads-class  in=u_decltype_probe<int>@182:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_declval_arg<int>@150:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_default_targ<int>@78:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_dep_exc_addr<char>@168:8 part=declaration class=IC<bool, false>@9:8 from=primary
+reads-class  in=u_dep_exc_addr<int>@168:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_explicit_arg<int>@120:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_noexcept_param<int>@52:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_other_class<int>@137:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_ret_array<int>@65:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_ret_param<bool>@204:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_two_stmts<PlainNt>@195:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_using_decl<int>@107:8 part=declaration class=IC<bool, true>@9:8 from=primary
+reads-class  in=u_using_decl@107:8 part=declaration class=BaseProbe@95:8
 token-less  49:45  builtin-conversion -> (builtin) in=r1_noexcept_param::value@49:21 spec=r1_noexcept_param<int>@44:8 how=builtin
 token-less  49:58  builtin-conversion -> (builtin) in=r1_noexcept_param::value@49:21 how=builtin
 token-less  59:32  builtin-conversion -> (builtin) in=r1_ret_array::test@59:17 how=builtin

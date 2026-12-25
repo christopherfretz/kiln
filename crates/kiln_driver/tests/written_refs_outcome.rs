@@ -3761,8 +3761,9 @@ int g(int);
 /// Regression test (WP-5479): keeping `BaseClause` keys out of
 /// `spec_partial_keys` ensures a partial specialization whose own `BaseClause`
 /// key has a miss does not poison `collect_accepted_partial_delegation` for an
-/// enclosing class template's `BaseClause` key — the outer key keeps
-/// `unaccounted=0` and its `delegation=base-clause:...` edge.
+/// enclosing class template's `BaseClause` key — the outer key keeps its
+/// `delegation=base-clause:...` edge. It has one miss of its own: the
+/// definition of `inner<S>`, in which `type` is looked up (WP-5834).
 #[test]
 fn outcome_base_clause_delegation_preserved_when_child_has_miss() {
     let src = "\
@@ -3811,9 +3812,10 @@ static_assert(!outer<S>::value);
             .0;
         assert_eq!(
             wr.subst_key(outer_k).unaccounted(),
-            Some(0),
-            "outer<S> BaseClause must remain unaccounted=0:\n{dump}"
+            Some(1),
+            "outer<S> BaseClause must count the definition it read:\n{dump}"
         );
+        assert!(wr.missed_in_class(outer_k), "{dump}");
         let delegates_to_inner = wr
             .subst_delegations(outer_k)
             .iter()

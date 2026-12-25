@@ -200,11 +200,13 @@ keys  key=alias:AliasCtor@53:26<int> place=written:nns@79:15
 keys  key=alias:AliasCtor@53:26<int> made=spec:53:61-53:62 member 'v' -> CtorHost<int>::v@23:8 spec=AliasCtor@53:26
 keys  key=alias:AliasCtor@53:26<int> root[0]=IC<bool, CtorHost<int>{}.v>
 keys  key=alias:AliasCtor@53:26<int> unaccounted-misses=1
+keys  key=alias:AliasCtor@53:26<int> reads-class=CtorHost<int>@22:27 from=primary
 keys  key=alias:AliasCtor@53:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasCtor@53:26<long> place=written:nns@79:41
 keys  key=alias:AliasCtor@53:26<long> made=spec:53:61-53:62 member 'v' -> CtorHost<long>::v@23:8 spec=AliasCtor@53:26
 keys  key=alias:AliasCtor@53:26<long> root[0]=IC<bool, CtorHost<long>{}.v>
 keys  key=alias:AliasCtor@53:26<long> unaccounted-misses=1
+keys  key=alias:AliasCtor@53:26<long> reads-class=CtorHost<long>@22:27 from=primary
 keys  key=alias:AliasFn@52:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasFn@52:26<int> place=written:nns@78:15
 keys  key=alias:AliasFn@52:26<int> made=spec:52:45-52:56 expr 'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 spec=AliasFn@52:26 adl-ns= routes=ord(::->fn_noexcept@14:35)
@@ -227,20 +229,24 @@ keys  key=base-clause:BaseMember@57:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseMember@57:27<int> place=written:nns@81:15
 keys  key=base-clause:BaseMember@57:27<int> root[0]=IC<bool, MemberHost<int>{}.mem()>
 keys  key=base-clause:BaseMember@57:27<int> unaccounted-misses=1
+keys  key=base-clause:BaseMember@57:27<int> reads-class=MemberHost<int>@18:27 from=primary
 keys  key=base-clause:BaseMember@57:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseMember@57:27<long> place=written:nns@81:42
 keys  key=base-clause:BaseMember@57:27<long> root[0]=IC<bool, MemberHost<long>{}.mem()>
 keys  key=base-clause:BaseMember@57:27<long> unaccounted-misses=1
+keys  key=base-clause:BaseMember@57:27<long> reads-class=MemberHost<long>@18:27 from=primary
 keys  key=default:DefCtor@47:53<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefCtor@47:53<int>#1 place=written:nns@77:15
 keys  key=default:DefCtor@47:53<int>#1 made=spec:47:43-47:44 member 'v' -> CtorHost<int>::v@23:8 spec=DefCtor@47:53
 keys  key=default:DefCtor@47:53<int>#1 root[0]=true
 keys  key=default:DefCtor@47:53<int>#1 unaccounted-misses=1
+keys  key=default:DefCtor@47:53<int>#1 reads-class=CtorHost<int>@22:27 from=primary
 keys  key=default:DefCtor@47:53<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefCtor@47:53<long>#1 place=written:nns@77:39
 keys  key=default:DefCtor@47:53<long>#1 made=spec:47:43-47:44 member 'v' -> CtorHost<long>::v@23:8 spec=DefCtor@47:53
 keys  key=default:DefCtor@47:53<long>#1 root[0]=false
 keys  key=default:DefCtor@47:53<long>#1 unaccounted-misses=1
+keys  key=default:DefCtor@47:53<long>#1 reads-class=CtorHost<long>@22:27 from=primary
 keys  key=default:DefFnCall@41:50<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefFnCall@41:50<int>#1 place=written:nns@75:15
 keys  key=default:DefFnCall@41:50<int>#1 made=spec:41:29-41:36 expr 'fn_call' -> fn_call<int>@16:35 found=fn_call@16:35 spec=DefFnCall@41:50 adl-ns= routes=ord(::->fn_call@16:35)
@@ -276,21 +282,25 @@ keys  key=default:DefMember@44:59<int>#1 place=written:nns@76:15
 keys  key=default:DefMember@44:59<int>#1 made=spec:44:45-44:48 member 'mem' -> MemberHost<int>::mem@19:18 spec=DefMember@44:59
 keys  key=default:DefMember@44:59<int>#1 root[0]=true
 keys  key=default:DefMember@44:59<int>#1 unaccounted-misses=1
+keys  key=default:DefMember@44:59<int>#1 reads-class=MemberHost<int>@18:27 from=primary
 keys  key=default:DefMember@44:59<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefMember@44:59<long>#1 place=written:nns@76:41
 keys  key=default:DefMember@44:59<long>#1 made=spec:44:45-44:48 member 'mem' -> MemberHost<long>::mem@19:18 spec=DefMember@44:59
 keys  key=default:DefMember@44:59<long>#1 root[0]=false
 keys  key=default:DefMember@44:59<long>#1 unaccounted-misses=1
+keys  key=default:DefMember@44:59<long>#1 reads-class=MemberHost<long>@18:27 from=primary
 keys  key=nttp-type:NttpFn@60:62<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=nttp-type:NttpFn@60:62<int>#1 place=written:nns@82:15
 keys  key=nttp-type:NttpFn@60:62<int>#1 made=spec:60:29-60:40 expr 'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 spec=NttpFn@60:62 adl-ns= routes=ord(::->fn_noexcept@14:35)
 keys  key=nttp-type:NttpFn@60:62<int>#1 root[0]=IC<bool, fn_noexcept<int>()>
 keys  key=nttp-type:NttpFn@60:62<int>#1 unaccounted-misses=1
+keys  key=nttp-type:NttpFn@60:62<int>#1 reads-class=IC<bool, true>@9:32 from=primary
 keys  key=nttp-type:NttpFn@60:62<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=nttp-type:NttpFn@60:62<long>#1 place=written:nns@82:38
 keys  key=nttp-type:NttpFn@60:62<long>#1 made=spec:60:29-60:40 expr 'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 spec=NttpFn@60:62 adl-ns= routes=ord(::->fn_noexcept@14:35)
 keys  key=nttp-type:NttpFn@60:62<long>#1 root[0]=IC<bool, fn_noexcept<long>()>
 keys  key=nttp-type:NttpFn@60:62<long>#1 unaccounted-misses=1
+keys  key=nttp-type:NttpFn@60:62<long>#1 reads-class=IC<bool, false>@9:32 from=primary
 keys  key=partial:PartFn@66:27<int, IC<bool, true>> rows=1 unaccounted=1 cert=0
 keys  key=partial:PartFn@66:27<int, IC<bool, true>> place=written:nns@83:15
 keys  key=partial:PartFn@66:27<int, IC<bool, true>> place=unplaced reason=unrecorded-selection
@@ -312,11 +322,13 @@ keys  key=sat:SatCtor@71:28<int> place=written:concept@86:15
 keys  key=sat:SatCtor@71:28<int> made=spec:71:52-71:53 member 'v' -> CtorHost<int>::v@23:8 spec=SatCtor@71:28
 keys  key=sat:SatCtor@71:28<int> root[0]=CtorHost<int>{}.v
 keys  key=sat:SatCtor@71:28<int> unaccounted-misses=1
+keys  key=sat:SatCtor@71:28<int> reads-class=CtorHost<int>@22:27 from=primary
 keys  key=sat:SatCtor@71:28<long> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SatCtor@71:28<long> place=written:concept@86:32
 keys  key=sat:SatCtor@71:28<long> made=spec:71:52-71:53 member 'v' -> CtorHost<long>::v@23:8 spec=SatCtor@71:28
 keys  key=sat:SatCtor@71:28<long> root[0]=CtorHost<long>{}.v
 keys  key=sat:SatCtor@71:28<long> unaccounted-misses=1
+keys  key=sat:SatCtor@71:28<long> reads-class=CtorHost<long>@22:27 from=primary
 keys  key=sat:SatFn@69:28<int> rows=1 unaccounted=1 cert=0
 keys  key=sat:SatFn@69:28<int> place=written:concept@84:15
 keys  key=sat:SatFn@69:28<int> made=spec:69:36-69:47 expr 'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 spec=SatFn@69:28 adl-ns= routes=ord(::->fn_noexcept@14:35)
@@ -332,11 +344,19 @@ keys  key=sat:SatMember@70:28<int> place=written:concept@85:15
 keys  key=sat:SatMember@70:28<int> made=spec:70:56-70:59 member 'mem' -> MemberHost<int>::mem@19:18 spec=SatMember@70:28
 keys  key=sat:SatMember@70:28<int> root[0]=MemberHost<int>{}.mem()
 keys  key=sat:SatMember@70:28<int> unaccounted-misses=1
+keys  key=sat:SatMember@70:28<int> reads-class=MemberHost<int>@18:27 from=primary
 keys  key=sat:SatMember@70:28<long> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SatMember@70:28<long> place=written:concept@85:34
 keys  key=sat:SatMember@70:28<long> made=spec:70:56-70:59 member 'mem' -> MemberHost<long>::mem@19:18 spec=SatMember@70:28
 keys  key=sat:SatMember@70:28<long> root[0]=MemberHost<long>{}.mem()
 keys  key=sat:SatMember@70:28<long> unaccounted-misses=1
+keys  key=sat:SatMember@70:28<long> reads-class=MemberHost<long>@18:27 from=primary
+reads-class  in=BaseFn<int>@56:27 part=declaration class=IC<bool, true>@9:32 from=primary
+reads-class  in=BaseFn<long>@56:27 part=declaration class=IC<bool, false>@9:32 from=primary
+reads-class  in=BaseMember<int>@57:27 part=declaration class=IC<bool, true>@9:32 from=primary
+reads-class  in=BaseMember<long>@57:27 part=declaration class=IC<bool, false>@9:32 from=primary
+reads-class  in=CtorHost<int>::CtorHost@24:13 part=body class=CtorHost<int>@22:27 from=primary
+reads-class  in=CtorHost<long>::CtorHost@24:13 part=body class=CtorHost<long>@22:27 from=primary
 token-less  15:62  builtin-conversion -> (builtin) in=n@15:58 how=builtin
 token-less  29:29  builtin-conversion -> (builtin) in=static_assert@29:1 how=builtin
 token-less  74:33  builtin-conversion -> (builtin) in=static_assert@74:1 how=builtin

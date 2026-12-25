@@ -867,6 +867,7 @@ keys  key=alias:f5_alias_A@90:26<int> place=written:nns@91:15
 keys  key=alias:f5_alias_A@90:26<int> made=spec:90:62-90:67 expr 'value' -> IC<int, 2>::value@27:56 spec=f5_alias_A@90:26
 keys  key=alias:f5_alias_A@90:26<int> made=spec:90:68-90:69 operator '+' -> (builtin) spec=f5_alias_A@90:26 how=builtin routes=none
 keys  key=alias:f5_alias_A@90:26<int> root[0]=IC<int, f5_alias_I<int>::value + 0>
+keys  key=alias:f5_alias_A@90:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:f5_alias_I@88:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:f5_alias_I@88:26<int> delegation=partial:PS@39:38<int, f5_alias, void>
 keys  key=alias:f5_alias_I@88:26<int> place=subst:alias:f5_alias_A@90:26<int>
@@ -874,6 +875,8 @@ keys  key=alias:f5_alias_I@88:26<int> place=written:nns@89:15
 keys  key=alias:f5_alias_I@88:26<int> made=spec:88:64-88:69 expr 'value' -> PS<int, f5_alias>::value@38:78 spec=f5_alias_I@88:26
 keys  key=alias:f5_alias_I@88:26<int> root[0]=IC<int, PS<int, f5_alias>::value>
 keys  key=alias:f5_alias_I@88:26<int> unaccounted-misses=1
+keys  key=alias:f5_alias_I@88:26<int> reads-class=PS<int, f5_alias>@38:52 from=primary
+keys  key=alias:f5_alias_I@88:26<int> miss-at=88:26 reason=miss-in-class
 keys  key=alias:f5_class_cold_A@78:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_class_cold_A@78:26<int> delegation=partial:PS@39:38<int, f5_class_cold, void>
 keys  key=alias:f5_class_cold_A@78:26<int> place=written:nns@79:15
@@ -882,6 +885,8 @@ keys  key=alias:f5_class_cold_A@78:26<int> made=spec:78:78-78:83 expr 'value' ->
 keys  key=alias:f5_class_cold_A@78:26<int> made=spec:78:84-78:85 operator '+' -> (builtin) spec=f5_class_cold_A@78:26 how=builtin routes=none
 keys  key=alias:f5_class_cold_A@78:26<int> root[0]=IC<int, f5_class_cold_B<int>::type::value + 0>
 keys  key=alias:f5_class_cold_A@78:26<int> unaccounted-misses=1
+keys  key=alias:f5_class_cold_A@78:26<int> reads-class=IC<int, 2>@27:32 from=primary
+keys  key=alias:f5_class_cold_A@78:26<int> reads-class=f5_class_cold_B<int>@77:27 from=primary
 keys  key=alias:f5_class_warm_A@83:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_class_warm_A@83:26<int> delegation=partial:PS@39:38<int, f5_class_warm, void>
 keys  key=alias:f5_class_warm_A@83:26<int> place=written:nns@84:15
@@ -890,6 +895,8 @@ keys  key=alias:f5_class_warm_A@83:26<int> made=spec:83:78-83:83 expr 'value' ->
 keys  key=alias:f5_class_warm_A@83:26<int> made=spec:83:84-83:85 operator '+' -> (builtin) spec=f5_class_warm_A@83:26 how=builtin routes=none
 keys  key=alias:f5_class_warm_A@83:26<int> root[0]=IC<int, f5_class_warm_B<int>::type::value + 0>
 keys  key=alias:f5_class_warm_A@83:26<int> unaccounted-misses=1
+keys  key=alias:f5_class_warm_A@83:26<int> reads-class=IC<int, 2>@27:32 from=primary
+keys  key=alias:f5_class_warm_A@83:26<int> reads-class=f5_class_warm_B<int>@81:27 from=primary
 keys  key=alias:f5_default_A@112:26<int> rows=2 unaccounted=1 cert=0
 keys  key=alias:f5_default_A@112:26<int> delegation=default:f5_default_D@108:61<int>#1
 keys  key=alias:f5_default_A@112:26<int> place=written:nns@113:15
@@ -897,6 +904,7 @@ keys  key=alias:f5_default_A@112:26<int> made=spec:112:66-112:71 expr 'value' ->
 keys  key=alias:f5_default_A@112:26<int> made=spec:112:72-112:73 operator '+' -> (builtin) spec=f5_default_A@112:26 how=builtin routes=none
 keys  key=alias:f5_default_A@112:26<int> root[0]=IC<int, f5_default_D<int>::value + 0>
 keys  key=alias:f5_default_A@112:26<int> unaccounted-misses=1
+keys  key=alias:f5_default_A@112:26<int> reads-class=f5_default_D<int>@108:61 from=primary
 keys  key=alias:f5_explicit_A@63:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_explicit_A@63:26<int> place=written:nns@64:15
 keys  key=alias:f5_explicit_A@63:26<int> made=spec:63:59-63:72 expr 'f5_explicit_f' -> f5_explicit_f<int>@61:55 found=f5_explicit_f@61:55 spec=f5_explicit_A@63:26 adl-ns= routes=ord(::->f5_explicit_f@61:55)
@@ -904,6 +912,7 @@ keys  key=alias:f5_explicit_A@63:26<int> made=spec:63:80-63:85 expr 'value' -> I
 keys  key=alias:f5_explicit_A@63:26<int> made=spec:63:86-63:87 operator '+' -> (builtin) spec=f5_explicit_A@63:26 how=builtin routes=none
 keys  key=alias:f5_explicit_A@63:26<int> root[0]=IC<int, decltype(f5_explicit_f(int()))::value + 0>
 keys  key=alias:f5_explicit_A@63:26<int> unaccounted-misses=1
+keys  key=alias:f5_explicit_A@63:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:f5_memfn_A@119:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_memfn_A@119:26<int> delegation=partial:PS@39:38<int, f5_memfn, void>
 keys  key=alias:f5_memfn_A@119:26<int> place=written:nns@120:15
@@ -912,6 +921,9 @@ keys  key=alias:f5_memfn_A@119:26<int> made=spec:119:79-119:84 expr 'value' -> I
 keys  key=alias:f5_memfn_A@119:26<int> made=spec:119:85-119:86 operator '+' -> (builtin) spec=f5_memfn_A@119:26 how=builtin routes=none
 keys  key=alias:f5_memfn_A@119:26<int> root[0]=IC<int, decltype(f5_memfn_B<int>::get())::value + 0>
 keys  key=alias:f5_memfn_A@119:26<int> unaccounted-misses=1
+keys  key=alias:f5_memfn_A@119:26<int> reads-class=IC<int, 2>@27:32 from=primary
+keys  key=alias:f5_memfn_A@119:26<int> reads-class=f5_memfn_B<int>@117:27 from=primary
+keys  key=alias:f5_memfn_A@119:26<int> miss-at=119:26 reason=miss-in-class
 keys  key=alias:f5_mixed_A@133:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_mixed_A@133:26<int> place=written:nns@136:15
 keys  key=alias:f5_mixed_A@133:26<int> made=spec:133:56-133:66 expr 'f5_mixed_f' -> f5_mixed_f<int>@132:52 found=f5_mixed_f@132:52 spec=f5_mixed_A@133:26 adl-ns= routes=ord(::->f5_mixed_f@132:52)
@@ -919,6 +931,7 @@ keys  key=alias:f5_mixed_A@133:26<int> made=spec:133:74-133:79 expr 'value' -> I
 keys  key=alias:f5_mixed_A@133:26<int> made=spec:133:80-133:81 operator '+' -> (builtin) spec=f5_mixed_A@133:26 how=builtin routes=none
 keys  key=alias:f5_mixed_A@133:26<int> root[0]=IC<int, decltype(f5_mixed_f(int()))::value + 0>
 keys  key=alias:f5_mixed_A@133:26<int> unaccounted-misses=1
+keys  key=alias:f5_mixed_A@133:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:f5_mixed_rev_A@141:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_mixed_rev_A@141:26<int> delegation=partial:PS@39:38<int, f5_mixed_rev, void>
 keys  key=alias:f5_mixed_rev_A@141:26<int> place=written:nns@143:15
@@ -927,6 +940,9 @@ keys  key=alias:f5_mixed_rev_A@141:26<int> made=spec:141:82-141:87 expr 'value' 
 keys  key=alias:f5_mixed_rev_A@141:26<int> made=spec:141:88-141:89 operator '+' -> (builtin) spec=f5_mixed_rev_A@141:26 how=builtin routes=none
 keys  key=alias:f5_mixed_rev_A@141:26<int> root[0]=IC<int, decltype(f5_mixed_rev_f(int()))::value + 0>
 keys  key=alias:f5_mixed_rev_A@141:26<int> unaccounted-misses=1
+keys  key=alias:f5_mixed_rev_A@141:26<int> reads-class=IC<int, 2>@27:32 from=primary
+keys  key=alias:f5_mixed_rev_A@141:26<int> reads-class=PS<int, f5_mixed_rev>@38:52 from=primary
+keys  key=alias:f5_mixed_rev_A@141:26<int> miss-at=141:26 reason=miss-in-class
 keys  key=alias:f5_partial_A@103:26<int> rows=2 unaccounted=1 cert=0
 keys  key=alias:f5_partial_A@103:26<int> delegation=partial:PS@39:38<int, f5_partial, void>
 keys  key=alias:f5_partial_A@103:26<int> place=written:nns@104:15
@@ -934,6 +950,8 @@ keys  key=alias:f5_partial_A@103:26<int> made=spec:103:68-103:73 expr 'value' ->
 keys  key=alias:f5_partial_A@103:26<int> made=spec:103:74-103:75 operator '+' -> (builtin) spec=f5_partial_A@103:26 how=builtin routes=none
 keys  key=alias:f5_partial_A@103:26<int> root[0]=IC<int, PS<int, f5_partial>::value + 0>
 keys  key=alias:f5_partial_A@103:26<int> unaccounted-misses=1
+keys  key=alias:f5_partial_A@103:26<int> reads-class=PS<int, f5_partial>@38:52 from=primary
+keys  key=alias:f5_partial_A@103:26<int> miss-at=103:26 reason=miss-in-class
 keys  key=alias:f5_sat_A@97:26<int> rows=0 unaccounted=0 cert=0
 keys  key=alias:f5_sat_A@97:26<int> delegation=sat:f5_sat_C@95:28<int>
 keys  key=alias:f5_sat_A@97:26<int> place=written:nns@98:15
@@ -945,6 +963,7 @@ keys  key=alias:f5_two_A2@47:26<int> made=spec:47:71-47:76 expr 'value' -> IC<in
 keys  key=alias:f5_two_A2@47:26<int> made=spec:47:77-47:78 operator '+' -> (builtin) spec=f5_two_A2@47:26 how=builtin routes=none
 keys  key=alias:f5_two_A2@47:26<int> root[0]=IC<int, decltype(f5_two_f(int()))::value + 0>
 keys  key=alias:f5_two_A2@47:26<int> unaccounted-misses=1
+keys  key=alias:f5_two_A2@47:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:f5_two_A@46:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_two_A@46:26<int> delegation=partial:PS@39:38<int, f5_two, void>
 keys  key=alias:f5_two_A@46:26<int> place=written:nns@48:15
@@ -953,6 +972,9 @@ keys  key=alias:f5_two_A@46:26<int> made=spec:46:70-46:75 expr 'value' -> IC<int
 keys  key=alias:f5_two_A@46:26<int> made=spec:46:76-46:77 operator '+' -> (builtin) spec=f5_two_A@46:26 how=builtin routes=none
 keys  key=alias:f5_two_A@46:26<int> root[0]=IC<int, decltype(f5_two_f(int()))::value + 0>
 keys  key=alias:f5_two_A@46:26<int> unaccounted-misses=1
+keys  key=alias:f5_two_A@46:26<int> reads-class=IC<int, 2>@27:32 from=primary
+keys  key=alias:f5_two_A@46:26<int> reads-class=PS<int, f5_two>@38:52 from=primary
+keys  key=alias:f5_two_A@46:26<int> miss-at=46:26 reason=miss-in-class
 keys  key=alias:f5_two_rev_A2@55:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_two_rev_A2@55:26<int> delegation=partial:PS@39:38<int, f5_two_rev, void>
 keys  key=alias:f5_two_rev_A2@55:26<int> place=written:nns@56:15
@@ -961,6 +983,9 @@ keys  key=alias:f5_two_rev_A2@55:26<int> made=spec:55:79-55:84 expr 'value' -> I
 keys  key=alias:f5_two_rev_A2@55:26<int> made=spec:55:85-55:86 operator '+' -> (builtin) spec=f5_two_rev_A2@55:26 how=builtin routes=none
 keys  key=alias:f5_two_rev_A2@55:26<int> root[0]=IC<int, decltype(f5_two_rev_f(int()))::value + 0>
 keys  key=alias:f5_two_rev_A2@55:26<int> unaccounted-misses=1
+keys  key=alias:f5_two_rev_A2@55:26<int> reads-class=IC<int, 2>@27:32 from=primary
+keys  key=alias:f5_two_rev_A2@55:26<int> reads-class=PS<int, f5_two_rev>@38:52 from=primary
+keys  key=alias:f5_two_rev_A2@55:26<int> miss-at=55:26 reason=miss-in-class
 keys  key=alias:f5_two_rev_A@54:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_two_rev_A@54:26<int> place=written:nns@57:15
 keys  key=alias:f5_two_rev_A@54:26<int> made=spec:54:58-54:70 expr 'f5_two_rev_f' -> f5_two_rev_f<int>@53:54 found=f5_two_rev_f@53:54 spec=f5_two_rev_A@54:26 adl-ns= routes=ord(::->f5_two_rev_f@53:54)
@@ -968,6 +993,7 @@ keys  key=alias:f5_two_rev_A@54:26<int> made=spec:54:78-54:83 expr 'value' -> IC
 keys  key=alias:f5_two_rev_A@54:26<int> made=spec:54:84-54:85 operator '+' -> (builtin) spec=f5_two_rev_A@54:26 how=builtin routes=none
 keys  key=alias:f5_two_rev_A@54:26<int> root[0]=IC<int, decltype(f5_two_rev_f(int()))::value + 0>
 keys  key=alias:f5_two_rev_A@54:26<int> unaccounted-misses=1
+keys  key=alias:f5_two_rev_A@54:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:f5_var_A@126:26<int> rows=2 unaccounted=1 cert=0
 keys  key=alias:f5_var_A@126:26<int> delegation=partial:PS@39:38<int, f5_var, void>
 keys  key=alias:f5_var_A@126:26<int> place=written:nns@127:15
@@ -975,6 +1001,7 @@ keys  key=alias:f5_var_A@126:26<int> made=spec:126:68-126:73 expr 'value' -> IC<
 keys  key=alias:f5_var_A@126:26<int> made=spec:126:74-126:75 operator '+' -> (builtin) spec=f5_var_A@126:26 how=builtin routes=none
 keys  key=alias:f5_var_A@126:26<int> root[0]=IC<int, decltype(f5_var_v<int>)::value + 0>
 keys  key=alias:f5_var_A@126:26<int> unaccounted-misses=1
+keys  key=alias:f5_var_A@126:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:f5_warm_g_A@71:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:f5_warm_g_A@71:26<int> place=written:nns@72:15
 keys  key=alias:f5_warm_g_A@71:26<int> made=spec:71:57-71:68 expr 'f5_warm_g_g' -> f5_warm_g_g<int>@69:25 found=f5_warm_g_g@69:25 spec=f5_warm_g_A@71:26 adl-ns= routes=ord(::->f5_warm_g_g@69:25)
@@ -982,6 +1009,7 @@ keys  key=alias:f5_warm_g_A@71:26<int> made=spec:71:76-71:81 expr 'value' -> IC<
 keys  key=alias:f5_warm_g_A@71:26<int> made=spec:71:82-71:83 operator '+' -> (builtin) spec=f5_warm_g_A@71:26 how=builtin routes=none
 keys  key=alias:f5_warm_g_A@71:26<int> root[0]=IC<int, decltype(f5_warm_g_g(int()))::value + 0>
 keys  key=alias:f5_warm_g_A@71:26<int> unaccounted-misses=1
+keys  key=alias:f5_warm_g_A@71:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:w_all_A@227:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:w_all_A@227:26<int> place=written:nns@229:15
 keys  key=alias:w_all_A@227:26<int> made=spec:227:53-227:60 expr 'w_all_h' -> w_all_h<int>@225:25 found=w_all_h@225:25 spec=w_all_A@227:26 adl-ns= routes=ord(::->w_all_h@225:25)
@@ -989,6 +1017,7 @@ keys  key=alias:w_all_A@227:26<int> made=spec:227:68-227:73 expr 'value' -> IC<i
 keys  key=alias:w_all_A@227:26<int> made=spec:227:74-227:75 operator '+' -> (builtin) spec=w_all_A@227:26 how=builtin routes=none
 keys  key=alias:w_all_A@227:26<int> root[0]=IC<int, decltype(w_all_h(int()))::value + 0>
 keys  key=alias:w_all_A@227:26<int> unaccounted-misses=1
+keys  key=alias:w_all_A@227:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:w_f_A@155:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:w_f_A@155:26<int> place=written:nns@157:15
 keys  key=alias:w_f_A@155:26<int> made=spec:155:51-155:56 expr 'w_f_h' -> w_f_h<int>@153:25 found=w_f_h@153:25 spec=w_f_A@155:26 adl-ns= routes=ord(::->w_f_h@153:25)
@@ -996,6 +1025,7 @@ keys  key=alias:w_f_A@155:26<int> made=spec:155:64-155:69 expr 'value' -> IC<int
 keys  key=alias:w_f_A@155:26<int> made=spec:155:70-155:71 operator '+' -> (builtin) spec=w_f_A@155:26 how=builtin routes=none
 keys  key=alias:w_f_A@155:26<int> root[0]=IC<int, decltype(w_f_h(int()))::value + 0>
 keys  key=alias:w_f_A@155:26<int> unaccounted-misses=1
+keys  key=alias:w_f_A@155:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:w_fg_A@188:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:w_fg_A@188:26<int> place=written:nns@190:15
 keys  key=alias:w_fg_A@188:26<int> made=spec:188:52-188:58 expr 'w_fg_h' -> w_fg_h<int>@187:25 found=w_fg_h@187:25 spec=w_fg_A@188:26 adl-ns= routes=ord(::->w_fg_h@187:25)
@@ -1003,6 +1033,7 @@ keys  key=alias:w_fg_A@188:26<int> made=spec:188:66-188:71 expr 'value' -> IC<in
 keys  key=alias:w_fg_A@188:26<int> made=spec:188:72-188:73 operator '+' -> (builtin) spec=w_fg_A@188:26 how=builtin routes=none
 keys  key=alias:w_fg_A@188:26<int> root[0]=IC<int, decltype(w_fg_h(int()))::value + 0>
 keys  key=alias:w_fg_A@188:26<int> unaccounted-misses=1
+keys  key=alias:w_fg_A@188:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:w_fgh_A@216:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:w_fgh_A@216:26<int> place=written:nns@218:15
 keys  key=alias:w_fgh_A@216:26<int> made=spec:216:53-216:60 expr 'w_fgh_h' -> w_fgh_h<int>@214:25 found=w_fgh_h@214:25 spec=w_fgh_A@216:26 adl-ns= routes=ord(::->w_fgh_h@214:25)
@@ -1010,6 +1041,7 @@ keys  key=alias:w_fgh_A@216:26<int> made=spec:216:68-216:73 expr 'value' -> IC<i
 keys  key=alias:w_fgh_A@216:26<int> made=spec:216:74-216:75 operator '+' -> (builtin) spec=w_fgh_A@216:26 how=builtin routes=none
 keys  key=alias:w_fgh_A@216:26<int> root[0]=IC<int, decltype(w_fgh_h(int()))::value + 0>
 keys  key=alias:w_fgh_A@216:26<int> unaccounted-misses=1
+keys  key=alias:w_fgh_A@216:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:w_fh_A@206:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:w_fh_A@206:26<int> place=written:nns@208:15
 keys  key=alias:w_fh_A@206:26<int> made=spec:206:52-206:58 expr 'w_fh_h' -> w_fh_h<int>@204:25 found=w_fh_h@204:25 spec=w_fh_A@206:26 adl-ns= routes=ord(::->w_fh_h@204:25)
@@ -1017,6 +1049,7 @@ keys  key=alias:w_fh_A@206:26<int> made=spec:206:66-206:71 expr 'value' -> IC<in
 keys  key=alias:w_fh_A@206:26<int> made=spec:206:72-206:73 operator '+' -> (builtin) spec=w_fh_A@206:26 how=builtin routes=none
 keys  key=alias:w_fh_A@206:26<int> root[0]=IC<int, decltype(w_fh_h(int()))::value + 0>
 keys  key=alias:w_fh_A@206:26<int> unaccounted-misses=1
+keys  key=alias:w_fh_A@206:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:w_g_A@163:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:w_g_A@163:26<int> place=written:nns@165:15
 keys  key=alias:w_g_A@163:26<int> made=spec:163:51-163:56 expr 'w_g_h' -> w_g_h<int>@161:25 found=w_g_h@161:25 spec=w_g_A@163:26 adl-ns= routes=ord(::->w_g_h@161:25)
@@ -1024,6 +1057,7 @@ keys  key=alias:w_g_A@163:26<int> made=spec:163:64-163:69 expr 'value' -> IC<int
 keys  key=alias:w_g_A@163:26<int> made=spec:163:70-163:71 operator '+' -> (builtin) spec=w_g_A@163:26 how=builtin routes=none
 keys  key=alias:w_g_A@163:26<int> root[0]=IC<int, decltype(w_g_h(int()))::value + 0>
 keys  key=alias:w_g_A@163:26<int> unaccounted-misses=1
+keys  key=alias:w_g_A@163:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:w_gh_A@197:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:w_gh_A@197:26<int> place=written:nns@199:15
 keys  key=alias:w_gh_A@197:26<int> made=spec:197:52-197:58 expr 'w_gh_h' -> w_gh_h<int>@195:25 found=w_gh_h@195:25 spec=w_gh_A@197:26 adl-ns= routes=ord(::->w_gh_h@195:25)
@@ -1031,6 +1065,7 @@ keys  key=alias:w_gh_A@197:26<int> made=spec:197:66-197:71 expr 'value' -> IC<in
 keys  key=alias:w_gh_A@197:26<int> made=spec:197:72-197:73 operator '+' -> (builtin) spec=w_gh_A@197:26 how=builtin routes=none
 keys  key=alias:w_gh_A@197:26<int> root[0]=IC<int, decltype(w_gh_h(int()))::value + 0>
 keys  key=alias:w_gh_A@197:26<int> unaccounted-misses=1
+keys  key=alias:w_gh_A@197:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:w_h_A@171:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:w_h_A@171:26<int> place=written:nns@173:15
 keys  key=alias:w_h_A@171:26<int> made=spec:171:51-171:56 expr 'w_h_h' -> w_h_h<int>@169:25 found=w_h_h@169:25 spec=w_h_A@171:26 adl-ns= routes=ord(::->w_h_h@169:25)
@@ -1038,6 +1073,7 @@ keys  key=alias:w_h_A@171:26<int> made=spec:171:64-171:69 expr 'value' -> IC<int
 keys  key=alias:w_h_A@171:26<int> made=spec:171:70-171:71 operator '+' -> (builtin) spec=w_h_A@171:26 how=builtin routes=none
 keys  key=alias:w_h_A@171:26<int> root[0]=IC<int, decltype(w_h_h(int()))::value + 0>
 keys  key=alias:w_h_A@171:26<int> unaccounted-misses=1
+keys  key=alias:w_h_A@171:26<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=alias:w_ps_A@179:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:w_ps_A@179:26<int> delegation=partial:PS@39:38<int, w_ps, void>
 keys  key=alias:w_ps_A@179:26<int> place=written:nns@181:15
@@ -1046,6 +1082,9 @@ keys  key=alias:w_ps_A@179:26<int> made=spec:179:66-179:71 expr 'value' -> IC<in
 keys  key=alias:w_ps_A@179:26<int> made=spec:179:72-179:73 operator '+' -> (builtin) spec=w_ps_A@179:26 how=builtin routes=none
 keys  key=alias:w_ps_A@179:26<int> root[0]=IC<int, decltype(w_ps_h(int()))::value + 0>
 keys  key=alias:w_ps_A@179:26<int> unaccounted-misses=1
+keys  key=alias:w_ps_A@179:26<int> reads-class=IC<int, 2>@27:32 from=primary
+keys  key=alias:w_ps_A@179:26<int> reads-class=PS<int, w_ps>@38:52 from=primary
+keys  key=alias:w_ps_A@179:26<int> miss-at=179:26 reason=miss-in-class
 keys  key=default:f5_default_D@108:61<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:f5_default_D@108:61<int>#1 delegation=partial:PS@39:38<int, f5_default, void>
 keys  key=default:f5_default_D@108:61<int>#1 place=subst:alias:f5_default_A@112:26<int>
@@ -1053,14 +1092,21 @@ keys  key=default:f5_default_D@108:61<int>#1 place=written:nns@111:15
 keys  key=default:f5_default_D@108:61<int>#1 made=spec:108:47-108:52 expr 'value' -> PS<int, f5_default>::value@38:78 spec=f5_default_D@108:61
 keys  key=default:f5_default_D@108:61<int>#1 root[0]=2
 keys  key=default:f5_default_D@108:61<int>#1 unaccounted-misses=1
-keys  key=partial:PS@39:38<int, f5_alias, void> rows=1 unaccounted=0 failed cert=0
+keys  key=default:f5_default_D@108:61<int>#1 reads-class=PS<int, f5_default>@38:52 from=primary
+keys  key=default:f5_default_D@108:61<int>#1 miss-at=108:61 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_alias, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_alias, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_alias, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_alias, void> place=subst:alias:f5_alias_I@88:26<int>
 keys  key=partial:PS@39:38<int, f5_alias, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_alias, void> root[1]=f5_alias
 keys  key=partial:PS@39:38<int, f5_alias, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_class_cold, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_alias, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_alias, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_alias, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_alias, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_alias, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_class_cold, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_class_cold, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_class_cold, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_class_cold, void> place=spec-entry:nns@77:66 in=f5_class_cold_B<int>@77:27
@@ -1068,7 +1114,12 @@ keys  key=partial:PS@39:38<int, f5_class_cold, void> place=unplaced reason=unrec
 keys  key=partial:PS@39:38<int, f5_class_cold, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_class_cold, void> root[1]=f5_class_cold
 keys  key=partial:PS@39:38<int, f5_class_cold, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_class_warm, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_class_cold, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_class_cold, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_class_cold, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_class_cold, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_class_cold, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_class_warm, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_class_warm, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_class_warm, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_class_warm, void> place=spec-entry:nns@81:66 in=f5_class_warm_B<int>@81:27
@@ -1076,21 +1127,36 @@ keys  key=partial:PS@39:38<int, f5_class_warm, void> place=unplaced reason=unrec
 keys  key=partial:PS@39:38<int, f5_class_warm, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_class_warm, void> root[1]=f5_class_warm
 keys  key=partial:PS@39:38<int, f5_class_warm, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_default, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_class_warm, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_class_warm, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_class_warm, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_class_warm, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_class_warm, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_default, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_default, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_default, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_default, void> place=subst:default:f5_default_D@108:61<int>#1
 keys  key=partial:PS@39:38<int, f5_default, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_default, void> root[1]=f5_default
 keys  key=partial:PS@39:38<int, f5_default, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_explicit, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_default, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_default, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_default, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_default, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_default, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_explicit, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_explicit, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_explicit, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_explicit, void> place=written:expr@62:24
 keys  key=partial:PS@39:38<int, f5_explicit, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_explicit, void> root[1]=f5_explicit
 keys  key=partial:PS@39:38<int, f5_explicit, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_memfn, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_explicit, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_explicit, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_explicit, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_explicit, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_explicit, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_memfn, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_memfn, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_memfn, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_memfn, void> place=spec-entry:nns@117:69 in=f5_memfn_B<int>@117:27
@@ -1098,21 +1164,36 @@ keys  key=partial:PS@39:38<int, f5_memfn, void> place=unplaced reason=unrecorded
 keys  key=partial:PS@39:38<int, f5_memfn, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_memfn, void> root[1]=f5_memfn
 keys  key=partial:PS@39:38<int, f5_memfn, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_mixed, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_memfn, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_memfn, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_memfn, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_memfn, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_memfn, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_mixed, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_mixed, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_mixed, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_mixed, void> place=spec:expr@134:50 in=f5_mixed_C@134:28
 keys  key=partial:PS@39:38<int, f5_mixed, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_mixed, void> root[1]=f5_mixed
 keys  key=partial:PS@39:38<int, f5_mixed, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_mixed_rev, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_mixed, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_mixed, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_mixed, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_mixed, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_mixed, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_mixed_rev, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_mixed_rev, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_mixed_rev, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_mixed_rev, void> place=spec:expr@141:60 in=f5_mixed_rev_A@141:26
 keys  key=partial:PS@39:38<int, f5_mixed_rev, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_mixed_rev, void> root[1]=f5_mixed_rev
 keys  key=partial:PS@39:38<int, f5_mixed_rev, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_partial, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_mixed_rev, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_mixed_rev, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_mixed_rev, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_mixed_rev, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_mixed_rev, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_partial, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_partial, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_partial, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_partial, void> place=subst:alias:f5_partial_A@103:26<int>
@@ -1120,13 +1201,23 @@ keys  key=partial:PS@39:38<int, f5_partial, void> place=written:nns@102:15
 keys  key=partial:PS@39:38<int, f5_partial, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_partial, void> root[1]=f5_partial
 keys  key=partial:PS@39:38<int, f5_partial, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_sat, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_partial, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_partial, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_partial, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_partial, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_partial, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_sat, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_sat, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_sat, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_sat, void> place=subst:sat:f5_sat_C@95:28<int>
 keys  key=partial:PS@39:38<int, f5_sat, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_sat, void> root[1]=f5_sat
 keys  key=partial:PS@39:38<int, f5_sat, void> root[2]=failed
+keys  key=partial:PS@39:38<int, f5_sat, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_sat, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_sat, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_sat, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_sat, void> miss-at=39:38 reason=miss-in-class
 keys  key=partial:PS@39:38<int, f5_two, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PS@39:38<int, f5_two, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_two, void> delegation=sat:Cw@36:28<Wrap<int>>
@@ -1134,14 +1225,20 @@ keys  key=partial:PS@39:38<int, f5_two, void> place=spec:expr@46:54 in=f5_two_A@
 keys  key=partial:PS@39:38<int, f5_two, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_two, void> root[1]=f5_two
 keys  key=partial:PS@39:38<int, f5_two, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_two_rev, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_two, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_two_rev, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_two_rev, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_two_rev, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_two_rev, void> place=spec:expr@55:59 in=f5_two_rev_A2@55:26
 keys  key=partial:PS@39:38<int, f5_two_rev, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_two_rev, void> root[1]=f5_two_rev
 keys  key=partial:PS@39:38<int, f5_two_rev, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_var, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_two_rev, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_two_rev, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_two_rev, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_two_rev, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_two_rev, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_var, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_var, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_var, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_var, void> place=spec-entry:nns@124:28 in=f5_var_v<int>@124:50
@@ -1149,14 +1246,24 @@ keys  key=partial:PS@39:38<int, f5_var, void> place=unplaced reason=unrecorded-s
 keys  key=partial:PS@39:38<int, f5_var, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_var, void> root[1]=f5_var
 keys  key=partial:PS@39:38<int, f5_var, void> root[2]=failed
-keys  key=partial:PS@39:38<int, f5_warm_g, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_var, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_var, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_var, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_var, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_var, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, f5_warm_g, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, f5_warm_g, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, f5_warm_g, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, f5_warm_g, void> place=spec:expr@69:54 in=f5_warm_g_g<int>@69:25
 keys  key=partial:PS@39:38<int, f5_warm_g, void> root[0]=int
 keys  key=partial:PS@39:38<int, f5_warm_g, void> root[1]=f5_warm_g
 keys  key=partial:PS@39:38<int, f5_warm_g, void> root[2]=failed
-keys  key=partial:PS@39:38<int, w_all, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f5_warm_g, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f5_warm_g, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, f5_warm_g, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, f5_warm_g, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, f5_warm_g, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, w_all, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, w_all, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, w_all, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, w_all, void> place=written:expr@222:24
@@ -1164,56 +1271,96 @@ keys  key=partial:PS@39:38<int, w_all, void> place=written:nns@220:15
 keys  key=partial:PS@39:38<int, w_all, void> root[0]=int
 keys  key=partial:PS@39:38<int, w_all, void> root[1]=w_all
 keys  key=partial:PS@39:38<int, w_all, void> root[2]=failed
-keys  key=partial:PS@39:38<int, w_f, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, w_all, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, w_all, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, w_all, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, w_all, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, w_all, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, w_f, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, w_f, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, w_f, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, w_f, void> place=written:expr@154:24
 keys  key=partial:PS@39:38<int, w_f, void> root[0]=int
 keys  key=partial:PS@39:38<int, w_f, void> root[1]=w_f
 keys  key=partial:PS@39:38<int, w_f, void> root[2]=failed
-keys  key=partial:PS@39:38<int, w_fg, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, w_f, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, w_f, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, w_f, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, w_f, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, w_f, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, w_fg, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, w_fg, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, w_fg, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, w_fg, void> place=written:expr@184:24
 keys  key=partial:PS@39:38<int, w_fg, void> root[0]=int
 keys  key=partial:PS@39:38<int, w_fg, void> root[1]=w_fg
 keys  key=partial:PS@39:38<int, w_fg, void> root[2]=failed
-keys  key=partial:PS@39:38<int, w_fgh, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, w_fg, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, w_fg, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, w_fg, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, w_fg, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, w_fg, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, w_fgh, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, w_fgh, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, w_fgh, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, w_fgh, void> place=written:expr@211:24
 keys  key=partial:PS@39:38<int, w_fgh, void> root[0]=int
 keys  key=partial:PS@39:38<int, w_fgh, void> root[1]=w_fgh
 keys  key=partial:PS@39:38<int, w_fgh, void> root[2]=failed
-keys  key=partial:PS@39:38<int, w_fh, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, w_fgh, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, w_fgh, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, w_fgh, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, w_fgh, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, w_fgh, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, w_fh, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, w_fh, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, w_fh, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, w_fh, void> place=written:expr@202:24
 keys  key=partial:PS@39:38<int, w_fh, void> root[0]=int
 keys  key=partial:PS@39:38<int, w_fh, void> root[1]=w_fh
 keys  key=partial:PS@39:38<int, w_fh, void> root[2]=failed
-keys  key=partial:PS@39:38<int, w_g, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, w_fh, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, w_fh, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, w_fh, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, w_fh, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, w_fh, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, w_g, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, w_g, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, w_g, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, w_g, void> place=spec:expr@160:48 in=w_g_g<int>@160:25
 keys  key=partial:PS@39:38<int, w_g, void> root[0]=int
 keys  key=partial:PS@39:38<int, w_g, void> root[1]=w_g
 keys  key=partial:PS@39:38<int, w_g, void> root[2]=failed
-keys  key=partial:PS@39:38<int, w_gh, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, w_g, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, w_g, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, w_g, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, w_g, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, w_g, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, w_gh, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, w_gh, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, w_gh, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, w_gh, void> place=spec:expr@193:49 in=w_gh_g<int>@193:25
 keys  key=partial:PS@39:38<int, w_gh, void> root[0]=int
 keys  key=partial:PS@39:38<int, w_gh, void> root[1]=w_gh
 keys  key=partial:PS@39:38<int, w_gh, void> root[2]=failed
-keys  key=partial:PS@39:38<int, w_h, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, w_gh, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, w_gh, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, w_gh, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, w_gh, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, w_gh, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, w_h, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, w_h, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, w_h, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, w_h, void> place=spec:expr@168:48 in=w_h_g<int>@168:25
 keys  key=partial:PS@39:38<int, w_h, void> root[0]=int
 keys  key=partial:PS@39:38<int, w_h, void> root[1]=w_h
 keys  key=partial:PS@39:38<int, w_h, void> root[2]=failed
-keys  key=partial:PS@39:38<int, w_ps, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, w_h, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, w_h, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, w_h, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, w_h, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, w_h, void> miss-at=39:38 reason=miss-in-class
+keys  key=partial:PS@39:38<int, w_ps, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PS@39:38<int, w_ps, void> fail=sema_typename_nested_not_found at=39:81
 keys  key=partial:PS@39:38<int, w_ps, void> delegation=sat:Cw@36:28<Wrap<int>>
 keys  key=partial:PS@39:38<int, w_ps, void> place=spec:expr@177:49 in=w_ps_g<int>@177:25
@@ -1221,6 +1368,11 @@ keys  key=partial:PS@39:38<int, w_ps, void> place=written:nns@175:15
 keys  key=partial:PS@39:38<int, w_ps, void> root[0]=int
 keys  key=partial:PS@39:38<int, w_ps, void> root[1]=w_ps
 keys  key=partial:PS@39:38<int, w_ps, void> root[2]=failed
+keys  key=partial:PS@39:38<int, w_ps, void> unaccounted-misses=1
+keys  key=partial:PS@39:38<int, w_ps, void> reads-class=D6@32:8
+keys  key=partial:PS@39:38<int, w_ps, void> reads-class=EI<false, void>@30:35 from=primary
+keys  key=partial:PS@39:38<int, w_ps, void> reads-class=Wrap<int>@35:27 from=primary
+keys  key=partial:PS@39:38<int, w_ps, void> miss-at=39:38 reason=miss-in-class
 keys  key=partial:Pick@26:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@26:37<false, Meta, Other> place=written:nns@32:13
 keys  key=partial:Pick@26:37<false, Meta, Other> place=unplaced reason=unrecorded-selection
@@ -1254,6 +1406,9 @@ keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, w_ps, void>
 keys  key=sat:Cw@36:28<Wrap<int>> made=spec:36:64-36:68 type 'type' -> Wrap<int>::type@35:40 spec=Cw@36:28
 keys  key=sat:Cw@36:28<Wrap<int>> root[0]=__is_base_of(Meta, typename Wrap<int>::type)
 keys  key=sat:Cw@36:28<Wrap<int>> unaccounted-misses=1
+keys  key=sat:Cw@36:28<Wrap<int>> reads-class=D6@32:8
+keys  key=sat:Cw@36:28<Wrap<int>> reads-class=Wrap<int>@35:27 from=primary
+keys  key=sat:Cw@36:28<Wrap<int>> miss-at=36:28 reason=miss-in-class
 keys  key=sat:f5_mixed_C@134:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f5_mixed_C@134:28<int> delegation=partial:PS@39:38<int, f5_mixed, void>
 keys  key=sat:f5_mixed_C@134:28<int> place=written:concept@135:15
@@ -1262,6 +1417,9 @@ keys  key=sat:f5_mixed_C@134:28<int> made=spec:134:68-134:73 expr 'value' -> IC<
 keys  key=sat:f5_mixed_C@134:28<int> made=spec:134:74-134:76 operator '==' -> (builtin) spec=f5_mixed_C@134:28 how=builtin routes=none
 keys  key=sat:f5_mixed_C@134:28<int> root[0]=decltype(f5_mixed_f(int()))::value == 1
 keys  key=sat:f5_mixed_C@134:28<int> unaccounted-misses=1
+keys  key=sat:f5_mixed_C@134:28<int> reads-class=IC<int, 2>@27:32 from=primary
+keys  key=sat:f5_mixed_C@134:28<int> reads-class=PS<int, f5_mixed>@38:52 from=primary
+keys  key=sat:f5_mixed_C@134:28<int> miss-at=134:28 reason=miss-in-class
 keys  key=sat:f5_mixed_rev_C@142:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f5_mixed_rev_C@142:28<int> place=written:concept@144:15
 keys  key=sat:f5_mixed_rev_C@142:28<int> made=spec:142:54-142:68 expr 'f5_mixed_rev_f' -> f5_mixed_rev_f<int>@140:56 found=f5_mixed_rev_f@140:56 spec=f5_mixed_rev_C@142:28 adl-ns= routes=ord(::->f5_mixed_rev_f@140:56)
@@ -1269,6 +1427,7 @@ keys  key=sat:f5_mixed_rev_C@142:28<int> made=spec:142:76-142:81 expr 'value' ->
 keys  key=sat:f5_mixed_rev_C@142:28<int> made=spec:142:82-142:84 operator '==' -> (builtin) spec=f5_mixed_rev_C@142:28 how=builtin routes=none
 keys  key=sat:f5_mixed_rev_C@142:28<int> root[0]=decltype(f5_mixed_rev_f(int()))::value == 1
 keys  key=sat:f5_mixed_rev_C@142:28<int> unaccounted-misses=1
+keys  key=sat:f5_mixed_rev_C@142:28<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=sat:f5_sat_C@95:28<int> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f5_sat_C@95:28<int> delegation=partial:PS@39:38<int, f5_sat, void>
 keys  key=sat:f5_sat_C@95:28<int> place=subst:alias:f5_sat_A@97:26<int>
@@ -1278,6 +1437,8 @@ keys  key=sat:f5_sat_C@95:28<int> made=spec:95:54-95:59 expr 'value' -> PS<int, 
 keys  key=sat:f5_sat_C@95:28<int> made=spec:95:60-95:62 operator '==' -> (builtin) spec=f5_sat_C@95:28 how=builtin routes=none
 keys  key=sat:f5_sat_C@95:28<int> root[0]=PS<int, f5_sat>::value == 1
 keys  key=sat:f5_sat_C@95:28<int> unaccounted-misses=1
+keys  key=sat:f5_sat_C@95:28<int> reads-class=PS<int, f5_sat>@38:52 from=primary
+keys  key=sat:f5_sat_C@95:28<int> miss-at=95:28 reason=miss-in-class
 keys  key=sat:w_all_C@228:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:w_all_C@228:28<int> place=written:concept@229:46
 keys  key=sat:w_all_C@228:28<int> made=spec:228:47-228:54 expr 'w_all_h' -> w_all_h<int>@225:25 found=w_all_h@225:25 spec=w_all_C@228:28 adl-ns= routes=ord(::->w_all_h@225:25)
@@ -1285,6 +1446,7 @@ keys  key=sat:w_all_C@228:28<int> made=spec:228:62-228:67 expr 'value' -> IC<int
 keys  key=sat:w_all_C@228:28<int> made=spec:228:68-228:70 operator '==' -> (builtin) spec=w_all_C@228:28 how=builtin routes=none
 keys  key=sat:w_all_C@228:28<int> root[0]=decltype(w_all_h(int()))::value == 1
 keys  key=sat:w_all_C@228:28<int> unaccounted-misses=1
+keys  key=sat:w_all_C@228:28<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=sat:w_f_C@156:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:w_f_C@156:28<int> place=written:concept@157:44
 keys  key=sat:w_f_C@156:28<int> made=spec:156:45-156:50 expr 'w_f_h' -> w_f_h<int>@153:25 found=w_f_h@153:25 spec=w_f_C@156:28 adl-ns= routes=ord(::->w_f_h@153:25)
@@ -1292,6 +1454,7 @@ keys  key=sat:w_f_C@156:28<int> made=spec:156:58-156:63 expr 'value' -> IC<int, 
 keys  key=sat:w_f_C@156:28<int> made=spec:156:64-156:66 operator '==' -> (builtin) spec=w_f_C@156:28 how=builtin routes=none
 keys  key=sat:w_f_C@156:28<int> root[0]=decltype(w_f_h(int()))::value == 1
 keys  key=sat:w_f_C@156:28<int> unaccounted-misses=1
+keys  key=sat:w_f_C@156:28<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=sat:w_fg_C@189:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:w_fg_C@189:28<int> place=written:concept@190:45
 keys  key=sat:w_fg_C@189:28<int> made=spec:189:46-189:52 expr 'w_fg_h' -> w_fg_h<int>@187:25 found=w_fg_h@187:25 spec=w_fg_C@189:28 adl-ns= routes=ord(::->w_fg_h@187:25)
@@ -1299,6 +1462,7 @@ keys  key=sat:w_fg_C@189:28<int> made=spec:189:60-189:65 expr 'value' -> IC<int,
 keys  key=sat:w_fg_C@189:28<int> made=spec:189:66-189:68 operator '==' -> (builtin) spec=w_fg_C@189:28 how=builtin routes=none
 keys  key=sat:w_fg_C@189:28<int> root[0]=decltype(w_fg_h(int()))::value == 1
 keys  key=sat:w_fg_C@189:28<int> unaccounted-misses=1
+keys  key=sat:w_fg_C@189:28<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=sat:w_fgh_C@217:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:w_fgh_C@217:28<int> place=written:concept@218:46
 keys  key=sat:w_fgh_C@217:28<int> made=spec:217:47-217:54 expr 'w_fgh_h' -> w_fgh_h<int>@214:25 found=w_fgh_h@214:25 spec=w_fgh_C@217:28 adl-ns= routes=ord(::->w_fgh_h@214:25)
@@ -1306,6 +1470,7 @@ keys  key=sat:w_fgh_C@217:28<int> made=spec:217:62-217:67 expr 'value' -> IC<int
 keys  key=sat:w_fgh_C@217:28<int> made=spec:217:68-217:70 operator '==' -> (builtin) spec=w_fgh_C@217:28 how=builtin routes=none
 keys  key=sat:w_fgh_C@217:28<int> root[0]=decltype(w_fgh_h(int()))::value == 1
 keys  key=sat:w_fgh_C@217:28<int> unaccounted-misses=1
+keys  key=sat:w_fgh_C@217:28<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=sat:w_fh_C@207:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:w_fh_C@207:28<int> place=written:concept@208:45
 keys  key=sat:w_fh_C@207:28<int> made=spec:207:46-207:52 expr 'w_fh_h' -> w_fh_h<int>@204:25 found=w_fh_h@204:25 spec=w_fh_C@207:28 adl-ns= routes=ord(::->w_fh_h@204:25)
@@ -1313,6 +1478,7 @@ keys  key=sat:w_fh_C@207:28<int> made=spec:207:60-207:65 expr 'value' -> IC<int,
 keys  key=sat:w_fh_C@207:28<int> made=spec:207:66-207:68 operator '==' -> (builtin) spec=w_fh_C@207:28 how=builtin routes=none
 keys  key=sat:w_fh_C@207:28<int> root[0]=decltype(w_fh_h(int()))::value == 1
 keys  key=sat:w_fh_C@207:28<int> unaccounted-misses=1
+keys  key=sat:w_fh_C@207:28<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=sat:w_g_C@164:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:w_g_C@164:28<int> place=written:concept@165:44
 keys  key=sat:w_g_C@164:28<int> made=spec:164:45-164:50 expr 'w_g_h' -> w_g_h<int>@161:25 found=w_g_h@161:25 spec=w_g_C@164:28 adl-ns= routes=ord(::->w_g_h@161:25)
@@ -1320,6 +1486,7 @@ keys  key=sat:w_g_C@164:28<int> made=spec:164:58-164:63 expr 'value' -> IC<int, 
 keys  key=sat:w_g_C@164:28<int> made=spec:164:64-164:66 operator '==' -> (builtin) spec=w_g_C@164:28 how=builtin routes=none
 keys  key=sat:w_g_C@164:28<int> root[0]=decltype(w_g_h(int()))::value == 1
 keys  key=sat:w_g_C@164:28<int> unaccounted-misses=1
+keys  key=sat:w_g_C@164:28<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=sat:w_gh_C@198:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:w_gh_C@198:28<int> place=written:concept@199:45
 keys  key=sat:w_gh_C@198:28<int> made=spec:198:46-198:52 expr 'w_gh_h' -> w_gh_h<int>@195:25 found=w_gh_h@195:25 spec=w_gh_C@198:28 adl-ns= routes=ord(::->w_gh_h@195:25)
@@ -1327,6 +1494,7 @@ keys  key=sat:w_gh_C@198:28<int> made=spec:198:60-198:65 expr 'value' -> IC<int,
 keys  key=sat:w_gh_C@198:28<int> made=spec:198:66-198:68 operator '==' -> (builtin) spec=w_gh_C@198:28 how=builtin routes=none
 keys  key=sat:w_gh_C@198:28<int> root[0]=decltype(w_gh_h(int()))::value == 1
 keys  key=sat:w_gh_C@198:28<int> unaccounted-misses=1
+keys  key=sat:w_gh_C@198:28<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=sat:w_h_C@172:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:w_h_C@172:28<int> place=written:concept@173:44
 keys  key=sat:w_h_C@172:28<int> made=spec:172:45-172:50 expr 'w_h_h' -> w_h_h<int>@169:25 found=w_h_h@169:25 spec=w_h_C@172:28 adl-ns= routes=ord(::->w_h_h@169:25)
@@ -1334,6 +1502,7 @@ keys  key=sat:w_h_C@172:28<int> made=spec:172:58-172:63 expr 'value' -> IC<int, 
 keys  key=sat:w_h_C@172:28<int> made=spec:172:64-172:66 operator '==' -> (builtin) spec=w_h_C@172:28 how=builtin routes=none
 keys  key=sat:w_h_C@172:28<int> root[0]=decltype(w_h_h(int()))::value == 1
 keys  key=sat:w_h_C@172:28<int> unaccounted-misses=1
+keys  key=sat:w_h_C@172:28<int> reads-class=IC<int, 2>@27:32 from=primary
 keys  key=sat:w_ps_C@180:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:w_ps_C@180:28<int> place=written:concept@181:45
 keys  key=sat:w_ps_C@180:28<int> made=spec:180:46-180:52 expr 'w_ps_h' -> w_ps_h<int>@178:25 found=w_ps_h@178:25 spec=w_ps_C@180:28 adl-ns= routes=ord(::->w_ps_h@178:25)
@@ -1341,6 +1510,75 @@ keys  key=sat:w_ps_C@180:28<int> made=spec:180:60-180:65 expr 'value' -> IC<int,
 keys  key=sat:w_ps_C@180:28<int> made=spec:180:66-180:68 operator '==' -> (builtin) spec=w_ps_C@180:28 how=builtin routes=none
 keys  key=sat:w_ps_C@180:28<int> root[0]=decltype(w_ps_h(int()))::value == 1
 keys  key=sat:w_ps_C@180:28<int> unaccounted-misses=1
+keys  key=sat:w_ps_C@180:28<int> reads-class=IC<int, 2>@27:32 from=primary
+reads-class  in=D6C@33:8 part=declaration class=Pick<true, Meta, Other>@25:45 from=primary
+reads-class  in=PS<int, f5_alias>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_alias>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_alias>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_class_cold>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_class_cold>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_class_cold>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_class_warm>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_class_warm>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_class_warm>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_default>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_default>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_default>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_explicit>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_explicit>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_explicit>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_memfn>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_memfn>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_memfn>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_mixed>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_mixed>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_mixed>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_mixed_rev>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_mixed_rev>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_mixed_rev>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_partial>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_partial>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_partial>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_sat>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_sat>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_sat>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_two>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_two_rev>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_two_rev>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_two_rev>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_var>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_var>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_var>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, f5_warm_g>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, f5_warm_g>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, f5_warm_g>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, w_all>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, w_all>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, w_all>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, w_f>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, w_f>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, w_f>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, w_fg>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, w_fg>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, w_fg>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, w_fgh>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, w_fgh>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, w_fgh>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, w_fh>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, w_fh>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, w_fh>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, w_g>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, w_g>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, w_g>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, w_gh>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, w_gh>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, w_gh>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, w_h>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, w_h>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, w_h>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
+reads-class  in=PS<int, w_ps>@38:52 part=declaration class=D6@32:8
+reads-class  in=PS<int, w_ps>@38:52 part=declaration class=EI<false, void>@30:35 from=primary
+reads-class  in=PS<int, w_ps>@38:52 part=declaration class=Wrap<int>@35:27 from=primary
 token-less  135:15  builtin-conversion -> (builtin) in=static_assert@135:1 how=builtin
 token-less  135:34  builtin-conversion -> (builtin) in=static_assert@135:1 how=builtin
 token-less  144:15  builtin-conversion -> (builtin) in=static_assert@144:1 how=builtin

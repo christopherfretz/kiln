@@ -57,4 +57,8 @@ keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-param
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=17:46
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@18:49 in=X<int>@18:26
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0>@17:24 for=spec:expr@18:49 in=X<int>@18:26@18:49
+reads-class  in=W<int>@25:26 part=declaration class=IC<bool, false>@20:31 from=primary
+reads-class  in=X<int>::X@18:26 part=noexcept class=X<int>@18:26 from=primary
+reads-class  in=cf<int>@22:34 part=body class=X<int>@18:26 from=primary
+reads-class  in=x0@19:8 part=declaration class=X<int>@18:26 from=primary
 token-less  23:64  builtin-conversion -> (builtin) in=cf@22:34 how=builtin

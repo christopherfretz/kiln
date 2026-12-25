@@ -65,10 +65,12 @@ keys  key=sat:N@23:28<No> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:N@23:28<No> place=written:concept@28:26
 keys  key=sat:N@23:28<No> root[0]=noexcept(W<No>())
 keys  key=sat:N@23:28<No> unaccounted-misses=1
+keys  key=sat:N@23:28<No> reads-class=W<No>@21:27 from=primary
 keys  key=sat:N@23:28<Yes> rows=0 unaccounted=1 cert=0
 keys  key=sat:N@23:28<Yes> place=written:concept@28:15
 keys  key=sat:N@23:28<Yes> root[0]=noexcept(W<Yes>())
 keys  key=sat:N@23:28<Yes> unaccounted-misses=1
+keys  key=sat:N@23:28<Yes> reads-class=W<Yes>@21:27 from=primary
 keys  key=sat:Plain@27:28<No> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Plain@27:28<No> place=written:concept@32:30
 keys  key=sat:Plain@27:28<No> root[0]=requires (No t) { }
@@ -91,15 +93,23 @@ keys  key=sat:S@24:28<No> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:S@24:28<No> place=written:concept@29:26
 keys  key=sat:S@24:28<No> root[0]=sizeof(Box<No>) == sizeof(int)
 keys  key=sat:S@24:28<No> unaccounted-misses=1
+keys  key=sat:S@24:28<No> reads-class=Box<No>@22:27 from=primary
 keys  key=sat:S@24:28<Yes> rows=0 unaccounted=1 cert=0
 keys  key=sat:S@24:28<Yes> place=written:concept@29:15
 keys  key=sat:S@24:28<Yes> root[0]=sizeof(Box<Yes>) == sizeof(int)
 keys  key=sat:S@24:28<Yes> unaccounted-misses=1
-keys  key=sat:Tr@25:28<No> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:S@24:28<Yes> reads-class=Box<Yes>@22:27 from=primary
+keys  key=sat:Tr@25:28<No> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Tr@25:28<No> place=written:concept@30:27
 keys  key=sat:Tr@25:28<No> root[0]=__is_base_of(Base, Box<No>)
-keys  key=sat:Tr@25:28<No> unaccounted-misses=1
-keys  key=sat:Tr@25:28<Yes> rows=0 unaccounted=1 cert=0
+keys  key=sat:Tr@25:28<No> reads-class=Box<No>@22:27 from=primary
+keys  key=sat:Tr@25:28<Yes> rows=0 unaccounted=0 cert=1
 keys  key=sat:Tr@25:28<Yes> place=written:concept@30:15
 keys  key=sat:Tr@25:28<Yes> root[0]=__is_base_of(Base, Box<Yes>)
-keys  key=sat:Tr@25:28<Yes> unaccounted-misses=1
+keys  key=sat:Tr@25:28<Yes> reads-class=Box<Yes>@22:27 from=primary
+reads-class  in=W<No>::W@21:27 part=declaration class=Inner<No>@18:27 from=primary
+reads-class  in=W<No>::m@21:40 part=declaration class=Inner<No>@18:27 from=primary
+reads-class  in=W<No>@21:27 part=declaration class=Inner<No>@18:27 from=primary
+reads-class  in=W<Yes>::W@21:27 part=declaration class=Inner<Yes>@18:27 from=primary
+reads-class  in=W<Yes>::m@21:40 part=declaration class=Inner<Yes>@18:27 from=primary
+reads-class  in=W<Yes>@21:27 part=declaration class=Inner<Yes>@18:27 from=primary

@@ -226,6 +226,9 @@ keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> made=spec:a
 keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> made=spec:addr_deduced_return_mod.cppm:27:80-addr_deduced_return_mod.cppm:27:81 operator '+' -> (builtin) spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=builtin routes=none
 keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> root[0]=IC<int, decltype(ret(&x_addr_f<int>))::value + 0>
 keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> unaccounted-misses=1
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> reads-class=am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32 from=primary
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> reads-class=am::PS<int, am::x_addr>@addr_deduced_return_mod.cppm:19:52 from=primary
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> miss-at=addr_deduced_return_mod.cppm:27:26 reason=miss-in-class
 keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> rows=5 unaccounted=1 cert=0
 keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void>
 keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> place=written:nns@13:89
@@ -236,6 +239,9 @@ keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> made=spec:
 keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> made=spec:addr_deduced_return_mod.cppm:27:80-addr_deduced_return_mod.cppm:27:81 operator '+' -> (builtin) spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=builtin routes=none
 keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> root[0]=IC<int, decltype(ret(&x_addr_f<long>))::value + 0>
 keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> unaccounted-misses=1
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> reads-class=am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32 from=primary
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> reads-class=am::PS<long, am::x_addr>@addr_deduced_return_mod.cppm:19:52 from=primary
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> miss-at=addr_deduced_return_mod.cppm:27:26 reason=miss-in-class
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> rows=5 unaccounted=1 cert=0
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void>
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> place=written:nns@13:24
@@ -247,6 +253,7 @@ keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> made=s
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> made=spec:addr_deduced_return_mod.cppm:30:90-addr_deduced_return_mod.cppm:30:91 operator '+' -> (builtin) spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 how=builtin routes=none
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> root[0]=IC<int, decltype(ret(&x_addr_auto_f<int>))::value + 0>
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> unaccounted-misses=1
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> reads-class=am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32 from=primary
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> rows=5 unaccounted=1 cert=0
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void>
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> place=written:nns@13:56
@@ -257,6 +264,7 @@ keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> made=
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> made=spec:addr_deduced_return_mod.cppm:30:90-addr_deduced_return_mod.cppm:30:91 operator '+' -> (builtin) spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 how=builtin routes=none
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> root[0]=IC<int, decltype(ret(&x_addr_auto_f<long>))::value + 0>
 keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> unaccounted-misses=1
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> reads-class=am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32 from=primary
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> rows=5 unaccounted=1 cert=0
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void>
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> place=written:nns@addr_deduced_return_mod.cppm:39:82
@@ -267,6 +275,7 @@ keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> made=spe
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> made=spec:addr_deduced_return_mod.cppm:33:90-addr_deduced_return_mod.cppm:33:91 operator '+' -> (builtin) spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 how=builtin routes=none
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> root[0]=IC<int, decltype(mret(&x_addr_mf_S::f<int>))::value + 0>
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> unaccounted-misses=1
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> reads-class=am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32 from=primary
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> rows=5 unaccounted=1 cert=0
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void>
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> place=written:nns@13:117
@@ -277,6 +286,7 @@ keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> made=sp
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> made=spec:addr_deduced_return_mod.cppm:33:90-addr_deduced_return_mod.cppm:33:91 operator '+' -> (builtin) spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 how=builtin routes=none
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> root[0]=IC<int, decltype(mret(&x_addr_mf_S::f<long>))::value + 0>
 keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> unaccounted-misses=1
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> reads-class=am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32 from=primary
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> rows=5 unaccounted=1 cert=0
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void>
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> place=written:nns@addr_deduced_return_mod.cppm:39:108
@@ -287,6 +297,10 @@ keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> made=sp
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> made=spec:addr_deduced_return_mod.cppm:38:95-addr_deduced_return_mod.cppm:38:96 operator '+' -> (builtin) spec=am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26 how=builtin routes=none
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> root[0]=IC<int, decltype(ovs_ret<int>(&x_addr_ovs_f<int>))::value + 0>
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> unaccounted-misses=1
+keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> reads-class=am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32 from=primary
+keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> reads-class=am::IC<int, 9>@addr_deduced_return_mod.cppm:10:32 from=primary
+keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> reads-class=am::PS<int, am::x_addr_ovs>@addr_deduced_return_mod.cppm:19:52 from=primary
+keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<int> miss-at=addr_deduced_return_mod.cppm:38:26 reason=miss-in-class
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> rows=5 unaccounted=1 cert=0
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void>
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> place=written:nns@13:148
@@ -297,6 +311,10 @@ keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> made=s
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> made=spec:addr_deduced_return_mod.cppm:38:95-addr_deduced_return_mod.cppm:38:96 operator '+' -> (builtin) spec=am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26 how=builtin routes=none
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> root[0]=IC<int, decltype(ovs_ret<long>(&x_addr_ovs_f<long>))::value + 0>
 keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> unaccounted-misses=1
+keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> reads-class=am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32 from=primary
+keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> reads-class=am::IC<int, 9>@addr_deduced_return_mod.cppm:10:32 from=primary
+keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> reads-class=am::PS<long, am::x_addr_ovs>@addr_deduced_return_mod.cppm:19:52 from=primary
+keys  key=alias:am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26<long> miss-at=addr_deduced_return_mod.cppm:38:26 reason=miss-in-class
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>>
@@ -305,7 +323,8 @@ keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, voi
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> root[0]=int
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> root[1]=am::x_addr
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> root[2]=failed
-keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> reads-class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>>
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> place=spec-entry:nns@addr_deduced_return_mod.cppm:29:59 in=am::x_addr_auto_f<int>@addr_deduced_return_mod.cppm:29:25
@@ -313,7 +332,12 @@ keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> root[0]=int
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> root[1]=am::x_addr_auto
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> root[2]=failed
-keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> unaccounted-misses=1
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> reads-class=am::D6@addr_deduced_return_mod.cppm:15:8
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> reads-class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> reads-class=am::Wrap<int>@addr_deduced_return_mod.cppm:17:27 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> miss-at=addr_deduced_return_mod.cppm:20:38 reason=miss-in-class
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>>
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> place=spec-entry:nns@addr_deduced_return_mod.cppm:32:68 in=am::x_addr_mf_S::f<int>@addr_deduced_return_mod.cppm:32:46
@@ -321,7 +345,12 @@ keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, 
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> root[0]=int
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> root[1]=am::x_addr_mf
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> root[2]=failed
-keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> unaccounted-misses=1
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> reads-class=am::D6@addr_deduced_return_mod.cppm:15:8
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> reads-class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> reads-class=am::Wrap<int>@addr_deduced_return_mod.cppm:17:27 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> miss-at=addr_deduced_return_mod.cppm:20:38 reason=miss-in-class
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>>
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> place=spec:expr@addr_deduced_return_mod.cppm:38:58 in=am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26
@@ -330,7 +359,12 @@ keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs,
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> root[0]=int
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> root[1]=am::x_addr_ovs
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> root[2]=failed
-keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> unaccounted-misses=1
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> reads-class=am::D6@addr_deduced_return_mod.cppm:15:8
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> reads-class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> reads-class=am::Wrap<int>@addr_deduced_return_mod.cppm:17:27 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_ovs, void> miss-at=addr_deduced_return_mod.cppm:20:38 reason=miss-in-class
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>>
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> place=spec:expr@addr_deduced_return_mod.cppm:27:54 in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26
@@ -338,6 +372,11 @@ keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, vo
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> root[0]=long
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> root[1]=am::x_addr
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> root[2]=failed
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> unaccounted-misses=1
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> reads-class=am::D6@addr_deduced_return_mod.cppm:15:8
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> reads-class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> reads-class=am::Wrap<long>@addr_deduced_return_mod.cppm:17:27 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> miss-at=addr_deduced_return_mod.cppm:20:38 reason=miss-in-class
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>>
@@ -346,7 +385,8 @@ keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_aut
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> root[0]=long
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> root[1]=am::x_addr_auto
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> root[2]=failed
-keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> reads-class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>>
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> place=spec-entry:nns@addr_deduced_return_mod.cppm:32:68 in=am::x_addr_mf_S::f<long>@addr_deduced_return_mod.cppm:32:46
@@ -354,7 +394,12 @@ keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf,
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> root[0]=long
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> root[1]=am::x_addr_mf
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> root[2]=failed
-keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> unaccounted-misses=1
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> reads-class=am::D6@addr_deduced_return_mod.cppm:15:8
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> reads-class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> reads-class=am::Wrap<long>@addr_deduced_return_mod.cppm:17:27 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> miss-at=addr_deduced_return_mod.cppm:20:38 reason=miss-in-class
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>>
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> place=spec:expr@addr_deduced_return_mod.cppm:38:58 in=am::x_addr_ovs_A@addr_deduced_return_mod.cppm:38:26
@@ -363,6 +408,11 @@ keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> root[0]=long
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> root[1]=am::x_addr_ovs
 keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> root[2]=failed
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> unaccounted-misses=1
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> reads-class=am::D6@addr_deduced_return_mod.cppm:15:8
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> reads-class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> reads-class=am::Wrap<long>@addr_deduced_return_mod.cppm:17:27 from=primary
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_ovs, void> miss-at=addr_deduced_return_mod.cppm:20:38 reason=miss-in-class
 keys  key=partial:am::Pick@addr_deduced_return_mod.cppm:9:37<false, am::Meta, am::Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:am::Pick@addr_deduced_return_mod.cppm:9:37<false, am::Meta, am::Other> place=written:nns@addr_deduced_return_mod.cppm:15:13
 keys  key=partial:am::Pick@addr_deduced_return_mod.cppm:9:37<false, am::Meta, am::Other> place=unplaced reason=unrecorded-selection
@@ -377,6 +427,9 @@ keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> place=sub
 keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> made=spec:addr_deduced_return_mod.cppm:18:64-addr_deduced_return_mod.cppm:18:68 type 'type' -> am::Wrap<int>::type@addr_deduced_return_mod.cppm:17:40 spec=am::Cw@addr_deduced_return_mod.cppm:18:28
 keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> root[0]=__is_base_of(Meta, typename Wrap<int>::type)
 keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> unaccounted-misses=1
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> reads-class=am::D6@addr_deduced_return_mod.cppm:15:8
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> reads-class=am::Wrap<int>@addr_deduced_return_mod.cppm:17:27 from=primary
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> miss-at=addr_deduced_return_mod.cppm:18:28 reason=miss-in-class
 keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> place=subst:partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void>
 keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> place=subst:partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void>
@@ -385,3 +438,28 @@ keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> place=su
 keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> made=spec:addr_deduced_return_mod.cppm:18:64-addr_deduced_return_mod.cppm:18:68 type 'type' -> am::Wrap<long>::type@addr_deduced_return_mod.cppm:17:40 spec=am::Cw@addr_deduced_return_mod.cppm:18:28
 keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> root[0]=__is_base_of(Meta, typename Wrap<long>::type)
 keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> unaccounted-misses=1
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> reads-class=am::D6@addr_deduced_return_mod.cppm:15:8
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> reads-class=am::Wrap<long>@addr_deduced_return_mod.cppm:17:27 from=primary
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> miss-at=addr_deduced_return_mod.cppm:18:28 reason=miss-in-class
+reads-class  in=am::IC<int, 2>::IC@addr_deduced_return_mod.cppm:10:32 part=noexcept class=am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32 from=primary
+reads-class  in=am::PS<int, am::x_addr>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+reads-class  in=am::PS<int, am::x_addr_auto>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::D6@addr_deduced_return_mod.cppm:15:8
+reads-class  in=am::PS<int, am::x_addr_auto>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+reads-class  in=am::PS<int, am::x_addr_auto>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::Wrap<int>@addr_deduced_return_mod.cppm:17:27 from=primary
+reads-class  in=am::PS<int, am::x_addr_mf>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::D6@addr_deduced_return_mod.cppm:15:8
+reads-class  in=am::PS<int, am::x_addr_mf>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+reads-class  in=am::PS<int, am::x_addr_mf>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::Wrap<int>@addr_deduced_return_mod.cppm:17:27 from=primary
+reads-class  in=am::PS<int, am::x_addr_ovs>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::D6@addr_deduced_return_mod.cppm:15:8
+reads-class  in=am::PS<int, am::x_addr_ovs>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+reads-class  in=am::PS<int, am::x_addr_ovs>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::Wrap<int>@addr_deduced_return_mod.cppm:17:27 from=primary
+reads-class  in=am::PS<long, am::x_addr>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::D6@addr_deduced_return_mod.cppm:15:8
+reads-class  in=am::PS<long, am::x_addr>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+reads-class  in=am::PS<long, am::x_addr>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::Wrap<long>@addr_deduced_return_mod.cppm:17:27 from=primary
+reads-class  in=am::PS<long, am::x_addr_auto>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+reads-class  in=am::PS<long, am::x_addr_mf>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::D6@addr_deduced_return_mod.cppm:15:8
+reads-class  in=am::PS<long, am::x_addr_mf>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+reads-class  in=am::PS<long, am::x_addr_mf>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::Wrap<long>@addr_deduced_return_mod.cppm:17:27 from=primary
+reads-class  in=am::PS<long, am::x_addr_ovs>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::D6@addr_deduced_return_mod.cppm:15:8
+reads-class  in=am::PS<long, am::x_addr_ovs>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 from=primary
+reads-class  in=am::PS<long, am::x_addr_ovs>@addr_deduced_return_mod.cppm:19:52 part=declaration class=am::Wrap<long>@addr_deduced_return_mod.cppm:17:27 from=primary
+reads-class  in=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 part=declaration class=am::x_addr_mf_S@addr_deduced_return_mod.cppm:32:8

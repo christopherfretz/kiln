@@ -330,51 +330,69 @@ keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> place=written:template@55:13
 keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> made=spec:38:44-38:45 expr 'f' -> SA1<IC<long, 0>>::f@35:55 spec=YA1@38:26
 keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> root[0]=IC<long, SA1<IC<long, 0>>::f()>
 keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> unaccounted-misses=1
+keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> reads-class=SA1<IC<long, 0>>@35:27 from=primary
+keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> miss-at=38:26 reason=miss-in-class
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> rows=1 unaccounted=1 cert=0
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> place=written:template@90:13
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> made=spec:71:44-71:45 expr 'f' -> SA2<IC<long, 0>>::f@68:55 spec=YA2@71:26
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> root[0]=IC<long, SA2<IC<long, 0>>::f()>
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> unaccounted-misses=1
+keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> reads-class=SA2<IC<long, 0>>@68:27 from=primary
+keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> miss-at=71:26 reason=miss-in-class
 keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> rows=1 unaccounted=0 cert=1
 keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> place=written:template@121:13
 keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> made=spec:104:44-104:45 expr 'f' -> SA3<IC<long, 0>>::f@101:55 spec=YA3@104:26
 keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> root[0]=IC<long, SA3<IC<long, 0>>::f()>
+keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> reads-class=SA3<IC<long, 0>>@101:27 from=primary
 keys  key=alias:YA4@136:26<SA4<IC<long, 0L>>> rows=1 unaccounted=0 cert=1
 keys  key=alias:YA4@136:26<SA4<IC<long, 0L>>> place=written:template@154:13
 keys  key=alias:YA4@136:26<SA4<IC<long, 0L>>> made=spec:136:44-136:45 expr 'f' -> SA4<IC<long, 0>>::f@133:55 spec=YA4@136:26
 keys  key=alias:YA4@136:26<SA4<IC<long, 0L>>> root[0]=IC<long, SA4<IC<long, 0>>::f()>
+keys  key=alias:YA4@136:26<SA4<IC<long, 0L>>> reads-class=SA4<IC<long, 0>>@133:27 from=primary
 keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> rows=0 unaccounted=1 cert=0
 keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> place=written:template@56:13
 keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> root[0]=IC<long, s>
 keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> unaccounted-misses=1
+keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> reads-class=SB1<IC<long, 1>>@39:27 from=primary
+keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> miss-at=43:32 reason=miss-in-class
 keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> rows=0 unaccounted=1 cert=0
 keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> place=written:template@91:13
 keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> root[0]=IC<long, s>
 keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> unaccounted-misses=1
+keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> reads-class=SB2<IC<long, 1>>@72:27 from=primary
+keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> miss-at=76:32 reason=miss-in-class
 keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> rows=0 unaccounted=0 cert=1
 keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> place=written:template@122:13
 keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> root[0]=IC<long, s>
+keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> reads-class=SB3<IC<long, 1>>@105:27 from=primary
 keys  key=alias:YB4@141:32<(const long &)SB4<IC<long, 0L>>::s> rows=0 unaccounted=0 cert=1
 keys  key=alias:YB4@141:32<(const long &)SB4<IC<long, 0L>>::s> place=written:template@155:13
 keys  key=alias:YB4@141:32<(const long &)SB4<IC<long, 0L>>::s> root[0]=IC<long, s>
+keys  key=alias:YB4@141:32<(const long &)SB4<IC<long, 0L>>::s> reads-class=SB4<IC<long, 1>>@137:27 from=primary
 keys  key=alias:YC1@49:26<SC1<char, void>::In> rows=1 unaccounted=1 cert=0
 keys  key=alias:YC1@49:26<SC1<char, void>::In> place=written:template@57:13
 keys  key=alias:YC1@49:26<SC1<char, void>::In> made=spec:49:44-49:47 expr 'val' -> SC1<char>::In::val@46:37 spec=YC1@49:26
 keys  key=alias:YC1@49:26<SC1<char, void>::In> root[0]=IC<long, SC1<char>::In::val>
 keys  key=alias:YC1@49:26<SC1<char, void>::In> unaccounted-misses=1
+keys  key=alias:YC1@49:26<SC1<char, void>::In> reads-class=SC1<char>::In@46:10 from=partial:<T, typename EI<v1 + 0 * sizeof(T) == 1>::type>
+keys  key=alias:YC1@49:26<SC1<char, void>::In> miss-at=49:26 reason=miss-in-class
 keys  key=alias:YC2@82:26<SC2<char, void>::In> rows=1 unaccounted=1 cert=0
 keys  key=alias:YC2@82:26<SC2<char, void>::In> place=written:template@92:13
 keys  key=alias:YC2@82:26<SC2<char, void>::In> made=spec:82:44-82:47 expr 'val' -> SC2<char>::In::val@79:37 spec=YC2@82:26
 keys  key=alias:YC2@82:26<SC2<char, void>::In> root[0]=IC<long, SC2<char>::In::val>
 keys  key=alias:YC2@82:26<SC2<char, void>::In> unaccounted-misses=1
+keys  key=alias:YC2@82:26<SC2<char, void>::In> reads-class=SC2<char>::In@79:10 from=partial:<T, typename EI<v2 + 0 * sizeof(T) == 1>::type>
+keys  key=alias:YC2@82:26<SC2<char, void>::In> miss-at=82:26 reason=miss-in-class
 keys  key=alias:YC3@115:26<SC3<char, void>::In> rows=1 unaccounted=0 cert=1
 keys  key=alias:YC3@115:26<SC3<char, void>::In> place=written:template@123:13
 keys  key=alias:YC3@115:26<SC3<char, void>::In> made=spec:115:44-115:47 expr 'val' -> SC3<char>::In::val@112:37 spec=YC3@115:26
 keys  key=alias:YC3@115:26<SC3<char, void>::In> root[0]=IC<long, SC3<char>::In::val>
+keys  key=alias:YC3@115:26<SC3<char, void>::In> reads-class=SC3<char>::In@112:10 from=partial:<T, typename EI<v3 + 0 * sizeof(T) == 1>::type>
 keys  key=alias:YC4@147:26<SC4<char, void>::In> rows=1 unaccounted=0 cert=1
 keys  key=alias:YC4@147:26<SC4<char, void>::In> place=written:template@156:13
 keys  key=alias:YC4@147:26<SC4<char, void>::In> made=spec:147:44-147:47 expr 'val' -> SC4<char>::In::val@144:37 spec=YC4@147:26
 keys  key=alias:YC4@147:26<SC4<char, void>::In> root[0]=IC<long, SC4<char>::In::val>
+keys  key=alias:YC4@147:26<SC4<char, void>::In> reads-class=SC4<char>::In@144:10 from=partial:<T, typename EI<v4 + 0 * sizeof(T) == 1>::type>
 keys  key=alias:YD1@54:26<char> rows=0 unaccounted=0 cert=0
 keys  key=alias:YD1@54:26<char> delegation=sat:HasF@28:28<SD1<IC<long, 0L>>>
 keys  key=alias:YD1@54:26<char> place=written:template@58:13
@@ -433,6 +451,7 @@ keys  key=partial:SC1@45:27<char, void> place=unplaced reason=unrecorded-selecti
 keys  key=partial:SC1@45:27<char, void> root[0]=char
 keys  key=partial:SC1@45:27<char, void> root[1]=typename EI<v1 + 0 * sizeof(char) == 1>::type
 keys  key=partial:SC1@45:27<char, void> unaccounted-misses=1
+keys  key=partial:SC1@45:27<char, void> reads-class=EI<true>@27:27 from=partial:<true, U>
 keys  key=partial:SC2@78:27<char, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:SC2@78:27<char, void> place=written:nns@92:17
 keys  key=partial:SC2@78:27<char, void> place=written:template@81:29
@@ -440,36 +459,89 @@ keys  key=partial:SC2@78:27<char, void> place=unplaced reason=unrecorded-selecti
 keys  key=partial:SC2@78:27<char, void> root[0]=char
 keys  key=partial:SC2@78:27<char, void> root[1]=typename EI<v2 + 0 * sizeof(char) == 1>::type
 keys  key=partial:SC2@78:27<char, void> unaccounted-misses=1
+keys  key=partial:SC2@78:27<char, void> reads-class=EI<true>@27:27 from=partial:<true, U>
 keys  key=partial:SC3@111:27<char, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:SC3@111:27<char, void> place=written:nns@123:17
 keys  key=partial:SC3@111:27<char, void> place=written:template@114:29
 keys  key=partial:SC3@111:27<char, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:SC3@111:27<char, void> root[0]=char
 keys  key=partial:SC3@111:27<char, void> root[1]=typename EI<v3 + 0 * sizeof(char) == 1>::type
+keys  key=partial:SC3@111:27<char, void> reads-class=EI<true>@27:27 from=partial:<true, U>
 keys  key=partial:SC4@143:27<char, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:SC4@143:27<char, void> place=written:nns@156:17
 keys  key=partial:SC4@143:27<char, void> place=written:template@146:29
 keys  key=partial:SC4@143:27<char, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:SC4@143:27<char, void> root[0]=char
 keys  key=partial:SC4@143:27<char, void> root[1]=typename EI<v4 + 0 * sizeof(char) == 1>::type
+keys  key=partial:SC4@143:27<char, void> reads-class=EI<true>@27:27 from=partial:<true, U>
 keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> place=subst:alias:YD1@54:26<char>
 keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD1<IC<long, 0>>::f@51:61 spec=HasF@28:28
 keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> root[0]=requires { }
 keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> unaccounted-misses=1
+keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> reads-class=SD1<IC<long, 0>>@51:20 from=explicit
+keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> reads-class=SD1<IC<long, 1>>@52:20 from=explicit
+keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> miss-at=28:28 reason=miss-in-class
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> place=subst:alias:YD2@87:26<char>
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD2<IC<long, 0>>::f@84:61 spec=HasF@28:28
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> root[0]=requires { }
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> unaccounted-misses=1
+keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> reads-class=SD2<IC<long, 0>>@84:20 from=explicit
+keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> reads-class=SD2<IC<long, 1>>@85:20 from=explicit
+keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> miss-at=28:28 reason=miss-in-class
 keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> place=subst:alias:YD3@120:26<char>
 keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD3<IC<long, 0>>::f@117:61 spec=HasF@28:28
 keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> root[0]=requires { }
+keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> reads-class=SD3<IC<long, 0>>@117:20 from=explicit
+keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> reads-class=SD3<IC<long, 1>>@118:20 from=explicit
 keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> place=subst:alias:YD4@152:26<char>
 keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD4<IC<long, 0>>::f@149:61 spec=HasF@28:28
 keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> root[0]=requires { }
+keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> reads-class=SD4<IC<long, 0>>@149:20 from=explicit
+keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> reads-class=SD4<IC<long, 1>>@150:20 from=explicit
+reads-class  in=SB1<IC<long, 0>>::s@39:51 part=declaration class=SB1<IC<long, 0>>@39:27 from=primary
+reads-class  in=SB1<IC<long, 0>>::s@39:51 part=declaration class=SB1<IC<long, 1>>@39:27 from=primary
+reads-class  in=SB1<IC<long, 1>>::s@39:51 part=declaration class=SB1<IC<long, 1>>@39:27 from=primary
+reads-class  in=SB1@39:27 part=declaration class=SB1<IC<long, 0>>@39:27 from=primary
+reads-class  in=SB1@39:27 part=declaration class=SB1<IC<long, 1>>@39:27 from=primary
+reads-class  in=SB2<IC<long, 0>>::s@72:51 part=declaration class=SB2<IC<long, 0>>@72:27 from=primary
+reads-class  in=SB2<IC<long, 0>>::s@72:51 part=declaration class=SB2<IC<long, 1>>@72:27 from=primary
+reads-class  in=SB2<IC<long, 1>>::s@72:51 part=declaration class=SB2<IC<long, 1>>@72:27 from=primary
+reads-class  in=SB2@72:27 part=declaration class=SB2<IC<long, 0>>@72:27 from=primary
+reads-class  in=SB2@72:27 part=declaration class=SB2<IC<long, 1>>@72:27 from=primary
+reads-class  in=SB3<IC<long, 0>>::s@105:51 part=declaration class=SB3<IC<long, 0>>@105:27 from=primary
+reads-class  in=SB3<IC<long, 0>>::s@105:51 part=declaration class=SB3<IC<long, 1>>@105:27 from=primary
+reads-class  in=SB3<IC<long, 1>>::s@105:51 part=declaration class=SB3<IC<long, 1>>@105:27 from=primary
+reads-class  in=SB3@105:27 part=declaration class=SB3<IC<long, 0>>@105:27 from=primary
+reads-class  in=SB3@105:27 part=declaration class=SB3<IC<long, 1>>@105:27 from=primary
+reads-class  in=SB4<IC<long, 0>>::s@137:51 part=declaration class=SB4<IC<long, 0>>@137:27 from=primary
+reads-class  in=SB4<IC<long, 0>>::s@137:51 part=declaration class=SB4<IC<long, 1>>@137:27 from=primary
+reads-class  in=SB4<IC<long, 1>>::s@137:51 part=declaration class=SB4<IC<long, 1>>@137:27 from=primary
+reads-class  in=SB4@137:27 part=declaration class=SB4<IC<long, 0>>@137:27 from=primary
+reads-class  in=SB4@137:27 part=declaration class=SB4<IC<long, 1>>@137:27 from=primary
+reads-class  in=SC1<char>@45:27 part=declaration class=EI<true>@27:27 from=partial:<true, U>
+reads-class  in=SC2<char>@78:27 part=declaration class=EI<true>@27:27 from=partial:<true, U>
+reads-class  in=SC3<char>@111:27 part=declaration class=EI<true>@27:27 from=partial:<true, U>
+reads-class  in=SC4<char>@143:27 part=declaration class=EI<true>@27:27 from=partial:<true, U>
+reads-class  in=SD1<IC<long, 1>>::f@52:61 part=declaration class=SD1<IC<long, 1>>@52:20 from=explicit
+reads-class  in=SD2<IC<long, 1>>::f@85:61 part=declaration class=SD2<IC<long, 1>>@85:20 from=explicit
+reads-class  in=SD3<IC<long, 1>>::f@118:61 part=declaration class=SD3<IC<long, 1>>@118:20 from=explicit
+reads-class  in=SD4<IC<long, 1>>::f@150:61 part=declaration class=SD4<IC<long, 1>>@150:20 from=explicit
+reads-class  in=yb1@56:7 part=declaration class=SB1<IC<long, 0>>@39:27 from=primary
+reads-class  in=yb1@56:7 part=declaration class=SB1<IC<long, 1>>@39:27 from=primary
+reads-class  in=yb2@91:7 part=declaration class=SB2<IC<long, 0>>@72:27 from=primary
+reads-class  in=yb2@91:7 part=declaration class=SB2<IC<long, 1>>@72:27 from=primary
+reads-class  in=yb3@122:7 part=declaration class=SB3<IC<long, 0>>@105:27 from=primary
+reads-class  in=yb3@122:7 part=declaration class=SB3<IC<long, 1>>@105:27 from=primary
+reads-class  in=yb4@155:7 part=declaration class=SB4<IC<long, 0>>@137:27 from=primary
+reads-class  in=yb4@155:7 part=declaration class=SB4<IC<long, 1>>@137:27 from=primary
+reads-class  in=yc1@57:7 part=declaration class=SC1<char>@45:27 from=partial:<T, typename EI<v1 + 0 * sizeof(T) == 1>::type>
+reads-class  in=yc2@92:7 part=declaration class=SC2<char>@78:27 from=partial:<T, typename EI<v2 + 0 * sizeof(T) == 1>::type>
+reads-class  in=yc3@123:7 part=declaration class=SC3<char>@111:27 from=partial:<T, typename EI<v3 + 0 * sizeof(T) == 1>::type>
+reads-class  in=yc4@156:7 part=declaration class=SC4<char>@143:27 from=partial:<T, typename EI<v4 + 0 * sizeof(T) == 1>::type>
 token-less  33:33  builtin-conversion -> (builtin) in=p1@33:16 how=builtin
 token-less  35:68  builtin-conversion -> (builtin) in=SA1::f@35:55 how=builtin
 token-less  36:27  builtin-conversion -> (builtin) in=sa1m@36:7 how=builtin

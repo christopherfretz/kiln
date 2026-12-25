@@ -78,6 +78,7 @@ keys  key=alias:first_t@15:29<pack<int, char>...> made=spec:15:69-15:73 type 'ty
 keys  key=alias:first_t@15:29<pack<int, char>...> root[0]=typename Id<void (*)(int, char)>::type
 keys  key=alias:first_t@15:29<pack<int, char>...> spelling arg[0.0]=written:int
 keys  key=alias:first_t@15:29<pack<int, char>...> spelling arg[0.1]=written:id_t<char>
+keys  key=alias:first_t@15:29<pack<int, char>...> reads-class=Id<void (*)(int, char)>@10:26 from=primary
 keys  key=alias:id2_t@12:25<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:id2_t@12:25<int> delegation=alias:id_t@11:25<int>
 keys  key=alias:id2_t@12:25<int> place=written:template@21:11
@@ -98,31 +99,37 @@ keys  key=alias:id_t@11:25<char> place=written:template@24:24
 keys  key=alias:id_t@11:25<char> made=spec:11:48-11:52 type 'type' -> Id<char>::type@10:37 spec=id_t@11:25
 keys  key=alias:id_t@11:25<char> root[0]=typename Id<char>::type
 keys  key=alias:id_t@11:25<char> spelling arg[0]=written:char
+keys  key=alias:id_t@11:25<char> reads-class=Id<char>@10:26 from=primary
 keys  key=alias:id_t@11:25<int *> rows=1 unaccounted=0 cert=1
 keys  key=alias:id_t@11:25<int *> place=subst:default:Pair@13:47<int>#1
 keys  key=alias:id_t@11:25<int *> made=spec:11:48-11:52 type 'type' -> Id<int *>::type@10:37 spec=id_t@11:25
 keys  key=alias:id_t@11:25<int *> root[0]=typename Id<int *>::type
 keys  key=alias:id_t@11:25<int *> spelling arg[0]=formed:int *
+keys  key=alias:id_t@11:25<int *> reads-class=Id<int *>@10:26 from=primary
 keys  key=alias:id_t@11:25<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:id_t@11:25<int> place=subst:alias:id2_t@12:25<int>
 keys  key=alias:id_t@11:25<int> made=spec:11:48-11:52 type 'type' -> Id<int>::type@10:37 spec=id_t@11:25
 keys  key=alias:id_t@11:25<int> root[0]=typename Id<int>::type
 keys  key=alias:id_t@11:25<int> spelling arg[0]=formed:int
+keys  key=alias:id_t@11:25<int> reads-class=Id<int>@10:26 from=primary
 keys  key=alias:id_t@11:25<long *> rows=1 unaccounted=0 cert=1
 keys  key=alias:id_t@11:25<long *> place=subst:default:Pair@13:47<long>#1
 keys  key=alias:id_t@11:25<long *> made=spec:11:48-11:52 type 'type' -> Id<long *>::type@10:37 spec=id_t@11:25
 keys  key=alias:id_t@11:25<long *> root[0]=typename Id<long *>::type
 keys  key=alias:id_t@11:25<long *> spelling arg[0]=formed:long *
+keys  key=alias:id_t@11:25<long *> reads-class=Id<long *>@10:26 from=primary
 keys  key=alias:id_t@11:25<long> rows=1 unaccounted=0 cert=1
 keys  key=alias:id_t@11:25<long> place=subst:alias:id2_t@12:25<long>
 keys  key=alias:id_t@11:25<long> made=spec:11:48-11:52 type 'type' -> Id<long>::type@10:37 spec=id_t@11:25
 keys  key=alias:id_t@11:25<long> root[0]=typename Id<long>::type
 keys  key=alias:id_t@11:25<long> spelling arg[0]=formed:long
+keys  key=alias:id_t@11:25<long> reads-class=Id<long>@10:26 from=primary
 keys  key=alias:id_t@11:25<short> rows=1 unaccounted=0 cert=1
 keys  key=alias:id_t@11:25<short> place=subst:alias:id2_t@12:25<short>
 keys  key=alias:id_t@11:25<short> made=spec:11:48-11:52 type 'type' -> Id<short>::type@10:37 spec=id_t@11:25
 keys  key=alias:id_t@11:25<short> root[0]=typename Id<short>::type
 keys  key=alias:id_t@11:25<short> spelling arg[0]=formed:short
+keys  key=alias:id_t@11:25<short> reads-class=Id<short>@10:26 from=primary
 keys  key=alias:small_t@18:25<short> rows=0 unaccounted=0 cert=1
 keys  key=alias:small_t@18:25<short> delegation=alias:id2_t@12:25<short>
 keys  key=alias:small_t@18:25<short> place=written:template@25:11
@@ -177,6 +184,17 @@ keys  key=sat:small_t@18:25<short> rows=0 unaccounted=0 cert=1
 keys  key=sat:small_t@18:25<short> place=written:template@25:11
 keys  key=sat:small_t@18:25<short> root[0]=Small<short>
 keys  key=sat:small_t@18:25<short> spelling arg[0]=written:short
+reads-class  in=Pair<int>::Pair@13:47 part=noexcept class=Pair<int>@13:47 from=primary
+reads-class  in=Pair<long>::Pair@13:47 part=noexcept class=Pair<long>@13:47 from=primary
+reads-class  in=Use<long>::Use@28:26 part=declaration class=Pair<long>@13:47 from=primary
+reads-class  in=Use<long>::Use@28:26 part=noexcept class=Pair<long>@13:47 from=primary
+reads-class  in=Use<long>::Use@28:26 part=noexcept class=Use<long>@28:26 from=primary
+reads-class  in=Use<long>::q@31:11 part=declaration class=Pair<long>@13:47 from=primary
+reads-class  in=Use<long>::~Use@28:26 part=declaration class=Pair<long>@13:47 from=primary
+reads-class  in=Use<long>@28:26 part=declaration class=Pair<long>@13:47 from=primary
+reads-class  in=p@26:11 part=declaration class=Pair<int>@13:47 from=primary
+reads-class  in=s@27:16 part=declaration class=Sized<double>@16:46 from=primary
+reads-class  in=u@33:11 part=declaration class=Use<long>@28:26 from=primary
 token-less  14:38  builtin-conversion -> (builtin) in=sum_t@14:63 spec=sum_t@14:63 how=builtin
 token-less  14:53  builtin-conversion -> (builtin) in=sum_t@14:63 spec=sum_t@14:63 how=builtin
 token-less  17:47  builtin-conversion -> (builtin) in=Small@17:27 how=builtin

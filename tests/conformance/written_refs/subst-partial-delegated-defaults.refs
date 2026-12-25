@@ -123,28 +123,36 @@ keys  key=alias:A@26:25<n::S> place=subst:partial:Alias@28:26<n::S, void>
 keys  key=alias:A@26:25<n::S> made=spec:26:52-26:53 type 'X' -> n::S::X@12:10 spec=A@26:25
 keys  key=alias:A@26:25<n::S> made=spec:26:56-26:60 type 'type' -> F<n::S::X>::type@25:34 spec=A@26:25
 keys  key=alias:A@26:25<n::S> root[0]=typename F<n::S::X>::type
+keys  key=alias:A@26:25<n::S> reads-class=F<n::S::X>@25:24 from=primary
+keys  key=alias:A@26:25<n::S> reads-class=n::S@9:8
 keys  key=alias:AddConst@55:25<n::S> rows=1 unaccounted=0 cert=1
 keys  key=alias:AddConst@55:25<n::S> place=subst:partial:ThroughPointer@57:26<n::S *, void>
 keys  key=alias:AddConst@55:25<n::S> made=spec:55:48-55:49 type 'X' -> n::S::X@12:10 spec=AddConst@55:25
 keys  key=alias:AddConst@55:25<n::S> root[0]=const typename n::S::X
+keys  key=alias:AddConst@55:25<n::S> reads-class=n::S@9:8
 keys  key=alias:Disjunction@38:28<n::S> rows=1 unaccounted=0 cert=1
 keys  key=alias:Disjunction@38:28<n::S> delegation=default:Choose@37:8<n::S>#1
 keys  key=alias:Disjunction@38:28<n::S> place=subst:partial:CheckDisjunction@40:26<n::S, void>
 keys  key=alias:Disjunction@38:28<n::S> made=spec:38:65-38:69 type 'type' -> Choose<n::S>::type@37:23 spec=Disjunction@38:28
 keys  key=alias:Disjunction@38:28<n::S> root[0]=typename Choose<n::S>::type
+keys  key=alias:Disjunction@38:28<n::S> reads-class=Choose<n::S>@37:8 from=primary
 keys  key=alias:EnableIf@33:40<true, void> rows=1 unaccounted=0 cert=1
 keys  key=alias:EnableIf@33:40<true, void> place=subst:partial:FormatProvider@51:26<n::S, void>
 keys  key=alias:EnableIf@33:40<true, void> made=spec:33:74-33:78 type 'type' -> Enable<true>::type@32:50 spec=EnableIf@33:40
 keys  key=alias:EnableIf@33:40<true, void> root[0]=typename Enable<true, void>::type
+keys  key=alias:EnableIf@33:40<true, void> reads-class=Enable<true>@32:26 from=partial:<true, T>
 keys  key=alias:Member@44:25<n::S> rows=1 unaccounted=0 cert=1
 keys  key=alias:Member@44:25<n::S> place=subst:partial:Detector@46:52<n::S, void, Member>
 keys  key=alias:Member@44:25<n::S> made=spec:44:46-44:47 type 'X' -> n::S::X@12:10 spec=Member@44:25
 keys  key=alias:Member@44:25<n::S> root[0]=typename n::S::X
+keys  key=alias:Member@44:25<n::S> reads-class=n::S@9:8
 keys  key=default:Choose@37:8<n::S>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:Choose@37:8<n::S>#1 place=subst:alias:Disjunction@38:28<n::S>
 keys  key=default:Choose@37:8<n::S>#1 made=spec:36:58-36:63 expr 'value' -> n::S::value@11:25 spec=Choose@37:8
 keys  key=default:Choose@37:8<n::S>#1 made=spec:36:67-36:71 type 'type' -> Enable<true>::type@32:50 spec=Choose@37:8
 keys  key=default:Choose@37:8<n::S>#1 root[0]=typename Enable<!bool(S::value)>::type
+keys  key=default:Choose@37:8<n::S>#1 reads-class=Enable<true>@32:26 from=partial:<true, T>
+keys  key=default:Choose@37:8<n::S>#1 reads-class=n::S@9:8
 keys  key=default:FD@20:60<n::S::X::Z>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:FD@20:60<n::S::X::Z>#1 place=subst:partial:TemplateDefault@22:26<n::S, void>
 keys  key=default:FD@20:60<n::S::X::Z>#1 root[0]=n::S::X::Z<int>
@@ -157,6 +165,7 @@ keys  key=default:Ptr@61:49<n::S>#1 place=subst:partial:Handler@65:26<int (&)(Pt
 keys  key=default:Ptr@61:49<n::S>#1 place=written:template@66:16
 keys  key=default:Ptr@61:49<n::S>#1 made=spec:61:39-61:40 type 'X' -> n::S::X@12:10 spec=Ptr@61:49
 keys  key=default:Ptr@61:49<n::S>#1 root[0]=typename n::S::X
+keys  key=default:Ptr@61:49<n::S>#1 reads-class=n::S@9:8
 keys  key=partial:Alias@28:26<n::S, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:Alias@28:26<n::S, void> delegation=alias:A@26:25<n::S>
 keys  key=partial:Alias@28:26<n::S, void> place=written:template@29:1
@@ -174,6 +183,7 @@ keys  key=partial:Designator@17:26<n::S, void> place=written:template@18:1
 keys  key=partial:Designator@17:26<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Designator@17:26<n::S, void> root[0]=n::S
 keys  key=partial:Designator@17:26<n::S, void> root[1]=V<decltype(Agg{S::k})>
+keys  key=partial:Designator@17:26<n::S, void> reads-class=n::S@9:8
 keys  key=partial:Detector@46:52<n::S, void, Member> rows=0 unaccounted=0 cert=1
 keys  key=partial:Detector@46:52<n::S, void, Member> delegation=alias:Member@44:25<n::S>
 keys  key=partial:Detector@46:52<n::S, void, Member> place=written:template@47:1
@@ -192,6 +202,7 @@ keys  key=partial:FormatProvider@51:26<n::S, void> place=written:template@52:1
 keys  key=partial:FormatProvider@51:26<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:FormatProvider@51:26<n::S, void> root[0]=n::S
 keys  key=partial:FormatProvider@51:26<n::S, void> root[1]=EnableIf<!bool(S::value)>
+keys  key=partial:FormatProvider@51:26<n::S, void> reads-class=n::S@9:8
 keys  key=partial:Handler@65:26<int (&)(Ptr<n::S, n::S::X>)> rows=0 unaccounted=0 cert=1
 keys  key=partial:Handler@65:26<int (&)(Ptr<n::S, n::S::X>)> delegation=default:Ptr@61:49<n::S>#1
 keys  key=partial:Handler@65:26<int (&)(Ptr<n::S, n::S::X>)> place=written:template@66:1
@@ -203,9 +214,33 @@ keys  key=partial:TemplateDefault@22:26<n::S, void> place=written:template@23:1
 keys  key=partial:TemplateDefault@22:26<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:TemplateDefault@22:26<n::S, void> root[0]=n::S
 keys  key=partial:TemplateDefault@22:26<n::S, void> root[1]=typename FD<n::S::X::template Z>::type
+keys  key=partial:TemplateDefault@22:26<n::S, void> reads-class=FD<n::S::X::Z>@20:60 from=primary
+keys  key=partial:TemplateDefault@22:26<n::S, void> reads-class=n::S::X@12:10
+keys  key=partial:TemplateDefault@22:26<n::S, void> reads-class=n::S@9:8
 keys  key=partial:ThroughPointer@57:26<n::S *, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:ThroughPointer@57:26<n::S *, void> delegation=alias:AddConst@55:25<n::S>
 keys  key=partial:ThroughPointer@57:26<n::S *, void> place=written:template@58:1
 keys  key=partial:ThroughPointer@57:26<n::S *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ThroughPointer@57:26<n::S *, void> root[0]=n::S *
 keys  key=partial:ThroughPointer@57:26<n::S *, void> root[1]=V<AddConst<n::S>>
+reads-class  in=Alias<n::S>::Alias@28:26 part=noexcept class=Alias<n::S>@28:26 from=partial:<T, A<T>>
+reads-class  in=CheckDisjunction<n::S>::CheckDisjunction@40:26 part=noexcept class=CheckDisjunction<n::S>@40:26 from=partial:<T, Disjunction<T>>
+reads-class  in=Designator<n::S>::Designator@17:26 part=noexcept class=Designator<n::S>@17:26 from=partial:<T, V<decltype(Agg{.a = T::k})>>
+reads-class  in=Designator<n::S>@17:26 part=declaration class=n::S@9:8
+reads-class  in=Detector<n::S>::Detector@46:52 part=noexcept class=Detector<n::S>@46:52 from=partial:<T, V<Op<T>>, Op>
+reads-class  in=FormatProvider<n::S>::FormatProvider@51:26 part=noexcept class=FormatProvider<n::S>@51:26 from=partial:<T, EnableIf<!bool(T::value)>>
+reads-class  in=FormatProvider<n::S>@51:26 part=declaration class=n::S@9:8
+reads-class  in=Handler<int (&)(Ptr<n::S>)>::Handler@65:26 part=noexcept class=Handler<int (&)(Ptr<n::S>)>@65:26 from=partial:<Error<T> (&)(Ptr<T>)>
+reads-class  in=TemplateDefault<n::S>::TemplateDefault@22:26 part=noexcept class=TemplateDefault<n::S>@22:26 from=partial:<T, typename FD<T::X::template Z>::type>
+reads-class  in=TemplateDefault<n::S>@22:26 part=declaration class=FD<n::S::X::Z>@20:60 from=primary
+reads-class  in=TemplateDefault<n::S>@22:26 part=declaration class=n::S::X@12:10
+reads-class  in=TemplateDefault<n::S>@22:26 part=declaration class=n::S@9:8
+reads-class  in=ThroughPointer<n::S *>::ThroughPointer@57:26 part=noexcept class=ThroughPointer<n::S *>@57:26 from=partial:<T *, V<AddConst<T>>>
+reads-class  in=alias@29:13 part=declaration class=Alias<n::S>@28:26 from=partial:<T, A<T>>
+reads-class  in=designator@18:18 part=declaration class=Designator<n::S>@17:26 from=partial:<T, V<decltype(Agg{.a = T::k})>>
+reads-class  in=detector@47:16 part=declaration class=Detector<n::S>@46:52 from=partial:<T, V<Op<T>>, Op>
+reads-class  in=disjunction@41:24 part=declaration class=CheckDisjunction<n::S>@40:26 from=partial:<T, Disjunction<T>>
+reads-class  in=formatter@52:22 part=declaration class=FormatProvider<n::S>@51:26 from=partial:<T, EnableIf<!bool(T::value)>>
+reads-class  in=handler@66:28 part=declaration class=Handler<int (&)(Ptr<n::S>)>@65:26 from=partial:<Error<T> (&)(Ptr<T>)>
+reads-class  in=pointer@58:23 part=declaration class=ThroughPointer<n::S *>@57:26 from=partial:<T *, V<AddConst<T>>>
+reads-class  in=template_default@23:23 part=declaration class=TemplateDefault<n::S>@22:26 from=partial:<T, typename FD<T::X::template Z>::type>

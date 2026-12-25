@@ -57,6 +57,8 @@ keys  key=default:HasSize@36:8<Incomplete>#1 place=written:nns@39:15
 keys  key=default:HasSize@36:8<Incomplete>#1 made=spec:35:53-35:57 type 'type' -> Tag<Incomplete>::type@34:38 spec=HasSize@36:8
 keys  key=default:HasSize@36:8<Incomplete>#1 root[0]=false
 keys  key=default:HasSize@36:8<Incomplete>#1 unaccounted-misses=1
+keys  key=default:HasSize@36:8<Incomplete>#1 reads-class=Tag<Incomplete>@34:26 from=primary
+keys  key=default:HasSize@36:8<Incomplete>#1 miss-at=36:8 reason=miss-in-class
 keys  key=default:Sel@19:8<n::List>#1 rows=2 unaccounted=1 diverged cert=0
 keys  key=default:Sel@19:8<n::List>#1 place=written:nns@23:12
 keys  key=default:Sel@19:8<n::List>#1 place=written:nns@30:12
@@ -70,4 +72,6 @@ keys  key=nttp-type:Nt@21:8<n::List>#1 place=written:nns@31:21
 keys  key=nttp-type:Nt@21:8<n::List>#1 made=spec:20:28-20:29 expr 'f' -> n::f@14:5 spec=Nt@21:8 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::f@14:5)
 keys  key=nttp-type:Nt@21:8<n::List>#1 made=spec:20:28-20:29 expr 'f' -> n::f@27:6 spec=Nt@21:8 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::f@27:6)
 keys  key=nttp-type:Nt@21:8<n::List>#1 root[0]=decltype(f(List{}))
+reads-class  in=N1@24:7 part=declaration class=Nt<n::List>@21:8 from=primary
+reads-class  in=S1@23:7 part=declaration class=Sel<n::List>@19:8 from=primary
 token-less  35:62  builtin-conversion -> (builtin) in=HasSize@36:8 how=builtin

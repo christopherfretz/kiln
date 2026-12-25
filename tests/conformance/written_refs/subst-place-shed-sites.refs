@@ -26,6 +26,16 @@ keys  key=sat:on_decl@17:28<A> root[0]=sized<A>
 keys  key=sat:on_return@24:28<A> rows=0 unaccounted=0 cert=1
 keys  key=sat:on_return@24:28<A> place=unplaced reason=unswept:hook
 keys  key=sat:on_return@24:28<A> root[0]=bounded<A>
+reads-class  in=(lambda at subst-place-shed-sites.cpp:33:12)@33:12 part=declaration class=W<int>@28:27 from=primary
+reads-class  in=W<int>::W@29:3 part=noexcept class=W<int>@28:27 from=primary
+reads-class  in=W<int>::W@30:3 part=noexcept class=W<int>@28:27 from=primary
+reads-class  in=W<int>::~W@28:27 part=noexcept class=W<int>@28:27 from=primary
+reads-class  in=lambda_capture()::(lambda)::(lambda)@33:12 part=declaration class=W<int>@28:27 from=primary
+reads-class  in=lambda_capture()::(lambda)::(lambda)@33:12 part=noexcept class=(lambda at subst-place-shed-sites.cpp:33:12)@33:12
+reads-class  in=lambda_capture()::(lambda)::(lambda)@33:12 part=noexcept class=W<int>@28:27 from=primary
+reads-class  in=lambda_capture()::(lambda)::~(lambda)@33:12 part=declaration class=W<int>@28:27 from=primary
+reads-class  in=lambda_capture()::(lambda)::~(lambda)@33:12 part=noexcept class=(lambda at subst-place-shed-sites.cpp:33:12)@33:12
+reads-class  in=lambda_capture()::(lambda)::~(lambda)@33:12 part=noexcept class=W<int>@28:27 from=primary
 token-less  16:49  builtin-conversion -> (builtin) in=sized@16:28 how=builtin
 token-less  23:51  builtin-conversion -> (builtin) in=bounded@23:28 how=builtin
 token-less  27:49  builtin-conversion -> (builtin) in=small@27:28 how=builtin

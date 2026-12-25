@@ -12,4 +12,5 @@
 18:34-18:35  expr  'a' -> a@18:22 in=use@18:6
 18:39-18:40  expr  'a' -> a@18:22 in=use@18:6
 18:36-18:38  operator  '==' -> n::Later<E>::operator==@16:35 in=use@18:6 how=member adl-ns=n@10:11,:: adl-cls=n::Later@12:27,E@9:8 adl-bring=n@10:11<-n::Later@12:27;::<-E@9:8 routes=none search=operator==:member+member-rev+unqualified+adl(n::operator==@11:6) ne-search=n::Later@12:27,n@10:11:()
+reads-class  in=n::Later<E>::operator==@16:35 part=declaration class=n::Later<E>@12:27 from=primary
 token-less  16:35  defaulted-cmp-member[0] -> n::operator==@11:6 in=n::Later::operator==@14:8 spec=n::Later<E>::operator==@16:35 how=unqualified adl-ns=:: adl-cls=E@9:8 adl-bring=::<-E@9:8 routes=ord(n@10:11->n::operator==@11:6)

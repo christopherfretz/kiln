@@ -41,10 +41,12 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, int> rows=1 unaccount
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, int> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, int> place=subst:deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, int> discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0>@13:50 for=written:expr@15:12@15:12
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, int> reads-class=dm::enable_if<false, int>@discard_mark.h:5:42 from=primary
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0>@12:45 for=written:expr@15:12@15:12
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> reads-class=dm::enable_if<false>@discard_mark.h:5:42 from=primary
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> place=spec-entry:base@10:31 in=A<dm::Str>@10:27
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0>@12:45 for=written:expr@15:12@15:12
@@ -59,9 +61,21 @@ keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependen
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 place=written:expr@15:12
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0>@12:45 for=written:expr@15:12@15:12
+keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 reads-class=A<dm::Str>@10:27 from=primary
+keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 reads-class=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8 from=primary
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 skipped-at=13:52 reason=parameter-only
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, int>
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, int>
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 place=written:expr@15:12
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0>@13:50 for=written:expr@15:12@15:12
+keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 reads-class=B<dm::Str>@11:27 from=primary
+keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 reads-class=dm::is_convertible<dm::Str, long>@discard_mark.h:9:8 from=primary
+reads-class  in=A<dm::Str>@10:27 part=declaration class=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8 from=primary
+reads-class  in=B<dm::Str>@11:27 part=declaration class=dm::is_convertible<dm::Str, long>@discard_mark.h:9:8 from=primary
+reads-class  in=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=dm::is_convertible<dm::Str, long>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=f<dm::Str>@12:45 part=declaration class=A<dm::Str>@10:27 from=primary
+reads-class  in=f<dm::Str>@12:45 part=declaration class=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8 from=primary
+reads-class  in=f<dm::Str>@13:50 part=declaration class=B<dm::Str>@11:27 from=primary
+reads-class  in=f<dm::Str>@13:50 part=declaration class=dm::is_convertible<dm::Str, long>@discard_mark.h:9:8 from=primary

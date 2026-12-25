@@ -171,14 +171,17 @@ keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> rows=3 un
 keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> place=subst:sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X>
 keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> root[0]=X
 keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> root[1]=void_t<decltype(&X::operator Box<int>)>
+keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> reads-class=X@failed-partial-conversion.cpp:13:8
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> rows=3 unaccounted=0 cert=1
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> place=subst:sat:CFixedQual@failed-partial-conversion.cpp:101:27<X>
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> root[0]=X
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> root[1]=void_t<decltype(&Fixed::operator int)>
+keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> reads-class=X@failed-partial-conversion.cpp:13:8
 keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> place=subst:sat:CFixedVoid@failed-partial-conversion.cpp:102:27<X>
 keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> root[0]=X
 keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> root[1]=void_t<decltype((*(Fixed *)0).operator void *())>
+keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> reads-class=X@failed-partial-conversion.cpp:13:8
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void> place=subst:sat:CMemArrow@failed-partial-conversion.cpp:97:27<TypedefOnly>
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void> root[0]=TypedefOnly
@@ -187,6 +190,7 @@ keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void> rows=2 u
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void> place=subst:sat:CMemArrow@failed-partial-conversion.cpp:97:27<X>
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void> root[0]=X
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void> root[1]=void_t<decltype(((X *)0)->operator int())>
+keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void> reads-class=X@failed-partial-conversion.cpp:13:8
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void> place=subst:sat:CMemDot@failed-partial-conversion.cpp:96:27<TypedefOnly>
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void> root[0]=TypedefOnly
@@ -195,10 +199,13 @@ keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void> rows=2 una
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void> place=subst:sat:CMemDot@failed-partial-conversion.cpp:96:27<X>
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void> root[0]=X
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void> root[1]=void_t<decltype((*(X *)0).operator int())>
+keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void> reads-class=X@failed-partial-conversion.cpp:13:8
 keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> place=subst:sat:CMemQual@failed-partial-conversion.cpp:98:27<X>
 keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> root[0]=X
 keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> root[1]=void_t<decltype((*(X *)0).operator int())>
+keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> reads-class=Base<X>@failed-partial-conversion.cpp:11:26 from=primary
+keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> reads-class=X@failed-partial-conversion.cpp:13:8
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<TypedefOnly, void> rows=3 unaccounted=0 cert=1
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<TypedefOnly, void> place=subst:sat:CQual@failed-partial-conversion.cpp:94:27<TypedefOnly>
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<TypedefOnly, void> root[0]=TypedefOnly
@@ -208,77 +215,92 @@ keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<X, void> place=subst:
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<X, void> place=subst:sat:CQualAgain@failed-partial-conversion.cpp:95:27<X>
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<X, void> root[0]=X
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<X, void> root[1]=void_t<decltype(&X::operator int)>
+keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<X, void> reads-class=X@failed-partial-conversion.cpp:13:8
 keys  key=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void> rows=3 unaccounted=0 cert=1
 keys  key=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void> place=subst:sat:CTmplArg@failed-partial-conversion.cpp:100:27<X>
 keys  key=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void> root[0]=X
 keys  key=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void> root[1]=void_t<decltype(&X::operator Box<int>)>
-keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> rows=1 unaccounted=1 cert=0
+keys  key=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void> reads-class=X@failed-partial-conversion.cpp:13:8
+keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> delegation=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void>
 keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> place=written:concept@failed-partial-conversion.cpp:108:30
 keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> made=spec:failed-partial-conversion.cpp:99:51-failed-partial-conversion.cpp:99:52 expr 'v' -> PDepTmpl<X>::v@failed-partial-conversion.cpp:71:25 spec=CDepTmpl@failed-partial-conversion.cpp:99:27
 keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> root[0]=PDepTmpl<X>::v
-keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> unaccounted-misses=1
-keys  key=sat:CFixedQual@failed-partial-conversion.cpp:101:27<X> rows=1 unaccounted=1 cert=0
+keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> reads-class=PDepTmpl<X>@failed-partial-conversion.cpp:70:8 from=partial:<T, void_t<decltype(&T::operator typename type-parameter-0-0::template Box<int>)>>
+keys  key=sat:CFixedQual@failed-partial-conversion.cpp:101:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:CFixedQual@failed-partial-conversion.cpp:101:27<X> delegation=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void>
 keys  key=sat:CFixedQual@failed-partial-conversion.cpp:101:27<X> place=written:concept@failed-partial-conversion.cpp:109:15
 keys  key=sat:CFixedQual@failed-partial-conversion.cpp:101:27<X> made=spec:failed-partial-conversion.cpp:101:55-failed-partial-conversion.cpp:101:56 expr 'v' -> PFixedQual<X>::v@failed-partial-conversion.cpp:85:25 spec=CFixedQual@failed-partial-conversion.cpp:101:27
 keys  key=sat:CFixedQual@failed-partial-conversion.cpp:101:27<X> root[0]=PFixedQual<X>::v
-keys  key=sat:CFixedQual@failed-partial-conversion.cpp:101:27<X> unaccounted-misses=1
-keys  key=sat:CFixedVoid@failed-partial-conversion.cpp:102:27<X> rows=1 unaccounted=1 cert=0
+keys  key=sat:CFixedQual@failed-partial-conversion.cpp:101:27<X> reads-class=PFixedQual<X>@failed-partial-conversion.cpp:84:8 from=partial:<T, void_t<decltype(&Fixed::operator typename type-parameter-0-0::conv)>>
+keys  key=sat:CFixedVoid@failed-partial-conversion.cpp:102:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:CFixedVoid@failed-partial-conversion.cpp:102:27<X> delegation=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void>
 keys  key=sat:CFixedVoid@failed-partial-conversion.cpp:102:27<X> place=written:concept@failed-partial-conversion.cpp:109:32
 keys  key=sat:CFixedVoid@failed-partial-conversion.cpp:102:27<X> made=spec:failed-partial-conversion.cpp:102:55-failed-partial-conversion.cpp:102:56 expr 'v' -> PFixedVoid<X>::v@failed-partial-conversion.cpp:91:25 spec=CFixedVoid@failed-partial-conversion.cpp:102:27
 keys  key=sat:CFixedVoid@failed-partial-conversion.cpp:102:27<X> root[0]=PFixedVoid<X>::v
-keys  key=sat:CFixedVoid@failed-partial-conversion.cpp:102:27<X> unaccounted-misses=1
+keys  key=sat:CFixedVoid@failed-partial-conversion.cpp:102:27<X> reads-class=PFixedVoid<X>@failed-partial-conversion.cpp:90:8 from=partial:<T, void_t<decltype((*(Fixed *)0).operator void *())>>
 keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<TypedefOnly> rows=1 unaccounted=0 cert=1
 keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<TypedefOnly> delegation=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void>
 keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<TypedefOnly> place=written:concept@failed-partial-conversion.cpp:107:31
 keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<TypedefOnly> made=spec:failed-partial-conversion.cpp:97:53-failed-partial-conversion.cpp:97:54 expr 'v' -> PMemArrow<TypedefOnly>::v@failed-partial-conversion.cpp:57:25 spec=CMemArrow@failed-partial-conversion.cpp:97:27
 keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<TypedefOnly> root[0]=PMemArrow<TypedefOnly>::v
-keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<X> rows=1 unaccounted=1 cert=0
+keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<TypedefOnly> reads-class=PMemArrow<TypedefOnly>@failed-partial-conversion.cpp:56:8 from=partial:<T, void_t<decltype(((T *)0)->operator typename type-parameter-0-0::conv())>>
+keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<X> delegation=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void>
 keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<X> place=written:concept@failed-partial-conversion.cpp:107:15
 keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<X> made=spec:failed-partial-conversion.cpp:97:53-failed-partial-conversion.cpp:97:54 expr 'v' -> PMemArrow<X>::v@failed-partial-conversion.cpp:57:25 spec=CMemArrow@failed-partial-conversion.cpp:97:27
 keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<X> root[0]=PMemArrow<X>::v
-keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<X> unaccounted-misses=1
+keys  key=sat:CMemArrow@failed-partial-conversion.cpp:97:27<X> reads-class=PMemArrow<X>@failed-partial-conversion.cpp:56:8 from=partial:<T, void_t<decltype(((T *)0)->operator typename type-parameter-0-0::conv())>>
 keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<TypedefOnly> rows=1 unaccounted=0 cert=1
 keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<TypedefOnly> delegation=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void>
 keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<TypedefOnly> place=written:concept@failed-partial-conversion.cpp:106:29
 keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<TypedefOnly> made=spec:failed-partial-conversion.cpp:96:49-failed-partial-conversion.cpp:96:50 expr 'v' -> PMemDot<TypedefOnly>::v@failed-partial-conversion.cpp:50:25 spec=CMemDot@failed-partial-conversion.cpp:96:27
 keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<TypedefOnly> root[0]=PMemDot<TypedefOnly>::v
-keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<X> rows=1 unaccounted=1 cert=0
+keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<TypedefOnly> reads-class=PMemDot<TypedefOnly>@failed-partial-conversion.cpp:49:8 from=partial:<T, void_t<decltype((*(T *)0).operator typename type-parameter-0-0::conv())>>
+keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<X> delegation=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void>
 keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<X> place=written:concept@failed-partial-conversion.cpp:106:15
 keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<X> made=spec:failed-partial-conversion.cpp:96:49-failed-partial-conversion.cpp:96:50 expr 'v' -> PMemDot<X>::v@failed-partial-conversion.cpp:50:25 spec=CMemDot@failed-partial-conversion.cpp:96:27
 keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<X> root[0]=PMemDot<X>::v
-keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<X> unaccounted-misses=1
-keys  key=sat:CMemQual@failed-partial-conversion.cpp:98:27<X> rows=1 unaccounted=1 cert=0
+keys  key=sat:CMemDot@failed-partial-conversion.cpp:96:27<X> reads-class=PMemDot<X>@failed-partial-conversion.cpp:49:8 from=partial:<T, void_t<decltype((*(T *)0).operator typename type-parameter-0-0::conv())>>
+keys  key=sat:CMemQual@failed-partial-conversion.cpp:98:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:CMemQual@failed-partial-conversion.cpp:98:27<X> delegation=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void>
 keys  key=sat:CMemQual@failed-partial-conversion.cpp:98:27<X> place=written:concept@failed-partial-conversion.cpp:108:15
 keys  key=sat:CMemQual@failed-partial-conversion.cpp:98:27<X> made=spec:failed-partial-conversion.cpp:98:51-failed-partial-conversion.cpp:98:52 expr 'v' -> PMemQual<X>::v@failed-partial-conversion.cpp:64:25 spec=CMemQual@failed-partial-conversion.cpp:98:27
 keys  key=sat:CMemQual@failed-partial-conversion.cpp:98:27<X> root[0]=PMemQual<X>::v
-keys  key=sat:CMemQual@failed-partial-conversion.cpp:98:27<X> unaccounted-misses=1
+keys  key=sat:CMemQual@failed-partial-conversion.cpp:98:27<X> reads-class=PMemQual<X>@failed-partial-conversion.cpp:63:8 from=partial:<T, void_t<decltype((*(T *)0).Base<T>::operator typename type-parameter-0-0::conv())>>
 keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<TypedefOnly> rows=1 unaccounted=0 cert=1
 keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<TypedefOnly> delegation=partial:PQual@failed-partial-conversion.cpp:42:8<TypedefOnly, void>
 keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<TypedefOnly> place=written:concept@failed-partial-conversion.cpp:105:44
 keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<TypedefOnly> made=spec:failed-partial-conversion.cpp:94:45-failed-partial-conversion.cpp:94:46 expr 'v' -> PQual<TypedefOnly>::v@failed-partial-conversion.cpp:43:25 spec=CQual@failed-partial-conversion.cpp:94:27
 keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<TypedefOnly> root[0]=PQual<TypedefOnly>::v
-keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<X> rows=1 unaccounted=1 cert=0
+keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<TypedefOnly> reads-class=PQual<TypedefOnly>@failed-partial-conversion.cpp:42:8 from=partial:<T, void_t<decltype(&T::operator typename type-parameter-0-0::conv)>>
+keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<X> delegation=partial:PQual@failed-partial-conversion.cpp:42:8<X, void>
 keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<X> place=written:concept@failed-partial-conversion.cpp:105:15
 keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<X> made=spec:failed-partial-conversion.cpp:94:45-failed-partial-conversion.cpp:94:46 expr 'v' -> PQual<X>::v@failed-partial-conversion.cpp:43:25 spec=CQual@failed-partial-conversion.cpp:94:27
 keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<X> root[0]=PQual<X>::v
-keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<X> unaccounted-misses=1
-keys  key=sat:CQualAgain@failed-partial-conversion.cpp:95:27<X> rows=1 unaccounted=1 cert=0
+keys  key=sat:CQual@failed-partial-conversion.cpp:94:27<X> reads-class=PQual<X>@failed-partial-conversion.cpp:42:8 from=partial:<T, void_t<decltype(&T::operator typename type-parameter-0-0::conv)>>
+keys  key=sat:CQualAgain@failed-partial-conversion.cpp:95:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:CQualAgain@failed-partial-conversion.cpp:95:27<X> delegation=partial:PQual@failed-partial-conversion.cpp:42:8<X, void>
 keys  key=sat:CQualAgain@failed-partial-conversion.cpp:95:27<X> place=written:concept@failed-partial-conversion.cpp:105:27
 keys  key=sat:CQualAgain@failed-partial-conversion.cpp:95:27<X> made=spec:failed-partial-conversion.cpp:95:50-failed-partial-conversion.cpp:95:51 expr 'v' -> PQual<X>::v@failed-partial-conversion.cpp:43:25 spec=CQualAgain@failed-partial-conversion.cpp:95:27
 keys  key=sat:CQualAgain@failed-partial-conversion.cpp:95:27<X> root[0]=PQual<X>::v
-keys  key=sat:CQualAgain@failed-partial-conversion.cpp:95:27<X> unaccounted-misses=1
-keys  key=sat:CTmplArg@failed-partial-conversion.cpp:100:27<X> rows=1 unaccounted=1 cert=0
+keys  key=sat:CQualAgain@failed-partial-conversion.cpp:95:27<X> reads-class=PQual<X>@failed-partial-conversion.cpp:42:8 from=partial:<T, void_t<decltype(&T::operator typename type-parameter-0-0::conv)>>
+keys  key=sat:CTmplArg@failed-partial-conversion.cpp:100:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:CTmplArg@failed-partial-conversion.cpp:100:27<X> delegation=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void>
 keys  key=sat:CTmplArg@failed-partial-conversion.cpp:100:27<X> place=written:concept@failed-partial-conversion.cpp:108:45
 keys  key=sat:CTmplArg@failed-partial-conversion.cpp:100:27<X> made=spec:failed-partial-conversion.cpp:100:51-failed-partial-conversion.cpp:100:52 expr 'v' -> PTmplArg<X>::v@failed-partial-conversion.cpp:78:25 spec=CTmplArg@failed-partial-conversion.cpp:100:27
 keys  key=sat:CTmplArg@failed-partial-conversion.cpp:100:27<X> root[0]=PTmplArg<X>::v
-keys  key=sat:CTmplArg@failed-partial-conversion.cpp:100:27<X> unaccounted-misses=1
+keys  key=sat:CTmplArg@failed-partial-conversion.cpp:100:27<X> reads-class=PTmplArg<X>@failed-partial-conversion.cpp:77:8 from=partial:<T, void_t<decltype(&T::operator Box<typename type-parameter-0-0::conv>)>>
+reads-class  in=PDepTmpl<X>@failed-partial-conversion.cpp:70:8 part=declaration class=X@failed-partial-conversion.cpp:13:8
+reads-class  in=PFixedQual<X>@failed-partial-conversion.cpp:84:8 part=declaration class=X@failed-partial-conversion.cpp:13:8
+reads-class  in=PFixedVoid<X>@failed-partial-conversion.cpp:90:8 part=declaration class=X@failed-partial-conversion.cpp:13:8
+reads-class  in=PMemArrow<X>@failed-partial-conversion.cpp:56:8 part=declaration class=X@failed-partial-conversion.cpp:13:8
+reads-class  in=PMemDot<X>@failed-partial-conversion.cpp:49:8 part=declaration class=X@failed-partial-conversion.cpp:13:8
+reads-class  in=PMemQual<X>@failed-partial-conversion.cpp:63:8 part=declaration class=Base<X>@failed-partial-conversion.cpp:11:26 from=primary
+reads-class  in=PMemQual<X>@failed-partial-conversion.cpp:63:8 part=declaration class=X@failed-partial-conversion.cpp:13:8
+reads-class  in=PQual<X>@failed-partial-conversion.cpp:42:8 part=declaration class=X@failed-partial-conversion.cpp:13:8
+reads-class  in=PTmplArg<X>@failed-partial-conversion.cpp:77:8 part=declaration class=X@failed-partial-conversion.cpp:13:8
+reads-class  in=X@failed-partial-conversion.cpp:13:8 part=declaration class=Base<X>@failed-partial-conversion.cpp:11:26 from=primary
 token-less  failed-partial-conversion.cpp:90:48  builtin-conversion -> (builtin) in=PFixedVoid@failed-partial-conversion.cpp:90:8 how=builtin

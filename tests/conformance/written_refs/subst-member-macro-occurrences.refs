@@ -158,3 +158,29 @@ keys  key=partial:PartialMacro@46:26<n::S2, void> place=written:template@56:1
 keys  key=partial:PartialMacro@46:26<n::S2, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PartialMacro@46:26<n::S2, void> root[0]=n::S2
 keys  key=partial:PartialMacro@46:26<n::S2, void> root[1]=Void<typename n::S2::X>
+reads-class  in=Body<n::S1>::Body@22:26 part=declaration class=Pair<n::S1::X, n::S1::X>@11:35 from=primary
+reads-class  in=Body<n::S1>::Body@22:26 part=noexcept class=Body<n::S1>@22:26 from=primary
+reads-class  in=Body<n::S1>::Body@22:26 part=noexcept class=Pair<n::S1::X, n::S1::X>@11:35 from=primary
+reads-class  in=Body<n::S1>::p1@29:23 part=declaration class=Pair<n::S1::X, n::S1::X>@11:35 from=primary
+reads-class  in=Body<n::S1>::p2@30:23 part=declaration class=Pair<n::S1::X, n::S1::X>@11:35 from=primary
+reads-class  in=Body<n::S1>::~Body@22:26 part=declaration class=Pair<n::S1::X, n::S1::X>@11:35 from=primary
+reads-class  in=Body<n::S1>@22:26 part=declaration class=Pair<n::S1::X, n::S1::X>@11:35 from=primary
+reads-class  in=Body<n::S2>::Body@22:26 part=declaration class=Pair<n::S2::X, n::S2::X>@11:35 from=primary
+reads-class  in=Body<n::S2>::Body@22:26 part=noexcept class=Body<n::S2>@22:26 from=primary
+reads-class  in=Body<n::S2>::Body@22:26 part=noexcept class=Pair<n::S2::X, n::S2::X>@11:35 from=primary
+reads-class  in=Body<n::S2>::p1@29:23 part=declaration class=Pair<n::S2::X, n::S2::X>@11:35 from=primary
+reads-class  in=Body<n::S2>::p2@30:23 part=declaration class=Pair<n::S2::X, n::S2::X>@11:35 from=primary
+reads-class  in=Body<n::S2>::~Body@22:26 part=declaration class=Pair<n::S2::X, n::S2::X>@11:35 from=primary
+reads-class  in=Body<n::S2>@22:26 part=declaration class=Pair<n::S2::X, n::S2::X>@11:35 from=primary
+reads-class  in=Pair<n::S1::X, n::S1::X>::Pair@11:35 part=noexcept class=Pair<n::S1::X, n::S1::X>@11:35 from=primary
+reads-class  in=Pair<n::S2::X, n::S2::X>::Pair@11:35 part=noexcept class=Pair<n::S2::X, n::S2::X>@11:35 from=primary
+reads-class  in=Partial<n::S1>::Partial@40:26 part=noexcept class=Partial<n::S1>@40:26 from=partial:<T, Void<typename T::X>>
+reads-class  in=Partial<n::S2>::Partial@40:26 part=noexcept class=Partial<n::S2>@40:26 from=partial:<T, Void<typename T::X>>
+reads-class  in=PartialMacro<n::S1>::PartialMacro@46:26 part=noexcept class=PartialMacro<n::S1>@46:26 from=partial:<T, Void<typename T::X>>
+reads-class  in=PartialMacro<n::S2>::PartialMacro@46:26 part=noexcept class=PartialMacro<n::S2>@46:26 from=partial:<T, Void<typename T::X>>
+reads-class  in=b1@51:13 part=declaration class=Body<n::S1>@22:26 from=primary
+reads-class  in=b2@52:13 part=declaration class=Body<n::S2>@22:26 from=primary
+reads-class  in=p1@53:16 part=declaration class=Partial<n::S1>@40:26 from=partial:<T, Void<typename T::X>>
+reads-class  in=p2@54:16 part=declaration class=Partial<n::S2>@40:26 from=partial:<T, Void<typename T::X>>
+reads-class  in=pm1@55:21 part=declaration class=PartialMacro<n::S1>@46:26 from=partial:<T, Void<typename T::X>>
+reads-class  in=pm2@56:21 part=declaration class=PartialMacro<n::S2>@46:26 from=partial:<T, Void<typename T::X>>

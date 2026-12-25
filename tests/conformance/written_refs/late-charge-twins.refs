@@ -184,19 +184,23 @@ keys  key=alias:D1@35:26<char> delegation=sat:C1@31:28<char>
 keys  key=alias:D1@35:26<char> place=written:template@36:12
 keys  key=alias:D1@35:26<char> root[0]=IC<bool, C1<char>>
 keys  key=alias:D1@35:26<char> unaccounted-misses=1
+keys  key=alias:D1@35:26<char> reads-class=IC<long, 1>@21:32 from=primary
 keys  key=alias:D2@54:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:D2@54:26<char> delegation=sat:C2@48:28<char>
 keys  key=alias:D2@54:26<char> place=written:template@55:12
 keys  key=alias:D2@54:26<char> root[0]=IC<bool, C2<char>>
 keys  key=alias:D2@54:26<char> unaccounted-misses=1
+keys  key=alias:D2@54:26<char> reads-class=IC<long, 1>@21:32 from=primary
 keys  key=alias:D3@69:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:D3@69:26<char> delegation=sat:C3@65:28<char>
 keys  key=alias:D3@69:26<char> place=written:template@70:12
 keys  key=alias:D3@69:26<char> root[0]=IC<bool, C3<char>>
+keys  key=alias:D3@69:26<char> reads-class=IC<long, 1>@21:32 from=primary
 keys  key=alias:D4@86:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:D4@86:26<char> delegation=sat:C4@81:28<char>
 keys  key=alias:D4@86:26<char> place=written:template@87:12
 keys  key=alias:D4@86:26<char> root[0]=IC<bool, C4<char>>
+keys  key=alias:D4@86:26<char> reads-class=IC<long, 1>@21:32 from=primary
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 skipped-at=25:50 reason=needs-failed-operand
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 fail=sema_undeclared_var_use at=25:45
@@ -230,6 +234,7 @@ keys  key=sat:C1@31:28<char> made=spec:31:46-31:48 operator '==' -> (builtin) sp
 keys  key=sat:C1@31:28<char> made=tokenless:31:49  builtin-conversion -> (builtin) in=C1@31:28 spec=C1@31:28 how=builtin
 keys  key=sat:C1@31:28<char> root[0]=A1<char>::value == 1
 keys  key=sat:C1@31:28<char> unaccounted-misses=1
+keys  key=sat:C1@31:28<char> reads-class=IC<long, 1>@21:32 from=primary
 keys  key=sat:C2@48:28<char> rows=2 unaccounted=1 cert=0
 keys  key=sat:C2@48:28<char> delegation=alias:A2@46:26<char>
 keys  key=sat:C2@48:28<char> place=subst:alias:D2@54:26<char>
@@ -239,6 +244,7 @@ keys  key=sat:C2@48:28<char> made=spec:48:46-48:48 operator '==' -> (builtin) sp
 keys  key=sat:C2@48:28<char> made=tokenless:48:49  builtin-conversion -> (builtin) in=C2@48:28 spec=C2@48:28 how=builtin
 keys  key=sat:C2@48:28<char> root[0]=A2<char>::value == 1
 keys  key=sat:C2@48:28<char> unaccounted-misses=1
+keys  key=sat:C2@48:28<char> reads-class=IC<long, 1>@21:32 from=primary
 keys  key=sat:C3@65:28<char> rows=2 unaccounted=0 cert=1
 keys  key=sat:C3@65:28<char> delegation=alias:A3@63:26<char>
 keys  key=sat:C3@65:28<char> place=subst:alias:D3@69:26<char>
@@ -247,6 +253,7 @@ keys  key=sat:C3@65:28<char> made=spec:65:40-65:45 expr 'value' -> IC<long, 1>::
 keys  key=sat:C3@65:28<char> made=spec:65:46-65:48 operator '==' -> (builtin) spec=C3@65:28 how=builtin routes=none
 keys  key=sat:C3@65:28<char> made=tokenless:65:49  builtin-conversion -> (builtin) in=C3@65:28 spec=C3@65:28 how=builtin
 keys  key=sat:C3@65:28<char> root[0]=A3<char>::value == 1
+keys  key=sat:C3@65:28<char> reads-class=IC<long, 1>@21:32 from=primary
 keys  key=sat:C4@81:28<char> rows=2 unaccounted=0 cert=1
 keys  key=sat:C4@81:28<char> delegation=alias:A4@79:26<char>
 keys  key=sat:C4@81:28<char> place=subst:alias:D4@86:26<char>
@@ -255,6 +262,7 @@ keys  key=sat:C4@81:28<char> made=spec:81:40-81:45 expr 'value' -> IC<long, 1>::
 keys  key=sat:C4@81:28<char> made=spec:81:46-81:48 operator '==' -> (builtin) spec=C4@81:28 how=builtin routes=none
 keys  key=sat:C4@81:28<char> made=tokenless:81:49  builtin-conversion -> (builtin) in=C4@81:28 spec=C4@81:28 how=builtin
 keys  key=sat:C4@81:28<char> root[0]=A4<char>::value == 1
+keys  key=sat:C4@81:28<char> reads-class=IC<long, 1>@21:32 from=primary
 token-less  26:33  builtin-conversion -> (builtin) in=p1@26:16 how=builtin
 token-less  28:26  builtin-conversion -> (builtin) in=w1@28:16 how=builtin
 token-less  29:40  builtin-conversion -> (builtin) in=A1@29:26 how=builtin

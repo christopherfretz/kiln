@@ -24,7 +24,10 @@ keys  key=default:holder@22:62<n::S>#1 delegation=partial:trait@19:27<n::S, void
 keys  key=default:holder@22:62<n::S>#1 place=written:template@25:1
 keys  key=default:holder@22:62<n::S>#1 made=spec:22:49-22:53 type 'type' -> trait<n::S>::type@20:9 spec=holder@22:62
 keys  key=default:holder@22:62<n::S>#1 root[0]=typename trait<n::S>::type
+keys  key=default:holder@22:62<n::S>#1 reads-class=trait<n::S>@19:27 from=partial:<T, decltype(void(pick(val<T>())))>
 keys  key=partial:trait@19:27<n::S, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:trait@19:27<n::S, void> place=subst:default:holder@22:62<n::S>#1
 keys  key=partial:trait@19:27<n::S, void> root[0]=n::S
 keys  key=partial:trait@19:27<n::S, void> root[1]=decltype(void(pick(val<n::S>())))
+reads-class  in=h@25:14 part=declaration class=holder<n::S>@22:62 from=primary
+reads-class  in=holder<n::S>::holder@22:62 part=noexcept class=holder<n::S>@22:62 from=primary

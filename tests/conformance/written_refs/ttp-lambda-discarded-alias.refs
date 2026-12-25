@@ -9,5 +9,6 @@
 14:76-14:77  operator  '(' -> outer()::(lambda)::operator()<HasType>@14:3 found=outer()::(lambda)::operator()@14:3 spec=outer<Discard>@13:46 how=member routes=none search=operator():member+conversions
 17:20-17:27  template  'Discard' -> Discard@8:24 in=use@17:6 routes=ord(::->Discard@8:24)
 17:14-17:19  expr  'outer' -> outer<Discard>@13:46 found=outer@13:46 in=use@17:6 adl-ns= routes=ord(::->outer@13:46)
+reads-class  in=outer()::(lambda)::~(lambda)@14:3 part=noexcept class=(lambda at ttp-lambda-discarded-alias.cpp:14:3)@14:3
 token-less  14:65  builtin-conversion -> (builtin) in=outer()::(lambda)::operator()@14:3 spec=outer()::(lambda)::operator()<HasType>@14:3 how=builtin
 token-less  14:65  builtin-conversion -> (builtin) in=outer()::(lambda)::operator()@14:3 spec=outer()::(lambda)::operator()@14:3 how=builtin

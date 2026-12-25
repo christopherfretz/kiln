@@ -206,8 +206,8 @@ using cm3 = MemTy<MT2C::In<int>>;
 //    type, a static member's value, a member alias template; through a base
 //    whose own base-specifier missed; a member typedef read by a later
 //    sibling), and, complete, the clean twins (a fully keyed choice), a
-//    lookup that stays in the class, a sibling that does not look into the
-//    base, a non-dependent base and a pure dependent one.
+//    lookup in the class, a sibling that does not look into the base, a
+//    non-dependent and a pure base. `GHid5` reads the definition (WP-5834).
 struct MB { using type = Meta; static constexpr int v = 1; template <class U> using t = Meta; };
 struct OB { using type = Other; static constexpr int v = 2; template <class U> using t = Other; };
 template <class T> struct S5 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {

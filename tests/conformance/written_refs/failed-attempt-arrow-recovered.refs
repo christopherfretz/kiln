@@ -540,6 +540,7 @@ keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf-
 keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0>@51:25 for=written:expr@69:51@69:51
 keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=51:64 operator '->'
 keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-misses=1
+keys  key=deduce:d(I<6>) -> typename If<(bool)requires { type-parameter-0-0::sf->size; } || requires { dv<type-parameter-0-0 *>()->nope; }>::type template<type-parameter-0-0><F>#signature/e1 reads-class=If<false>@14:24 from=primary
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 rows=6 unaccounted=2 failed cert=0
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 fail=sema_typename_nested_not_found at=56:109
@@ -547,6 +548,7 @@ keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 discarded-only=candidate:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0>@56:25 for=written:expr@69:80@69:80
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-reach-short=56:97 operator '->'
 keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 unaccounted-misses=1
+keys  key=deduce:d(I<7>) -> typename If<(bool)requires { dv<type-parameter-0-0 *>()->nope; } || requires { type-parameter-0-0::sf->size; }>::type template<type-parameter-0-0><F>#signature/e1 reads-class=If<false>@14:24 from=primary
 keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 rows=3 unaccounted=3 failed cert=0
 keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 skipped=3 unrecorded=0 text-only=1 through=0
 keys  key=deduce:d(I<8>) -> void template<type-parameter-0-0><F>#signature/e1 skipped-reason=unknown:3
@@ -625,6 +627,7 @@ keys  key=partial:P@49:27<F, 6, void> root[1]=6
 keys  key=partial:P@49:27<F, 6, void> root[2]=failed
 keys  key=partial:P@49:27<F, 6, void> unaccounted-silent=49:63 operator '->'
 keys  key=partial:P@49:27<F, 6, void> unaccounted-misses=1
+keys  key=partial:P@49:27<F, 6, void> reads-class=If<false>@14:24 from=primary
 keys  key=partial:P@54:27<F, 7, void> rows=6 unaccounted=3 failed cert=0
 keys  key=partial:P@54:27<F, 7, void> skipped=1 unrecorded=2 text-only=0 through=0
 keys  key=partial:P@54:27<F, 7, void> skipped-reason=unknown:1
@@ -637,6 +640,7 @@ keys  key=partial:P@54:27<F, 7, void> root[1]=7
 keys  key=partial:P@54:27<F, 7, void> root[2]=failed
 keys  key=partial:P@54:27<F, 7, void> unaccounted-silent=54:96 operator '->'
 keys  key=partial:P@54:27<F, 7, void> unaccounted-misses=1
+keys  key=partial:P@54:27<F, 7, void> reads-class=If<false>@14:24 from=primary
 keys  key=partial:P@60:27<F, 8, void> rows=3 unaccounted=3 failed cert=0
 keys  key=partial:P@60:27<F, 8, void> skipped=3 unrecorded=0 text-only=1 through=0
 keys  key=partial:P@60:27<F, 8, void> skipped-reason=unknown:3
@@ -737,6 +741,16 @@ keys  key=sat:C8@61:28<F> root[0]=requires { }
 keys  key=sat:C8@61:28<F> unaccounted-silent=61:99 expr 'sf'
 keys  key=sat:C8@61:28<F> unaccounted-silent=61:103 member 'size'
 keys  key=sat:C8@61:28<F> unaccounted-silent=61:101 operator '->'
+reads-class  in=I<1>::I@21:25 part=noexcept class=I<1>@21:25 from=primary
+reads-class  in=I<2>::I@21:25 part=noexcept class=I<2>@21:25 from=primary
+reads-class  in=I<3>::I@21:25 part=noexcept class=I<3>@21:25 from=primary
+reads-class  in=I<4>::I@21:25 part=noexcept class=I<4>@21:25 from=primary
+reads-class  in=I<5>::I@21:25 part=noexcept class=I<5>@21:25 from=primary
+reads-class  in=I<6>::I@21:25 part=noexcept class=I<6>@21:25 from=primary
+reads-class  in=I<7>::I@21:25 part=noexcept class=I<7>@21:25 from=primary
+reads-class  in=I<8>::I@21:25 part=noexcept class=I<8>@21:25 from=primary
+reads-class  in=P<F, 6>@20:48 part=declaration class=If<false>@14:24 from=primary
+reads-class  in=P<F, 7>@20:48 part=declaration class=If<false>@14:24 from=primary
 token-less  68:39  builtin-conversion -> (builtin) in=static_assert@68:1 how=builtin
 token-less  68:68  builtin-conversion -> (builtin) in=static_assert@68:1 how=builtin
 token-less  68:97  builtin-conversion -> (builtin) in=static_assert@68:1 how=builtin

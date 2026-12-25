@@ -41,6 +41,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:ded
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@11:57 for=written:expr@13:22@13:22
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@11:57 for=written:expr@16:22@16:22
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> reads-class=dm::enable_if<false>@discard_mark.h:5:42 from=primary
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, int> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, int> place=spec-entry:nns@10:44 in=conv_v<dm::Meta>@10:35
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, int> root[0]=integral_constant<bool, __is_convertible(dm::Meta, int)>
@@ -61,3 +62,5 @@ keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=written:expr@13:22
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@11:57 for=written:expr@13:22@13:22
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 unaccounted-misses=1
+reads-class  in=dm::is_convertible<dm::Meta, int>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary

@@ -157,6 +157,7 @@ keys  key=deduce:lib::iq(type-parameter-0-0 &&, typename lib::id<type-parameter-
 keys  key=deduce:lib::iq(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_expected_class_or_namespace at=58:56
 keys  key=deduce:lib::iq(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@60:23
 keys  key=deduce:lib::iq(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::iq(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0>@58:24 for=written:expr@60:23@60:23
+keys  key=deduce:lib::iq(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 reads-class=lib::id<int>@11:27 from=primary
 keys  key=deduce:lib::iu(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:lib::iu(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:lib::iu(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 skipped-reason=unknown:1
@@ -164,6 +165,7 @@ keys  key=deduce:lib::iu(type-parameter-0-0 &&, typename lib::id<type-parameter-
 keys  key=deduce:lib::iu(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_expected_class_or_namespace at=55:49
 keys  key=deduce:lib::iu(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@57:23
 keys  key=deduce:lib::iu(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::iu(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0>@55:24 for=written:expr@57:23@57:23
+keys  key=deduce:lib::iu(type-parameter-0-0 &&, typename lib::id<type-parameter-0-0>::type::iterator *) -> int template<type-parameter-0-0><int>#signature/e0 reads-class=lib::id<int>@11:27 from=primary
 keys  key=deduce:lib::nq(type-parameter-0-0 &&) -> int template<type-parameter-0-0, (bool)value-parameter-0-1><int>#default1/e0 rows=1 unaccounted=1 failed parameter-only=1 cert=0
 keys  key=deduce:lib::nq(type-parameter-0-0 &&) -> int template<type-parameter-0-0, (bool)value-parameter-0-1><int>#default1/e0 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:lib::nq(type-parameter-0-0 &&) -> int template<type-parameter-0-0, (bool)value-parameter-0-1><int>#default1/e0 skipped-reason=unknown:1
@@ -234,3 +236,5 @@ keys  key=deduce:lib::zu(type-parameter-0-0 &&, typename lib::nn<(<dependent typ
 keys  key=deduce:lib::zu(type-parameter-0-0 &&, typename lib::nn<(<dependent type>)(type-parameter-0-0)300 / 0>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_expr_not_cce
 keys  key=deduce:lib::zu(type-parameter-0-0 &&, typename lib::nn<(<dependent type>)(type-parameter-0-0)300 / 0>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@73:23
 keys  key=deduce:lib::zu(type-parameter-0-0 &&, typename lib::nn<(<dependent type>)(type-parameter-0-0)300 / 0>::type *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::zu(type-parameter-0-0 &&, typename lib::nn<(<dependent type>)(type-parameter-0-0)300 / 0>::type *) -> int template<type-parameter-0-0>@71:24 for=written:expr@73:23@73:23
+reads-class  in=lib::iq<int>@58:24 part=declaration class=lib::id<int>@11:27 from=primary
+reads-class  in=lib::iu<int>@55:24 part=declaration class=lib::id<int>@11:27 from=primary

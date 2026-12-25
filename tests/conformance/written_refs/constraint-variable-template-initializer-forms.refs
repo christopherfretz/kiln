@@ -155,6 +155,7 @@ keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:
 keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 place=unplaced reason=unswept:spec-replay
 keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 root[0]=typename Field::Type
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> rows=0 unaccounted=0 failed cert=0
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> fail=constraint
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> delegation=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<type-parameter-0-0>@constraint-variable-template-initializer-forms.h:69:16<Bad>
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> place=spec-entry:expr@constraint-variable-template-initializer-forms.h:70:44 in=can_end<Bad>@constraint-variable-template-initializer-forms.h:70:34
@@ -193,6 +194,7 @@ keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> place=written:concept@constraint-variable-template-initializer-forms.h:56:15
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> root[0]=linked
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> delegation=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad>
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> place=written:concept@constraint-variable-template-initializer-forms.h:75:16
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> root[0]=can_end
@@ -236,7 +238,10 @@ keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<F
 keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<Field> place=written:concept@constraint-variable-template-initializer-forms.h:63:69
 keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<Field> root[0]=unrelated
 keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<Field> unaccounted-misses=1
-keys  key=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<type-parameter-0-0>@constraint-variable-template-initializer-forms.h:69:16<Bad> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<type-parameter-0-0>@constraint-variable-template-initializer-forms.h:69:16<Bad> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<type-parameter-0-0>@constraint-variable-template-initializer-forms.h:69:16<Bad> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<type-parameter-0-0>@constraint-variable-template-initializer-forms.h:69:16<Bad> skipped-reason=unknown:1
+keys  key=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<type-parameter-0-0>@constraint-variable-template-initializer-forms.h:69:16<Bad> skipped-at=constraint-variable-template-initializer-forms.h:68:47 reason=unknown
 keys  key=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<type-parameter-0-0>@constraint-variable-template-initializer-forms.h:69:16<Bad> place=spec-entry:expr@constraint-variable-template-initializer-forms.h:70:44 in=can_end<Bad>@constraint-variable-template-initializer-forms.h:70:34
 keys  key=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<type-parameter-0-0>@constraint-variable-template-initializer-forms.h:69:16<Bad> root[0]=requires (Bad &t) { }
 keys  key=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<type-parameter-0-0>@constraint-variable-template-initializer-forms.h:69:16<Bad> unaccounted-misses=1

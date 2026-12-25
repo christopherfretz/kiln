@@ -38,14 +38,17 @@ keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-pa
 keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=attempt_pass_region_pch.h:3:39
 keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:5:13
 keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:5:19
+keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 miss-at=attempt_pass_region_pch.h:3:24 reason=miss-in-class
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 fail=sema_ovl_ambiguous_call at=attempt_pass_region_pch.h:11:36
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 place=written:expr@18:11
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 discarded-only=candidate:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0>@attempt_pass_region_pch.h:11:24 for=written:expr@18:11@18:11
-keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=attempt_pass_region_pch.h:7:48
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:9:13
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:9:19
+keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 miss-at=attempt_pass_region_pch.h:7:25 reason=miss-in-class
 token-less  14:20  builtin-conversion -> (builtin) in=x3@14:5 how=builtin
 token-less  attempt_pass_region_pch.h:11:43  builtin-conversion -> (builtin) in=fr@attempt_pass_region_pch.h:11:24 spec=fr<r1::K>@attempt_pass_region_pch.h:11:24 how=builtin
 token-less  attempt_pass_region_pch.h:13:28  builtin-conversion -> (builtin) in=xr1@attempt_pass_region_pch.h:13:12 how=builtin

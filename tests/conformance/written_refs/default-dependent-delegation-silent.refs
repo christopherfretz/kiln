@@ -18,3 +18,5 @@ keys  key=default:Parent@20:53<type-parameter-0-0>#1 skipped-reason=unknown:1
 keys  key=default:Parent@20:53<type-parameter-0-0>#1 place=written:template@21:26
 keys  key=default:Parent@20:53<type-parameter-0-0>#1 root[0]=Child<T, Fixed>
 keys  key=default:Parent@20:53<type-parameter-0-0>#1 unaccounted-delegation=default:Child@19:68<type-parameter-0-0, Fixed>#2
+keys  key=default:Parent@20:53<type-parameter-0-0>#1 reads-class=Fixed@12:8
+reads-class  in=Parent@20:53 part=declaration class=Fixed@12:8

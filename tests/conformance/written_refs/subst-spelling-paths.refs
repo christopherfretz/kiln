@@ -224,6 +224,7 @@ keys  key=base-clause:UsesFmt@72:26<int> delegation=var-init:HasFmt::value@70:21
 keys  key=base-clause:UsesFmt@72:26<int> place=written:nns@73:15
 keys  key=base-clause:UsesFmt@72:26<int> root[0]=IC<bool, HasFmt<int>::value>
 keys  key=base-clause:UsesFmt@72:26<int> spelling arg[0]=canonical-only:specialization
+keys  key=base-clause:UsesFmt@72:26<int> reads-class=HasFmt<int>@66:26 from=primary
 keys  key=constexpr-body:fi@24:57<n::X, '\x06'> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:fi@24:57<n::X, '\x06'> place=spec:expr@25:47 in=gi<n::X>@25:33
 keys  key=constexpr-body:fi@24:57<n::X, '\x06'> spelling arg[0]=canonical-only:specialization
@@ -294,7 +295,10 @@ keys  key=partial:P@43:46<n::X *> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@43:46<n::X *> root[0]=n::X *
 keys  key=partial:P@43:46<n::X *> spelling arg[0]=canonical-only:specialization
 keys  key=partial:P@43:46<n::X *> spelling deduced[0]=canonical-only:deduced
-keys  key=sat:CD@58:9<n::X, '\x01', (no value)> rows=3 unaccounted=0 cert=1
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> rows=3 unaccounted=1 cert=0
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> skipped-reason=disjunct-after-satisfied:1
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> skipped-at=58:41 reason=disjunct-after-satisfied
 keys  key=sat:CD@58:9<n::X, '\x01', (no value)> place=subst:sat:MappedD@59:27<n::X>
 keys  key=sat:CD@58:9<n::X, '\x01', (no value)> made=spec:58:21-58:22 expr 'g' -> n::g@17:85 spec=CD@58:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
 keys  key=sat:CD@58:9<n::X, '\x01', (no value)> made=spec:58:23-58:25 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CD@58:9 adl-ns= routes=ord(::->mk@16:21)
@@ -305,7 +309,10 @@ keys  key=sat:CD@58:9<n::X, '\x01', (no value)> root[1]=-
 keys  key=sat:CD@58:9<n::X, '\x01', (no value)> spelling arg[0]=formed:n::X
 keys  key=sat:CD@58:9<n::X, '\x01', (no value)> spelling arg[1]=canonical-only:default
 keys  key=sat:CD@58:9<n::X, '\x01', (no value)> spelling arg[2]=canonical-only:failed
-keys  key=sat:CN@54:9<n::X, (no value), '\x01'> rows=3 unaccounted=0 cert=1
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> rows=3 unaccounted=1 cert=0
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> skipped-reason=disjunct-after-satisfied:1
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> skipped-at=54:41 reason=disjunct-after-satisfied
 keys  key=sat:CN@54:9<n::X, (no value), '\x01'> place=subst:sat:MappedN@55:27<n::X>
 keys  key=sat:CN@54:9<n::X, (no value), '\x01'> made=spec:54:21-54:22 expr 'g' -> n::g@17:85 spec=CN@54:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
 keys  key=sat:CN@54:9<n::X, (no value), '\x01'> made=spec:54:23-54:25 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CN@54:9 adl-ns= routes=ord(::->mk@16:21)
@@ -316,7 +323,10 @@ keys  key=sat:CN@54:9<n::X, (no value), '\x01'> root[1]=-
 keys  key=sat:CN@54:9<n::X, (no value), '\x01'> spelling arg[0]=formed:n::X
 keys  key=sat:CN@54:9<n::X, (no value), '\x01'> spelling arg[1]=canonical-only:failed
 keys  key=sat:CN@54:9<n::X, (no value), '\x01'> spelling arg[2]=canonical-only:default
-keys  key=sat:CP2@50:36<n::X, (no value)> rows=2 unaccounted=0 cert=1
+keys  key=sat:CP2@50:36<n::X, (no value)> rows=2 unaccounted=1 cert=0
+keys  key=sat:CP2@50:36<n::X, (no value)> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:CP2@50:36<n::X, (no value)> skipped-reason=disjunct-after-satisfied:1
+keys  key=sat:CP2@50:36<n::X, (no value)> skipped-at=50:69 reason=disjunct-after-satisfied
 keys  key=sat:CP2@50:36<n::X, (no value)> place=subst:sat:Mapped@51:27<n::X>
 keys  key=sat:CP2@50:36<n::X, (no value)> made=spec:50:49-50:50 expr 'g' -> n::g@17:85 spec=CP2@50:36 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
 keys  key=sat:CP2@50:36<n::X, (no value)> made=spec:50:51-50:53 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CP2@50:36 adl-ns= routes=ord(::->mk@16:21)
@@ -336,12 +346,14 @@ keys  key=sat:M<n::X>::mf@47:44<n::X> place=written:member@48:25
 keys  key=sat:M<n::X>::mf@47:44<n::X> made=spec:47:62-47:64 expr 'ok' -> n::X::ok@17:66 spec=M<n::X>::mf@47:44
 keys  key=sat:M<n::X>::mf@47:44<n::X> root[0]=n::X::ok
 keys  key=sat:M<n::X>::mf@47:44<n::X> spelling arg[0]=canonical-only:specialization
-keys  key=sat:Mapped@51:27<n::X> rows=1 unaccounted=0 cert=1
+keys  key=sat:Mapped@51:27<n::X> rows=1 unaccounted=0 cert=0
+keys  key=sat:Mapped@51:27<n::X> skipped=0 unrecorded=0 text-only=1 through=1
 keys  key=sat:Mapped@51:27<n::X> delegation=sat:CP2@50:36<n::X, (no value)>
 keys  key=sat:Mapped@51:27<n::X> place=written:concept@52:15
 keys  key=sat:Mapped@51:27<n::X> root[0]=true
 keys  key=sat:Mapped@51:27<n::X> spelling arg[0]=written:n::X
-keys  key=sat:MappedD@59:27<n::X> rows=0 unaccounted=0 cert=1
+keys  key=sat:MappedD@59:27<n::X> rows=0 unaccounted=0 cert=0
+keys  key=sat:MappedD@59:27<n::X> skipped=0 unrecorded=0 text-only=1 through=1
 keys  key=sat:MappedD@59:27<n::X> delegation=nttp-type:CD@58:9<n::X>#1
 keys  key=sat:MappedD@59:27<n::X> delegation=default:CD@58:9<n::X, '\x01'>#2
 keys  key=sat:MappedD@59:27<n::X> delegation=sat:CD@58:9<n::X, '\x01', (no value)>
@@ -349,6 +361,7 @@ keys  key=sat:MappedD@59:27<n::X> place=written:concept@60:15
 keys  key=sat:MappedD@59:27<n::X> root[0]=true
 keys  key=sat:MappedD@59:27<n::X> spelling arg[0]=written:n::X
 keys  key=sat:MappedN@55:27<n::X> rows=1 unaccounted=1 cert=0
+keys  key=sat:MappedN@55:27<n::X> skipped=0 unrecorded=1 text-only=0 through=1
 keys  key=sat:MappedN@55:27<n::X> delegation=sat:CN@54:9<n::X, (no value), '\x01'>
 keys  key=sat:MappedN@55:27<n::X> place=written:concept@56:15
 keys  key=sat:MappedN@55:27<n::X> root[0]=true
@@ -374,6 +387,12 @@ keys  key=var-init:HasFmt::value@70:21<int> rows=1 unaccounted=0 cert=1
 keys  key=var-init:HasFmt::value@70:21<int> place=subst:base-clause:UsesFmt@72:26<int>
 keys  key=var-init:HasFmt::value@70:21<int> place=unplaced reason=class-definition
 keys  key=var-init:HasFmt::value@70:21<int> spelling arg[0]=canonical-only:specialization
+keys  key=var-init:HasFmt::value@70:21<int> reads-class=Fmt<int>@65:19 from=explicit
+reads-class  in=HasFmt<int>::test<Fmt<int>>@68:33 part=declaration class=Fmt<int>@65:19 from=explicit
+reads-class  in=HasFmt<int>::test<Fmt<int>>@68:33 part=declaration class=HasFmt<int>@66:26 from=primary
+reads-class  in=HasFmt<int>::value@70:21 part=declaration class=Fmt<int>@65:19 from=explicit
+reads-class  in=HasFmt<int>::value@70:21 part=declaration class=HasFmt<int>@66:26 from=primary
+reads-class  in=UsesFmt<int>@72:26 part=declaration class=IC<bool, true>@62:31 from=primary
 token-less  20:79  builtin-conversion -> (builtin) in=S::v@20:75 spec=S<n::X, '\x03'>::v@20:75 how=builtin
 token-less  21:23  builtin-conversion -> (builtin) in=static_assert@21:1 how=builtin
 token-less  22:71  builtin-conversion -> (builtin) in=fn@22:57 spec=fn<n::X, '\x05'>@22:57 how=builtin

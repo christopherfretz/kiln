@@ -33,3 +33,7 @@ keys  key=partial:P@8:26<A, void> place=written:template@12:1
 keys  key=partial:P@8:26<A, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@8:26<A, void> root[0]=A
 keys  key=partial:P@8:26<A, void> root[1]=Void<typename A::type>
+reads-class  in=F<A>::F@14:40 part=noexcept class=F<A>@14:40 from=primary
+reads-class  in=P<A>::P@8:26 part=noexcept class=P<A>@8:26 from=partial:<T, Void<typename T::type>>
+reads-class  in=f@18:6 part=declaration class=F<A>@14:40 from=primary
+reads-class  in=p@12:6 part=declaration class=P<A>@8:26 from=partial:<T, Void<typename T::type>>

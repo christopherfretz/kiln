@@ -95,30 +95,40 @@ keys  key=alias:Ret@28:26<U1> made=spec:28:51-28:52 member 'f' -> U1::f@39:31 sp
 keys  key=alias:Ret@28:26<U1> made=tokenless:28:47  builtin-conversion -> (builtin) in=Ret@28:26 spec=Ret@28:26 how=builtin
 keys  key=alias:Ret@28:26<U1> root[0]=decltype(((U1 *)0)->f())
 keys  key=alias:Ret@28:26<U1> unaccounted-misses=1
+keys  key=alias:Ret@28:26<U1> reads-class=U1@39:8
+keys  key=alias:Ret@28:26<U1> miss-at=28:26 reason=miss-in-class
 keys  key=alias:Ret@28:26<U3> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@28:26<U3> place=written:template@64:12
 keys  key=alias:Ret@28:26<U3> made=spec:28:51-28:52 member 'f' -> U3::f@63:16 spec=Ret@28:26
 keys  key=alias:Ret@28:26<U3> made=tokenless:28:47  builtin-conversion -> (builtin) in=Ret@28:26 spec=Ret@28:26 how=builtin
 keys  key=alias:Ret@28:26<U3> root[0]=decltype(((U3 *)0)->f())
 keys  key=alias:Ret@28:26<U3> unaccounted-misses=1
+keys  key=alias:Ret@28:26<U3> reads-class=U3@63:8
+keys  key=alias:Ret@28:26<U3> miss-at=28:26 reason=miss-in-class
 keys  key=alias:Ret@28:26<U4> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@28:26<U4> place=written:template@46:12
 keys  key=alias:Ret@28:26<U4> made=spec:28:51-28:52 member 'f' -> U4::f@45:16 spec=Ret@28:26
 keys  key=alias:Ret@28:26<U4> made=tokenless:28:47  builtin-conversion -> (builtin) in=Ret@28:26 spec=Ret@28:26 how=builtin
 keys  key=alias:Ret@28:26<U4> root[0]=decltype(((U4 *)0)->f())
 keys  key=alias:Ret@28:26<U4> unaccounted-misses=1
+keys  key=alias:Ret@28:26<U4> reads-class=U4@45:8
+keys  key=alias:Ret@28:26<U4> miss-at=28:26 reason=miss-in-class
 keys  key=alias:Ret@28:26<UF2> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@28:26<UF2> place=written:template@43:13
 keys  key=alias:Ret@28:26<UF2> made=spec:28:51-28:52 member 'f' -> UF2::f@42:30 spec=Ret@28:26
 keys  key=alias:Ret@28:26<UF2> made=tokenless:28:47  builtin-conversion -> (builtin) in=Ret@28:26 spec=Ret@28:26 how=builtin
 keys  key=alias:Ret@28:26<UF2> root[0]=decltype(((UF2 *)0)->f())
 keys  key=alias:Ret@28:26<UF2> unaccounted-misses=1
+keys  key=alias:Ret@28:26<UF2> reads-class=UF2@42:8
+keys  key=alias:Ret@28:26<UF2> miss-at=28:26 reason=miss-in-class
 keys  key=alias:Ret@28:26<UN> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@28:26<UN> place=written:template@60:12
 keys  key=alias:Ret@28:26<UN> made=spec:28:51-28:52 member 'f' -> UN::f@59:26 spec=Ret@28:26
 keys  key=alias:Ret@28:26<UN> made=tokenless:28:47  builtin-conversion -> (builtin) in=Ret@28:26 spec=Ret@28:26 how=builtin
 keys  key=alias:Ret@28:26<UN> root[0]=decltype(((UN *)0)->f())
 keys  key=alias:Ret@28:26<UN> unaccounted-misses=1
+keys  key=alias:Ret@28:26<UN> reads-class=UN@59:8
+keys  key=alias:Ret@28:26<UN> miss-at=28:26 reason=miss-in-class
 keys  key=alias:XD1@49:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XD1@49:26<int> place=written:template@50:13
 keys  key=alias:XD1@49:26<int> made=tokenless:49:43  builtin-conversion -> (builtin) in=XD1@49:26 spec=XD1@49:26 how=builtin
@@ -162,6 +172,8 @@ keys  key=base-clause:SN@27:27<long> place=written:nns@62:12
 keys  key=base-clause:SN@27:27<long> place=written:nns@65:38
 keys  key=base-clause:SN@27:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
 keys  key=base-clause:SN@27:27<long> unaccounted-misses=1
+keys  key=base-clause:SN@27:27<long> reads-class=Pick<false, Meta, Other>@18:37 from=partial:<false, A, B2>
+keys  key=base-clause:SN@27:27<long> reads-class=W<long>@16:27 from=primary
 keys  key=partial:Pick@18:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@18:37<false, Meta, Other> place=subst:base-clause:SN@27:27<long>
 keys  key=partial:Pick@18:37<false, Meta, Other> root[0]=false

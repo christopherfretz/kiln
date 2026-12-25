@@ -30,3 +30,6 @@ keys  key=deduce:legacy::peek(const type-parameter-0-0 &) -> decltype(function-p
 keys  key=deduce:legacy::peek(const type-parameter-0-0 &) -> decltype(function-parameter-0-0:const type-parameter-0-0 &.secret) template<type-parameter-0-0><legacy::NoAccess>#signature/e0 fail=sema_access_member at=spec-redecl-friend-namespace.h:2:66
 keys  key=deduce:legacy::peek(const type-parameter-0-0 &) -> decltype(function-parameter-0-0:const type-parameter-0-0 &.secret) template<type-parameter-0-0><legacy::NoAccess>#signature/e0 place=written:expr@18:23
 keys  key=deduce:legacy::peek(const type-parameter-0-0 &) -> decltype(function-parameter-0-0:const type-parameter-0-0 &.secret) template<type-parameter-0-0><legacy::NoAccess>#signature/e0 discarded-only=candidate:legacy::peek(const type-parameter-0-0 &) -> decltype(function-parameter-0-0:const type-parameter-0-0 &.secret) template<type-parameter-0-0>@spec-redecl-friend-namespace.h:2:35 for=written:expr@18:23@18:15
+reads-class  in=acme::Mine::Mine@10:7 part=noexcept class=acme::Mine@10:7
+reads-class  in=legacy::peek<acme::Mine>@spec-redecl-friend-namespace.h:2:35 part=body class=acme::Mine@10:7
+reads-class  in=legacy::peek<acme::Mine>@spec-redecl-friend-namespace.h:2:35 part=declaration class=acme::Mine@10:7

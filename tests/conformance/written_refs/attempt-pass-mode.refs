@@ -53,5 +53,6 @@ keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-param
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=13:47
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 place=written:expr@15:13
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 place=written:expr@15:18
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 miss-at=13:25 reason=miss-in-class
 token-less  25:18  builtin-conversion -> (builtin) in=x1@25:5 how=builtin
 token-less  29:18  builtin-conversion -> (builtin) in=x2@29:5 how=builtin

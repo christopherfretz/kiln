@@ -37,6 +37,7 @@ keys  key=base-clause:D@21:26<int> delegation=deduce:h(int) -> typename type-par
 keys  key=base-clause:D@21:26<int> delegation=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1
 keys  key=base-clause:D@21:26<int> place=written:template@22:1
 keys  key=base-clause:D@21:26<int> root[0]=Base<decltype(f<int>(0)), typename X<int>::t, decltype(g<int>(0))>
+keys  key=base-clause:D@21:26<int> reads-class=X<int>@18:26 from=primary
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=15:46
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@21:44 in=D<int>@21:26
@@ -49,3 +50,10 @@ keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-param
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=17:46
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@18:49 in=X<int>@18:26
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0>@17:24 for=spec:expr@18:49 in=X<int>@18:26@18:49
+reads-class  in=Base<int, int, int>::Base@20:44 part=noexcept class=Base<int, int, int>@20:44 from=primary
+reads-class  in=D<int>::D@21:26 part=declaration class=Base<int, int, int>@20:44 from=primary
+reads-class  in=D<int>::D@21:26 part=noexcept class=Base<int, int, int>@20:44 from=primary
+reads-class  in=D<int>::D@21:26 part=noexcept class=D<int>@21:26 from=primary
+reads-class  in=D<int>::~D@21:26 part=declaration class=Base<int, int, int>@20:44 from=primary
+reads-class  in=D<int>@21:26 part=declaration class=Base<int, int, int>@20:44 from=primary
+reads-class  in=d@22:8 part=declaration class=D<int>@21:26 from=primary

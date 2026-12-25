@@ -103,3 +103,4 @@ keys  key=default:Owner::Holder@82:10<type-parameter-1-0>#1 root[0]=Owner::PickC
 keys  key=default:Wrapper@66:8<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:Wrapper@66:8<type-parameter-0-0>#1 place=written:template@92:3
 keys  key=default:Wrapper@66:8<type-parameter-0-0>#1 root[0]=ForwardRef<T>
+reads-class  in=ConcreteAdl@101:7 part=declaration class=UseAdl<ns::Item>@96:8 from=primary

@@ -30,6 +30,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> rows=1 unaccount
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=written:expr@12:14
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> made=spec:discard_mark.h:7:81-discard_mark.h:7:85 type 'type' -> dm::enable_if<true>::type@discard_mark.h:6:54 spec=dm::enable_if_t@discard_mark.h:7:41
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> root[0]=typename enable_if<true, void>::type
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> reads-class=dm::enable_if<true>@discard_mark.h:6:27 from=partial:<true, T>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> place=written:expr@12:14
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> root[0]=integral_constant<bool, __is_convertible(int, long)>
@@ -37,4 +38,5 @@ keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> rows=0 unaccount
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> place=subst:alias:dm::enable_if_t@discard_mark.h:7:41<true, void>
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> root[0]=true
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> root[1]=void
+reads-class  in=dm::is_convertible<int, long>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, true>@discard_mark.h:4:32 from=primary
 token-less  12:19  builtin-conversion -> (builtin) in=use@12:6 how=builtin

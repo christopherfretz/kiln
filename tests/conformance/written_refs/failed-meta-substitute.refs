@@ -774,9 +774,11 @@ kiln_meta.h:572:74-572:78  member  'data' -> (dependent) in=std::define_static_o
 keys  key=alias:AliasType@12:25<Empty> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:AliasType@12:25<Empty> fail=sema_typename_nested_not_found at=12:49
 keys  key=alias:AliasType@12:25<Empty> place=unplaced reason=const-eval
+keys  key=alias:AliasType@12:25<Empty> reads-class=Empty@11:8
 keys  key=default:DefaultType@13:54<Empty>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:DefaultType@13:54<Empty>#1 fail=sema_typename_nested_not_found at=13:41
 keys  key=default:DefaultType@13:54<Empty>#1 place=unplaced reason=const-eval
+keys  key=default:DefaultType@13:54<Empty>#1 reads-class=Empty@11:8
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 place=written:template@kiln_meta.h:170:16
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 place=written:template@kiln_meta.h:293:16
@@ -790,6 +792,80 @@ keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 place=written:
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 place=written:template@kiln_meta.h:345:16
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 place=written:template@kiln_meta.h:346:16
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 root[0]=std::allocator<std::meta::info>
+reads-class  in=std::basic_string_view<char8_t>::basic_string_view@kiln_meta.h:106:13 part=body class=std::basic_string_view<char8_t>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::basic_string_view<char8_t>::data@kiln_meta.h:107:22 part=body class=std::basic_string_view<char8_t>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::basic_string_view<char8_t>::size@kiln_meta.h:108:23 part=body class=std::basic_string_view<char8_t>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::basic_string_view<char>::data@kiln_meta.h:107:22 part=body class=std::basic_string_view<char>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::basic_string_view<char>::size@kiln_meta.h:108:23 part=body class=std::basic_string_view<char>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::exception::~exception@kiln_meta.h:47:21 part=noexcept class=std::exception@kiln_meta.h:42:7
+reads-class  in=std::meta::__kiln_data_members@kiln_meta.h:329:16 part=body class=std::meta::access_context@kiln_meta.h:272:7
+reads-class  in=std::meta::__kiln_data_members@kiln_meta.h:329:16 part=body class=std::vector<std::meta::info>@kiln_meta.h:64:7 from=primary
+reads-class  in=std::meta::__kiln_data_members@kiln_meta.h:329:16 part=declaration class=std::meta::access_context@kiln_meta.h:272:7
+reads-class  in=std::meta::__kiln_data_members@kiln_meta.h:329:16 part=declaration class=std::vector<std::meta::info>@kiln_meta.h:64:7 from=primary
+reads-class  in=std::meta::access_context::access_context@kiln_meta.h:273:13 part=body class=std::meta::access_context@kiln_meta.h:272:7
+reads-class  in=std::meta::access_context::unchecked@kiln_meta.h:279:35 part=body class=std::meta::access_context@kiln_meta.h:272:7
+reads-class  in=std::meta::access_context::unprivileged@kiln_meta.h:278:35 part=body class=std::meta::access_context@kiln_meta.h:272:7
+reads-class  in=std::meta::access_context::via@kiln_meta.h:280:28 part=body class=std::meta::access_context@kiln_meta.h:272:7
+reads-class  in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:401:15 part=body class=std::meta::data_member_options::name_type@kiln_meta.h:394:10
+reads-class  in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:402:15 part=body class=std::meta::data_member_options::name_type@kiln_meta.h:394:10
+reads-class  in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:405:15 part=body class=std::basic_string_view<char>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:405:15 part=body class=std::meta::data_member_options::name_type@kiln_meta.h:394:10
+reads-class  in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:406:15 part=body class=std::basic_string_view<char8_t>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:406:15 part=body class=std::meta::data_member_options::name_type@kiln_meta.h:394:10
+reads-class  in=std::meta::data_member_options@kiln_meta.h:393:8 part=declaration class=std::optional<int>@kiln_meta.h:374:7 from=primary
+reads-class  in=std::meta::data_member_options@kiln_meta.h:393:8 part=declaration class=std::optional<std::meta::data_member_options::name_type>@kiln_meta.h:374:7 from=primary
+reads-class  in=std::meta::exception::__copy@kiln_meta.h:204:18 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::exception@kiln_meta.h:217:13 part=body class=std::basic_string_view<char8_t>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::meta::exception::exception@kiln_meta.h:217:13 part=body class=std::exception@kiln_meta.h:42:7
+reads-class  in=std::meta::exception::exception@kiln_meta.h:217:13 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::exception@kiln_meta.h:217:13 part=body class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::meta::exception::exception@kiln_meta.h:222:13 part=body class=std::basic_string_view<char>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::meta::exception::exception@kiln_meta.h:222:13 part=body class=std::exception@kiln_meta.h:42:7
+reads-class  in=std::meta::exception::exception@kiln_meta.h:222:13 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::exception@kiln_meta.h:222:13 part=body class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::meta::exception::exception@kiln_meta.h:227:13 part=body class=std::exception@kiln_meta.h:42:7
+reads-class  in=std::meta::exception::exception@kiln_meta.h:227:13 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::exception@kiln_meta.h:227:13 part=body class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::meta::exception::from@kiln_meta.h:247:18 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::operator=@kiln_meta.h:231:24 part=body class=std::exception@kiln_meta.h:42:7
+reads-class  in=std::meta::exception::operator=@kiln_meta.h:231:24 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::operator=@kiln_meta.h:231:24 part=body class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::meta::exception::u8what@kiln_meta.h:246:32 part=body class=std::basic_string_view<char8_t>@kiln_meta.h:95:7 from=primary
+reads-class  in=std::meta::exception::u8what@kiln_meta.h:246:32 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::what@kiln_meta.h:245:25 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::where@kiln_meta.h:218:44 part=declaration class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::where@kiln_meta.h:218:44 part=declaration class=std::source_location::__impl@kiln_meta.h:127:10
+reads-class  in=std::meta::exception::where@kiln_meta.h:218:44 part=declaration class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::meta::exception::where@kiln_meta.h:223:44 part=declaration class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::where@kiln_meta.h:223:44 part=declaration class=std::source_location::__impl@kiln_meta.h:127:10
+reads-class  in=std::meta::exception::where@kiln_meta.h:223:44 part=declaration class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::meta::exception::where@kiln_meta.h:248:34 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::where@kiln_meta.h:248:34 part=body class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::meta::exception::~exception@kiln_meta.h:241:13 part=body class=std::exception@kiln_meta.h:42:7
+reads-class  in=std::meta::exception::~exception@kiln_meta.h:241:13 part=body class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::~exception@kiln_meta.h:241:13 part=body class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::meta::exception::~exception@kiln_meta.h:241:13 part=noexcept class=std::exception@kiln_meta.h:42:7
+reads-class  in=std::meta::exception::~exception@kiln_meta.h:241:13 part=noexcept class=std::meta::exception@kiln_meta.h:202:7
+reads-class  in=std::meta::exception::~exception@kiln_meta.h:241:13 part=noexcept class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::meta::exception@kiln_meta.h:202:7 part=declaration class=std::exception@kiln_meta.h:42:7
+reads-class  in=std::meta::exception@kiln_meta.h:202:7 part=declaration class=std::source_location::__impl@kiln_meta.h:127:10
+reads-class  in=std::meta::exception@kiln_meta.h:202:7 part=declaration class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::optional<int>@kiln_meta.h:374:7 part=declaration class=std::optional<int>::(anonymous union at kiln_meta.h:375:3)@kiln_meta.h:375:3 from=primary
+reads-class  in=std::optional<std::meta::data_member_options::name_type>::(anonymous union at kiln_meta.h:375:3)::__val_@kiln_meta.h:377:7 part=declaration class=std::meta::data_member_options::name_type@kiln_meta.h:394:10
+reads-class  in=std::optional<std::meta::data_member_options::name_type>::(anonymous union at kiln_meta.h:375:3)@kiln_meta.h:375:3 part=declaration class=std::meta::data_member_options::name_type@kiln_meta.h:394:10
+reads-class  in=std::optional<std::meta::data_member_options::name_type>@kiln_meta.h:374:7 part=declaration class=std::optional<std::meta::data_member_options::name_type>::(anonymous union at kiln_meta.h:375:3)@kiln_meta.h:375:3 from=primary
+reads-class  in=std::source_location::column@kiln_meta.h:144:22 part=body class=std::source_location::__impl@kiln_meta.h:127:10
+reads-class  in=std::source_location::current@kiln_meta.h:137:36 part=body class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::source_location::file_name@kiln_meta.h:145:25 part=body class=std::source_location::__impl@kiln_meta.h:127:10
+reads-class  in=std::source_location::function_name@kiln_meta.h:146:25 part=body class=std::source_location::__impl@kiln_meta.h:127:10
+reads-class  in=std::source_location::line@kiln_meta.h:143:22 part=body class=std::source_location::__impl@kiln_meta.h:127:10
+reads-class  in=std::source_location::operator=@kiln_meta.h:126:7 part=noexcept class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::source_location::p@kiln_meta.h:137:53 part=declaration class=std::source_location::__impl@kiln_meta.h:127:10
+reads-class  in=std::source_location::source_location@kiln_meta.h:126:7 part=noexcept class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::source_location::~source_location@kiln_meta.h:126:7 part=noexcept class=std::source_location@kiln_meta.h:126:7
+reads-class  in=std::source_location@kiln_meta.h:126:7 part=declaration class=std::source_location::__impl@kiln_meta.h:127:10
+reads-class  in=try_substitute@15:16 part=body class=std::initializer_list<std::meta::info>@kiln_meta.h:29:7 from=primary
+reads-class  in=try_substitute@15:16 part=body class=std::meta::exception@kiln_meta.h:202:7
 token-less  kiln_meta.h:97:27  builtin-conversion -> (builtin) in=std::basic_string_view::__size_@kiln_meta.h:97:17 how=builtin
 token-less  kiln_meta.h:110:61  builtin-conversion -> (builtin) in=std::basic_string_view::empty@kiln_meta.h:110:18 how=builtin
 token-less  kiln_meta.h:116:24  builtin-conversion -> (builtin) in=std::i@kiln_meta.h:116:20 how=builtin

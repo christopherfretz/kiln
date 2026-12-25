@@ -24,3 +24,7 @@ keys  key=partial:Q@17:27<int, void> place=written:nns@18:15
 keys  key=partial:Q@17:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Q@17:27<int, void> root[0]=int
 keys  key=partial:Q@17:27<int, void> root[1]=decltype(void(CT<int, 1>(int())))
+keys  key=partial:Q@17:27<int, void> reads-class=CT<int, 1>@15:49 from=primary
+keys  key=partial:Q@17:27<int, void> reads-class=PS<int>@14:27 from=partial:<T, void>
+reads-class  in=Q<int>@17:27 part=declaration class=CT<int, 1>@15:49 from=primary
+reads-class  in=Q<int>@17:27 part=declaration class=PS<int>@14:27 from=partial:<T, void>

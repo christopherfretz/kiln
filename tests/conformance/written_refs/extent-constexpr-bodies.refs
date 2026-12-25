@@ -401,24 +401,29 @@ keys  key=alias:FW@38:26<SI> place=written:template@80:12
 keys  key=alias:FW@38:26<SI> made=spec:38:43-38:44 member 'v' -> SI::v@79:17 spec=FW@38:26
 keys  key=alias:FW@38:26<SI> root[0]=IC<int, SI{...}.v>
 keys  key=alias:FW@38:26<SI> unaccounted-misses=1
+keys  key=alias:FW@38:26<SI> reads-class=SI@79:8
 keys  key=alias:FW@38:26<SIC> rows=1 unaccounted=0 cert=1
 keys  key=alias:FW@38:26<SIC> place=written:template@121:13
 keys  key=alias:FW@38:26<SIC> made=spec:38:43-38:44 member 'v' -> SIC::v@120:18 spec=FW@38:26
 keys  key=alias:FW@38:26<SIC> root[0]=IC<int, SIC{...}.v>
+keys  key=alias:FW@38:26<SIC> reads-class=SIC@120:8
 keys  key=alias:FX@35:26<D2<int>> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<D2<int>> place=written:template@45:12
 keys  key=alias:FX@35:26<D2<int>> made=spec:35:42-35:43 expr 'f' -> D2<int>::f@44:53 spec=FX@35:26
 keys  key=alias:FX@35:26<D2<int>> root[0]=IC<int, D2<int>::f()>
 keys  key=alias:FX@35:26<D2<int>> unaccounted-misses=1
+keys  key=alias:FX@35:26<D2<int>> reads-class=D2<int>@44:27 from=primary
 keys  key=alias:FX@35:26<D4<int>> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<D4<int>> place=written:template@86:12
 keys  key=alias:FX@35:26<D4<int>> made=spec:35:42-35:43 expr 'f' -> D4<int>::f@85:53 spec=FX@35:26
 keys  key=alias:FX@35:26<D4<int>> root[0]=IC<int, D4<int>::f()>
 keys  key=alias:FX@35:26<D4<int>> unaccounted-misses=1
+keys  key=alias:FX@35:26<D4<int>> reads-class=D4<int>@85:27 from=primary
 keys  key=alias:FX@35:26<DC<int>> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<DC<int>> place=written:template@100:12
 keys  key=alias:FX@35:26<DC<int>> made=spec:35:42-35:43 expr 'f' -> DC<int>::f@99:53 spec=FX@35:26
 keys  key=alias:FX@35:26<DC<int>> root[0]=IC<int, DC<int>::f()>
+keys  key=alias:FX@35:26<DC<int>> reads-class=DC<int>@99:27 from=primary
 keys  key=alias:FX@35:26<Karr> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Karr> delegation=constexpr-body:Arr::size@147:22<int, 3U>
 keys  key=alias:FX@35:26<Karr> place=written:template@177:14
@@ -507,6 +512,7 @@ keys  key=alias:FX@35:26<SA> place=written:template@83:12
 keys  key=alias:FX@35:26<SA> made=spec:35:42-35:43 expr 'f' -> SA::f@82:34 spec=FX@35:26
 keys  key=alias:FX@35:26<SA> root[0]=IC<int, SA::f()>
 keys  key=alias:FX@35:26<SA> unaccounted-misses=1
+keys  key=alias:FX@35:26<SA> reads-class=SA@82:8
 keys  key=alias:FY@36:26<N4> rows=1 unaccounted=1 cert=0
 keys  key=alias:FY@36:26<N4> place=written:template@48:12
 keys  key=alias:FY@36:26<N4> made=spec:36:43-36:44 member 'g' -> N4::g@47:27 spec=FY@36:26
@@ -524,6 +530,7 @@ keys  key=alias:Len@182:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:Len@182:26<char> place=written:template@183:12
 keys  key=alias:Len@182:26<char> made=spec:182:61-182:67 expr 'length' -> Traits<char>::length@152:34 spec=Len@182:26
 keys  key=alias:Len@182:26<char> root[0]=IC<unsigned long, Traits<char>::length("abc")>
+keys  key=alias:Len@182:26<char> reads-class=Traits<char>@151:20 from=explicit
 keys  key=alias:Tag@130:26<LB> rows=1 unaccounted=0 cert=1
 keys  key=alias:Tag@130:26<LB> place=written:template@136:12
 keys  key=alias:Tag@130:26<LB> made=spec:130:59-130:62 type 'tag' -> LB::tag@133:19 spec=Tag@130:26
@@ -543,6 +550,15 @@ keys  key=partial:Pick@26:37<false, Meta, Other> place=unplaced reason=unrecorde
 keys  key=partial:Pick@26:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@26:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@26:37<false, Meta, Other> root[2]=Other
+reads-class  in=Arr<int, 3>::operator[]@148:22 part=body class=Arr<int, 3>@145:39 from=primary
+reads-class  in=DC::f@99:53 part=body class=Pick<false, Meta, Other>@26:37 from=partial:<false, A, B2>
+reads-class  in=Karr::f@176:36 part=body class=Arr<int, 3>@145:39 from=primary
+reads-class  in=Lb::f()::(lambda)::~(lambda)@161:49 part=noexcept class=(lambda at extent-constexpr-bodies.cpp:161:49)@161:49
+reads-class  in=Lb::f@161:34 part=body class=(lambda at extent-constexpr-bodies.cpp:161:49)@161:49
+reads-class  in=Lc::f()::(lambda)::~(lambda)@164:49 part=noexcept class=(lambda at extent-constexpr-bodies.cpp:164:49)@164:49
+reads-class  in=Lc::f@164:34 part=body class=(lambda at extent-constexpr-bodies.cpp:164:49)@164:49
+reads-class  in=NC::f@96:34 part=body class=Pick<true, Meta, Other>@25:45 from=primary
+reads-class  in=cf@95:15 part=body class=Pick<true, Meta, Other>@25:45 from=primary
 token-less  37:51  builtin-conversion -> (builtin) in=FZ@37:26 how=builtin
 token-less  37:53  builtin-conversion -> (builtin) in=FZ@37:26 spec=FZ@37:26 how=builtin
 token-less  37:55  builtin-conversion -> (builtin) in=FZ@37:26 how=builtin

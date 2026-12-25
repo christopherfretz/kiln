@@ -104,51 +104,160 @@ keys  key=base-clause:UseBoxCap@40:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBoxCap@40:27<char> place=written:template@41:1
 keys  key=base-clause:UseBoxCap@40:27<char> root[0]=Probe<char, BoxCap<char>::cap>
 keys  key=base-clause:UseBoxCap@40:27<char> unaccounted-misses=1
+keys  key=base-clause:UseBoxCap@40:27<char> reads-class=BoxCap<char>@39:27 from=primary
+keys  key=base-clause:UseBoxCap@40:27<char> miss-at=40:27 reason=miss-in-class
 keys  key=base-clause:UseBoxCap@40:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBoxCap@40:27<int> place=written:template@42:1
 keys  key=base-clause:UseBoxCap@40:27<int> root[0]=Probe<int, BoxCap<int>::cap>
 keys  key=base-clause:UseBoxCap@40:27<int> unaccounted-misses=1
+keys  key=base-clause:UseBoxCap@40:27<int> reads-class=BoxCap<int>@39:27 from=primary
+keys  key=base-clause:UseBoxCap@40:27<int> miss-at=40:27 reason=miss-in-class
 keys  key=base-clause:UseCall@53:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCall@53:27<char> place=written:template@54:1
 keys  key=base-clause:UseCall@53:27<char> root[0]=Probe<char, Call<char>::cap>
 keys  key=base-clause:UseCall@53:27<char> unaccounted-misses=1
+keys  key=base-clause:UseCall@53:27<char> reads-class=Call<char>@52:27 from=primary
+keys  key=base-clause:UseCall@53:27<char> miss-at=53:27 reason=miss-in-class
 keys  key=base-clause:UseCap@16:27<Box<int>> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCap@16:27<Box<int>> place=written:template@43:1
 keys  key=base-clause:UseCap@16:27<Box<int>> root[0]=Probe<Box<int>, Cap<Box<int>>::cap>
 keys  key=base-clause:UseCap@16:27<Box<int>> unaccounted-misses=1
+keys  key=base-clause:UseCap@16:27<Box<int>> reads-class=Cap<Box<int>>@15:27 from=primary
+keys  key=base-clause:UseCap@16:27<Box<int>> miss-at=16:27 reason=miss-in-class
 keys  key=base-clause:UseCap@16:27<Late> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseCap@16:27<Late> place=written:template@34:1
 keys  key=base-clause:UseCap@16:27<Late> root[0]=Probe<Late, Cap<Late>::cap>
+keys  key=base-clause:UseCap@16:27<Late> reads-class=Cap<Late>@15:27 from=primary
 keys  key=base-clause:UseCap@16:27<Plain> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseCap@16:27<Plain> place=written:template@20:1
 keys  key=base-clause:UseCap@16:27<Plain> root[0]=Probe<Plain, Cap<Plain>::cap>
+keys  key=base-clause:UseCap@16:27<Plain> reads-class=Cap<Plain>@15:27 from=primary
 keys  key=base-clause:UseCap@16:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseCap@16:27<char> place=written:template@17:1
 keys  key=base-clause:UseCap@16:27<char> root[0]=Probe<char, Cap<char>::cap>
+keys  key=base-clause:UseCap@16:27<char> reads-class=Cap<char>@15:27 from=primary
 keys  key=base-clause:UseCap@16:27<int> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseCap@16:27<int> place=written:template@18:1
 keys  key=base-clause:UseCap@16:27<int> root[0]=Probe<int, Cap<int>::cap>
+keys  key=base-clause:UseCap@16:27<int> reads-class=Cap<int>@15:27 from=primary
 keys  key=base-clause:UseChain@47:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseChain@47:27<char> place=written:template@48:1
 keys  key=base-clause:UseChain@47:27<char> root[0]=Probe<char, Chain<char>::b>
 keys  key=base-clause:UseChain@47:27<char> unaccounted-misses=1
+keys  key=base-clause:UseChain@47:27<char> reads-class=Chain<char>@46:27 from=primary
+keys  key=base-clause:UseChain@47:27<char> miss-at=47:27 reason=miss-in-class
 keys  key=base-clause:UseFixed@64:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseFixed@64:27<char> place=written:template@65:1
 keys  key=base-clause:UseFixed@64:27<char> root[0]=Probe<char, Fixed<char>::cap>
 keys  key=base-clause:UseFixed@64:27<char> unaccounted-misses=1
+keys  key=base-clause:UseFixed@64:27<char> reads-class=Fixed<char>@63:27 from=primary
 keys  key=base-clause:UseNext@24:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseNext@24:27<char> place=written:template@25:1
 keys  key=base-clause:UseNext@24:27<char> root[0]=Probe<char, Next<char>::b>
+keys  key=base-clause:UseNext@24:27<char> reads-class=Next<char>@23:27 from=primary
 keys  key=base-clause:UseNext@24:27<double> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseNext@24:27<double> place=written:template@26:1
 keys  key=base-clause:UseNext@24:27<double> root[0]=Probe<double, Next<double>::b>
+keys  key=base-clause:UseNext@24:27<double> reads-class=Next<double>@23:27 from=primary
 keys  key=base-clause:UseSibling@59:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseSibling@59:27<char> place=written:template@60:1
 keys  key=base-clause:UseSibling@59:27<char> root[0]=Probe<char, Sibling<char>::a>
 keys  key=base-clause:UseSibling@59:27<char> unaccounted-misses=1
+keys  key=base-clause:UseSibling@59:27<char> reads-class=Sibling<char>@58:27 from=primary
+keys  key=base-clause:UseSibling@59:27<char> miss-at=59:27 reason=miss-in-class
 keys  key=constexpr-body:sz@51:44<char> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:sz@51:44<char> place=spec:expr@52:47 in=Call<char>@52:27
 keys  key=constexpr-body:sz@51:44<char> place=spec:expr@58:65 in=Sibling<char>@58:27
+reads-class  in=Probe<Box<int>, 0>::Probe@12:44 part=noexcept class=Probe<Box<int>, 0>@12:44 from=primary
+reads-class  in=Probe<Late, 0>::Probe@12:44 part=noexcept class=Probe<Late, 0>@12:44 from=primary
+reads-class  in=Probe<Plain, 1>::Probe@12:44 part=noexcept class=Probe<Plain, 1>@12:44 from=primary
+reads-class  in=Probe<char, 15>::Probe@12:44 part=noexcept class=Probe<char, 15>@12:44 from=primary
+reads-class  in=Probe<char, 1>::Probe@12:44 part=noexcept class=Probe<char, 1>@12:44 from=primary
+reads-class  in=Probe<char, 2>::Probe@12:44 part=noexcept class=Probe<char, 2>@12:44 from=primary
+reads-class  in=Probe<char, 3>::Probe@12:44 part=noexcept class=Probe<char, 3>@12:44 from=primary
+reads-class  in=Probe<double, 9>::Probe@12:44 part=noexcept class=Probe<double, 9>@12:44 from=primary
+reads-class  in=Probe<int, 0>::Probe@12:44 part=noexcept class=Probe<int, 0>@12:44 from=primary
+reads-class  in=Probe<int, 3>::Probe@12:44 part=noexcept class=Probe<int, 3>@12:44 from=primary
+reads-class  in=Ptr<Late>::Ptr@31:27 part=noexcept class=Ptr<Late>@31:27 from=primary
+reads-class  in=UseBoxCap<char>::UseBoxCap@40:27 part=declaration class=Probe<char, 3>@12:44 from=primary
+reads-class  in=UseBoxCap<char>::UseBoxCap@40:27 part=noexcept class=Probe<char, 3>@12:44 from=primary
+reads-class  in=UseBoxCap<char>::UseBoxCap@40:27 part=noexcept class=UseBoxCap<char>@40:27 from=primary
+reads-class  in=UseBoxCap<char>::~UseBoxCap@40:27 part=declaration class=Probe<char, 3>@12:44 from=primary
+reads-class  in=UseBoxCap<char>@40:27 part=declaration class=Probe<char, 3>@12:44 from=primary
+reads-class  in=UseBoxCap<int>::UseBoxCap@40:27 part=declaration class=Probe<int, 0>@12:44 from=primary
+reads-class  in=UseBoxCap<int>::UseBoxCap@40:27 part=noexcept class=Probe<int, 0>@12:44 from=primary
+reads-class  in=UseBoxCap<int>::UseBoxCap@40:27 part=noexcept class=UseBoxCap<int>@40:27 from=primary
+reads-class  in=UseBoxCap<int>::~UseBoxCap@40:27 part=declaration class=Probe<int, 0>@12:44 from=primary
+reads-class  in=UseBoxCap<int>@40:27 part=declaration class=Probe<int, 0>@12:44 from=primary
+reads-class  in=UseCall<char>::UseCall@53:27 part=declaration class=Probe<char, 1>@12:44 from=primary
+reads-class  in=UseCall<char>::UseCall@53:27 part=noexcept class=Probe<char, 1>@12:44 from=primary
+reads-class  in=UseCall<char>::UseCall@53:27 part=noexcept class=UseCall<char>@53:27 from=primary
+reads-class  in=UseCall<char>::~UseCall@53:27 part=declaration class=Probe<char, 1>@12:44 from=primary
+reads-class  in=UseCall<char>@53:27 part=declaration class=Probe<char, 1>@12:44 from=primary
+reads-class  in=UseCap<Box<int>>::UseCap@16:27 part=declaration class=Probe<Box<int>, 0>@12:44 from=primary
+reads-class  in=UseCap<Box<int>>::UseCap@16:27 part=noexcept class=Probe<Box<int>, 0>@12:44 from=primary
+reads-class  in=UseCap<Box<int>>::UseCap@16:27 part=noexcept class=UseCap<Box<int>>@16:27 from=primary
+reads-class  in=UseCap<Box<int>>::~UseCap@16:27 part=declaration class=Probe<Box<int>, 0>@12:44 from=primary
+reads-class  in=UseCap<Box<int>>@16:27 part=declaration class=Probe<Box<int>, 0>@12:44 from=primary
+reads-class  in=UseCap<Late>::UseCap@16:27 part=declaration class=Probe<Late, 0>@12:44 from=primary
+reads-class  in=UseCap<Late>::UseCap@16:27 part=noexcept class=Probe<Late, 0>@12:44 from=primary
+reads-class  in=UseCap<Late>::UseCap@16:27 part=noexcept class=UseCap<Late>@16:27 from=primary
+reads-class  in=UseCap<Late>::~UseCap@16:27 part=declaration class=Probe<Late, 0>@12:44 from=primary
+reads-class  in=UseCap<Late>@16:27 part=declaration class=Probe<Late, 0>@12:44 from=primary
+reads-class  in=UseCap<Plain>::UseCap@16:27 part=declaration class=Probe<Plain, 1>@12:44 from=primary
+reads-class  in=UseCap<Plain>::UseCap@16:27 part=noexcept class=Probe<Plain, 1>@12:44 from=primary
+reads-class  in=UseCap<Plain>::UseCap@16:27 part=noexcept class=UseCap<Plain>@16:27 from=primary
+reads-class  in=UseCap<Plain>::~UseCap@16:27 part=declaration class=Probe<Plain, 1>@12:44 from=primary
+reads-class  in=UseCap<Plain>@16:27 part=declaration class=Probe<Plain, 1>@12:44 from=primary
+reads-class  in=UseCap<char>::UseCap@16:27 part=declaration class=Probe<char, 15>@12:44 from=primary
+reads-class  in=UseCap<char>::UseCap@16:27 part=noexcept class=Probe<char, 15>@12:44 from=primary
+reads-class  in=UseCap<char>::UseCap@16:27 part=noexcept class=UseCap<char>@16:27 from=primary
+reads-class  in=UseCap<char>::~UseCap@16:27 part=declaration class=Probe<char, 15>@12:44 from=primary
+reads-class  in=UseCap<char>@16:27 part=declaration class=Probe<char, 15>@12:44 from=primary
+reads-class  in=UseCap<int>::UseCap@16:27 part=declaration class=Probe<int, 3>@12:44 from=primary
+reads-class  in=UseCap<int>::UseCap@16:27 part=noexcept class=Probe<int, 3>@12:44 from=primary
+reads-class  in=UseCap<int>::UseCap@16:27 part=noexcept class=UseCap<int>@16:27 from=primary
+reads-class  in=UseCap<int>::~UseCap@16:27 part=declaration class=Probe<int, 3>@12:44 from=primary
+reads-class  in=UseCap<int>@16:27 part=declaration class=Probe<int, 3>@12:44 from=primary
+reads-class  in=UseChain<char>::UseChain@47:27 part=declaration class=Probe<char, 2>@12:44 from=primary
+reads-class  in=UseChain<char>::UseChain@47:27 part=noexcept class=Probe<char, 2>@12:44 from=primary
+reads-class  in=UseChain<char>::UseChain@47:27 part=noexcept class=UseChain<char>@47:27 from=primary
+reads-class  in=UseChain<char>::~UseChain@47:27 part=declaration class=Probe<char, 2>@12:44 from=primary
+reads-class  in=UseChain<char>@47:27 part=declaration class=Probe<char, 2>@12:44 from=primary
+reads-class  in=UseFixed<char>::UseFixed@64:27 part=declaration class=Probe<char, 15>@12:44 from=primary
+reads-class  in=UseFixed<char>::UseFixed@64:27 part=noexcept class=Probe<char, 15>@12:44 from=primary
+reads-class  in=UseFixed<char>::UseFixed@64:27 part=noexcept class=UseFixed<char>@64:27 from=primary
+reads-class  in=UseFixed<char>::~UseFixed@64:27 part=declaration class=Probe<char, 15>@12:44 from=primary
+reads-class  in=UseFixed<char>@64:27 part=declaration class=Probe<char, 15>@12:44 from=primary
+reads-class  in=UseNext<char>::UseNext@24:27 part=declaration class=Probe<char, 2>@12:44 from=primary
+reads-class  in=UseNext<char>::UseNext@24:27 part=noexcept class=Probe<char, 2>@12:44 from=primary
+reads-class  in=UseNext<char>::UseNext@24:27 part=noexcept class=UseNext<char>@24:27 from=primary
+reads-class  in=UseNext<char>::~UseNext@24:27 part=declaration class=Probe<char, 2>@12:44 from=primary
+reads-class  in=UseNext<char>@24:27 part=declaration class=Probe<char, 2>@12:44 from=primary
+reads-class  in=UseNext<double>::UseNext@24:27 part=declaration class=Probe<double, 9>@12:44 from=primary
+reads-class  in=UseNext<double>::UseNext@24:27 part=noexcept class=Probe<double, 9>@12:44 from=primary
+reads-class  in=UseNext<double>::UseNext@24:27 part=noexcept class=UseNext<double>@24:27 from=primary
+reads-class  in=UseNext<double>::~UseNext@24:27 part=declaration class=Probe<double, 9>@12:44 from=primary
+reads-class  in=UseNext<double>@24:27 part=declaration class=Probe<double, 9>@12:44 from=primary
+reads-class  in=UseSibling<char>::UseSibling@59:27 part=declaration class=Probe<char, 1>@12:44 from=primary
+reads-class  in=UseSibling<char>::UseSibling@59:27 part=noexcept class=Probe<char, 1>@12:44 from=primary
+reads-class  in=UseSibling<char>::UseSibling@59:27 part=noexcept class=UseSibling<char>@59:27 from=primary
+reads-class  in=UseSibling<char>::~UseSibling@59:27 part=declaration class=Probe<char, 1>@12:44 from=primary
+reads-class  in=UseSibling<char>@59:27 part=declaration class=Probe<char, 1>@12:44 from=primary
+reads-class  in=box_cap1@41:17 part=declaration class=UseBoxCap<char>@40:27 from=primary
+reads-class  in=box_cap2@42:16 part=declaration class=UseBoxCap<int>@40:27 from=primary
+reads-class  in=call@54:15 part=declaration class=UseCall<char>@53:27 from=primary
+reads-class  in=cap1@17:14 part=declaration class=UseCap<char>@16:27 from=primary
+reads-class  in=cap2@18:13 part=declaration class=UseCap<int>@16:27 from=primary
+reads-class  in=cap3@20:15 part=declaration class=UseCap<Plain>@16:27 from=primary
+reads-class  in=cap_box@43:18 part=declaration class=UseCap<Box<int>>@16:27 from=primary
+reads-class  in=cap_late@34:14 part=declaration class=UseCap<Late>@16:27 from=primary
+reads-class  in=chain@48:16 part=declaration class=UseChain<char>@47:27 from=primary
+reads-class  in=fixed@65:16 part=declaration class=UseFixed<char>@64:27 from=primary
+reads-class  in=late_ptr@32:11 part=declaration class=Ptr<Late>@31:27 from=primary
+reads-class  in=next1@25:15 part=declaration class=UseNext<char>@24:27 from=primary
+reads-class  in=next2@26:17 part=declaration class=UseNext<double>@24:27 from=primary
+reads-class  in=sibling@60:18 part=declaration class=UseSibling<char>@59:27 from=primary
 token-less  15:46  builtin-conversion -> (builtin) in=Cap::cap@15:40 how=builtin
 token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<Box<int>>@15:27 how=builtin
 token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<Late>@15:27 how=builtin

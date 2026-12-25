@@ -1078,6 +1078,7 @@ keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> place=unplaced reason=unr
 keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> root[0]=PrivNew
 keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> root[1]=failed
 keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> reads-class=PrivNew@25:7
 keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> skipped-reason=unknown:1
@@ -1130,6 +1131,7 @@ keys  key=partial:PrivType@146:27<Prv, void, int> place=unplaced reason=unrecord
 keys  key=partial:PrivType@146:27<Prv, void, int> root[0]=Prv
 keys  key=partial:PrivType@146:27<Prv, void, int> root[1]=failed
 keys  key=partial:PrivType@146:27<Prv, void, int> root[2]=typename Ok<Prv>::type
+keys  key=partial:PrivType@146:27<Prv, void, int> reads-class=Ok<Prv>@14:27 from=primary
 keys  key=partial:PrivType@146:27<Pub, void, int> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:PrivType@146:27<Pub, void, int> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:PrivType@146:27<Pub, void, int> skipped-reason=unknown:1
@@ -1140,6 +1142,7 @@ keys  key=partial:PrivType@146:27<Pub, void, int> place=unplaced reason=unrecord
 keys  key=partial:PrivType@146:27<Pub, void, int> root[0]=Pub
 keys  key=partial:PrivType@146:27<Pub, void, int> root[1]=void_t<typename Pub::type>
 keys  key=partial:PrivType@146:27<Pub, void, int> root[2]=typename Ok<Pub>::type
+keys  key=partial:PrivType@146:27<Pub, void, int> reads-class=Ok<Pub>@14:27 from=primary
 keys  key=partial:var@185:35<Any, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:var@185:35<Any, void> place=written:expr@186:15
 keys  key=partial:var@185:35<Any, void> root[0]=Any
@@ -1152,3 +1155,34 @@ keys  key=partial:var@185:35<NoCtor, void> fail=sema_call_deleted_ctor at=185:58
 keys  key=partial:var@185:35<NoCtor, void> place=written:expr@187:16
 keys  key=partial:var@185:35<NoCtor, void> root[0]=NoCtor
 keys  key=partial:var@185:35<NoCtor, void> root[1]=failed
+reads-class  in=ArgBrace@65:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=ArgEmpty@70:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=Assign@74:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=Both@156:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=Call@136:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=CallDtor@125:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=CastDtor@82:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=Desig@118:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=EmptyTemp@78:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=Excess@121:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=InCond@61:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=InNoexcept@57:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=InSizeof@53:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=Incr@130:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=Narrow@113:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=NewArray@45:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=NewBrace@36:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=NewCtor@140:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=NewEmpty@41:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=NewParen@32:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=NewPlace@49:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=Not@86:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=Param@170:97 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=PrivCall@100:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=PrivMember@96:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=PrivOpNew<PrivNew>@108:54 part=declaration class=PrivNew@25:7
+reads-class  in=PrivOpNew@109:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=PrivStatic@92:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=PrivTemp@105:27 part=declaration class=Ok<int>@14:27 from=primary
+reads-class  in=PrivType<Prv>@145:54 part=declaration class=Ok<Prv>@14:27 from=primary
+reads-class  in=PrivType<Pub>@145:54 part=declaration class=Ok<Pub>@14:27 from=primary

@@ -8,8 +8,8 @@
 // the class's bases, a member class of a class template. A member found in
 // the chosen base charges through the lookup (rule L), directly or by a
 // default argument, which delegates to the `BaseClause` key. A member the
-// class declares itself does not read the choice and stays complete
-// (`MemOwn`): its completion is requested only for the lookup. Section 3
+// class declares itself reads the class's definition, the base clause with it
+// (`MemOwn`, WP-5834: charged, though the answer does not change). Section 3
 // keeps the same shapes complete when the choice is fully keyed, the base is
 // pure or non-dependent, or the key does not read the class (its identity
 // only, or the base side of a derivation test). Section 4: a member typedef
@@ -20,8 +20,8 @@
 // completion, in three orders, through derived, partially specialized,
 // member and non-template classes, and argument-dependent lookup. Section 7:
 // a reader of the completion in a template head. Section 8: a member's
-// requires-clause naming the class's own member stays complete, one
-// converting the class through its chosen base charges.
+// requires-clause naming the class's own member reads that definition
+// (WP-5834), one converting the class through its chosen base too.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-template-bases.refs
@@ -103,8 +103,8 @@ using cp1 = Cm<PB<Meta>>;
 using cp2 = Cm<NB<long>>;
 using ci1 = Ptr<S10<long>>;
 using ci2 = IC<bool, __is_convertible(Meta *, S10<long> *)>;
-// A member declared in the class itself is found without reading the base
-// choice: complete, in both orders.
+// A member declared in the class itself: the key reads the class's definition,
+// which has the missed choice (WP-5834): charged, in both orders.
 template <class T> using MemOwn = typename T::own;
 template <class T> struct S8 : TrB<T>::type { using own = int; };
 constexpr int z8 = sizeof(S8<long>);
@@ -155,9 +155,9 @@ using d3 = Pk<S10C<long>>;
 //    conversion (`RIc`). The same through a class template derived from it
 //    (`BDn`), a base chosen by a partial specialization (`BPs`), a member
 //    class (`BOut<long>::In`) and a non-template derived class (`BDnt`). The
-//    clean twins (`BCk`, `BCi`, `BPsC`) and a member the class declares
-//    itself (`ROwn`, a completion requested only for the lookup) stay
-//    complete; a member found in the chosen base charges (`RV`).
+//    clean twins (`BCk`, `BCi`, `BPsC`) stay complete. A member the class
+//    declares itself (`ROwn`) charges with the class's definition (WP-5834),
+//    and so does a member found in the chosen base (`RV`).
 namespace bm {
 struct BMB {
   static constexpr int v = 1;
@@ -271,11 +271,11 @@ using hd4 = UHdFc<char>;
 using hd5 = UHdA<char>;
 using hd6 = UHdAc<char>;
 
-// 8. A requires-clause naming a member the class declares stays complete: a
+// 8. A requires-clause naming a member the class declares (WP-5834: charged): a
 //    defaulted special member's (`VK`, `VD`), checked when the class's
 //    special members are selected at its `}`, and a member function's
 //    checked when a call or a member access finds it (`VF`, `VH`) map the
-//    member to the class's own (a lookup that never enters its bases). Both
+//    member to the class's own; the key reads the class's definition. Both
 //    orders: `VI` is instantiated before its key.
 template <class T> constexpr bool dc = __is_constructible(T);
 template <class T> T &&vdv();

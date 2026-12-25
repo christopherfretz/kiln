@@ -33,6 +33,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=subst:dedu
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=written:expr@12:17
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> made=spec:discard_mark.h:7:81-discard_mark.h:7:85 type 'type' -> dm::enable_if<true>::type@discard_mark.h:6:54 spec=dm::enable_if_t@discard_mark.h:7:41
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> root[0]=typename enable_if<true, void>::type
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> reads-class=dm::enable_if<true>@discard_mark.h:6:27 from=partial:<true, T>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> place=subst:deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> place=written:expr@12:17
@@ -42,10 +43,12 @@ keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-
 keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<true, void>
 keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 place=written:expr@13:20
 keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 discarded-only=candidate:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1>@10:78 for=written:expr@13:20@13:20
+keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 reads-class=dm::is_convertible<int, long>@discard_mark.h:9:8 from=primary
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> place=subst:alias:dm::enable_if_t@discard_mark.h:7:41<true, void>
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> root[0]=true
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> root[1]=void
+reads-class  in=dm::is_convertible<int, long>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, true>@discard_mark.h:4:32 from=primary
 token-less  12:22  builtin-conversion -> (builtin) in=viable@12:6 how=builtin
 token-less  13:22  builtin-conversion -> (builtin) in=discarded@13:6 how=builtin
 token-less  13:25  builtin-conversion -> (builtin) in=discarded@13:6 how=builtin

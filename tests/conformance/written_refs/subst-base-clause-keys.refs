@@ -212,6 +212,7 @@ keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> rows=1 unaccounted=0 cert=1
 keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> place=subst:base-clause:AliasBase@47:26<int>
 keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> made=spec:44:74-44:78 type 'type' -> Cond<true, TrueTag, FalseTag>::type@42:56 spec=CondT@44:42
 keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> root[0]=typename Cond<true, TrueTag, FalseTag>::type
+keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> reads-class=Cond<true, TrueTag, FalseTag>@42:43 from=primary
 keys  key=base-clause:AliasBase@47:26<int> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:AliasBase@47:26<int> delegation=alias:CondT@44:42<true, TrueTag, FalseTag>
 keys  key=base-clause:AliasBase@47:26<int> place=subst:default:HoldAlias@48:54<int>#1
@@ -256,6 +257,7 @@ keys  key=base-clause:NestedValBase@38:26<Final> rows=2 unaccounted=0 cert=1
 keys  key=base-clause:NestedValBase@38:26<Final> delegation=base-clause:EmptyBase@25:26<Final>
 keys  key=base-clause:NestedValBase@38:26<Final> place=subst:default:HoldNestedVal@39:58<Final>#1
 keys  key=base-clause:NestedValBase@38:26<Final> root[0]=BoolBase<!EmptyBase<Final>::value>
+keys  key=base-clause:NestedValBase@38:26<Final> reads-class=EmptyBase<Final>@25:26 from=primary
 keys  key=base-clause:OuterOwner::MemberBase@61:10<int> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:OuterOwner::MemberBase@61:10<int> place=unplaced reason=class-definition
 keys  key=base-clause:OuterOwner::MemberBase@61:10<int> root[0]=BoolBase<sizeof(int) == sizeof(int)>
@@ -275,93 +277,167 @@ keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{
 keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 fail=sema_no_member at=71:56
 keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 place=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26
 keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 discarded-only=candidate:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0>@71:24 for=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26@73:52
-keys  key=default:HoldAdl@95:58<adl_ns::S>#1 rows=1 unaccounted=0 cert=0
+keys  key=default:HoldAdl@95:58<adl_ns::S>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 delegation=base-clause:ImpureAdlBase@94:26<adl_ns::S>
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 place=written:template@117:1
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 made=spec:95:44-95:49 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldAdl@95:58 naming=ImpureAdlBase<adl_ns::S>@94:26
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 root[0]=true
+keys  key=default:HoldAdl@95:58<adl_ns::S>#1 unaccounted-misses=1
+keys  key=default:HoldAdl@95:58<adl_ns::S>#1 reads-class=ImpureAdlBase<adl_ns::S>@94:26 from=primary
+keys  key=default:HoldAdl@95:58<adl_ns::S>#1 miss-at=95:58 reason=miss-in-class
 keys  key=default:HoldAlias@48:54<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldAlias@48:54<int>#1 delegation=base-clause:AliasBase@47:26<int>
 keys  key=default:HoldAlias@48:54<int>#1 place=written:template@108:1
 keys  key=default:HoldAlias@48:54<int>#1 made=spec:48:40-48:45 expr 'value' -> TrueTag::value@45:40 spec=HoldAlias@48:54 naming=AliasBase<int>@47:26
 keys  key=default:HoldAlias@48:54<int>#1 root[0]=true
+keys  key=default:HoldAlias@48:54<int>#1 reads-class=AliasBase<int>@47:26 from=primary
 keys  key=default:HoldChain@52:54<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldChain@52:54<int>#1 delegation=base-clause:SizeBase@18:26<int>
 keys  key=default:HoldChain@52:54<int>#1 place=written:template@109:1
 keys  key=default:HoldChain@52:54<int>#1 made=spec:52:40-52:45 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldChain@52:54 naming=PureOuter<int>@51:26
 keys  key=default:HoldChain@52:54<int>#1 root[0]=true
+keys  key=default:HoldChain@52:54<int>#1 reads-class=PureOuter<int>@51:26 from=primary
+keys  key=default:HoldChain@52:54<int>#1 reads-class=SizeBase<int>@18:26 from=primary
 keys  key=default:HoldCtor@33:53<FromInt>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldCtor@33:53<FromInt>#1 delegation=base-clause:CtorBase@27:26<FromInt>
 keys  key=default:HoldCtor@33:53<FromInt>#1 place=written:template@104:1
 keys  key=default:HoldCtor@33:53<FromInt>#1 made=spec:33:39-33:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldCtor@33:53 naming=CtorBase<FromInt>@27:26
 keys  key=default:HoldCtor@33:53<FromInt>#1 root[0]=true
+keys  key=default:HoldCtor@33:53<FromInt>#1 reads-class=CtorBase<FromInt>@27:26 from=primary
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 delegation=base-clause:DecltypeDirect@68:26<int>
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 place=written:template@112:1
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 made=spec:69:45-69:50 expr 'value' -> TrueTag::value@45:40 spec=HoldDecltypeDirect@69:59 naming=DecltypeDirect<int>@68:26
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 root[0]=true
+keys  key=default:HoldDecltypeDirect@69:59<int>#1 reads-class=DecltypeDirect<int>@68:26 from=primary
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 delegation=base-clause:DecltypeMember@82:26<OpBox>
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 place=written:template@115:1
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 made=spec:84:45-84:50 expr 'value' -> TrueTag::value@45:40 spec=HoldDecltypeMember@84:59 naming=DecltypeMember<OpBox>@82:26
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 root[0]=true
+keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 reads-class=DecltypeMember<OpBox>@82:26 from=primary
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 delegation=base-clause:DecltypeOp@83:26<OpBox>
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 place=written:template@116:1
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 made=spec:85:41-85:46 expr 'value' -> TrueTag::value@45:40 spec=HoldDecltypeOp@85:55 naming=DecltypeOp<OpBox>@83:26
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 root[0]=true
+keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 reads-class=DecltypeOp<OpBox>@83:26 from=primary
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 delegation=base-clause:DecltypeSfinae@73:26<HasTag>
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 place=written:template@113:1
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 made=spec:74:45-74:50 expr 'value' -> TrueTag::value@45:40 spec=HoldDecltypeSfinae@74:59 naming=DecltypeSfinae<HasTag>@73:26
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 root[0]=true
+keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 reads-class=DecltypeSfinae<HasTag>@73:26 from=primary
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=base-clause:DecltypeSfinae@73:26<NoTag>
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 place=written:template@114:1
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 made=spec:74:45-74:50 expr 'value' -> FalseTag::value@46:41 spec=HoldDecltypeSfinae@74:59 naming=DecltypeSfinae<NoTag>@73:26
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 root[0]=false
+keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 reads-class=DecltypeSfinae<NoTag>@73:26 from=primary
 keys  key=default:HoldEmpty@31:54<Empty>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldEmpty@31:54<Empty>#1 delegation=base-clause:EmptyBase@25:26<Empty>
 keys  key=default:HoldEmpty@31:54<Empty>#1 place=written:template@102:1
 keys  key=default:HoldEmpty@31:54<Empty>#1 made=spec:31:40-31:45 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldEmpty@31:54 naming=EmptyBase<Empty>@25:26
 keys  key=default:HoldEmpty@31:54<Empty>#1 root[0]=true
+keys  key=default:HoldEmpty@31:54<Empty>#1 reads-class=EmptyBase<Empty>@25:26 from=primary
 keys  key=default:HoldExpr@35:53<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldExpr@35:53<int>#1 delegation=base-clause:ExprBase@29:26<int>
 keys  key=default:HoldExpr@35:53<int>#1 place=written:template@106:1
 keys  key=default:HoldExpr@35:53<int>#1 made=spec:35:39-35:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldExpr@35:53 naming=ExprBase<int>@29:26
 keys  key=default:HoldExpr@35:53<int>#1 root[0]=true
+keys  key=default:HoldExpr@35:53<int>#1 reads-class=ExprBase<int>@29:26 from=primary
 keys  key=default:HoldFinal@32:54<Final>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldFinal@32:54<Final>#1 delegation=base-clause:FinalBase@26:26<Final>
 keys  key=default:HoldFinal@32:54<Final>#1 place=written:template@103:1
 keys  key=default:HoldFinal@32:54<Final>#1 made=spec:32:40-32:45 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldFinal@32:54 naming=FinalBase<Final>@26:26
 keys  key=default:HoldFinal@32:54<Final>#1 root[0]=true
+keys  key=default:HoldFinal@32:54<Final>#1 reads-class=FinalBase<Final>@26:26 from=primary
 keys  key=default:HoldMember@63:67<int>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:HoldMember@63:67<int>#1 delegation=base-clause:OuterOwner::MemberBase@61:10<int>
 keys  key=default:HoldMember@63:67<int>#1 place=written:template@111:1
 keys  key=default:HoldMember@63:67<int>#1 made=spec:63:41-63:51 nns 'MemberBase' -> OuterOwner<int>::MemberBase@61:10 spec=HoldMember@63:67
 keys  key=default:HoldMember@63:67<int>#1 made=spec:63:53-63:58 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldMember@63:67 naming=OuterOwner<int>::MemberBase@61:10
 keys  key=default:HoldMember@63:67<int>#1 root[0]=true
+keys  key=default:HoldMember@63:67<int>#1 reads-class=OuterOwner<int>::MemberBase@61:10 from=primary
+keys  key=default:HoldMember@63:67<int>#1 reads-class=OuterOwner<int>@60:26 from=primary
 keys  key=default:HoldNestedVal@39:58<Final>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldNestedVal@39:58<Final>#1 delegation=base-clause:NestedValBase@38:26<Final>
 keys  key=default:HoldNestedVal@39:58<Final>#1 place=written:template@107:1
 keys  key=default:HoldNestedVal@39:58<Final>#1 made=spec:39:44-39:49 expr 'value' -> BoolBase<false>::value@16:58 spec=HoldNestedVal@39:58 naming=NestedValBase<Final>@38:26
 keys  key=default:HoldNestedVal@39:58<Final>#1 root[0]=false
+keys  key=default:HoldNestedVal@39:58<Final>#1 reads-class=NestedValBase<Final>@38:26 from=primary
 keys  key=default:HoldPart@57:53<int *>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldPart@57:53<int *>#1 delegation=base-clause:PartBase@55:26<int *>
 keys  key=default:HoldPart@57:53<int *>#1 place=written:template@110:1
 keys  key=default:HoldPart@57:53<int *>#1 made=spec:57:39-57:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldPart@57:53 naming=PartBase<int *>@56:26
 keys  key=default:HoldPart@57:53<int *>#1 root[0]=true
+keys  key=default:HoldPart@57:53<int *>#1 reads-class=PartBase<int *>@56:26 from=partial:<T *>
 keys  key=default:HoldSize@19:53<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldSize@19:53<int>#1 delegation=base-clause:SizeBase@18:26<int>
 keys  key=default:HoldSize@19:53<int>#1 place=written:template@101:1
 keys  key=default:HoldSize@19:53<int>#1 made=spec:19:39-19:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldSize@19:53 naming=SizeBase<int>@18:26
 keys  key=default:HoldSize@19:53<int>#1 root[0]=true
+keys  key=default:HoldSize@19:53<int>#1 reads-class=SizeBase<int>@18:26 from=primary
 keys  key=default:HoldTriv@34:53<Empty>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldTriv@34:53<Empty>#1 delegation=base-clause:TrivBase@28:26<Empty>
 keys  key=default:HoldTriv@34:53<Empty>#1 place=written:template@105:1
 keys  key=default:HoldTriv@34:53<Empty>#1 made=spec:34:39-34:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldTriv@34:53 naming=TrivBase<Empty>@28:26
 keys  key=default:HoldTriv@34:53<Empty>#1 root[0]=true
+keys  key=default:HoldTriv@34:53<Empty>#1 reads-class=TrivBase<Empty>@28:26 from=primary
 keys  key=partial:PartBase@56:26<int *> rows=0 unaccounted=0 cert=1
 keys  key=partial:PartBase@56:26<int *> place=subst:default:HoldPart@57:53<int *>#1
 keys  key=partial:PartBase@56:26<int *> root[0]=int *
+reads-class  in=BoolBase<true>::BoolBase@16:25 part=noexcept class=BoolBase<true>@16:25 from=primary
+reads-class  in=CtorBase<FromInt>@27:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=DecltypeSfinae<HasTag>::DecltypeSfinae@73:26 part=noexcept class=DecltypeSfinae<HasTag>@73:26 from=primary
+reads-class  in=EmptyBase<Empty>@25:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=EmptyBase<Final>@25:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=ExprBase<int>@29:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=FinalBase<Final>@26:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=HoldAdl<adl_ns::S>::HoldAdl@95:58 part=noexcept class=HoldAdl<adl_ns::S>@95:58 from=primary
+reads-class  in=HoldAlias<int>::HoldAlias@48:54 part=noexcept class=HoldAlias<int>@48:54 from=primary
+reads-class  in=HoldChain<int>::HoldChain@52:54 part=noexcept class=HoldChain<int>@52:54 from=primary
+reads-class  in=HoldCtor<FromInt>::HoldCtor@33:53 part=noexcept class=HoldCtor<FromInt>@33:53 from=primary
+reads-class  in=HoldDecltypeDirect<int>::HoldDecltypeDirect@69:59 part=noexcept class=HoldDecltypeDirect<int>@69:59 from=primary
+reads-class  in=HoldDecltypeMember<OpBox>::HoldDecltypeMember@84:59 part=noexcept class=HoldDecltypeMember<OpBox>@84:59 from=primary
+reads-class  in=HoldDecltypeOp<OpBox>::HoldDecltypeOp@85:55 part=noexcept class=HoldDecltypeOp<OpBox>@85:55 from=primary
+reads-class  in=HoldDecltypeSfinae<HasTag>::HoldDecltypeSfinae@74:59 part=noexcept class=HoldDecltypeSfinae<HasTag>@74:59 from=primary
+reads-class  in=HoldDecltypeSfinae<NoTag>::HoldDecltypeSfinae@74:59 part=noexcept class=HoldDecltypeSfinae<NoTag>@74:59 from=primary
+reads-class  in=HoldEmpty<Empty>::HoldEmpty@31:54 part=noexcept class=HoldEmpty<Empty>@31:54 from=primary
+reads-class  in=HoldExpr<int>::HoldExpr@35:53 part=noexcept class=HoldExpr<int>@35:53 from=primary
+reads-class  in=HoldFinal<Final>::HoldFinal@32:54 part=noexcept class=HoldFinal<Final>@32:54 from=primary
+reads-class  in=HoldMember<int>::HoldMember@63:67 part=noexcept class=HoldMember<int>@63:67 from=primary
+reads-class  in=HoldNestedVal<Final>::HoldNestedVal@39:58 part=noexcept class=HoldNestedVal<Final>@39:58 from=primary
+reads-class  in=HoldPart<int *>::HoldPart@57:53 part=noexcept class=HoldPart<int *>@57:53 from=primary
+reads-class  in=HoldSize<int>::HoldSize@19:53 part=noexcept class=HoldSize<int>@19:53 from=primary
+reads-class  in=HoldTriv<Empty>::HoldTriv@34:53 part=noexcept class=HoldTriv<Empty>@34:53 from=primary
+reads-class  in=ImpureAdlBase<adl_ns::S>@94:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=NestedValBase<Final>@38:26 part=declaration class=BoolBase<false>@16:25 from=primary
+reads-class  in=OuterOwner<int>::MemberBase@61:10 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=PartBase<int *>@56:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=PureOuter<int>@51:26 part=declaration class=SizeBase<int>@18:26 from=primary
+reads-class  in=SizeBase<int>::SizeBase@18:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=SizeBase<int>::SizeBase@18:26 part=noexcept class=BoolBase<true>@16:25 from=primary
+reads-class  in=SizeBase<int>::SizeBase@18:26 part=noexcept class=SizeBase<int>@18:26 from=primary
+reads-class  in=SizeBase<int>::~SizeBase@18:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=SizeBase<int>@18:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=TrivBase<Empty>@28:26 part=declaration class=BoolBase<true>@16:25 from=primary
+reads-class  in=ha@108:16 part=declaration class=HoldAlias<int>@48:54 from=primary
+reads-class  in=hc@104:19 part=declaration class=HoldCtor<FromInt>@33:53 from=primary
+reads-class  in=hch@109:16 part=declaration class=HoldChain<int>@52:54 from=primary
+reads-class  in=hdd@112:25 part=declaration class=HoldDecltypeDirect<int>@69:59 from=primary
+reads-class  in=hdm@115:27 part=declaration class=HoldDecltypeMember<OpBox>@84:59 from=primary
+reads-class  in=hdo@116:23 part=declaration class=HoldDecltypeOp<OpBox>@85:55 from=primary
+reads-class  in=hds1@113:28 part=declaration class=HoldDecltypeSfinae<HasTag>@74:59 from=primary
+reads-class  in=hds2@114:27 part=declaration class=HoldDecltypeSfinae<NoTag>@74:59 from=primary
+reads-class  in=he@102:18 part=declaration class=HoldEmpty<Empty>@31:54 from=primary
+reads-class  in=hf@103:18 part=declaration class=HoldFinal<Final>@32:54 from=primary
+reads-class  in=hm@111:17 part=declaration class=HoldMember<int>@63:67 from=primary
+reads-class  in=hnv@107:22 part=declaration class=HoldNestedVal<Final>@39:58 from=primary
+reads-class  in=hp@110:16 part=declaration class=HoldPart<int *>@57:53 from=primary
+reads-class  in=hs@101:15 part=declaration class=HoldSize<int>@19:53 from=primary
+reads-class  in=ht@105:17 part=declaration class=HoldTriv<Empty>@34:53 from=primary
+reads-class  in=hx@106:15 part=declaration class=HoldExpr<int>@35:53 from=primary
+reads-class  in=warm_sfinae@99:24 part=declaration class=DecltypeSfinae<HasTag>@73:26 from=primary
+reads-class  in=warm_size@98:15 part=declaration class=SizeBase<int>@18:26 from=primary

@@ -42,14 +42,27 @@ keys  key=alias:GE@18:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:GE@18:26<int> place=written:template@19:12
 keys  key=alias:GE@18:26<int> root[0]=IC<bool, decltype(lame){}() && sizeof(int)>
 keys  key=alias:GE@18:26<int> unaccounted-misses=1
+keys  key=alias:GE@18:26<int> reads-class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:17:20)@17:20
 keys  key=alias:KD@30:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:KD@30:26<int> place=written:template@31:12
 keys  key=alias:KD@30:26<int> root[0]=IC<bool, D3<>::type{}() && sizeof(int)>
 keys  key=alias:KD@30:26<int> unaccounted-misses=1
+keys  key=alias:KD@30:26<int> reads-class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:28:30)@28:30
 keys  key=alias:KE@21:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:KE@21:26<int> place=written:template@22:12
 keys  key=alias:KE@21:26<int> root[0]=IC<bool, decltype(lamf){}() && sizeof(int)>
 keys  key=alias:KE@21:26<int> unaccounted-misses=1
+keys  key=alias:KE@21:26<int> reads-class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:20:20)@20:20
+reads-class  in=(lambda)::(lambda)@17:20 part=noexcept class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:17:20)@17:20
+reads-class  in=(lambda)::(lambda)@20:20 part=noexcept class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:20:20)@20:20
+reads-class  in=(lambda)::(lambda)@28:30 part=noexcept class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:28:30)@28:30
+reads-class  in=(lambda)::~(lambda)@17:20 part=noexcept class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:17:20)@17:20
+reads-class  in=(lambda)::~(lambda)@20:20 part=noexcept class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:20:20)@20:20
+reads-class  in=GE@18:26 part=declaration class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:17:20)@17:20
+reads-class  in=KE@21:26 part=declaration class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:20:20)@20:20
+reads-class  in=lame@17:13 part=declaration class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:17:20)@17:20
+reads-class  in=lame@17:13 part=declaration class=W<long>@15:27 from=primary
+reads-class  in=lamf@20:13 part=declaration class=(lambda at extent-namespace-generic-lambdas-cxx23.cpp:20:20)@20:20
 token-less  18:62  builtin-conversion -> (builtin) in=GE@18:26 how=builtin
 token-less  21:62  builtin-conversion -> (builtin) in=KE@21:26 how=builtin
 token-less  30:58  builtin-conversion -> (builtin) in=KD@30:26 how=builtin

@@ -280,3 +280,25 @@ keys  key=sat:HasVary@45:33<void (*)(int, double)> rows=0 unaccounted=0 cert=1
 keys  key=sat:HasVary@45:33<void (*)(int, double)> delegation=default:Vary@44:48<void (*)(int, double)>#1
 keys  key=sat:HasVary@45:33<void (*)(int, double)> place=written:concept@47:15
 keys  key=sat:HasVary@45:33<void (*)(int, double)> root[0]=requires { }
+reads-class  in=C<&MemberDep<char>::sm>::C@16:42 part=noexcept class=C<&MemberDep<char>::sm>@16:42 from=primary
+reads-class  in=C<&m>::C@16:42 part=noexcept class=C<&m>@16:42 from=primary
+reads-class  in=CD<>::CD@17:51 part=noexcept class=CD<>@17:51 from=primary
+reads-class  in=CD_dep_expr<int>::CD_dep_expr@51:59 part=noexcept class=CD_dep_expr<int>@51:59 from=primary
+reads-class  in=CP<&m, &m>::CP@20:46 part=noexcept class=CP<&m, &m>@20:46 from=primary
+reads-class  in=CrossDepReach<char>::X@128:9 part=declaration class=MemberDep<char>@120:30 from=primary
+reads-class  in=CrossDepReach<char>::XA@130:9 part=declaration class=MemberDep<char>@120:30 from=primary
+reads-class  in=CrossOuter<char>::In<>::In@115:53 part=noexcept class=CrossOuter<char>::In<>@115:53 from=primary
+reads-class  in=CrossReach<char>::X@118:9 part=declaration class=CrossOuter<char>@114:30 from=primary
+reads-class  in=M::M@30:8 part=noexcept class=M@30:8
+reads-class  in=MemberDep<char>::In<>::In@125:54 part=noexcept class=MemberDep<char>::In<>@125:54 from=primary
+reads-class  in=MemberTmpl<int>::In<>::In@108:53 part=noexcept class=MemberTmpl<int>::In<>@108:53 from=primary
+reads-class  in=MemberTmplKeep<int>::In<>::In@112:45 part=noexcept class=MemberTmplKeep<int>::In<>@112:45 from=primary
+reads-class  in=PlainOverloadDefault<void (*)(double)>::PlainOverloadDefault@140:49 part=noexcept class=PlainOverloadDefault<void (*)(double)>@140:49 from=primary
+reads-class  in=PlainOverloadDefault<void (*)(int)>::PlainOverloadDefault@140:49 part=noexcept class=PlainOverloadDefault<void (*)(int)>@140:49 from=primary
+reads-class  in=SingleTidDefault<void (*)(int)>::SingleTidDefault@139:55 part=noexcept class=SingleTidDefault<void (*)(int)>@139:55 from=primary
+reads-class  in=Vary<void (*)(int)>::Vary@44:48 part=noexcept class=Vary<void (*)(int)>@44:48 from=primary
+reads-class  in=Vary<void (*)(int, double)>::Vary@44:48 part=noexcept class=Vary<void (*)(int, double)>@44:48 from=primary
+reads-class  in=VaryU<void (*)(int)>::VaryU@62:49 part=noexcept class=VaryU<void (*)(int)>@62:49 from=primary
+reads-class  in=VaryU<void (*)(int, double)>::VaryU@62:49 part=noexcept class=VaryU<void (*)(int, double)>@62:49 from=primary
+reads-class  in=kmd<&M::mf>@35:57 part=declaration class=M@30:8
+reads-class  in=kmd@35:57 part=declaration class=M@30:8

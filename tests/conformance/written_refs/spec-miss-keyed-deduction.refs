@@ -15,3 +15,4 @@ spec-miss  9:67 spec=k@9:23 frame=instantiation
 11:12-11:13  member  'm' -> S::X::m@8:27 spec=k<S>@9:23
 13:11-13:12  type  'S' -> S@8:8 in=r@13:5 routes=ord(::->S@8:8)
 13:9-13:10  expr  'k' -> k<S>@9:23 found=k@9:23 in=r@13:5 adl-ns= routes=ord(::->k@9:23)
+reads-class  in=k<S>@9:23 part=declaration class=(lambda at spec-miss-keyed-deduction.cpp:9:34)@9:34

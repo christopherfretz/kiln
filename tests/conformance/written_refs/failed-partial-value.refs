@@ -51,6 +51,7 @@ keys  key=sat:FromConstraint@23:27<n::X> delegation=partial:C@19:8<n::X, void>
 keys  key=sat:FromConstraint@23:27<n::X> place=written:concept@27:61
 keys  key=sat:FromConstraint@23:27<n::X> made=spec:23:50-23:58 expr 'selected' -> C<n::X>::selected@17:66 spec=FromConstraint@23:27
 keys  key=sat:FromConstraint@23:27<n::X> root[0]=C<n::X>::selected
+keys  key=sat:FromConstraint@23:27<n::X> reads-class=C<n::X>@17:40 from=primary
 keys  key=sat:FromValue@21:27<n::X> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:FromValue@21:27<n::X> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:FromValue@21:27<n::X> delegation=partial:result@15:34<n::X, void>

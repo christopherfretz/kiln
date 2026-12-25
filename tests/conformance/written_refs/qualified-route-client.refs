@@ -48,3 +48,5 @@ keys  key=partial:C@36:26<long, void> place=written:template@40:1
 keys  key=partial:C@36:26<long, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:C@36:26<long, void> root[0]=long
 keys  key=partial:C@36:26<long, void> root[1]=decltype(void(legacy::select(long{})))
+reads-class  in=i@39:8 part=declaration class=C<int>@36:26 from=partial:<T, decltype(void(legacy::select(T{})))>
+reads-class  in=j@40:9 part=declaration class=C<long>@36:26 from=partial:<T, decltype(void(legacy::select(T{})))>

@@ -754,12 +754,14 @@ keys  key=alias:OkAl@178:26<S> made=spec:178:46-178:48 expr 'dv' -> dv<S *>@10:2
 keys  key=alias:OkAl@178:26<S> made=spec:178:55-178:57 operator '->' -> (builtin) spec=OkAl@178:26 how=builtin routes=none
 keys  key=alias:OkAl@178:26<S> root[0]=B<requires { }>
 keys  key=alias:OkAl@178:26<S> unaccounted-misses=1
+keys  key=alias:OkAl@178:26<S> reads-class=S@12:8
 keys  key=alias:OkAlStar@179:26<S> rows=3 unaccounted=1 cert=0
 keys  key=alias:OkAlStar@179:26<S> place=written:template@181:1
 keys  key=alias:OkAlStar@179:26<S> made=spec:179:51-179:52 operator '*' -> (builtin) spec=OkAlStar@179:26 how=builtin routes=none
 keys  key=alias:OkAlStar@179:26<S> made=spec:179:52-179:54 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=OkAlStar@179:26 adl-ns= routes=ord(::->dv@10:24)
 keys  key=alias:OkAlStar@179:26<S> root[0]=B<requires { }>
 keys  key=alias:OkAlStar@179:26<S> unaccounted-misses=1
+keys  key=alias:OkAlStar@179:26<S> reads-class=S@12:8
 keys  key=base-clause:E@166:30<pack<>...> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:E@166:30<pack<>...> place=subst:sat:E<pack<>...>::h@168:73<E<pack<>...> *>
 keys  key=base-clause:E@166:30<pack<>...> place=subst:sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>>
@@ -773,10 +775,12 @@ keys  key=base-clause:OkBase@186:27<S> rows=3 unaccounted=1 cert=0
 keys  key=base-clause:OkBase@186:27<S> place=written:template@188:1
 keys  key=base-clause:OkBase@186:27<S> root[0]=B<requires { }>
 keys  key=base-clause:OkBase@186:27<S> unaccounted-misses=1
+keys  key=base-clause:OkBase@186:27<S> reads-class=S@12:8
 keys  key=base-clause:OkBaseStar@187:27<S> rows=3 unaccounted=1 cert=0
 keys  key=base-clause:OkBaseStar@187:27<S> place=written:template@189:1
 keys  key=base-clause:OkBaseStar@187:27<S> root[0]=B<requires { }>
 keys  key=base-clause:OkBaseStar@187:27<S> unaccounted-misses=1
+keys  key=base-clause:OkBaseStar@187:27<S> reads-class=S@12:8
 keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 skipped-reason=unknown:1
@@ -798,12 +802,14 @@ keys  key=default:OkDflt@182:67<S>#1 made=spec:182:40-182:42 expr 'dv' -> dv<S *
 keys  key=default:OkDflt@182:67<S>#1 made=spec:182:49-182:51 operator '->' -> (builtin) spec=OkDflt@182:67 how=builtin routes=none
 keys  key=default:OkDflt@182:67<S>#1 root[0]=false
 keys  key=default:OkDflt@182:67<S>#1 unaccounted-misses=1
+keys  key=default:OkDflt@182:67<S>#1 reads-class=S@12:8
 keys  key=default:OkDfltStar@183:69<S>#1 rows=3 unaccounted=1 cert=0
 keys  key=default:OkDfltStar@183:69<S>#1 place=written:template@185:1
 keys  key=default:OkDfltStar@183:69<S>#1 made=spec:183:41-183:42 operator '*' -> (builtin) spec=OkDfltStar@183:69 how=builtin routes=none
 keys  key=default:OkDfltStar@183:69<S>#1 made=spec:183:42-183:44 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=OkDfltStar@183:69 adl-ns= routes=ord(::->dv@10:24)
 keys  key=default:OkDfltStar@183:69<S>#1 root[0]=false
 keys  key=default:OkDfltStar@183:69<S>#1 unaccounted-misses=1
+keys  key=default:OkDfltStar@183:69<S>#1 reads-class=S@12:8
 keys  key=nttp-type:Nttp@102:56<No>#1 rows=3 unaccounted=1 failed cert=0
 keys  key=nttp-type:Nttp@102:56<No>#1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=nttp-type:Nttp@102:56<No>#1 skipped-reason=unknown:1
@@ -830,6 +836,8 @@ keys  key=partial:Arrow@28:27<Inc, void> place=written:nns@33:16
 keys  key=partial:Arrow@28:27<Inc, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Arrow@28:27<Inc, void> root[0]=Inc
 keys  key=partial:Arrow@28:27<Inc, void> root[1]=failed
+keys  key=partial:Arrow@28:27<Inc, void> reads-class=Inc@14:8
+keys  key=partial:Arrow@28:27<Inc, void> miss-at=28:27 reason=miss-in-class
 keys  key=partial:Arrow@28:27<No, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Arrow@28:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Arrow@28:27<No, void> skipped-reason=unknown:1
@@ -853,6 +861,7 @@ keys  key=partial:Arrow@28:27<S, void> place=written:nns@29:15
 keys  key=partial:Arrow@28:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Arrow@28:27<S, void> root[0]=S
 keys  key=partial:Arrow@28:27<S, void> root[1]=void_t<decltype(dv<S *>()->size)>
+keys  key=partial:Arrow@28:27<S, void> reads-class=S@12:8
 keys  key=partial:Arrow@28:27<int, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Arrow@28:27<int, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Arrow@28:27<int, void> skipped-reason=unknown:1
@@ -885,6 +894,7 @@ keys  key=partial:Call@60:27<S, void> place=written:nns@61:15
 keys  key=partial:Call@60:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Call@60:27<S, void> root[0]=S
 keys  key=partial:Call@60:27<S, void> root[1]=void_t<decltype(dv<S *>()->f())>
+keys  key=partial:Call@60:27<S, void> reads-class=S@12:8
 keys  key=partial:Conv@72:27<No, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Conv@72:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Conv@72:27<No, void> skipped-reason=unknown:1
@@ -899,6 +909,7 @@ keys  key=partial:Conv@72:27<S, void> place=written:nns@73:15
 keys  key=partial:Conv@72:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Conv@72:27<S, void> root[0]=S
 keys  key=partial:Conv@72:27<S, void> root[1]=void_t<decltype(dv<S *>()->operator int())>
+keys  key=partial:Conv@72:27<S, void> reads-class=S@12:8
 keys  key=partial:Dtor@76:27<No, void> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:Dtor@76:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Dtor@76:27<No, void> skipped-reason=unknown:1
@@ -913,6 +924,7 @@ keys  key=partial:Dtor@76:27<S, void> place=written:nns@77:15
 keys  key=partial:Dtor@76:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Dtor@76:27<S, void> root[0]=S
 keys  key=partial:Dtor@76:27<S, void> root[1]=void_t<decltype(dv<S *>()->~S())>
+keys  key=partial:Dtor@76:27<S, void> reads-class=S@12:8
 keys  key=partial:Dtor@76:27<int, void> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:Dtor@76:27<int, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Dtor@76:27<int, void> skipped-reason=unknown:1
@@ -1013,6 +1025,7 @@ keys  key=partial:Obj@42:27<S *, void> place=written:nns@43:15
 keys  key=partial:Obj@42:27<S *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<S *, void> root[0]=S *
 keys  key=partial:Obj@42:27<S *, void> root[1]=void_t<decltype(dv<S *&>()->size)>
+keys  key=partial:Obj@42:27<S *, void> reads-class=S@12:8
 keys  key=partial:Obj@42:27<S, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Obj@42:27<S, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Obj@42:27<S, void> skipped-reason=unknown:1
@@ -1022,11 +1035,13 @@ keys  key=partial:Obj@42:27<S, void> place=written:nns@50:16
 keys  key=partial:Obj@42:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<S, void> root[0]=S
 keys  key=partial:Obj@42:27<S, void> root[1]=failed
+keys  key=partial:Obj@42:27<S, void> reads-class=S@12:8
 keys  key=partial:Obj@42:27<S[2], void> rows=3 unaccounted=0 cert=1
 keys  key=partial:Obj@42:27<S[2], void> place=written:nns@44:15
 keys  key=partial:Obj@42:27<S[2], void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<S[2], void> root[0]=S[2]
 keys  key=partial:Obj@42:27<S[2], void> root[1]=void_t<decltype(dv<S &[2]>()->size)>
+keys  key=partial:Obj@42:27<S[2], void> reads-class=S@12:8
 keys  key=partial:Obj@42:27<ToInt, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Obj@42:27<ToInt, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Obj@42:27<ToInt, void> skipped-reason=unknown:1
@@ -1050,6 +1065,7 @@ keys  key=partial:Obj@42:27<ToS, void> place=written:nns@45:15
 keys  key=partial:Obj@42:27<ToS, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Obj@42:27<ToS, void> root[0]=ToS
 keys  key=partial:Obj@42:27<ToS, void> root[1]=void_t<decltype(dv<ToS &>()->->size)>
+keys  key=partial:Obj@42:27<ToS, void> reads-class=S@12:8
 keys  key=partial:Obj@42:27<int, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Obj@42:27<int, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Obj@42:27<int, void> skipped-reason=unknown:1
@@ -1103,6 +1119,7 @@ keys  key=partial:ParamType@112:56<S, 1> place=unplaced reason=unrecorded-select
 keys  key=partial:ParamType@112:56<S, 1> root[0]=S
 keys  key=partial:ParamType@112:56<S, 1> root[1]=1
 keys  key=partial:ParamType@112:56<S, 1> root[2]=decltype(dv<S *>()->size)
+keys  key=partial:ParamType@112:56<S, 1> reads-class=S@12:8
 keys  key=partial:Qual@68:27<No, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Qual@68:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Qual@68:27<No, void> skipped-reason=unknown:1
@@ -1117,12 +1134,14 @@ keys  key=partial:Qual@68:27<S, void> place=written:nns@69:15
 keys  key=partial:Qual@68:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Qual@68:27<S, void> root[0]=S
 keys  key=partial:Qual@68:27<S, void> root[1]=void_t<decltype(dv<S *>()->size)>
+keys  key=partial:Qual@68:27<S, void> reads-class=S@12:8
 keys  key=partial:Req@125:27<S, false> rows=3 unaccounted=1 cert=0
 keys  key=partial:Req@125:27<S, false> place=written:nns@126:15
 keys  key=partial:Req@125:27<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:Req@125:27<S, false> root[0]=S
 keys  key=partial:Req@125:27<S, false> root[1]=requires { }
 keys  key=partial:Req@125:27<S, false> unaccounted-misses=1
+keys  key=partial:Req@125:27<S, false> reads-class=S@12:8
 keys  key=partial:Req@125:27<S, true> rows=3 unaccounted=2 failed cert=0
 keys  key=partial:Req@125:27<S, true> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:Req@125:27<S, true> skipped-reason=unknown:1
@@ -1133,12 +1152,14 @@ keys  key=partial:Req@125:27<S, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:Req@125:27<S, true> root[0]=S
 keys  key=partial:Req@125:27<S, true> root[1]=requires { }
 keys  key=partial:Req@125:27<S, true> unaccounted-misses=1
+keys  key=partial:Req@125:27<S, true> reads-class=S@12:8
 keys  key=partial:ReqStar@129:27<S, false> rows=3 unaccounted=1 cert=0
 keys  key=partial:ReqStar@129:27<S, false> place=written:nns@130:15
 keys  key=partial:ReqStar@129:27<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:ReqStar@129:27<S, false> root[0]=S
 keys  key=partial:ReqStar@129:27<S, false> root[1]=requires { }
 keys  key=partial:ReqStar@129:27<S, false> unaccounted-misses=1
+keys  key=partial:ReqStar@129:27<S, false> reads-class=S@12:8
 keys  key=partial:Star@37:27<No, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:Star@37:27<No, void> fail=sema_no_member at=37:64
 keys  key=partial:Star@37:27<No, void> place=written:nns@39:16
@@ -1150,6 +1171,7 @@ keys  key=partial:Star@37:27<S, void> place=written:nns@38:15
 keys  key=partial:Star@37:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Star@37:27<S, void> root[0]=S
 keys  key=partial:Star@37:27<S, void> root[1]=void_t<decltype((*dv<S *>()).size)>
+keys  key=partial:Star@37:27<S, void> reads-class=S@12:8
 keys  key=partial:Star@37:27<int, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:Star@37:27<int, void> fail=sema_member_reference_struct_union at=37:64
 keys  key=partial:Star@37:27<int, void> place=written:nns@40:16
@@ -1170,6 +1192,7 @@ keys  key=partial:Sum@88:27<S *, void> place=written:nns@89:15
 keys  key=partial:Sum@88:27<S *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Sum@88:27<S *, void> root[0]=S *
 keys  key=partial:Sum@88:27<S *, void> root[1]=void_t<decltype((dv<S *&>() + 1)->size)>
+keys  key=partial:Sum@88:27<S *, void> reads-class=S@12:8
 keys  key=partial:Sum@88:27<int, void> rows=4 unaccounted=1 failed cert=0
 keys  key=partial:Sum@88:27<int, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Sum@88:27<int, void> skipped-reason=unknown:1
@@ -1193,6 +1216,7 @@ keys  key=partial:Templ@64:27<S, void> place=written:nns@65:15
 keys  key=partial:Templ@64:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Templ@64:27<S, void> root[0]=S
 keys  key=partial:Templ@64:27<S, void> root[1]=void_t<decltype(dv<S *>()->g<int>())>
+keys  key=partial:Templ@64:27<S, void> reads-class=S@12:8
 keys  key=partial:Two@84:27<No, void> rows=3 unaccounted=3 failed cert=0
 keys  key=partial:Two@84:27<No, void> skipped=3 unrecorded=0 text-only=1 through=0
 keys  key=partial:Two@84:27<No, void> skipped-reason=unknown:3
@@ -1212,6 +1236,7 @@ keys  key=partial:Two@84:27<S, void> place=written:nns@85:15
 keys  key=partial:Two@84:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Two@84:27<S, void> root[0]=S
 keys  key=partial:Two@84:27<S, void> root[1]=void_t<decltype(dv<S *>()->next->size + 1)>
+keys  key=partial:Two@84:27<S, void> reads-class=S@12:8
 keys  key=partial:ViaAlias@96:27<No, void> rows=0 unaccounted=0 failed cert=0
 keys  key=partial:ViaAlias@96:27<No, void> skipped=0 unrecorded=0 text-only=1 through=1
 keys  key=partial:ViaAlias@96:27<No, void> fail=child child=alias:Al@94:26<No>
@@ -1243,6 +1268,7 @@ keys  key=sat:D<Mid>::h@152:70<D<Mid> *> made=spec:152:42-152:44 expr 'dv' -> dv
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> discarded-only=candidate:D<Mid>::h(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->D<type-parameter-0-0>::m; })@152:70 for=written:expr@159:54@159:46
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> root[0]=requires { }
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> unaccounted-silent=152:49 operator '->'
+keys  key=sat:D<Mid>::h@152:70<D<Mid> *> reads-class=D<Mid>@151:27 from=primary
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> place=written:expr@160:54
@@ -1250,6 +1276,7 @@ keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> made=spec:152:42-152:44 expr 'dv' ->
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> discarded-only=candidate:D<Mid>::h(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->D<type-parameter-0-0>::m; })@152:70 for=written:expr@160:54@160:46
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> root[0]=requires { }
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> unaccounted-silent=152:49 operator '->'
+keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> reads-class=D<Mid>@151:27 from=primary
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> place=written:expr@161:55
@@ -1257,6 +1284,7 @@ keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> made=spec:154:42-154:44 expr 'dv' ->
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> discarded-only=candidate:D<Mid>::i(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->D<type-parameter-0-0>::n(); })@154:72 for=written:expr@161:55@161:47
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> root[0]=requires { }
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> unaccounted-silent=154:49 operator '->'
+keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> reads-class=D<Mid>@151:27 from=primary
 keys  key=sat:D<Other>::h@152:70<D<Other> *> rows=4 unaccounted=0 cert=1
 keys  key=sat:D<Other>::h@152:70<D<Other> *> place=written:expr@157:53
 keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:42-152:44 expr 'dv' -> dv<D<Other> *>@10:24 found=dv@10:24 spec=D<Other>::h@152:70 adl-ns= routes=ord(::->dv@10:24)
@@ -1264,6 +1292,7 @@ keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:49-152:51 operator '-
 keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:51-152:52 nns 'D' -> D@151:27 spec=D<Other>::h@152:70
 keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:54-152:55 member 'm' -> Top::m@147:18 spec=D<Other>::h@152:70 naming=D<Other>@151:27
 keys  key=sat:D<Other>::h@152:70<D<Other> *> root[0]=requires { }
+keys  key=sat:D<Other>::h@152:70<D<Other> *> reads-class=D<Other>@151:27 from=primary
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> rows=4 unaccounted=0 cert=1
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> place=written:expr@158:53
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> made=spec:152:42-152:44 expr 'dv' -> dv<Ptr<D<Other>>>@10:24 found=dv@10:24 spec=D<Other>::h@152:70 adl-ns= routes=ord(::->dv@10:24)
@@ -1271,18 +1300,23 @@ keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> made=spec:152:49-152:51 operator
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> made=spec:152:51-152:52 nns 'D' -> D@151:27 spec=D<Other>::h@152:70
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> made=spec:152:54-152:55 member 'm' -> Top::m@147:18 spec=D<Other>::h@152:70 naming=D<Other>@151:27
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> root[0]=requires { }
+keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> reads-class=D<Other>@151:27 from=primary
+keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> reads-class=Ptr<D<Other>>@150:27 from=primary
 keys  key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> rows=4 unaccounted=0 unsatisfied cert=1
 keys  key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> place=written:expr@172:27
 keys  key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> made=spec:168:42-168:44 expr 'dv' -> dv<E<> *>@10:24 found=dv@10:24 spec=E<>::h@168:73 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> made=spec:168:49-168:51 operator '->' -> (builtin) spec=E<>::h@168:73 how=builtin routes=none
 keys  key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> discarded-only=candidate:E<pack<>...>::h(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->E<type-parameter-0-0[pack]...>::f(1); })@168:73 for=written:expr@172:27@172:22
 keys  key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> root[0]=requires { }
+keys  key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> reads-class=E<>@166:30 from=primary
 keys  key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> rows=4 unaccounted=0 unsatisfied cert=1
 keys  key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> place=written:expr@173:27
 keys  key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> made=spec:168:42-168:44 expr 'dv' -> dv<Ptr<E<>>>@10:24 found=dv@10:24 spec=E<>::h@168:73 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> made=spec:168:49-168:51 operator '->' -> Ptr<E<>>::operator->@150:36 spec=E<>::h@168:73 how=member routes=none search=operator->:member
 keys  key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> discarded-only=candidate:E<pack<>...>::h(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->E<type-parameter-0-0[pack]...>::f(1); })@168:73 for=written:expr@173:27@173:22
 keys  key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> root[0]=requires { }
+keys  key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> reads-class=E<>@166:30 from=primary
+keys  key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> reads-class=Ptr<E<>>@150:27 from=primary
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> rows=4 unaccounted=0 cert=1
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> delegation=base-clause:E@166:30<pack<F>...>
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> place=written:expr@171:28
@@ -1291,6 +1325,7 @@ keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> made=spec:168:49-168:51 o
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> made=spec:168:51-168:52 nns 'E' -> E@166:30 spec=E<F>::h@168:73
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> made=spec:168:54-168:55 member 'f' -> F::f@165:17 found=E<F>::f@167:12 spec=E<F>::h@168:73 naming=E<F>@166:30 routes=member(E<F>@166:30->E<F>::f@167:12)
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> root[0]=requires { }
+keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> reads-class=E<F>@166:30 from=primary
 keys  key=sat:Has@109:28<No> rows=3 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Has@109:28<No> place=written:concept@110:16
 keys  key=sat:Has@109:28<No> made=spec:109:45-109:47 expr 'dv' -> dv<No *>@10:24 found=dv@10:24 spec=Has@109:28 adl-ns= routes=ord(::->dv@10:24)
@@ -1301,11 +1336,53 @@ keys  key=sat:Lacks@190:28<S> place=written:concept@192:15
 keys  key=sat:Lacks@190:28<S> made=spec:190:48-190:50 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=Lacks@190:28 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:Lacks@190:28<S> made=spec:190:57-190:59 operator '->' -> (builtin) spec=Lacks@190:28 how=builtin routes=none
 keys  key=sat:Lacks@190:28<S> root[0]=!requires { }
+keys  key=sat:Lacks@190:28<S> reads-class=S@12:8
 keys  key=sat:LacksStar@191:28<S> rows=3 unaccounted=0 cert=1
 keys  key=sat:LacksStar@191:28<S> place=written:concept@192:27
 keys  key=sat:LacksStar@191:28<S> made=spec:191:53-191:54 operator '*' -> (builtin) spec=LacksStar@191:28 how=builtin routes=none
 keys  key=sat:LacksStar@191:28<S> made=spec:191:54-191:56 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=LacksStar@191:28 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:LacksStar@191:28<S> root[0]=!requires { }
+keys  key=sat:LacksStar@191:28<S> reads-class=S@12:8
+reads-class  in=Arrow<Inc>@27:41 part=declaration class=Inc@14:8
+reads-class  in=Arrow<S>@28:27 part=declaration class=S@12:8
+reads-class  in=B<false>::B@177:24 part=noexcept class=B<false>@177:24 from=primary
+reads-class  in=Call<S>@60:27 part=declaration class=S@12:8
+reads-class  in=Conv<S>@72:27 part=declaration class=S@12:8
+reads-class  in=Dtor<S>@76:27 part=declaration class=S@12:8
+reads-class  in=LateArg@135:27 part=declaration class=S@12:8
+reads-class  in=LateQual@138:27 part=declaration class=S@12:8
+reads-class  in=Obj<S *>@42:27 part=declaration class=S@12:8
+reads-class  in=Obj<S>@41:41 part=declaration class=S@12:8
+reads-class  in=Obj<S[2]>@42:27 part=declaration class=S@12:8
+reads-class  in=Obj<ToS>@42:27 part=declaration class=S@12:8
+reads-class  in=OkBase<S>::OkBase@186:27 part=declaration class=B<false>@177:24 from=primary
+reads-class  in=OkBase<S>::OkBase@186:27 part=noexcept class=B<false>@177:24 from=primary
+reads-class  in=OkBase<S>::OkBase@186:27 part=noexcept class=OkBase<S>@186:27 from=primary
+reads-class  in=OkBase<S>::~OkBase@186:27 part=declaration class=B<false>@177:24 from=primary
+reads-class  in=OkBase<S>@186:27 part=declaration class=B<false>@177:24 from=primary
+reads-class  in=OkBaseStar<S>::OkBaseStar@187:27 part=declaration class=B<false>@177:24 from=primary
+reads-class  in=OkBaseStar<S>::OkBaseStar@187:27 part=noexcept class=B<false>@177:24 from=primary
+reads-class  in=OkBaseStar<S>::OkBaseStar@187:27 part=noexcept class=OkBaseStar<S>@187:27 from=primary
+reads-class  in=OkBaseStar<S>::~OkBaseStar@187:27 part=declaration class=B<false>@177:24 from=primary
+reads-class  in=OkBaseStar<S>@187:27 part=declaration class=B<false>@177:24 from=primary
+reads-class  in=OkDflt<S>::OkDflt@182:67 part=noexcept class=OkDflt<S>@182:67 from=primary
+reads-class  in=OkDfltStar<S>::OkDfltStar@183:69 part=noexcept class=OkDfltStar<S>@183:69 from=primary
+reads-class  in=ParamType<S, 1>@112:56 part=declaration class=S@12:8
+reads-class  in=Qual<S>@68:27 part=declaration class=S@12:8
+reads-class  in=Req<S, false>@125:27 part=declaration class=S@12:8
+reads-class  in=Req<S, true>@124:33 part=declaration class=S@12:8
+reads-class  in=ReqStar<S, false>@129:27 part=declaration class=S@12:8
+reads-class  in=S::~S@12:8 part=noexcept class=S@12:8
+reads-class  in=Star<S>@37:27 part=declaration class=S@12:8
+reads-class  in=Sum<S *>@88:27 part=declaration class=S@12:8
+reads-class  in=Templ<S>@64:27 part=declaration class=S@12:8
+reads-class  in=Two<S>@84:27 part=declaration class=S@12:8
+reads-class  in=ok_base@188:11 part=declaration class=OkBase<S>@186:27 from=primary
+reads-class  in=ok_base_star@189:15 part=declaration class=OkBaseStar<S>@187:27 from=primary
+reads-class  in=ok_body<S>@193:35 part=body class=S@12:8
+reads-class  in=ok_body_star<S>@194:35 part=body class=S@12:8
+reads-class  in=same_obj@158:25 part=declaration class=D<Other>@151:27 from=primary
+reads-class  in=same_ptr@157:25 part=declaration class=D<Other>@151:27 from=primary
 token-less  108:36  builtin-conversion -> (builtin) in=static_assert@108:1 how=builtin
 token-less  171:45  builtin-conversion -> (builtin) in=static_assert@171:1 how=builtin
 token-less  172:43  builtin-conversion -> (builtin) in=static_assert@172:1 how=builtin

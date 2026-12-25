@@ -136,6 +136,7 @@ keys  key=default:Impl@56:58<int, void>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:Impl@56:58<int, void>#2 place=written:template@57:22
 keys  key=default:Impl@56:58<int, void>#2 made=spec:56:44-56:49 expr 'value' -> Flag<void>::value@55:54 spec=Impl@56:58
 keys  key=default:Impl@56:58<int, void>#2 root[0]=true
+keys  key=default:Impl@56:58<int, void>#2 reads-class=Flag<void>@55:19 from=explicit
 keys  key=default:Late@30:51<Bound>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:Late@30:51<Bound>#1 place=written:template@31:19
 keys  key=default:Late@30:51<Bound>#1 place=written:template@33:23

@@ -118,12 +118,14 @@ keys  key=alias:AP@40:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:AP@40:26<int> delegation=partial:vp@39:35<int, void>
 keys  key=alias:AP@40:26<int> place=written:nns@48:15
 keys  key=alias:AP@40:26<int> root[0]=IC<bool, vp>
+keys  key=alias:AP@40:26<int> reads-class=EI<true, void>@23:27 from=partial:<true, T>
 keys  key=alias:AP@40:26<short> rows=0 unaccounted=1 cert=0
 keys  key=alias:AP@40:26<short> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:AP@40:26<short> delegation=partial:vp@39:35<short, void>
 keys  key=alias:AP@40:26<short> place=written:nns@48:34
 keys  key=alias:AP@40:26<short> root[0]=IC<bool, vp>
 keys  key=alias:AP@40:26<short> unaccounted-misses=1
+keys  key=alias:AP@40:26<short> reads-class=EI<false, void>@22:35 from=primary
 keys  key=base-clause:Bc@29:27<int> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:Bc@29:27<int> delegation=partial:vs@26:35<int, void>
 keys  key=base-clause:Bc@29:27<int> place=written:nns@45:15
@@ -150,23 +152,27 @@ keys  key=default:DP@41:43<int>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:DP@41:43<int>#1 delegation=partial:vp@39:35<int, void>
 keys  key=default:DP@41:43<int>#1 place=written:nns@48:54
 keys  key=default:DP@41:43<int>#1 root[0]=true
+keys  key=default:DP@41:43<int>#1 reads-class=EI<true, void>@23:27 from=partial:<true, T>
 keys  key=default:DP@41:43<short>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:DP@41:43<short>#1 skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=default:DP@41:43<short>#1 delegation=partial:vp@39:35<short, void>
 keys  key=default:DP@41:43<short>#1 place=written:nns@48:73
 keys  key=default:DP@41:43<short>#1 root[0]=false
 keys  key=default:DP@41:43<short>#1 unaccounted-misses=1
+keys  key=default:DP@41:43<short>#1 reads-class=EI<false, void>@22:35 from=primary
 keys  key=nttp-type:N@33:63<int>#1 rows=0 unaccounted=1 cert=0
 keys  key=nttp-type:N@33:63<int>#1 delegation=partial:vs@26:35<int, void>
 keys  key=nttp-type:N@33:63<int>#1 place=written:nns@47:15
 keys  key=nttp-type:N@33:63<int>#1 root[0]=decltype(IC<bool, vs<int>>{})
 keys  key=nttp-type:N@33:63<int>#1 unaccounted-misses=1
+keys  key=nttp-type:N@33:63<int>#1 reads-class=IC<bool, true>@14:32 from=primary
 keys  key=nttp-type:N@33:63<long>#1 rows=0 unaccounted=1 cert=0
 keys  key=nttp-type:N@33:63<long>#1 skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=nttp-type:N@33:63<long>#1 delegation=partial:vs@26:35<long, void>
 keys  key=nttp-type:N@33:63<long>#1 place=written:nns@47:33
 keys  key=nttp-type:N@33:63<long>#1 root[0]=decltype(IC<bool, vs<long>>{})
 keys  key=nttp-type:N@33:63<long>#1 unaccounted-misses=1
+keys  key=nttp-type:N@33:63<long>#1 reads-class=IC<bool, false>@14:32 from=primary
 keys  key=partial:EI@23:27<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@23:27<true, void> place=subst:partial:P@32:27<int, void>
 keys  key=partial:EI@23:27<true, void> place=subst:partial:vp@39:35<int, void>
@@ -180,6 +186,7 @@ keys  key=partial:P@32:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@32:27<int, void> root[0]=int
 keys  key=partial:P@32:27<int, void> root[1]=typename EI<vs, void>::type
 keys  key=partial:P@32:27<int, void> unaccounted-misses=1
+keys  key=partial:P@32:27<int, void> reads-class=EI<true, void>@23:27 from=partial:<true, T>
 keys  key=partial:P@32:27<long, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:P@32:27<long, void> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=partial:P@32:27<long, void> fail=sema_typename_nested_not_found at=32:58
@@ -189,12 +196,14 @@ keys  key=partial:P@32:27<long, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@32:27<long, void> root[0]=long
 keys  key=partial:P@32:27<long, void> root[1]=failed
 keys  key=partial:P@32:27<long, void> unaccounted-misses=1
+keys  key=partial:P@32:27<long, void> reads-class=EI<false, void>@22:35 from=primary
 keys  key=partial:vp@39:35<int, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:vp@39:35<int, void> place=subst:alias:AP@40:26<int>
 keys  key=partial:vp@39:35<int, void> place=subst:default:DP@41:43<int>#1
 keys  key=partial:vp@39:35<int, void> place=subst:sat:CP@42:28<int>
 keys  key=partial:vp@39:35<int, void> root[0]=int
 keys  key=partial:vp@39:35<int, void> root[1]=typename EI<sizeof(int) == sizeof(int), void>::type
+keys  key=partial:vp@39:35<int, void> reads-class=EI<true, void>@23:27 from=partial:<true, T>
 keys  key=partial:vp@39:35<short, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:vp@39:35<short, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:vp@39:35<short, void> skipped-reason=unknown:1
@@ -205,6 +214,7 @@ keys  key=partial:vp@39:35<short, void> place=subst:default:DP@41:43<short>#1
 keys  key=partial:vp@39:35<short, void> place=subst:sat:CP@42:28<short>
 keys  key=partial:vp@39:35<short, void> root[0]=short
 keys  key=partial:vp@39:35<short, void> root[1]=failed
+keys  key=partial:vp@39:35<short, void> reads-class=EI<false, void>@22:35 from=primary
 keys  key=partial:vs@26:35<int, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:vs@26:35<int, void> place=subst:alias:A@27:26<int>
 keys  key=partial:vs@26:35<int, void> place=subst:base-clause:Bc@29:27<int>
@@ -215,6 +225,8 @@ keys  key=partial:vs@26:35<int, void> place=subst:sat:C@30:28<int>
 keys  key=partial:vs@26:35<int, void> root[0]=int
 keys  key=partial:vs@26:35<int, void> root[1]=typename EI<noexcept(W<int>()), void>::type
 keys  key=partial:vs@26:35<int, void> unaccounted-misses=1
+keys  key=partial:vs@26:35<int, void> reads-class=EI<true, void>@23:27 from=partial:<true, T>
+keys  key=partial:vs@26:35<int, void> reads-class=W<int>@21:27 from=primary
 keys  key=partial:vs@26:35<long, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:vs@26:35<long, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:vs@26:35<long, void> skipped-reason=unknown:1
@@ -229,6 +241,8 @@ keys  key=partial:vs@26:35<long, void> place=subst:sat:C@30:28<long>
 keys  key=partial:vs@26:35<long, void> root[0]=long
 keys  key=partial:vs@26:35<long, void> root[1]=failed
 keys  key=partial:vs@26:35<long, void> unaccounted-misses=1
+keys  key=partial:vs@26:35<long, void> reads-class=EI<false, void>@22:35 from=primary
+keys  key=partial:vs@26:35<long, void> reads-class=W<long>@21:27 from=primary
 keys  key=sat:C@30:28<int> rows=0 unaccounted=1 cert=0
 keys  key=sat:C@30:28<int> delegation=partial:vs@26:35<int, void>
 keys  key=sat:C@30:28<int> place=written:concept@45:53
@@ -244,9 +258,33 @@ keys  key=sat:CP@42:28<int> rows=0 unaccounted=0 cert=1
 keys  key=sat:CP@42:28<int> delegation=partial:vp@39:35<int, void>
 keys  key=sat:CP@42:28<int> place=written:concept@49:15
 keys  key=sat:CP@42:28<int> root[0]=vp
+keys  key=sat:CP@42:28<int> reads-class=EI<true, void>@23:27 from=partial:<true, T>
 keys  key=sat:CP@42:28<short> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CP@42:28<short> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:CP@42:28<short> delegation=partial:vp@39:35<short, void>
 keys  key=sat:CP@42:28<short> place=written:concept@49:27
 keys  key=sat:CP@42:28<short> root[0]=vp
 keys  key=sat:CP@42:28<short> unaccounted-misses=1
+keys  key=sat:CP@42:28<short> reads-class=EI<false, void>@22:35 from=primary
+reads-class  in=Bc<int>@29:27 part=declaration class=IC<bool, true>@14:32 from=primary
+reads-class  in=Bc<long>@29:27 part=declaration class=IC<bool, false>@14:32 from=primary
+reads-class  in=D<int>@28:43 part=declaration class=IC<bool, true>@14:32 from=primary
+reads-class  in=D<long>@28:43 part=declaration class=IC<bool, false>@14:32 from=primary
+reads-class  in=DP<int>@41:43 part=declaration class=IC<bool, true>@14:32 from=primary
+reads-class  in=DP<short>@41:43 part=declaration class=IC<bool, false>@14:32 from=primary
+reads-class  in=P<int>@32:27 part=declaration class=EI<true, void>@23:27 from=partial:<true, T>
+reads-class  in=P<long>@31:41 part=declaration class=EI<false, void>@22:35 from=primary
+reads-class  in=P@31:41 part=declaration class=IC<int, 0>@14:32 from=primary
+reads-class  in=P@32:27 part=declaration class=IC<int, 1>@14:32 from=primary
+reads-class  in=W<int>::W@21:27 part=declaration class=Inner<int>@18:27 from=primary
+reads-class  in=W<int>::m@21:40 part=declaration class=Inner<int>@18:27 from=primary
+reads-class  in=W<int>@21:27 part=declaration class=Inner<int>@18:27 from=primary
+reads-class  in=W<long>::W@21:27 part=declaration class=Inner<long>@18:27 from=primary
+reads-class  in=W<long>::m@21:40 part=declaration class=Inner<long>@18:27 from=primary
+reads-class  in=W<long>@21:27 part=declaration class=Inner<long>@18:27 from=primary
+reads-class  in=vp<int>@39:35 part=declaration class=EI<true, void>@23:27 from=partial:<true, T>
+reads-class  in=vp<short>@38:49 part=declaration class=EI<false, void>@22:35 from=primary
+reads-class  in=vs<int>@26:35 part=declaration class=EI<true, void>@23:27 from=partial:<true, T>
+reads-class  in=vs<int>@26:35 part=declaration class=W<int>@21:27 from=primary
+reads-class  in=vs<long>@25:49 part=declaration class=EI<false, void>@22:35 from=primary
+reads-class  in=vs<long>@25:49 part=declaration class=W<long>@21:27 from=primary

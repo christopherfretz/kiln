@@ -41,8 +41,10 @@ keys  key=alias:pick_t@11:26<dm::Meta> place=written:expr@17:22
 keys  key=alias:pick_t@11:26<dm::Meta> place=written:template@16:18
 keys  key=alias:pick_t@11:26<dm::Meta> made=spec:11:53-11:57 type 'type' -> Pick<dm::Meta>::type@10:40 spec=pick_t@11:26
 keys  key=alias:pick_t@11:26<dm::Meta> root[0]=typename Pick<dm::Meta>::type
+keys  key=alias:pick_t@11:26<dm::Meta> reads-class=Pick<dm::Meta>@10:27 from=primary
 keys  key=alias:pick_t@11:26<dm::Str> rows=1 unaccounted=0 cert=1
 keys  key=alias:pick_t@11:26<dm::Str> place=written:expr@14:22
 keys  key=alias:pick_t@11:26<dm::Str> place=written:template@15:17
 keys  key=alias:pick_t@11:26<dm::Str> made=spec:11:53-11:57 type 'type' -> Pick<dm::Str>::type@10:40 spec=pick_t@11:26
 keys  key=alias:pick_t@11:26<dm::Str> root[0]=typename Pick<dm::Str>::type
+keys  key=alias:pick_t@11:26<dm::Str> reads-class=Pick<dm::Str>@10:27 from=primary

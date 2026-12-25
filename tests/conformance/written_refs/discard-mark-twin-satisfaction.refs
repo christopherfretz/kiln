@@ -47,19 +47,25 @@ keys  key=sat:Conv@11:28<Meta2> place=subst:sat:h@12:42<Meta2>
 keys  key=sat:Conv@11:28<Meta2> place=written:concept@17:16
 keys  key=sat:Conv@11:28<Meta2> made=spec:11:59-11:64 expr 'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 spec=Conv@11:28 naming=dm::is_convertible<Meta2, int>@discard_mark.h:9:8
 keys  key=sat:Conv@11:28<Meta2> root[0]=is_convertible<Meta2, int>::value
+keys  key=sat:Conv@11:28<Meta2> reads-class=dm::is_convertible<Meta2, int>@discard_mark.h:9:8 from=primary
 keys  key=sat:Conv@11:28<dm::Str> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Conv@11:28<dm::Str> delegation=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int>
 keys  key=sat:Conv@11:28<dm::Str> place=subst:sat:h@12:42<dm::Str>
 keys  key=sat:Conv@11:28<dm::Str> place=written:concept@16:16
 keys  key=sat:Conv@11:28<dm::Str> made=spec:11:59-11:64 expr 'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 spec=Conv@11:28 naming=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8
 keys  key=sat:Conv@11:28<dm::Str> root[0]=is_convertible<dm::Str, int>::value
+keys  key=sat:Conv@11:28<dm::Str> reads-class=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8 from=primary
 keys  key=sat:h@12:42<Meta2> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:h@12:42<Meta2> delegation=sat:Conv@11:28<Meta2>
 keys  key=sat:h@12:42<Meta2> place=written:expr@18:22
 keys  key=sat:h@12:42<Meta2> discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0> head requires(Conv<type-parameter-0-0>)@12:42 for=written:expr@18:22@18:22
 keys  key=sat:h@12:42<Meta2> root[0]=Conv<Meta2>
+keys  key=sat:h@12:42<Meta2> reads-class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+keys  key=sat:h@12:42<Meta2> reads-class=dm::is_convertible<Meta2, int>@discard_mark.h:9:8 from=primary
 keys  key=sat:h@12:42<dm::Str> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:h@12:42<dm::Str> delegation=sat:Conv@11:28<dm::Str>
 keys  key=sat:h@12:42<dm::Str> place=written:expr@15:22
 keys  key=sat:h@12:42<dm::Str> discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0> head requires(Conv<type-parameter-0-0>)@12:42 for=written:expr@15:22@15:22
 keys  key=sat:h@12:42<dm::Str> root[0]=Conv<dm::Str>
+reads-class  in=dm::is_convertible<Meta2, int>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary

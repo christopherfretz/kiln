@@ -120,6 +120,14 @@
 87:10-87:24  expr  'block_function' -> block_function<F>@67:25 found=block_function@67:25 in=use@84:6 how=both adl-ns=:: adl-cls=F@24:8 adl-bring=::<-F@24:8 routes=ord(::->block_function@67:25),adl-ns(::->block_function@67:25)
 87:25-87:26  type  'F' -> F@24:8 in=use@84:6 routes=ord(::->F@24:8)
 87:33-87:60  expr  'block_function_nondependent' -> block_function_nondependent<int>@75:25 found=block_function_nondependent@75:25 in=use@84:6 adl-ns= routes=ord(::->block_function_nondependent@75:25)
+reads-class  in=std::operator!=@16:25 part=body class=std::strong_ordering@12:8
+reads-class  in=std::operator<@17:25 part=body class=std::strong_ordering@12:8
+reads-class  in=std::operator==@15:25 part=body class=std::strong_ordering@12:8
+reads-class  in=std::strong_ordering::equal@14:38 part=declaration class=std::strong_ordering@12:8
+reads-class  in=std::strong_ordering::greater@14:45 part=declaration class=std::strong_ordering@12:8
+reads-class  in=std::strong_ordering::less@14:32 part=declaration class=std::strong_ordering@12:8
+reads-class  in=std::strong_ordering::strong_ordering@12:8 part=noexcept class=std::strong_ordering@12:8
+reads-class  in=use@84:6 part=declaration class=n::Outer<E>@43:27 from=primary
 token-less  32:8  defaulted-cmp-member[0] -> n::operator==@26:6 in=n::Member::operator==@32:8 spec=n::Member<E>@30:27 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(n@25:11->n::operator==@26:6)
 token-less  36:15  defaulted-cmp-member[0] -> n::operator==@26:6 in=n::Friend@34:27 spec=n::Friend<E>@34:27 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(n@25:11->n::operator==@26:6)
 token-less  40:24  defaulted-cmp-member[0] -> n::operator<=>@27:22 in=n::Three::operator<=>@40:24 spec=n::Three<E>@38:27 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(n@25:11->n::operator<=>@27:22)

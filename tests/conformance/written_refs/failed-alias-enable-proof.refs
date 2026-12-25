@@ -29,6 +29,7 @@ keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> place=writte
 keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> place=written:expr@failed-alias-enable.cpp:26:34
 keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> made=spec:failed-alias-enable.cpp:8:80-failed-alias-enable.cpp:8:84 type 'type' -> enable_if<true, int>::type@failed-alias-enable.cpp:7:53 spec=enable_if_t@failed-alias-enable.cpp:8:40
 keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> root[0]=typename enable_if<true, int>::type
+keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> reads-class=enable_if<true, int>@failed-alias-enable.cpp:7:26 from=partial:<true, T>
 keys  key=partial:enable_if@failed-alias-enable.cpp:7:26<true, int> rows=0 unaccounted=0 cert=1
 keys  key=partial:enable_if@failed-alias-enable.cpp:7:26<true, int> place=subst:alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int>
 keys  key=partial:enable_if@failed-alias-enable.cpp:7:26<true, int> root[0]=true

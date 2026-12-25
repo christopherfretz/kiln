@@ -386,6 +386,7 @@ keys  key=base-clause:use_sizeof_rec@165:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_sizeof_rec@165:8<int> place=written:nns@166:15
 keys  key=base-clause:use_sizeof_rec@165:8<int> root[0]=IC<bool, has_sizeof_rec<int>::value>
 keys  key=base-clause:use_sizeof_rec@165:8<int> unaccounted-misses=1
+keys  key=base-clause:use_sizeof_rec@165:8<int> reads-class=has_sizeof_rec<int>@161:8 from=primary
 keys  key=base-clause:use_throw@100:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_throw@100:8<int> place=written:nns@101:16
 keys  key=base-clause:use_throw@100:8<int> root[0]=IC<bool, ce_throw<int>()>
@@ -394,6 +395,33 @@ keys  key=base-clause:use_typeid@91:8<Poly> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_typeid@91:8<Poly> place=written:nns@92:27
 keys  key=base-clause:use_typeid@91:8<Poly> root[0]=IC<bool, ce_typeid<Poly>()>
 keys  key=base-clause:use_typeid@91:8<Poly> unaccounted-misses=1
+reads-class  in=(lambda)::~(lambda)@169:12 part=noexcept class=(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12)@169:12
+reads-class  in=ce_call<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@171:16 part=body class=(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12)@169:12
+reads-class  in=ce_call<TmplPlainFn<int> &>@171:16 part=body class=TmplPlainFn<int>@197:8 from=primary
+reads-class  in=lam@169:6 part=declaration class=(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12)@169:12
+reads-class  in=use_agg<int>@151:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_agg<long>@151:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_binop<int>@78:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_binop<long>@78:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_call<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@175:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_call<TmplDepFn<int> &>@175:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_call<TmplDepFn<long> &>@175:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_call<TmplPlainFn<int> &>@175:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_conv<int>@64:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_conv<long>@64:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_defarg<int>@137:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_defarg<long>@137:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_dyncast<DynDerived>@188:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_fnptr<void (*)() noexcept>@109:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_fnptr<void (*)()>@109:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_new<int>@41:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_pm<void (PmHost::*)() noexcept>@123:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_pm<void (PmHost::*)()>@123:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_pnew<int>@50:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_pnew<long>@50:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_sizeof_rec<int>@165:8 part=declaration class=IC<bool, true>@21:8 from=primary
+reads-class  in=use_throw<int>@100:8 part=declaration class=IC<bool, false>@21:8 from=primary
+reads-class  in=use_typeid<Poly>@91:8 part=declaration class=IC<bool, true>@21:8 from=primary
 token-less  38:19  operator-new -> operator new@? in=ce_new@37:16 spec=ce_new<int>@37:16 how=qualified
 token-less  38:19  operator-delete -> operator delete@? in=ce_new@37:16 spec=ce_new<int>@37:16 how=qualified
 token-less  47:19  operator-new -> operator new@18:7 in=ce_pnew@46:16 spec=ce_pnew<int>@46:16 how=qualified

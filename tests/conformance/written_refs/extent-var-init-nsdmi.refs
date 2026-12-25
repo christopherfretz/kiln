@@ -330,6 +330,8 @@ keys  key=alias:E4@64:26<int> place=written:template@65:12
 keys  key=alias:E4@64:26<int> made=spec:64:46-64:47 expr 'k' -> Sm<int>::k@63:53 spec=E4@64:26
 keys  key=alias:E4@64:26<int> root[0]=IC<int, Sm<int>::k>
 keys  key=alias:E4@64:26<int> unaccounted-misses=1
+keys  key=alias:E4@64:26<int> reads-class=Sm<int>@63:27 from=primary
+keys  key=alias:E4@64:26<int> miss-at=64:26 reason=miss-in-class
 keys  key=alias:E5@68:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:E5@68:26<int> place=written:template@69:12
 keys  key=alias:E5@68:26<int> root[0]=IC<int, w5>
@@ -395,6 +397,132 @@ keys  key=alias:T1@51:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:T1@51:26<int> place=written:template@52:13
 keys  key=alias:T1@51:26<int> root[0]=IC<int, t1>
 keys  key=alias:T1@51:26<int> unaccounted-misses=1
+reads-class  in=A1::A1<U>@100:13 part=body class=W<long>@36:27 from=primary
+reads-class  in=A1::x@100:20 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=A1<int>::A1@100:13 part=body class=A1<int>@98:27 from=primary
+reads-class  in=A1@98:27 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=A2<int>::A2@102:52 part=body class=A1<int>@98:27 from=primary
+reads-class  in=A2<int>::A2@102:52 part=body class=A2<int>@102:27 from=primary
+reads-class  in=A2<int>@102:27 part=declaration class=A1<int>@98:27 from=primary
+reads-class  in=A2@102:27 part=declaration class=A1<int>@98:27 from=primary
+reads-class  in=A4::m@106:40 part=declaration class=A1<int>@98:27 from=primary
+reads-class  in=A4<int>::A4@106:53 part=body class=A1<int>@98:27 from=primary
+reads-class  in=A4<int>::A4@106:53 part=body class=A4<int>@106:27 from=primary
+reads-class  in=A4<int>::m@106:40 part=declaration class=A1<int>@98:27 from=primary
+reads-class  in=A4<int>@106:27 part=declaration class=A1<int>@98:27 from=primary
+reads-class  in=A4@106:27 part=declaration class=A1<int>@98:27 from=primary
+reads-class  in=CA1<int>::CA1@160:13 part=body class=CA1<int>@158:27 from=primary
+reads-class  in=CA2s<int>::CA2s@162:55 part=body class=CA1<int>@158:27 from=primary
+reads-class  in=CA2s<int>::CA2s@162:55 part=body class=CA2s<int>@162:27 from=primary
+reads-class  in=CA2s<int>@162:27 part=declaration class=CA1<int>@158:27 from=primary
+reads-class  in=CA2s@162:27 part=declaration class=CA1<int>@158:27 from=primary
+reads-class  in=CA4s::m@166:43 part=declaration class=CA1<int>@158:27 from=primary
+reads-class  in=CA4s<int>::CA4s@166:56 part=body class=CA1<int>@158:27 from=primary
+reads-class  in=CA4s<int>::CA4s@166:56 part=body class=CA4s<int>@166:27 from=primary
+reads-class  in=CA4s<int>::m@166:43 part=declaration class=CA1<int>@158:27 from=primary
+reads-class  in=CA4s<int>@166:27 part=declaration class=CA1<int>@158:27 from=primary
+reads-class  in=CA4s@166:27 part=declaration class=CA1<int>@158:27 from=primary
+reads-class  in=CKA2@170:26 part=declaration class=CA2s<int>@162:27 from=primary
+reads-class  in=CKL@185:26 part=declaration class=CL1<int>@175:27 from=primary
+reads-class  in=CKM1@190:26 part=declaration class=CM1s<int>@179:27 from=primary
+reads-class  in=CKQ1@202:26 part=declaration class=CQ1s<int>@198:27 from=primary
+reads-class  in=CKV@209:26 part=declaration class=CV1<int>@205:27 from=primary
+reads-class  in=CL1<int>::(lambda)::~(lambda)@176:11 part=noexcept class=CL1<int>::(lambda at extent-var-init-nsdmi.cpp:176:11)@176:11 from=primary
+reads-class  in=CL1<int>::CL1@177:13 part=body class=CL1<int>@175:27 from=primary
+reads-class  in=CM1s<int>::CM1s@179:71 part=body class=CM1s<int>@179:27 from=primary
+reads-class  in=CM2s<int>::CM2s@180:66 part=body class=CM2s<int>@180:27 from=primary
+reads-class  in=CM3s<int>::CM3s@181:69 part=body class=CM3s<int>@181:27 from=primary
+reads-class  in=CQ1s<int>::CQ1s@198:51 part=body class=CQ1s<int>@198:27 from=primary
+reads-class  in=CV1<int>::CV1@205:73 part=body class=CV1<int>@205:27 from=primary
+reads-class  in=Da::v@66:36 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=Da<int>::v@66:36 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=Da@66:27 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=Db<int>::Db@55:52 part=body class=Db<int>@55:27 from=primary
+reads-class  in=Db<int>::Db@55:52 part=body class=Dk<int>@41:27 from=primary
+reads-class  in=Db<int>@55:27 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=Db@55:27 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=Dc<int>::Dc@76:13 part=body class=Dc<int>@74:27 from=primary
+reads-class  in=Dk::v@42:7 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=Dk<int>::Dk@43:13 part=body class=Dk<int>@41:27 from=primary
+reads-class  in=Dk<int>::v@42:7 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=Dk@41:27 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=Dm::m@59:40 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=Dm<int>::Dm@59:53 part=body class=Dk<int>@41:27 from=primary
+reads-class  in=Dm<int>::Dm@59:53 part=body class=Dm<int>@59:27 from=primary
+reads-class  in=Dm<int>::m@59:40 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=Dm<int>@59:27 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=Dm@59:27 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=Dn<int>::Dn@83:13 part=body class=Dn<int>@81:27 from=primary
+reads-class  in=Do<int>::Do@91:13 part=body class=Do<int>@89:27 from=primary
+reads-class  in=K1@53:26 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=KA2@110:26 part=declaration class=A2<int>@102:27 from=primary
+reads-class  in=KL@125:26 part=declaration class=L1<int>@115:27 from=primary
+reads-class  in=KQ1@143:26 part=declaration class=Q1<int>@136:27 from=primary
+reads-class  in=KV@154:26 part=declaration class=V1<int>@150:27 from=primary
+reads-class  in=L1::(lambda at extent-var-init-nsdmi.cpp:116:11)@116:11 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=L1::v@116:7 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=L1<int>::(lambda)::~(lambda)@116:11 part=noexcept class=L1<int>::(lambda at extent-var-init-nsdmi.cpp:116:11)@116:11 from=primary
+reads-class  in=L1<int>::L1@117:13 part=body class=L1<int>@115:27 from=primary
+reads-class  in=L1<int>::v@116:7 part=declaration class=W<long>@36:27 from=primary
+reads-class  in=M1<int>::M1@119:68 part=body class=M1<int>@119:27 from=primary
+reads-class  in=M2<int>::M2@120:63 part=body class=M2<int>@120:27 from=primary
+reads-class  in=M3<int>::M3@121:66 part=body class=M3<int>@121:27 from=primary
+reads-class  in=Q1::Q1<U>@138:13 part=body class=W<long>@36:27 from=primary
+reads-class  in=Q1<int>::Q1@138:13 part=body class=Q1<int>@136:27 from=primary
+reads-class  in=V1<int>::V1@150:71 part=body class=V1<int>@150:27 from=primary
+reads-class  in=cw1<int>@78:34 part=declaration class=Dc<int>@74:27 from=primary
+reads-class  in=cw1@78:34 part=declaration class=Dc<int>@74:27 from=primary
+reads-class  in=cw2<int>@85:34 part=declaration class=Dn<int>@81:27 from=primary
+reads-class  in=cw2@85:34 part=declaration class=Dn<int>@81:27 from=primary
+reads-class  in=cw3<int>@93:34 part=declaration class=Do<int>@89:27 from=primary
+reads-class  in=cw3@93:34 part=declaration class=Do<int>@89:27 from=primary
+reads-class  in=cwa2<int>@163:34 part=declaration class=CA2s<int>@162:27 from=primary
+reads-class  in=cwa2@163:34 part=declaration class=CA2s<int>@162:27 from=primary
+reads-class  in=cwa4<int>@167:34 part=declaration class=CA1<int>@158:27 from=primary
+reads-class  in=cwa4<int>@167:34 part=declaration class=CA4s<int>@166:27 from=primary
+reads-class  in=cwa4@167:34 part=declaration class=CA1<int>@158:27 from=primary
+reads-class  in=cwa4@167:34 part=declaration class=CA4s<int>@166:27 from=primary
+reads-class  in=cwl<int>@182:34 part=declaration class=CL1<int>@175:27 from=primary
+reads-class  in=cwl@182:34 part=declaration class=CL1<int>@175:27 from=primary
+reads-class  in=cwm1<int>@187:34 part=declaration class=CM1s<int>@179:27 from=primary
+reads-class  in=cwm1@187:34 part=declaration class=CM1s<int>@179:27 from=primary
+reads-class  in=cwm2<int>@192:34 part=declaration class=CM2s<int>@180:27 from=primary
+reads-class  in=cwm2@192:34 part=declaration class=CM2s<int>@180:27 from=primary
+reads-class  in=cwm3<int>@195:34 part=declaration class=CM3s<int>@181:27 from=primary
+reads-class  in=cwm3@195:34 part=declaration class=CM3s<int>@181:27 from=primary
+reads-class  in=cwq1<int>@199:34 part=declaration class=CQ1s<int>@198:27 from=primary
+reads-class  in=cwq1@199:34 part=declaration class=CQ1s<int>@198:27 from=primary
+reads-class  in=cwv<int>@206:34 part=declaration class=CV1<int>@205:27 from=primary
+reads-class  in=cwv@206:34 part=declaration class=CV1<int>@205:27 from=primary
+reads-class  in=f@112:35 part=body class=W<long>@36:27 from=primary
+reads-class  in=t1<int>@50:32 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=t1@50:32 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=w1<int>@47:34 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=w1@47:34 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=w2<int>@56:34 part=declaration class=Db<int>@55:27 from=primary
+reads-class  in=w2@56:34 part=declaration class=Db<int>@55:27 from=primary
+reads-class  in=w3<int>@60:34 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=w3<int>@60:34 part=declaration class=Dm<int>@59:27 from=primary
+reads-class  in=w3@60:34 part=declaration class=Dk<int>@41:27 from=primary
+reads-class  in=w3@60:34 part=declaration class=Dm<int>@59:27 from=primary
+reads-class  in=wa2<int>@103:34 part=declaration class=A2<int>@102:27 from=primary
+reads-class  in=wa2@103:34 part=declaration class=A2<int>@102:27 from=primary
+reads-class  in=wa4<int>@107:34 part=declaration class=A1<int>@98:27 from=primary
+reads-class  in=wa4<int>@107:34 part=declaration class=A4<int>@106:27 from=primary
+reads-class  in=wa4@107:34 part=declaration class=A1<int>@98:27 from=primary
+reads-class  in=wa4@107:34 part=declaration class=A4<int>@106:27 from=primary
+reads-class  in=wl<int>@122:34 part=declaration class=L1<int>@115:27 from=primary
+reads-class  in=wl@122:34 part=declaration class=L1<int>@115:27 from=primary
+reads-class  in=wm1<int>@127:34 part=declaration class=M1<int>@119:27 from=primary
+reads-class  in=wm1@127:34 part=declaration class=M1<int>@119:27 from=primary
+reads-class  in=wm2<int>@130:34 part=declaration class=M2<int>@120:27 from=primary
+reads-class  in=wm2@130:34 part=declaration class=M2<int>@120:27 from=primary
+reads-class  in=wm3<int>@133:34 part=declaration class=M3<int>@121:27 from=primary
+reads-class  in=wm3@133:34 part=declaration class=M3<int>@121:27 from=primary
+reads-class  in=wq1<int>@140:34 part=declaration class=Q1<int>@136:27 from=primary
+reads-class  in=wq1@140:34 part=declaration class=Q1<int>@136:27 from=primary
+reads-class  in=wv<int>@151:34 part=declaration class=V1<int>@150:27 from=primary
+reads-class  in=wv@151:34 part=declaration class=V1<int>@150:27 from=primary
 token-less  53:49  builtin-conversion -> (builtin) in=K1@53:26 how=builtin
 token-less  53:51  builtin-conversion -> (builtin) in=K1@53:26 spec=K1@53:26 how=builtin
 token-less  53:53  builtin-conversion -> (builtin) in=K1@53:26 how=builtin

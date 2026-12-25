@@ -34,15 +34,27 @@ keys  key=alias:A@18:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:A@18:26<int> place=written:nns@20:15
 keys  key=alias:A@18:26<int> root[0]=IC<bool, noexcept(W<int>())>
 keys  key=alias:A@18:26<int> unaccounted-misses=1
+keys  key=alias:A@18:26<int> reads-class=W<int>@16:27 from=primary
 keys  key=alias:A@18:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:A@18:26<long> place=written:nns@20:32
 keys  key=alias:A@18:26<long> root[0]=IC<bool, noexcept(W<long>())>
 keys  key=alias:A@18:26<long> unaccounted-misses=1
+keys  key=alias:A@18:26<long> reads-class=W<long>@16:27 from=primary
 keys  key=default:X@17:54<int>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:X@17:54<int>#1 place=written:nns@19:15
 keys  key=default:X@17:54<int>#1 root[0]=true
 keys  key=default:X@17:54<int>#1 unaccounted-misses=1
+keys  key=default:X@17:54<int>#1 reads-class=W<int>@16:27 from=primary
 keys  key=default:X@17:54<long>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:X@17:54<long>#1 place=written:nns@19:32
 keys  key=default:X@17:54<long>#1 root[0]=true
 keys  key=default:X@17:54<long>#1 unaccounted-misses=1
+keys  key=default:X@17:54<long>#1 reads-class=W<long>@16:27 from=primary
+reads-class  in=W<int>::W@16:27 part=declaration class=Inner<int>@13:27 from=primary
+reads-class  in=W<int>::m@16:40 part=declaration class=Inner<int>@13:27 from=primary
+reads-class  in=W<int>@16:27 part=declaration class=Inner<int>@13:27 from=primary
+reads-class  in=W<long>::W@16:27 part=declaration class=Inner<long>@13:27 from=primary
+reads-class  in=W<long>::m@16:40 part=declaration class=Inner<long>@13:27 from=primary
+reads-class  in=W<long>@16:27 part=declaration class=Inner<long>@13:27 from=primary
+reads-class  in=X<int>@17:54 part=declaration class=IC<bool, true>@9:32 from=primary
+reads-class  in=X<long>@17:54 part=declaration class=IC<bool, true>@9:32 from=primary

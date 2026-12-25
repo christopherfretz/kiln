@@ -60,11 +60,13 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccoun
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@19:6 for=written:expr@22:14@22:14
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> reads-class=dm::enable_if<false>@discard_mark.h:5:42 from=primary
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> rows=1 unaccounted=0 cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=tokenless:converting-ctor@22:25
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=written:expr@22:14
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> made=spec:discard_mark.h:7:81-discard_mark.h:7:85 type 'type' -> dm::enable_if<true>::type@discard_mark.h:6:54 spec=dm::enable_if_t@discard_mark.h:7:41
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> root[0]=typename enable_if<true, void>::type
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> reads-class=dm::enable_if<true>@discard_mark.h:6:27 from=partial:<true, T>
 keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> rows=2 unaccounted=0 cert=1
 keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> place=subst:deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0
 keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> place=tokenless:converting-ctor@22:25
@@ -72,6 +74,7 @@ keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> place=writ
 keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> made=spec:discard_mark.h:10:46-discard_mark.h:10:53 expr 'declval' -> dm::declval<(lambda at discard-mark-account-unchanged.cpp:22:25) &>@discard_mark.h:3:24 found=dm::declval@discard_mark.h:3:24 spec=dm::result_t@discard_mark.h:10:26 adl-ns= routes=ord(dm@discard_mark.h:2:11->dm::declval@discard_mark.h:3:24)
 keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> made=spec:discard_mark.h:10:60-discard_mark.h:10:61 operator '(' -> use()::(lambda)::operator()@22:25 spec=dm::result_t@discard_mark.h:10:26 how=member routes=none search=operator():member+conversions
 keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> root[0]=decltype(declval<(lambda) &>()())
+keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> reads-class=(lambda at discard-mark-account-unchanged.cpp:22:25)@22:25
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> place=subst:sat:Viable@17:28<dm::Meta>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> discarded-only=candidate:pick(type-parameter-0-0) -> int template<type-parameter-0-0> head requires(Viable<type-parameter-0-0>)@20:43 for=written:expr@23:10@23:10
@@ -92,6 +95,7 @@ keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<t
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 place=written:expr@22:14
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 discarded-only=candidate:begin(const char *, ref<dm::Meta ()>)@19:6 for=written:expr@22:14@22:14
+keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><use()::(lambda #1)>#default1/e0 reads-class=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 from=primary
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> place=subst:alias:dm::enable_if_t@discard_mark.h:7:41<true, void>
 keys  key=partial:dm::enable_if@discard_mark.h:6:27<true, void> root[0]=true
@@ -111,11 +115,13 @@ keys  key=sat:Viable@17:28<dm::Meta> place=subst:sat:pick@20:43<dm::Meta>
 keys  key=sat:Viable@17:28<dm::Meta> made=spec:17:61-17:66 expr 'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 spec=Viable@17:28 naming=dm::is_convertible<dm::Meta, dm::Str>@discard_mark.h:9:8
 keys  key=sat:Viable@17:28<dm::Meta> discarded-only=candidate:pick(type-parameter-0-0) -> int template<type-parameter-0-0> head requires(Viable<type-parameter-0-0>)@20:43 for=written:expr@23:10@23:10
 keys  key=sat:Viable@17:28<dm::Meta> root[0]=is_convertible<dm::Meta, Str>::value
+keys  key=sat:Viable@17:28<dm::Meta> reads-class=dm::is_convertible<dm::Meta, dm::Str>@discard_mark.h:9:8 from=primary
 keys  key=sat:Viable@17:28<dm::Str> rows=1 unaccounted=0 cert=1
 keys  key=sat:Viable@17:28<dm::Str> delegation=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str>
 keys  key=sat:Viable@17:28<dm::Str> place=subst:sat:pick@20:43<dm::Str>
 keys  key=sat:Viable@17:28<dm::Str> made=spec:17:61-17:66 expr 'value' -> dm::integral_constant<bool, true>::value@discard_mark.h:4:71 spec=Viable@17:28 naming=dm::is_convertible<dm::Str, dm::Str>@discard_mark.h:9:8
 keys  key=sat:Viable@17:28<dm::Str> root[0]=is_convertible<dm::Str, Str>::value
+keys  key=sat:Viable@17:28<dm::Str> reads-class=dm::is_convertible<dm::Str, dm::Str>@discard_mark.h:9:8 from=primary
 keys  key=sat:pick@20:43<dm::Meta> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:pick@20:43<dm::Meta> delegation=sat:Viable@17:28<dm::Meta>
 keys  key=sat:pick@20:43<dm::Meta> place=written:expr@23:10
@@ -125,4 +131,8 @@ keys  key=sat:pick@20:43<dm::Str> rows=0 unaccounted=0 cert=1
 keys  key=sat:pick@20:43<dm::Str> delegation=sat:Viable@17:28<dm::Str>
 keys  key=sat:pick@20:43<dm::Str> place=written:expr@24:10
 keys  key=sat:pick@20:43<dm::Str> root[0]=Viable<dm::Str>
+reads-class  in=dm::is_convertible<dm::Meta, dm::Str>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=dm::is_convertible<dm::Str, dm::Str>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, true>@discard_mark.h:4:32 from=primary
+reads-class  in=use()::(lambda)::~(lambda)@22:25 part=noexcept class=(lambda at discard-mark-account-unchanged.cpp:22:25)@22:25
 token-less  22:25  converting-ctor -> ref<dm::Str ()>::ref<(lambda at discard-mark-account-unchanged.cpp:22:25), enable_if_t<is_convertible<result_t<(lambda at discard-mark-account-unchanged.cpp:22:25)>, dm::Str>::value>>@14:3 found=ref<dm::Str ()>::ref@14:3 in=use@22:6 how=member

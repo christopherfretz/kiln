@@ -22448,8 +22448,12 @@ no key when it names nothing.
   when the choice of its definition or of its base clause has one, or when a base or the class of a
   field counts as such, and each key that waits on it is charged. An edge to a class without a definition
   charges when the class has one by then. An edge to a class is taken by the holder around a constant
-  evaluation, where a pending bit read inside the evaluation is not. A module image that cannot name a
-  class carries an edge that always charges. A shadow replay or an image build records no wait (it commits
+  evaluation, where a pending bit read inside the evaluation is not. A module image names a
+  class by its record, a specialization without one by its type (its definition is left to the users of
+  the image, so a reader is charged while nothing here defines it), and a class it cannot name either way
+  by an edge that always charges. The record of a member without a declaration word of its own is named by
+  its class and its pattern member, as `member_extent_miss` below; what the record of any other declaration
+  the image does not have waited on goes to the lists of the records that wait on it. A shadow replay or an image build records no wait (it commits
   no key). Known
   approximations, all conservative or bounded: a wait taken inside a lambda body held out of a
   namespace-scope declaration's extent stays on the declaration; a wait the module image cannot name

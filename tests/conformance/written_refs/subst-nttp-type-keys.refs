@@ -194,6 +194,12 @@ keys  key=nttp-type:nt_v@52:20<n2::C>#1 made=spec:51:29-51:30 expr 'f' -> n2::f@
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 made=spec:51:31-51:33 expr 'mk' -> mk<n2::C>@10:22 found=mk@10:22 spec=nt_v@52:20 adl-ns= routes=ord(::->mk@10:22)
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 made=tokenless:51:31  builtin-conversion -> (builtin) in=nt_v@52:20 spec=nt_v@52:20 how=builtin
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 root[0]=decltype(f(mk<C>()))
+reads-class  in=NT<n1::A, '\x00'>::NT@35:8 part=noexcept class=NT<n1::A, '\x00'>@35:8 from=primary
+reads-class  in=NT<n1::D, '\x00'>::NT@35:8 part=noexcept class=NT<n1::D, '\x00'>@35:8 from=primary
+reads-class  in=NT<n2::C, 0>::NT@35:8 part=noexcept class=NT<n2::C, 0>@35:8 from=primary
+reads-class  in=a@39:15 part=declaration class=NT<n1::A, '\x00'>@35:8 from=primary
+reads-class  in=c@41:14 part=declaration class=NT<n2::C, 0>@35:8 from=primary
+reads-class  in=d@40:14 part=declaration class=NT<n1::D, '\x00'>@35:8 from=primary
 token-less  34:31  builtin-conversion -> (builtin) in=NT@35:8 spec=NT@35:8 how=builtin
 token-less  36:35  builtin-conversion -> (builtin) in=NT::n@36:31 how=builtin
 token-less  39:12  builtin-conversion -> (builtin) in=a@39:15 how=builtin

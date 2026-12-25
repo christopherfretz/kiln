@@ -462,140 +462,196 @@ keys  key=base-clause:InheritedProv@281:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:InheritedProv@281:8<int> place=spec:expr@289:36 in=HasTargetInherited<int>@283:8
 keys  key=base-clause:InheritedProv@281:8<int> root[0]=CondT<noexcept(WrapCtor<int>()), BaseNt, BaseThrow>::type
 keys  key=base-clause:InheritedProv@281:8<int> unaccounted-misses=1
+keys  key=base-clause:InheritedProv@281:8<int> reads-class=CondT<true, BaseNt, BaseThrow>@35:8 from=primary
+keys  key=base-clause:InheritedProv@281:8<int> reads-class=WrapCtor<int>@49:8 from=primary
 keys  key=base-clause:InheritedProv@281:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:InheritedProv@281:8<long> place=subst:deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1
 keys  key=base-clause:InheritedProv@281:8<long> discarded-only=candidate:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@286:15 for=spec:expr@289:36 in=HasTargetInherited<long>@283:8@289:36
 keys  key=base-clause:InheritedProv@281:8<long> root[0]=CondT<noexcept(WrapCtor<long>()), BaseNt, BaseThrow>::type
 keys  key=base-clause:InheritedProv@281:8<long> unaccounted-misses=1
+keys  key=base-clause:InheritedProv@281:8<long> reads-class=CondT<false, BaseNt, BaseThrow>@39:8 from=partial:<false, A, C>
+keys  key=base-clause:InheritedProv@281:8<long> reads-class=WrapCtor<long>@49:8 from=primary
 keys  key=base-clause:UseOffAlias@129:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffAlias@129:8<int> place=written:nns@130:15
 keys  key=base-clause:UseOffAlias@129:8<int> root[0]=IC<bool, HasOffAlias<int>::value>
 keys  key=base-clause:UseOffAlias@129:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffAlias@129:8<int> reads-class=HasOffAlias<int>@120:8 from=primary
+keys  key=base-clause:UseOffAlias@129:8<int> miss-at=129:8 reason=miss-in-class
 keys  key=base-clause:UseOffAlias@129:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffAlias@129:8<long> delegation=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
 keys  key=base-clause:UseOffAlias@129:8<long> place=written:nns@131:16
 keys  key=base-clause:UseOffAlias@129:8<long> root[0]=IC<bool, HasOffAlias<long>::value>
 keys  key=base-clause:UseOffAlias@129:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffAlias@129:8<long> reads-class=HasOffAlias<long>@120:8 from=primary
+keys  key=base-clause:UseOffAlias@129:8<long> miss-at=129:8 reason=miss-in-class
 keys  key=base-clause:UseOffClassQual@174:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffClassQual@174:8<int> place=written:nns@175:15
 keys  key=base-clause:UseOffClassQual@174:8<int> root[0]=IC<bool, HasOffClassQual<int>::value>
 keys  key=base-clause:UseOffClassQual@174:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffClassQual@174:8<int> reads-class=HasOffClassQual<int>@165:8 from=primary
+keys  key=base-clause:UseOffClassQual@174:8<int> miss-at=174:8 reason=miss-in-class
 keys  key=base-clause:UseOffNestedArg@144:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffNestedArg@144:8<int> place=written:nns@145:15
 keys  key=base-clause:UseOffNestedArg@144:8<int> root[0]=IC<bool, HasOffNestedArg<int>::value>
 keys  key=base-clause:UseOffNestedArg@144:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedArg@144:8<int> reads-class=HasOffNestedArg<int>@135:8 from=primary
+keys  key=base-clause:UseOffNestedArg@144:8<int> miss-at=144:8 reason=miss-in-class
 keys  key=base-clause:UseOffNestedArg@144:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffNestedArg@144:8<long> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseOffNestedArg@144:8<long> delegation=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
 keys  key=base-clause:UseOffNestedArg@144:8<long> place=written:nns@146:16
 keys  key=base-clause:UseOffNestedArg@144:8<long> root[0]=IC<bool, HasOffNestedArg<long>::value>
 keys  key=base-clause:UseOffNestedArg@144:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedArg@144:8<long> reads-class=HasOffNestedArg<long>@135:8 from=primary
+keys  key=base-clause:UseOffNestedArg@144:8<long> miss-at=144:8 reason=miss-in-class
 keys  key=base-clause:UseOffNestedClass@99:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffNestedClass@99:8<int> place=written:nns@100:15
 keys  key=base-clause:UseOffNestedClass@99:8<int> root[0]=IC<bool, HasOffNestedClass<int>::value>
 keys  key=base-clause:UseOffNestedClass@99:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedClass@99:8<int> reads-class=HasOffNestedClass<int>@90:8 from=primary
+keys  key=base-clause:UseOffNestedClass@99:8<int> miss-at=99:8 reason=miss-in-class
 keys  key=base-clause:UseOffNestedClass@99:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffNestedClass@99:8<long> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseOffNestedClass@99:8<long> delegation=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
 keys  key=base-clause:UseOffNestedClass@99:8<long> place=written:nns@101:16
 keys  key=base-clause:UseOffNestedClass@99:8<long> root[0]=IC<bool, HasOffNestedClass<long>::value>
 keys  key=base-clause:UseOffNestedClass@99:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedClass@99:8<long> reads-class=HasOffNestedClass<long>@90:8 from=primary
+keys  key=base-clause:UseOffNestedClass@99:8<long> miss-at=99:8 reason=miss-in-class
 keys  key=base-clause:UseOffNestedEnum@114:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffNestedEnum@114:8<int> place=written:nns@115:15
 keys  key=base-clause:UseOffNestedEnum@114:8<int> root[0]=IC<bool, HasOffNestedEnum<int>::value>
 keys  key=base-clause:UseOffNestedEnum@114:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedEnum@114:8<int> reads-class=HasOffNestedEnum<int>@105:8 from=primary
+keys  key=base-clause:UseOffNestedEnum@114:8<int> miss-at=114:8 reason=miss-in-class
 keys  key=base-clause:UseOffNestedEnum@114:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffNestedEnum@114:8<long> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseOffNestedEnum@114:8<long> delegation=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
 keys  key=base-clause:UseOffNestedEnum@114:8<long> place=written:nns@116:16
 keys  key=base-clause:UseOffNestedEnum@114:8<long> root[0]=IC<bool, HasOffNestedEnum<long>::value>
 keys  key=base-clause:UseOffNestedEnum@114:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedEnum@114:8<long> reads-class=HasOffNestedEnum<long>@105:8 from=primary
+keys  key=base-clause:UseOffNestedEnum@114:8<long> miss-at=114:8 reason=miss-in-class
 keys  key=base-clause:UseOffReturn@159:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffReturn@159:8<int> place=written:nns@160:15
 keys  key=base-clause:UseOffReturn@159:8<int> root[0]=IC<bool, HasOffReturn<int>::value>
 keys  key=base-clause:UseOffReturn@159:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffReturn@159:8<int> reads-class=HasOffReturn<int>@150:8 from=primary
+keys  key=base-clause:UseOffReturn@159:8<int> miss-at=159:8 reason=miss-in-class
 keys  key=base-clause:UseOffReturn@159:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffReturn@159:8<long> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseOffReturn@159:8<long> delegation=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
 keys  key=base-clause:UseOffReturn@159:8<long> place=written:nns@161:16
 keys  key=base-clause:UseOffReturn@159:8<long> root[0]=IC<bool, HasOffReturn<long>::value>
 keys  key=base-clause:UseOffReturn@159:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffReturn@159:8<long> reads-class=HasOffReturn<long>@150:8 from=primary
+keys  key=base-clause:UseOffReturn@159:8<long> miss-at=159:8 reason=miss-in-class
 keys  key=base-clause:UseOffTypedef@84:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffTypedef@84:8<int> place=written:nns@85:15
 keys  key=base-clause:UseOffTypedef@84:8<int> root[0]=IC<bool, HasOffTypedef<int>::value>
 keys  key=base-clause:UseOffTypedef@84:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffTypedef@84:8<int> reads-class=HasOffTypedef<int>@75:8 from=primary
+keys  key=base-clause:UseOffTypedef@84:8<int> miss-at=84:8 reason=miss-in-class
 keys  key=base-clause:UseOffTypedef@84:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOffTypedef@84:8<long> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseOffTypedef@84:8<long> delegation=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
 keys  key=base-clause:UseOffTypedef@84:8<long> place=written:nns@86:16
 keys  key=base-clause:UseOffTypedef@84:8<long> root[0]=IC<bool, HasOffTypedef<long>::value>
 keys  key=base-clause:UseOffTypedef@84:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffTypedef@84:8<long> reads-class=HasOffTypedef<long>@75:8 from=primary
+keys  key=base-clause:UseOffTypedef@84:8<long> miss-at=84:8 reason=miss-in-class
 keys  key=base-clause:UseTargetAutoRet@209:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetAutoRet@209:8<int> place=written:nns@210:15
 keys  key=base-clause:UseTargetAutoRet@209:8<int> root[0]=IC<bool, HasTargetAutoRet<int>::value>
 keys  key=base-clause:UseTargetAutoRet@209:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetAutoRet@209:8<int> reads-class=HasTargetAutoRet<int>@200:8 from=primary
+keys  key=base-clause:UseTargetAutoRet@209:8<int> miss-at=209:8 reason=miss-in-class
 keys  key=base-clause:UseTargetAutoRet@209:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetAutoRet@209:8<long> delegation=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1
 keys  key=base-clause:UseTargetAutoRet@209:8<long> place=written:nns@211:16
 keys  key=base-clause:UseTargetAutoRet@209:8<long> root[0]=IC<bool, HasTargetAutoRet<long>::value>
 keys  key=base-clause:UseTargetAutoRet@209:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetAutoRet@209:8<long> reads-class=HasTargetAutoRet<long>@200:8 from=primary
+keys  key=base-clause:UseTargetAutoRet@209:8<long> miss-at=209:8 reason=miss-in-class
 keys  key=base-clause:UseTargetDepNoexcept@190:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetDepNoexcept@190:8<int> place=written:nns@191:16
 keys  key=base-clause:UseTargetDepNoexcept@190:8<int> root[0]=IC<bool, HasTargetDepNoexcept<int>::value>
 keys  key=base-clause:UseTargetDepNoexcept@190:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetDepNoexcept@190:8<int> reads-class=HasTargetDepNoexcept<int>@181:8 from=primary
+keys  key=base-clause:UseTargetDepNoexcept@190:8<int> miss-at=190:8 reason=miss-in-class
 keys  key=base-clause:UseTargetDepNoexcept@190:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetDepNoexcept@190:8<long> delegation=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
 keys  key=base-clause:UseTargetDepNoexcept@190:8<long> place=written:nns@192:15
 keys  key=base-clause:UseTargetDepNoexcept@190:8<long> root[0]=IC<bool, HasTargetDepNoexcept<long>::value>
 keys  key=base-clause:UseTargetDepNoexcept@190:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetDepNoexcept@190:8<long> reads-class=HasTargetDepNoexcept<long>@181:8 from=primary
+keys  key=base-clause:UseTargetDepNoexcept@190:8<long> miss-at=190:8 reason=miss-in-class
 keys  key=base-clause:UseTargetFnTmpl@229:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetFnTmpl@229:8<int> place=written:nns@230:15
 keys  key=base-clause:UseTargetFnTmpl@229:8<int> root[0]=IC<bool, HasTargetFnTmpl<int>::value>
 keys  key=base-clause:UseTargetFnTmpl@229:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetFnTmpl@229:8<int> reads-class=HasTargetFnTmpl<int>@220:8 from=primary
+keys  key=base-clause:UseTargetFnTmpl@229:8<int> miss-at=229:8 reason=miss-in-class
 keys  key=base-clause:UseTargetFnTmpl@229:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetFnTmpl@229:8<long> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseTargetFnTmpl@229:8<long> delegation=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1
 keys  key=base-clause:UseTargetFnTmpl@229:8<long> place=written:nns@231:16
 keys  key=base-clause:UseTargetFnTmpl@229:8<long> root[0]=IC<bool, HasTargetFnTmpl<long>::value>
 keys  key=base-clause:UseTargetFnTmpl@229:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetFnTmpl@229:8<long> reads-class=HasTargetFnTmpl<long>@220:8 from=primary
+keys  key=base-clause:UseTargetFnTmpl@229:8<long> miss-at=229:8 reason=miss-in-class
 keys  key=base-clause:UseTargetInherited@292:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetInherited@292:8<int> place=written:nns@293:15
 keys  key=base-clause:UseTargetInherited@292:8<int> root[0]=IC<bool, HasTargetInherited<int>::value>
 keys  key=base-clause:UseTargetInherited@292:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetInherited@292:8<int> reads-class=HasTargetInherited<int>@283:8 from=primary
+keys  key=base-clause:UseTargetInherited@292:8<int> miss-at=292:8 reason=miss-in-class
 keys  key=base-clause:UseTargetInherited@292:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetInherited@292:8<long> delegation=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1
 keys  key=base-clause:UseTargetInherited@292:8<long> place=written:nns@294:16
 keys  key=base-clause:UseTargetInherited@292:8<long> root[0]=IC<bool, HasTargetInherited<long>::value>
 keys  key=base-clause:UseTargetInherited@292:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetInherited@292:8<long> reads-class=HasTargetInherited<long>@283:8 from=primary
+keys  key=base-clause:UseTargetInherited@292:8<long> miss-at=292:8 reason=miss-in-class
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> place=written:nns@251:15
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> root[0]=IC<bool, HasTargetPlainPlusTmpl<int>::value>
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> reads-class=HasTargetPlainPlusTmpl<int>@241:8 from=primary
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> miss-at=250:8 reason=miss-in-class
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> delegation=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> place=written:nns@252:16
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> root[0]=IC<bool, HasTargetPlainPlusTmpl<long>::value>
 keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> reads-class=HasTargetPlainPlusTmpl<long>@241:8 from=primary
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> miss-at=250:8 reason=miss-in-class
 keys  key=base-clause:UseTargetStaticVar@269:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetStaticVar@269:8<int> place=written:nns@270:15
 keys  key=base-clause:UseTargetStaticVar@269:8<int> root[0]=IC<bool, HasTargetStaticVar<int>::value>
 keys  key=base-clause:UseTargetStaticVar@269:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetStaticVar@269:8<int> reads-class=HasTargetStaticVar<int>@260:8 from=primary
+keys  key=base-clause:UseTargetStaticVar@269:8<int> miss-at=269:8 reason=miss-in-class
 keys  key=base-clause:UseTargetStaticVar@269:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseTargetStaticVar@269:8<long> delegation=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1
 keys  key=base-clause:UseTargetStaticVar@269:8<long> place=written:nns@271:16
 keys  key=base-clause:UseTargetStaticVar@269:8<long> root[0]=IC<bool, HasTargetStaticVar<long>::value>
 keys  key=base-clause:UseTargetStaticVar@269:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetStaticVar@269:8<long> reads-class=HasTargetStaticVar<long>@260:8 from=primary
+keys  key=base-clause:UseTargetStaticVar@269:8<long> miss-at=269:8 reason=miss-in-class
 keys  key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=217:63
 keys  key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 place=subst:deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1
 keys  key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@223:15 for=spec:expr@226:36 in=HasTargetFnTmpl<long>@220:8@226:36
 keys  key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
+keys  key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 reads-class=EI<false>@28:8 from=primary
 keys  key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
 keys  key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@126:36 in=HasOffAlias<long>@120:8
 keys  key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 discarded-only=candidate:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0>@123:15 for=spec:expr@126:36 in=HasOffAlias<long>@120:8@126:36
 keys  key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 reads-class=DepNoexceptProv<long>@69:8 from=primary
 keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=2 failed cert=0
 keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped-reason=unknown:1
@@ -604,6 +660,7 @@ keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() no
 keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@141:36 in=HasOffNestedArg<long>@135:8
 keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 discarded-only=candidate:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0>@138:15 for=spec:expr@141:36 in=HasOffNestedArg<long>@135:8@141:36
 keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 reads-class=DepNoexceptProv<long>@69:8 from=primary
 keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=2 failed cert=0
 keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped-reason=unknown:1
@@ -612,6 +669,7 @@ keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noex
 keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@96:36 in=HasOffNestedClass<long>@90:8
 keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 discarded-only=candidate:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0>@93:15 for=spec:expr@96:36 in=HasOffNestedClass<long>@90:8@96:36
 keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 reads-class=DepNoexceptProv<long>@69:8 from=primary
 keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=2 failed cert=0
 keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped-reason=unknown:1
@@ -620,6 +678,7 @@ keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexc
 keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@111:36 in=HasOffNestedEnum<long>@105:8
 keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 discarded-only=candidate:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0>@108:15 for=spec:expr@111:36 in=HasOffNestedEnum<long>@105:8@111:36
 keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 reads-class=DepNoexceptProv<long>@69:8 from=primary
 keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=2 failed cert=0
 keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped-reason=unknown:1
@@ -628,6 +687,7 @@ keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() n
 keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@156:36 in=HasOffReturn<long>@150:8
 keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 discarded-only=candidate:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type * template<type-parameter-0-0>@153:47 for=spec:expr@156:36 in=HasOffReturn<long>@150:8@156:36
 keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 reads-class=DepNoexceptProv<long>@69:8 from=primary
 keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=2 failed cert=0
 keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 skipped-reason=unknown:1
@@ -636,16 +696,19 @@ keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept
 keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@81:36 in=HasOffTypedef<long>@75:8
 keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 discarded-only=candidate:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>@78:15 for=spec:expr@81:36 in=HasOffTypedef<long>@75:8@81:36
 keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 reads-class=DepNoexceptProv<long>@69:8 from=primary
 keys  key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
 keys  key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 place=spec:expr@206:36 in=HasTargetAutoRet<long>@200:8
 keys  key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 discarded-only=candidate:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@203:15 for=spec:expr@206:36 in=HasTargetAutoRet<long>@200:8@206:36
 keys  key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 reads-class=AutoRetProv<long>@196:8 from=primary
 keys  key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
 keys  key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@187:36 in=HasTargetDepNoexcept<long>@181:8
 keys  key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 discarded-only=candidate:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> double template<type-parameter-0-0>@184:17 for=spec:expr@187:36 in=HasTargetDepNoexcept<long>@181:8@187:36
 keys  key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 reads-class=DepNoexceptProv<long>@69:8 from=primary
 keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 rows=1 unaccounted=3 failed cert=0
 keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 skipped=1 unrecorded=1 text-only=0 through=0
 keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 skipped-reason=unknown:1
@@ -656,11 +719,14 @@ keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent ty
 keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 discarded-only=candidate:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@223:15 for=spec:expr@226:36 in=HasTargetFnTmpl<long>@220:8@226:36
 keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 unaccounted-reach-short=223:38 expr 'f'
 keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 reads-class=FnTmplProv<long>@215:8 from=primary
 keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
 keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 place=spec:expr@289:36 in=HasTargetInherited<long>@283:8
 keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 discarded-only=candidate:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@286:15 for=spec:expr@289:36 in=HasTargetInherited<long>@283:8@289:36
 keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 reads-class=InheritedProv<long>@281:8 from=primary
+keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 miss-at=286:15 reason=miss-in-class
 keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 rows=1 unaccounted=3 failed cert=0
 keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 skipped=1 unrecorded=1 text-only=0 through=0
 keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 skipped-reason=unknown:1
@@ -671,16 +737,20 @@ keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<depen
 keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 discarded-only=candidate:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@244:15 for=spec:expr@247:36 in=HasTargetPlainPlusTmpl<long>@241:8@247:36
 keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 unaccounted-reach-short=244:38 expr 'f'
 keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 reads-class=PlainPlusTmplProv<long>@235:8 from=primary
 keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
 keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 place=spec:expr@266:36 in=HasTargetStaticVar<long>@260:8
 keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 discarded-only=candidate:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@263:15 for=spec:expr@266:36 in=HasTargetStaticVar<long>@260:8@266:36
 keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 reads-class=StaticVarProv<long>@256:8 from=primary
+keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 miss-at=263:15 reason=miss-in-class
 keys  key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=238:63
 keys  key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 place=subst:deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1
 keys  key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@244:15 for=spec:expr@247:36 in=HasTargetPlainPlusTmpl<long>@241:8@247:36
 keys  key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
+keys  key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 reads-class=EI<false>@28:8 from=primary
 keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> rows=0 unaccounted=0 cert=1
 keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> place=subst:base-clause:InheritedProv@281:8<long>
 keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> discarded-only=candidate:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@286:15 for=spec:expr@289:36 in=HasTargetInherited<long>@283:8@289:36
@@ -694,6 +764,38 @@ keys  key=partial:EI@30:8<true, void> place=spec:expr@244:38 in=HasTargetPlainPl
 keys  key=partial:EI@30:8<true, void> place=spec:expr@247:36 in=HasTargetPlainPlusTmpl<int>@241:8
 keys  key=partial:EI@30:8<true, void> root[0]=true
 keys  key=partial:EI@30:8<true, void> root[1]=void
+reads-class  in=HasOffClassQual<int>::test@168:15 part=declaration class=DepNoexceptProv<int>@69:8 from=primary
+reads-class  in=UseOffAlias<int>@129:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseOffAlias<long>@129:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseOffClassQual<int>@174:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseOffNestedArg<int>@144:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseOffNestedArg<long>@144:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseOffNestedClass<int>@99:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseOffNestedClass<long>@99:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseOffNestedEnum<int>@114:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseOffNestedEnum<long>@114:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseOffReturn<int>@159:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseOffReturn<long>@159:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseOffTypedef<int>@84:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseOffTypedef<long>@84:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseTargetAutoRet<int>@209:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseTargetAutoRet<long>@209:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseTargetDepNoexcept<int>@190:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseTargetDepNoexcept<long>@190:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseTargetFnTmpl<int>@229:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseTargetFnTmpl<long>@229:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseTargetInherited<int>@292:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseTargetInherited<long>@292:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseTargetPlainPlusTmpl<int>@250:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseTargetPlainPlusTmpl<long>@250:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=UseTargetStaticVar<int>@269:8 part=declaration class=IC<bool, true>@14:8 from=primary
+reads-class  in=UseTargetStaticVar<long>@269:8 part=declaration class=IC<bool, false>@14:8 from=primary
+reads-class  in=WrapCtor<int>::WrapCtor@49:8 part=declaration class=InnerCtor<int>@44:8 from=primary
+reads-class  in=WrapCtor<int>::m@50:16 part=declaration class=InnerCtor<int>@44:8 from=primary
+reads-class  in=WrapCtor<int>@49:8 part=declaration class=InnerCtor<int>@44:8 from=primary
+reads-class  in=WrapCtor<long>::WrapCtor@49:8 part=declaration class=InnerCtor<long>@44:8 from=primary
+reads-class  in=WrapCtor<long>::m@50:16 part=declaration class=InnerCtor<long>@44:8 from=primary
+reads-class  in=WrapCtor<long>@49:8 part=declaration class=InnerCtor<long>@44:8 from=primary
 token-less  81:61  builtin-conversion -> (builtin) in=HasOffTypedef::value@81:21 spec=HasOffTypedef<int>@75:8 how=builtin
 token-less  81:68  builtin-conversion -> (builtin) in=HasOffTypedef::value@81:21 how=builtin
 token-less  96:61  builtin-conversion -> (builtin) in=HasOffNestedClass::value@96:21 spec=HasOffNestedClass<int>@90:8 how=builtin

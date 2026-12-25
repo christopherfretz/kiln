@@ -799,12 +799,14 @@ keys  key=deduce:sf(int) -> decltype(type-parameter-0-0::sf->nope) template<type
 keys  key=deduce:sf(int) -> decltype(type-parameter-0-0::sf->nope) template<type-parameter-0-0><Fs>#signature/e1 fail=sema_member_reference_needs_call at=154:52
 keys  key=deduce:sf(int) -> decltype(type-parameter-0-0::sf->nope) template<type-parameter-0-0><Fs>#signature/e1 place=written:expr@158:22
 keys  key=deduce:sf(int) -> decltype(type-parameter-0-0::sf->nope) template<type-parameter-0-0><Fs>#signature/e1 discarded-only=candidate:sf(int) -> decltype(type-parameter-0-0::sf->nope) template<type-parameter-0-0>@154:25 for=written:expr@158:22@158:22
+keys  key=deduce:sf(int) -> decltype(type-parameter-0-0::sf->nope) template<type-parameter-0-0><Fs>#signature/e1 reads-class=Fs@130:8
 keys  key=deduce:sf_has(int) -> decltype(type-parameter-0-0::sf->size) template<type-parameter-0-0><Fs>#signature/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:sf_has(int) -> decltype(type-parameter-0-0::sf->size) template<type-parameter-0-0><Fs>#signature/e1 skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=deduce:sf_has(int) -> decltype(type-parameter-0-0::sf->size) template<type-parameter-0-0><Fs>#signature/e1 fail=sema_member_reference_needs_call at=181:56
 keys  key=deduce:sf_has(int) -> decltype(type-parameter-0-0::sf->size) template<type-parameter-0-0><Fs>#signature/e1 place=written:expr@185:22
 keys  key=deduce:sf_has(int) -> decltype(type-parameter-0-0::sf->size) template<type-parameter-0-0><Fs>#signature/e1 discarded-only=candidate:sf_has(int) -> decltype(type-parameter-0-0::sf->size) template<type-parameter-0-0>@181:25 for=written:expr@185:22@185:22
 keys  key=deduce:sf_has(int) -> decltype(type-parameter-0-0::sf->size) template<type-parameter-0-0><Fs>#signature/e1 unaccounted-reach-short=181:54 operator '->'
+keys  key=deduce:sf_has(int) -> decltype(type-parameter-0-0::sf->size) template<type-parameter-0-0><Fs>#signature/e1 reads-class=Fs@130:8
 keys  key=deduce:tm(int) -> decltype(dv<type-parameter-0-0 *>()->template type-parameter-0-0::size<int>) template<type-parameter-0-0><S>#signature/e1 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:tm(int) -> decltype(dv<type-parameter-0-0 *>()->template type-parameter-0-0::size<int>) template<type-parameter-0-0><S>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:tm(int) -> decltype(dv<type-parameter-0-0 *>()->template type-parameter-0-0::size<int>) template<type-parameter-0-0><S>#signature/e1 skipped-reason=unknown:1
@@ -835,6 +837,7 @@ keys  key=partial:Dl@71:27<C<int> *, void> place=written:nns@73:16
 keys  key=partial:Dl@71:27<C<int> *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Dl@71:27<C<int> *, void> root[0]=C<int> *
 keys  key=partial:Dl@71:27<C<int> *, void> root[1]=failed
+keys  key=partial:Dl@71:27<C<int> *, void> reads-class=C<int>@68:27 from=primary
 keys  key=partial:Dl@71:27<C<int>, void> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:Dl@71:27<C<int>, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Dl@71:27<C<int>, void> skipped-reason=unknown:1
@@ -844,6 +847,7 @@ keys  key=partial:Dl@71:27<C<int>, void> place=written:nns@74:16
 keys  key=partial:Dl@71:27<C<int>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Dl@71:27<C<int>, void> root[0]=C<int>
 keys  key=partial:Dl@71:27<C<int>, void> root[1]=failed
+keys  key=partial:Dl@71:27<C<int>, void> reads-class=C<int>@68:27 from=primary
 keys  key=partial:Dl@71:27<ToC, void> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:Dl@71:27<ToC, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Dl@71:27<ToC, void> skipped-reason=unknown:1
@@ -853,6 +857,8 @@ keys  key=partial:Dl@71:27<ToC, void> place=written:nns@72:16
 keys  key=partial:Dl@71:27<ToC, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Dl@71:27<ToC, void> root[0]=ToC
 keys  key=partial:Dl@71:27<ToC, void> root[1]=failed
+keys  key=partial:Dl@71:27<ToC, void> reads-class=C<int>@68:27 from=primary
+keys  key=partial:Dl@71:27<ToC, void> reads-class=ToC@69:8
 keys  key=partial:Dq@76:27<HasLate *, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Dq@76:27<HasLate *, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Dq@76:27<HasLate *, void> skipped-reason=unknown:1
@@ -862,6 +868,7 @@ keys  key=partial:Dq@76:27<HasLate *, void> place=written:nns@80:16
 keys  key=partial:Dq@76:27<HasLate *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Dq@76:27<HasLate *, void> root[0]=HasLate *
 keys  key=partial:Dq@76:27<HasLate *, void> root[1]=failed
+keys  key=partial:Dq@76:27<HasLate *, void> reads-class=HasLate@77:8
 keys  key=partial:Dq@76:27<HasLate, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Dq@76:27<HasLate, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Dq@76:27<HasLate, void> skipped-reason=unknown:1
@@ -871,6 +878,7 @@ keys  key=partial:Dq@76:27<HasLate, void> place=written:nns@81:16
 keys  key=partial:Dq@76:27<HasLate, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Dq@76:27<HasLate, void> root[0]=HasLate
 keys  key=partial:Dq@76:27<HasLate, void> root[1]=failed
+keys  key=partial:Dq@76:27<HasLate, void> reads-class=HasLate@77:8
 keys  key=partial:Dq@76:27<ToLate, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Dq@76:27<ToLate, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Dq@76:27<ToLate, void> skipped-reason=unknown:1
@@ -880,6 +888,7 @@ keys  key=partial:Dq@76:27<ToLate, void> place=written:nns@79:16
 keys  key=partial:Dq@76:27<ToLate, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Dq@76:27<ToLate, void> root[0]=ToLate
 keys  key=partial:Dq@76:27<ToLate, void> root[1]=failed
+keys  key=partial:Dq@76:27<ToLate, void> reads-class=HasLate@77:8
 keys  key=partial:Dt@46:36<int, int, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:Dt@46:36<int, int, void> place=written:nns@47:15
 keys  key=partial:Dt@46:36<int, int, void> place=unplaced reason=unrecorded-selection
@@ -1078,6 +1087,7 @@ keys  key=partial:Rq@167:27<Fs, false> place=unplaced reason=unrecorded-selectio
 keys  key=partial:Rq@167:27<Fs, false> root[0]=Fs
 keys  key=partial:Rq@167:27<Fs, false> root[1]=requires { }
 keys  key=partial:Rq@167:27<Fs, false> unaccounted-misses=1
+keys  key=partial:Rq@167:27<Fs, false> reads-class=Fs@130:8
 keys  key=partial:RqHas@187:27<Fs, false> rows=2 unaccounted=2 cert=0
 keys  key=partial:RqHas@187:27<Fs, false> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=partial:RqHas@187:27<Fs, false> place=written:nns@188:15
@@ -1086,18 +1096,21 @@ keys  key=partial:RqHas@187:27<Fs, false> root[0]=Fs
 keys  key=partial:RqHas@187:27<Fs, false> root[1]=requires { }
 keys  key=partial:RqHas@187:27<Fs, false> unaccounted-silent=187:52 operator '->'
 keys  key=partial:RqHas@187:27<Fs, false> unaccounted-misses=1
+keys  key=partial:RqHas@187:27<Fs, false> reads-class=Fs@130:8
 keys  key=partial:Sf@134:27<Fs, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:Sf@134:27<Fs, void> fail=sema_member_reference_needs_call at=134:56
 keys  key=partial:Sf@134:27<Fs, void> place=written:nns@145:16
 keys  key=partial:Sf@134:27<Fs, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Sf@134:27<Fs, void> root[0]=Fs
 keys  key=partial:Sf@134:27<Fs, void> root[1]=failed
+keys  key=partial:Sf@134:27<Fs, void> reads-class=Fs@130:8
 keys  key=partial:SfAuto@140:27<Fs, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:SfAuto@140:27<Fs, void> fail=sema_member_reference_needs_call at=140:60
 keys  key=partial:SfAuto@140:27<Fs, void> place=written:nns@145:65
 keys  key=partial:SfAuto@140:27<Fs, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:SfAuto@140:27<Fs, void> root[0]=Fs
 keys  key=partial:SfAuto@140:27<Fs, void> root[1]=failed
+keys  key=partial:SfAuto@140:27<Fs, void> reads-class=Fs@130:8
 keys  key=partial:SfCall@136:27<Fs, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:SfCall@136:27<Fs, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:SfCall@136:27<Fs, void> skipped-reason=unknown:1
@@ -1107,6 +1120,7 @@ keys  key=partial:SfCall@136:27<Fs, void> place=written:nns@145:30
 keys  key=partial:SfCall@136:27<Fs, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:SfCall@136:27<Fs, void> root[0]=Fs
 keys  key=partial:SfCall@136:27<Fs, void> root[1]=failed
+keys  key=partial:SfCall@136:27<Fs, void> reads-class=Fs@130:8
 keys  key=partial:SfDef@138:27<Fs, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:SfDef@138:27<Fs, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:SfDef@138:27<Fs, void> skipped-reason=unknown:1
@@ -1116,12 +1130,14 @@ keys  key=partial:SfDef@138:27<Fs, void> place=written:nns@145:48
 keys  key=partial:SfDef@138:27<Fs, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:SfDef@138:27<Fs, void> root[0]=Fs
 keys  key=partial:SfDef@138:27<Fs, void> root[1]=failed
+keys  key=partial:SfDef@138:27<Fs, void> reads-class=Fs@130:8
 keys  key=partial:SfDt@144:27<Fs, void> rows=2 unaccounted=0 failed cert=1
 keys  key=partial:SfDt@144:27<Fs, void> fail=sema_member_reference_suggestion at=144:56
 keys  key=partial:SfDt@144:27<Fs, void> place=written:nns@145:99
 keys  key=partial:SfDt@144:27<Fs, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:SfDt@144:27<Fs, void> root[0]=Fs
 keys  key=partial:SfDt@144:27<Fs, void> root[1]=failed
+keys  key=partial:SfDt@144:27<Fs, void> reads-class=Fs@130:8
 keys  key=partial:SfHas@174:27<Fs, void> rows=2 unaccounted=2 failed cert=0
 keys  key=partial:SfHas@174:27<Fs, void> skipped=0 unrecorded=2 text-only=0 through=0
 keys  key=partial:SfHas@174:27<Fs, void> fail=sema_member_reference_needs_call at=174:59
@@ -1131,12 +1147,14 @@ keys  key=partial:SfHas@174:27<Fs, void> root[0]=Fs
 keys  key=partial:SfHas@174:27<Fs, void> root[1]=failed
 keys  key=partial:SfHas@174:27<Fs, void> unaccounted-silent=174:57 operator '->'
 keys  key=partial:SfHas@174:27<Fs, void> unaccounted-misses=1
+keys  key=partial:SfHas@174:27<Fs, void> reads-class=Fs@130:8
 keys  key=partial:SfTm@142:27<Fs, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:SfTm@142:27<Fs, void> fail=sema_member_reference_needs_call at=142:67
 keys  key=partial:SfTm@142:27<Fs, void> place=written:nns@145:83
 keys  key=partial:SfTm@142:27<Fs, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:SfTm@142:27<Fs, void> root[0]=Fs
 keys  key=partial:SfTm@142:27<Fs, void> root[1]=failed
+keys  key=partial:SfTm@142:27<Fs, void> reads-class=Fs@130:8
 keys  key=partial:Tm@22:27<S, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Tm@22:27<S, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Tm@22:27<S, void> skipped-reason=unknown:1
@@ -1226,10 +1244,12 @@ keys  key=sat:SfHasSat@178:28<Fs> made=spec:178:53-178:55 expr 'sf' -> Fs::sf@13
 keys  key=sat:SfHasSat@178:28<Fs> made=spec:178:57-178:61 member 'size' -> S::size@13:16 spec=SfHasSat@178:28
 keys  key=sat:SfHasSat@178:28<Fs> root[0]=requires { }
 keys  key=sat:SfHasSat@178:28<Fs> unaccounted-silent=178:55 operator '->'
+keys  key=sat:SfHasSat@178:28<Fs> reads-class=Fs@130:8
 keys  key=sat:SfSat@151:28<Fs> rows=3 unaccounted=0 unsatisfied cert=1
 keys  key=sat:SfSat@151:28<Fs> place=written:concept@153:16
 keys  key=sat:SfSat@151:28<Fs> made=spec:151:50-151:52 expr 'sf' -> Fs::sf@130:23 spec=SfSat@151:28
 keys  key=sat:SfSat@151:28<Fs> root[0]=requires { }
+keys  key=sat:SfSat@151:28<Fs> reads-class=Fs@130:8
 keys  key=sat:TmChainSat@32:28<ToS> rows=3 unaccounted=0 unsatisfied cert=1
 keys  key=sat:TmChainSat@32:28<ToS> place=written:concept@33:51
 keys  key=sat:TmChainSat@32:28<ToS> made=spec:32:52-32:54 expr 'dv' -> dv<ToS &>@11:22 found=dv@11:22 spec=TmChainSat@32:28 adl-ns= routes=ord(::->dv@11:22)
@@ -1244,6 +1264,24 @@ keys  key=sat:TmSat@30:28<S> place=written:concept@33:16
 keys  key=sat:TmSat@30:28<S> made=spec:30:47-30:49 expr 'dv' -> dv<S *>@11:22 found=dv@11:22 spec=TmSat@30:28 adl-ns= routes=ord(::->dv@11:22)
 keys  key=sat:TmSat@30:28<S> made=spec:30:56-30:58 operator '->' -> (builtin) spec=TmSat@30:28 how=builtin routes=none
 keys  key=sat:TmSat@30:28<S> root[0]=requires { }
+reads-class  in=Dl<C<int> *>@70:41 part=declaration class=C<int>@68:27 from=primary
+reads-class  in=Dl<C<int>>@70:41 part=declaration class=C<int>@68:27 from=primary
+reads-class  in=Dl<ToC>@70:41 part=declaration class=C<int>@68:27 from=primary
+reads-class  in=Dl<ToC>@70:41 part=declaration class=ToC@69:8
+reads-class  in=Dq<HasLate *>@75:41 part=declaration class=HasLate@77:8
+reads-class  in=Dq<HasLate>@75:41 part=declaration class=HasLate@77:8
+reads-class  in=Dq<ToLate>@75:41 part=declaration class=HasLate@77:8
+reads-class  in=Rq<Fs, false>@167:27 part=declaration class=Fs@130:8
+reads-class  in=RqHas<Fs, false>@187:27 part=declaration class=Fs@130:8
+reads-class  in=Sf<Fs>@133:41 part=declaration class=Fs@130:8
+reads-class  in=SfAuto<Fs>@139:41 part=declaration class=Fs@130:8
+reads-class  in=SfCall<Fs>@135:41 part=declaration class=Fs@130:8
+reads-class  in=SfDef<Fs>@137:41 part=declaration class=Fs@130:8
+reads-class  in=SfDt<Fs>@143:41 part=declaration class=Fs@130:8
+reads-class  in=SfHas<Fs>@173:41 part=declaration class=Fs@130:8
+reads-class  in=SfTm<Fs>@141:41 part=declaration class=Fs@130:8
+reads-class  in=sf<Fs>@154:25 part=declaration class=Fs@130:8
+reads-class  in=sf_has<Fs>@181:25 part=declaration class=Fs@130:8
 token-less  40:35  builtin-conversion -> (builtin) in=static_assert@40:1 how=builtin
 token-less  40:70  builtin-conversion -> (builtin) in=static_assert@40:1 how=builtin
 token-less  40:103  builtin-conversion -> (builtin) in=static_assert@40:1 how=builtin

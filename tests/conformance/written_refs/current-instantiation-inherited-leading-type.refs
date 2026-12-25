@@ -27,3 +27,4 @@
 10:38-10:39  expr  'c' -> c@10:20 in=run@10:5
 10:40-10:41  member  'c' -> C<int>::c@9:40 in=run@10:5
 10:44-10:45  member  'x' -> I<4>::x@5:30 in=run@10:5
+reads-class  in=C<int>::C@7:26 part=noexcept class=C<int>@7:26 from=primary

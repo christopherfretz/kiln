@@ -36,7 +36,16 @@ keys  key=alias:A@16:26<int> place=written:nns@17:15
 keys  key=alias:A@16:26<int> made=spec:16:56-16:61 expr 'value' -> B<int, 1>::value@14:80 spec=A@16:26 naming=D<int, 1>@15:49 routes=member(D<int, 1>@15:49->B<int, 1>::value@14:80)
 keys  key=alias:A@16:26<int> made=spec:16:62-16:63 operator '+' -> (builtin) spec=A@16:26 how=builtin routes=none
 keys  key=alias:A@16:26<int> root[0]=IC<int, decltype(D<int, 1>(int()))::value + 0>
+keys  key=alias:A@16:26<int> reads-class=B<int, 1>@14:49 from=primary
+keys  key=alias:A@16:26<int> reads-class=D<int, 1>@15:49 from=primary
+keys  key=alias:A@16:26<int> reads-class=PS<int>@13:27 from=partial:<T, void>
 keys  key=partial:PS@13:27<int, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:PS@13:27<int, void> place=subst:alias:A@16:26<int>
 keys  key=partial:PS@13:27<int, void> root[0]=int
 keys  key=partial:PS@13:27<int, void> root[1]=void
+reads-class  in=D<int, 1>::B@15:78 part=declaration class=B<int, 1>@14:49 from=primary
+reads-class  in=D<int, 1>::B@15:78 part=noexcept class=B<int, 1>@14:49 from=primary
+reads-class  in=D<int, 1>::B@15:78 part=noexcept class=D<int, 1>@15:49 from=primary
+reads-class  in=D<int, 1>::D@15:49 part=declaration class=B<int, 1>@14:49 from=primary
+reads-class  in=D<int, 1>::D@15:78 part=declaration class=B<int, 1>@14:49 from=primary
+reads-class  in=D<int, 1>@15:49 part=declaration class=B<int, 1>@14:49 from=primary

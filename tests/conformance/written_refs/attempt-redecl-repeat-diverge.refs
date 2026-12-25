@@ -316,6 +316,8 @@ keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-par
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 place=written:operator@102:45
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 discarded-only=candidate:q6n::operator!=(const q6n::V &, const q6n::V &)@97:6 for=written:operator@100:45@100:45
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 discarded-only=candidate:q6n::operator!=(const q6n::V &, const q6n::V &)@97:6 for=written:operator@102:45@102:45
+keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 reads-class=q6n::It<q6n::K>@94:27 from=primary
+keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 reads-class=q6n::V@96:8
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 rows=1 unaccounted=3 diverged failed cert=0
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 skipped=2 unrecorded=0 text-only=0 through=0
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 skipped-reason=unknown:2
@@ -326,6 +328,7 @@ keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 place=written:expr@114:11
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 discarded-only=candidate:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@110:77 for=written:expr@112:11@112:11
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 discarded-only=candidate:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@110:77 for=written:expr@114:11@114:11
+keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 reads-class=I<1>@109:23 from=primary
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 rows=1 unaccounted=1 failed behind-failure=1 cert=0
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 skipped-reason=unknown:1
@@ -342,4 +345,5 @@ keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 place=written:expr@136:11
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 discarded-only=candidate:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@132:108 for=written:expr@134:11@134:11
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 discarded-only=candidate:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@132:108 for=written:expr@136:11@136:11
+reads-class  in=q6n::V::~V@96:8 part=noexcept class=q6n::V@96:8
 token-less  132:56  builtin-conversion -> (builtin) in=q9@132:108 how=builtin

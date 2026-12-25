@@ -19,3 +19,5 @@ keys  key=default:Parent@default-dependent-delegation-silent.cpp:20:53<type-para
 keys  key=default:Parent@default-dependent-delegation-silent.cpp:20:53<type-parameter-0-0>#1 place=written:template@default-dependent-delegation-silent.cpp:21:26
 keys  key=default:Parent@default-dependent-delegation-silent.cpp:20:53<type-parameter-0-0>#1 root[0]=Child<T, Fixed>
 keys  key=default:Parent@default-dependent-delegation-silent.cpp:20:53<type-parameter-0-0>#1 unaccounted-delegation=default:Child@default-dependent-delegation-silent.cpp:19:68<type-parameter-0-0, Fixed>#2
+keys  key=default:Parent@default-dependent-delegation-silent.cpp:20:53<type-parameter-0-0>#1 reads-class=Fixed@default-dependent-delegation-silent.cpp:12:8
+reads-class  in=Parent@default-dependent-delegation-silent.cpp:20:53 part=declaration class=Fixed@default-dependent-delegation-silent.cpp:12:8

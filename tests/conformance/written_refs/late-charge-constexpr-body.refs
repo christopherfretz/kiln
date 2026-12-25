@@ -542,11 +542,13 @@ keys  key=alias:L1@43:26<char> place=written:template@51:12
 keys  key=alias:L1@43:26<char> made=tokenless:43:46  builtin-conversion -> (builtin) in=L1@43:26 spec=L1@43:26 how=builtin
 keys  key=alias:L1@43:26<char> root[0]=IC<long, fl1() + 0 * sizeof(char)>
 keys  key=alias:L1@43:26<char> unaccounted-misses=1
+keys  key=alias:L1@43:26<char> miss-at=43:26 reason=miss-in-class
 keys  key=alias:L2@79:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:L2@79:26<char> place=written:template@87:12
 keys  key=alias:L2@79:26<char> made=tokenless:79:46  builtin-conversion -> (builtin) in=L2@79:26 spec=L2@79:26 how=builtin
 keys  key=alias:L2@79:26<char> root[0]=IC<long, fl2() + 0 * sizeof(char)>
 keys  key=alias:L2@79:26<char> unaccounted-misses=1
+keys  key=alias:L2@79:26<char> miss-at=79:26 reason=miss-in-class
 keys  key=alias:L3@111:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:L3@111:26<char> place=written:template@119:12
 keys  key=alias:L3@111:26<char> made=tokenless:111:46  builtin-conversion -> (builtin) in=L3@111:26 spec=L3@111:26 how=builtin
@@ -634,6 +636,14 @@ keys  key=deduce:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:ty
 keys  key=deduce:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><n6::Tag>#signature/e0 fail=sema_undeclared_var_use at=181:55
 keys  key=deduce:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><n6::Tag>#signature/e0 place=written:expr@183:21
 keys  key=deduce:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><n6::Tag>#signature/e0 discarded-only=candidate:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0>@181:35 for=written:expr@183:21@183:21
+reads-class  in=fl1()::(lambda)::~(lambda)@36:31 part=noexcept class=(lambda at late-charge-constexpr-body.cpp:36:31)@36:31
+reads-class  in=fl1@36:16 part=body class=(lambda at late-charge-constexpr-body.cpp:36:31)@36:31
+reads-class  in=fl2()::(lambda)::~(lambda)@70:31 part=noexcept class=(lambda at late-charge-constexpr-body.cpp:70:31)@70:31
+reads-class  in=fl2@70:16 part=body class=(lambda at late-charge-constexpr-body.cpp:70:31)@70:31
+reads-class  in=fl3()::(lambda)::~(lambda)@104:31 part=noexcept class=(lambda at late-charge-constexpr-body.cpp:104:31)@104:31
+reads-class  in=fl3@104:16 part=body class=(lambda at late-charge-constexpr-body.cpp:104:31)@104:31
+reads-class  in=fl4()::(lambda)::~(lambda)@137:31 part=noexcept class=(lambda at late-charge-constexpr-body.cpp:137:31)@137:31
+reads-class  in=fl4@137:16 part=body class=(lambda at late-charge-constexpr-body.cpp:137:31)@137:31
 token-less  31:75  builtin-conversion -> (builtin) in=p1@31:35 spec=p1<n1::Tag>@31:35 how=builtin
 token-less  32:33  builtin-conversion -> (builtin) in=p1@32:16 how=builtin
 token-less  34:39  builtin-conversion -> (builtin) in=fc1@34:16 how=builtin

@@ -131,3 +131,4 @@ keys  key=partial:C::has_eq@44:10<n::S, void> place=written:nns@70:12
 keys  key=partial:C::has_eq@44:10<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:C::has_eq@44:10<n::S, void> root[0]=n::S
 keys  key=partial:C::has_eq@44:10<n::S, void> root[1]=void_t<decltype(val<n::S>() == 1)>
+reads-class  in=drive@60:6 part=declaration class=C@27:8

@@ -12,3 +12,5 @@ keys  key=partial:C@17:27<K, void> place=written:template@20:1
 keys  key=partial:C@17:27<K, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:C@17:27<K, void> root[0]=K
 keys  key=partial:C@17:27<K, void> root[1]=decltype(void(K(1)))
+reads-class  in=C<K>::C@17:27 part=noexcept class=C<K>@17:27 from=partial:<T, decltype(void(T(1)))>
+reads-class  in=c@20:6 part=declaration class=C<K>@17:27 from=partial:<T, decltype(void(T(1)))>

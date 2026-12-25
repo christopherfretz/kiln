@@ -19,5 +19,6 @@
 21:26-21:33  template  'Parent2' -> Parent2@20:34 in=(anonymous)@21:43 routes=ord(::->Parent2@20:34)
 22:26-22:29  template  'Box' -> Box@8:22 in=(anonymous)@22:45 routes=ord(::->Box@8:22)
 22:47-22:50  template  'Box' -> Box@8:22 in=(anonymous)@22:53 routes=ord(::->Box@8:22)
+reads-class  in=g@21:24 part=declaration class=Fixed@10:8
 token-less  20:48  builtin-conversion -> (builtin) in=Parent2@20:34 spec=Parent2@20:34 how=builtin
 token-less  22:30  builtin-conversion -> (builtin) in=(anonymous)@22:45 how=builtin

@@ -77,6 +77,8 @@ keys  key=alias:Consumer@36:25<Tag> made=spec:36:59-36:63 expr 'kval' -> K<Tag>:
 keys  key=alias:Consumer@36:25<Tag> made=spec:36:66-36:70 type 'type' -> BoolBox<false>::type@34:41 spec=Consumer@36:25
 keys  key=alias:Consumer@36:25<Tag> root[0]=typename BoolBox<K<Tag>::kval>::type
 keys  key=alias:Consumer@36:25<Tag> unaccounted-misses=2
+keys  key=alias:Consumer@36:25<Tag> reads-class=BoolBox<false>@34:25 from=primary
+keys  key=alias:Consumer@36:25<Tag> reads-class=K<Tag>@30:26 from=primary
 keys  key=deduce:edge2_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok2, char>::type template<type-parameter-0-0><Tag>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:edge2_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok2, char>::type template<type-parameter-0-0><Tag>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:edge2_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok2, char>::type template<type-parameter-0-0><Tag>#signature/e1 skipped-reason=unknown:1
@@ -91,6 +93,8 @@ keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-param
 keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, char>::type template<type-parameter-0-0><Tag>#signature/e1 fail=sema_no_member at=15:62
 keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, char>::type template<type-parameter-0-0><Tag>#signature/e1 place=spec:expr@24:40 in=M<Tag>::value@24:25
 keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, char>::type template<type-parameter-0-0><Tag>#signature/e1 discarded-only=candidate:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, char>::type template<type-parameter-0-0>@15:24 for=spec:expr@24:40 in=M<Tag>::value@24:25@24:40
+reads-class  in=J<Tag>@26:26 part=declaration class=M<Tag>@23:26 from=primary
+reads-class  in=K<Tag>@30:26 part=declaration class=J<Tag>@26:26 from=primary
 token-less  24:58  builtin-conversion -> (builtin) in=M::value@24:25 how=builtin
 token-less  24:88  builtin-conversion -> (builtin) in=M::value@24:25 how=builtin
 token-less  28:49  builtin-conversion -> (builtin) in=J::jval@27:25 how=builtin

@@ -44,9 +44,11 @@ keys  key=alias:ret_t@13:26<dm::Meta> rows=1 unaccounted=0 cert=1
 keys  key=alias:ret_t@13:26<dm::Meta> place=written:expr@19:9
 keys  key=alias:ret_t@13:26<dm::Meta> made=spec:13:51-13:55 type 'type' -> Ret<dm::Meta>::type@12:39 spec=ret_t@13:26
 keys  key=alias:ret_t@13:26<dm::Meta> root[0]=typename Ret<dm::Meta>::type
+keys  key=alias:ret_t@13:26<dm::Meta> reads-class=Ret<dm::Meta>@12:27 from=primary
 keys  key=alias:ret_t@13:26<dm::Str> rows=1 unaccounted=0 cert=1
 keys  key=alias:ret_t@13:26<dm::Str> place=written:expr@18:9
 keys  key=alias:ret_t@13:26<dm::Str> made=spec:13:51-13:55 type 'type' -> Ret<dm::Str>::type@12:39 spec=ret_t@13:26
 keys  key=alias:ret_t@13:26<dm::Str> root[0]=typename Ret<dm::Str>::type
+keys  key=alias:ret_t@13:26<dm::Str> reads-class=Ret<dm::Str>@12:27 from=primary
 token-less  17:21  builtin-conversion -> (builtin) in=a@17:5 how=builtin
 token-less  20:19  builtin-conversion -> (builtin) in=d@20:5 how=builtin

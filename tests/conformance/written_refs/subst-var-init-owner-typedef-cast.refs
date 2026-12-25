@@ -727,38 +727,46 @@ keys  key=alias:Outer<unsigned char>::m_t@95:60<unsigned char> rows=1 unaccounte
 keys  key=alias:Outer<unsigned char>::m_t@95:60<unsigned char> made=spec:95:93-95:97 type 'type' -> Cond<true, unsigned char, unsigned char>::type@14:61 spec=Outer<unsigned char>::m_t@95:60
 keys  key=alias:Outer<unsigned char>::m_t@95:60<unsigned char> place=unplaced reason=class-definition
 keys  key=alias:Outer<unsigned char>::m_t@95:60<unsigned char> root[0]=typename Cond<true, unsigned char, unsigned char>::type
+keys  key=alias:Outer<unsigned char>::m_t@95:60<unsigned char> reads-class=Cond<true, unsigned char, unsigned char>@14:44 from=primary
 keys  key=alias:Outer<unsigned long>::m_t@95:60<unsigned long> rows=1 unaccounted=0 cert=1
 keys  key=alias:Outer<unsigned long>::m_t@95:60<unsigned long> made=spec:95:93-95:97 type 'type' -> Cond<true, unsigned long, unsigned long>::type@14:61 spec=Outer<unsigned long>::m_t@95:60
 keys  key=alias:Outer<unsigned long>::m_t@95:60<unsigned long> place=unplaced reason=class-definition
 keys  key=alias:Outer<unsigned long>::m_t@95:60<unsigned long> root[0]=typename Cond<true, unsigned long, unsigned long>::type
+keys  key=alias:Outer<unsigned long>::m_t@95:60<unsigned long> reads-class=Cond<true, unsigned long, unsigned long>@14:44 from=primary
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> made=spec:105:94-105:98 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=OuterN<NoThrow>::m_t@105:28
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> place=unplaced reason=class-definition
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> unaccounted-misses=1
+keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> reads-class=Cond<true, unsigned char, unsigned long>@14:44 from=primary
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> made=spec:105:94-105:98 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=OuterN<Thrower>::m_t@105:28
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> place=unplaced reason=class-definition
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> unaccounted-misses=1
+keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> reads-class=Cond<false, unsigned char, unsigned long>@15:36 from=partial:<false, A, C>
 keys  key=alias:id_t@41:26<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=alias:id_t@41:26<unsigned char> made=spec:41:60-41:64 type 'type' -> Cond<true, unsigned char, unsigned char>::type@14:61 spec=id_t@41:26
 keys  key=alias:id_t@41:26<unsigned char> place=unplaced reason=class-definition
 keys  key=alias:id_t@41:26<unsigned char> root[0]=typename Cond<true, unsigned char, unsigned char>::type
+keys  key=alias:id_t@41:26<unsigned char> reads-class=Cond<true, unsigned char, unsigned char>@14:44 from=primary
 keys  key=alias:id_t@41:26<unsigned long> rows=1 unaccounted=0 cert=1
 keys  key=alias:id_t@41:26<unsigned long> made=spec:41:60-41:64 type 'type' -> Cond<true, unsigned long, unsigned long>::type@14:61 spec=id_t@41:26
 keys  key=alias:id_t@41:26<unsigned long> place=unplaced reason=class-definition
 keys  key=alias:id_t@41:26<unsigned long> root[0]=typename Cond<true, unsigned long, unsigned long>::type
+keys  key=alias:id_t@41:26<unsigned long> reads-class=Cond<true, unsigned long, unsigned long>@14:44 from=primary
 keys  key=alias:nx_t@74:26<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=alias:nx_t@74:26<NoThrow> made=spec:74:93-74:97 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=nx_t@74:26
 keys  key=alias:nx_t@74:26<NoThrow> place=unplaced reason=class-definition
 keys  key=alias:nx_t@74:26<NoThrow> root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=alias:nx_t@74:26<NoThrow> unaccounted-misses=1
+keys  key=alias:nx_t@74:26<NoThrow> reads-class=Cond<true, unsigned char, unsigned long>@14:44 from=primary
 keys  key=alias:nx_t@74:26<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=alias:nx_t@74:26<Thrower> made=spec:74:93-74:97 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=nx_t@74:26
 keys  key=alias:nx_t@74:26<Thrower> place=unplaced reason=class-definition
 keys  key=alias:nx_t@74:26<Thrower> root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=alias:nx_t@74:26<Thrower> unaccounted-misses=1
+keys  key=alias:nx_t@74:26<Thrower> reads-class=Cond<false, unsigned char, unsigned long>@15:36 from=partial:<false, A, C>
 keys  key=alias:tr_t@84:26<unsigned char> rows=0 unaccounted=0 cert=1
 keys  key=alias:tr_t@84:26<unsigned char> place=unplaced reason=class-definition
 keys  key=alias:tr_t@84:26<unsigned char> root[0]=Cond<true, unsigned char, unsigned char>
@@ -768,246 +776,345 @@ keys  key=alias:tr_t@84:26<unsigned long> root[0]=Cond<true, unsigned long, unsi
 keys  key=base-clause:UseByAlias@46:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByAlias@46:27<unsigned char> place=written:template@48:1
 keys  key=base-clause:UseByAlias@46:27<unsigned char> root[0]=Probe<unsigned char, ByAlias<unsigned char>::npos>
+keys  key=base-clause:UseByAlias@46:27<unsigned char> reads-class=ByAlias<unsigned char>@42:27 from=primary
 keys  key=base-clause:UseByAlias@46:27<unsigned long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByAlias@46:27<unsigned long> place=written:template@47:1
 keys  key=base-clause:UseByAlias@46:27<unsigned long> root[0]=Probe<unsigned long, ByAlias<unsigned long>::npos>
+keys  key=base-clause:UseByAlias@46:27<unsigned long> reads-class=ByAlias<unsigned long>@42:27 from=primary
 keys  key=base-clause:UseByArg@57:27<A64> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByArg@57:27<A64> place=written:template@59:1
 keys  key=base-clause:UseByArg@57:27<A64> root[0]=Probe<A64, ByArg<A64>::npos>
+keys  key=base-clause:UseByArg@57:27<A64> reads-class=ByArg<A64>@53:27 from=primary
 keys  key=base-clause:UseByArg@57:27<A8> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByArg@57:27<A8> place=written:template@58:1
 keys  key=base-clause:UseByArg@57:27<A8> root[0]=Probe<A8, ByArg<A8>::npos>
+keys  key=base-clause:UseByArg@57:27<A8> reads-class=ByArg<A8>@53:27 from=primary
 keys  key=base-clause:UseByArg@57:27<DerA8> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByArg@57:27<DerA8> place=written:template@141:1
 keys  key=base-clause:UseByArg@57:27<DerA8> root[0]=Probe<DerA8, ByArg<DerA8>::npos>
 keys  key=base-clause:UseByArg@57:27<DerA8> unaccounted-misses=1
+keys  key=base-clause:UseByArg@57:27<DerA8> reads-class=ByArg<DerA8>@53:27 from=primary
+keys  key=base-clause:UseByArg@57:27<DerA8> miss-at=57:27 reason=miss-in-class
 keys  key=base-clause:UseByArg@57:27<DerT<char>> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByArg@57:27<DerT<char>> place=written:template@140:1
 keys  key=base-clause:UseByArg@57:27<DerT<char>> root[0]=Probe<DerT<char>, ByArg<DerT<char>>::npos>
 keys  key=base-clause:UseByArg@57:27<DerT<char>> unaccounted-misses=1
+keys  key=base-clause:UseByArg@57:27<DerT<char>> reads-class=ByArg<DerT<char>>@53:27 from=primary
+keys  key=base-clause:UseByArg@57:27<DerT<char>> miss-at=57:27 reason=miss-in-class
 keys  key=base-clause:UseByBase@136:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByBase@136:27<char> place=written:template@137:1
 keys  key=base-clause:UseByBase@136:27<char> root[0]=Probe<char, ByBase<char>::npos>
 keys  key=base-clause:UseByBase@136:27<char> unaccounted-misses=1
+keys  key=base-clause:UseByBase@136:27<char> reads-class=ByBase<char>@132:27 from=primary
+keys  key=base-clause:UseByBase@136:27<char> miss-at=136:27 reason=miss-in-class
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> place=written:template@244:1
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> root[0]=Probe<NoThrow, ByDefTraits<NoThrow>::npos>
 keys  key=base-clause:UseByDefTraits@242:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByDefTraits@242:27<NoThrow> reads-class=ByDefTraits<NoThrow>@237:27 from=primary
+keys  key=base-clause:UseByDefTraits@242:27<NoThrow> miss-at=242:27 reason=miss-in-class
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> place=written:template@243:1
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> root[0]=Probe<Thrower, ByDefTraits<Thrower>::npos>
 keys  key=base-clause:UseByDefTraits@242:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByDefTraits@242:27<Thrower> reads-class=ByDefTraits<Thrower>@237:27 from=primary
+keys  key=base-clause:UseByDefTraits@242:27<Thrower> miss-at=242:27 reason=miss-in-class
 keys  key=base-clause:UseByDefault@232:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDefault@232:27<NoThrow> place=written:template@234:1
 keys  key=base-clause:UseByDefault@232:27<NoThrow> root[0]=Probe<NoThrow, ByDefault<NoThrow>::npos>
 keys  key=base-clause:UseByDefault@232:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByDefault@232:27<NoThrow> reads-class=ByDefault<NoThrow>@228:27 from=primary
+keys  key=base-clause:UseByDefault@232:27<NoThrow> miss-at=232:27 reason=miss-in-class
 keys  key=base-clause:UseByDefault@232:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDefault@232:27<Thrower> place=written:template@233:1
 keys  key=base-clause:UseByDefault@232:27<Thrower> root[0]=Probe<Thrower, ByDefault<Thrower>::npos>
 keys  key=base-clause:UseByDefault@232:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByDefault@232:27<Thrower> reads-class=ByDefault<Thrower>@228:27 from=primary
+keys  key=base-clause:UseByDefault@232:27<Thrower> miss-at=232:27 reason=miss-in-class
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> place=written:template@268:1
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> root[0]=Probe<NoThrow, ByDfltAlias<NoThrow>::npos>
 keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> reads-class=ByDfltAlias<NoThrow>@262:27 from=primary
+keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> miss-at=266:27 reason=miss-in-class
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> place=written:template@267:1
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> root[0]=Probe<Thrower, ByDfltAlias<Thrower>::npos>
 keys  key=base-clause:UseByDfltAlias@266:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByDfltAlias@266:27<Thrower> reads-class=ByDfltAlias<Thrower>@262:27 from=primary
+keys  key=base-clause:UseByDfltAlias@266:27<Thrower> miss-at=266:27 reason=miss-in-class
 keys  key=base-clause:UseByEarlier@284:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByEarlier@284:27<unsigned char> place=written:template@285:1
 keys  key=base-clause:UseByEarlier@284:27<unsigned char> root[0]=Probe<unsigned char, ByEarlier<unsigned char>::npos>
+keys  key=base-clause:UseByEarlier@284:27<unsigned char> reads-class=ByEarlier<unsigned char>@280:27 from=primary
 keys  key=base-clause:UseByEarlier@284:27<unsigned long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByEarlier@284:27<unsigned long> place=written:template@286:1
 keys  key=base-clause:UseByEarlier@284:27<unsigned long> root[0]=Probe<unsigned long, ByEarlier<unsigned long>::npos>
+keys  key=base-clause:UseByEarlier@284:27<unsigned long> reads-class=ByEarlier<unsigned long>@280:27 from=primary
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> place=written:template@296:1
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> root[0]=Probe<NoThrow, ByEarlierMiss<NoThrow>::npos>
 keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> reads-class=ByEarlierMiss<NoThrow>@290:27 from=primary
+keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> miss-at=294:27 reason=miss-in-class
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> place=written:template@295:1
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> root[0]=Probe<Thrower, ByEarlierMiss<Thrower>::npos>
 keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> reads-class=ByEarlierMiss<Thrower>@290:27 from=primary
+keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> miss-at=294:27 reason=miss-in-class
 keys  key=base-clause:UseByEnum@159:27<Small> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByEnum@159:27<Small> place=written:template@160:1
 keys  key=base-clause:UseByEnum@159:27<Small> root[0]=Probe<Small, (unsigned long)ByEnum<Small>::npos>
 keys  key=base-clause:UseByEnum@159:27<Small> unaccounted-misses=1
+keys  key=base-clause:UseByEnum@159:27<Small> reads-class=ByEnum<Small>@155:27 from=primary
+keys  key=base-clause:UseByEnum@159:27<Small> miss-at=159:27 reason=miss-in-class
 keys  key=base-clause:UseByForeign@169:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByForeign@169:27<NoThrow> place=written:template@171:1
 keys  key=base-clause:UseByForeign@169:27<NoThrow> root[0]=Probe<NoThrow, ByForeign<NoThrow>::npos>
 keys  key=base-clause:UseByForeign@169:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByForeign@169:27<NoThrow> reads-class=ByForeign<NoThrow>@165:27 from=primary
+keys  key=base-clause:UseByForeign@169:27<NoThrow> miss-at=169:27 reason=miss-in-class
 keys  key=base-clause:UseByForeign@169:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByForeign@169:27<Thrower> place=written:template@170:1
 keys  key=base-clause:UseByForeign@169:27<Thrower> root[0]=Probe<Thrower, ByForeign<Thrower>::npos>
 keys  key=base-clause:UseByForeign@169:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByForeign@169:27<Thrower> reads-class=ByForeign<Thrower>@165:27 from=primary
+keys  key=base-clause:UseByForeign@169:27<Thrower> miss-at=169:27 reason=miss-in-class
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> place=written:template@342:1
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> root[0]=Probe<NoThrow, ByForeignDefault<NoThrow>::npos>
 keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> reads-class=ByForeignDefault<NoThrow>@336:27 from=primary
+keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> miss-at=340:27 reason=miss-in-class
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> place=written:template@341:1
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> root[0]=Probe<Thrower, ByForeignDefault<Thrower>::npos>
 keys  key=base-clause:UseByForeignDefault@340:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByForeignDefault@340:27<Thrower> reads-class=ByForeignDefault<Thrower>@336:27 from=primary
+keys  key=base-clause:UseByForeignDefault@340:27<Thrower> miss-at=340:27 reason=miss-in-class
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> place=written:template@182:1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> root[0]=Probe<unsigned char, ByForeignOk<unsigned char>::npos>
+keys  key=base-clause:UseByForeignOk@180:27<unsigned char> reads-class=ByForeignOk<unsigned char>@176:27 from=primary
 keys  key=base-clause:UseByForeignOk@180:27<unsigned long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned long> place=written:template@181:1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned long> root[0]=Probe<unsigned long, ByForeignOk<unsigned long>::npos>
+keys  key=base-clause:UseByForeignOk@180:27<unsigned long> reads-class=ByForeignOk<unsigned long>@176:27 from=primary
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned char> place=written:template@102:1
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned char> root[0]=Probe<unsigned char, ByMemberAlias<unsigned char>::npos>
+keys  key=base-clause:UseByMemberAlias@100:27<unsigned char> reads-class=ByMemberAlias<unsigned char>@96:27 from=primary
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> place=written:template@101:1
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> root[0]=Probe<unsigned long, ByMemberAlias<unsigned long>::npos>
+keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> reads-class=ByMemberAlias<unsigned long>@96:27 from=primary
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> place=written:template@332:1
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> root[0]=Probe<NoThrow, ByMemberDefault<NoThrow>::npos>
 keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> reads-class=ByMemberDefault<NoThrow>@326:27 from=primary
+keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> miss-at=330:27 reason=miss-in-class
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> place=written:template@331:1
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> root[0]=Probe<Thrower, ByMemberDefault<Thrower>::npos>
 keys  key=base-clause:UseByMemberDefault@330:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByMemberDefault@330:27<Thrower> reads-class=ByMemberDefault<Thrower>@326:27 from=primary
+keys  key=base-clause:UseByMemberDefault@330:27<Thrower> miss-at=330:27 reason=miss-in-class
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> place=written:template@113:1
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> root[0]=Probe<NoThrow, ByMemberMiss<NoThrow>::npos>
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> reads-class=ByMemberMiss<NoThrow>@107:27 from=primary
+keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> miss-at=111:27 reason=miss-in-class
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> place=written:template@112:1
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> root[0]=Probe<Thrower, ByMemberMiss<Thrower>::npos>
 keys  key=base-clause:UseByMemberMiss@111:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByMemberMiss@111:27<Thrower> reads-class=ByMemberMiss<Thrower>@107:27 from=primary
+keys  key=base-clause:UseByMemberMiss@111:27<Thrower> miss-at=111:27 reason=miss-in-class
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> place=written:template@81:1
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> root[0]=Probe<NoThrow, ByMissAlias<NoThrow>::npos>
 keys  key=base-clause:UseByMissAlias@79:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByMissAlias@79:27<NoThrow> reads-class=ByMissAlias<NoThrow>@75:27 from=primary
+keys  key=base-clause:UseByMissAlias@79:27<NoThrow> miss-at=79:27 reason=miss-in-class
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> place=written:template@80:1
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> root[0]=Probe<Thrower, ByMissAlias<Thrower>::npos>
 keys  key=base-clause:UseByMissAlias@79:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByMissAlias@79:27<Thrower> reads-class=ByMissAlias<Thrower>@75:27 from=primary
+keys  key=base-clause:UseByMissAlias@79:27<Thrower> miss-at=79:27 reason=miss-in-class
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> place=written:template@127:1
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> root[0]=Probe<NoThrow, ByMissPartial<NoThrow>::npos>
 keys  key=base-clause:UseByMissPartial@125:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByMissPartial@125:27<NoThrow> reads-class=ByMissPartial<NoThrow>@121:27 from=primary
+keys  key=base-clause:UseByMissPartial@125:27<NoThrow> miss-at=125:27 reason=miss-in-class
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> delegation=partial:TrM@118:27<Thrower, void>
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> place=written:template@126:1
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> root[0]=Probe<Thrower, ByMissPartial<Thrower>::npos>
 keys  key=base-clause:UseByMissPartial@125:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByMissPartial@125:27<Thrower> reads-class=ByMissPartial<Thrower>@121:27 from=primary
+keys  key=base-clause:UseByMissPartial@125:27<Thrower> miss-at=125:27 reason=miss-in-class
 keys  key=base-clause:UseByNested@218:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByNested@218:27<NoThrow> place=written:template@220:1
 keys  key=base-clause:UseByNested@218:27<NoThrow> root[0]=Probe<NoThrow, ByNested<NoThrow>::npos>
 keys  key=base-clause:UseByNested@218:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByNested@218:27<NoThrow> reads-class=ByNested<NoThrow>@214:27 from=primary
+keys  key=base-clause:UseByNested@218:27<NoThrow> miss-at=218:27 reason=miss-in-class
 keys  key=base-clause:UseByNested@218:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByNested@218:27<Thrower> place=written:template@219:1
 keys  key=base-clause:UseByNested@218:27<Thrower> root[0]=Probe<Thrower, ByNested<Thrower>::npos>
 keys  key=base-clause:UseByNested@218:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByNested@218:27<Thrower> reads-class=ByNested<Thrower>@214:27 from=primary
+keys  key=base-clause:UseByNested@218:27<Thrower> miss-at=218:27 reason=miss-in-class
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> place=written:template@319:1
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> root[0]=Probe<NoThrow, ByNestedDefault<NoThrow>::npos>
 keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> reads-class=ByNestedDefault<NoThrow>@313:27 from=primary
+keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> miss-at=317:27 reason=miss-in-class
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> place=written:template@318:1
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> root[0]=Probe<Thrower, ByNestedDefault<Thrower>::npos>
 keys  key=base-clause:UseByNestedDefault@317:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByNestedDefault@317:27<Thrower> reads-class=ByNestedDefault<Thrower>@313:27 from=primary
+keys  key=base-clause:UseByNestedDefault@317:27<Thrower> miss-at=317:27 reason=miss-in-class
 keys  key=base-clause:UseByNonDep@277:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByNonDep@277:27<char> place=written:template@278:1
 keys  key=base-clause:UseByNonDep@277:27<char> root[0]=Probe<char, ByNonDep<char>::npos>
+keys  key=base-clause:UseByNonDep@277:27<char> reads-class=ByNonDep<char>@273:27 from=primary
 keys  key=base-clause:UseByPartial@69:27<char *> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByPartial@69:27<char *> place=written:template@71:1
 keys  key=base-clause:UseByPartial@69:27<char *> root[0]=Probe<char *, ByPartial<char *>::npos>
+keys  key=base-clause:UseByPartial@69:27<char *> reads-class=ByPartial<char *>@65:27 from=primary
 keys  key=base-clause:UseByPartial@69:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByPartial@69:27<char> place=written:template@70:1
 keys  key=base-clause:UseByPartial@69:27<char> root[0]=Probe<char, ByPartial<char>::npos>
+keys  key=base-clause:UseByPartial@69:27<char> reads-class=ByPartial<char>@65:27 from=primary
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> place=written:template@308:1
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> root[0]=Probe<NoThrow, ByPartialDefault<NoThrow>::npos>
 keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> reads-class=ByPartialDefault<NoThrow>@302:27 from=primary
+keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> miss-at=306:27 reason=miss-in-class
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> place=written:template@307:1
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> root[0]=Probe<Thrower, ByPartialDefault<Thrower>::npos>
 keys  key=base-clause:UseByPartialDefault@306:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByPartialDefault@306:27<Thrower> reads-class=ByPartialDefault<Thrower>@302:27 from=primary
+keys  key=base-clause:UseByPartialDefault@306:27<Thrower> miss-at=306:27 reason=miss-in-class
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> place=written:template@91:1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> root[0]=Probe<unsigned char, ByQualAlias<unsigned char>::npos>
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> unaccounted-misses=1
+keys  key=base-clause:UseByQualAlias@89:27<unsigned char> reads-class=ByQualAlias<unsigned char>@85:27 from=primary
+keys  key=base-clause:UseByQualAlias@89:27<unsigned char> miss-at=89:27 reason=miss-in-class
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> place=written:template@90:1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> root[0]=Probe<unsigned long, ByQualAlias<unsigned long>::npos>
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> unaccounted-misses=1
+keys  key=base-clause:UseByQualAlias@89:27<unsigned long> reads-class=ByQualAlias<unsigned long>@85:27 from=primary
+keys  key=base-clause:UseByQualAlias@89:27<unsigned long> miss-at=89:27 reason=miss-in-class
 keys  key=base-clause:UseBySameAlias@359:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseBySameAlias@359:27<unsigned char> place=written:template@360:1
 keys  key=base-clause:UseBySameAlias@359:27<unsigned char> root[0]=Probe<unsigned char, BySameAlias<unsigned char>::npos>
+keys  key=base-clause:UseBySameAlias@359:27<unsigned char> reads-class=BySameAlias<unsigned char>@355:27 from=primary
 keys  key=base-clause:UseBySameAlias@359:27<unsigned long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseBySameAlias@359:27<unsigned long> place=written:template@361:1
 keys  key=base-clause:UseBySameAlias@359:27<unsigned long> root[0]=Probe<unsigned long, BySameAlias<unsigned long>::npos>
+keys  key=base-clause:UseBySameAlias@359:27<unsigned long> reads-class=BySameAlias<unsigned long>@355:27 from=primary
 keys  key=base-clause:UseBySizeof@148:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBySizeof@148:27<char> place=written:template@149:1
 keys  key=base-clause:UseBySizeof@148:27<char> root[0]=Probe<char, BySizeof<char>::npos>
 keys  key=base-clause:UseBySizeof@148:27<char> unaccounted-misses=1
+keys  key=base-clause:UseBySizeof@148:27<char> reads-class=BySizeof<char>@144:27 from=primary
+keys  key=base-clause:UseBySizeof@148:27<char> miss-at=148:27 reason=miss-in-class
 keys  key=base-clause:UseBySizeof@148:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBySizeof@148:27<int> place=written:template@150:1
 keys  key=base-clause:UseBySizeof@148:27<int> root[0]=Probe<int, BySizeof<int>::npos>
 keys  key=base-clause:UseBySizeof@148:27<int> unaccounted-misses=1
+keys  key=base-clause:UseBySizeof@148:27<int> reads-class=BySizeof<int>@144:27 from=primary
+keys  key=base-clause:UseBySizeof@148:27<int> miss-at=148:27 reason=miss-in-class
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> place=written:template@352:1
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> root[0]=Probe<unsigned char, ByTrivialDefault<unsigned char>::npos>
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> reads-class=ByTrivialDefault<unsigned char>@347:27 from=primary
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> place=written:template@353:1
 keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> root[0]=Probe<unsigned long, ByTrivialDefault<unsigned long>::npos>
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> reads-class=ByTrivialDefault<unsigned long>@347:27 from=primary
 keys  key=base-clause:UseByWrap@254:27<NoThrow> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByWrap@254:27<NoThrow> place=written:template@256:1
 keys  key=base-clause:UseByWrap@254:27<NoThrow> root[0]=Probe<NoThrow, ByWrap<NoThrow>::npos>
 keys  key=base-clause:UseByWrap@254:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByWrap@254:27<NoThrow> reads-class=ByWrap<NoThrow>@250:27 from=primary
+keys  key=base-clause:UseByWrap@254:27<NoThrow> miss-at=254:27 reason=miss-in-class
 keys  key=base-clause:UseByWrap@254:27<Thrower> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseByWrap@254:27<Thrower> place=written:template@255:1
 keys  key=base-clause:UseByWrap@254:27<Thrower> root[0]=Probe<Thrower, ByWrap<Thrower>::npos>
 keys  key=base-clause:UseByWrap@254:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByWrap@254:27<Thrower> reads-class=ByWrap<Thrower>@250:27 from=primary
+keys  key=base-clause:UseByWrap@254:27<Thrower> miss-at=254:27 reason=miss-in-class
 keys  key=base-clause:UseStr@36:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseStr@36:27<char> delegation=default:Str@30:47<char>#1
 keys  key=base-clause:UseStr@36:27<char> place=written:template@37:1
 keys  key=base-clause:UseStr@36:27<char> root[0]=Probe<char, Str<char>::npos>
+keys  key=base-clause:UseStr@36:27<char> reads-class=Str<char>@30:47 from=primary
 keys  key=base-clause:UseStr@36:27<wchar_t> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseStr@36:27<wchar_t> delegation=default:Str@30:47<wchar_t>#1
 keys  key=base-clause:UseStr@36:27<wchar_t> place=written:template@38:1
 keys  key=base-clause:UseStr@36:27<wchar_t> root[0]=Probe<wchar_t, Str<wchar_t>::npos>
+keys  key=base-clause:UseStr@36:27<wchar_t> reads-class=Str<wchar_t>@30:47 from=primary
 keys  key=base-clause:UseStrB@204:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseStrB@204:27<char> place=written:template@205:1
 keys  key=base-clause:UseStrB@204:27<char> root[0]=Probe<char, StrB<char>::npos>
+keys  key=base-clause:UseStrB@204:27<char> reads-class=StrB<char>@198:27 from=primary
 keys  key=base-clause:UseStrB@204:27<wchar_t> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseStrB@204:27<wchar_t> place=written:template@206:1
 keys  key=base-clause:UseStrB@204:27<wchar_t> root[0]=Probe<wchar_t, StrB<wchar_t>::npos>
+keys  key=base-clause:UseStrB@204:27<wchar_t> reads-class=StrB<wchar_t>@198:27 from=primary
 keys  key=default:NestD@312:65<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:NestD@312:65<NoThrow>#1 delegation=default:TrD@227:8<NoThrow>#1
 keys  key=default:NestD@312:65<NoThrow>#1 made=spec:312:47-312:56 type 'size_type' -> TrD<NoThrow>::size_type@227:24 spec=NestD@312:65
 keys  key=default:NestD@312:65<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:NestD@312:65<NoThrow>#1 root[0]=typename TrD<NoThrow>::size_type
 keys  key=default:NestD@312:65<NoThrow>#1 unaccounted-misses=1
+keys  key=default:NestD@312:65<NoThrow>#1 reads-class=TrD<NoThrow>@227:8 from=primary
 keys  key=default:NestD@312:65<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:NestD@312:65<Thrower>#1 delegation=default:TrD@227:8<Thrower>#1
 keys  key=default:NestD@312:65<Thrower>#1 made=spec:312:47-312:56 type 'size_type' -> TrD<Thrower>::size_type@227:24 spec=NestD@312:65
 keys  key=default:NestD@312:65<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:NestD@312:65<Thrower>#1 root[0]=typename TrD<Thrower>::size_type
 keys  key=default:NestD@312:65<Thrower>#1 unaccounted-misses=1
+keys  key=default:NestD@312:65<Thrower>#1 reads-class=TrD<Thrower>@227:8 from=primary
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 made=spec:323:92-323:96 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=OuterD<NoThrow>::m_t@324:9
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 unaccounted-misses=1
+keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 reads-class=Cond<true, unsigned char, unsigned long>@14:44 from=primary
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 made=spec:323:92-323:96 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=OuterD<Thrower>::m_t@324:9
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 unaccounted-misses=1
+keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 reads-class=Cond<false, unsigned char, unsigned long>@15:36 from=partial:<false, A, C>
 keys  key=default:PD@300:8<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:PD@300:8<NoThrow>#1 made=spec:299:90-299:94 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=PD@300:8
 keys  key=default:PD@300:8<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:PD@300:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:PD@300:8<NoThrow>#1 unaccounted-misses=1
+keys  key=default:PD@300:8<NoThrow>#1 reads-class=Cond<true, unsigned char, unsigned long>@14:44 from=primary
 keys  key=default:PD@300:8<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:PD@300:8<Thrower>#1 made=spec:299:90-299:94 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=PD@300:8
 keys  key=default:PD@300:8<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:PD@300:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:PD@300:8<Thrower>#1 unaccounted-misses=1
+keys  key=default:PD@300:8<Thrower>#1 reads-class=Cond<false, unsigned char, unsigned long>@15:36 from=partial:<false, A, C>
 keys  key=default:Str@30:47<char>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:Str@30:47<char>#1 place=subst:base-clause:UseStr@36:27<char>
 keys  key=default:Str@30:47<char>#1 root[0]=Alloc<char>
@@ -1031,33 +1138,39 @@ keys  key=default:TrAN@289:8<NoThrow>#1 made=spec:288:104-288:108 type 'type' ->
 keys  key=default:TrAN@289:8<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:TrAN@289:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), Alloc<unsigned char>, Alloc<unsigned long>>::type
 keys  key=default:TrAN@289:8<NoThrow>#1 unaccounted-misses=1
+keys  key=default:TrAN@289:8<NoThrow>#1 reads-class=Cond<true, Alloc<unsigned char>, Alloc<unsigned long>>@14:44 from=primary
 keys  key=default:TrAN@289:8<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:TrAN@289:8<Thrower>#1 made=spec:288:104-288:108 type 'type' -> Cond<false, Alloc<unsigned char>, Alloc<unsigned long>>::type@15:66 spec=TrAN@289:8
 keys  key=default:TrAN@289:8<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:TrAN@289:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), Alloc<unsigned char>, Alloc<unsigned long>>::type
 keys  key=default:TrAN@289:8<Thrower>#1 unaccounted-misses=1
+keys  key=default:TrAN@289:8<Thrower>#1 reads-class=Cond<false, Alloc<unsigned char>, Alloc<unsigned long>>@15:36 from=partial:<false, A, C>
 keys  key=default:TrD@227:8<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:TrD@227:8<NoThrow>#1 place=subst:default:NestD@312:65<NoThrow>#1
 keys  key=default:TrD@227:8<NoThrow>#1 made=spec:226:90-226:94 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=TrD@227:8
 keys  key=default:TrD@227:8<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:TrD@227:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:TrD@227:8<NoThrow>#1 unaccounted-misses=1
+keys  key=default:TrD@227:8<NoThrow>#1 reads-class=Cond<true, unsigned char, unsigned long>@14:44 from=primary
 keys  key=default:TrD@227:8<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:TrD@227:8<Thrower>#1 place=subst:default:NestD@312:65<Thrower>#1
 keys  key=default:TrD@227:8<Thrower>#1 made=spec:226:90-226:94 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=TrD@227:8
 keys  key=default:TrD@227:8<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:TrD@227:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:TrD@227:8<Thrower>#1 unaccounted-misses=1
+keys  key=default:TrD@227:8<Thrower>#1 reads-class=Cond<false, unsigned char, unsigned long>@15:36 from=partial:<false, A, C>
 keys  key=default:dflt_t@261:7<NoThrow>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:dflt_t@261:7<NoThrow>#1 made=spec:260:90-260:94 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=dflt_t@261:7
 keys  key=default:dflt_t@261:7<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:dflt_t@261:7<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:dflt_t@261:7<NoThrow>#1 unaccounted-misses=1
+keys  key=default:dflt_t@261:7<NoThrow>#1 reads-class=Cond<true, unsigned char, unsigned long>@14:44 from=primary
 keys  key=default:dflt_t@261:7<Thrower>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:dflt_t@261:7<Thrower>#1 made=spec:260:90-260:94 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=dflt_t@261:7
 keys  key=default:dflt_t@261:7<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:dflt_t@261:7<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:dflt_t@261:7<Thrower>#1 unaccounted-misses=1
+keys  key=default:dflt_t@261:7<Thrower>#1 reads-class=Cond<false, unsigned char, unsigned long>@15:36 from=partial:<false, A, C>
 keys  key=partial:BTraits@189:27<Alloc<char>> rows=0 unaccounted=0 cert=1
 keys  key=partial:BTraits@189:27<Alloc<char>> place=spec-entry:nns@195:20 in=XTraits<Alloc<char>>@193:27
 keys  key=partial:BTraits@189:27<Alloc<char>> place=spec-entry:nns@196:55 in=XTraits<Alloc<char>>::rebind<char>@196:29
@@ -1111,6 +1224,7 @@ keys  key=partial:TrM@118:27<NoThrow, void> place=unplaced reason=unrecorded-sel
 keys  key=partial:TrM@118:27<NoThrow, void> root[0]=NoThrow
 keys  key=partial:TrM@118:27<NoThrow, void> root[1]=typename Cond<noexcept(NoThrow()), void, int>::type
 keys  key=partial:TrM@118:27<NoThrow, void> unaccounted-misses=1
+keys  key=partial:TrM@118:27<NoThrow, void> reads-class=Cond<true, void, int>@14:44 from=primary
 keys  key=partial:TrM@118:27<Thrower, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:TrM@118:27<Thrower, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:TrM@118:27<Thrower, void> skipped-reason=unknown:1
@@ -1121,11 +1235,431 @@ keys  key=partial:TrM@118:27<Thrower, void> place=unplaced reason=unrecorded-sel
 keys  key=partial:TrM@118:27<Thrower, void> root[0]=Thrower
 keys  key=partial:TrM@118:27<Thrower, void> root[1]=typename Cond<noexcept(Thrower()), void, int>::type
 keys  key=partial:TrM@118:27<Thrower, void> unaccounted-misses=1
+keys  key=partial:TrM@118:27<Thrower, void> reads-class=Cond<false, void, int>@15:36 from=partial:<false, A, C>
 keys  key=partial:Wrap@249:27<NoThrow, true> rows=0 unaccounted=0 cert=1
 keys  key=partial:Wrap@249:27<NoThrow, true> place=spec-entry:nns@251:20 in=ByWrap<NoThrow>@250:27
 keys  key=partial:Wrap@249:27<NoThrow, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:Wrap@249:27<NoThrow, true> root[0]=NoThrow
 keys  key=partial:Wrap@249:27<NoThrow, true> root[1]=true
+reads-class  in=ByArg<DerT<char>>::size_type@54:33 part=declaration class=DerT<char>@131:27 from=primary
+reads-class  in=ByBase<char>::size_type@133:39 part=declaration class=DerT<char>@131:27 from=primary
+reads-class  in=ByEarlier<unsigned char>::size_type@281:38 part=declaration class=TrA<unsigned char>@279:47 from=primary
+reads-class  in=ByEarlier<unsigned long>::size_type@281:38 part=declaration class=TrA<unsigned long>@279:47 from=primary
+reads-class  in=ByForeignOk<unsigned char>::npos@178:26 part=declaration class=ProvOk<unsigned char>@175:27 from=primary
+reads-class  in=ByForeignOk<unsigned char>::size_type@177:41 part=declaration class=ProvOk<unsigned char>@175:27 from=primary
+reads-class  in=ByForeignOk<unsigned long>::npos@178:26 part=declaration class=ProvOk<unsigned long>@175:27 from=primary
+reads-class  in=ByForeignOk<unsigned long>::size_type@177:41 part=declaration class=ProvOk<unsigned long>@175:27 from=primary
+reads-class  in=ByMemberAlias<unsigned char>::npos@98:26 part=declaration class=Outer<unsigned char>@95:27 from=primary
+reads-class  in=ByMemberAlias<unsigned char>::size_type@97:46 part=declaration class=Outer<unsigned char>@95:27 from=primary
+reads-class  in=ByMemberAlias<unsigned long>::npos@98:26 part=declaration class=Outer<unsigned long>@95:27 from=primary
+reads-class  in=ByMemberAlias<unsigned long>::size_type@97:46 part=declaration class=Outer<unsigned long>@95:27 from=primary
+reads-class  in=ByNonDep<char>::npos@275:26 part=declaration class=TrN<char>@272:52 from=primary
+reads-class  in=ByNonDep<char>::size_type@274:38 part=declaration class=TrN<char>@272:52 from=primary
+reads-class  in=ByPartial<char *>::npos@67:26 part=declaration class=Tr<char *>@64:27 from=partial:<T *>
+reads-class  in=ByPartial<char *>::size_type@66:37 part=declaration class=Tr<char *>@64:27 from=partial:<T *>
+reads-class  in=ByPartial<char>::npos@67:26 part=declaration class=Tr<char>@63:27 from=primary
+reads-class  in=ByPartial<char>::size_type@66:37 part=declaration class=Tr<char>@63:27 from=primary
+reads-class  in=ByQualAlias<unsigned char>::size_type@86:34 part=declaration class=Cond<true, unsigned char, unsigned char>@14:44 from=primary
+reads-class  in=ByQualAlias<unsigned long>::size_type@86:34 part=declaration class=Cond<true, unsigned long, unsigned long>@14:44 from=primary
+reads-class  in=BySizeof<char>::size_type@145:77 part=declaration class=Cond<true, unsigned char, unsigned long>@14:44 from=primary
+reads-class  in=BySizeof<int>::size_type@145:77 part=declaration class=Cond<false, unsigned char, unsigned long>@15:36 from=partial:<false, A, C>
+reads-class  in=ByTrivialDefault<unsigned char>::npos@349:26 part=declaration class=TrT<unsigned char>@346:40 from=primary
+reads-class  in=ByTrivialDefault<unsigned char>::size_type@348:38 part=declaration class=TrT<unsigned char>@346:40 from=primary
+reads-class  in=ByTrivialDefault<unsigned long>::npos@349:26 part=declaration class=TrT<unsigned long>@346:40 from=primary
+reads-class  in=ByTrivialDefault<unsigned long>::size_type@348:38 part=declaration class=TrT<unsigned long>@346:40 from=primary
+reads-class  in=DerT<char>@131:27 part=declaration class=BaseT<char>@130:27 from=primary
+reads-class  in=Probe<A64, 18446744073709551615>::Probe@16:44 part=noexcept class=Probe<A64, 18446744073709551615>@16:44 from=primary
+reads-class  in=Probe<A8, 255>::Probe@16:44 part=noexcept class=Probe<A8, 255>@16:44 from=primary
+reads-class  in=Probe<DerA8, 255>::Probe@16:44 part=noexcept class=Probe<DerA8, 255>@16:44 from=primary
+reads-class  in=Probe<DerT<char>, 255>::Probe@16:44 part=noexcept class=Probe<DerT<char>, 255>@16:44 from=primary
+reads-class  in=Probe<NoThrow, 255>::Probe@16:44 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=Probe<Small, 255>::Probe@16:44 part=noexcept class=Probe<Small, 255>@16:44 from=primary
+reads-class  in=Probe<Thrower, 18446744073709551615>::Probe@16:44 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=Probe<char *, 255>::Probe@16:44 part=noexcept class=Probe<char *, 255>@16:44 from=primary
+reads-class  in=Probe<char, 18446744073709551615>::Probe@16:44 part=noexcept class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=Probe<char, 255>::Probe@16:44 part=noexcept class=Probe<char, 255>@16:44 from=primary
+reads-class  in=Probe<int, 18446744073709551615>::Probe@16:44 part=noexcept class=Probe<int, 18446744073709551615>@16:44 from=primary
+reads-class  in=Probe<unsigned char, 255>::Probe@16:44 part=noexcept class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=Probe<unsigned long, 18446744073709551615>::Probe@16:44 part=noexcept class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=Probe<wchar_t, 18446744073709551615>::Probe@16:44 part=noexcept class=Probe<wchar_t, 18446744073709551615>@16:44 from=primary
+reads-class  in=Str<char>::CharAlloc@31:63 part=declaration class=lib::ATraits<Alloc<char>>::rebind<char>@27:29 from=primary
+reads-class  in=Str<char>::CharAlloc@31:63 part=declaration class=lib::ATraits<Alloc<char>>@25:27 from=primary
+reads-class  in=Str<char>::Traits@32:35 part=declaration class=lib::ATraits<Alloc<char>>::rebind<char>@27:29 from=primary
+reads-class  in=Str<char>::Traits@32:35 part=declaration class=lib::ATraits<Alloc<char>>@25:27 from=primary
+reads-class  in=Str<char>::npos@34:26 part=declaration class=lib::ATraits<Alloc<char>>@25:27 from=primary
+reads-class  in=Str<char>::size_type@33:38 part=declaration class=lib::ATraits<Alloc<char>>@25:27 from=primary
+reads-class  in=Str<wchar_t>::CharAlloc@31:63 part=declaration class=lib::ATraits<Alloc<wchar_t>>::rebind<wchar_t>@27:29 from=primary
+reads-class  in=Str<wchar_t>::CharAlloc@31:63 part=declaration class=lib::ATraits<Alloc<wchar_t>>@25:27 from=primary
+reads-class  in=Str<wchar_t>::Traits@32:35 part=declaration class=lib::ATraits<Alloc<wchar_t>>::rebind<wchar_t>@27:29 from=primary
+reads-class  in=Str<wchar_t>::Traits@32:35 part=declaration class=lib::ATraits<Alloc<wchar_t>>@25:27 from=primary
+reads-class  in=Str<wchar_t>::npos@34:26 part=declaration class=lib::ATraits<Alloc<wchar_t>>@25:27 from=primary
+reads-class  in=Str<wchar_t>::size_type@33:38 part=declaration class=lib::ATraits<Alloc<wchar_t>>@25:27 from=primary
+reads-class  in=StrB<char>::CharAlloc@199:65 part=declaration class=XTraits<Alloc<char>>::rebind<char>@196:29 from=primary
+reads-class  in=StrB<char>::CharAlloc@199:65 part=declaration class=XTraits<Alloc<char>>@193:27 from=primary
+reads-class  in=StrB<char>::Traits@200:30 part=declaration class=XTraits<Alloc<char>>::rebind<char>@196:29 from=primary
+reads-class  in=StrB<char>::Traits@200:30 part=declaration class=XTraits<Alloc<char>>@193:27 from=primary
+reads-class  in=StrB<char>::npos@202:26 part=declaration class=XTraits<Alloc<char>>@193:27 from=primary
+reads-class  in=StrB<char>::size_type@201:38 part=declaration class=XTraits<Alloc<char>>@193:27 from=primary
+reads-class  in=StrB<wchar_t>::CharAlloc@199:65 part=declaration class=XTraits<Alloc<wchar_t>>::rebind<wchar_t>@196:29 from=primary
+reads-class  in=StrB<wchar_t>::CharAlloc@199:65 part=declaration class=XTraits<Alloc<wchar_t>>@193:27 from=primary
+reads-class  in=StrB<wchar_t>::Traits@200:30 part=declaration class=XTraits<Alloc<wchar_t>>::rebind<wchar_t>@196:29 from=primary
+reads-class  in=StrB<wchar_t>::Traits@200:30 part=declaration class=XTraits<Alloc<wchar_t>>@193:27 from=primary
+reads-class  in=StrB<wchar_t>::npos@202:26 part=declaration class=XTraits<Alloc<wchar_t>>@193:27 from=primary
+reads-class  in=StrB<wchar_t>::size_type@201:38 part=declaration class=XTraits<Alloc<wchar_t>>@193:27 from=primary
+reads-class  in=TrA<unsigned char>::size_type@279:84 part=declaration class=Alloc<unsigned char>@23:27 from=primary
+reads-class  in=TrA<unsigned long>::size_type@279:84 part=declaration class=Alloc<unsigned long>@23:27 from=primary
+reads-class  in=TrAN<NoThrow>::size_type@289:46 part=declaration class=Alloc<unsigned char>@23:27 from=primary
+reads-class  in=TrAN<Thrower>::size_type@289:46 part=declaration class=Alloc<unsigned long>@23:27 from=primary
+reads-class  in=TrM<NoThrow>@118:27 part=declaration class=Cond<true, void, int>@14:44 from=primary
+reads-class  in=TrM<Thrower>@117:41 part=declaration class=Cond<false, void, int>@15:36 from=partial:<false, A, C>
+reads-class  in=UseByAlias<unsigned char>::UseByAlias@46:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByAlias<unsigned char>::UseByAlias@46:27 part=noexcept class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByAlias<unsigned char>::UseByAlias@46:27 part=noexcept class=UseByAlias<unsigned char>@46:27 from=primary
+reads-class  in=UseByAlias<unsigned char>::~UseByAlias@46:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByAlias<unsigned char>@46:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByAlias<unsigned long>::UseByAlias@46:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByAlias<unsigned long>::UseByAlias@46:27 part=noexcept class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByAlias<unsigned long>::UseByAlias@46:27 part=noexcept class=UseByAlias<unsigned long>@46:27 from=primary
+reads-class  in=UseByAlias<unsigned long>::~UseByAlias@46:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByAlias<unsigned long>@46:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByArg<A64>::UseByArg@57:27 part=declaration class=Probe<A64, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByArg<A64>::UseByArg@57:27 part=noexcept class=Probe<A64, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByArg<A64>::UseByArg@57:27 part=noexcept class=UseByArg<A64>@57:27 from=primary
+reads-class  in=UseByArg<A64>::~UseByArg@57:27 part=declaration class=Probe<A64, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByArg<A64>@57:27 part=declaration class=Probe<A64, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByArg<A8>::UseByArg@57:27 part=declaration class=Probe<A8, 255>@16:44 from=primary
+reads-class  in=UseByArg<A8>::UseByArg@57:27 part=noexcept class=Probe<A8, 255>@16:44 from=primary
+reads-class  in=UseByArg<A8>::UseByArg@57:27 part=noexcept class=UseByArg<A8>@57:27 from=primary
+reads-class  in=UseByArg<A8>::~UseByArg@57:27 part=declaration class=Probe<A8, 255>@16:44 from=primary
+reads-class  in=UseByArg<A8>@57:27 part=declaration class=Probe<A8, 255>@16:44 from=primary
+reads-class  in=UseByArg<DerA8>::UseByArg@57:27 part=declaration class=Probe<DerA8, 255>@16:44 from=primary
+reads-class  in=UseByArg<DerA8>::UseByArg@57:27 part=noexcept class=Probe<DerA8, 255>@16:44 from=primary
+reads-class  in=UseByArg<DerA8>::UseByArg@57:27 part=noexcept class=UseByArg<DerA8>@57:27 from=primary
+reads-class  in=UseByArg<DerA8>::~UseByArg@57:27 part=declaration class=Probe<DerA8, 255>@16:44 from=primary
+reads-class  in=UseByArg<DerA8>@57:27 part=declaration class=Probe<DerA8, 255>@16:44 from=primary
+reads-class  in=UseByArg<DerT<char>>::UseByArg@57:27 part=declaration class=Probe<DerT<char>, 255>@16:44 from=primary
+reads-class  in=UseByArg<DerT<char>>::UseByArg@57:27 part=noexcept class=Probe<DerT<char>, 255>@16:44 from=primary
+reads-class  in=UseByArg<DerT<char>>::UseByArg@57:27 part=noexcept class=UseByArg<DerT<char>>@57:27 from=primary
+reads-class  in=UseByArg<DerT<char>>::~UseByArg@57:27 part=declaration class=Probe<DerT<char>, 255>@16:44 from=primary
+reads-class  in=UseByArg<DerT<char>>@57:27 part=declaration class=Probe<DerT<char>, 255>@16:44 from=primary
+reads-class  in=UseByBase<char>::UseByBase@136:27 part=declaration class=Probe<char, 255>@16:44 from=primary
+reads-class  in=UseByBase<char>::UseByBase@136:27 part=noexcept class=Probe<char, 255>@16:44 from=primary
+reads-class  in=UseByBase<char>::UseByBase@136:27 part=noexcept class=UseByBase<char>@136:27 from=primary
+reads-class  in=UseByBase<char>::~UseByBase@136:27 part=declaration class=Probe<char, 255>@16:44 from=primary
+reads-class  in=UseByBase<char>@136:27 part=declaration class=Probe<char, 255>@16:44 from=primary
+reads-class  in=UseByDefTraits<NoThrow>::UseByDefTraits@242:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDefTraits<NoThrow>::UseByDefTraits@242:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDefTraits<NoThrow>::UseByDefTraits@242:27 part=noexcept class=UseByDefTraits<NoThrow>@242:27 from=primary
+reads-class  in=UseByDefTraits<NoThrow>::~UseByDefTraits@242:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDefTraits<NoThrow>@242:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDefTraits<Thrower>::UseByDefTraits@242:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDefTraits<Thrower>::UseByDefTraits@242:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDefTraits<Thrower>::UseByDefTraits@242:27 part=noexcept class=UseByDefTraits<Thrower>@242:27 from=primary
+reads-class  in=UseByDefTraits<Thrower>::~UseByDefTraits@242:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDefTraits<Thrower>@242:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDefault<NoThrow>::UseByDefault@232:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDefault<NoThrow>::UseByDefault@232:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDefault<NoThrow>::UseByDefault@232:27 part=noexcept class=UseByDefault<NoThrow>@232:27 from=primary
+reads-class  in=UseByDefault<NoThrow>::~UseByDefault@232:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDefault<NoThrow>@232:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDefault<Thrower>::UseByDefault@232:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDefault<Thrower>::UseByDefault@232:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDefault<Thrower>::UseByDefault@232:27 part=noexcept class=UseByDefault<Thrower>@232:27 from=primary
+reads-class  in=UseByDefault<Thrower>::~UseByDefault@232:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDefault<Thrower>@232:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDfltAlias<NoThrow>::UseByDfltAlias@266:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDfltAlias<NoThrow>::UseByDfltAlias@266:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDfltAlias<NoThrow>::UseByDfltAlias@266:27 part=noexcept class=UseByDfltAlias<NoThrow>@266:27 from=primary
+reads-class  in=UseByDfltAlias<NoThrow>::~UseByDfltAlias@266:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDfltAlias<NoThrow>@266:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByDfltAlias<Thrower>::UseByDfltAlias@266:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDfltAlias<Thrower>::UseByDfltAlias@266:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDfltAlias<Thrower>::UseByDfltAlias@266:27 part=noexcept class=UseByDfltAlias<Thrower>@266:27 from=primary
+reads-class  in=UseByDfltAlias<Thrower>::~UseByDfltAlias@266:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByDfltAlias<Thrower>@266:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByEarlier<unsigned char>::UseByEarlier@284:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByEarlier<unsigned char>::UseByEarlier@284:27 part=noexcept class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByEarlier<unsigned char>::UseByEarlier@284:27 part=noexcept class=UseByEarlier<unsigned char>@284:27 from=primary
+reads-class  in=UseByEarlier<unsigned char>::~UseByEarlier@284:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByEarlier<unsigned char>@284:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByEarlier<unsigned long>::UseByEarlier@284:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByEarlier<unsigned long>::UseByEarlier@284:27 part=noexcept class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByEarlier<unsigned long>::UseByEarlier@284:27 part=noexcept class=UseByEarlier<unsigned long>@284:27 from=primary
+reads-class  in=UseByEarlier<unsigned long>::~UseByEarlier@284:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByEarlier<unsigned long>@284:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByEarlierMiss<NoThrow>::UseByEarlierMiss@294:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByEarlierMiss<NoThrow>::UseByEarlierMiss@294:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByEarlierMiss<NoThrow>::UseByEarlierMiss@294:27 part=noexcept class=UseByEarlierMiss<NoThrow>@294:27 from=primary
+reads-class  in=UseByEarlierMiss<NoThrow>::~UseByEarlierMiss@294:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByEarlierMiss<NoThrow>@294:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByEarlierMiss<Thrower>::UseByEarlierMiss@294:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByEarlierMiss<Thrower>::UseByEarlierMiss@294:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByEarlierMiss<Thrower>::UseByEarlierMiss@294:27 part=noexcept class=UseByEarlierMiss<Thrower>@294:27 from=primary
+reads-class  in=UseByEarlierMiss<Thrower>::~UseByEarlierMiss@294:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByEarlierMiss<Thrower>@294:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByEnum<Small>::UseByEnum@159:27 part=declaration class=Probe<Small, 255>@16:44 from=primary
+reads-class  in=UseByEnum<Small>::UseByEnum@159:27 part=noexcept class=Probe<Small, 255>@16:44 from=primary
+reads-class  in=UseByEnum<Small>::UseByEnum@159:27 part=noexcept class=UseByEnum<Small>@159:27 from=primary
+reads-class  in=UseByEnum<Small>::~UseByEnum@159:27 part=declaration class=Probe<Small, 255>@16:44 from=primary
+reads-class  in=UseByEnum<Small>@159:27 part=declaration class=Probe<Small, 255>@16:44 from=primary
+reads-class  in=UseByForeign<NoThrow>::UseByForeign@169:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByForeign<NoThrow>::UseByForeign@169:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByForeign<NoThrow>::UseByForeign@169:27 part=noexcept class=UseByForeign<NoThrow>@169:27 from=primary
+reads-class  in=UseByForeign<NoThrow>::~UseByForeign@169:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByForeign<NoThrow>@169:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByForeign<Thrower>::UseByForeign@169:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeign<Thrower>::UseByForeign@169:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeign<Thrower>::UseByForeign@169:27 part=noexcept class=UseByForeign<Thrower>@169:27 from=primary
+reads-class  in=UseByForeign<Thrower>::~UseByForeign@169:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeign<Thrower>@169:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeignDefault<NoThrow>::UseByForeignDefault@340:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByForeignDefault<NoThrow>::UseByForeignDefault@340:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByForeignDefault<NoThrow>::UseByForeignDefault@340:27 part=noexcept class=UseByForeignDefault<NoThrow>@340:27 from=primary
+reads-class  in=UseByForeignDefault<NoThrow>::~UseByForeignDefault@340:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByForeignDefault<NoThrow>@340:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByForeignDefault<Thrower>::UseByForeignDefault@340:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeignDefault<Thrower>::UseByForeignDefault@340:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeignDefault<Thrower>::UseByForeignDefault@340:27 part=noexcept class=UseByForeignDefault<Thrower>@340:27 from=primary
+reads-class  in=UseByForeignDefault<Thrower>::~UseByForeignDefault@340:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeignDefault<Thrower>@340:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeignOk<unsigned char>::UseByForeignOk@180:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByForeignOk<unsigned char>::UseByForeignOk@180:27 part=noexcept class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByForeignOk<unsigned char>::UseByForeignOk@180:27 part=noexcept class=UseByForeignOk<unsigned char>@180:27 from=primary
+reads-class  in=UseByForeignOk<unsigned char>::~UseByForeignOk@180:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByForeignOk<unsigned char>@180:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByForeignOk<unsigned long>::UseByForeignOk@180:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeignOk<unsigned long>::UseByForeignOk@180:27 part=noexcept class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeignOk<unsigned long>::UseByForeignOk@180:27 part=noexcept class=UseByForeignOk<unsigned long>@180:27 from=primary
+reads-class  in=UseByForeignOk<unsigned long>::~UseByForeignOk@180:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByForeignOk<unsigned long>@180:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberAlias<unsigned char>::UseByMemberAlias@100:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByMemberAlias<unsigned char>::UseByMemberAlias@100:27 part=noexcept class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByMemberAlias<unsigned char>::UseByMemberAlias@100:27 part=noexcept class=UseByMemberAlias<unsigned char>@100:27 from=primary
+reads-class  in=UseByMemberAlias<unsigned char>::~UseByMemberAlias@100:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByMemberAlias<unsigned char>@100:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByMemberAlias<unsigned long>::UseByMemberAlias@100:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberAlias<unsigned long>::UseByMemberAlias@100:27 part=noexcept class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberAlias<unsigned long>::UseByMemberAlias@100:27 part=noexcept class=UseByMemberAlias<unsigned long>@100:27 from=primary
+reads-class  in=UseByMemberAlias<unsigned long>::~UseByMemberAlias@100:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberAlias<unsigned long>@100:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberDefault<NoThrow>::UseByMemberDefault@330:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMemberDefault<NoThrow>::UseByMemberDefault@330:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMemberDefault<NoThrow>::UseByMemberDefault@330:27 part=noexcept class=UseByMemberDefault<NoThrow>@330:27 from=primary
+reads-class  in=UseByMemberDefault<NoThrow>::~UseByMemberDefault@330:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMemberDefault<NoThrow>@330:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMemberDefault<Thrower>::UseByMemberDefault@330:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberDefault<Thrower>::UseByMemberDefault@330:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberDefault<Thrower>::UseByMemberDefault@330:27 part=noexcept class=UseByMemberDefault<Thrower>@330:27 from=primary
+reads-class  in=UseByMemberDefault<Thrower>::~UseByMemberDefault@330:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberDefault<Thrower>@330:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberMiss<NoThrow>::UseByMemberMiss@111:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMemberMiss<NoThrow>::UseByMemberMiss@111:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMemberMiss<NoThrow>::UseByMemberMiss@111:27 part=noexcept class=UseByMemberMiss<NoThrow>@111:27 from=primary
+reads-class  in=UseByMemberMiss<NoThrow>::~UseByMemberMiss@111:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMemberMiss<NoThrow>@111:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMemberMiss<Thrower>::UseByMemberMiss@111:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberMiss<Thrower>::UseByMemberMiss@111:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberMiss<Thrower>::UseByMemberMiss@111:27 part=noexcept class=UseByMemberMiss<Thrower>@111:27 from=primary
+reads-class  in=UseByMemberMiss<Thrower>::~UseByMemberMiss@111:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMemberMiss<Thrower>@111:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMissAlias<NoThrow>::UseByMissAlias@79:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMissAlias<NoThrow>::UseByMissAlias@79:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMissAlias<NoThrow>::UseByMissAlias@79:27 part=noexcept class=UseByMissAlias<NoThrow>@79:27 from=primary
+reads-class  in=UseByMissAlias<NoThrow>::~UseByMissAlias@79:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMissAlias<NoThrow>@79:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMissAlias<Thrower>::UseByMissAlias@79:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMissAlias<Thrower>::UseByMissAlias@79:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMissAlias<Thrower>::UseByMissAlias@79:27 part=noexcept class=UseByMissAlias<Thrower>@79:27 from=primary
+reads-class  in=UseByMissAlias<Thrower>::~UseByMissAlias@79:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMissAlias<Thrower>@79:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMissPartial<NoThrow>::UseByMissPartial@125:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMissPartial<NoThrow>::UseByMissPartial@125:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMissPartial<NoThrow>::UseByMissPartial@125:27 part=noexcept class=UseByMissPartial<NoThrow>@125:27 from=primary
+reads-class  in=UseByMissPartial<NoThrow>::~UseByMissPartial@125:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMissPartial<NoThrow>@125:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByMissPartial<Thrower>::UseByMissPartial@125:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMissPartial<Thrower>::UseByMissPartial@125:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMissPartial<Thrower>::UseByMissPartial@125:27 part=noexcept class=UseByMissPartial<Thrower>@125:27 from=primary
+reads-class  in=UseByMissPartial<Thrower>::~UseByMissPartial@125:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByMissPartial<Thrower>@125:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNested<NoThrow>::UseByNested@218:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByNested<NoThrow>::UseByNested@218:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByNested<NoThrow>::UseByNested@218:27 part=noexcept class=UseByNested<NoThrow>@218:27 from=primary
+reads-class  in=UseByNested<NoThrow>::~UseByNested@218:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByNested<NoThrow>@218:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByNested<Thrower>::UseByNested@218:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNested<Thrower>::UseByNested@218:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNested<Thrower>::UseByNested@218:27 part=noexcept class=UseByNested<Thrower>@218:27 from=primary
+reads-class  in=UseByNested<Thrower>::~UseByNested@218:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNested<Thrower>@218:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNestedDefault<NoThrow>::UseByNestedDefault@317:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByNestedDefault<NoThrow>::UseByNestedDefault@317:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByNestedDefault<NoThrow>::UseByNestedDefault@317:27 part=noexcept class=UseByNestedDefault<NoThrow>@317:27 from=primary
+reads-class  in=UseByNestedDefault<NoThrow>::~UseByNestedDefault@317:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByNestedDefault<NoThrow>@317:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByNestedDefault<Thrower>::UseByNestedDefault@317:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNestedDefault<Thrower>::UseByNestedDefault@317:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNestedDefault<Thrower>::UseByNestedDefault@317:27 part=noexcept class=UseByNestedDefault<Thrower>@317:27 from=primary
+reads-class  in=UseByNestedDefault<Thrower>::~UseByNestedDefault@317:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNestedDefault<Thrower>@317:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNonDep<char>::UseByNonDep@277:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNonDep<char>::UseByNonDep@277:27 part=noexcept class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNonDep<char>::UseByNonDep@277:27 part=noexcept class=UseByNonDep<char>@277:27 from=primary
+reads-class  in=UseByNonDep<char>::~UseByNonDep@277:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByNonDep<char>@277:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByPartial<char *>::UseByPartial@69:27 part=declaration class=Probe<char *, 255>@16:44 from=primary
+reads-class  in=UseByPartial<char *>::UseByPartial@69:27 part=noexcept class=Probe<char *, 255>@16:44 from=primary
+reads-class  in=UseByPartial<char *>::UseByPartial@69:27 part=noexcept class=UseByPartial<char *>@69:27 from=primary
+reads-class  in=UseByPartial<char *>::~UseByPartial@69:27 part=declaration class=Probe<char *, 255>@16:44 from=primary
+reads-class  in=UseByPartial<char *>@69:27 part=declaration class=Probe<char *, 255>@16:44 from=primary
+reads-class  in=UseByPartial<char>::UseByPartial@69:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByPartial<char>::UseByPartial@69:27 part=noexcept class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByPartial<char>::UseByPartial@69:27 part=noexcept class=UseByPartial<char>@69:27 from=primary
+reads-class  in=UseByPartial<char>::~UseByPartial@69:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByPartial<char>@69:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByPartialDefault<NoThrow>::UseByPartialDefault@306:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByPartialDefault<NoThrow>::UseByPartialDefault@306:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByPartialDefault<NoThrow>::UseByPartialDefault@306:27 part=noexcept class=UseByPartialDefault<NoThrow>@306:27 from=primary
+reads-class  in=UseByPartialDefault<NoThrow>::~UseByPartialDefault@306:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByPartialDefault<NoThrow>@306:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByPartialDefault<Thrower>::UseByPartialDefault@306:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByPartialDefault<Thrower>::UseByPartialDefault@306:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByPartialDefault<Thrower>::UseByPartialDefault@306:27 part=noexcept class=UseByPartialDefault<Thrower>@306:27 from=primary
+reads-class  in=UseByPartialDefault<Thrower>::~UseByPartialDefault@306:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByPartialDefault<Thrower>@306:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByQualAlias<unsigned char>::UseByQualAlias@89:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByQualAlias<unsigned char>::UseByQualAlias@89:27 part=noexcept class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByQualAlias<unsigned char>::UseByQualAlias@89:27 part=noexcept class=UseByQualAlias<unsigned char>@89:27 from=primary
+reads-class  in=UseByQualAlias<unsigned char>::~UseByQualAlias@89:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByQualAlias<unsigned char>@89:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByQualAlias<unsigned long>::UseByQualAlias@89:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByQualAlias<unsigned long>::UseByQualAlias@89:27 part=noexcept class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByQualAlias<unsigned long>::UseByQualAlias@89:27 part=noexcept class=UseByQualAlias<unsigned long>@89:27 from=primary
+reads-class  in=UseByQualAlias<unsigned long>::~UseByQualAlias@89:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByQualAlias<unsigned long>@89:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseBySameAlias<unsigned char>::UseBySameAlias@359:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseBySameAlias<unsigned char>::UseBySameAlias@359:27 part=noexcept class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseBySameAlias<unsigned char>::UseBySameAlias@359:27 part=noexcept class=UseBySameAlias<unsigned char>@359:27 from=primary
+reads-class  in=UseBySameAlias<unsigned char>::~UseBySameAlias@359:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseBySameAlias<unsigned char>@359:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseBySameAlias<unsigned long>::UseBySameAlias@359:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseBySameAlias<unsigned long>::UseBySameAlias@359:27 part=noexcept class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseBySameAlias<unsigned long>::UseBySameAlias@359:27 part=noexcept class=UseBySameAlias<unsigned long>@359:27 from=primary
+reads-class  in=UseBySameAlias<unsigned long>::~UseBySameAlias@359:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseBySameAlias<unsigned long>@359:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseBySizeof<char>::UseBySizeof@148:27 part=declaration class=Probe<char, 255>@16:44 from=primary
+reads-class  in=UseBySizeof<char>::UseBySizeof@148:27 part=noexcept class=Probe<char, 255>@16:44 from=primary
+reads-class  in=UseBySizeof<char>::UseBySizeof@148:27 part=noexcept class=UseBySizeof<char>@148:27 from=primary
+reads-class  in=UseBySizeof<char>::~UseBySizeof@148:27 part=declaration class=Probe<char, 255>@16:44 from=primary
+reads-class  in=UseBySizeof<char>@148:27 part=declaration class=Probe<char, 255>@16:44 from=primary
+reads-class  in=UseBySizeof<int>::UseBySizeof@148:27 part=declaration class=Probe<int, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseBySizeof<int>::UseBySizeof@148:27 part=noexcept class=Probe<int, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseBySizeof<int>::UseBySizeof@148:27 part=noexcept class=UseBySizeof<int>@148:27 from=primary
+reads-class  in=UseBySizeof<int>::~UseBySizeof@148:27 part=declaration class=Probe<int, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseBySizeof<int>@148:27 part=declaration class=Probe<int, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByTrivialDefault<unsigned char>::UseByTrivialDefault@351:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByTrivialDefault<unsigned char>::UseByTrivialDefault@351:27 part=noexcept class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByTrivialDefault<unsigned char>::UseByTrivialDefault@351:27 part=noexcept class=UseByTrivialDefault<unsigned char>@351:27 from=primary
+reads-class  in=UseByTrivialDefault<unsigned char>::~UseByTrivialDefault@351:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByTrivialDefault<unsigned char>@351:27 part=declaration class=Probe<unsigned char, 255>@16:44 from=primary
+reads-class  in=UseByTrivialDefault<unsigned long>::UseByTrivialDefault@351:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByTrivialDefault<unsigned long>::UseByTrivialDefault@351:27 part=noexcept class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByTrivialDefault<unsigned long>::UseByTrivialDefault@351:27 part=noexcept class=UseByTrivialDefault<unsigned long>@351:27 from=primary
+reads-class  in=UseByTrivialDefault<unsigned long>::~UseByTrivialDefault@351:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByTrivialDefault<unsigned long>@351:27 part=declaration class=Probe<unsigned long, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByWrap<NoThrow>::UseByWrap@254:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByWrap<NoThrow>::UseByWrap@254:27 part=noexcept class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByWrap<NoThrow>::UseByWrap@254:27 part=noexcept class=UseByWrap<NoThrow>@254:27 from=primary
+reads-class  in=UseByWrap<NoThrow>::~UseByWrap@254:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByWrap<NoThrow>@254:27 part=declaration class=Probe<NoThrow, 255>@16:44 from=primary
+reads-class  in=UseByWrap<Thrower>::UseByWrap@254:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByWrap<Thrower>::UseByWrap@254:27 part=noexcept class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByWrap<Thrower>::UseByWrap@254:27 part=noexcept class=UseByWrap<Thrower>@254:27 from=primary
+reads-class  in=UseByWrap<Thrower>::~UseByWrap@254:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseByWrap<Thrower>@254:27 part=declaration class=Probe<Thrower, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStr<char>::UseStr@36:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStr<char>::UseStr@36:27 part=noexcept class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStr<char>::UseStr@36:27 part=noexcept class=UseStr<char>@36:27 from=primary
+reads-class  in=UseStr<char>::~UseStr@36:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStr<char>@36:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStr<wchar_t>::UseStr@36:27 part=declaration class=Probe<wchar_t, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStr<wchar_t>::UseStr@36:27 part=noexcept class=Probe<wchar_t, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStr<wchar_t>::UseStr@36:27 part=noexcept class=UseStr<wchar_t>@36:27 from=primary
+reads-class  in=UseStr<wchar_t>::~UseStr@36:27 part=declaration class=Probe<wchar_t, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStr<wchar_t>@36:27 part=declaration class=Probe<wchar_t, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStrB<char>::UseStrB@204:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStrB<char>::UseStrB@204:27 part=noexcept class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStrB<char>::UseStrB@204:27 part=noexcept class=UseStrB<char>@204:27 from=primary
+reads-class  in=UseStrB<char>::~UseStrB@204:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStrB<char>@204:27 part=declaration class=Probe<char, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStrB<wchar_t>::UseStrB@204:27 part=declaration class=Probe<wchar_t, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStrB<wchar_t>::UseStrB@204:27 part=noexcept class=Probe<wchar_t, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStrB<wchar_t>::UseStrB@204:27 part=noexcept class=UseStrB<wchar_t>@204:27 from=primary
+reads-class  in=UseStrB<wchar_t>::~UseStrB@204:27 part=declaration class=Probe<wchar_t, 18446744073709551615>@16:44 from=primary
+reads-class  in=UseStrB<wchar_t>@204:27 part=declaration class=Probe<wchar_t, 18446744073709551615>@16:44 from=primary
+reads-class  in=XTraits<Alloc<char>>::rebind<char>::other@196:86 part=declaration class=BTraits<Alloc<char>>@189:27 from=partial:<Alloc<T>>
+reads-class  in=XTraits<Alloc<char>>::rebind<char>::other@196:86 part=declaration class=XTraits<Alloc<char>>@193:27 from=primary
+reads-class  in=XTraits<Alloc<char>>::size_type@195:36 part=declaration class=BTraits<Alloc<char>>@189:27 from=partial:<Alloc<T>>
+reads-class  in=XTraits<Alloc<wchar_t>>::rebind<wchar_t>::other@196:86 part=declaration class=BTraits<Alloc<wchar_t>>@189:27 from=partial:<Alloc<T>>
+reads-class  in=XTraits<Alloc<wchar_t>>::rebind<wchar_t>::other@196:86 part=declaration class=XTraits<Alloc<wchar_t>>@193:27 from=primary
+reads-class  in=XTraits<Alloc<wchar_t>>::size_type@195:36 part=declaration class=BTraits<Alloc<wchar_t>>@189:27 from=partial:<Alloc<T>>
+reads-class  in=by_alias1@47:27 part=declaration class=UseByAlias<unsigned long>@46:27 from=primary
+reads-class  in=by_alias2@48:27 part=declaration class=UseByAlias<unsigned char>@46:27 from=primary
+reads-class  in=by_arg1@58:14 part=declaration class=UseByArg<A8>@57:27 from=primary
+reads-class  in=by_arg2@59:15 part=declaration class=UseByArg<A64>@57:27 from=primary
+reads-class  in=by_arg_base1@140:22 part=declaration class=UseByArg<DerT<char>>@57:27 from=primary
+reads-class  in=by_arg_base2@141:17 part=declaration class=UseByArg<DerA8>@57:27 from=primary
+reads-class  in=by_base@137:17 part=declaration class=UseByBase<char>@136:27 from=primary
+reads-class  in=by_enum@160:18 part=declaration class=UseByEnum<Small>@159:27 from=primary
+reads-class  in=by_foreign1@170:23 part=declaration class=UseByForeign<Thrower>@169:27 from=primary
+reads-class  in=by_foreign2@171:23 part=declaration class=UseByForeign<NoThrow>@169:27 from=primary
+reads-class  in=by_foreign_ok1@181:31 part=declaration class=UseByForeignOk<unsigned long>@180:27 from=primary
+reads-class  in=by_foreign_ok2@182:31 part=declaration class=UseByForeignOk<unsigned char>@180:27 from=primary
+reads-class  in=by_member_alias1@101:33 part=declaration class=UseByMemberAlias<unsigned long>@100:27 from=primary
+reads-class  in=by_member_alias2@102:33 part=declaration class=UseByMemberAlias<unsigned char>@100:27 from=primary
+reads-class  in=by_member_miss1@112:26 part=declaration class=UseByMemberMiss<Thrower>@111:27 from=primary
+reads-class  in=by_member_miss2@113:26 part=declaration class=UseByMemberMiss<NoThrow>@111:27 from=primary
+reads-class  in=by_miss_alias1@80:25 part=declaration class=UseByMissAlias<Thrower>@79:27 from=primary
+reads-class  in=by_miss_alias2@81:25 part=declaration class=UseByMissAlias<NoThrow>@79:27 from=primary
+reads-class  in=by_miss_partial1@126:27 part=declaration class=UseByMissPartial<Thrower>@125:27 from=primary
+reads-class  in=by_miss_partial2@127:27 part=declaration class=UseByMissPartial<NoThrow>@125:27 from=primary
+reads-class  in=by_nested1@219:22 part=declaration class=UseByNested<Thrower>@218:27 from=primary
+reads-class  in=by_nested2@220:22 part=declaration class=UseByNested<NoThrow>@218:27 from=primary
+reads-class  in=by_partial1@70:20 part=declaration class=UseByPartial<char>@69:27 from=primary
+reads-class  in=by_partial2@71:22 part=declaration class=UseByPartial<char *>@69:27 from=primary
+reads-class  in=by_qual_alias1@90:31 part=declaration class=UseByQualAlias<unsigned long>@89:27 from=primary
+reads-class  in=by_qual_alias2@91:31 part=declaration class=UseByQualAlias<unsigned char>@89:27 from=primary
+reads-class  in=by_sizeof1@149:19 part=declaration class=UseBySizeof<char>@148:27 from=primary
+reads-class  in=by_sizeof2@150:18 part=declaration class=UseBySizeof<int>@148:27 from=primary
+reads-class  in=d1@233:23 part=declaration class=UseByDefault<Thrower>@232:27 from=primary
+reads-class  in=d2@234:23 part=declaration class=UseByDefault<NoThrow>@232:27 from=primary
+reads-class  in=da1@267:25 part=declaration class=UseByDfltAlias<Thrower>@266:27 from=primary
+reads-class  in=da2@268:25 part=declaration class=UseByDfltAlias<NoThrow>@266:27 from=primary
+reads-class  in=dt1@243:25 part=declaration class=UseByDefTraits<Thrower>@242:27 from=primary
+reads-class  in=dt2@244:25 part=declaration class=UseByDefTraits<NoThrow>@242:27 from=primary
+reads-class  in=e1@285:29 part=declaration class=UseByEarlier<unsigned char>@284:27 from=primary
+reads-class  in=e2@286:29 part=declaration class=UseByEarlier<unsigned long>@284:27 from=primary
+reads-class  in=em1@295:27 part=declaration class=UseByEarlierMiss<Thrower>@294:27 from=primary
+reads-class  in=em2@296:27 part=declaration class=UseByEarlierMiss<NoThrow>@294:27 from=primary
+reads-class  in=fd1@341:30 part=declaration class=UseByForeignDefault<Thrower>@340:27 from=primary
+reads-class  in=fd2@342:30 part=declaration class=UseByForeignDefault<NoThrow>@340:27 from=primary
+reads-class  in=md1@331:29 part=declaration class=UseByMemberDefault<Thrower>@330:27 from=primary
+reads-class  in=md2@332:29 part=declaration class=UseByMemberDefault<NoThrow>@330:27 from=primary
+reads-class  in=nd1@278:19 part=declaration class=UseByNonDep<char>@277:27 from=primary
+reads-class  in=nn1@318:29 part=declaration class=UseByNestedDefault<Thrower>@317:27 from=primary
+reads-class  in=nn2@319:29 part=declaration class=UseByNestedDefault<NoThrow>@317:27 from=primary
+reads-class  in=pd1@307:30 part=declaration class=UseByPartialDefault<Thrower>@306:27 from=primary
+reads-class  in=pd2@308:30 part=declaration class=UseByPartialDefault<NoThrow>@306:27 from=primary
+reads-class  in=s1@360:31 part=declaration class=UseBySameAlias<unsigned char>@359:27 from=primary
+reads-class  in=s2@361:31 part=declaration class=UseBySameAlias<unsigned long>@359:27 from=primary
+reads-class  in=str1@37:14 part=declaration class=UseStr<char>@36:27 from=primary
+reads-class  in=str2@38:17 part=declaration class=UseStr<wchar_t>@36:27 from=primary
+reads-class  in=str_b1@205:15 part=declaration class=UseStrB<char>@204:27 from=primary
+reads-class  in=str_b2@206:18 part=declaration class=UseStrB<wchar_t>@204:27 from=primary
+reads-class  in=t1@352:36 part=declaration class=UseByTrivialDefault<unsigned char>@351:27 from=primary
+reads-class  in=t2@353:36 part=declaration class=UseByTrivialDefault<unsigned long>@351:27 from=primary
+reads-class  in=w1@255:20 part=declaration class=UseByWrap<Thrower>@254:27 from=primary
+reads-class  in=w2@256:20 part=declaration class=UseByWrap<NoThrow>@254:27 from=primary
 token-less  34:56  builtin-conversion -> (builtin) in=Str::npos@34:26 spec=Str<char>@30:47 how=builtin
 token-less  34:56  builtin-conversion -> (builtin) in=Str::npos@34:26 spec=Str<wchar_t>@30:47 how=builtin
 token-less  44:56  builtin-conversion -> (builtin) in=ByAlias::npos@44:26 spec=ByAlias<unsigned char>@42:27 how=builtin

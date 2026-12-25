@@ -29,10 +29,20 @@ keys  key=default:X@16:54<int>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:X@16:54<int>#1 place=unplaced reason=class-definition
 keys  key=default:X@16:54<int>#1 root[0]=true
 keys  key=default:X@16:54<int>#1 unaccounted-misses=1
+keys  key=default:X@16:54<int>#1 reads-class=W<int>@15:27 from=primary
 keys  key=default:X@16:54<long>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:X@16:54<long>#1 place=unplaced reason=class-definition
 keys  key=default:X@16:54<long>#1 root[0]=false
 keys  key=default:X@16:54<long>#1 unaccounted-misses=1
+keys  key=default:X@16:54<long>#1 reads-class=W<long>@15:27 from=primary
 keys  key=default:X@16:54<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:X@16:54<type-parameter-0-0>#1 place=written:base@17:31
 keys  key=default:X@16:54<type-parameter-0-0>#1 root[0]=noexcept(W<T>())
+reads-class  in=W<int>::W@15:27 part=declaration class=Inner<int>@12:27 from=primary
+reads-class  in=W<int>::m@15:40 part=declaration class=Inner<int>@12:27 from=primary
+reads-class  in=W<int>@15:27 part=declaration class=Inner<int>@12:27 from=primary
+reads-class  in=W<long>::W@15:27 part=declaration class=Inner<long>@12:27 from=primary
+reads-class  in=W<long>::m@15:40 part=declaration class=Inner<long>@12:27 from=primary
+reads-class  in=W<long>@15:27 part=declaration class=Inner<long>@12:27 from=primary
+reads-class  in=X<int>@16:54 part=declaration class=IC<bool, true>@8:32 from=primary
+reads-class  in=X<long>@16:54 part=declaration class=IC<bool, false>@8:32 from=primary

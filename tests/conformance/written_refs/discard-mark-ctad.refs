@@ -52,6 +52,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=written:t
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:<deduction guide for G>(type-parameter-0-0 *) -> G<type-parameter-0-0> template<type-parameter-0-0, type-parameter-0-1>@15:73 for=written:template@19:1@19:3
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:<deduction guide for G>(type-parameter-0-0, type-parameter-0-1) -> G<type-parameter-0-0> template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2>@11:75 for=written:template@17:1@17:3
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@11:75 for=tokenless:selected-ctor@17:1@17:6
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> reads-class=dm::enable_if<false>@discard_mark.h:5:42 from=primary
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<const char *, dm::Meta> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<const char *, dm::Meta> place=subst:deduce:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><const char *>#default1/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<const char *, dm::Meta> place=written:template@17:1
@@ -70,11 +71,15 @@ keys  key=deduce:<deduction guide for G>(type-parameter-0-0 *) -> G<type-paramet
 keys  key=deduce:<deduction guide for G>(type-parameter-0-0 *) -> G<type-parameter-0-0> template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=written:template@19:1
 keys  key=deduce:<deduction guide for G>(type-parameter-0-0 *) -> G<type-parameter-0-0> template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:<deduction guide for G>(type-parameter-0-0 *) -> G<type-parameter-0-0> template<type-parameter-0-0, type-parameter-0-1>@15:73 for=written:template@19:1@19:3
 keys  key=deduce:<deduction guide for G>(type-parameter-0-0 *) -> G<type-parameter-0-0> template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:<deduction guide for G>(type-parameter-0-0 *) -> G<type-parameter-0-0> template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 reads-class=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 from=primary
 keys  key=deduce:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><const char *>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><const char *>#default1/e0 skipped-at=11:80 reason=parameter-only
 keys  key=deduce:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><const char *>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><const char *>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><const char *>#default1/e0 place=tokenless:selected-ctor@17:1
 keys  key=deduce:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><const char *>#default1/e0 discarded-only=candidate:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@11:75 for=tokenless:selected-ctor@17:1@17:6
+keys  key=deduce:G<int>::G(int, type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><const char *>#default1/e0 reads-class=dm::is_convertible<const char *, dm::Meta>@discard_mark.h:9:8 from=primary
+reads-class  in=dm::is_convertible<const char *, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
 token-less  17:1  selected-ctor -> G<int>::G@12:3 in=g1@17:3 how=member
 token-less  17:9  converting-ctor -> dm::Str::Str@discard_mark.h:11:14 in=g1@17:3 how=member

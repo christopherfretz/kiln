@@ -166,7 +166,8 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// empty `def_only` table (+18 bytes, on all four units), WP-5579's
 /// `pseudo_dtors` table, empty in all four units (+22 bytes in each),
 /// and WP-5745's `entity_dump`, `key_skips`, `skipped_names` and `key_exempt`
-/// fields on `SubstTable`, all empty (+102 bytes on all four).
+/// fields on `SubstTable`, all empty (+102 bytes on all four), and WP-5834's
+/// `class_reads` table (@@ bytes).
 /// `KILN_CUT_ROWS_BLESS=1` rewrites the file. The target is pinned: the
 /// tables' debug text holds
 /// declaration ids, which follow the target's predeclared entities, so the

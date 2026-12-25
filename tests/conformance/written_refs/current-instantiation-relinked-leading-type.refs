@@ -62,6 +62,13 @@
 22:68-22:69  member  'h' -> C<int>::h@10:49 in=run@22:5
 22:74-22:75  nns  'E' -> E@17:26 in=run@22:5 routes=ord(::->E@17:26)
 22:82-22:83  expr  'f' -> E<int>::f@21:58 q=22:74 in=run@22:5
+reads-class  in=C<int>::C@5:26 part=noexcept class=C<int>@5:26 from=primary
+reads-class  in=C<int>::g@9:55 part=declaration class=Traits<int>@4:26 from=primary
+reads-class  in=C<int>::h@10:49 part=declaration class=Traits<int>@4:26 from=primary
+reads-class  in=D<int>::D@11:26 part=noexcept class=D<int>@11:26 from=primary
+reads-class  in=D<int>::ST@13:9 part=declaration class=Traits<int>@4:26 from=primary
+reads-class  in=D<int>::call@16:55 part=declaration class=Traits<int>@4:26 from=primary
+reads-class  in=E<int>::f@21:58 part=declaration class=E<int>::In<int>@18:28 from=primary
 token-less  9:68  builtin-conversion -> (builtin) in=C::g@7:27 spec=C<int>::g@9:55 how=builtin
 token-less  16:71  builtin-conversion -> (builtin) in=D::call@14:6 spec=D<int>::call@16:55 how=builtin
 token-less  22:45  builtin-conversion -> (builtin) in=run@22:5 how=builtin

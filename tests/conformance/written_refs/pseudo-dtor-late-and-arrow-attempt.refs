@@ -327,6 +327,8 @@ keys  key=partial:E@71:27<Inc, void> place=written:nns@82:16
 keys  key=partial:E@71:27<Inc, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:E@71:27<Inc, void> root[0]=Inc
 keys  key=partial:E@71:27<Inc, void> root[1]=failed
+keys  key=partial:E@71:27<Inc, void> reads-class=Inc@38:8
+keys  key=partial:E@71:27<Inc, void> miss-at=71:27 reason=miss-in-class
 keys  key=partial:E@71:27<Z, void> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:E@71:27<Z, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:E@71:27<Z, void> skipped-reason=unknown:1
@@ -396,12 +398,15 @@ keys  key=partial:L@44:27<En, void> place=written:nns@48:16
 keys  key=partial:L@44:27<En, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:L@44:27<En, void> root[0]=En
 keys  key=partial:L@44:27<En, void> root[1]=failed
-keys  key=partial:L@44:27<Inc, void> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:L@44:27<Inc, void> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:L@44:27<Inc, void> fail=sema_member_reference_incomplete at=44:59
 keys  key=partial:L@44:27<Inc, void> place=written:nns@51:16
 keys  key=partial:L@44:27<Inc, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:L@44:27<Inc, void> root[0]=Inc
 keys  key=partial:L@44:27<Inc, void> root[1]=failed
+keys  key=partial:L@44:27<Inc, void> unaccounted-misses=1
+keys  key=partial:L@44:27<Inc, void> reads-class=Inc@38:8
+keys  key=partial:L@44:27<Inc, void> miss-at=44:27 reason=miss-in-class
 keys  key=partial:L@44:27<W, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:L@44:27<W, void> place=written:nns@45:15
 keys  key=partial:L@44:27<W, void> place=unplaced reason=unrecorded-selection
@@ -460,3 +465,5 @@ keys  key=partial:LT@55:27<int, void> place=written:nns@58:16
 keys  key=partial:LT@55:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:LT@55:27<int, void> root[0]=int
 keys  key=partial:LT@55:27<int, void> root[1]=failed
+reads-class  in=E<Inc>@70:41 part=declaration class=Inc@38:8
+reads-class  in=L<Inc>@43:41 part=declaration class=Inc@38:8

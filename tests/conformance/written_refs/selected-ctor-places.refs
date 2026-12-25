@@ -171,6 +171,34 @@ keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 discarded-only=candidate:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@47:48 for=tokenless:selected-ctor@115:3@?
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 discarded-only=candidate:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@47:48 for=tokenless:selected-ctor@99:22@99:25
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 discarded-only=candidate:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@47:48 for=tokenless:selected-ctor@99:22@?
+reads-class  in=Box<M>::Box@60:27 part=declaration class=M@23:8
+reads-class  in=Box<M>::operator=@60:27 part=declaration class=M@23:8
+reads-class  in=Box<M>::v@61:5 part=declaration class=M@23:8
+reads-class  in=Box<M>::~Box@60:27 part=declaration class=M@23:8
+reads-class  in=Box<M>@60:27 part=declaration class=M@23:8
+reads-class  in=Box<N>::Box@60:27 part=declaration class=N@31:8
+reads-class  in=Box<N>::operator=@60:27 part=declaration class=N@31:8
+reads-class  in=Box<N>::v@61:5 part=declaration class=N@31:8
+reads-class  in=Box<N>::~Box@60:27 part=declaration class=N@31:8
+reads-class  in=Box<N>@60:27 part=declaration class=N@31:8
+reads-class  in=DirectMem::DirectMem@97:8 part=declaration class=TmplCtor@44:8
+reads-class  in=DirectMem::operator=@97:8 part=declaration class=TmplCtor@44:8
+reads-class  in=DirectMem::~DirectMem@97:8 part=declaration class=TmplCtor@44:8
+reads-class  in=DirectMem@97:8 part=declaration class=TmplCtor@44:8
+reads-class  in=Holder<M>::Holder@65:27 part=declaration class=M@23:8
+reads-class  in=Holder<M>::operator=@65:27 part=declaration class=M@23:8
+reads-class  in=Holder<M>::v@66:5 part=declaration class=M@23:8
+reads-class  in=Holder<M>::~Holder@65:27 part=declaration class=M@23:8
+reads-class  in=Holder<M>@65:27 part=declaration class=M@23:8
+reads-class  in=Imm::Imm@56:13 part=body class=Imm@55:8
+reads-class  in=Multi<M, N>::Multi@70:31 part=declaration class=M@23:8
+reads-class  in=Multi<M, N>::Multi@70:31 part=declaration class=N@31:8
+reads-class  in=Multi<M, N>::operator=@70:31 part=declaration class=M@23:8
+reads-class  in=Multi<M, N>::operator=@70:31 part=declaration class=N@31:8
+reads-class  in=Multi<M, N>::~Multi@70:31 part=declaration class=M@23:8
+reads-class  in=Multi<M, N>::~Multi@70:31 part=declaration class=N@31:8
+reads-class  in=Multi<M, N>@70:31 part=declaration class=M@23:8
+reads-class  in=Multi<M, N>@70:31 part=declaration class=N@31:8
 token-less  62:11  selected-ctor -> M::M@25:3 in=Box::Box<T>@62:3 spec=Box<M>::Box@62:3 how=member
 token-less  62:11  selected-ctor -> N::N@33:3 in=Box::Box<T>@62:3 spec=Box<N>::Box@62:3 how=member
 token-less  67:47  selected-ctor -> M::M@26:3 in=Holder::Holder<T>@67:31 spec=Holder<M>::Holder<M &>@67:31 how=member

@@ -912,6 +912,7 @@ keys  key=alias:QNarrow@440:26<CleanChar> rows=1 unaccounted=0 cert=1
 keys  key=alias:QNarrow@440:26<CleanChar> place=written:template@447:18
 keys  key=alias:QNarrow@440:26<CleanChar> made=spec:440:58-440:63 expr 'value' -> FitsChar<CleanChar>::value@438:27 spec=QNarrow@440:26
 keys  key=alias:QNarrow@440:26<CleanChar> root[0]=IC<bool, FitsChar<CleanChar>::value>
+keys  key=alias:QNarrow@440:26<CleanChar> reads-class=FitsChar<CleanChar>@437:27 from=partial:<U, decltype(void(CharBox{qDeclval<U>()}))>
 keys  key=alias:QNarrow@440:26<E9> rows=1 unaccounted=1 cert=0
 keys  key=alias:QNarrow@440:26<E9> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:QNarrow@440:26<E9> delegation=partial:FitsChar@437:27<E9, void>
@@ -919,6 +920,8 @@ keys  key=alias:QNarrow@440:26<E9> place=written:template@444:17
 keys  key=alias:QNarrow@440:26<E9> made=spec:440:58-440:63 expr 'value' -> FitsChar<E9>::value@436:74 spec=QNarrow@440:26
 keys  key=alias:QNarrow@440:26<E9> root[0]=IC<bool, FitsChar<E9>::value>
 keys  key=alias:QNarrow@440:26<E9> unaccounted-misses=1
+keys  key=alias:QNarrow@440:26<E9> reads-class=FitsChar<E9>@436:41 from=primary
+keys  key=alias:QNarrow@440:26<E9> miss-at=440:26 reason=miss-in-class
 keys  key=alias:QPromoted@434:26<CE9> rows=2 unaccounted=0 cert=1
 keys  key=alias:QPromoted@434:26<CE9> place=written:template@446:20
 keys  key=alias:QPromoted@434:26<CE9> made=spec:434:66-434:67 operator '+' -> (builtin) spec=QPromoted@434:26 how=builtin adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=none search=operator+:unqualified+adl()
@@ -948,93 +951,120 @@ keys  key=alias:QRanked@433:26<E9> unaccounted-misses=1
 keys  key=alias:R5@452:26<CE9> rows=0 unaccounted=0 cert=1
 keys  key=alias:R5@452:26<CE9> place=written:template@460:17
 keys  key=alias:R5@452:26<CE9> root[0]=IC<bool, __has_unique_object_representations(EnumStorage<CE9>)>
+keys  key=alias:R5@452:26<CE9> reads-class=EnumStorage<CE9>@451:27 from=primary
 keys  key=alias:R5@452:26<E9> rows=0 unaccounted=1 cert=0
 keys  key=alias:R5@452:26<E9> place=written:template@458:17
 keys  key=alias:R5@452:26<E9> root[0]=IC<bool, __has_unique_object_representations(EnumStorage<E9>)>
 keys  key=alias:R5@452:26<E9> unaccounted-misses=1
+keys  key=alias:R5@452:26<E9> reads-class=EnumStorage<E9>@451:27 from=primary
 keys  key=alias:R9@457:26<CE9> rows=1 unaccounted=0 cert=1
 keys  key=alias:R9@457:26<CE9> place=written:template@461:17
 keys  key=alias:R9@457:26<CE9> made=spec:457:60-457:65 expr 'value' -> EnumBitCastable<CE9>::value@455:27 spec=R9@457:26
 keys  key=alias:R9@457:26<CE9> root[0]=IC<bool, EnumBitCastable<CE9>::value>
+keys  key=alias:R9@457:26<CE9> reads-class=EnumBitCastable<CE9>@454:27 from=partial:<U, decltype(void(__builtin_bit_cast(U, 0)))>
 keys  key=alias:R9@457:26<E9> rows=1 unaccounted=1 cert=0
 keys  key=alias:R9@457:26<E9> delegation=partial:EnumBitCastable@454:27<E9, void>
 keys  key=alias:R9@457:26<E9> place=written:template@459:17
 keys  key=alias:R9@457:26<E9> made=spec:457:60-457:65 expr 'value' -> EnumBitCastable<E9>::value@455:27 spec=R9@457:26
 keys  key=alias:R9@457:26<E9> root[0]=IC<bool, EnumBitCastable<E9>::value>
 keys  key=alias:R9@457:26<E9> unaccounted-misses=1
+keys  key=alias:R9@457:26<E9> reads-class=EnumBitCastable<E9>@454:27 from=partial:<U, decltype(void(__builtin_bit_cast(U, 0)))>
+keys  key=alias:R9@457:26<E9> miss-at=457:26 reason=miss-in-class
 keys  key=alias:Ret@32:26<UA1> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UA1> place=written:template@48:13
 keys  key=alias:Ret@32:26<UA1> made=spec:32:51-32:52 member 'f' -> UA1::f@47:23 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UA1> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UA1> root[0]=decltype(((UA1 *)0)->f())
 keys  key=alias:Ret@32:26<UA1> unaccounted-misses=1
+keys  key=alias:Ret@32:26<UA1> reads-class=UA1@47:8
+keys  key=alias:Ret@32:26<UA1> miss-at=32:26 reason=miss-in-class
 keys  key=alias:Ret@32:26<UA2> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UA2> place=written:template@50:13
 keys  key=alias:Ret@32:26<UA2> made=spec:32:51-32:52 member 'f' -> UA2::f@49:28 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UA2> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UA2> root[0]=decltype(((UA2 *)0)->f())
 keys  key=alias:Ret@32:26<UA2> unaccounted-misses=1
+keys  key=alias:Ret@32:26<UA2> reads-class=UA2@49:8
+keys  key=alias:Ret@32:26<UA2> miss-at=32:26 reason=miss-in-class
 keys  key=alias:Ret@32:26<UA3> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UA3> place=written:template@52:13
 keys  key=alias:Ret@32:26<UA3> made=spec:32:51-32:52 member 'f' -> UA3::f@51:32 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UA3> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UA3> root[0]=decltype(((UA3 *)0)->f())
 keys  key=alias:Ret@32:26<UA3> unaccounted-misses=1
+keys  key=alias:Ret@32:26<UA3> reads-class=UA3@51:8
+keys  key=alias:Ret@32:26<UA3> miss-at=32:26 reason=miss-in-class
 keys  key=alias:Ret@32:26<UA4> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UA4> place=written:template@57:13
 keys  key=alias:Ret@32:26<UA4> made=spec:32:51-32:52 member 'f' -> UA4::f@56:28 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UA4> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UA4> root[0]=decltype(((UA4 *)0)->f())
 keys  key=alias:Ret@32:26<UA4> unaccounted-misses=1
+keys  key=alias:Ret@32:26<UA4> reads-class=UA4@56:8
+keys  key=alias:Ret@32:26<UA4> miss-at=32:26 reason=miss-in-class
 keys  key=alias:Ret@32:26<UA5> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UA5> place=written:template@59:13
 keys  key=alias:Ret@32:26<UA5> made=spec:32:51-32:52 member 'f' -> UA5::f@58:35 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UA5> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UA5> root[0]=decltype(((UA5 *)0)->f())
 keys  key=alias:Ret@32:26<UA5> unaccounted-misses=1
+keys  key=alias:Ret@32:26<UA5> reads-class=UA5@58:8
+keys  key=alias:Ret@32:26<UA5> miss-at=32:26 reason=miss-in-class
 keys  key=alias:Ret@32:26<UA6> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UA6> place=written:template@61:13
 keys  key=alias:Ret@32:26<UA6> made=spec:32:51-32:52 member 'f' -> UA6::f@60:31 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UA6> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UA6> root[0]=decltype(((UA6 *)0)->f())
 keys  key=alias:Ret@32:26<UA6> unaccounted-misses=1
+keys  key=alias:Ret@32:26<UA6> reads-class=UA6@60:8
+keys  key=alias:Ret@32:26<UA6> miss-at=32:26 reason=miss-in-class
 keys  key=alias:Ret@32:26<UA7> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UA7> place=written:template@299:13
 keys  key=alias:Ret@32:26<UA7> made=spec:32:51-32:52 member 'f' -> UA7::f@298:18 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UA7> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UA7> root[0]=decltype(((UA7 *)0)->f())
 keys  key=alias:Ret@32:26<UA7> unaccounted-misses=1
+keys  key=alias:Ret@32:26<UA7> reads-class=UA7@298:8
+keys  key=alias:Ret@32:26<UA7> miss-at=32:26 reason=miss-in-class
 keys  key=alias:Ret@32:26<UA8> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UA8> place=written:template@66:13
 keys  key=alias:Ret@32:26<UA8> made=spec:32:51-32:52 member 'f' -> UA8::f@65:23 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UA8> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UA8> root[0]=decltype(((UA8 *)0)->f())
 keys  key=alias:Ret@32:26<UA8> unaccounted-misses=1
+keys  key=alias:Ret@32:26<UA8> reads-class=UA8@65:8
+keys  key=alias:Ret@32:26<UA8> miss-at=32:26 reason=miss-in-class
 keys  key=alias:Ret@32:26<UC1> rows=1 unaccounted=0 cert=1
 keys  key=alias:Ret@32:26<UC1> place=written:template@73:13
 keys  key=alias:Ret@32:26<UC1> made=spec:32:51-32:52 member 'f' -> UC1::f@72:24 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UC1> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UC1> root[0]=decltype(((UC1 *)0)->f())
+keys  key=alias:Ret@32:26<UC1> reads-class=UC1@72:8
 keys  key=alias:Ret@32:26<UO4> rows=1 unaccounted=0 cert=1
 keys  key=alias:Ret@32:26<UO4> place=written:template@230:13
 keys  key=alias:Ret@32:26<UO4> made=spec:32:51-32:52 member 'f' -> UO4::f@229:17 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UO4> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UO4> root[0]=decltype(((UO4 *)0)->f())
+keys  key=alias:Ret@32:26<UO4> reads-class=UO4@229:8
 keys  key=alias:Ret@32:26<UR6> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UR6> place=written:template@275:13
 keys  key=alias:Ret@32:26<UR6> made=spec:32:51-32:52 member 'f' -> UR6::f@274:18 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UR6> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UR6> root[0]=decltype(((UR6 *)0)->f())
 keys  key=alias:Ret@32:26<UR6> unaccounted-misses=1
+keys  key=alias:Ret@32:26<UR6> reads-class=UR6@274:8
+keys  key=alias:Ret@32:26<UR6> miss-at=32:26 reason=miss-in-class
 keys  key=alias:UnderlyingT@386:26<CE9> rows=1 unaccounted=0 cert=1
 keys  key=alias:UnderlyingT@386:26<CE9> place=subst:alias:A12@388:26<CE9>
 keys  key=alias:UnderlyingT@386:26<CE9> made=spec:386:64-386:68 type 'type' -> Underlying<CE9>::type@385:55 spec=UnderlyingT@386:26
 keys  key=alias:UnderlyingT@386:26<CE9> root[0]=typename Underlying<CE9>::type
+keys  key=alias:UnderlyingT@386:26<CE9> reads-class=Underlying<CE9>@385:27 from=partial:<U, true>
 keys  key=alias:UnderlyingT@386:26<E9> rows=1 unaccounted=1 cert=0
 keys  key=alias:UnderlyingT@386:26<E9> place=subst:alias:A12@388:26<E9>
 keys  key=alias:UnderlyingT@386:26<E9> made=spec:386:64-386:68 type 'type' -> Underlying<E9>::type@385:55 spec=UnderlyingT@386:26
 keys  key=alias:UnderlyingT@386:26<E9> root[0]=typename Underlying<E9>::type
 keys  key=alias:UnderlyingT@386:26<E9> unaccounted-misses=1
+keys  key=alias:UnderlyingT@386:26<E9> reads-class=Underlying<E9>@385:27 from=partial:<U, true>
 keys  key=alias:XA10@85:26<CE9> rows=0 unaccounted=0 cert=1
 keys  key=alias:XA10@85:26<CE9> place=written:template@338:14
 keys  key=alias:XA10@85:26<CE9> root[0]=IC<unsigned long, sizeof(CE9)>
@@ -1067,14 +1097,20 @@ keys  key=alias:XA12@97:26<Meta> place=written:template@98:14
 keys  key=alias:XA12@97:26<Meta> made=spec:97:50-97:54 type 'type' -> X30<Meta>::type@95:39 spec=XA12@97:26
 keys  key=alias:XA12@97:26<Meta> root[0]=typename X30<Meta>::type
 keys  key=alias:XA12@97:26<Meta> unaccounted-misses=1
+keys  key=alias:XA12@97:26<Meta> reads-class=X30<Meta>@95:27 from=primary
+keys  key=alias:XA12@97:26<Meta> miss-at=97:26 reason=miss-in-class
 keys  key=alias:XA12Clean@352:26<Meta> rows=1 unaccounted=0 cert=1
 keys  key=alias:XA12Clean@352:26<Meta> place=written:template@353:14
 keys  key=alias:XA12Clean@352:26<Meta> made=spec:352:56-352:60 type 'type' -> CX30<Meta>::type@351:51 spec=XA12Clean@352:26
 keys  key=alias:XA12Clean@352:26<Meta> root[0]=typename CX30<Meta>::type
-keys  key=alias:XA12Early@367:26<Unrelated> rows=1 unaccounted=0 cert=1
+keys  key=alias:XA12Clean@352:26<Meta> reads-class=CX30<Meta>@351:20 from=explicit
+keys  key=alias:XA12Early@367:26<Unrelated> rows=1 unaccounted=1 cert=0
 keys  key=alias:XA12Early@367:26<Unrelated> place=written:template@368:19
 keys  key=alias:XA12Early@367:26<Unrelated> made=spec:367:62-367:66 type 'type' -> EarlyClass<Unrelated>::type@366:46 spec=XA12Early@367:26
 keys  key=alias:XA12Early@367:26<Unrelated> root[0]=typename EarlyClass<Unrelated>::type
+keys  key=alias:XA12Early@367:26<Unrelated> unaccounted-misses=1
+keys  key=alias:XA12Early@367:26<Unrelated> reads-class=EarlyClass<Unrelated>@366:27 from=primary
+keys  key=alias:XA12Early@367:26<Unrelated> miss-at=367:26 reason=miss-in-class
 keys  key=alias:XA12V@101:26<Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:XA12V@101:26<Meta> place=written:template@102:15
 keys  key=alias:XA12V@101:26<Meta> root[0]=IC<int, v12>
@@ -1082,6 +1118,7 @@ keys  key=alias:XA12V@101:26<Meta> unaccounted-misses=1
 keys  key=alias:XA12VClean@356:26<Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:XA12VClean@356:26<Meta> place=written:template@357:15
 keys  key=alias:XA12VClean@356:26<Meta> root[0]=IC<int, cv12>
+keys  key=alias:XA12VClean@356:26<Meta> reads-class=TrBC<long>@31:27 from=primary
 keys  key=alias:XA12VEarly@371:26<Unrelated> rows=0 unaccounted=0 cert=1
 keys  key=alias:XA12VEarly@371:26<Unrelated> place=written:template@372:20
 keys  key=alias:XA12VEarly@371:26<Unrelated> root[0]=IC<int, early_value>
@@ -1090,14 +1127,18 @@ keys  key=alias:XA13@105:26<int> place=written:template@106:14
 keys  key=alias:XA13@105:26<int> made=spec:105:50-105:54 type 'type' -> P13<int>::type@103:53 spec=XA13@105:26
 keys  key=alias:XA13@105:26<int> root[0]=typename P13<int>::type
 keys  key=alias:XA13@105:26<int> unaccounted-misses=1
+keys  key=alias:XA13@105:26<int> reads-class=P13<int>@103:41 from=primary
+keys  key=alias:XA13@105:26<int> miss-at=105:26 reason=miss-in-class
 keys  key=alias:XA13Clean@360:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:XA13Clean@360:26<int> place=written:template@361:14
 keys  key=alias:XA13Clean@360:26<int> made=spec:360:56-360:60 type 'type' -> CP13<int>::type@359:61 spec=XA13Clean@360:26
 keys  key=alias:XA13Clean@360:26<int> root[0]=typename CP13<int>::type
+keys  key=alias:XA13Clean@360:26<int> reads-class=CP13<int>@359:27 from=partial:<T, TrBC<long>::type>
 keys  key=alias:XA13Early@375:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:XA13Early@375:26<int> place=written:template@376:19
 keys  key=alias:XA13Early@375:26<int> made=spec:375:75-375:79 type 'type' -> EarlyPartial<int, Unrelated>::type@374:57 spec=XA13Early@375:26
 keys  key=alias:XA13Early@375:26<int> root[0]=typename EarlyPartial<int, Unrelated>::type
+keys  key=alias:XA13Early@375:26<int> reads-class=EarlyPartial<int, Unrelated>@374:36 from=primary
 keys  key=alias:XA7@62:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XA7@62:26<int> place=written:template@63:13
 keys  key=alias:XA7@62:26<int> made=spec:62:45-62:46 operator ',' -> (builtin) spec=XA7@62:26 how=builtin adl-ns=:: adl-cls=Other@29:8 adl-bring=::<-Other@29:8 routes=none search=operator,:unqualified+adl()
@@ -1112,6 +1153,7 @@ keys  key=alias:XB10@153:26<int> place=written:template@154:14
 keys  key=alias:XB10@153:26<int> made=spec:153:50-153:54 type 'type' -> C10<int>::type@152:59 spec=XB10@153:26
 keys  key=alias:XB10@153:26<int> root[0]=typename C10<int>::type
 keys  key=alias:XB10@153:26<int> unaccounted-misses=1
+keys  key=alias:XB10@153:26<int> reads-class=C10<int>@152:47 from=primary
 keys  key=alias:XB11@156:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB11@156:26<int> place=written:template@157:14
 keys  key=alias:XB11@156:26<int> root[0]=IC<bool, D11<>::type{}() && sizeof(int)>
@@ -1140,22 +1182,27 @@ keys  key=alias:XB16C@185:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16C@185:26<int> place=written:template@186:15
 keys  key=alias:XB16C@185:26<int> root[0]=IC<bool, NM16{{}}.f() && sizeof(int)>
 keys  key=alias:XB16C@185:26<int> unaccounted-misses=1
+keys  key=alias:XB16C@185:26<int> reads-class=NM16::(lambda at extent-namespace-read-coverage.cpp:184:24)@184:24
 keys  key=alias:XB16D@188:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16D@188:26<int> place=written:template@189:15
 keys  key=alias:XB16D@188:26<int> root[0]=IC<bool, AM16::L{}() && sizeof(int)>
 keys  key=alias:XB16D@188:26<int> unaccounted-misses=1
+keys  key=alias:XB16D@188:26<int> reads-class=AM16::(lambda at extent-namespace-read-coverage.cpp:187:34)@187:34
 keys  key=alias:XB16E@191:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16E@191:26<int> place=written:template@192:15
 keys  key=alias:XB16E@191:26<int> root[0]=IC<bool, LA16{}() && sizeof(int)>
 keys  key=alias:XB16E@191:26<int> unaccounted-misses=1
+keys  key=alias:XB16E@191:26<int> reads-class=(lambda at extent-namespace-read-coverage.cpp:190:23)@190:23
 keys  key=alias:XB16F@194:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16F@194:26<int> place=written:template@195:15
 keys  key=alias:XB16F@194:26<int> root[0]=IC<bool, decltype(mk16()){}() && sizeof(int)>
 keys  key=alias:XB16F@194:26<int> unaccounted-misses=1
+keys  key=alias:XB16F@194:26<int> reads-class=(lambda at extent-namespace-read-coverage.cpp:193:29)@193:29
 keys  key=alias:XB16G@197:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16G@197:26<int> place=written:template@198:15
 keys  key=alias:XB16G@197:26<int> root[0]=IC<bool, D16<>::type{}() && sizeof(int)>
 keys  key=alias:XB16G@197:26<int> unaccounted-misses=1
+keys  key=alias:XB16G@197:26<int> reads-class=(lambda at extent-namespace-read-coverage.cpp:196:30)@196:30
 keys  key=alias:XB16H@200:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16H@200:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:XB16H@200:26<int> delegation=sat:C16@199:28<int>
@@ -1166,10 +1213,12 @@ keys  key=alias:XB16I@326:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16I@326:26<int> place=written:template@327:15
 keys  key=alias:XB16I@326:26<int> root[0]=IC<bool, D16I<>::type{}() && sizeof(int)>
 keys  key=alias:XB16I@326:26<int> unaccounted-misses=1
+keys  key=alias:XB16I@326:26<int> reads-class=(lambda at extent-namespace-read-coverage.cpp:324:30)@324:30
 keys  key=alias:XB16J@329:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16J@329:26<int> place=written:template@330:15
 keys  key=alias:XB16J@329:26<int> root[0]=IC<bool, D16J<>::type{}() && sizeof(int)>
 keys  key=alias:XB16J@329:26<int> unaccounted-misses=1
+keys  key=alias:XB16J@329:26<int> reads-class=(lambda at extent-namespace-read-coverage.cpp:328:30)@328:30
 keys  key=alias:XB16K@332:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16K@332:26<int> place=written:template@333:15
 keys  key=alias:XB16K@332:26<int> root[0]=IC<bool, D16K<>::type{}() && sizeof(int)>
@@ -1179,41 +1228,55 @@ keys  key=alias:XB1@120:26<int> place=written:template@121:13
 keys  key=alias:XB1@120:26<int> made=spec:120:48-120:49 expr 'k' -> K1<int>::k@119:54 spec=XB1@120:26
 keys  key=alias:XB1@120:26<int> root[0]=IC<bool, K1<int>::k>
 keys  key=alias:XB1@120:26<int> unaccounted-misses=1
+keys  key=alias:XB1@120:26<int> reads-class=K1<int>@119:27 from=primary
+keys  key=alias:XB1@120:26<int> miss-at=120:26 reason=miss-in-class
 keys  key=alias:XB2@123:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB2@123:26<int> place=written:template@124:13
 keys  key=alias:XB2@123:26<int> made=spec:123:47-123:48 expr 'k' -> K2<int>::k@122:39 spec=XB2@123:26 naming=K2<int>@122:27
 keys  key=alias:XB2@123:26<int> made=tokenless:123:47  builtin-conversion -> (builtin) in=XB2@123:26 spec=XB2@123:26 how=builtin
 keys  key=alias:XB2@123:26<int> root[0]=IC<int, K2<int>::k>
 keys  key=alias:XB2@123:26<int> unaccounted-misses=1
+keys  key=alias:XB2@123:26<int> reads-class=K2<int>@122:27 from=primary
+keys  key=alias:XB2@123:26<int> miss-at=123:26 reason=miss-in-class
 keys  key=alias:XB3@126:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB3@126:26<int> place=written:template@127:13
 keys  key=alias:XB3@126:26<int> made=spec:126:49-126:50 member 'm' -> K3<int>::m@125:37 spec=XB3@126:26
 keys  key=alias:XB3@126:26<int> root[0]=IC<bool, K3<int>{...}.m>
 keys  key=alias:XB3@126:26<int> unaccounted-misses=1
+keys  key=alias:XB3@126:26<int> reads-class=K3<int>@125:27 from=primary
+keys  key=alias:XB3@126:26<int> miss-at=126:26 reason=miss-in-class
 keys  key=alias:XB4@129:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB4@129:26<int> place=written:template@130:13
 keys  key=alias:XB4@129:26<int> made=spec:129:48-129:52 type 'type' -> K4<int>::type@128:51 spec=XB4@129:26
 keys  key=alias:XB4@129:26<int> root[0]=typename K4<int>::type
 keys  key=alias:XB4@129:26<int> unaccounted-misses=1
+keys  key=alias:XB4@129:26<int> reads-class=K4<int>@128:40 from=primary
 keys  key=alias:XB4B@132:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB4B@132:26<int> place=written:template@133:14
 keys  key=alias:XB4B@132:26<int> made=spec:132:50-132:54 type 'type' -> K4b<int>::type@131:57 spec=XB4B@132:26
 keys  key=alias:XB4B@132:26<int> root[0]=typename K4b<int>::type
 keys  key=alias:XB4B@132:26<int> unaccounted-misses=1
+keys  key=alias:XB4B@132:26<int> reads-class=K4b<int>@131:45 from=primary
 keys  key=alias:XB5@135:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB5@135:26<int> place=written:template@136:13
 keys  key=alias:XB5@135:26<int> root[0]=IC<bool, __is_base_of(Meta, K5<int>)>
 keys  key=alias:XB5@135:26<int> unaccounted-misses=1
+keys  key=alias:XB5@135:26<int> reads-class=K5<int>@134:27 from=primary
+keys  key=alias:XB5@135:26<int> miss-at=135:26 reason=miss-in-class
 keys  key=alias:XB6@138:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB6@138:26<int> place=written:template@139:13
 keys  key=alias:XB6@138:26<int> made=spec:138:48-138:52 type 'type' -> K6<int>::type@137:38 spec=XB6@138:26
 keys  key=alias:XB6@138:26<int> root[0]=typename K6<int>::type
 keys  key=alias:XB6@138:26<int> unaccounted-misses=1
+keys  key=alias:XB6@138:26<int> reads-class=K6<int>@137:27 from=primary
+keys  key=alias:XB6@138:26<int> miss-at=138:26 reason=miss-in-class
 keys  key=alias:XB7@141:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB7@141:26<int> place=written:template@142:13
 keys  key=alias:XB7@141:26<int> made=spec:141:48-141:49 expr 'f' -> C7<int>::f@140:55 spec=XB7@141:26
 keys  key=alias:XB7@141:26<int> root[0]=decltype(C7<int>::f())
 keys  key=alias:XB7@141:26<int> unaccounted-misses=1
+keys  key=alias:XB7@141:26<int> reads-class=C7<int>@140:27 from=primary
+keys  key=alias:XB7@141:26<int> miss-at=141:26 reason=miss-in-class
 keys  key=alias:XB8@144:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB8@144:26<int> place=written:template@145:13
 keys  key=alias:XB8@144:26<int> made=spec:144:41-144:43 expr 'f8' -> f8<int>@143:35 found=f8@143:35 spec=XB8@144:26 adl-ns= routes=ord(::->f8@143:35)
@@ -1320,6 +1383,7 @@ keys  key=default:D11@155:84<>#0 root[0]=decltype(...)
 keys  key=default:D16@196:91<>#0 rows=0 unaccounted=0 cert=1
 keys  key=default:D16@196:91<>#0 place=written:nns@197:43
 keys  key=default:D16@196:91<>#0 root[0]=decltype(...)
+keys  key=default:D16@196:91<>#0 reads-class=(lambda at extent-namespace-read-coverage.cpp:196:30)@196:30
 keys  key=partial:CP13@359:27<int, Meta> rows=0 unaccounted=0 cert=1
 keys  key=partial:CP13@359:27<int, Meta> place=subst:alias:XA13Clean@360:26<int>
 keys  key=partial:CP13@359:27<int, Meta> root[0]=int
@@ -1399,6 +1463,7 @@ keys  key=sat:C16@199:28<int> made=spec:199:87-199:88 operator '(' -> (lambda)::
 keys  key=sat:C16@199:28<int> root[0]=(...)()
 keys  key=sat:C16@199:28<int> root[1]=-
 keys  key=sat:C16@199:28<int> unaccounted-misses=1
+keys  key=sat:C16@199:28<int> reads-class=(lambda at extent-namespace-read-coverage.cpp:199:35)@199:35
 keys  key=sat:QConvertible@416:28<E9> rows=1 unaccounted=1 cert=0
 keys  key=sat:QConvertible@416:28<E9> place=subst:alias:Q2@418:26<E9>
 keys  key=sat:QConvertible@416:28<E9> made=spec:417:33-417:41 expr 'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QConvertible@416:28 adl-ns= routes=ord(::->qDeclval@412:24)
@@ -1412,11 +1477,75 @@ keys  key=sat:f13@162:6<int> made=spec:163:56-163:57 operator '(' -> f13(type-pa
 keys  key=sat:f13@162:6<int> discarded-only=candidate:f13(type-parameter-0-0) -> Meta template<type-parameter-0-0> requires(((enclosing function)::(lambda #1)()))@162:6 for=spec:expr@165:42 in=XB13@165:26@165:42
 keys  key=sat:f13@162:6<int> root[0]=...()
 keys  key=sat:f13@162:6<int> unaccounted-misses=1
+keys  key=sat:f13@162:6<int> reads-class=(lambda at extent-namespace-read-coverage.cpp:163:12)@163:12
 keys  key=sat:f9@148:6<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f9@148:6<int> place=spec:expr@150:41 in=XB9@150:26
 keys  key=sat:f9@148:6<int> discarded-only=candidate:f9(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires((noexcept(W<long>())))@148:6 for=spec:expr@150:41 in=XB9@150:26@150:41
 keys  key=sat:f9@148:6<int> root[0]=noexcept(W<long>())
 keys  key=sat:f9@148:6<int> unaccounted-misses=1
+reads-class  in=(lambda)::(lambda)@190:23 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:190:23)@190:23
+reads-class  in=(lambda)::(lambda)@196:30 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:196:30)@196:30
+reads-class  in=(lambda)::(lambda)@324:30 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:324:30)@324:30
+reads-class  in=(lambda)::(lambda)@328:30 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:328:30)@328:30
+reads-class  in=(lambda)::~(lambda)@178:19 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:178:19)@178:19
+reads-class  in=(lambda)::~(lambda)@199:35 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:199:35)@199:35
+reads-class  in=(lambda)::~(lambda)@205:21 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:205:21)@205:21
+reads-class  in=(lambda)::~(lambda)@208:22 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:208:22)@208:22
+reads-class  in=(lambda)::~(lambda)@263:18 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:263:18)@263:18
+reads-class  in=AM16::(lambda)::(lambda)@187:34 part=noexcept class=AM16::(lambda at extent-namespace-read-coverage.cpp:187:34)@187:34
+reads-class  in=AM16@187:8 part=declaration class=AM16::(lambda at extent-namespace-read-coverage.cpp:187:34)@187:34
+reads-class  in=AM16@187:8 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=CE9@337:6 part=declaration class=Pick<false, char, int>@27:37 from=partial:<false, A, B2>
+reads-class  in=CP13@359:27 part=declaration class=TrBC<long>@31:27 from=primary
+reads-class  in=CSE::eb@346:32 part=declaration class=CSE@346:8
+reads-class  in=CX30@350:27 part=declaration class=TrBC<long>@31:27 from=primary
+reads-class  in=D11@155:84 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=D16@196:91 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=GTC@71:7 part=declaration class=TrBC<long>@31:27 from=primary
+reads-class  in=LA16@190:7 part=declaration class=(lambda at extent-namespace-read-coverage.cpp:190:23)@190:23
+reads-class  in=LA16@190:7 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=NM16::(lambda)::(lambda)@184:24 part=noexcept class=NM16::(lambda at extent-namespace-read-coverage.cpp:184:24)@184:24
+reads-class  in=NM16@184:8 part=declaration class=NM16::(lambda at extent-namespace-read-coverage.cpp:184:24)@184:24
+reads-class  in=NM16@184:8 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=PB::PB@296:8 part=declaration class=PF@250:8
+reads-class  in=PF2::PF2@254:8 part=declaration class=PF@250:8
+reads-class  in=PQ2::PQ2@236:8 part=declaration class=PQ1@232:8
+reads-class  in=SG16::(lambda)::~(lambda)@202:42 part=noexcept class=SG16::(lambda at extent-namespace-read-coverage.cpp:202:42)@202:42
+reads-class  in=SI16::(lambda)::~(lambda)@181:39 part=noexcept class=SI16::(lambda at extent-namespace-read-coverage.cpp:181:39)@181:39
+reads-class  in=SI16@181:8 part=declaration class=SI16::(lambda at extent-namespace-read-coverage.cpp:181:39)@181:39
+reads-class  in=SI16@181:8 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=TrBC<long>::type@31:40 part=declaration class=Pick<true, Meta, Other>@26:45 from=primary
+reads-class  in=UC1@72:8 part=declaration class=Box<Meta>@33:27 from=primary
+reads-class  in=Underlying<CE9>::type@385:55 part=declaration class=Pick<false, char, int>@27:37 from=partial:<false, A, B2>
+reads-class  in=XA11S@92:26 part=declaration class=SE@91:8
+reads-class  in=XA11SClean@347:26 part=declaration class=CSE@346:8
+reads-class  in=XB11@156:26 part=declaration class=D11<>@155:84 from=primary
+reads-class  in=XB16A@179:26 part=declaration class=(lambda at extent-namespace-read-coverage.cpp:178:19)@178:19
+reads-class  in=XB16B@182:26 part=declaration class=SI16::(lambda at extent-namespace-read-coverage.cpp:181:39)@181:39
+reads-class  in=XB16B@182:26 part=declaration class=SI16@181:8
+reads-class  in=XB16C@185:26 part=declaration class=NM16::(lambda at extent-namespace-read-coverage.cpp:184:24)@184:24
+reads-class  in=XB16C@185:26 part=declaration class=NM16@184:8
+reads-class  in=XB16D@188:26 part=declaration class=AM16::(lambda at extent-namespace-read-coverage.cpp:187:34)@187:34
+reads-class  in=XB16D@188:26 part=declaration class=AM16@187:8
+reads-class  in=XB16E@191:26 part=declaration class=(lambda at extent-namespace-read-coverage.cpp:190:23)@190:23
+reads-class  in=XB16F@194:26 part=declaration class=(lambda at extent-namespace-read-coverage.cpp:193:29)@193:29
+reads-class  in=XB16G@197:26 part=declaration class=(lambda at extent-namespace-read-coverage.cpp:196:30)@196:30
+reads-class  in=XB16G@197:26 part=declaration class=D16<>@196:91 from=primary
+reads-class  in=b@143:46 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=cv12<Meta>@355:27 part=declaration class=TrBC<long>@31:27 from=primary
+reads-class  in=cv12@354:34 part=declaration class=TrBC<long>@31:27 from=primary
+reads-class  in=f13(type-parameter-0-0)::(lambda)::~(lambda)@163:12 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:163:12)@163:12
+reads-class  in=f8<int>@143:35 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=f8@143:35 part=body class=W<long>@25:27 from=primary
+reads-class  in=f8@143:35 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=gl@263:13 part=declaration class=(lambda at extent-namespace-read-coverage.cpp:263:18)@263:18
+reads-class  in=gl@263:13 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=l16@178:13 part=declaration class=(lambda at extent-namespace-read-coverage.cpp:178:19)@178:19
+reads-class  in=l16@178:13 part=declaration class=W<long>@25:27 from=primary
+reads-class  in=mk16()::(lambda)::(lambda)@193:29 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:193:29)@193:29
+reads-class  in=mk16()::(lambda)::~(lambda)@193:29 part=noexcept class=(lambda at extent-namespace-read-coverage.cpp:193:29)@193:29
+reads-class  in=mk16@193:13 part=declaration class=(lambda at extent-namespace-read-coverage.cpp:193:29)@193:29
+reads-class  in=mk16@193:13 part=declaration class=W<long>@25:27 from=primary
 token-less  32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 token-less  35:53  builtin-conversion -> (builtin) in=S::operator D6 *@35:22 how=builtin
 token-less  69:57  builtin-conversion -> (builtin) in=XA9@69:26 how=builtin

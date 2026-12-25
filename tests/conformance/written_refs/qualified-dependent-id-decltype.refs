@@ -111,6 +111,7 @@ keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-pa
 keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-parameter-0-0:type-parameter-0-0 &&)::template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 fail=sema_typename_nested_not_found at=57:83
 keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-parameter-0-0:type-parameter-0-0 &&)::template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 place=written:expr@59:26
 keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-parameter-0-0:type-parameter-0-0 &&)::template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 discarded-only=candidate:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-parameter-0-0:type-parameter-0-0 &&)::template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0>@57:24 for=written:expr@59:26@59:26
+keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-parameter-0-0:type-parameter-0-0 &&)::template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 reads-class=lib::O@12:8
 keys  key=deduce:lib::dm(type-parameter-0-0 &&, typename lib::O::Mid<typename type-parameter-0-0::iterator>::Deep::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=2 failed cert=0
 keys  key=deduce:lib::dm(type-parameter-0-0 &&, typename lib::O::Mid<typename type-parameter-0-0::iterator>::Deep::type *) -> int template<type-parameter-0-0><int>#signature/e0 skipped=2 unrecorded=0 text-only=1 through=0
 keys  key=deduce:lib::dm(type-parameter-0-0 &&, typename lib::O::Mid<typename type-parameter-0-0::iterator>::Deep::type *) -> int template<type-parameter-0-0><int>#signature/e0 skipped-reason=unknown:2
@@ -147,3 +148,20 @@ keys  key=default:lib::WD@52:101<int>#1 fail=sema_nested_name_spec_non_tag at=52
 keys  key=default:lib::WD@52:101<int>#1 not-reached=after-failure at=52:88
 keys  key=default:lib::WD@52:101<int>#1 place=subst:deduce:lib::wd(type-parameter-0-0 &&, lib::WD<type-parameter-0-0, typename lib::O::In<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0
 keys  key=default:lib::WD@52:101<int>#1 discarded-only=candidate:lib::wd(type-parameter-0-0 &&, lib::WD<type-parameter-0-0, typename lib::O::In<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0>@53:24 for=written:expr@55:23@55:23
+reads-class  in=lib::WD@52:101 part=declaration class=lib::O@12:8
+reads-class  in=lib::ad@48:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::d<int>@31:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::d@31:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::dc<int>@39:24 part=declaration class=lib::O::Nested@13:10
+reads-class  in=lib::dc<int>@39:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::dc@39:24 part=declaration class=lib::O::Nested@13:10
+reads-class  in=lib::dc@39:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::dep_d<lib::O>@57:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::dm<int>@43:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::dm@43:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::ds<int>@35:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::ds@35:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::iter_d@47:26 part=declaration class=lib::O@12:8
+reads-class  in=lib::u<int>@27:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::u@27:24 part=declaration class=lib::O@12:8
+reads-class  in=lib::wd@53:24 part=declaration class=lib::O@12:8

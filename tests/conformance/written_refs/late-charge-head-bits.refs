@@ -203,55 +203,71 @@ keys  key=alias:XE1@39:26<IC<long, 1L>> place=written:template@42:12
 keys  key=alias:XE1@39:26<IC<long, 1L>> made=spec:39:48-39:52 type 'type' -> E1<IC<long, 1>>::type@38:45 spec=XE1@39:26
 keys  key=alias:XE1@39:26<IC<long, 1L>> root[0]=typename E1<IC<long, 1>>::type
 keys  key=alias:XE1@39:26<IC<long, 1L>> unaccounted-misses=1
+keys  key=alias:XE1@39:26<IC<long, 1L>> reads-class=E1<IC<long, 1>>@38:20 from=explicit
+keys  key=alias:XE1@39:26<IC<long, 1L>> miss-at=39:26 reason=miss-in-class
 keys  key=alias:XE2@60:26<IC<long, 1L>> rows=1 unaccounted=1 cert=0
 keys  key=alias:XE2@60:26<IC<long, 1L>> place=written:template@65:12
 keys  key=alias:XE2@60:26<IC<long, 1L>> made=spec:60:48-60:52 type 'type' -> E2<IC<long, 1>>::type@59:45 spec=XE2@60:26
 keys  key=alias:XE2@60:26<IC<long, 1L>> root[0]=typename E2<IC<long, 1>>::type
 keys  key=alias:XE2@60:26<IC<long, 1L>> unaccounted-misses=1
+keys  key=alias:XE2@60:26<IC<long, 1L>> reads-class=E2<IC<long, 1>>@59:20 from=explicit
+keys  key=alias:XE2@60:26<IC<long, 1L>> miss-at=60:26 reason=miss-in-class
 keys  key=alias:XE3@81:26<IC<long, 1L>> rows=1 unaccounted=0 cert=1
 keys  key=alias:XE3@81:26<IC<long, 1L>> place=written:template@84:12
 keys  key=alias:XE3@81:26<IC<long, 1L>> made=spec:81:48-81:52 type 'type' -> E3<IC<long, 1>>::type@80:45 spec=XE3@81:26
 keys  key=alias:XE3@81:26<IC<long, 1L>> root[0]=typename E3<IC<long, 1>>::type
+keys  key=alias:XE3@81:26<IC<long, 1L>> reads-class=E3<IC<long, 1>>@80:20 from=explicit
 keys  key=alias:XE4@101:26<IC<long, 1L>> rows=1 unaccounted=0 cert=1
 keys  key=alias:XE4@101:26<IC<long, 1L>> place=written:template@105:12
 keys  key=alias:XE4@101:26<IC<long, 1L>> made=spec:101:48-101:52 type 'type' -> E4<IC<long, 1>>::type@100:45 spec=XE4@101:26
 keys  key=alias:XE4@101:26<IC<long, 1L>> root[0]=typename E4<IC<long, 1>>::type
+keys  key=alias:XE4@101:26<IC<long, 1L>> reads-class=E4<IC<long, 1>>@100:20 from=explicit
 keys  key=alias:XH1@35:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:XH1@35:26<char> place=written:template@40:12
 keys  key=alias:XH1@35:26<char> made=spec:35:48-35:52 type 'type' -> H1<char>::type@30:51 spec=XH1@35:26
 keys  key=alias:XH1@35:26<char> root[0]=typename H1<char>::type
 keys  key=alias:XH1@35:26<char> unaccounted-misses=1
+keys  key=alias:XH1@35:26<char> reads-class=H1<char>@30:40 from=primary
 keys  key=alias:XH2@56:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:XH2@56:26<char> place=written:template@63:12
 keys  key=alias:XH2@56:26<char> made=spec:56:48-56:52 type 'type' -> H2<char>::type@51:51 spec=XH2@56:26
 keys  key=alias:XH2@56:26<char> root[0]=typename H2<char>::type
 keys  key=alias:XH2@56:26<char> unaccounted-misses=1
+keys  key=alias:XH2@56:26<char> reads-class=H2<char>@51:40 from=primary
 keys  key=alias:XH3@77:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:XH3@77:26<char> place=written:template@82:12
 keys  key=alias:XH3@77:26<char> made=spec:77:48-77:52 type 'type' -> H3<char>::type@72:51 spec=XH3@77:26
 keys  key=alias:XH3@77:26<char> root[0]=typename H3<char>::type
+keys  key=alias:XH3@77:26<char> reads-class=H3<char>@72:40 from=primary
 keys  key=alias:XH4@97:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:XH4@97:26<char> place=written:template@103:12
 keys  key=alias:XH4@97:26<char> made=spec:97:48-97:52 type 'type' -> H4<char>::type@92:51 spec=XH4@97:26
 keys  key=alias:XH4@97:26<char> root[0]=typename H4<char>::type
+keys  key=alias:XH4@97:26<char> reads-class=H4<char>@92:40 from=primary
 keys  key=alias:XP1@36:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:XP1@36:26<char> place=written:template@41:12
 keys  key=alias:XP1@36:26<char> made=spec:36:48-36:52 type 'type' -> P1<char>::type@33:9 spec=XP1@36:26
 keys  key=alias:XP1@36:26<char> root[0]=typename P1<char>::type
 keys  key=alias:XP1@36:26<char> unaccounted-misses=1
+keys  key=alias:XP1@36:26<char> reads-class=P1<char>@32:27 from=partial:<T, typename EI<v1 + 0 * sizeof(T) == 1>::type>
+keys  key=alias:XP1@36:26<char> miss-at=36:26 reason=miss-in-class
 keys  key=alias:XP2@57:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:XP2@57:26<char> place=written:template@64:12
 keys  key=alias:XP2@57:26<char> made=spec:57:48-57:52 type 'type' -> P2<char>::type@54:9 spec=XP2@57:26
 keys  key=alias:XP2@57:26<char> root[0]=typename P2<char>::type
 keys  key=alias:XP2@57:26<char> unaccounted-misses=1
+keys  key=alias:XP2@57:26<char> reads-class=P2<char>@53:27 from=partial:<T, typename EI<v2 + 0 * sizeof(T) == 1>::type>
+keys  key=alias:XP2@57:26<char> miss-at=57:26 reason=miss-in-class
 keys  key=alias:XP3@78:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:XP3@78:26<char> place=written:template@83:12
 keys  key=alias:XP3@78:26<char> made=spec:78:48-78:52 type 'type' -> P3<char>::type@75:9 spec=XP3@78:26
 keys  key=alias:XP3@78:26<char> root[0]=typename P3<char>::type
+keys  key=alias:XP3@78:26<char> reads-class=P3<char>@74:27 from=partial:<T, typename EI<v3 + 0 * sizeof(T) == 1>::type>
 keys  key=alias:XP4@98:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:XP4@98:26<char> place=written:template@104:12
 keys  key=alias:XP4@98:26<char> made=spec:98:48-98:52 type 'type' -> P4<char>::type@95:9 spec=XP4@98:26
 keys  key=alias:XP4@98:26<char> root[0]=typename P4<char>::type
+keys  key=alias:XP4@98:26<char> reads-class=P4<char>@94:27 from=partial:<T, typename EI<v4 + 0 * sizeof(T) == 1>::type>
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 skipped-at=27:50 reason=needs-failed-operand
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 fail=sema_undeclared_var_use at=27:45
@@ -288,19 +304,27 @@ keys  key=partial:P1@32:27<char, void> place=subst:alias:XP1@36:26<char>
 keys  key=partial:P1@32:27<char, void> root[0]=char
 keys  key=partial:P1@32:27<char, void> root[1]=typename EI<v1 + 0 * sizeof(char) == 1>::type
 keys  key=partial:P1@32:27<char, void> unaccounted-misses=1
+keys  key=partial:P1@32:27<char, void> reads-class=EI<true>@23:27 from=partial:<true, U>
 keys  key=partial:P2@53:27<char, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:P2@53:27<char, void> place=subst:alias:XP2@57:26<char>
 keys  key=partial:P2@53:27<char, void> root[0]=char
 keys  key=partial:P2@53:27<char, void> root[1]=typename EI<v2 + 0 * sizeof(char) == 1>::type
 keys  key=partial:P2@53:27<char, void> unaccounted-misses=1
+keys  key=partial:P2@53:27<char, void> reads-class=EI<true>@23:27 from=partial:<true, U>
 keys  key=partial:P3@74:27<char, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:P3@74:27<char, void> place=subst:alias:XP3@78:26<char>
 keys  key=partial:P3@74:27<char, void> root[0]=char
 keys  key=partial:P3@74:27<char, void> root[1]=typename EI<v3 + 0 * sizeof(char) == 1>::type
+keys  key=partial:P3@74:27<char, void> reads-class=EI<true>@23:27 from=partial:<true, U>
 keys  key=partial:P4@94:27<char, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:P4@94:27<char, void> place=subst:alias:XP4@98:26<char>
 keys  key=partial:P4@94:27<char, void> root[0]=char
 keys  key=partial:P4@94:27<char, void> root[1]=typename EI<v4 + 0 * sizeof(char) == 1>::type
+keys  key=partial:P4@94:27<char, void> reads-class=EI<true>@23:27 from=partial:<true, U>
+reads-class  in=P1<char>@32:27 part=declaration class=EI<true>@23:27 from=partial:<true, U>
+reads-class  in=P2<char>@53:27 part=declaration class=EI<true>@23:27 from=partial:<true, U>
+reads-class  in=P3<char>@74:27 part=declaration class=EI<true>@23:27 from=partial:<true, U>
+reads-class  in=P4<char>@94:27 part=declaration class=EI<true>@23:27 from=partial:<true, U>
 token-less  28:33  builtin-conversion -> (builtin) in=p1@28:16 how=builtin
 token-less  31:68  builtin-conversion -> (builtin) in=P1::type@31:52 how=builtin
 token-less  32:45  builtin-conversion -> (builtin) in=P1@32:27 how=builtin

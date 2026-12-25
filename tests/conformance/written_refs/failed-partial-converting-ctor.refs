@@ -83,6 +83,7 @@ keys  key=partial:F@20:8<X, void, P2, pack<>...> root[0]=X
 keys  key=partial:F@20:8<X, void, P2, pack<>...> root[1]=decltype(P2::PrintValue(declval<const X &>(), nullptr))
 keys  key=partial:F@20:8<X, void, P2, pack<>...> root[2]=P2
 keys  key=partial:F@20:8<X, void, P2, pack<>...> root[3]=<empty>
+keys  key=partial:F@20:8<X, void, P2, pack<>...> reads-class=P2@24:8
 keys  key=partial:F@20:8<X, void, P3, pack<P2>...> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:F@20:8<X, void, P3, pack<P2>...> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:F@20:8<X, void, P3, pack<P2>...> skipped-reason=unknown:1
@@ -111,3 +112,4 @@ keys  key=partial:same@16:35<P2, P2> place=written:expr@34:15
 keys  key=partial:same@16:35<P2, P2> place=written:expr@39:15
 keys  key=partial:same@16:35<P2, P2> root[0]=P2
 keys  key=partial:same@16:35<P2, P2> root[1]=P2
+reads-class  in=F<X, void, P2>@20:8 part=declaration class=P2@24:8

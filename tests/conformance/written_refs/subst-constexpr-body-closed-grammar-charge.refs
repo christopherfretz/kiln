@@ -400,41 +400,57 @@ keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-
 keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@139:48 in=nt_arg_h<const TwoArgFn &, int>@138:16
 keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0>@132:6 for=spec:expr@139:48 in=nt_arg_h<const TwoArgFn &, int>@138:16@139:48
 keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 unaccounted-misses=1
+keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 reads-class=EI<false, int &&>@23:8 from=primary
+keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 reads-class=WrapCtor<int>@44:8 from=primary
 keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 fail=sema_typename_nested_not_found at=130:70
 keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 place=spec:expr@139:48 in=nt_arg_h<const TwoArgFn &, long>@138:16
 keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 discarded-only=candidate:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0>@130:6 for=spec:expr@139:48 in=nt_arg_h<const TwoArgFn &, long>@138:16@139:48
 keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 unaccounted-misses=1
+keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 reads-class=EI<false, long &&>@23:8 from=primary
+keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 reads-class=WrapCtor<long>@44:8 from=primary
 keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 fail=sema_typename_nested_not_found at=92:68
 keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 place=spec:expr@103:32 in=nt_using_g<const PlainFn &, long>@102:16
 keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 discarded-only=candidate:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0>@92:6 for=spec:expr@103:32 in=nt_using_g<const PlainFn &, long>@102:16@103:32
 keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 unaccounted-misses=1
+keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 reads-class=EI<false, long &&>@23:8 from=primary
+keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 reads-class=WrapCtor<long>@44:8 from=primary
 keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 fail=sema_typename_nested_not_found at=96:60
 keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@103:32 in=nt_using_g<const PlainFn &, int>@102:16
 keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0>@96:6 for=spec:expr@103:32 in=nt_using_g<const PlainFn &, int>@102:16@103:32
 keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 unaccounted-misses=1
+keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 reads-class=EI<false, int &&>@23:8 from=primary
+keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 reads-class=WrapCtor<int>@44:8 from=primary
 keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 fail=sema_typename_nested_not_found at=59:61
 keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@63:32 in=nt_ov_g<const PlainFn &, int>@62:16
 keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0>@59:6 for=spec:expr@63:32 in=nt_ov_g<const PlainFn &, int>@62:16@63:32
 keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 unaccounted-misses=1
+keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 reads-class=EI<false, int &&>@23:8 from=primary
+keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 reads-class=WrapCtor<int>@44:8 from=primary
 keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 fail=sema_typename_nested_not_found at=57:69
 keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 place=spec:expr@63:32 in=nt_ov_g<const PlainFn &, long>@62:16
 keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 discarded-only=candidate:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0>@57:6 for=spec:expr@63:32 in=nt_ov_g<const PlainFn &, long>@62:16@63:32
 keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 unaccounted-misses=1
+keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 reads-class=EI<false, long &&>@23:8 from=primary
+keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 reads-class=WrapCtor<long>@44:8 from=primary
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 fail=sema_typename_nested_not_found at=78:55
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@82:32 in=nt_ov_p<const PlainFn &, int>@81:16
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:ov_p() -> typename EI<(<dependent type>)!ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0>@78:6 for=spec:expr@82:32 in=nt_ov_p<const PlainFn &, int>@81:16@82:32
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 unaccounted-misses=1
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 reads-class=EI<false, int &&>@23:8 from=primary
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 reads-class=ValFlag<int>@72:8 from=primary
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 fail=sema_typename_nested_not_found at=76:63
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 place=spec:expr@82:32 in=nt_ov_p<const PlainFn &, long>@81:16
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 discarded-only=candidate:ov_p() -> typename EI<(<dependent type>)ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0>@76:6 for=spec:expr@82:32 in=nt_ov_p<const PlainFn &, long>@81:16@82:32
 keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 unaccounted-misses=1
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 reads-class=EI<false, long &&>@23:8 from=primary
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 reads-class=ValFlag<long>@72:8 from=primary
 keys  key=partial:CondT@34:8<false, DefArgObj, int> rows=0 unaccounted=0 cert=1
 keys  key=partial:CondT@34:8<false, DefArgObj, int> place=spec-entry:nns@117:26 in=def_parm_g<long>@116:5
 keys  key=partial:CondT@34:8<false, DefArgObj, int> place=unplaced reason=unrecorded-selection
@@ -455,4 +471,27 @@ keys  key=partial:EI@25:8<true, long &&> place=spec:expr@63:32 in=nt_ov_g<const 
 keys  key=partial:EI@25:8<true, long &&> place=spec:expr@82:32 in=nt_ov_p<const PlainFn &, long>@81:16
 keys  key=partial:EI@25:8<true, long &&> root[0]=true
 keys  key=partial:EI@25:8<true, long &&> root[1]=long &&
+reads-class  in=UseArgH<int>@142:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseArgH<long>@142:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=UseDefParmG<int>@124:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseDefParmG<long>@124:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=UseFunctor<const InheritedOpFn &, int>@166:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseFunctor<const TmplOpFn &, int>@166:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseFunctor<const UsingOpFn &, int>@166:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseMemCall<int>@152:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseMemCall<long>@152:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseOvG<int>@66:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseOvG<long>@66:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=UseOvP<int>@85:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseOvP<long>@85:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=UseUsingG<int>@106:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=UseUsingG<long>@106:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=WrapCtor<int>::WrapCtor@44:8 part=declaration class=InnerCtor<int>@39:8 from=primary
+reads-class  in=WrapCtor<int>::m@45:16 part=declaration class=InnerCtor<int>@39:8 from=primary
+reads-class  in=WrapCtor<int>@44:8 part=declaration class=InnerCtor<int>@39:8 from=primary
+reads-class  in=WrapCtor<long>::WrapCtor@44:8 part=declaration class=InnerCtor<long>@39:8 from=primary
+reads-class  in=WrapCtor<long>::m@45:16 part=declaration class=InnerCtor<long>@39:8 from=primary
+reads-class  in=WrapCtor<long>@44:8 part=declaration class=InnerCtor<long>@39:8 from=primary
+reads-class  in=nt_functor<const TmplOpFn &, int>@162:16 part=body class=TmplOpFn@157:8
+reads-class  in=nt_functor<const UsingOpFn &, int>@162:16 part=body class=UsingOpFn@173:8
 token-less  117:17  converting-ctor -> DefArgObj::DefArgObj@113:3 in=def_parm_g@116:5 spec=def_parm_g<long>@116:5 how=member

@@ -84,14 +84,19 @@ keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-paramete
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 place=written:template@72:35
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 discarded-only=candidate:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2>@32:15 for=written:template@72:35@?
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 reads-class=EnableIf<false, bool>@12:8 from=primary
+keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 reads-class=IsDef<NoDef>@19:8 from=primary
+keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 reads-class=IsDef<int>@19:8 from=primary
 keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 rows=1 unaccounted=0 failed cert=1
 keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 fail=sema_typename_nested_not_found at=45:80
 keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 place=subst:partial:HasPairGate@58:8<int, NoDef, void>
+keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 reads-class=EnableIf<false, bool>@12:8 from=primary
 keys  key=nttp-type:PairGate@46:8<int, int>#2 rows=1 unaccounted=0 cert=1
 keys  key=nttp-type:PairGate@46:8<int, int>#2 place=subst:partial:HasPairGate@58:8<int, int, void>
 keys  key=nttp-type:PairGate@46:8<int, int>#2 place=written:nns@75:15
 keys  key=nttp-type:PairGate@46:8<int, int>#2 made=spec:45:80-45:84 type 'type' -> EnableIf<true, bool>::type@15:11 spec=PairGate@46:8
 keys  key=nttp-type:PairGate@46:8<int, int>#2 root[0]=typename EnableIf<__is_constructible(int) && __is_constructible(int), bool>::type
+keys  key=nttp-type:PairGate@46:8<int, int>#2 reads-class=EnableIf<true, bool>@14:8 from=partial:<true, T>
 keys  key=partial:EnableIf@14:8<true, bool> rows=0 unaccounted=0 cert=1
 keys  key=partial:EnableIf@14:8<true, bool> place=subst:nttp-type:PairGate@46:8<int, int>#2
 keys  key=partial:EnableIf@14:8<true, bool> place=tokenless:selected-ctor@67:11
@@ -121,6 +126,12 @@ keys  key=var-init:IsDef::value@20:27<int> rows=0 unaccounted=0 cert=1
 keys  key=var-init:IsDef::value@20:27<int> place=subst:deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0
 keys  key=var-init:IsDef::value@20:27<int> place=tokenless:selected-ctor@67:11
 keys  key=var-init:IsDef::value@20:27<int> place=written:template@71:34
+reads-class  in=PairLike<int, NoDef>::PairLike<int, NoDef, true>@39:15 part=body class=PairLike<int, NoDef>@24:8 from=primary
+reads-class  in=PairLike<int, int>::PairLike<int, int, true>@32:15 part=body class=PairLike<int, int>@24:8 from=primary
+reads-class  in=PairLike<int, int>::PairLike<int, int, true>@39:15 part=body class=PairLike<int, int>@24:8 from=primary
+reads-class  in=p0@67:30 part=declaration class=EnableIf<true, bool>@14:8 from=partial:<true, T>
+reads-class  in=p0@67:30 part=declaration class=IsDef<int>@19:8 from=primary
+reads-class  in=p0@67:30 part=declaration class=PairLike<int, int>@24:8 from=primary
 token-less  67:11  selected-ctor -> PairLike<int, int>::PairLike<int, int, true>@32:15 found=PairLike<int, int>::PairLike@32:15 in=p0@67:30 how=member
 token-less  68:11  selected-ctor -> PairLike<int, int>::PairLike<int, int, true>@39:15 found=PairLike<int, int>::PairLike@39:15 in=p1@68:30 how=member
 token-less  69:11  selected-ctor -> PairLike<int, NoDef>::PairLike<int, NoDef, true>@39:15 found=PairLike<int, NoDef>::PairLike@39:15 in=p2@69:32 how=member

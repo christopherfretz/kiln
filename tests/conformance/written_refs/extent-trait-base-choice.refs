@@ -110,85 +110,141 @@ keys  key=alias:Identity@42:26<D6> root[0]=Flag<__is_convertible(D6 *, D6 *)>
 keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> rows=0 unaccounted=0 cert=1
 keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> place=written:template@36:24
 keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> root[0]=Flag<__is_convertible(CleanIndirect<char, 0> *, Meta *)>
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> reads-class=CleanH<char, 0>@33:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> reads-class=CleanIndirect<char, 0>@35:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> reads-class=CleanMid<char, 0>@34:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> reads-class=Pick<false, Meta, Other>@14:36 from=partial:<false, A, C>
 keys  key=alias:ToMeta@20:26<CleanIndirect<char, 1>> rows=0 unaccounted=0 cert=1
 keys  key=alias:ToMeta@20:26<CleanIndirect<char, 1>> place=written:template@39:24
 keys  key=alias:ToMeta@20:26<CleanIndirect<char, 1>> root[0]=Flag<__is_convertible(CleanIndirect<char, 1> *, Meta *)>
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 1>> reads-class=CleanH<char, 1>@33:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 1>> reads-class=CleanIndirect<char, 1>@35:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 1>> reads-class=CleanMid<char, 1>@34:34 from=primary
 keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> rows=0 unaccounted=0 cert=1
 keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> place=written:template@37:23
 keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> root[0]=Flag<__is_convertible(CleanIndirect<long long, 0> *, Meta *)>
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> reads-class=CleanH<long long, 0>@33:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> reads-class=CleanIndirect<long long, 0>@35:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> reads-class=CleanMid<long long, 0>@34:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> reads-class=Pick<true, Meta, Other>@13:44 from=primary
 keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 1>> rows=0 unaccounted=0 cert=1
 keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 1>> place=written:template@40:23
 keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 1>> root[0]=Flag<__is_convertible(CleanIndirect<long long, 1> *, Meta *)>
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 1>> reads-class=CleanH<long long, 1>@33:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 1>> reads-class=CleanIndirect<long long, 1>@35:34 from=primary
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 1>> reads-class=CleanMid<long long, 1>@34:34 from=primary
 keys  key=alias:ToMeta@20:26<D6> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<D6> place=written:template@30:21
 keys  key=alias:ToMeta@20:26<D6> root[0]=Flag<__is_convertible(D6 *, Meta *)>
 keys  key=alias:ToMeta@20:26<D6> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<D6> reads-class=D6@28:8
+keys  key=alias:ToMeta@20:26<D6> reads-class=H<char, 2>@17:34 from=primary
+keys  key=alias:ToMeta@20:26<D6> miss-at=20:26 reason=miss-in-class
 keys  key=alias:ToMeta@20:26<D6Flip> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<D6Flip> place=written:template@31:20
 keys  key=alias:ToMeta@20:26<D6Flip> root[0]=Flag<__is_convertible(D6Flip *, Meta *)>
 keys  key=alias:ToMeta@20:26<D6Flip> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<D6Flip> reads-class=D6Flip@29:8
+keys  key=alias:ToMeta@20:26<D6Flip> reads-class=H<long long, 2>@17:34 from=primary
+keys  key=alias:ToMeta@20:26<D6Flip> miss-at=20:26 reason=miss-in-class
 keys  key=alias:ToMeta@20:26<Indirect<char, 0>> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<Indirect<char, 0>> place=written:template@22:19
 keys  key=alias:ToMeta@20:26<Indirect<char, 0>> root[0]=Flag<__is_convertible(Indirect<char, 0> *, Meta *)>
 keys  key=alias:ToMeta@20:26<Indirect<char, 0>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> reads-class=H<char, 0>@17:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> reads-class=Indirect<char, 0>@19:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> reads-class=Mid<char, 0>@18:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> reads-class=Pick<false, Meta, Other>@14:36 from=partial:<false, A, C>
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> reads-class=W<char>@12:27 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> miss-at=20:26 reason=miss-in-class
 keys  key=alias:ToMeta@20:26<Indirect<char, 1>> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<Indirect<char, 1>> place=written:template@25:19
 keys  key=alias:ToMeta@20:26<Indirect<char, 1>> root[0]=Flag<__is_convertible(Indirect<char, 1> *, Meta *)>
 keys  key=alias:ToMeta@20:26<Indirect<char, 1>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<char, 1>> reads-class=H<char, 1>@17:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<char, 1>> reads-class=Indirect<char, 1>@19:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<char, 1>> reads-class=Mid<char, 1>@18:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<char, 1>> miss-at=20:26 reason=miss-in-class
 keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> place=written:template@23:18
 keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> root[0]=Flag<__is_convertible(Indirect<long long, 0> *, Meta *)>
 keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> reads-class=H<long long, 0>@17:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> reads-class=Indirect<long long, 0>@19:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> reads-class=Mid<long long, 0>@18:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> reads-class=Pick<true, Meta, Other>@13:44 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> reads-class=W<long long>@12:27 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> miss-at=20:26 reason=miss-in-class
 keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> rows=0 unaccounted=1 cert=0
 keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> place=written:template@26:18
 keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> root[0]=Flag<__is_convertible(Indirect<long long, 1> *, Meta *)>
 keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> reads-class=H<long long, 1>@17:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> reads-class=Indirect<long long, 1>@19:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> reads-class=Mid<long long, 1>@18:34 from=primary
+keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> miss-at=20:26 reason=miss-in-class
 keys  key=base-clause:CleanH@33:34<char, 0> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:CleanH@33:34<char, 0> place=spec-entry:base@34:45 in=CleanMid<char, 0>@34:34
 keys  key=base-clause:CleanH@33:34<char, 0> place=subst:alias:ToMeta@20:26<CleanIndirect<char, 0>>
 keys  key=base-clause:CleanH@33:34<char, 0> root[0]=Pick<__is_same(char, long long), Meta, Other>::type
+keys  key=base-clause:CleanH@33:34<char, 0> reads-class=Pick<false, Meta, Other>@14:36 from=partial:<false, A, C>
 keys  key=base-clause:CleanH@33:34<char, 1> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:CleanH@33:34<char, 1> place=spec-entry:base@34:45 in=CleanMid<char, 1>@34:34
 keys  key=base-clause:CleanH@33:34<char, 1> place=subst:alias:ToMeta@20:26<CleanIndirect<char, 1>>
 keys  key=base-clause:CleanH@33:34<char, 1> root[0]=Pick<__is_same(char, long long), Meta, Other>::type
+keys  key=base-clause:CleanH@33:34<char, 1> reads-class=Pick<false, Meta, Other>@14:36 from=partial:<false, A, C>
 keys  key=base-clause:CleanH@33:34<long long, 0> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:CleanH@33:34<long long, 0> place=spec-entry:base@34:45 in=CleanMid<long long, 0>@34:34
 keys  key=base-clause:CleanH@33:34<long long, 0> place=subst:alias:ToMeta@20:26<CleanIndirect<long long, 0>>
 keys  key=base-clause:CleanH@33:34<long long, 0> root[0]=Pick<__is_same(long long, long long), Meta, Other>::type
+keys  key=base-clause:CleanH@33:34<long long, 0> reads-class=Pick<true, Meta, Other>@13:44 from=primary
 keys  key=base-clause:CleanH@33:34<long long, 1> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:CleanH@33:34<long long, 1> place=spec-entry:base@34:45 in=CleanMid<long long, 1>@34:34
 keys  key=base-clause:CleanH@33:34<long long, 1> place=subst:alias:ToMeta@20:26<CleanIndirect<long long, 1>>
 keys  key=base-clause:CleanH@33:34<long long, 1> root[0]=Pick<__is_same(long long, long long), Meta, Other>::type
+keys  key=base-clause:CleanH@33:34<long long, 1> reads-class=Pick<true, Meta, Other>@13:44 from=primary
 keys  key=base-clause:H@17:34<char, 0> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<char, 0> place=spec-entry:base@18:40 in=Mid<char, 0>@18:34
 keys  key=base-clause:H@17:34<char, 0> place=tokenless:type-query@20:40 in=ToMeta@20:26
 keys  key=base-clause:H@17:34<char, 0> root[0]=Pick<noexcept(W<char>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<char, 0> unaccounted-misses=1
+keys  key=base-clause:H@17:34<char, 0> reads-class=Pick<false, Meta, Other>@14:36 from=partial:<false, A, C>
+keys  key=base-clause:H@17:34<char, 0> reads-class=W<char>@12:27 from=primary
 keys  key=base-clause:H@17:34<char, 1> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<char, 1> place=spec-entry:base@18:40 in=Mid<char, 1>@18:34
 keys  key=base-clause:H@17:34<char, 1> place=subst:alias:ToMeta@20:26<Indirect<char, 1>>
 keys  key=base-clause:H@17:34<char, 1> root[0]=Pick<noexcept(W<char>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<char, 1> unaccounted-misses=1
+keys  key=base-clause:H@17:34<char, 1> reads-class=Pick<false, Meta, Other>@14:36 from=partial:<false, A, C>
+keys  key=base-clause:H@17:34<char, 1> reads-class=W<char>@12:27 from=primary
 keys  key=base-clause:H@17:34<char, 2> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<char, 2> place=subst:alias:ToMeta@20:26<D6>
 keys  key=base-clause:H@17:34<char, 2> place=written:base@28:13
 keys  key=base-clause:H@17:34<char, 2> root[0]=Pick<noexcept(W<char>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<char, 2> unaccounted-misses=1
+keys  key=base-clause:H@17:34<char, 2> reads-class=Pick<false, Meta, Other>@14:36 from=partial:<false, A, C>
+keys  key=base-clause:H@17:34<char, 2> reads-class=W<char>@12:27 from=primary
 keys  key=base-clause:H@17:34<long long, 0> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<long long, 0> place=spec-entry:base@18:40 in=Mid<long long, 0>@18:34
 keys  key=base-clause:H@17:34<long long, 0> place=subst:alias:ToMeta@20:26<Indirect<long long, 0>>
 keys  key=base-clause:H@17:34<long long, 0> root[0]=Pick<noexcept(W<long long>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<long long, 0> unaccounted-misses=1
+keys  key=base-clause:H@17:34<long long, 0> reads-class=Pick<true, Meta, Other>@13:44 from=primary
+keys  key=base-clause:H@17:34<long long, 0> reads-class=W<long long>@12:27 from=primary
 keys  key=base-clause:H@17:34<long long, 1> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<long long, 1> place=spec-entry:base@18:40 in=Mid<long long, 1>@18:34
 keys  key=base-clause:H@17:34<long long, 1> place=subst:alias:ToMeta@20:26<Indirect<long long, 1>>
 keys  key=base-clause:H@17:34<long long, 1> root[0]=Pick<noexcept(W<long long>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<long long, 1> unaccounted-misses=1
+keys  key=base-clause:H@17:34<long long, 1> reads-class=Pick<true, Meta, Other>@13:44 from=primary
+keys  key=base-clause:H@17:34<long long, 1> reads-class=W<long long>@12:27 from=primary
 keys  key=base-clause:H@17:34<long long, 2> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@17:34<long long, 2> place=subst:alias:ToMeta@20:26<D6Flip>
 keys  key=base-clause:H@17:34<long long, 2> place=written:base@29:17
 keys  key=base-clause:H@17:34<long long, 2> root[0]=Pick<noexcept(W<long long>()), Meta, Other>::type
 keys  key=base-clause:H@17:34<long long, 2> unaccounted-misses=1
+keys  key=base-clause:H@17:34<long long, 2> reads-class=Pick<true, Meta, Other>@13:44 from=primary
+keys  key=base-clause:H@17:34<long long, 2> reads-class=W<long long>@12:27 from=primary
 keys  key=partial:Pick@14:36<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:alias:ToMeta@20:26<CleanIndirect<char, 0>>
 keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:base-clause:CleanH@33:34<char, 0>
@@ -200,6 +256,24 @@ keys  key=partial:Pick@14:36<false, Meta, Other> place=tokenless:type-query@20:4
 keys  key=partial:Pick@14:36<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@14:36<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@14:36<false, Meta, Other> root[2]=Other
+reads-class  in=CleanIndirect<char, 0>@35:34 part=declaration class=CleanMid<char, 0>@34:34 from=primary
+reads-class  in=CleanIndirect<char, 1>@35:34 part=declaration class=CleanMid<char, 1>@34:34 from=primary
+reads-class  in=CleanIndirect<long long, 0>@35:34 part=declaration class=CleanMid<long long, 0>@34:34 from=primary
+reads-class  in=CleanIndirect<long long, 1>@35:34 part=declaration class=CleanMid<long long, 1>@34:34 from=primary
+reads-class  in=CleanMid<char, 0>@34:34 part=declaration class=CleanH<char, 0>@33:34 from=primary
+reads-class  in=CleanMid<char, 1>@34:34 part=declaration class=CleanH<char, 1>@33:34 from=primary
+reads-class  in=CleanMid<long long, 0>@34:34 part=declaration class=CleanH<long long, 0>@33:34 from=primary
+reads-class  in=CleanMid<long long, 1>@34:34 part=declaration class=CleanH<long long, 1>@33:34 from=primary
+reads-class  in=D6@28:8 part=declaration class=H<char, 2>@17:34 from=primary
+reads-class  in=D6Flip@29:8 part=declaration class=H<long long, 2>@17:34 from=primary
+reads-class  in=Indirect<char, 0>@19:34 part=declaration class=Mid<char, 0>@18:34 from=primary
+reads-class  in=Indirect<char, 1>@19:34 part=declaration class=Mid<char, 1>@18:34 from=primary
+reads-class  in=Indirect<long long, 0>@19:34 part=declaration class=Mid<long long, 0>@18:34 from=primary
+reads-class  in=Indirect<long long, 1>@19:34 part=declaration class=Mid<long long, 1>@18:34 from=primary
+reads-class  in=Mid<char, 0>@18:34 part=declaration class=H<char, 0>@17:34 from=primary
+reads-class  in=Mid<char, 1>@18:34 part=declaration class=H<char, 1>@17:34 from=primary
+reads-class  in=Mid<long long, 0>@18:34 part=declaration class=H<long long, 0>@17:34 from=primary
+reads-class  in=Mid<long long, 1>@18:34 part=declaration class=H<long long, 1>@17:34 from=primary
 token-less  20:40  type-query -> (none) in=ToMeta@20:26 spec=ToMeta@20:26
 token-less  24:43  builtin-conversion -> (builtin) in=static_assert@24:1 how=builtin
 token-less  24:81  builtin-conversion -> (builtin) in=static_assert@24:1 how=builtin

@@ -534,7 +534,7 @@ using d1bc = GetMine<SD2C<long>>;
 // 4b. A class with one alias-missed typedef: members that do not read it
 //     stay certified (`GetBad` is the flip reader of the missed one); a
 //     member declared in a class whose base choice missed, found in the
-//     class itself.
+//     class itself (`GetOwn`: charged with the class, WP-5834).
 template <class T> struct CL1 {
   using bad = TA<T>;
   using good = int;

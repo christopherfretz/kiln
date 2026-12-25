@@ -95,12 +95,16 @@ keys  key=partial:N@25:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:N@25:27<No, void> root[0]=No
 keys  key=partial:N@25:27<No, void> root[1]=failed
 keys  key=partial:N@25:27<No, void> unaccounted-misses=1
+keys  key=partial:N@25:27<No, void> reads-class=En<false>@22:24 from=primary
+keys  key=partial:N@25:27<No, void> reads-class=W<No>@20:27 from=primary
 keys  key=partial:N@25:27<Yes, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:N@25:27<Yes, void> place=written:nns@32:15
 keys  key=partial:N@25:27<Yes, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:N@25:27<Yes, void> root[0]=Yes
 keys  key=partial:N@25:27<Yes, void> root[1]=typename En<noexcept(W<Yes>())>::type
 keys  key=partial:N@25:27<Yes, void> unaccounted-misses=1
+keys  key=partial:N@25:27<Yes, void> reads-class=En<true>@23:20 from=explicit
+keys  key=partial:N@25:27<Yes, void> reads-class=W<Yes>@20:27 from=primary
 keys  key=partial:Rq@31:27<No, void> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:Rq@31:27<No, void> fail=sema_typename_nested_not_found at=31:70
 keys  key=partial:Rq@31:27<No, void> place=written:nns@35:34
@@ -108,12 +112,14 @@ keys  key=partial:Rq@31:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Rq@31:27<No, void> root[0]=No
 keys  key=partial:Rq@31:27<No, void> root[1]=failed
 keys  key=partial:Rq@31:27<No, void> unaccounted-misses=1
+keys  key=partial:Rq@31:27<No, void> reads-class=En<false>@22:24 from=primary
 keys  key=partial:Rq@31:27<Yes, void> rows=2 unaccounted=1 cert=0
 keys  key=partial:Rq@31:27<Yes, void> place=written:nns@35:15
 keys  key=partial:Rq@31:27<Yes, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Rq@31:27<Yes, void> root[0]=Yes
 keys  key=partial:Rq@31:27<Yes, void> root[1]=typename En<requires (Yes t) { }>::type
 keys  key=partial:Rq@31:27<Yes, void> unaccounted-misses=1
+keys  key=partial:Rq@31:27<Yes, void> reads-class=En<true>@23:20 from=explicit
 keys  key=partial:S@27:27<No, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:S@27:27<No, void> fail=sema_typename_nested_not_found at=27:76
 keys  key=partial:S@27:27<No, void> place=written:nns@33:33
@@ -121,20 +127,58 @@ keys  key=partial:S@27:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:S@27:27<No, void> root[0]=No
 keys  key=partial:S@27:27<No, void> root[1]=failed
 keys  key=partial:S@27:27<No, void> unaccounted-misses=1
+keys  key=partial:S@27:27<No, void> reads-class=Box<No>@21:27 from=primary
+keys  key=partial:S@27:27<No, void> reads-class=En<false>@22:24 from=primary
 keys  key=partial:S@27:27<Yes, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:S@27:27<Yes, void> place=written:nns@33:15
 keys  key=partial:S@27:27<Yes, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:S@27:27<Yes, void> root[0]=Yes
 keys  key=partial:S@27:27<Yes, void> root[1]=typename En<sizeof(Box<Yes>) == sizeof(int)>::type
 keys  key=partial:S@27:27<Yes, void> unaccounted-misses=1
+keys  key=partial:S@27:27<Yes, void> reads-class=Box<Yes>@21:27 from=primary
+keys  key=partial:S@27:27<Yes, void> reads-class=En<true>@23:20 from=explicit
 keys  key=partial:Tr@29:27<No, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:Tr@29:27<No, void> fail=sema_typename_nested_not_found at=29:74
 keys  key=partial:Tr@29:27<No, void> place=written:nns@34:34
 keys  key=partial:Tr@29:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Tr@29:27<No, void> root[0]=No
 keys  key=partial:Tr@29:27<No, void> root[1]=failed
+keys  key=partial:Tr@29:27<No, void> reads-class=Box<No>@21:27 from=primary
+keys  key=partial:Tr@29:27<No, void> reads-class=En<false>@22:24 from=primary
 keys  key=partial:Tr@29:27<Yes, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:Tr@29:27<Yes, void> place=written:nns@34:15
 keys  key=partial:Tr@29:27<Yes, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Tr@29:27<Yes, void> root[0]=Yes
 keys  key=partial:Tr@29:27<Yes, void> root[1]=typename En<__is_base_of(Base, Box<Yes>)>::type
+keys  key=partial:Tr@29:27<Yes, void> reads-class=Box<Yes>@21:27 from=primary
+keys  key=partial:Tr@29:27<Yes, void> reads-class=En<true>@23:20 from=explicit
+reads-class  in=N<No>@24:41 part=declaration class=En<false>@22:24 from=primary
+reads-class  in=N<No>@24:41 part=declaration class=W<No>@20:27 from=primary
+reads-class  in=N<Yes>@25:27 part=declaration class=En<true>@23:20 from=explicit
+reads-class  in=N<Yes>@25:27 part=declaration class=W<Yes>@20:27 from=primary
+reads-class  in=N@24:41 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=N@25:27 part=declaration class=IC<bool, true>@10:32 from=primary
+reads-class  in=Rq<No>@30:41 part=declaration class=En<false>@22:24 from=primary
+reads-class  in=Rq<Yes>@31:27 part=declaration class=En<true>@23:20 from=explicit
+reads-class  in=Rq@30:41 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=Rq@31:27 part=declaration class=IC<bool, true>@10:32 from=primary
+reads-class  in=S<No>@26:41 part=declaration class=Box<No>@21:27 from=primary
+reads-class  in=S<No>@26:41 part=declaration class=En<false>@22:24 from=primary
+reads-class  in=S<Yes>@27:27 part=declaration class=Box<Yes>@21:27 from=primary
+reads-class  in=S<Yes>@27:27 part=declaration class=En<true>@23:20 from=explicit
+reads-class  in=S@26:41 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=S@27:27 part=declaration class=IC<bool, true>@10:32 from=primary
+reads-class  in=Tr<No>@28:41 part=declaration class=Box<No>@21:27 from=primary
+reads-class  in=Tr<No>@28:41 part=declaration class=En<false>@22:24 from=primary
+reads-class  in=Tr<No>@28:41 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=Tr<Yes>@29:27 part=declaration class=Box<Yes>@21:27 from=primary
+reads-class  in=Tr<Yes>@29:27 part=declaration class=En<true>@23:20 from=explicit
+reads-class  in=Tr<Yes>@29:27 part=declaration class=IC<bool, true>@10:32 from=primary
+reads-class  in=Tr@28:41 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=Tr@29:27 part=declaration class=IC<bool, true>@10:32 from=primary
+reads-class  in=W<No>::W@20:27 part=declaration class=Inner<No>@17:27 from=primary
+reads-class  in=W<No>::m@20:40 part=declaration class=Inner<No>@17:27 from=primary
+reads-class  in=W<No>@20:27 part=declaration class=Inner<No>@17:27 from=primary
+reads-class  in=W<Yes>::W@20:27 part=declaration class=Inner<Yes>@17:27 from=primary
+reads-class  in=W<Yes>::m@20:40 part=declaration class=Inner<Yes>@17:27 from=primary
+reads-class  in=W<Yes>@20:27 part=declaration class=Inner<Yes>@17:27 from=primary

@@ -116,9 +116,9 @@ using gd1 = GD1<Other>;
 // F19. Twins of the head bit (WP-5106). Over a fixed type, a forward
 // declaration's default (CGA2) and an explicit specialization's argument
 // list (CGD1) stay certified. A key committed before the explicit
-// specialization that misses (GO1) stays certified: the bit is read where a
-// name is formed, and a later declaration is not visible there; one
-// committed after it (GO2) charges, although its argument (`char`) selects
+// specialization that misses (GO1) read the definition of `OE<char>`, which
+// that bit belongs to at the end of the unit (WP-5834), so it charges as one
+// committed after it (GO2) does, although its argument (`char`) selects
 // neither specialization (the bit covers the whole specialization set).
 template <class U, class V = Meta> struct CIn2;
 template <class U, class V> struct CIn2 { using mine = V; };

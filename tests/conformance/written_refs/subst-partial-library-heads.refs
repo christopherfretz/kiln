@@ -146,9 +146,23 @@ keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@43:25
 keys  key=partial:IteratorTraits@19:8<Iterator, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:IteratorTraits@19:8<Iterator, void> root[0]=Iterator
 keys  key=partial:IteratorTraits@19:8<Iterator, void> root[1]=Void<typename Iterator::iterator_category, typename Iterator::value_type, typename Iterator::difference_type, typename Iterator::pointer, typename Iterator::reference>
+keys  key=partial:IteratorTraits@19:8<Iterator, void> reads-class=Iterator@31:8
 keys  key=partial:Rebind@9:8<Allocator, int, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:Rebind@9:8<Allocator, int, void> place=written:nns@15:25
 keys  key=partial:Rebind@9:8<Allocator, int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[0]=Allocator
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[1]=int
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[2]=Void<typename Allocator::template rebind<int>::other>
+keys  key=partial:Rebind@9:8<Allocator, int, void> reads-class=Allocator::rebind<int>@13:29 from=primary
+keys  key=partial:Rebind@9:8<Allocator, int, void> reads-class=Allocator@12:8
+reads-class  in=Fold<CommonResult, Pack<short, long>>@67:8 part=declaration class=Common<unsigned int, short, long>@64:45 from=primary
+reads-class  in=IteratorTraits<Iterator>::difference_type@27:39 part=declaration class=Iterator@31:8
+reads-class  in=IteratorTraits<Iterator>::iterator_category@25:41 part=declaration class=Iterator@31:8
+reads-class  in=IteratorTraits<Iterator>::pointer@28:31 part=declaration class=Iterator@31:8
+reads-class  in=IteratorTraits<Iterator>::reference@29:33 part=declaration class=Iterator@31:8
+reads-class  in=IteratorTraits<Iterator>::value_type@26:34 part=declaration class=Iterator@31:8
+reads-class  in=IteratorTraits<Iterator>@19:8 part=declaration class=Iterator@31:8
+reads-class  in=Rebind<Allocator, int>::type@10:9 part=declaration class=Allocator::rebind<int>@13:29 from=primary
+reads-class  in=Rebind<Allocator, int>::type@10:9 part=declaration class=Allocator@12:8
+reads-class  in=Rebind<Allocator, int>@9:8 part=declaration class=Allocator::rebind<int>@13:29 from=primary
+reads-class  in=Rebind<Allocator, int>@9:8 part=declaration class=Allocator@12:8

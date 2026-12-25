@@ -23,3 +23,5 @@ keys  key=partial:PS@13:27<int, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:PS@13:27<int, void> place=written:expr@16:24
 keys  key=partial:PS@13:27<int, void> root[0]=int
 keys  key=partial:PS@13:27<int, void> root[1]=void
+reads-class  in=f<int>@15:25 part=declaration class=CT<int, 1>@14:49 from=primary
+reads-class  in=f<int>@15:25 part=declaration class=PS<int>@13:27 from=partial:<T, void>

@@ -919,16 +919,82 @@ keys  key=partial:HasField@165:27<DT<int>, void> place=written:nns@169:15
 keys  key=partial:HasField@165:27<DT<int>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasField@165:27<DT<int>, void> root[0]=DT<int>
 keys  key=partial:HasField@165:27<DT<int>, void> root[1]=decltype(void(make<DT<int>>().m))
+keys  key=partial:HasField@165:27<DT<int>, void> reads-class=DT<int>@33:8 from=primary
 keys  key=partial:HasField@165:27<Direct, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:HasField@165:27<Direct, void> place=written:nns@171:15
 keys  key=partial:HasField@165:27<Direct, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasField@165:27<Direct, void> root[0]=Direct
 keys  key=partial:HasField@165:27<Direct, void> root[1]=decltype(void(make<Direct>().m))
+keys  key=partial:HasField@165:27<Direct, void> reads-class=Direct@121:8
 keys  key=partial:HasField@165:27<NBD<int>, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:HasField@165:27<NBD<int>, void> place=written:nns@170:15
 keys  key=partial:HasField@165:27<NBD<int>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasField@165:27<NBD<int>, void> root[0]=NBD<int>
 keys  key=partial:HasField@165:27<NBD<int>, void> root[1]=decltype(void(make<NBD<int>>().m))
+keys  key=partial:HasField@165:27<NBD<int>, void> reads-class=NBD<int>@87:8 from=primary
+reads-class  in=Base<int>::(anonymous union at member-using-shadow-template.cpp:24:3)::Base<int>::(anonymous union)@24:3 part=noexcept class=Base<int>::(anonymous union at member-using-shadow-template.cpp:24:3)@24:3 from=primary
+reads-class  in=Base<int>::(anonymous union at member-using-shadow-template.cpp:24:3)::~Base<int>::(anonymous union)@24:3 part=noexcept class=Base<int>::(anonymous union at member-using-shadow-template.cpp:24:3)@24:3 from=primary
+reads-class  in=Base<int>::Base@16:8 part=declaration class=Base<int>::(anonymous union at member-using-shadow-template.cpp:24:3)@24:3 from=primary
+reads-class  in=Base<int>::Base@16:8 part=noexcept class=Base<int>::(anonymous union at member-using-shadow-template.cpp:24:3)@24:3 from=primary
+reads-class  in=Base<int>::Base@16:8 part=noexcept class=Base<int>@16:8 from=primary
+reads-class  in=Base<int>::~Base@16:8 part=declaration class=Base<int>::(anonymous union at member-using-shadow-template.cpp:24:3)@24:3 from=primary
+reads-class  in=Base<int>::~Base@16:8 part=noexcept class=Base<int>::(anonymous union at member-using-shadow-template.cpp:24:3)@24:3 from=primary
+reads-class  in=Base<int>::~Base@16:8 part=noexcept class=Base<int>@16:8 from=primary
+reads-class  in=Base<int>@16:8 part=declaration class=Base<int>::(anonymous union at member-using-shadow-template.cpp:24:3)@24:3 from=primary
+reads-class  in=DT<int>::AT@47:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::DT@33:8 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::DT@33:8 part=noexcept class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::DT@33:8 part=noexcept class=DT<int>@33:8 from=primary
+reads-class  in=DT<int>::E@36:27 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::EV@37:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::Inner@35:27 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::NT@46:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::Ty@34:27 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::g@39:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::h@40:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::m@38:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::mt@43:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::s@41:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::smt@44:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::u@42:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::vt@45:18 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::~DT@33:8 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::~DT@33:8 part=noexcept class=Base<int>@16:8 from=primary
+reads-class  in=DT<int>::~DT@33:8 part=noexcept class=DT<int>@33:8 from=primary
+reads-class  in=DT<int>@33:8 part=declaration class=Base<int>@16:8 from=primary
+reads-class  in=Direct::Direct@121:8 part=declaration class=NB@77:8
+reads-class  in=Direct::Direct@121:8 part=noexcept class=Direct@121:8
+reads-class  in=Direct::Direct@121:8 part=noexcept class=NB@77:8
+reads-class  in=Direct::~Direct@121:8 part=declaration class=NB@77:8
+reads-class  in=Direct::~Direct@121:8 part=noexcept class=Direct@121:8
+reads-class  in=Direct::~Direct@121:8 part=noexcept class=NB@77:8
+reads-class  in=Direct@121:8 part=declaration class=NB@77:8
+reads-class  in=HasField<DT<int>>@165:27 part=declaration class=DT<int>@33:8 from=primary
+reads-class  in=HasField<Direct>@165:27 part=declaration class=Direct@121:8
+reads-class  in=HasField<NBD<int>>@165:27 part=declaration class=NBD<int>@87:8 from=primary
+reads-class  in=NB::NB@77:8 part=noexcept class=NB@77:8
+reads-class  in=NB::~NB@77:8 part=noexcept class=NB@77:8
+reads-class  in=NBD::Ty@88:13 part=declaration class=NB@77:8
+reads-class  in=NBD::g@90:13 part=declaration class=NB@77:8
+reads-class  in=NBD::h@91:13 part=declaration class=NB@77:8
+reads-class  in=NBD::m@89:13 part=declaration class=NB@77:8
+reads-class  in=NBD::mt@92:13 part=declaration class=NB@77:8
+reads-class  in=NBD::vt@93:13 part=declaration class=NB@77:8
+reads-class  in=NBD<int>::NBD@87:8 part=declaration class=NB@77:8
+reads-class  in=NBD<int>::NBD@87:8 part=noexcept class=NB@77:8
+reads-class  in=NBD<int>::NBD@87:8 part=noexcept class=NBD<int>@87:8 from=primary
+reads-class  in=NBD<int>::Ty@88:13 part=declaration class=NB@77:8
+reads-class  in=NBD<int>::g@90:13 part=declaration class=NB@77:8
+reads-class  in=NBD<int>::h@91:13 part=declaration class=NB@77:8
+reads-class  in=NBD<int>::m@89:13 part=declaration class=NB@77:8
+reads-class  in=NBD<int>::mt@92:13 part=declaration class=NB@77:8
+reads-class  in=NBD<int>::vt@93:13 part=declaration class=NB@77:8
+reads-class  in=NBD<int>::~NBD@87:8 part=declaration class=NB@77:8
+reads-class  in=NBD<int>::~NBD@87:8 part=noexcept class=NB@77:8
+reads-class  in=NBD<int>::~NBD@87:8 part=noexcept class=NBD<int>@87:8 from=primary
+reads-class  in=NBD<int>@87:8 part=declaration class=NB@77:8
+reads-class  in=NBD@87:8 part=declaration class=NB@77:8
+reads-class  in=NonTmpl@110:8 part=declaration class=NB@77:8
 token-less  19:17  builtin-conversion -> (builtin) in=Base@16:8 spec=Base<int>@16:8 how=builtin
 token-less  59:24  builtin-conversion -> (builtin) in=DT::ph0@59:15 spec=DT<int>::f@50:7 how=builtin
 token-less  63:35  builtin-conversion -> (builtin) in=DT::f@50:7 spec=DT<int>::f@50:7 how=builtin

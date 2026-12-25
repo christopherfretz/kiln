@@ -74,3 +74,7 @@
 33:27-33:29  nns  'In' -> Outer<Input>::In@27:28 q=33:13 in=u3@33:6
 33:38-33:43  type  'Input' -> Input@9:8 in=u3@33:6 routes=ord(::->Input@9:8)
 33:36-33:37  expr  'f' -> Outer<Input>::In<In2>::f<Input>@32:63 found=Outer<Input>::In<In2>::f@32:63 q=33:27 in=u3@33:6
+reads-class  in=C<Input>::mt@13:75 part=declaration class=C<Input>@12:26 from=primary
+reads-class  in=E<Input>::mt@20:61 part=declaration class=E<Input>@19:26 from=primary
+reads-class  in=Outer<Input>::In<In2>::f@28:77 part=declaration class=Outer<Input>::In<In2>@27:28 from=primary
+reads-class  in=Outer<Input>::In<In2>::f@28:77 part=declaration class=Outer<Input>@26:26 from=primary

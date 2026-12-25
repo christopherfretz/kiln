@@ -165,36 +165,55 @@ keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> rows=1 
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> place=written:concept@constraint-dependent-construction.h:56:15
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> made=spec:constraint-dependent-construction.h:54:52-constraint-dependent-construction.h:54:53 member 'b' -> Stable<N::X>::b@constraint-dependent-construction.h:51:8 spec=StableInit@constraint-dependent-construction.h:54:27
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> root[0]=Stable<X>{}.b
+keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> reads-class=Stable<N::X>@constraint-dependent-construction.h:50:26 from=primary
 keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> place=written:concept@constraint-dependent-construction.h:56:35
 keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> root[0]=requires { }
+keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> reads-class=Aggregate<N::X>@constraint-dependent-construction.h:12:26 from=primary
+keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> reads-class=Initialized<N::X>@constraint-dependent-construction.h:4:26 from=primary
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> place=spec:expr@constraint-dependent-construction.h:39:50 in=Aggr@constraint-dependent-construction.h:39:27
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> made=spec:constraint-dependent-construction.h:24:44-constraint-dependent-construction.h:24:45 member 'b' -> Aggregate<N::X>::b@constraint-dependent-construction.h:12:43 spec=aggregate@constraint-dependent-construction.h:24:51
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> root[0]=Aggregate<X>{...}.b
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> unaccounted-misses=1
+keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> reads-class=Aggregate<N::X>@constraint-dependent-construction.h:12:26 from=primary
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> delegation=sat:HasBar@constraint-dependent-construction.h:2:27<N::X>
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> place=spec:expr@constraint-dependent-construction.h:42:53 in=Closure@constraint-dependent-construction.h:42:27
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> made=spec:constraint-dependent-construction.h:27:53-constraint-dependent-construction.h:27:54 operator '(' -> closure(type-parameter-0-0)::(lambda)::operator()@constraint-dependent-construction.h:27:29 spec=closure@constraint-dependent-construction.h:27:61 how=member routes=none search=operator():member+conversions
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> root[0]=...()
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> unaccounted-misses=1
+keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> reads-class=(lambda at constraint-dependent-construction.h:27:29)@constraint-dependent-construction.h:27:29
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> place=spec:expr@constraint-dependent-construction.h:38:50 in=Body@constraint-dependent-construction.h:38:27
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> made=spec:constraint-dependent-construction.h:23:43-constraint-dependent-construction.h:23:44 member 'b' -> Assigned<N::X>::b@constraint-dependent-construction.h:9:8 spec=ctor_body@constraint-dependent-construction.h:23:50
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> root[0]=Assigned<X>{}.b
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> unaccounted-misses=1
+keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> reads-class=Assigned<N::X>@constraint-dependent-construction.h:8:26 from=primary
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> place=spec:expr@constraint-dependent-construction.h:40:49 in=Dmi@constraint-dependent-construction.h:40:27
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> made=spec:constraint-dependent-construction.h:25:44-constraint-dependent-construction.h:25:45 member 'b' -> Defaulted<N::X>::b@constraint-dependent-construction.h:14:8 spec=ctor_default@constraint-dependent-construction.h:25:51
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> root[0]=Defaulted<X>{}.b
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> unaccounted-misses=1
+keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> reads-class=Defaulted<N::X>@constraint-dependent-construction.h:13:26 from=primary
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> place=spec:expr@constraint-dependent-construction.h:37:50 in=Init@constraint-dependent-construction.h:37:27
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> made=spec:constraint-dependent-construction.h:22:46-constraint-dependent-construction.h:22:47 member 'b' -> Initialized<N::X>::b@constraint-dependent-construction.h:5:8 spec=ctor_init@constraint-dependent-construction.h:22:53
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> root[0]=Initialized<X>{}.b
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> unaccounted-misses=1
+keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> reads-class=Initialized<N::X>@constraint-dependent-construction.h:4:26 from=primary
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> rows=0 unaccounted=1 cert=0
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> place=spec:expr@constraint-dependent-construction.h:41:50 in=Nest@constraint-dependent-construction.h:41:27
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> root[0]=Nested(Initialized<X>{}).b
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> unaccounted-misses=1
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> reads-class=Initialized<N::X>@constraint-dependent-construction.h:4:26 from=primary
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> reads-class=Nested@constraint-dependent-construction.h:17:8
+reads-class  in=Assigned<N::X>::Assigned@constraint-dependent-construction.h:10:13 part=body class=Assigned<N::X>@constraint-dependent-construction.h:8:26 from=primary
+reads-class  in=Initialized<N::X>::Initialized@constraint-dependent-construction.h:6:13 part=body class=Initialized<N::X>@constraint-dependent-construction.h:4:26 from=primary
+reads-class  in=Nested::Nested<Initialized<N::X>>@constraint-dependent-construction.h:19:31 part=body class=Initialized<N::X>@constraint-dependent-construction.h:4:26 from=primary
+reads-class  in=Nested::Nested<Initialized<N::X>>@constraint-dependent-construction.h:19:31 part=body class=Nested@constraint-dependent-construction.h:17:8
+reads-class  in=Nested::Nested@constraint-dependent-construction.h:19:31 part=body class=Nested@constraint-dependent-construction.h:17:8
+reads-class  in=Stable<N::X>::Stable@constraint-dependent-construction.h:52:13 part=body class=Stable<N::X>@constraint-dependent-construction.h:50:26 from=primary
+reads-class  in=closure(type-parameter-0-0)::(lambda)::~(lambda)@constraint-dependent-construction.h:27:29 part=noexcept class=(lambda at constraint-dependent-construction.h:27:29)@constraint-dependent-construction.h:27:29
+reads-class  in=nested<N::X>@constraint-dependent-construction.h:26:61 part=declaration class=Nested@constraint-dependent-construction.h:17:8
+reads-class  in=nested@constraint-dependent-construction.h:26:61 part=declaration class=Nested@constraint-dependent-construction.h:17:8

@@ -107,3 +107,7 @@ keys  key=sat:GA3@25:7<n::S> place=written:template@26:1
 keys  key=sat:GA3@25:7<n::S> place=written:template@27:1
 keys  key=sat:GA3@25:7<n::S> made=spec:24:52-24:53 type 'X' -> n::S::X@11:26 spec=GA3@25:7
 keys  key=sat:GA3@25:7<n::S> root[0]=requires { }
+reads-class  in=requires_explicit_first@26:11 part=declaration class=G3<n::S>@23:27 from=primary
+reads-class  in=requires_explicit_second@29:15 part=declaration class=G3<n::Other>@23:27 from=primary
+reads-class  in=rhs_explicit_first@18:11 part=declaration class=G4<void, n::S>@16:36 from=primary
+reads-class  in=rhs_explicit_second@21:15 part=declaration class=G4<void, n::Other>@16:36 from=primary

@@ -2324,6 +2324,7 @@ impl Sema<'_, '_> {
             && !self.ast.types.is_dependent(destroyed)
             && !self.is_error_type(destroyed)
         {
+            self.note_type_read(destroyed);
             if let Some(c) =
                 self.ast.types.as_record(destroyed).and_then(|r| self.ast.definition(r))
             {
@@ -2679,6 +2680,7 @@ impl Sema<'_, '_> {
             // `member_access` checks that `N` is the object's class or a
             // base ([expr.ref]/4) and records the qualifier, so the call
             // is not virtual ([class.virtual]/16).
+            self.note_type_read(destroyed);
             let class = self.ast.types.as_record(destroyed).and_then(|r| self.ast.definition(r));
             let q = if let DtorQual::Written(q) = qual {
                 q

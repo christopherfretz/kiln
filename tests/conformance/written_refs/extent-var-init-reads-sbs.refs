@@ -68,14 +68,23 @@ keys  key=base-clause:HB@19:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:HB@19:27<long> place=written:base@21:13
 keys  key=base-clause:HB@19:27<long> root[0]=Pick<noexcept(W<long>()), Meta, OB>::type
 keys  key=base-clause:HB@19:27<long> unaccounted-misses=1
+keys  key=base-clause:HB@19:27<long> reads-class=Pick<false, Meta, OB>@15:37 from=partial:<false, A, B2>
+keys  key=base-clause:HB@19:27<long> reads-class=W<long>@13:27 from=primary
 keys  key=base-clause:HBC@20:27<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:HBC@20:27<long> place=written:base@22:14
 keys  key=base-clause:HBC@20:27<long> root[0]=Pick<__is_same(long, long), Meta, OB>::type
+keys  key=base-clause:HBC@20:27<long> reads-class=Pick<true, Meta, OB>@14:45 from=primary
 keys  key=partial:Pick@15:37<false, Meta, OB> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@15:37<false, Meta, OB> place=subst:base-clause:HB@19:27<long>
 keys  key=partial:Pick@15:37<false, Meta, OB> root[0]=false
 keys  key=partial:Pick@15:37<false, Meta, OB> root[1]=Meta
 keys  key=partial:Pick@15:37<false, Meta, OB> root[2]=OB
+reads-class  in=CS2@37:26 part=declaration class=LBC@22:8
+reads-class  in=LB@21:8 part=declaration class=HB<long>@19:27 from=primary
+reads-class  in=LBC@22:8 part=declaration class=HBC<long>@20:27 from=primary
+reads-class  in=cn2@36:15 part=declaration class=LBC@22:8
+reads-class  in=cv1<int>@33:32 part=declaration class=LBC@22:8
+reads-class  in=cv1@33:32 part=declaration class=LBC@22:8
 token-less  25:78  builtin-conversion -> (builtin) in=v1@25:32 how=builtin
 token-less  28:61  builtin-conversion -> (builtin) in=n2@28:15 how=builtin
 token-less  29:39  builtin-conversion -> (builtin) in=S2@29:26 how=builtin

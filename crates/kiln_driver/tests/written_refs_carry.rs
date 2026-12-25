@@ -952,7 +952,8 @@ fn thread_safety_arguments_keep_the_image() {
 }
 
 /// A dump without the substitution keys' own lines (spec/ast.md
-/// §18.14.6): the keyed rows, the `keys` block and the key gaps.
+/// §18.14.6): the keyed rows, the `keys` block, the class reads and the key
+/// gaps.
 fn without_key_lines(dump: &str) -> String {
     // An on-demand token-less row (spec/ast.md §18.15, WP-4790) is made only
     // for selection attempts, so only with keys on.
@@ -975,6 +976,8 @@ fn without_key_lines(dump: &str) -> String {
     let is_key_line = |l: &str| {
         l.contains(" key=")
             || l.starts_with("keys  ")
+            // The classes whose definition a declaration reads (WP-5834).
+            || l.starts_with("reads-class  ")
             || (l.starts_with("unrecorded  ") && l.contains(" keys "))
             || on_demand(l)
     };
@@ -13945,7 +13948,8 @@ HoldInvoc<int> hinvoc;
         // one miss, and callers delegate to it with no miss of their own.
         // So does `std::disjunction`: the partial specialization of
         // `__disjunction_impl` that does not match leaves its own arguments
-        // out (WP-5745).
+        // out (WP-5745). A caller that reads such a class counts it as well
+        // (WP-5834).
         let trait_key = |l: &str| {
             l.strip_prefix("keys  key=").is_some_and(|r| {
                 r.starts_with("base-clause:std::is_invocable_r@") || skipping_junction(r)
@@ -13969,6 +13973,7 @@ HoldInvoc<int> hinvoc;
                         && l.contains("unaccounted=")
                         && !l.contains("unaccounted=0"));
                 charged
+                    && !counted_in_class(&stdout, l)
                     && !(trait_key(l)
                         && (no_cert(l).ends_with(" unaccounted=1")
                             || no_cert(l).ends_with(" unaccounted=1 failed")
@@ -14137,6 +14142,20 @@ fn skipping_junction(key: &str) -> bool {
     .any(|p| key.starts_with(p))
 }
 
+/// Whether line `l` of the dump is about a key whose own miss is of a class
+/// it reads: the class's base clause has a counted read, and a key that reads
+/// the class counts it next to its delegation (WP-5834).
+fn counted_in_class(dump: &str, l: &str) -> bool {
+    let key = l.strip_prefix("keys  key=").and_then(|r| {
+        [" rows=", " unaccounted-misses="].iter().find_map(|w| r.split_once(w)).map(|(k, _)| k)
+    });
+    key.is_some_and(|k| {
+        dump.lines()
+            .filter_map(|m| m.strip_prefix("keys  key=")?.strip_prefix(k))
+            .any(|m| m.starts_with(" miss-at=") && m.ends_with(" reason=miss-in-class"))
+    })
+}
+
 /// spec/ast.md §18.14.11 (WP-4994): libstdc++ `std::disjunction` (whose
 /// `__disjunction_impl<void, _Bn...>::type` base combines value-dependent
 /// traits, a pack argument, and an `__enable_if_t` partial specialization),
@@ -14214,7 +14233,7 @@ int fp3 = FormatProvider<double>::id;
                 let skips = l.strip_prefix("keys  key=").is_some_and(|k| {
                     skipping_junction(k) || k.starts_with("partial:FormatProvider@")
                 });
-                charged && !skips
+                charged && !skips && !counted_in_class(&stdout, l)
             })
             .collect();
         assert!(
@@ -16278,17 +16297,21 @@ void wb(wopt &r, const char *v) { r = v; }
     reason = "tests order matrix, PCH and BMI carry across compat 19/22"
 )]
 fn inst_miss_links_carry_through_pch_and_bmi() {
-    // The made-by lines (WP-5087) name the prefix's declarations by file
-    // and position, which differ between the header and the module unit:
-    // they are compared by `consumer_made` without those positions.
+    // The made-by lines (WP-5087) and the class reads (WP-5834) name the
+    // prefix's declarations by file and position, which differ between the
+    // header and the module unit: they are compared by `consumer_made`
+    // without those positions.
+    fn names_position(l: &str) -> bool {
+        l.contains(" made=") || l.contains(" reads-class=")
+    }
     fn consumer_keys(s: &str) -> Vec<&str> {
         s.lines()
-            .filter(|l| l.starts_with("keys  key=alias:Consumer") && !l.contains(" made="))
+            .filter(|l| l.starts_with("keys  key=alias:Consumer") && !names_position(l))
             .collect()
     }
     fn consumer_made(s: &str, files: [&str; 2]) -> Vec<String> {
         s.lines()
-            .filter(|l| l.starts_with("keys  key=alias:Consumer") && l.contains(" made="))
+            .filter(|l| l.starts_with("keys  key=alias:Consumer") && names_position(l))
             .map(|l| {
                 let mut l = l.to_owned();
                 for f in files {
@@ -18107,7 +18130,9 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
             ("Cm<D10>", "0 unaccounted=1"),
             ("Pk<S10<long>>", "1 unaccounted=1"),
             ("Conv<C2<long>, Meta>", "0 unaccounted=1"),
-            ("MemOwn<S8<long>>", "1 unaccounted=0"),
+            // A member of the class itself: the definition it reads has the
+            // miss (WP-5834), as for the two `RO`.
+            ("MemOwn<S8<long>>", "1 unaccounted=1"),
             ("Cm<S10C<long>>", "0 unaccounted=0"),
             ("Mv<SVC<long>>", "1 unaccounted=0"),
             ("Pk<S10C<long>>", "1 unaccounted=0"),
@@ -18121,8 +18146,8 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
             ("RPtr<BCi<long>>", "1 unaccounted=0"),
             ("RAdt<BCi<long>>", "2 unaccounted=0"),
             ("RCv<BCi<long>>", "0 unaccounted=0"),
-            ("RO<VK<long>>", "1 unaccounted=0"),
-            ("RO<VI<long>>", "1 unaccounted=0"),
+            ("RO<VK<long>>", "1 unaccounted=1"),
+            ("RO<VI<long>>", "1 unaccounted=1"),
             ("DC<VC2<long>>", "0 unaccounted=1"),
             ("DC<VC3<long>>", "0 unaccounted=1"),
         ];
@@ -18944,10 +18969,10 @@ static_assert(AC<int>::value == want && AW<int>::value == want);
 /// selected by a successful deduction in the consumer (placed at the alias's
 /// call row) is delegated to the same way.
 ///
-/// `AP2C` and `AFC` are over-charged: the trait of `Cw` completes `Meta`,
-/// which no template makes, but the rule for a trait in a constraint does not
-/// look at the type that a member names. `AP2K` and `AFK` are the clean twins
-/// of the same two forms: `__is_class` completes nothing.
+/// `AP2C` and `AFC` are certified: the trait of `Cw` completes `Meta`, which
+/// no template makes and whose definition has no miss (WP-5834; the rule
+/// before it charged both). `AP2K` and `AFK` are the same two forms over
+/// `__is_class`, which completes nothing.
 #[test]
 fn subst_child_charges_carry_through_pch_and_bmi() {
     let dir = scratch("subst-child-charges-carry");
@@ -19000,14 +19025,14 @@ static_assert(AP2K<int>::value == 1 && AFK<int>::value == 1);
         "keys  key=partial:HW<long, void> rows=3 unaccounted=1",
         "keys  key=alias:AP2<int> delegation=partial:PX<int, void>",
         "keys  key=alias:AW2<int> delegation=partial:PXW<int, void>",
-        "keys  key=alias:AP2C<int> rows=1 unaccounted=1",
+        "keys  key=alias:AP2C<int> rows=1 unaccounted=0",
         "keys  key=alias:AP2C<int> delegation=partial:PXC<int, void>",
         "keys  key=partial:PXC<int, void> delegation=sat:Cw<WrapC<int>>",
         "keys  key=partial:PFC<int, void> delegation=sat:Cw<WrapC<int>>",
-        "keys  key=sat:Cw<WrapC<int>> rows=1 unaccounted=1",
+        "keys  key=sat:Cw<WrapC<int>> rows=1 unaccounted=0",
         "keys  key=alias:AP2K<int> rows=1 unaccounted=0",
         "keys  key=alias:AF<int> delegation=partial:PF<int, void>",
-        "keys  key=alias:AFC<int> rows=3 unaccounted=1",
+        "keys  key=alias:AFC<int> rows=3 unaccounted=0",
         "keys  key=alias:AFC<int> delegation=partial:PFC<int, void>",
         "keys  key=alias:AFK<int> rows=3 unaccounted=0",
     ] {
@@ -19275,16 +19300,16 @@ static_assert(hw_chain_h_A<int>::value == want);
 /// function, a variable, and the two ends of a three-level call chain). The
 /// consumer in the importing unit finds each in a memo and reads the
 /// carried bit: every consumer key is charged in both size twins and
-/// certified in the clean twin, at compat 19 and 22, the same verdict as
+/// certified in the other two, at compat 19 and 22, the same verdict as
 /// one whole unit, through a PCH and a module replay, with and without
 /// `-fkiln-bmi-image`: no image carries this module, as it holds made
 /// selections (`concept_charges_carry_through_a_declaration_image` has the
 /// forms that an image carries).
 ///
-/// `plain` is charged too: the trait of `Cw` completes `D6C`, whose base a
-/// template chooses, and another specialization of `Pick` flips the answer
-/// (`holder_charges_*` in `crates/kiln_parse/tests/written_refs.rs` run that
-/// twin). In `clean` the trait completes nothing.
+/// `plain` is certified: the trait of `Cw` completes `D6C`, whose base a
+/// template chooses, and another specialization of `Pick` flips the answer;
+/// the keys lead to `D6C` and its declaration to `Pick` (WP-5834). In `clean`
+/// the trait completes nothing.
 #[test]
 fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
     let twins = [
@@ -19352,7 +19377,9 @@ fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
             let keys = "-fkiln-written-ref-keys";
             let dump = [std, keys, compat, "-v", "-fsyntax-only", "-fkiln-dump-written-refs"];
             let one = verdicts(&run(&[&dump[..], &["one.cpp"]].concat()));
-            let cert = if *world == "clean" { "1" } else { "0" };
+            // `plain`: the trait reads `D6C`, whose definition has no miss
+            // (WP-5834).
+            let cert = if matches!(*world, "clean" | "plain") { "1" } else { "0" };
             assert_eq!(one.len(), 11, "{world} {compat}: {one:#?}");
             for line in &one {
                 assert!(line.ends_with(&format!(" cert={cert}")), "{world} {compat}: {one:#?}");

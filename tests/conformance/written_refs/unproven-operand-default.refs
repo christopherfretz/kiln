@@ -77,11 +77,13 @@ keys  key=default:N@22:54<No>#1 place=written:nns@27:33
 keys  key=default:N@22:54<No>#1 place=unplaced reason=class-definition
 keys  key=default:N@22:54<No>#1 root[0]=false
 keys  key=default:N@22:54<No>#1 unaccounted-misses=1
+keys  key=default:N@22:54<No>#1 reads-class=W<No>@20:27 from=primary
 keys  key=default:N@22:54<Yes>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:N@22:54<Yes>#1 place=written:nns@27:15
 keys  key=default:N@22:54<Yes>#1 place=unplaced reason=class-definition
 keys  key=default:N@22:54<Yes>#1 root[0]=true
 keys  key=default:N@22:54<Yes>#1 unaccounted-misses=1
+keys  key=default:N@22:54<Yes>#1 reads-class=W<Yes>@20:27 from=primary
 keys  key=default:N@22:54<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:N@22:54<type-parameter-0-0>#1 place=written:base@26:37
 keys  key=default:N@22:54<type-parameter-0-0>#1 root[0]=noexcept(W<T>())
@@ -98,15 +100,33 @@ keys  key=default:S@23:56<No>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:S@23:56<No>#1 place=written:nns@28:47
 keys  key=default:S@23:56<No>#1 root[0]=1
 keys  key=default:S@23:56<No>#1 unaccounted-misses=1
+keys  key=default:S@23:56<No>#1 reads-class=Box<No>@21:27 from=primary
 keys  key=default:S@23:56<Yes>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:S@23:56<Yes>#1 place=written:nns@28:15
 keys  key=default:S@23:56<Yes>#1 root[0]=4
 keys  key=default:S@23:56<Yes>#1 unaccounted-misses=1
+keys  key=default:S@23:56<Yes>#1 reads-class=Box<Yes>@21:27 from=primary
 keys  key=default:Tr@24:64<No>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:Tr@24:64<No>#1 place=written:nns@29:34
 keys  key=default:Tr@24:64<No>#1 root[0]=false
+keys  key=default:Tr@24:64<No>#1 reads-class=Box<No>@21:27 from=primary
 keys  key=default:Tr@24:64<Yes>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:Tr@24:64<Yes>#1 place=written:nns@29:15
 keys  key=default:Tr@24:64<Yes>#1 root[0]=true
+keys  key=default:Tr@24:64<Yes>#1 reads-class=Box<Yes>@21:27 from=primary
+reads-class  in=N<No>@22:54 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=N<Yes>@22:54 part=declaration class=IC<bool, true>@10:32 from=primary
+reads-class  in=Rq<No>@25:60 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=Rq<Yes>@25:60 part=declaration class=IC<bool, true>@10:32 from=primary
+reads-class  in=S<No>@23:56 part=declaration class=IC<unsigned int, 1>@10:32 from=primary
+reads-class  in=S<Yes>@23:56 part=declaration class=IC<unsigned int, 4>@10:32 from=primary
+reads-class  in=Tr<No>@24:64 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=Tr<Yes>@24:64 part=declaration class=IC<bool, true>@10:32 from=primary
+reads-class  in=W<No>::W@20:27 part=declaration class=Inner<No>@17:27 from=primary
+reads-class  in=W<No>::m@20:40 part=declaration class=Inner<No>@17:27 from=primary
+reads-class  in=W<No>@20:27 part=declaration class=Inner<No>@17:27 from=primary
+reads-class  in=W<Yes>::W@20:27 part=declaration class=Inner<Yes>@17:27 from=primary
+reads-class  in=W<Yes>::m@20:40 part=declaration class=Inner<Yes>@17:27 from=primary
+reads-class  in=W<Yes>@20:27 part=declaration class=Inner<Yes>@17:27 from=primary
 token-less  28:23  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin
 token-less  28:63  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin

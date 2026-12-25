@@ -229,54 +229,65 @@ keys  key=alias:U@25:26<ns::Tag> place=written:template@31:1
 keys  key=alias:U@25:26<ns::Tag> made=spec:25:39-25:40 expr 'h' -> h<ns::Tag>@24:25 found=h@24:25 spec=U@25:26 adl-ns=ns@27:11 adl-cls=ns::Tag@27:23 adl-bring=ns@27:11<-ns::Tag@27:23 routes=ord(::->h@24:25)
 keys  key=alias:U@25:26<ns::Tag> root[0]=decltype(h(ns::Tag{}))
 keys  key=alias:U@25:26<ns::Tag> unaccounted-misses=1
+keys  key=alias:U@25:26<ns::Tag> miss-at=25:26 reason=miss-in-class
 keys  key=alias:U@25:26<o::Tag> rows=1 unaccounted=1 cert=0
 keys  key=alias:U@25:26<o::Tag> place=written:template@35:1
 keys  key=alias:U@25:26<o::Tag> made=spec:25:39-25:40 expr 'h' -> h<o::Tag>@24:25 found=h@24:25 spec=U@25:26 adl-ns=o@33:11 adl-cls=o::Tag@33:22 adl-bring=o@33:11<-o::Tag@33:22 routes=ord(::->h@24:25)
 keys  key=alias:U@25:26<o::Tag> root[0]=decltype(h(o::Tag{}))
 keys  key=alias:U@25:26<o::Tag> unaccounted-misses=1
+keys  key=alias:U@25:26<o::Tag> miss-at=25:26 reason=miss-in-class
 keys  key=alias:U_f@60:26<f::Tag> rows=1 unaccounted=1 cert=0
 keys  key=alias:U_f@60:26<f::Tag> place=written:template@61:1
 keys  key=alias:U_f@60:26<f::Tag> made=spec:60:41-60:45 expr 'fn_f' -> fn_f@57:6 spec=U_f@60:26 adl-ns=f@55:11 adl-cls=f::Tag@55:22 adl-bring=f@55:11<-f::Tag@55:22 routes=ord(::->fn_f@57:6)
 keys  key=alias:U_f@60:26<f::Tag> root[0]=decltype(fn_f(f::Tag{}))
 keys  key=alias:U_f@60:26<f::Tag> unaccounted-misses=1
+keys  key=alias:U_f@60:26<f::Tag> miss-at=60:26 reason=miss-in-class
 keys  key=alias:U_k@94:26<k::Tag> rows=1 unaccounted=1 cert=0
 keys  key=alias:U_k@94:26<k::Tag> place=written:template@95:1
 keys  key=alias:U_k@94:26<k::Tag> made=spec:94:41-94:44 expr 'h_k' -> h_k<k::Tag>@89:25 found=h_k@89:25 spec=U_k@94:26 adl-ns=k@90:11 adl-cls=k::Tag@90:22 adl-bring=k@90:11<-k::Tag@90:22 routes=ord(::->h_k@89:25)
 keys  key=alias:U_k@94:26<k::Tag> root[0]=decltype(h_k(k::Tag{}))
 keys  key=alias:U_k@94:26<k::Tag> unaccounted-misses=1
+keys  key=alias:U_k@94:26<k::Tag> miss-at=94:26 reason=miss-in-class
 keys  key=alias:U_t@68:26<t::Tag> rows=1 unaccounted=1 cert=0
 keys  key=alias:U_t@68:26<t::Tag> place=written:template@69:1
 keys  key=alias:U_t@68:26<t::Tag> made=spec:68:41-68:44 expr 'h_t' -> h_t<t::Tag>@63:25 found=h_t@63:25 spec=U_t@68:26 adl-ns=t@64:11 adl-cls=t::Tag@64:22 adl-bring=t@64:11<-t::Tag@64:22 routes=ord(::->h_t@63:25)
 keys  key=alias:U_t@68:26<t::Tag> root[0]=decltype(h_t(t::Tag{}))
 keys  key=alias:U_t@68:26<t::Tag> unaccounted-misses=1
+keys  key=alias:U_t@68:26<t::Tag> miss-at=68:26 reason=miss-in-class
 keys  key=alias:U_v@78:26<v::Tag> rows=1 unaccounted=1 cert=0
 keys  key=alias:U_v@78:26<v::Tag> place=written:template@79:1
 keys  key=alias:U_v@78:26<v::Tag> made=spec:78:41-78:44 expr 'h_v' -> h_v<v::Tag>@73:25 found=h_v@73:25 spec=U_v@78:26 adl-ns=v@74:11 adl-cls=v::Tag@74:22 adl-bring=v@74:11<-v::Tag@74:22 routes=ord(::->h_v@73:25)
 keys  key=alias:U_v@78:26<v::Tag> root[0]=decltype(h_v(v::Tag{}))
 keys  key=alias:U_v@78:26<v::Tag> unaccounted-misses=1
+keys  key=alias:U_v@78:26<v::Tag> miss-at=78:26 reason=miss-in-class
 keys  key=alias:U_x@86:26<x::Tag> rows=0 unaccounted=1 cert=0
 keys  key=alias:U_x@86:26<x::Tag> place=written:template@87:1
 keys  key=alias:U_x@86:26<x::Tag> root[0]=Sel<(b_x && sizeof(x::Tag))>
 keys  key=alias:U_x@86:26<x::Tag> unaccounted-misses=1
+keys  key=alias:U_x@86:26<x::Tag> miss-at=86:26 reason=miss-in-class
 keys  key=base-clause:and_@22:27<c::Tag> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:and_@22:27<c::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><c::Tag>#signature/e1
 keys  key=base-clause:and_@22:27<c::Tag> place=spec:expr@25:39 in=U@25:26
 keys  key=base-clause:and_@22:27<c::Tag> place=written:expr@46:22
 keys  key=base-clause:and_@22:27<c::Tag> root[0]=decltype(and_fn<c::Tag>(0))
+keys  key=base-clause:and_@22:27<c::Tag> reads-class=IC<bool, false>@19:32 from=primary
 keys  key=base-clause:and_@22:27<e::Tag> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:and_@22:27<e::Tag> place=spec:expr@25:39 in=U@25:26
 keys  key=base-clause:and_@22:27<e::Tag> place=written:expr@41:22
 keys  key=base-clause:and_@22:27<e::Tag> root[0]=decltype(and_fn<e::Tag>(0))
+keys  key=base-clause:and_@22:27<e::Tag> reads-class=IC<bool, true>@19:32 from=primary
 keys  key=base-clause:and_@22:27<f::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<f::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><f::Tag>#signature/e1
 keys  key=base-clause:and_@22:27<f::Tag> place=written:nns@57:26
 keys  key=base-clause:and_@22:27<f::Tag> place=written:template@56:29
 keys  key=base-clause:and_@22:27<f::Tag> root[0]=decltype(and_fn<f::Tag>(0))
+keys  key=base-clause:and_@22:27<f::Tag> reads-class=IC<bool, false>@19:32 from=primary
 keys  key=base-clause:and_@22:27<k::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<k::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><k::Tag>#signature/e1
 keys  key=base-clause:and_@22:27<k::Tag> place=spec:expr@89:46 in=h_k<k::Tag>@89:25
 keys  key=base-clause:and_@22:27<k::Tag> place=written:expr@91:22
 keys  key=base-clause:and_@22:27<k::Tag> root[0]=decltype(and_fn<k::Tag>(0))
+keys  key=base-clause:and_@22:27<k::Tag> reads-class=IC<bool, false>@19:32 from=primary
 keys  key=base-clause:and_@22:27<ns::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<ns::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><ns::Tag>#signature/e1
 keys  key=base-clause:and_@22:27<ns::Tag> place=spec:expr@25:39 in=U@25:26
@@ -287,22 +298,26 @@ keys  key=base-clause:and_@22:27<o::Tag> delegation=deduce:and_fn(int) -> declty
 keys  key=base-clause:and_@22:27<o::Tag> place=spec:expr@25:39 in=U@25:26
 keys  key=base-clause:and_@22:27<o::Tag> place=written:expr@34:22
 keys  key=base-clause:and_@22:27<o::Tag> root[0]=decltype(and_fn<o::Tag>(0))
+keys  key=base-clause:and_@22:27<o::Tag> reads-class=IC<bool, false>@19:32 from=primary
 keys  key=base-clause:and_@22:27<t::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<t::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><t::Tag>#signature/e1
 keys  key=base-clause:and_@22:27<t::Tag> place=spec:expr@68:41 in=U_t@68:26
 keys  key=base-clause:and_@22:27<t::Tag> place=written:expr@65:22
 keys  key=base-clause:and_@22:27<t::Tag> root[0]=decltype(and_fn<t::Tag>(0))
+keys  key=base-clause:and_@22:27<t::Tag> reads-class=IC<bool, false>@19:32 from=primary
 keys  key=base-clause:and_@22:27<v::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<v::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><v::Tag>#signature/e1
 keys  key=base-clause:and_@22:27<v::Tag> place=spec:expr@73:46 in=h_v<v::Tag>@73:25
 keys  key=base-clause:and_@22:27<v::Tag> place=spec:expr@78:41 in=U_v@78:26
 keys  key=base-clause:and_@22:27<v::Tag> place=written:expr@75:22
 keys  key=base-clause:and_@22:27<v::Tag> root[0]=decltype(and_fn<v::Tag>(0))
+keys  key=base-clause:and_@22:27<v::Tag> reads-class=IC<bool, false>@19:32 from=primary
 keys  key=base-clause:and_@22:27<x::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<x::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><x::Tag>#signature/e1
 keys  key=base-clause:and_@22:27<x::Tag> place=written:nns@83:22
 keys  key=base-clause:and_@22:27<x::Tag> place=written:template@82:29
 keys  key=base-clause:and_@22:27<x::Tag> root[0]=decltype(and_fn<x::Tag>(0))
+keys  key=base-clause:and_@22:27<x::Tag> reads-class=IC<bool, false>@19:32 from=primary
 keys  key=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><c::Tag>#signature/e1 rows=1 unaccounted=0 failed behind-failure=1 cert=1
 keys  key=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><c::Tag>#signature/e1 skipped-at=20:62 reason=needs-failed-operand
 keys  key=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><c::Tag>#signature/e1 fail=sema_undeclared_var_use at=20:49
@@ -345,6 +360,60 @@ keys  key=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<boo
 keys  key=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><x::Tag>#signature/e1 fail=sema_undeclared_var_use at=20:49
 keys  key=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><x::Tag>#signature/e1 place=spec:expr@22:43 in=and_<x::Tag>@22:27
 keys  key=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><x::Tag>#signature/e1 discarded-only=candidate:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0>@20:25 for=spec:expr@22:43 in=and_<x::Tag>@22:27@22:43
+reads-class  in=A_f@56:7 part=declaration class=and_<f::Tag>@22:27 from=primary
+reads-class  in=A_x@82:7 part=declaration class=and_<x::Tag>@22:27 from=primary
+reads-class  in=H_c@46:7 part=declaration class=and_<c::Tag>@22:27 from=primary
+reads-class  in=H_e@41:7 part=declaration class=and_<e::Tag>@22:27 from=primary
+reads-class  in=H_k@91:7 part=declaration class=and_<k::Tag>@22:27 from=primary
+reads-class  in=H_ns@28:7 part=declaration class=and_<ns::Tag>@22:27 from=primary
+reads-class  in=H_o@34:7 part=declaration class=and_<o::Tag>@22:27 from=primary
+reads-class  in=H_t@65:7 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=H_t@65:7 part=declaration class=and_<t::Tag>@22:27 from=primary
+reads-class  in=H_v@75:7 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=H_v@75:7 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=H_v@75:7 part=declaration class=and_<v::Tag>@22:27 from=primary
+reads-class  in=IC<bool, false>::IC@19:32 part=noexcept class=IC<bool, false>@19:32 from=primary
+reads-class  in=IC<bool, false>::~IC@19:32 part=noexcept class=IC<bool, false>@19:32 from=primary
+reads-class  in=U_x@86:26 part=declaration class=and_<x::Tag>@22:27 from=primary
+reads-class  in=and_<c::Tag>@22:27 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=and_<e::Tag>@22:27 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=and_<f::Tag>@22:27 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=and_<k::Tag>@22:27 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=and_<ns::Tag>@22:27 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=and_<o::Tag>@22:27 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=and_<t::Tag>@22:27 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=and_<v::Tag>@22:27 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=and_<x::Tag>@22:27 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=and_fn<e::Tag>@20:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=and_fn<f::Tag>@20:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=and_fn<k::Tag>@20:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=and_fn<ns::Tag>@20:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=and_fn<o::Tag>@20:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=and_fn<t::Tag>@20:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=and_fn<v::Tag>@20:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=and_fn<x::Tag>@20:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=and_fn@20:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=b_x@83:16 part=declaration class=and_<x::Tag>@22:27 from=primary
+reads-class  in=fn_f@57:6 part=declaration class=and_<f::Tag>@22:27 from=primary
+reads-class  in=h<c::Tag>@24:25 part=declaration class=and_<c::Tag>@22:27 from=primary
+reads-class  in=h<e::Tag>@24:25 part=declaration class=and_<e::Tag>@22:27 from=primary
+reads-class  in=h<k::Tag>@24:25 part=declaration class=and_<k::Tag>@22:27 from=primary
+reads-class  in=h<ns::Tag>@24:25 part=declaration class=and_<ns::Tag>@22:27 from=primary
+reads-class  in=h<o::Tag>@24:25 part=declaration class=and_<o::Tag>@22:27 from=primary
+reads-class  in=h_t<t::Tag>@63:25 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=h_t<t::Tag>@63:25 part=declaration class=and_<t::Tag>@22:27 from=primary
+reads-class  in=h_v<v::Tag>@73:25 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=h_v<v::Tag>@73:25 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=h_v<v::Tag>@73:25 part=declaration class=and_<v::Tag>@22:27 from=primary
+reads-class  in=r_c@47:6 part=declaration class=IC<bool, false>@19:32 from=primary
+reads-class  in=r_e@42:6 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=r_f@59:6 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=r_k@93:6 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=r_ns@30:6 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=r_o@37:6 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=r_t@67:6 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=r_v@77:6 part=declaration class=IC<bool, true>@19:32 from=primary
+reads-class  in=r_x@85:6 part=declaration class=IC<bool, true>@19:32 from=primary
 token-less  73:51  builtin-conversion -> (builtin) in=h_v@73:25 spec=h_v<v::Tag>@73:25 how=builtin
 token-less  73:66  builtin-conversion -> (builtin) in=h_v@73:25 how=builtin
 token-less  86:44  builtin-conversion -> (builtin) in=U_x@86:26 how=builtin

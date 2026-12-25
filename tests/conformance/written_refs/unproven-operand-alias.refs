@@ -64,10 +64,12 @@ keys  key=alias:N@22:26<No> rows=0 unaccounted=1 cert=0
 keys  key=alias:N@22:26<No> place=written:nns@26:33
 keys  key=alias:N@22:26<No> root[0]=IC<bool, noexcept(W<No>())>
 keys  key=alias:N@22:26<No> unaccounted-misses=1
+keys  key=alias:N@22:26<No> reads-class=W<No>@20:27 from=primary
 keys  key=alias:N@22:26<Yes> rows=0 unaccounted=1 cert=0
 keys  key=alias:N@22:26<Yes> place=written:nns@26:15
 keys  key=alias:N@22:26<Yes> root[0]=IC<bool, noexcept(W<Yes>())>
 keys  key=alias:N@22:26<Yes> unaccounted-misses=1
+keys  key=alias:N@22:26<Yes> reads-class=W<Yes>@20:27 from=primary
 keys  key=alias:Rq@25:26<No> rows=1 unaccounted=1 cert=0
 keys  key=alias:Rq@25:26<No> place=written:nns@29:34
 keys  key=alias:Rq@25:26<No> root[0]=IC<bool, requires (No t) { }>
@@ -82,17 +84,27 @@ keys  key=alias:S@23:26<No> place=written:nns@27:47
 keys  key=alias:S@23:26<No> made=tokenless:23:43  builtin-conversion -> (builtin) in=S@23:26 spec=S@23:26 how=builtin
 keys  key=alias:S@23:26<No> root[0]=IC<unsigned int, sizeof(Box<No>)>
 keys  key=alias:S@23:26<No> unaccounted-misses=1
+keys  key=alias:S@23:26<No> reads-class=Box<No>@21:27 from=primary
 keys  key=alias:S@23:26<Yes> rows=0 unaccounted=1 cert=0
 keys  key=alias:S@23:26<Yes> place=written:nns@27:15
 keys  key=alias:S@23:26<Yes> made=tokenless:23:43  builtin-conversion -> (builtin) in=S@23:26 spec=S@23:26 how=builtin
 keys  key=alias:S@23:26<Yes> root[0]=IC<unsigned int, sizeof(Box<Yes>)>
 keys  key=alias:S@23:26<Yes> unaccounted-misses=1
+keys  key=alias:S@23:26<Yes> reads-class=Box<Yes>@21:27 from=primary
 keys  key=alias:Tr@24:26<No> rows=0 unaccounted=0 cert=1
 keys  key=alias:Tr@24:26<No> place=written:nns@28:34
 keys  key=alias:Tr@24:26<No> root[0]=IC<bool, __is_base_of(Base, Box<No>)>
+keys  key=alias:Tr@24:26<No> reads-class=Box<No>@21:27 from=primary
 keys  key=alias:Tr@24:26<Yes> rows=0 unaccounted=0 cert=1
 keys  key=alias:Tr@24:26<Yes> place=written:nns@28:15
 keys  key=alias:Tr@24:26<Yes> root[0]=IC<bool, __is_base_of(Base, Box<Yes>)>
+keys  key=alias:Tr@24:26<Yes> reads-class=Box<Yes>@21:27 from=primary
+reads-class  in=W<No>::W@20:27 part=declaration class=Inner<No>@17:27 from=primary
+reads-class  in=W<No>::m@20:40 part=declaration class=Inner<No>@17:27 from=primary
+reads-class  in=W<No>@20:27 part=declaration class=Inner<No>@17:27 from=primary
+reads-class  in=W<Yes>::W@20:27 part=declaration class=Inner<Yes>@17:27 from=primary
+reads-class  in=W<Yes>::m@20:40 part=declaration class=Inner<Yes>@17:27 from=primary
+reads-class  in=W<Yes>@20:27 part=declaration class=Inner<Yes>@17:27 from=primary
 token-less  23:43  builtin-conversion -> (builtin) in=S@23:26 spec=S@23:26 how=builtin
 token-less  27:23  builtin-conversion -> (builtin) in=static_assert@27:1 how=builtin
 token-less  27:63  builtin-conversion -> (builtin) in=static_assert@27:1 how=builtin

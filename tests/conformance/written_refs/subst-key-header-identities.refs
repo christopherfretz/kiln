@@ -205,6 +205,10 @@ keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x
 keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 place=written:template@27:15
 keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 made=spec:7:57-7:61 type 'type' -> Fixed::type@5:22 spec=ValueKey@7:70
 keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
+reads-class  in=(lambda)::~(lambda)@52:28 part=noexcept class=(lambda at subst-key-header-identities.cpp:52:28)@52:28
+reads-class  in=DefaultLambdaA@58:7 part=declaration class=(lambda at subst-key-header-identities.cpp:57:36)@57:36
+reads-class  in=DefaultLambdaB@59:7 part=declaration class=(lambda at subst-key-header-identities.cpp:57:36)@57:36
+reads-class  in=MacroLambda@64:23 part=declaration class=(lambda at subst-key-header-identities.cpp:65:1)@63:18
 token-less  12:25  builtin-conversion -> (builtin) in=C::Use@12:9 how=builtin
 token-less  16:25  builtin-conversion -> (builtin) in=C::Use@16:9 how=builtin
 token-less  21:41  builtin-conversion -> (builtin) in=D@21:51 how=builtin

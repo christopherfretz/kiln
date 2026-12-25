@@ -47,6 +47,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccoun
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:conv(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2>@15:83 for=written:expr@17:14@17:14
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> reads-class=dm::enable_if<false>@discard_mark.h:5:42 from=primary
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=subst:deduce:conv(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2>@15:83 for=written:expr@17:14@17:14
@@ -57,9 +58,13 @@ keys  key=deduce:conv(type-parameter-0-0) -> int template<type-parameter-0-0, ty
 keys  key=deduce:conv(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:conv(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=spec:expr@14:56 in=Wrap<dm::Str>@14:27
 keys  key=deduce:conv(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2>@15:83 for=written:expr@17:14@17:14
+keys  key=deduce:conv(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 reads-class=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 from=primary
 keys  key=deduce:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><dm::Str, long>#default2/e0 rows=2 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><dm::Str, long>#default2/e0 skipped-at=15:85 reason=parameter-only
 keys  key=deduce:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><dm::Str, long>#default2/e0 fail=sema_typename_nested_not_found at=15:72
 keys  key=deduce:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><dm::Str, long>#default2/e0 delegation=deduce:conv(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=deduce:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><dm::Str, long>#default2/e0 place=written:expr@17:14
 keys  key=deduce:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><dm::Str, long>#default2/e0 discarded-only=candidate:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2>@15:83 for=written:expr@17:14@17:14
+keys  key=deduce:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><dm::Str, long>#default2/e0 reads-class=Wrap<dm::Str>@14:27 from=primary
+reads-class  in=Wrap<dm::Str>::type@14:40 part=declaration class=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 from=primary
+reads-class  in=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary

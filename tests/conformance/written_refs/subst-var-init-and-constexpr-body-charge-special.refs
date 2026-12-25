@@ -367,18 +367,22 @@ keys  key=base-clause:use_mem_fn@53:8<NtFn> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_mem_fn@53:8<NtFn> place=written:nns@61:15
 keys  key=base-clause:use_mem_fn@53:8<NtFn> root[0]=IC<bool, Outer<NtFn>::fn<int>()>
 keys  key=base-clause:use_mem_fn@53:8<NtFn> unaccounted-misses=1
+keys  key=base-clause:use_mem_fn@53:8<NtFn> reads-class=Outer<NtFn>@32:8 from=primary
 keys  key=base-clause:use_mem_fn@53:8<ThrowFn> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_mem_fn@53:8<ThrowFn> place=written:nns@62:16
 keys  key=base-clause:use_mem_fn@53:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::fn<int>()>
 keys  key=base-clause:use_mem_fn@53:8<ThrowFn> unaccounted-misses=1
+keys  key=base-clause:use_mem_fn@53:8<ThrowFn> reads-class=Outer<ThrowFn>@32:8 from=primary
 keys  key=base-clause:use_mem_var@55:8<NtFn> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_mem_var@55:8<NtFn> place=written:nns@63:15
 keys  key=base-clause:use_mem_var@55:8<NtFn> root[0]=IC<bool, Outer<NtFn>::var>
 keys  key=base-clause:use_mem_var@55:8<NtFn> unaccounted-misses=1
+keys  key=base-clause:use_mem_var@55:8<NtFn> reads-class=Outer<NtFn>@32:8 from=primary
 keys  key=base-clause:use_mem_var@55:8<ThrowFn> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_mem_var@55:8<ThrowFn> place=written:nns@64:16
 keys  key=base-clause:use_mem_var@55:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::var>
 keys  key=base-clause:use_mem_var@55:8<ThrowFn> unaccounted-misses=1
+keys  key=base-clause:use_mem_var@55:8<ThrowFn> reads-class=Outer<ThrowFn>@32:8 from=primary
 keys  key=base-clause:use_move@81:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_move@81:8<int> place=written:nns@82:15
 keys  key=base-clause:use_move@81:8<int> root[0]=IC<bool, nt_move<int>()>
@@ -391,18 +395,26 @@ keys  key=base-clause:use_nested_f@51:8<NtFn> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:use_nested_f@51:8<NtFn> place=written:nns@59:15
 keys  key=base-clause:use_nested_f@51:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Inner<int>::f()>
 keys  key=base-clause:use_nested_f@51:8<NtFn> unaccounted-misses=1
+keys  key=base-clause:use_nested_f@51:8<NtFn> reads-class=Outer<NtFn>::Inner<int>@34:10 from=primary
+keys  key=base-clause:use_nested_f@51:8<NtFn> reads-class=Outer<NtFn>@32:8 from=primary
 keys  key=base-clause:use_nested_f@51:8<ThrowFn> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:use_nested_f@51:8<ThrowFn> place=written:nns@60:16
 keys  key=base-clause:use_nested_f@51:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Inner<int>::f()>
 keys  key=base-clause:use_nested_f@51:8<ThrowFn> unaccounted-misses=1
+keys  key=base-clause:use_nested_f@51:8<ThrowFn> reads-class=Outer<ThrowFn>::Inner<int>@34:10 from=primary
+keys  key=base-clause:use_nested_f@51:8<ThrowFn> reads-class=Outer<ThrowFn>@32:8 from=primary
 keys  key=base-clause:use_nested_v@49:8<NtFn> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:use_nested_v@49:8<NtFn> place=written:nns@57:15
 keys  key=base-clause:use_nested_v@49:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Inner<int>::v>
 keys  key=base-clause:use_nested_v@49:8<NtFn> unaccounted-misses=1
+keys  key=base-clause:use_nested_v@49:8<NtFn> reads-class=Outer<NtFn>::Inner<int>@34:10 from=primary
+keys  key=base-clause:use_nested_v@49:8<NtFn> reads-class=Outer<NtFn>@32:8 from=primary
 keys  key=base-clause:use_nested_v@49:8<ThrowFn> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:use_nested_v@49:8<ThrowFn> place=written:nns@58:16
 keys  key=base-clause:use_nested_v@49:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Inner<int>::v>
 keys  key=base-clause:use_nested_v@49:8<ThrowFn> unaccounted-misses=1
+keys  key=base-clause:use_nested_v@49:8<ThrowFn> reads-class=Outer<ThrowFn>::Inner<int>@34:10 from=primary
+keys  key=base-clause:use_nested_v@49:8<ThrowFn> reads-class=Outer<ThrowFn>@32:8 from=primary
 keys  key=base-clause:use_tmpl_def@119:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_tmpl_def@119:8<int> place=written:nns@120:15
 keys  key=base-clause:use_tmpl_def@119:8<int> root[0]=IC<bool, nt_tmpl_def<int>()>
@@ -411,6 +423,87 @@ keys  key=base-clause:use_tmpl_def@119:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_tmpl_def@119:8<long> place=written:nns@121:16
 keys  key=base-clause:use_tmpl_def@119:8<long> root[0]=IC<bool, nt_tmpl_def<long>()>
 keys  key=base-clause:use_tmpl_def@119:8<long> unaccounted-misses=1
+reads-class  in=DelImpl<int>::DelImpl@178:8 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=DelImpl<int>::m@179:16 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=DelImpl<int>::operator=@178:8 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=DelImpl<int>::~DelImpl@178:8 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=DelImpl<int>@178:8 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=DelImpl<long>::DelImpl@178:8 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=DelImpl<long>::m@179:16 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=DelImpl<long>::operator=@178:8 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=DelImpl<long>::~DelImpl@178:8 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=DelImpl<long>@178:8 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=TmplAssign<int>::operator=@147:15 part=noexcept class=TmplAssign<int>@146:8 from=primary
+reads-class  in=WrapAssign<int>::WrapAssign@152:8 part=declaration class=TmplAssign<int>@146:8 from=primary
+reads-class  in=WrapAssign<int>::m@153:17 part=declaration class=TmplAssign<int>@146:8 from=primary
+reads-class  in=WrapAssign<int>::operator=@152:8 part=declaration class=TmplAssign<int>@146:8 from=primary
+reads-class  in=WrapAssign<int>::operator=@152:8 part=noexcept class=TmplAssign<int>@146:8 from=primary
+reads-class  in=WrapAssign<int>::operator=@152:8 part=noexcept class=WrapAssign<int>@152:8 from=primary
+reads-class  in=WrapAssign<int>@152:8 part=declaration class=TmplAssign<int>@146:8 from=primary
+reads-class  in=WrapDefCtor<int>::WrapDefCtor@111:8 part=declaration class=TmplDefCtor<int>@106:8 from=primary
+reads-class  in=WrapDefCtor<int>::m@112:18 part=declaration class=TmplDefCtor<int>@106:8 from=primary
+reads-class  in=WrapDefCtor<int>@111:8 part=declaration class=TmplDefCtor<int>@106:8 from=primary
+reads-class  in=WrapDefCtor<long>::WrapDefCtor@111:8 part=declaration class=TmplDefCtor<long>@106:8 from=primary
+reads-class  in=WrapDefCtor<long>::m@112:18 part=declaration class=TmplDefCtor<long>@106:8 from=primary
+reads-class  in=WrapDefCtor<long>@111:8 part=declaration class=TmplDefCtor<long>@106:8 from=primary
+reads-class  in=WrapDtor<int>::WrapDtor@91:8 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=WrapDtor<int>::WrapDtor@91:8 part=noexcept class=InnerDtor<int>@86:8 from=primary
+reads-class  in=WrapDtor<int>::WrapDtor@91:8 part=noexcept class=WrapDtor<int>@91:8 from=primary
+reads-class  in=WrapDtor<int>::m@92:16 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=WrapDtor<int>::operator=@91:8 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=WrapDtor<int>::~WrapDtor@91:8 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=WrapDtor<int>@91:8 part=declaration class=InnerDtor<int>@86:8 from=primary
+reads-class  in=WrapDtor<long>::WrapDtor@91:8 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=WrapDtor<long>::WrapDtor@91:8 part=noexcept class=InnerDtor<long>@86:8 from=primary
+reads-class  in=WrapDtor<long>::WrapDtor@91:8 part=noexcept class=WrapDtor<long>@91:8 from=primary
+reads-class  in=WrapDtor<long>::m@92:16 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=WrapDtor<long>::operator=@91:8 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=WrapDtor<long>::~WrapDtor@91:8 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=WrapDtor<long>@91:8 part=declaration class=InnerDtor<long>@86:8 from=primary
+reads-class  in=WrapFwd<int>::m@132:14 part=declaration class=FwdCtor<int>@124:8 from=primary
+reads-class  in=WrapFwd<int>@131:8 part=declaration class=FwdCtor<int>@124:8 from=primary
+reads-class  in=WrapFwd<long>::m@132:14 part=declaration class=FwdCtor<long>@124:8 from=primary
+reads-class  in=WrapFwd<long>@131:8 part=declaration class=FwdCtor<long>@124:8 from=primary
+reads-class  in=WrapMove<int>::WrapMove@73:8 part=declaration class=InnerMove<int>@68:8 from=primary
+reads-class  in=WrapMove<int>::m@74:16 part=declaration class=InnerMove<int>@68:8 from=primary
+reads-class  in=WrapMove<int>::operator=@73:8 part=declaration class=InnerMove<int>@68:8 from=primary
+reads-class  in=WrapMove<int>@73:8 part=declaration class=InnerMove<int>@68:8 from=primary
+reads-class  in=WrapMove<long>::WrapMove@73:8 part=declaration class=InnerMove<long>@68:8 from=primary
+reads-class  in=WrapMove<long>::m@74:16 part=declaration class=InnerMove<long>@68:8 from=primary
+reads-class  in=WrapMove<long>::operator=@73:8 part=declaration class=InnerMove<long>@68:8 from=primary
+reads-class  in=WrapMove<long>@73:8 part=declaration class=InnerMove<long>@68:8 from=primary
+reads-class  in=nt_assign<int>@156:16 part=body class=WrapAssign<int>@152:8 from=primary
+reads-class  in=nt_del_impl<int>@182:16 part=body class=DelImpl<int>@178:8 from=primary
+reads-class  in=nt_del_impl<long>@182:16 part=body class=DelImpl<long>@178:8 from=primary
+reads-class  in=nt_dtor<int>@95:16 part=body class=WrapDtor<int>@91:8 from=primary
+reads-class  in=nt_dtor<long>@95:16 part=body class=WrapDtor<long>@91:8 from=primary
+reads-class  in=nt_fwd<int>@137:16 part=body class=WrapFwd<int>@131:8 from=primary
+reads-class  in=nt_fwd<long>@137:16 part=body class=WrapFwd<long>@131:8 from=primary
+reads-class  in=nt_move<int>@77:16 part=body class=WrapMove<int>@73:8 from=primary
+reads-class  in=nt_move<long>@77:16 part=body class=WrapMove<long>@73:8 from=primary
+reads-class  in=nt_tmpl_def<int>@115:16 part=body class=WrapDefCtor<int>@111:8 from=primary
+reads-class  in=nt_tmpl_def<long>@115:16 part=body class=WrapDefCtor<long>@111:8 from=primary
+reads-class  in=use_assign<int>@160:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_del_impl<int>@186:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_del_impl<long>@186:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=use_del_user<int>@173:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_del_user<long>@173:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=use_dtor<int>@99:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_dtor<long>@99:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=use_fwd<int>@141:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_fwd<long>@141:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=use_mem_fn<NtFn>@53:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_mem_fn<ThrowFn>@53:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=use_mem_var<NtFn>@55:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_mem_var<ThrowFn>@55:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=use_move<int>@81:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_move<long>@81:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=use_nested_f<NtFn>@51:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_nested_f<ThrowFn>@51:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=use_nested_v<NtFn>@49:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_nested_v<ThrowFn>@49:8 part=declaration class=IC<bool, false>@12:8 from=primary
+reads-class  in=use_tmpl_def<int>@119:8 part=declaration class=IC<bool, true>@12:8 from=primary
+reads-class  in=use_tmpl_def<long>@119:8 part=declaration class=IC<bool, false>@12:8 from=primary
 token-less  170:19  operator-delete -> operator delete@? in=nt_del_user@169:16 spec=nt_del_user<int>@169:16 how=qualified
 token-less  170:19  operator-delete -> operator delete@? in=nt_del_user@169:16 spec=nt_del_user<long>@169:16 how=qualified
 token-less  170:19  destructor -> DelUser<int>::~DelUser@166:3 in=nt_del_user@169:16 spec=nt_del_user<int>@169:16 how=member

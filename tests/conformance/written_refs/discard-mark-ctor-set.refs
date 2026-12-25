@@ -50,6 +50,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:converting-ctor@19:13@?
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:selected-ctor@20:1@20:11
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:selected-ctor@20:1@?
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> reads-class=dm::enable_if<false>@discard_mark.h:5:42 from=primary
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> place=subst:deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:converting-ctor@19:13@19:13
@@ -68,6 +69,7 @@ keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=written:type@21:1
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1>@16:75 for=written:type@21:1@?
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 reads-class=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 from=primary
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 skipped-at=12:82 reason=parameter-only
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
@@ -78,6 +80,12 @@ keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parame
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:converting-ctor@19:13@?
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:selected-ctor@20:1@20:11
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:selected-ctor@20:1@?
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 reads-class=dm::is_convertible<Sub, dm::Meta>@discard_mark.h:9:8 from=primary
+reads-class  in=Target::~Target@11:8 part=noexcept class=Target@11:8
+reads-class  in=dm::is_convertible<Sub, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
+reads-class  in=t1@19:8 part=declaration class=Target@11:8
+reads-class  in=t2@20:8 part=declaration class=Target@11:8
 token-less  19:13  converting-ctor -> Target::Target@13:3 in=t1@19:8 how=member
 token-less  19:13  builtin-conversion -> (builtin) in=t1@19:8 how=builtin
 token-less  20:1  selected-ctor -> Target::Target@13:3 in=t2@20:8 how=member

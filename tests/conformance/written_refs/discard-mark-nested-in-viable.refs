@@ -34,6 +34,7 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typen
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@10:75 for=tokenless:converting-ctor@15:16@15:16
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@10:75 for=tokenless:converting-ctor@15:16@?
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> reads-class=dm::enable_if<false>@discard_mark.h:5:42 from=primary
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=subst:deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@10:75 for=tokenless:converting-ctor@15:16@15:16
@@ -46,4 +47,6 @@ keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parame
 keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=tokenless:converting-ctor@15:16
 keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@10:75 for=tokenless:converting-ctor@15:16@15:16
 keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@10:75 for=tokenless:converting-ctor@15:16@?
+keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 reads-class=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 from=primary
+reads-class  in=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 part=declaration class=dm::integral_constant<bool, false>@discard_mark.h:4:32 from=primary
 token-less  15:16  converting-ctor -> Holder::Holder@11:3 in=use@15:6 how=member

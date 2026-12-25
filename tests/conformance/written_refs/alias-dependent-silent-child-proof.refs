@@ -20,5 +20,6 @@ alias-dependent-silent-child.cpp:21:37-21:42  type  'Fixed' -> Fixed@alias-depen
 alias-dependent-silent-child.cpp:21:26-21:33  template  'Parent2' -> Parent2@alias-dependent-silent-child.cpp:20:34 in=(anonymous)@alias-dependent-silent-child.cpp:21:43 routes=ord(::->Parent2@alias-dependent-silent-child.cpp:20:34)
 alias-dependent-silent-child.cpp:22:26-22:29  template  'Box' -> Box@alias-dependent-silent-child.cpp:8:22 in=(anonymous)@alias-dependent-silent-child.cpp:22:45 routes=ord(::->Box@alias-dependent-silent-child.cpp:8:22)
 alias-dependent-silent-child.cpp:22:47-22:50  template  'Box' -> Box@alias-dependent-silent-child.cpp:8:22 in=(anonymous)@alias-dependent-silent-child.cpp:22:53 routes=ord(::->Box@alias-dependent-silent-child.cpp:8:22)
+reads-class  in=g@alias-dependent-silent-child.cpp:21:24 part=declaration class=Fixed@alias-dependent-silent-child.cpp:10:8
 token-less  alias-dependent-silent-child.cpp:20:48  builtin-conversion -> (builtin) in=Parent2@alias-dependent-silent-child.cpp:20:34 spec=Parent2@alias-dependent-silent-child.cpp:20:34 how=builtin
 token-less  alias-dependent-silent-child.cpp:22:30  builtin-conversion -> (builtin) in=(anonymous)@alias-dependent-silent-child.cpp:22:45 how=builtin

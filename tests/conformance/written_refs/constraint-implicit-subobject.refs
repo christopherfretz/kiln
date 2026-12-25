@@ -127,9 +127,13 @@ keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> place=written:c
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> made=spec:constraint-implicit-subobject.h:36:53-constraint-implicit-subobject.h:36:54 member 'i' -> StableOuter<N::X>::i@constraint-implicit-subobject.h:35:55 spec=Stable@constraint-implicit-subobject.h:36:27
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> made=spec:constraint-implicit-subobject.h:36:55-constraint-implicit-subobject.h:36:56 member 'b' -> StableInner<N::X>::b@constraint-implicit-subobject.h:34:45 spec=Stable@constraint-implicit-subobject.h:36:27
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> root[0]=StableOuter<X>().i.b
+keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> reads-class=StableInner<N::X>@constraint-implicit-subobject.h:34:26 from=primary
+keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> reads-class=StableOuter<N::X>@constraint-implicit-subobject.h:35:26 from=primary
 keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> place=written:concept@constraint-implicit-subobject.h:37:31
 keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> root[0]=requires { }
+keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> reads-class=Explicit<N::X>@constraint-implicit-subobject.h:5:26 from=primary
+keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> reads-class=Implicit<N::X>@constraint-implicit-subobject.h:6:26 from=primary
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> place=subst:sat:F@constraint-implicit-subobject.h:23:27<N::X>
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> made=spec:constraint-implicit-subobject.h:10:43-constraint-implicit-subobject.h:10:44 member 'i' -> Explicit<N::X>::i@constraint-implicit-subobject.h:5:46 spec=f@constraint-implicit-subobject.h:10:52
@@ -137,6 +141,8 @@ keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> made=spec:constraint
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> discarded-only=candidate:f(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Explicit<type-parameter-0-0>().i.b))@constraint-implicit-subobject.h:10:52 for=subst:sat:F@constraint-implicit-subobject.h:23:27<N::X>@constraint-implicit-subobject.h:23:47
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> root[0]=Explicit<X>().i.b
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> unaccounted-misses=1
+keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> reads-class=Explicit<N::X>@constraint-implicit-subobject.h:5:26 from=primary
+keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> reads-class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> place=subst:sat:G@constraint-implicit-subobject.h:24:27<N::X>
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> made=spec:constraint-implicit-subobject.h:11:43-constraint-implicit-subobject.h:11:44 member 'i' -> Implicit<N::X>::i@constraint-implicit-subobject.h:6:46 spec=g@constraint-implicit-subobject.h:11:52
@@ -144,6 +150,8 @@ keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> made=spec:constraint
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> discarded-only=candidate:g(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Implicit<type-parameter-0-0>().i.b))@constraint-implicit-subobject.h:11:52 for=subst:sat:G@constraint-implicit-subobject.h:24:27<N::X>@constraint-implicit-subobject.h:24:47
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> root[0]=Implicit<X>().i.b
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> unaccounted-misses=1
+keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> reads-class=Implicit<N::X>@constraint-implicit-subobject.h:6:26 from=primary
+keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> reads-class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> place=subst:sat:H@constraint-implicit-subobject.h:25:27<N::X>
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> made=spec:constraint-implicit-subobject.h:12:44-constraint-implicit-subobject.h:12:45 member 'i' -> Defaulted<N::X>::i@constraint-implicit-subobject.h:7:47 spec=h@constraint-implicit-subobject.h:12:53
@@ -151,6 +159,8 @@ keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> made=spec:constraint
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> discarded-only=candidate:h(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Defaulted<type-parameter-0-0>().i.b))@constraint-implicit-subobject.h:12:53 for=subst:sat:H@constraint-implicit-subobject.h:25:27<N::X>@constraint-implicit-subobject.h:25:47
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> root[0]=Defaulted<X>().i.b
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> unaccounted-misses=1
+keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> reads-class=Defaulted<N::X>@constraint-implicit-subobject.h:7:26 from=primary
+keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> reads-class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> place=subst:sat:J@constraint-implicit-subobject.h:26:27<N::X>
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> made=spec:constraint-implicit-subobject.h:13:41-constraint-implicit-subobject.h:13:42 member 'i' -> Nested<N::X>::i@constraint-implicit-subobject.h:8:47 spec=j@constraint-implicit-subobject.h:13:52
@@ -159,3 +169,25 @@ keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> made=spec:constraint
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> discarded-only=candidate:j(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Nested<type-parameter-0-0>().i.i.b))@constraint-implicit-subobject.h:13:52 for=subst:sat:J@constraint-implicit-subobject.h:26:27<N::X>@constraint-implicit-subobject.h:26:47
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> root[0]=Nested<X>().i.i.b
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> unaccounted-misses=1
+keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> reads-class=Implicit<N::X>@constraint-implicit-subobject.h:6:26 from=primary
+keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> reads-class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> reads-class=Nested<N::X>@constraint-implicit-subobject.h:8:26 from=primary
+reads-class  in=Defaulted<N::X>::i@constraint-implicit-subobject.h:7:47 part=declaration class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+reads-class  in=Defaulted<N::X>@constraint-implicit-subobject.h:7:26 part=declaration class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+reads-class  in=Explicit<N::X>::Explicit@constraint-implicit-subobject.h:5:59 part=body class=Explicit<N::X>@constraint-implicit-subobject.h:5:26 from=primary
+reads-class  in=Explicit<N::X>::Explicit@constraint-implicit-subobject.h:5:59 part=body class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+reads-class  in=Explicit<N::X>::i@constraint-implicit-subobject.h:5:46 part=declaration class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+reads-class  in=Explicit<N::X>@constraint-implicit-subobject.h:5:26 part=declaration class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+reads-class  in=Implicit<N::X>::Implicit@constraint-implicit-subobject.h:6:26 part=declaration class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+reads-class  in=Implicit<N::X>::i@constraint-implicit-subobject.h:6:46 part=declaration class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+reads-class  in=Implicit<N::X>::~Implicit@constraint-implicit-subobject.h:6:26 part=declaration class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+reads-class  in=Implicit<N::X>@constraint-implicit-subobject.h:6:26 part=declaration class=Inner<N::X>@constraint-implicit-subobject.h:4:26 from=primary
+reads-class  in=Nested<N::X>::Nested@constraint-implicit-subobject.h:8:60 part=body class=Implicit<N::X>@constraint-implicit-subobject.h:6:26 from=primary
+reads-class  in=Nested<N::X>::Nested@constraint-implicit-subobject.h:8:60 part=body class=Nested<N::X>@constraint-implicit-subobject.h:8:26 from=primary
+reads-class  in=Nested<N::X>::i@constraint-implicit-subobject.h:8:47 part=declaration class=Implicit<N::X>@constraint-implicit-subobject.h:6:26 from=primary
+reads-class  in=Nested<N::X>@constraint-implicit-subobject.h:8:26 part=declaration class=Implicit<N::X>@constraint-implicit-subobject.h:6:26 from=primary
+reads-class  in=StableInner<N::X>::StableInner@constraint-implicit-subobject.h:34:26 part=noexcept class=StableInner<N::X>@constraint-implicit-subobject.h:34:26 from=primary
+reads-class  in=StableOuter<N::X>::StableOuter@constraint-implicit-subobject.h:35:68 part=body class=StableInner<N::X>@constraint-implicit-subobject.h:34:26 from=primary
+reads-class  in=StableOuter<N::X>::StableOuter@constraint-implicit-subobject.h:35:68 part=body class=StableOuter<N::X>@constraint-implicit-subobject.h:35:26 from=primary
+reads-class  in=StableOuter<N::X>::i@constraint-implicit-subobject.h:35:55 part=declaration class=StableInner<N::X>@constraint-implicit-subobject.h:34:26 from=primary
+reads-class  in=StableOuter<N::X>@constraint-implicit-subobject.h:35:26 part=declaration class=StableInner<N::X>@constraint-implicit-subobject.h:34:26 from=primary

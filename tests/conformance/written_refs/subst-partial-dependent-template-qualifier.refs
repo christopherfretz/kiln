@@ -16,3 +16,7 @@ keys  key=partial:E@11:8<Input, int> place=written:nns@14:15
 keys  key=partial:E@11:8<Input, int> place=unplaced reason=unrecorded-selection
 keys  key=partial:E@11:8<Input, int> root[0]=Input
 keys  key=partial:E@11:8<Input, int> root[1]=typename E4<Input::X>::template Z<int>::type
+keys  key=partial:E@11:8<Input, int> reads-class=E4<void>::Z<int>@6:28 from=primary
+keys  key=partial:E@11:8<Input, int> reads-class=E4<void>@5:26 from=primary
+reads-class  in=E<Input, int>@11:8 part=declaration class=E4<void>::Z<int>@6:28 from=primary
+reads-class  in=E<Input, int>@11:8 part=declaration class=E4<void>@5:26 from=primary

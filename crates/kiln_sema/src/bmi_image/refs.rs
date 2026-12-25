@@ -34,7 +34,7 @@ use crate::Sema;
 use crate::written_keys::{LateEdge, LateNode};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
-use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
+use kiln_ast::types::{ArgView, TemplateArg, TemplateName, TypeView};
 use kiln_ast::written_refs::{
     AdlReach, AdlSet, AdlSetId, AssumedTemplateLookup, DeduceRegion, DeduceRegions, DeductionExtra,
     DeductionParamKind, DelegationRole, ExemptReach, ExemptReason, FailReason, FoundDecl,
@@ -548,16 +548,26 @@ pub(super) enum LateEdgeRec {
         decl: u32,
         defined: bool,
     },
+    /// The same of a class without a record here: a specialization the
+    /// image leaves to its users, by its type.
+    ClassType {
+        ty: QRef,
+        defined: bool,
+    },
     /// A class the image has no name for (WP-5834).
     Unnamed,
 }
 
 /// One pending extent bit or selection fact in an image (spec/ast.md
-/// §18.14.11, WP-5121; tag 3 is a selection fact, rule S).
+/// §18.14.11, WP-5121; tag 3 is a selection fact, rule S). A member of an
+/// instantiated class that has no declaration word of its own is named as in
+/// `member_extent_miss`: `decl` is the class and `member` the pattern member
+/// (`NONE` for any other declaration; WP-5834).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct LateNodeRec {
     tag: u8,
     decl: u32,
+    member: u32,
     vertex: u32,
 }
 
@@ -823,6 +833,17 @@ impl Writer<'_, '_, '_> {
         } else {
             self.proto_params.get(&d).map(|&i| PROTO_PARAM | i)
         }
+    }
+
+    /// The words of `d`, a member of an instantiated class without a
+    /// declaration word of its own: its class and the pattern member it was
+    /// instantiated from.
+    fn ref_member_words(&self, d: DeclId) -> Option<(u32, u32)> {
+        let class = self.s.ast.decls.get(d).ctx()?;
+        let pattern = self.s.ast.instantiated_from(d)?;
+        let c = self.ref_word(class).filter(|&w| w != LEX_TU)?;
+        let p = self.ref_word(self.s.ast.first(pattern)).filter(|&w| w != LEX_TU)?;
+        Some((c, p))
     }
 
     /// Collects function-prototype `ParmVar`s belonging to this unit whose
@@ -1888,13 +1909,7 @@ impl Writer<'_, '_, '_> {
             .extent_miss
             .iter()
             .filter(|&&d| self.ref_word(d).is_none())
-            .filter_map(|&d| {
-                let class = self.s.ast.decls.get(d).ctx()?;
-                let pattern = self.s.ast.instantiated_from(d)?;
-                let c = self.ref_word(class).filter(|&w| w != LEX_TU)?;
-                let p = self.ref_word(self.s.ast.first(pattern)).filter(|&w| w != LEX_TU)?;
-                Some((c, p))
-            })
+            .filter_map(|&d| self.ref_member_words(d))
             .collect();
         member_extent_miss.sort_unstable();
         member_extent_miss.dedup();
@@ -2070,7 +2085,9 @@ impl Writer<'_, '_, '_> {
                 LateNode::Sat(..) => continue,
             };
             if let Some(decl) = self.ref_word(d).filter(|&w| w != LEX_TU) {
-                nodes.push((tag, decl, v));
+                nodes.push((tag, decl, NONE, v));
+            } else if let Some((class, member)) = self.ref_member_words(d) {
+                nodes.push((tag, class, member, v));
             }
         }
         nodes.sort_unstable();
@@ -2087,7 +2104,7 @@ impl Writer<'_, '_, '_> {
         }
         // The vertices the bits and the keys reach.
         let mut reached = vec![false; late.vertex_len()];
-        let mut stack: Vec<u32> = nodes.iter().map(|&(_, _, v)| v).collect();
+        let mut stack: Vec<u32> = nodes.iter().map(|&(_, _, _, v)| v).collect();
         for (_, edges) in &keys {
             stack.extend(edges.iter().filter_map(|e| match *e {
                 LateEdge::Vertex(v) => Some(v),
@@ -2115,13 +2132,13 @@ impl Writer<'_, '_, '_> {
                 out.late_vertices.push(edges);
             }
         }
-        for (tag, decl, v) in nodes {
+        for (tag, decl, member, v) in nodes {
             let vertex = renumber[v as usize];
             if vertex != NONE {
-                out.late_nodes.push(LateNodeRec { tag, decl, vertex });
+                out.late_nodes.push(LateNodeRec { tag, decl, member, vertex });
             }
         }
-        out.late_nodes.dedup_by_key(|n| (n.tag, n.decl));
+        out.late_nodes.dedup_by_key(|n| (n.tag, n.decl, n.member));
         for (key, edges) in keys {
             let edges = self.late_edge_recs(&edges, &renumber);
             if !edges.is_empty() {
@@ -2147,13 +2164,19 @@ impl Writer<'_, '_, '_> {
             .collect()
     }
 
-    /// The image form of a read of class `d` (WP-5834): one without a name in
-    /// the image stays an edge, so its readers are charged and not certified.
+    /// The image form of a read of class `d` (WP-5834): by its record, or a
+    /// specialization without one by its type. One without a name in the
+    /// image stays an edge, so its readers are charged and not certified.
     fn late_class_rec(&mut self, d: DeclId, defined: bool) -> LateEdgeRec {
-        match self.ref_word(d).filter(|&w| w != LEX_TU) {
-            Some(decl) => LateEdgeRec::Class { decl, defined },
-            None => LateEdgeRec::Unnamed,
+        if let Some(decl) = self.ref_word(d).filter(|&w| w != LEX_TU) {
+            return LateEdgeRec::Class { decl, defined };
         }
+        if self.s.ast.spec_info(d).is_some()
+            && let Ok(ty) = self.qref(self.s.ast.tag_type(d))
+        {
+            return LateEdgeRec::ClassType { ty, defined };
+        }
+        LateEdgeRec::Unnamed
     }
 
     /// [`Self::deleg_rec`] of a key another key names: its template's word
@@ -3237,6 +3260,7 @@ fn encode_late(b: &mut Wr, t: &RefsRec) {
     for n in &t.late_nodes {
         b.u8(n.tag);
         b.u32(n.decl);
+        b.u32(n.member);
         b.u32(n.vertex);
     }
     b.len(t.late_keys.len());
@@ -3270,6 +3294,10 @@ fn encode_late_edges(b: &mut Wr, edges: &[LateEdgeRec]) {
                 b.u32(*decl);
             }
             LateEdgeRec::Unnamed => b.u8(4),
+            LateEdgeRec::ClassType { ty, defined } => {
+                b.u8(if *defined { 5 } else { 6 });
+                b.q(*ty);
+            }
         }
     }
 }
@@ -3297,18 +3325,20 @@ fn image_late_edges(
     recs: &[LateEdgeRec],
     renumber: &[Option<u32>],
     mut key: impl FnMut(&DelegRec) -> Option<SubstDelegation>,
-    class: impl Fn(u32) -> Option<DeclId>,
+    class: impl Fn(&LateEdgeRec) -> Option<DeclId>,
 ) -> Vec<LateEdge> {
     let mut edges: Vec<LateEdge> = recs
         .iter()
         .filter_map(|e| match e {
             LateEdgeRec::Key(d) => key(d).map(LateEdge::Key),
             LateEdgeRec::Vertex(w) => renumber[*w as usize].map(LateEdge::Vertex),
-            LateEdgeRec::Class { decl, defined } => Some(match (class(*decl), defined) {
-                (Some(d), true) => LateEdge::Class(d),
-                (Some(d), false) => LateEdge::Undefined(d),
-                (None, _) => LateEdge::Unnamed,
-            }),
+            LateEdgeRec::Class { defined, .. } | LateEdgeRec::ClassType { defined, .. } => {
+                Some(match (class(e), defined) {
+                    (Some(d), true) => LateEdge::Class(d),
+                    (Some(d), false) => LateEdge::Undefined(d),
+                    (None, _) => LateEdge::Unnamed,
+                })
+            }
             LateEdgeRec::Unnamed => Some(LateEdge::Unnamed),
         })
         .collect();
@@ -3326,6 +3356,8 @@ fn decode_late_edges(r: &mut Rd) -> Res<Vec<LateEdgeRec>> {
             2 => LateEdgeRec::Class { decl: r.u32()?, defined: true },
             3 => LateEdgeRec::Class { decl: r.u32()?, defined: false },
             4 => LateEdgeRec::Unnamed,
+            5 => LateEdgeRec::ClassType { ty: r.q()?, defined: true },
+            6 => LateEdgeRec::ClassType { ty: r.q()?, defined: false },
             _ => return bad("late-charge edge tag"),
         });
     }
@@ -3973,9 +4005,9 @@ fn decode_late(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let edges = decode_late_edges(r)?;
         t.late_vertices.push(edges);
     }
-    for _ in 0..r.count(1 + 4 + 4)? {
-        let (tag, decl, vertex) = (r.u8()?, r.u32()?, r.u32()?);
-        t.late_nodes.push(LateNodeRec { tag, decl, vertex });
+    for _ in 0..r.count(1 + 4 + 4 + 4)? {
+        let (tag, decl, member, vertex) = (r.u8()?, r.u32()?, r.u32()?, r.u32()?);
+        t.late_nodes.push(LateNodeRec { tag, decl, member, vertex });
     }
     for _ in 0..r.count(1 + 4 + 1 + 4 + 4)? {
         let key = decode_late_deleg(r)?;
@@ -5103,16 +5135,20 @@ fn keys_ok(
                         LateEdgeRec::Key(d) => deleg_ok(d),
                         LateEdgeRec::Vertex(v) => (*v as usize) < below,
                         LateEdgeRec::Class { decl, .. } => *decl != LEX_TU && word_ok(*decl),
+                        LateEdgeRec::ClassType { ty, .. } => qref_ok(*ty),
                         LateEdgeRec::Unnamed => true,
                     })
             };
             let vertices = t.late_vertices.len();
             t.late_vertices.iter().enumerate().all(|(i, edges)| edges_ok(edges, i))
-                && t.late_nodes.windows(2).all(|w| (w[0].tag, w[0].decl) < (w[1].tag, w[1].decl))
+                && t.late_nodes.windows(2).all(|w| {
+                    (w[0].tag, w[0].decl, w[0].member) < (w[1].tag, w[1].decl, w[1].member)
+                })
                 && t.late_nodes.iter().all(|n| {
                     n.tag <= 3
                         && n.decl != LEX_TU
                         && word_ok(n.decl)
+                        && (n.member == NONE || n.member != LEX_TU && word_ok(n.member))
                         && (n.vertex as usize) < vertices
                 })
                 && t.late_keys.iter().all(|k| deleg_ok(&k.key) && edges_ok(&k.edges, vertices))
@@ -5573,14 +5609,7 @@ impl Sema<'_, '_> {
         // instantiated from the pattern member.
         for &(c, m) in &t.member_extent_miss {
             if let (Some(class), Some(pattern)) = (dec(c), dec(m)) {
-                let pattern = self.ast.first(pattern);
-                let made: Vec<DeclId> = self
-                    .ast
-                    .members(class)
-                    .filter(|&x| {
-                        self.ast.instantiated_from(x).map(|p| self.ast.first(p)) == Some(pattern)
-                    })
-                    .collect();
+                let made: Vec<DeclId> = self.members_made_from(class, pattern).collect();
                 for x in made {
                     let _ = self.insert_extent_miss(self.ast.first(x));
                 }
@@ -6011,18 +6040,34 @@ impl Sema<'_, '_> {
         t: &RefsRec,
         dec: &dyn Fn(u32) -> Option<DeclId>,
     ) {
+        let mut classes: FxHashMap<u32, DeclId> = FxHashMap::default();
+        let mut by_type: FxHashMap<u32, DeclId> = FxHashMap::default();
+        for e in t.late_vertices.iter().chain(t.late_keys.iter().map(|k| &k.edges)).flatten() {
+            match *e {
+                LateEdgeRec::Class { decl, .. } => {
+                    if let Some(d) = dec(decl) {
+                        let _ = classes.insert(decl, self.ast.first(d));
+                    }
+                }
+                LateEdgeRec::ClassType { ty, .. } if !by_type.contains_key(&ty.ty) => {
+                    let q = self.image_ty(img, tys, cx.ids, ty);
+                    if let TypeView::Record(d) =
+                        self.ast.types.view(self.ast.types.canonical(q).ty())
+                    {
+                        let d = self.ast.first(d);
+                        let _ = by_type.insert(ty.ty, d);
+                        let _ = self.templ.late.left_out.insert(d);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let class = |e: &LateEdgeRec| match *e {
+            LateEdgeRec::Class { decl, .. } => classes.get(&decl).copied(),
+            LateEdgeRec::ClassType { ty, .. } => by_type.get(&ty.ty).copied(),
+            _ => None,
+        };
         let mut map = |this: &mut Self, d: &DelegRec| this.image_deleg(img, tys, cx.ids, dec, d);
-        let firsts: FxHashMap<u32, DeclId> = t
-            .late_vertices
-            .iter()
-            .chain(t.late_keys.iter().map(|k| &k.edges))
-            .flatten()
-            .filter_map(|e| match *e {
-                LateEdgeRec::Class { decl, .. } => Some((decl, self.ast.first(dec(decl)?))),
-                _ => None,
-            })
-            .collect();
-        let class = |w: u32| firsts.get(&w).copied();
         let mut renumber: Vec<Option<u32>> = Vec::with_capacity(t.late_vertices.len());
         for recs in &t.late_vertices {
             let edges = image_late_edges(recs, &renumber, |d| map(self, d), class);
@@ -6031,7 +6076,13 @@ impl Sema<'_, '_> {
         }
         for n in &t.late_nodes {
             let (Some(d), Some(v)) = (dec(n.decl), renumber[n.vertex as usize]) else { continue };
-            let d = self.ast.first(d);
+            // The class was built again with its members.
+            let named = if n.member == NONE {
+                Some(d)
+            } else {
+                dec(n.member).and_then(|p| self.members_made_from(d, p).next())
+            };
+            let Some(d) = named.map(|d| self.ast.first(d)) else { continue };
             let node = match n.tag {
                 0 => LateNode::Extent(d),
                 1 => LateNode::ExcSpec(d),
@@ -6059,6 +6110,19 @@ impl Sema<'_, '_> {
                 }
             }
         }
+    }
+
+    /// The members of `class` instantiated from `pattern`, a member of the
+    /// class it was made from.
+    fn members_made_from(
+        &self,
+        class: DeclId,
+        pattern: DeclId,
+    ) -> impl Iterator<Item = DeclId> + '_ {
+        let pattern = self.ast.first(pattern);
+        self.ast.members(class).filter(move |&x| {
+            self.ast.instantiated_from(x).map(|p| self.ast.first(p)) == Some(pattern)
+        })
     }
 
     /// Gives this table the caller events of the unit's carried
@@ -8949,16 +9013,21 @@ mod tests {
         let key = DelegRec { linked: false, attempt: false, ..t.keys[1].delegations[0].clone() };
         t.late_vertices = vec![vec![LateEdgeRec::Key(key)]];
         t.late_nodes = vec![
-            LateNodeRec { tag: 0, decl: 0, vertex: 0 },
-            LateNodeRec { tag: 3, decl: 0, vertex: 0 },
+            LateNodeRec { tag: 0, decl: 0, member: 0, vertex: 0 },
+            LateNodeRec { tag: 0, decl: 0, member: NONE, vertex: 0 },
+            LateNodeRec { tag: 3, decl: 0, member: NONE, vertex: 0 },
         ];
         assert_eq!(decode(&encode(&img)), Ok(img.clone()));
 
         let mut bad = img.clone();
-        table(&mut bad).late_nodes[1].tag = 4;
+        table(&mut bad).late_nodes[2].tag = 4;
         let bytes = encode(&bad);
         assert!(decode(&bytes).is_err(), "expected rejection for an unknown late tag");
         assert!(decode_with(&bytes, false).is_ok(), "skip must still pass");
+
+        let mut bad = img.clone();
+        table(&mut bad).late_nodes[0].member = 9999;
+        assert!(decode(&encode(&bad)).is_err(), "expected rejection for an unknown member");
 
         let mut bad = img;
         table(&mut bad).late_nodes.swap(0, 1);

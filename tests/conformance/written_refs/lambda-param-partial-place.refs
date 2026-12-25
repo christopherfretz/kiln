@@ -20,3 +20,7 @@ keys  key=partial:fn_ref@13:8<int (char)> rows=0 unaccounted=0 cert=1
 keys  key=partial:fn_ref@13:8<int (char)> place=written:template@23:21
 keys  key=partial:fn_ref@13:8<int (char)> place=unplaced reason=unrecorded-selection
 keys  key=partial:fn_ref@13:8<int (char)> root[0]=int (char)
+reads-class  in=(lambda at lambda-param-partial-place.cpp:19:20)@19:20 part=declaration class=fn_ref<bool (int)>@13:8 from=partial:<R (A)>
+reads-class  in=(lambda at lambda-param-partial-place.cpp:23:18)@23:18 part=declaration class=fn_ref<int (char)>@13:8 from=partial:<R (A)>
+reads-class  in=f(int)::(lambda)::~(lambda)@19:20 part=noexcept class=(lambda at lambda-param-partial-place.cpp:19:20)@19:20
+reads-class  in=f(int)::(lambda)::~(lambda)@23:18 part=noexcept class=(lambda at lambda-param-partial-place.cpp:23:18)@23:18

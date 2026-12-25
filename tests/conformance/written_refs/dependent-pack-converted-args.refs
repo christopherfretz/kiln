@@ -66,4 +66,6 @@ keys  key=partial:W@21:27<int, pack<3>...> place=written:expr@43:38
 keys  key=partial:W@21:27<int, pack<3>...> place=written:template@43:44
 keys  key=partial:W@21:27<int, pack<3>...> root[0]=int
 keys  key=partial:W@21:27<int, pack<3>...> root[1]=3
+reads-class  in=V<3, 1, 2>::V@15:31 part=noexcept class=V<3, 1, 2>@15:31 from=primary
+reads-class  in=W<int, 3>::W@21:27 part=noexcept class=W<int, 3>@21:27 from=partial:<T, 3>
 token-less  39:24  builtin-conversion -> (builtin) in=Tag::v@39:20 how=builtin

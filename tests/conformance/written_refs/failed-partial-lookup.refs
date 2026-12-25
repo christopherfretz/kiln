@@ -42,6 +42,8 @@ keys  key=sat:Selects@21:27<X> place=written:concept@26:16
 keys  key=sat:Selects@21:27<X> made=spec:21:43-21:51 expr 'selected' -> S<X>::selected@16:34 spec=Selects@21:27
 keys  key=sat:Selects@21:27<X> root[0]=S<X>::selected
 keys  key=sat:Selects@21:27<X> unaccounted-misses=1
+keys  key=sat:Selects@21:27<X> reads-class=S<X>@16:8 from=primary
+keys  key=sat:Selects@21:27<X> miss-at=21:27 reason=miss-in-class
 keys  key=sat:SelectsAgain@22:27<X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SelectsAgain@22:27<X> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:SelectsAgain@22:27<X> delegation=partial:S@18:8<X, void, void>
@@ -49,3 +51,5 @@ keys  key=sat:SelectsAgain@22:27<X> place=written:concept@26:31
 keys  key=sat:SelectsAgain@22:27<X> made=spec:22:48-22:56 expr 'selected' -> S<X>::selected@16:34 spec=SelectsAgain@22:27
 keys  key=sat:SelectsAgain@22:27<X> root[0]=S<X>::selected
 keys  key=sat:SelectsAgain@22:27<X> unaccounted-misses=1
+keys  key=sat:SelectsAgain@22:27<X> reads-class=S<X>@16:8 from=primary
+keys  key=sat:SelectsAgain@22:27<X> miss-at=22:27 reason=miss-in-class

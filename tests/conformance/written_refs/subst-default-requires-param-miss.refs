@@ -35,6 +35,7 @@ keys  key=default:R@12:8<S>#1 made=spec:11:94-11:95 operator '(' -> (lambda)::op
 keys  key=default:R@12:8<S>#1 root[0]=void_t<decltype(...())>
 keys  key=default:R@12:8<S>#1 unaccounted-silent=11:78 type 'X'
 keys  key=default:R@12:8<S>#1 unaccounted-misses=1
+keys  key=default:R@12:8<S>#1 reads-class=(lambda at subst-default-requires-param-miss.cpp:11:45)@11:45
 keys  key=partial:P@14:26<S, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:P@14:26<S, void> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=partial:P@14:26<S, void> delegation=default:R@12:8<S>#1
@@ -44,3 +45,6 @@ keys  key=partial:P@14:26<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@14:26<S, void> root[0]=S
 keys  key=partial:P@14:26<S, void> root[1]=typename R<S>::d
 keys  key=partial:P@14:26<S, void> unaccounted-misses=1
+keys  key=partial:P@14:26<S, void> reads-class=R<S>@12:8 from=primary
+reads-class  in=P<S>@14:26 part=declaration class=R<S>@12:8 from=primary
+reads-class  in=P@14:26 part=declaration class=(lambda at subst-default-requires-param-miss.cpp:11:45)@11:45

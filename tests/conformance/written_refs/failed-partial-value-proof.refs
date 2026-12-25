@@ -49,6 +49,7 @@ keys  key=sat:FromConstraint@failed-partial-value.cpp:23:27<n::X> delegation=par
 keys  key=sat:FromConstraint@failed-partial-value.cpp:23:27<n::X> place=written:concept@failed-partial-value.cpp:25:58
 keys  key=sat:FromConstraint@failed-partial-value.cpp:23:27<n::X> made=spec:failed-partial-value.cpp:23:50-failed-partial-value.cpp:23:58 expr 'selected' -> C<n::X>::selected@failed-partial-value.cpp:19:43 spec=FromConstraint@failed-partial-value.cpp:23:27
 keys  key=sat:FromConstraint@failed-partial-value.cpp:23:27<n::X> root[0]=C<n::X>::selected
+keys  key=sat:FromConstraint@failed-partial-value.cpp:23:27<n::X> reads-class=C<n::X>@failed-partial-value.cpp:19:8 from=partial:<T, void> constraint=requires (T t) { pick(t); }
 keys  key=sat:FromValue@failed-partial-value.cpp:21:27<n::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:FromValue@failed-partial-value.cpp:21:27<n::X> delegation=partial:result@failed-partial-value.cpp:15:34<n::X, void>
 keys  key=sat:FromValue@failed-partial-value.cpp:21:27<n::X> place=written:concept@failed-partial-value.cpp:25:15

@@ -84,6 +84,8 @@
 31:37-31:42  member  'value' -> C<Input>::value@17:13 in=run@28:5
 31:45-31:46  expr  'c' -> c@29:12 in=run@28:5
 31:47-31:57  member  'expression' -> C<Input>::expression@27:54 in=run@28:5
+reads-class  in=C<Input>::C@10:26 part=noexcept class=C<Input>@10:26 from=primary
+reads-class  in=C<Input>::nested@22:51 part=declaration class=C<Input>::Nested@13:10 from=primary
 token-less  18:25  builtin-conversion -> (builtin) in=C@10:26 spec=C<Input>@10:26 how=builtin
 token-less  21:60  builtin-conversion -> (builtin) in=C::plain@15:6 spec=C<Input>::plain@21:43 how=builtin
 token-less  22:69  builtin-conversion -> (builtin) in=C::nested@16:23 spec=C<Input>::nested@22:51 how=builtin

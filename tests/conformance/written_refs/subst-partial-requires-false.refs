@@ -756,6 +756,7 @@ keys  key=partial:PInit@97:8<L<pack<S>...>, true> place=unplaced reason=unrecord
 keys  key=partial:PInit@97:8<L<pack<S>...>, true> root[0]=L<S>
 keys  key=partial:PInit@97:8<L<pack<S>...>, true> root[1]=requires { }
 keys  key=partial:PInit@97:8<L<pack<S>...>, true> unaccounted-misses=1
+keys  key=partial:PInit@97:8<L<pack<S>...>, true> reads-class=IL<1>@73:26 from=primary
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> rows=2 unaccounted=2 cert=0
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> skipped-reason=unknown:1
@@ -767,6 +768,7 @@ keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> unaccounted-silent=273:65 template 'M'
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> reads-class=H4@234:8
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> rows=2 unaccounted=3 cert=0
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> skipped=2 unrecorded=0 text-only=0 through=0
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> skipped-reason=unknown:2
@@ -780,6 +782,7 @@ keys  key=partial:PMArgExpr@257:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> unaccounted-silent=257:50 nns 'M'
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> unaccounted-silent=257:71 expr 'v'
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PMArgExpr@257:8<H4, H4U, false> reads-class=H4@234:8
 keys  key=partial:PMArgType@265:8<H4, H4U, false> rows=2 unaccounted=3 cert=0
 keys  key=partial:PMArgType@265:8<H4, H4U, false> skipped=2 unrecorded=0 text-only=0 through=0
 keys  key=partial:PMArgType@265:8<H4, H4U, false> skipped-reason=unknown:2
@@ -793,6 +796,7 @@ keys  key=partial:PMArgType@265:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PMArgType@265:8<H4, H4U, false> unaccounted-silent=265:59 nns 'M'
 keys  key=partial:PMArgType@265:8<H4, H4U, false> unaccounted-silent=265:80 type 'x'
 keys  key=partial:PMArgType@265:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PMArgType@265:8<H4, H4U, false> reads-class=H4@234:8
 keys  key=partial:PMBadArityInNns@321:8<H4, false> rows=2 unaccounted=2 cert=0
 keys  key=partial:PMBadArityInNns@321:8<H4, false> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:PMBadArityInNns@321:8<H4, false> skipped-reason=unknown:1
@@ -803,6 +807,8 @@ keys  key=partial:PMBadArityInNns@321:8<H4, false> root[0]=H4
 keys  key=partial:PMBadArityInNns@321:8<H4, false> root[1]=requires { }
 keys  key=partial:PMBadArityInNns@321:8<H4, false> unaccounted-silent=321:75 type 'x'
 keys  key=partial:PMBadArityInNns@321:8<H4, false> unaccounted-misses=1
+keys  key=partial:PMBadArityInNns@321:8<H4, false> reads-class=H4::A@235:10
+keys  key=partial:PMBadArityInNns@321:8<H4, false> reads-class=H4@234:8
 keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> rows=1 unaccounted=2 cert=0
 keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> skipped-reason=unknown:1
@@ -824,6 +830,8 @@ keys  key=partial:PMemTidArg@297:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PMemTidArg@297:8<H4, H4U, false> root[2]=requires (H4Obj t) { }
 keys  key=partial:PMemTidArg@297:8<H4, H4U, false> unaccounted-silent=297:62 template 'g'
 keys  key=partial:PMemTidArg@297:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PMemTidArg@297:8<H4, H4U, false> reads-class=H4::A@235:10
+keys  key=partial:PMemTidArg@297:8<H4, H4U, false> reads-class=H4@234:8
 keys  key=partial:PMidExpr@139:8<S, false> rows=1 unaccounted=2 cert=0
 keys  key=partial:PMidExpr@139:8<S, false> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:PMidExpr@139:8<S, false> skipped-reason=unknown:1
@@ -937,6 +945,9 @@ keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[1]=H4U
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[2]=requires { }
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> unaccounted-silent=429:66 type 'x'
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> unaccounted-misses=1
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> reads-class=H4Bool::A::MBool<false>@406:30 from=primary
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> reads-class=H4Bool::A@405:10
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> reads-class=H4Bool@404:8
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> rows=3 unaccounted=2 cert=0
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> skipped-reason=unknown:1
@@ -948,12 +959,16 @@ keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> unaccounted-silent=416:46 type 'x'
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> reads-class=H4::A@235:10
+keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> reads-class=H4@234:8
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> rows=2 unaccounted=1 cert=0
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> place=written:nns@339:15
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> root[0]=H4
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> root[1]=requires { }
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> unaccounted-misses=1
+keys  key=partial:PNonTypeAsTypename@305:8<H4, false> reads-class=H4::A@235:10
+keys  key=partial:PNonTypeAsTypename@305:8<H4, false> reads-class=H4@234:8
 keys  key=partial:PP@30:8<HasAll, true> rows=3 unaccounted=1 cert=0
 keys  key=partial:PP@30:8<HasAll, true> place=written:nns@66:15
 keys  key=partial:PP@30:8<HasAll, true> place=unplaced reason=unrecorded-selection
@@ -1030,6 +1045,8 @@ keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> place=unplaced reason=unr
 keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> root[0]=TAnoc
 keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> root[1]=requires { }
 keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> unaccounted-misses=1
+keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> reads-class=TAnoc::A<TAnoc::B>@179:29 from=primary
+keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> reads-class=TAnoc@178:8
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> rows=2 unaccounted=1 cert=0
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> place=written:nns@226:15
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> place=unplaced reason=unrecorded-selection
@@ -1049,6 +1066,7 @@ keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[0]=NXX
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[1]=H4
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[2]=requires (NXX t) { }
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> unaccounted-misses=1
+keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> reads-class=H4@234:8
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> rows=1 unaccounted=1 cert=0
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> place=written:nns@573:15
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> place=unplaced reason=unrecorded-selection
@@ -1066,6 +1084,8 @@ keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> unaccounted-silent=289:56 expr 'g'
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> reads-class=H4::A@235:10
+keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> reads-class=H4@234:8
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> rows=2 unaccounted=2 cert=0
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> skipped-reason=unknown:1
@@ -1077,12 +1097,16 @@ keys  key=partial:PTidArgVar@281:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> unaccounted-silent=281:51 expr 'ok'
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PTidArgVar@281:8<H4, H4U, false> reads-class=H4::A@235:10
+keys  key=partial:PTidArgVar@281:8<H4, H4U, false> reads-class=H4@234:8
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> rows=2 unaccounted=1 cert=0
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> place=written:nns@340:15
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> root[0]=H4
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> root[1]=requires { }
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> unaccounted-misses=1
+keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> reads-class=H4::A@235:10
+keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> reads-class=H4@234:8
 keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> rows=1 unaccounted=1 cert=0
 keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> place=written:nns@568:15
 keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> place=unplaced reason=unrecorded-selection
@@ -1137,3 +1161,34 @@ keys  key=partial:R9@627:8<NXX, int &, false> root[0]=NXX
 keys  key=partial:R9@627:8<NXX, int &, false> root[1]=int &
 keys  key=partial:R9@627:8<NXX, int &, false> root[2]=requires (NXX t) { }
 keys  key=partial:R9@627:8<NXX, int &, false> unaccounted-misses=1
+reads-class  in=H4Obj@248:8 part=declaration class=H4::A@235:10
+reads-class  in=H4Obj@248:8 part=declaration class=H4@234:8
+reads-class  in=PInit<L<S>, true>@97:8 part=declaration class=IL<1>@73:26 from=primary
+reads-class  in=PMArgDirectType<H4, H4U, false>@273:8 part=declaration class=H4@234:8
+reads-class  in=PMArgExpr<H4, H4U, false>@257:8 part=declaration class=H4@234:8
+reads-class  in=PMArgType<H4, H4U, false>@265:8 part=declaration class=H4@234:8
+reads-class  in=PMBadArityInNns<H4, false>@321:8 part=declaration class=H4::A@235:10
+reads-class  in=PMBadArityInNns<H4, false>@321:8 part=declaration class=H4@234:8
+reads-class  in=PMemConv@367:8 part=declaration class=H4Obj@248:8
+reads-class  in=PMemNonScopeQual@329:8 part=declaration class=H4Obj@248:8
+reads-class  in=PMemTidArg<H4, H4U, false>@297:8 part=declaration class=H4::A@235:10
+reads-class  in=PMemTidArg<H4, H4U, false>@297:8 part=declaration class=H4@234:8
+reads-class  in=PMemTidArg@297:8 part=declaration class=H4Obj@248:8
+reads-class  in=PNestedReqInTmplArg<H4Bool, H4U, false>@426:8 part=declaration class=H4Bool::A::MBool<false>@406:30 from=primary
+reads-class  in=PNestedReqInTmplArg<H4Bool, H4U, false>@426:8 part=declaration class=H4Bool::A@405:10
+reads-class  in=PNestedReqInTmplArg<H4Bool, H4U, false>@426:8 part=declaration class=H4Bool@404:8
+reads-class  in=PNestedReqInnerThenOuter<H4, H4U, false>@413:8 part=declaration class=H4::A@235:10
+reads-class  in=PNestedReqInnerThenOuter<H4, H4U, false>@413:8 part=declaration class=H4@234:8
+reads-class  in=PNestedReqInnerThenSilentOuter@438:8 part=declaration class=H4Obj@248:8
+reads-class  in=PNonTypeAsTypename<H4, false>@305:8 part=declaration class=H4::A@235:10
+reads-class  in=PNonTypeAsTypename<H4, false>@305:8 part=declaration class=H4@234:8
+reads-class  in=PPseudoDtor@359:8 part=declaration class=H4Obj@248:8
+reads-class  in=PQualTmplNnsLast<TAnoc, false>@219:8 part=declaration class=TAnoc::A<TAnoc::B>@179:29 from=primary
+reads-class  in=PQualTmplNnsLast<TAnoc, false>@219:8 part=declaration class=TAnoc@178:8
+reads-class  in=PRetTypeNameFail<NXX, H4, false>@651:8 part=declaration class=H4@234:8
+reads-class  in=PTidArgDecltype<H4, H4U, false>@289:8 part=declaration class=H4::A@235:10
+reads-class  in=PTidArgDecltype<H4, H4U, false>@289:8 part=declaration class=H4@234:8
+reads-class  in=PTidArgVar<H4, H4U, false>@281:8 part=declaration class=H4::A@235:10
+reads-class  in=PTidArgVar<H4, H4U, false>@281:8 part=declaration class=H4@234:8
+reads-class  in=PTmplNoArgsAsTypename<H4, false>@313:8 part=declaration class=H4::A@235:10
+reads-class  in=PTmplNoArgsAsTypename<H4, false>@313:8 part=declaration class=H4@234:8

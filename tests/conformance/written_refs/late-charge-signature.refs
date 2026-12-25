@@ -205,12 +205,15 @@ keys  key=alias:A_m@55:26<m::Tag> made=spec:55:55-55:56 expr 'f' -> S_m<m::Tag>:
 keys  key=alias:A_m@55:26<m::Tag> made=tokenless:55:40  builtin-conversion -> (builtin) in=A_m@55:26 spec=A_m@55:26 how=builtin
 keys  key=alias:A_m@55:26<m::Tag> root[0]=IC<int, sizeof (S_m<Tag>::f(m::Tag{}))>
 keys  key=alias:A_m@55:26<m::Tag> unaccounted-misses=1
+keys  key=alias:A_m@55:26<m::Tag> reads-class=S_m<m::Tag>@51:27 from=primary
+keys  key=alias:A_m@55:26<m::Tag> miss-at=55:26 reason=miss-in-class
 keys  key=alias:A_mc@74:26<mc::Tag> rows=1 unaccounted=0 cert=1
 keys  key=alias:A_mc@74:26<mc::Tag> delegation=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0
 keys  key=alias:A_mc@74:26<mc::Tag> place=written:nns@75:15
 keys  key=alias:A_mc@74:26<mc::Tag> made=spec:74:57-74:58 expr 'f' -> S_mc<mc::Tag>::f@71:46 spec=A_mc@74:26
 keys  key=alias:A_mc@74:26<mc::Tag> made=tokenless:74:41  builtin-conversion -> (builtin) in=A_mc@74:26 spec=A_mc@74:26 how=builtin
 keys  key=alias:A_mc@74:26<mc::Tag> root[0]=IC<int, sizeof (S_mc<Tag>::f(mc::Tag{}))>
+keys  key=alias:A_mc@74:26<mc::Tag> reads-class=S_mc<mc::Tag>@71:27 from=primary
 keys  key=alias:A_mo@63:26<mo::Tag> rows=1 unaccounted=1 cert=0
 keys  key=alias:A_mo@63:26<mo::Tag> delegation=deduce:probe_mo(type-parameter-0-0) -> decltype(first_mo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mo::Tag>#signature/e0
 keys  key=alias:A_mo@63:26<mo::Tag> place=written:nns@64:15
@@ -218,6 +221,8 @@ keys  key=alias:A_mo@63:26<mo::Tag> made=spec:63:57-63:58 expr 'f' -> S_mo<mo::T
 keys  key=alias:A_mo@63:26<mo::Tag> made=tokenless:63:41  builtin-conversion -> (builtin) in=A_mo@63:26 spec=A_mo@63:26 how=builtin
 keys  key=alias:A_mo@63:26<mo::Tag> root[0]=IC<int, sizeof (S_mo<Tag>::f(mo::Tag{}))>
 keys  key=alias:A_mo@63:26<mo::Tag> unaccounted-misses=1
+keys  key=alias:A_mo@63:26<mo::Tag> reads-class=S_mo<mo::Tag>@61:27 from=primary
+keys  key=alias:A_mo@63:26<mo::Tag> miss-at=63:26 reason=miss-in-class
 keys  key=alias:A_o@32:26<o::Tag> rows=1 unaccounted=1 cert=0
 keys  key=alias:A_o@32:26<o::Tag> place=written:nns@33:15
 keys  key=alias:A_o@32:26<o::Tag> made=spec:32:56-32:59 expr 'g_o' -> g_o<o::Tag>@30:25 found=g_o@30:25 spec=A_o@32:26 adl-ns=o@27:11 adl-cls=o::Tag@27:22 adl-bring=o@27:11<-o::Tag@27:22 routes=ord(::->g_o@30:25)

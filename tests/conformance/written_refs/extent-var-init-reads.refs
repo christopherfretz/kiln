@@ -465,12 +465,15 @@ keys  key=alias:A3@77:26<int> place=written:template@78:12
 keys  key=alias:A3@77:26<int> made=spec:77:46-77:47 expr 'k' -> C3<int>::k@76:53 spec=A3@77:26
 keys  key=alias:A3@77:26<int> root[0]=IC<int, C3<int>::k>
 keys  key=alias:A3@77:26<int> unaccounted-misses=1
+keys  key=alias:A3@77:26<int> reads-class=C3<int>@76:27 from=primary
+keys  key=alias:A3@77:26<int> miss-at=77:26 reason=miss-in-class
 keys  key=alias:A4@80:26<Hold> rows=2 unaccounted=1 cert=0
 keys  key=alias:A4@80:26<Hold> place=written:template@81:12
 keys  key=alias:A4@80:26<Hold> made=spec:80:46-80:47 expr 'k' -> C4<Hold>::k@79:65 spec=A4@80:26
 keys  key=alias:A4@80:26<Hold> made=spec:80:48-80:49 member 'v' -> X::v@49:7 spec=A4@80:26
 keys  key=alias:A4@80:26<Hold> root[0]=IC<int, C4<Hold>::k.v>
 keys  key=alias:A4@80:26<Hold> unaccounted-misses=1
+keys  key=alias:A4@80:26<Hold> reads-class=C4<Hold>@79:27 from=primary
 keys  key=alias:A5@84:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:A5@84:26<int> delegation=partial:v5@83:34<int *>
 keys  key=alias:A5@84:26<int> place=written:template@85:12
@@ -525,6 +528,7 @@ keys  key=alias:CA3@130:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:CA3@130:26<int> place=written:template@131:13
 keys  key=alias:CA3@130:26<int> made=spec:130:48-130:49 expr 'k' -> CC3<int>::k@129:54 spec=CA3@130:26
 keys  key=alias:CA3@130:26<int> root[0]=IC<int, CC3<int>::k>
+keys  key=alias:CA3@130:26<int> reads-class=CC3<int>@129:27 from=primary
 keys  key=alias:CA8@133:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CA8@133:26<int> place=written:template@134:13
 keys  key=alias:CA8@133:26<int> made=tokenless:133:44  builtin-conversion -> (builtin) in=CA8@133:26 spec=CA8@133:26 how=builtin
@@ -545,11 +549,13 @@ keys  key=alias:CG13@191:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:CG13@191:26<int> place=written:template@192:14
 keys  key=alias:CG13@191:26<int> made=spec:191:51-191:52 member 'm' -> CQ13<int>::m@190:38 spec=CG13@191:26
 keys  key=alias:CG13@191:26<int> root[0]=IC<int, CQ13<int>{...}.m>
+keys  key=alias:CG13@191:26<int> reads-class=CQ13<int>@190:27 from=primary
 keys  key=alias:CG14@194:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:CG14@194:26<int> place=written:template@195:14
 keys  key=alias:CG14@194:26<int> made=spec:194:50-194:51 expr 'v' -> CE14<int>::v@193:41 spec=CG14@194:26 naming=CE14<int>@193:27
 keys  key=alias:CG14@194:26<int> made=tokenless:194:50  builtin-conversion -> (builtin) in=CG14@194:26 spec=CG14@194:26 how=builtin
 keys  key=alias:CG14@194:26<int> root[0]=IC<int, CE14<int>::v>
+keys  key=alias:CG14@194:26<int> reads-class=CE14<int>@193:27 from=primary
 keys  key=alias:CG16@219:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CG16@219:26<int> place=written:template@220:14
 keys  key=alias:CG16@219:26<int> root[0]=IC<int, cv16>
@@ -577,12 +583,16 @@ keys  key=alias:G13@179:26<int> place=written:template@180:13
 keys  key=alias:G13@179:26<int> made=spec:179:49-179:50 member 'm' -> Q13<int>::m@178:37 spec=G13@179:26
 keys  key=alias:G13@179:26<int> root[0]=IC<int, Q13<int>{...}.m>
 keys  key=alias:G13@179:26<int> unaccounted-misses=1
+keys  key=alias:G13@179:26<int> reads-class=Q13<int>@178:27 from=primary
+keys  key=alias:G13@179:26<int> miss-at=179:26 reason=miss-in-class
 keys  key=alias:G14@182:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:G14@182:26<int> place=written:template@183:13
 keys  key=alias:G14@182:26<int> made=spec:182:48-182:49 expr 'v' -> E14<int>::v@181:40 spec=G14@182:26 naming=E14<int>@181:27
 keys  key=alias:G14@182:26<int> made=tokenless:182:48  builtin-conversion -> (builtin) in=G14@182:26 spec=G14@182:26 how=builtin
 keys  key=alias:G14@182:26<int> root[0]=IC<int, E14<int>::v>
 keys  key=alias:G14@182:26<int> unaccounted-misses=1
+keys  key=alias:G14@182:26<int> reads-class=E14<int>@181:27 from=primary
+keys  key=alias:G14@182:26<int> miss-at=182:26 reason=miss-in-class
 keys  key=alias:G15@201:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:G15@201:26<int> place=written:template@202:13
 keys  key=alias:G15@201:26<int> root[0]=IC<int, v15>
@@ -599,9 +609,12 @@ keys  key=base-clause:HB@63:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:HB@63:27<long> place=written:base@65:13
 keys  key=base-clause:HB@63:27<long> root[0]=Pick<noexcept(W<long>()), Meta, OB>::type
 keys  key=base-clause:HB@63:27<long> unaccounted-misses=1
+keys  key=base-clause:HB@63:27<long> reads-class=Pick<false, Meta, OB>@37:37 from=partial:<false, A, B2>
+keys  key=base-clause:HB@63:27<long> reads-class=W<long>@35:27 from=primary
 keys  key=base-clause:HBC@64:27<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:HBC@64:27<long> place=written:base@66:14
 keys  key=base-clause:HBC@64:27<long> root[0]=Pick<__is_same(long, long), Meta, OB>::type
+keys  key=base-clause:HBC@64:27<long> reads-class=Pick<true, Meta, OB>@36:45 from=primary
 keys  key=partial:Pick@37:37<false, Meta, OB> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@37:37<false, Meta, OB> place=subst:base-clause:HB@63:27<long>
 keys  key=partial:Pick@37:37<false, Meta, OB> root[0]=false
@@ -623,6 +636,46 @@ keys  key=partial:v5@83:34<int *> rows=0 unaccounted=1 cert=0
 keys  key=partial:v5@83:34<int *> place=subst:alias:A5@84:26<int>
 keys  key=partial:v5@83:34<int *> root[0]=int *
 keys  key=partial:v5@83:34<int *> unaccounted-misses=1
+reads-class  in=CA12@151:26 part=declaration class=D6C@45:8
+reads-class  in=CA19@160:26 part=declaration class=LBC@66:8
+reads-class  in=CA3@130:26 part=declaration class=D6C@45:8
+reads-class  in=CA8@133:26 part=declaration class=D6C@45:8
+reads-class  in=CA9@136:26 part=declaration class=CQ9@135:8
+reads-class  in=CC3::k@129:54 part=declaration class=D6C@45:8
+reads-class  in=CC3<int>::k@129:54 part=declaration class=D6C@45:8
+reads-class  in=CC3@129:27 part=declaration class=D6C@45:8
+reads-class  in=CE14::(unnamed enum at extent-var-init-reads.cpp:193:34)@193:34 part=declaration class=D6C@45:8
+reads-class  in=CE14::v@193:41 part=declaration class=D6C@45:8
+reads-class  in=CE14@193:27 part=declaration class=D6C@45:8
+reads-class  in=CQ13::m@190:38 part=declaration class=D6C@45:8
+reads-class  in=CQ13<int>::m@190:38 part=declaration class=D6C@45:8
+reads-class  in=CQ13@190:27 part=declaration class=D6C@45:8
+reads-class  in=CQ9@135:8 part=declaration class=D6C@45:8
+reads-class  in=CX2::CX2@216:13 part=body class=D6C@45:8
+reads-class  in=D6C@45:8 part=declaration class=TrBC<long>@43:27 from=primary
+reads-class  in=F6C@58:8 part=declaration class=TrFC<long>@56:27 from=primary
+reads-class  in=LB@65:8 part=declaration class=HB<long>@63:27 from=primary
+reads-class  in=LBC@66:8 part=declaration class=HBC<long>@64:27 from=primary
+reads-class  in=TrBC<long>::type@43:40 part=declaration class=Pick<true, Meta, Other>@36:45 from=primary
+reads-class  in=TrFC<long>::type@56:40 part=declaration class=Pick<true, int, long>@36:45 from=primary
+reads-class  in=cf11@184:34 part=body class=D6C@45:8
+reads-class  in=cf12<int>@187:34 part=declaration class=TrBC<long>@43:27 from=primary
+reads-class  in=cf12@187:34 part=body class=D6C@45:8
+reads-class  in=cf12@187:34 part=declaration class=TrBC<long>@43:27 from=primary
+reads-class  in=cn12@150:15 part=declaration class=D6C@45:8
+reads-class  in=cn19@159:15 part=declaration class=LBC@66:8
+reads-class  in=cn8@132:15 part=declaration class=D6C@45:8
+reads-class  in=cv11<int>@147:32 part=declaration class=D6C@45:8
+reads-class  in=cv11@147:32 part=declaration class=D6C@45:8
+reads-class  in=cv13<int>@153:35 part=declaration class=F6C@58:8
+reads-class  in=cv13@153:35 part=declaration class=F6C@58:8
+reads-class  in=cv18<int>@156:32 part=declaration class=LBC@66:8
+reads-class  in=cv18@156:32 part=declaration class=LBC@66:8
+reads-class  in=cv1<int>@123:32 part=declaration class=D6C@45:8
+reads-class  in=cv1@123:32 part=declaration class=D6C@45:8
+reads-class  in=cv20<int>@162:32 part=declaration class=LBC@66:8
+reads-class  in=cv20@162:32 part=declaration class=LBC@66:8
+reads-class  in=x@187:46 part=declaration class=D6C@45:8
 token-less  46:53  builtin-conversion -> (builtin) in=S::operator D6 *@46:22 how=builtin
 token-less  47:55  builtin-conversion -> (builtin) in=SC::operator D6C *@47:23 how=builtin
 token-less  70:39  conversion-function -> S::operator D6 *@46:22 in=v1@70:32 how=member

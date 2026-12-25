@@ -109,6 +109,13 @@ keys  key=sat:W@14:24<n2::C> rows=0 unaccounted=0 cert=1
 keys  key=sat:W@14:24<n2::C> delegation=sat:CF@13:28<n2::C>
 keys  key=sat:W@14:24<n2::C> place=written:template@17:1
 keys  key=sat:W@14:24<n2::C> root[0]=CF<n2::C>
+reads-class  in=W<n1::A>::W@14:24 part=noexcept class=W<n1::A>@14:24 from=primary
+reads-class  in=W<n1::D>::W@14:24 part=noexcept class=W<n1::D>@14:24 from=primary
+reads-class  in=W<n2::C>::W@14:24 part=noexcept class=W<n2::C>@14:24 from=primary
+reads-class  in=a@15:10 part=declaration class=W<n1::A>@14:24 from=primary
+reads-class  in=again@18:10 part=declaration class=W<n1::A>@14:24 from=primary
+reads-class  in=c@17:10 part=declaration class=W<n2::C>@14:24 from=primary
+reads-class  in=d@16:10 part=declaration class=W<n1::D>@14:24 from=primary
 token-less  13:46  builtin-conversion -> (builtin) in=CF@13:28 spec=CF@13:28 how=builtin
 token-less  20:50  builtin-conversion -> (builtin) in=Direct@20:28 spec=Direct@20:28 how=builtin
 token-less  24:49  builtin-conversion -> (builtin) in=Short@24:28 how=builtin

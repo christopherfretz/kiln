@@ -62,6 +62,7 @@ keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#sign
 keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 fail=sema_splice_not_member
 keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 place=written:expr@28:22
 keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 discarded-only=candidate:sp(int) -> decltype(...) template<type-parameter-0-0>@26:25 for=written:expr@28:22@28:22
+keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 reads-class=Z@18:8
 keys  key=partial:Sp@22:27<Z *, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:Sp@22:27<Z *, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Sp@22:27<Z *, void> skipped-reason=unknown:1
@@ -72,6 +73,7 @@ keys  key=partial:Sp@22:27<Z *, void> place=written:nns@25:16
 keys  key=partial:Sp@22:27<Z *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Sp@22:27<Z *, void> root[0]=Z *
 keys  key=partial:Sp@22:27<Z *, void> root[1]=failed
+keys  key=partial:Sp@22:27<Z *, void> reads-class=Z@18:8
 keys  key=partial:St@32:27<Z *, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:St@32:27<Z *, void> skipped=2 unrecorded=0 text-only=1 through=0
 keys  key=partial:St@32:27<Z *, void> skipped-reason=unknown:2
@@ -84,6 +86,7 @@ keys  key=partial:St@32:27<Z *, void> place=written:nns@33:16
 keys  key=partial:St@32:27<Z *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:St@32:27<Z *, void> root[0]=Z *
 keys  key=partial:St@32:27<Z *, void> root[1]=failed
+keys  key=partial:St@32:27<Z *, void> reads-class=Z@18:8
 keys  key=partial:Tw@24:27<Z *, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:Tw@24:27<Z *, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Tw@24:27<Z *, void> skipped-reason=unknown:1
@@ -93,6 +96,7 @@ keys  key=partial:Tw@24:27<Z *, void> place=written:nns@25:31
 keys  key=partial:Tw@24:27<Z *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Tw@24:27<Z *, void> root[0]=Z *
 keys  key=partial:Tw@24:27<Z *, void> root[1]=failed
+keys  key=partial:Tw@24:27<Z *, void> reads-class=Z@18:8
 keys  key=sat:SpSat@36:28<Z *> rows=1 unaccounted=2 unsatisfied cert=0
 keys  key=sat:SpSat@36:28<Z *> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:SpSat@36:28<Z *> skipped-reason=unknown:1
@@ -102,4 +106,12 @@ keys  key=sat:SpSat@36:28<Z *> made=spec:36:47-36:49 expr 'dv' -> dv<Z *>@15:22 
 keys  key=sat:SpSat@36:28<Z *> root[0]=requires { }
 keys  key=sat:SpSat@36:28<Z *> unaccounted-silent=36:54 operator '->'
 keys  key=sat:SpSat@36:28<Z *> unaccounted-misses=1
+keys  key=sat:SpSat@36:28<Z *> reads-class=Z@18:8
+reads-class  in=Sp<Z *>@21:41 part=declaration class=Z@18:8
+reads-class  in=Sp@22:27 part=declaration class=S@17:8
+reads-class  in=St<Z *>@31:41 part=declaration class=Z@18:8
+reads-class  in=St@32:27 part=declaration class=S@17:8
+reads-class  in=Tw<Z *>@23:41 part=declaration class=Z@18:8
+reads-class  in=sp<Z *>@26:25 part=declaration class=Z@18:8
+reads-class  in=sp@26:25 part=declaration class=S@17:8
 token-less  28:37  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin

@@ -26,4 +26,6 @@ keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>
 keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> made=spec:17:61-17:62 member 'm' -> A::m@13:16 spec=nested(A)::(lambda)::operator()(A)::(lambda)::operator()@17:18
 keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> root[0]=C<A>
 keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> root[1]=requires { }
+reads-class  in=nested(A)::(lambda)::operator()(A)::(lambda)::~(lambda)@17:18 part=noexcept class=(lambda at subst-place-misheaded.cpp:17:18)@17:18
+reads-class  in=nested(A)::(lambda)::~(lambda)@16:16 part=noexcept class=(lambda at subst-place-misheaded.cpp:16:16)@16:16
 token-less  12:45  builtin-conversion -> (builtin) in=C@12:28 how=builtin

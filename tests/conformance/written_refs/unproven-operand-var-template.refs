@@ -89,10 +89,12 @@ keys  key=nttp-type:N@18:64<No>#1 rows=0 unaccounted=0 cert=1
 keys  key=nttp-type:N@18:64<No>#1 delegation=var-init:base_of_v@11:44<Base, No>
 keys  key=nttp-type:N@18:64<No>#1 place=written:nns@25:33
 keys  key=nttp-type:N@18:64<No>#1 root[0]=IC<bool, base_of_v>
+keys  key=nttp-type:N@18:64<No>#1 reads-class=IC<bool, false>@10:32 from=primary
 keys  key=nttp-type:N@18:64<Yes>#1 rows=0 unaccounted=0 cert=1
 keys  key=nttp-type:N@18:64<Yes>#1 delegation=var-init:base_of_v@11:44<Base, Yes>
 keys  key=nttp-type:N@18:64<Yes>#1 place=written:nns@25:15
 keys  key=nttp-type:N@18:64<Yes>#1 root[0]=IC<bool, base_of_v>
+keys  key=nttp-type:N@18:64<Yes>#1 reads-class=IC<bool, true>@10:32 from=primary
 keys  key=var-init:base_of_v@11:44<Base, No> rows=0 unaccounted=0 cert=1
 keys  key=var-init:base_of_v@11:44<Base, No> place=subst:alias:A@17:26<No>
 keys  key=var-init:base_of_v@11:44<Base, No> place=subst:default:D@16:56<No>#1
@@ -101,3 +103,7 @@ keys  key=var-init:base_of_v@11:44<Base, Yes> rows=0 unaccounted=0 cert=1
 keys  key=var-init:base_of_v@11:44<Base, Yes> place=subst:alias:A@17:26<Yes>
 keys  key=var-init:base_of_v@11:44<Base, Yes> place=subst:default:D@16:56<Yes>#1
 keys  key=var-init:base_of_v@11:44<Base, Yes> place=subst:nttp-type:N@18:64<Yes>#1
+reads-class  in=D<No>@16:56 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=D<Yes>@16:56 part=declaration class=IC<bool, true>@10:32 from=primary
+reads-class  in=DI<No>@21:51 part=declaration class=IC<bool, false>@10:32 from=primary
+reads-class  in=DI<int>@21:51 part=declaration class=IC<bool, true>@10:32 from=primary
