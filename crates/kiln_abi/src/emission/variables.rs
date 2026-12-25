@@ -1,10 +1,11 @@
 //! Variable linkage decisions shared with object generation.
-use kiln_ast::attr::AttrKind;
+use super::const_or_pure::ConstOrPure;
 use kiln_ast::decl::{DeclFlags, DeclKind, TemplLinkKind, TlsKind};
 use kiln_ast::expr::{CastKind, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
-use kiln_ast::{AttrId, DeclId, ExprId, StmtId};
+use kiln_ast::{DeclId, ExprId, StmtId};
+use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
 
 use super::Emit;
@@ -24,6 +25,8 @@ pub enum VariableInstantiation {
 /// `__builtin_constant_p`: see [`Emit::may_have_side_effects_outside_bodies`].
 struct ConstantPOperand<'a> {
     bodies: &'a mut Vec<StmtId>,
+    const_or_pure: &'a mut ConstOrPure,
+    sm: Option<&'a SourceManager>,
     std_builtin: &'a dyn Fn(DeclId) -> bool,
 }
 
@@ -201,21 +204,25 @@ impl Emit<'_> {
     /// `__builtin_constant_p`: a call to a `const` or `pure` function is no
     /// effect by itself, its arguments may be (clang `Expr::HasSideEffects`),
     /// and the caller looks at the bodies of statement expressions, which
-    /// are added to `bodies`. `std_builtin` says whether a function is one
-    /// of the standard library clang has as a `const` builtin.
+    /// are added to `bodies`. `const_or_pure` is kept for the unit,
+    /// and `sm` places the tokens of macros for it;
+    /// `std_builtin` says whether a function is one of the standard library
+    /// clang has as a `const` builtin.
     pub fn may_have_side_effects_outside_bodies(
         &self,
         e: ExprId,
         bodies: &mut Vec<StmtId>,
+        const_or_pure: &mut ConstOrPure,
+        sm: Option<&SourceManager>,
         std_builtin: &dyn Fn(DeclId) -> bool,
     ) -> bool {
-        self.side_effects(e, Some(ConstantPOperand { bodies, std_builtin }))
+        self.side_effects(e, Some(ConstantPOperand { bodies, const_or_pure, sm, std_builtin }))
     }
 
     /// Whether `x` is a call that names a function that is `const` or `pure`
     /// by a declaration visible there, or by clang's table for a builtin
     /// (sema gives a builtin's declaration the attributes).
-    fn calls_const_or_pure(&self, x: ExprId, operand: &ConstantPOperand<'_>) -> bool {
+    fn calls_const_or_pure(&self, x: ExprId, operand: &mut ConstantPOperand<'_>) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         if !matches!(
@@ -236,22 +243,21 @@ impl Emit<'_> {
                 ExprKind::UnaryOperator
                     if matches!(
                         exprs.unary_op(c),
-                        UnaryOp::Deref | UnaryOp::AddrOf | UnaryOp::Plus
+                        UnaryOp::Deref | UnaryOp::AddrOf | UnaryOp::Plus | UnaryOp::Extension
                     ) =>
                 {
                     exprs.operand(c)
+                }
+                ExprKind::GenericSelectionExpr | ExprKind::ChooseExpr => {
+                    let Some(e) = exprs.selected_operand(c) else { return false };
+                    e
                 }
                 ExprKind::BinaryOperator if exprs.binary_op(c).is_ptr_mem() => exprs.operands(c)[1],
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => break exprs.decl(c),
                 _ => return false,
             }
         };
-        (operand.std_builtin)(f)
-            || ast.self_and_prev(f).any(|d| {
-                ast.lists
-                    .iter::<AttrId>(ast.attrs.of_decl(d))
-                    .any(|a| matches!(ast.attrs.get(a).kind, AttrKind::CONST | AttrKind::PURE))
-            })
+        (operand.std_builtin)(f) || operand.const_or_pure.contains(ast, operand.sm, f)
     }
 
     /// Without `operand` a statement expression is an effect, and so is a
@@ -303,7 +309,7 @@ impl Emit<'_> {
                     Some(o) => o.bodies.push(exprs.stmt_expr_body(x)),
                     None => return true,
                 },
-                _ if operand.as_ref().is_some_and(|o| self.calls_const_or_pure(x, o)) => {
+                _ if operand.as_mut().is_some_and(|o| self.calls_const_or_pure(x, o)) => {
                     exprs.children_into(x, &ast.lists, &mut stack);
                 }
                 // Without `operand` every call, also one to a `const` or

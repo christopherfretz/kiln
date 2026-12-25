@@ -32,7 +32,7 @@
 26:43-26:45  nns  'EI' -> EI@22:35 in=fq@26:25 routes=ord(::->EI@22:35)
 26:68-26:72  type  'type' -> (dependent) q=26:43 in=fq@26:25 dep-lookup=type-member
 26:68-26:72  type  'type' -> (unresolved) key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@22:35 failed
-28:21-28:23  expr  'fq' -> fq@27:6 in=Q1@28:7 adl-ns= routes=ord(::->fq@27:6)
+28:21-28:23  expr  'fq' -> fq@27:6 in=Q1@28:7 adl-ns= routes=ord(::->fq@27:6) cand=ord(fq@26:25,fq@27:6)+adl()
 31:43-31:44  type  'T' -> T@31:17 in=gq@31:72
 31:40-31:42  nns  'SN' -> SN@20:27 in=gq@31:72 routes=ord(::->SN@20:27)
 31:47-31:49  expr  'mv' -> (dependent) q=31:40 in=gq@31:72 dep-lookup=type-member
@@ -43,7 +43,7 @@
 31:62-31:66  type  'type' -> (dependent) q=31:37 in=gq@31:72 dep-lookup=type-member
 31:62-31:66  type  'type' -> (unresolved) key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 naming=EI<false, int>@22:35 failed
 31:75-31:76  type  'T' -> T@31:17 in=(anonymous)@31:76
-33:21-33:23  expr  'gq' -> gq@32:6 in=Q2@33:7 adl-ns= routes=ord(::->gq@32:6)
+33:21-33:23  expr  'gq' -> gq@32:6 in=Q2@33:7 adl-ns= routes=ord(::->gq@32:6) cand=ord(gq@31:72,gq@32:6)+adl()
 36:40-36:42  expr  'fq' -> (dependent) in=RQ@36:26 held def=2+adl
 36:40-36:42  expr  'fq' def=fq@26:25
 36:40-36:42  expr  'fq' def=fq@27:6
@@ -61,7 +61,7 @@
 40:43-40:45  nns  'EI' -> EI@22:35 in=fc@40:25 routes=ord(::->EI@22:35)
 40:68-40:72  type  'type' -> (dependent) q=40:43 in=fc@40:25 dep-lookup=type-member
 40:68-40:72  type  'type' -> (unresolved) key=deduce:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@22:35 failed
-42:21-42:23  expr  'fc' -> fc@41:6 in=C1@42:7 adl-ns= routes=ord(::->fc@41:6)
+42:21-42:23  expr  'fc' -> fc@41:6 in=C1@42:7 adl-ns= routes=ord(::->fc@41:6) cand=ord(fc@40:25,fc@41:6)+adl()
 43:25-43:27  type  'C1' -> C1@42:7 in=static_assert@43:1 routes=ord(::->C1@42:7)
 keys  key=alias:RQ@36:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:RQ@36:26<long> delegation=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0
@@ -92,7 +92,8 @@ keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type
 keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@26:25 for=spec:expr@36:40 in=RQ@36:26@36:40
 keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@26:25 for=written:expr@28:21@28:21
 keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
-keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 rows=3 unaccounted=1 failed cert=0
+keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 rows=3 unaccounted=1 failed parameter-only=1 cert=0
+keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 skipped-at=31:75 reason=parameter-only
 keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 fail=sema_typename_nested_not_found at=31:62
 keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 place=written:expr@33:21
 keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 discarded-only=candidate:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>@31:72 for=written:expr@33:21@33:21

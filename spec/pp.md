@@ -3652,8 +3652,9 @@ and the dump goldens under `tests/conformance/cpp.cond/shadow`.
   `file_timestamps`, `tests/conformance/cpp.predefined/timestamp-file-time.cpp`.
 
   **P1467 macros (WP-361, [cpp.predefined]/2).** The base files come
-  from clang, which lacks P1467, so `apply_flags` adds GCC 14's set in
-  C++ (not in C): `__STDCPP_FLOAT16_T__`, `__STDCPP_FLOAT32_T__`,
+  from clang, which lacks P1467, so `apply_flags` adds GCC's set in
+  C++ (not in C), in the strict and the GNU dialects alike:
+  `__STDCPP_FLOAT16_T__`, `__STDCPP_FLOAT32_T__`,
   `__STDCPP_FLOAT64_T__`, `__STDCPP_FLOAT128_T__` and
   `__STDCPP_BFLOAT16_T__`, each `1`, when `__cplusplus >= 202302L` and the
   library declares the `std::floatN_t` aliases (`PredefConfig::std_float_aliases`:
@@ -3665,8 +3666,8 @@ and the dump goldens under `tests/conformance/cpp.cond/shadow`.
   `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `DECIMAL_DIG`, `MAX`,
   `NORM_MAX`, `MIN`, `EPSILON`, `DENORM_MIN`, `HAS_DENORM`,
   `HAS_INFINITY`, `HAS_QUIET_NAN`, `IS_IEC_60559`; values copied from
-  `g++-14 -dM -E`, identical on x86-64 and AArch64, `predef.rs`
-  `P1467_LIMITS`) plus `__FLT16_IS_IEC_60559__`. libstdc++ keys
+  `g++-14 -dM -E`, the same in g++ 13.3, identical on x86-64 and AArch64,
+  `predef.rs` `P1467_LIMITS`) plus `__FLT16_IS_IEC_60559__`. libstdc++ keys
   `<stdfloat>`, `numeric_limits` and the `<cmath>` overloads on them. The
   other `__FLT16_*__` macros stay clang's (same values, clang's shorter
   digit strings). GCC's `__FLT32X_*__` (the `__FLT64_*__` values) and
@@ -3674,7 +3675,9 @@ and the dump goldens under `tests/conformance/cpp.cond/shadow`.
   x87's `FLT64X_X87` table on x86-64), with the `F32x`/`F64x` suffix,
   are defined in every C++ mode too (WP-380; spec/types.md §5.1). Tests:
   `conformance/basic.extended.fp/p1467-macros.cpp`, `-cxx17.cpp`,
-  `float-nx.cpp`, `float-nx-x86.cpp`, `float-nx-aarch64.cpp`.
+  `float-nx.cpp`, `float-nx-x86.cpp`, `float-nx-aarch64.cpp`; all values
+  against g++ 13.3's: `extended_float_predefines_have_gcc_13_values`
+  (spec/driver.md "Predefines"; WP-5911).
 
   **AArch64 target macros (WP-469, [cpp.predefined]/2, Arm ACLE "Feature
   test macros").** The base files are `armv8-a` (`fp-armv8` + `neon`).
@@ -3841,7 +3844,7 @@ and the dump goldens under `tests/conformance/cpp.cond/shadow`.
 21. **`defined` anywhere in an `#embed` parameter is an error.** clang 19
     only rejects it when it leads the expression (its `DefinedTracker`);
     kiln follows [cpp.embed.param.limit]/1.
-22. **GCC 14's P1467 macros are predefined** (`__STDCPP_FLOAT32_T__`,
+22. **GCC's P1467 macros are predefined** (`__STDCPP_FLOAT32_T__`,
     `__FLT32_*__`, `__BFLT16_*__`, ...; "Predefined macros"). clang 19
     and 22 define none of them, so `-dM -E` output has them in addition
     to clang's.

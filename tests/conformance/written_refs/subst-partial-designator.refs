@@ -151,7 +151,7 @@ keys  key=partial:PDepAgg@52:27<Other, void> fail=sema_field_designator_unknown 
 keys  key=partial:PDepAgg@52:27<Other, void> place=written:nns@97:15
 keys  key=partial:PDepAgg@52:27<Other, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PDepAgg@52:27<Other, void> root[0]=Other
-keys  key=partial:PDepAgg@52:27<Other, void> root[1]=void_t<decltype(Other{...})>
+keys  key=partial:PDepAgg@52:27<Other, void> root[1]=failed
 keys  key=partial:PDepAgg@52:27<int, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDepAgg@52:27<int, void> fail=sema_designated_init_non_aggregate at=52:57
 keys  key=partial:PDepAgg@52:27<int, void> place=written:nns@95:15

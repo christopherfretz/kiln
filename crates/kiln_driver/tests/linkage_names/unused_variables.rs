@@ -385,6 +385,22 @@ const INSTANCES: &[(&str, &str, bool, bool)] = &[
         false,
         false,
     ),
+    // Sema has the initializer of `auto`, but no use hands the member over.
+    (
+        "template <class T> struct S { static inline auto v = [] { return e(); }(); };\n\
+      S<int> s;",
+        "_ZN1SIiE1vE",
+        false,
+        false,
+    ),
+    // Sema has the definition, but no use hands it over: only named (WP-5674).
+    (
+        "template <class T> [[gnu::used]] int v;\n\
+      int size = sizeof(v<int>);",
+        "_Z1vIiE",
+        false,
+        false,
+    ),
     (
         "template <class T> struct S { static const int v; };\n\
       template <class T> const int S<T>::v = e();\n\

@@ -95,7 +95,7 @@ impl Sema<'_, '_> {
         }
         let mut cands: Vec<(DeclId, SpecialKind, Option<ExprId>)> = Vec::new();
         let mut constrained = false;
-        for m in self.ast.members(r) {
+        for m in self.ast.own_members(r) {
             if !matches!(self.kind_of(m), DeclKind::CXXConstructor | DeclKind::CXXMethod)
                 || self.ast.decls.get(m).has(DeclFlags::INVALID)
                 || !self.is_user_declared(m)

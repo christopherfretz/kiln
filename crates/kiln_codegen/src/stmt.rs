@@ -414,7 +414,8 @@ impl Cg<'_> {
     pub(crate) fn operand_may_have_side_effects(&self, e: ExprId) -> bool {
         let std_builtin = |d| self.is_std_builtin(d);
         let effects = |x, stmts: &mut Vec<StmtId>| {
-            self.em().may_have_side_effects_outside_bodies(x, stmts, &std_builtin)
+            let known = &mut self.const_or_pure.borrow_mut();
+            self.em().may_have_side_effects_outside_bodies(x, stmts, known, self.sm, &std_builtin)
         };
         let mut stmts = Vec::new();
         if effects(e, &mut stmts) {
