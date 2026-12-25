@@ -21697,11 +21697,21 @@ no key when it names nothing.
 
   Counted although no specialization changes the answer, so that a right
   certificate is lost: a trait that reads functions, in an alias or a base
-  clause (`template<class T, class U> using Al = IC<__is_constructible(T, U)>;`
-  or `std::is_constructible`), asked about
-  - a closure that holds no class made from a template: `Al<L, const L &>`
-    with `auto l = [] { return 1; };`, with captures by reference only, or
-    with a copy of an `int` (WP-6486);
+  clause (`Al` below, or `std::is_constructible`), asked about
+  - every closure that holds no class made from a template: without a capture,
+    with captures by reference only, or with a copy of an `int` (WP-6486). The
+    certificate before WP-6366 was right, so this is a loss and not a cure. In
+    this program
+
+    ```cpp
+    template<bool> struct IC {};
+    template<class T, class U> using Al = IC<__is_constructible(T, U)>;
+    template<class T> Al<T, const T &> f(T) { return {}; }
+    int main() { auto l = [] { return 1; }; f(l); }
+    ```
+
+    the key `Al<L, const L &>`, where `L` is the type of `l`, read
+    `unaccounted=0 cert=1` before and reads `unaccounted=1 cert=0` now;
   - a reference bound to its own class, also with `const` added: `Al<E &, E &>`
     with `struct E { Q<int> d() const; };` (WP-6486);
   - a class with a constrained constructor template: `Al<Y, T *>` with
