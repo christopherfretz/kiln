@@ -950,6 +950,64 @@ fn a_later_overload_at_the_destination_is_a_collision() {
     check(&forms, "using-targets-place");
 }
 
+// What the named namespace has by now is compared with the targets, also if
+// the destination has exactly those.
+#[test]
+fn a_target_that_the_named_namespace_hides_or_repeats_is_a_collision() {
+    use Edited::{All, Nobody};
+    use Plan::{Ambiguous, Collision};
+    let forms = [
+        // `third::f` finds only the later function.
+        form(
+            "namespace other { constexpr int f(int) { return 1; } }
+namespace third { using namespace other; }\nnamespace acme { using third::f; }",
+            "using third::f;",
+            "namespace third { constexpr int f(long) { return 6; } }
+static_assert(legacy::f(1l) == 1);",
+            Collision("third::f"),
+            All,
+        ),
+        // It finds two with one signature.
+        form(
+            "namespace third { inline namespace v1 { constexpr int f(int) { return 1; } } }
+namespace acme { using third::f; }",
+            "using third::f;",
+            "namespace third { constexpr int f(int) { return 6; } }
+static_assert(legacy::f(1) == 1);",
+            Collision("third::f"),
+            All,
+        ),
+        // The same through an alias.
+        form(
+            "namespace third { inline namespace v1 { constexpr int f(int) { return 1; } } }
+namespace alias = third;\nnamespace acme { using alias::f; }",
+            "using alias::f;",
+            "namespace third { constexpr int f(int) { return 6; } }",
+            Collision("third::f"),
+            All,
+        ),
+        // Ambiguous in the destination before the move.
+        form(
+            "namespace other { struct X {}; }\nnamespace p { int X; }\nnamespace q { int X; }
+namespace acme { using namespace p; using namespace q; }",
+            "using other::X;",
+            "",
+            Ambiguous,
+            All,
+        ),
+        // No using-declaration moves: the destination has an overload by one.
+        form(
+            "namespace other { constexpr int h(long) { return 6; } }
+namespace acme { using other::h; }",
+            "constexpr int h(int) { return 1; }",
+            "static_assert(legacy::h(1l) == 1);",
+            Ambiguous,
+            Nobody,
+        ),
+    ];
+    check(&forms, "using-targets-named");
+}
+
 // Limit: the plan has no positions, so it cannot see this rejection.
 #[test]
 fn a_using_declaration_placed_before_its_target_is_not_seen() {
@@ -1065,6 +1123,49 @@ namespace acme { inline namespace p { int A; } inline namespace q { int A; } }",
     check(&forms, "using-targets-enum");
 }
 
+// The destination has every enumerator, and something named like the
+// enumeration.
+#[test]
+fn a_using_enum_declaration_beside_the_name_of_its_enumeration() {
+    use Edited::All;
+    use Plan::{Collision, Ok};
+    let other = "namespace other { enum class E { A = 4, B }; }";
+    let acme = |members: &str| format!("{other}\nnamespace acme {{ {members} }}");
+    let uses = "static_assert(int(legacy::A) == 4 && int(legacy::B) == 5);";
+    let using = "using enum other::E;";
+    let forms = [
+        // The qualifier still names the same enumeration.
+        form(&acme("enum class E { C }; using enum other::E;"), using, uses, Ok, All),
+        // It would name another one if it stood after that.
+        form(
+            &acme("using namespace other; using enum other::E;"),
+            "using enum acme::E;",
+            &format!("namespace acme {{ enum class E {{ C }}; }}\n{uses}"),
+            Collision("acme::E"),
+            All,
+        ),
+        // A typedef of it names the same.
+        form(
+            &acme("typedef other::E E; using enum other::E;"),
+            "using enum acme::E;",
+            uses,
+            Ok,
+            All,
+        ),
+        // Two entities have the name. The plan does not look further.
+        form(
+            &acme("inline namespace p { struct E {}; } inline namespace q { struct E {}; }"),
+            using,
+            uses,
+            Plan::Ambiguous,
+            All,
+        ),
+        // Named one by one, with another qualifier.
+        form(&acme("using other::E::A; using other::E::B;"), using, uses, Ok, All),
+    ];
+    check(&forms, "using-targets-enum-name");
+}
+
 #[test]
 fn a_nested_or_repeated_enumeration_introduces_its_enumerators() {
     use Edited::{All, Nobody};
@@ -1079,6 +1180,14 @@ fn a_nested_or_repeated_enumeration_introduces_its_enumerators() {
             "namespace acme { constexpr int a = int(A); }\nstatic_assert(acme::a == 6);",
             Collision("acme::E"),
             Nobody,
+        ),
+        // The destination names it too, but later.
+        form(
+            "namespace other { enum class E { A = 4, B }; }\nnamespace acme {}",
+            "using enum other::E;",
+            &format!("namespace acme {{ using enum other::E; }}\n{uses}"),
+            Ok,
+            All,
         ),
         // Named twice in the source namespace, or nested in a class.
         form(
@@ -1408,9 +1517,16 @@ fn a_destination_name_that_captures_the_qualifier_is_a_collision() {
     // The same entity. The edited text's shadow has another qualifier.
     let dir = scratch("using-targets-qualifier-same");
     let path = dir.join("test.cpp");
-    for same in ["namespace third = ::third;", "namespace third { using ::third::f; }"] {
-        let world = format!("{third}\nnamespace acme {{ {same} }}");
-        let f = form(&world, "using third::f;", test, Ok, All);
+    let alias = "namespace third = ::third;";
+    for (same, using) in [
+        (alias, "using third::f;"),
+        ("namespace third { using ::third::f; }", "using third::f;"),
+        // The alias is only the first component.
+        (alias, "using third::x::f;"),
+    ] {
+        let x = format!("namespace third::x {{ {} }}", f(1));
+        let world = format!("{third}\n{x}\nnamespace acme {{ {same} }}");
+        let f = form(&world, using, test, Ok, All);
         assert_eq!([19, 22].map(|compat| refusal(&path, &before(&f), compat)), [None, None]);
         assert!(compiles(&path, &after(&f)));
     }
@@ -1467,6 +1583,58 @@ namespace acme { struct S { enum class E { A = 2 }; }; }";
     check(&forms, "using-targets-qualifier-kinds");
 }
 
+// The name finds another namespace, or more in it than the source had.
+#[test]
+fn a_qualifier_with_other_members_at_the_destination_is_a_collision() {
+    use Edited::Nobody;
+    use Plan::Collision;
+    let third = "namespace third { constexpr int f(int) { return 1; } }";
+    let test = "static_assert(legacy::f(1l) == 1);";
+    let forms = [
+        // Ambiguous there.
+        form(
+            &format!(
+                "{third}\nnamespace acme {{ inline namespace p {{ namespace third {{}} }}
+inline namespace q {{ namespace third {{}} }} }}"
+            ),
+            "using third::f;",
+            test,
+            Collision("acme::p::third"),
+            Nobody,
+        ),
+        // It has the target and an overload.
+        form(
+            &format!(
+                "{third}\nnamespace acme {{ namespace third {{ using ::third::f;
+constexpr int f(long) {{ return 6; }} }} }}"
+            ),
+            "using third::f;",
+            test,
+            Collision("acme::third"),
+            Nobody,
+        ),
+        // The name is that of the alias, not of the namespace.
+        form(
+            &format!(
+                "{third}\nnamespace alias = third;
+namespace acme {{ namespace alias {{ constexpr int f(int) {{ return 2; }} }} }}"
+            ),
+            "using alias::f;",
+            test,
+            Collision("acme::alias"),
+            Nobody,
+        ),
+        form(
+            &format!("{third}\nnamespace acme {{ struct third {{ static int f(int); }}; }}"),
+            "using third::f;",
+            test,
+            Collision("acme::third"),
+            Nobody,
+        ),
+    ];
+    check(&forms, "using-targets-qualifier-members");
+}
+
 // The namespace that captures the name can be around a destination that does
 // not exist yet.
 #[test]
@@ -1474,12 +1642,18 @@ fn a_name_around_a_new_destination_captures_the_qualifier() {
     let dir = scratch("using-targets-qualifier-around");
     let path = dir.join("test.cpp");
     let f = |n: i32| format!("constexpr int f(int) {{ return {n}; }}");
-    let outer = |inner: &str| format!("namespace outer {{ {inner} }}");
-    let nested = outer(&format!("namespace third {{ {} }}", f(2)));
+    let third = |n| format!("namespace third {{ {} }}", f(n));
+    let e = |n: i32| format!("enum class E {{ A = {n} }};");
     let rename = NamespaceRename { from: &["legacy"], to: &["outer", "acme"] };
-    for (nested, collides) in [(nested.as_str(), true), ("namespace outer {}", false)] {
-        let world = format!("namespace third {{ {} }}\n{nested}", f(1));
-        let pre = format!("{world}\nnamespace legacy {{ using third::f; }}");
+    let (using_f, using_e) = ("using third::f;", "using enum E;");
+    for (first, inner, using, test, expected) in [
+        (third(1), third(2), using_f, "f(1) == 1", "outer::third"),
+        (third(1), String::new(), using_f, "f(1) == 1", "None"),
+        (e(1), e(2), using_e, "int(A) == 1", "outer::E"),
+        (e(1), String::new(), using_e, "int(A) == 1", "None"),
+    ] {
+        let world = format!("{first}\nnamespace outer {{ {inner} }}");
+        let pre = format!("{world}\nnamespace legacy {{ {using} }}");
         for compat in [19, 22] {
             let (answer, clean) = front_end(&path, &pre, compat, |fe| {
                 let ast = fe.ast;
@@ -1491,10 +1665,10 @@ fn a_name_around_a_new_destination_captures_the_qualifier() {
                 }
             });
             assert!(clean);
-            assert_eq!(answer.unwrap(), if collides { "outer::third" } else { "None" });
+            assert_eq!(answer.unwrap(), expected);
         }
-        let moved = outer("namespace acme { using third::f; static_assert(f(1) == 1); }");
-        assert_eq!(compiles(&path, &format!("{world}\n{moved}")), !collides);
+        let moved = format!("namespace outer::acme {{ {using} static_assert({test}); }}");
+        assert_eq!(compiles(&path, &format!("{world}\n{moved}")), expected == "None");
     }
 }
 
