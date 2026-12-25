@@ -5665,10 +5665,10 @@ here because the GCC cases reaching them are template tests:
   ambiguous. A conflict of a target with another declaration of the block is
   checked again. The unresolved target of a `using_if_exists` that names
   nothing is made anew, a declaration of the instantiation. The debug
-  information names one target, the first declared in an instantiation and
-  the last declared in a function that is no template; every further
-  instantiation the declaration goes through (a generic lambda in an
-  instantiated function) reverses the choice (codegen.md §5.1). The name
+  information names one target: the last declared, or, when all are of one
+  namespace, the first declared in an instantiated function; every further
+  function instantiation the declaration goes through (a generic lambda in
+  an instantiated function) reverses the choice (codegen.md §5.1). The name
   is looked up in the instantiation when the qualifier is dependent, when it
   names a local class or enumeration of the pattern (its members are the
   instantiation's own), and when a module's declaration image could not

@@ -1,9 +1,9 @@
 // [namespace.udecl], [basic.scope.scope]: the target of a `using_if_exists`
-// that names nothing conflicts with every other declaration of its scope, in
-// either order, at namespace scope, in a function and in a template, where
-// the definition is diagnosed and the instantiation, after a declaration of
-// the name, is not again. Repeating the using-declaration is no conflict, nor is a
-// namespace alias before it, as in clang (WP-6501).
+// that names nothing conflicts with a variable, function, class or typedef of
+// its scope, in either order, at namespace scope, in a function and in a
+// template, where the definition is diagnosed and the instantiation is not
+// again. Repeating it is no conflict, nor is a namespace alias before it, as
+// in clang; the other exceptions are in spec/sema.md (WP-6501).
 //@ expect: compile-fail
 //@ strict-diags
 //@ diag: 45:7 error "declaration conflicts with target of using declaration already in scope"

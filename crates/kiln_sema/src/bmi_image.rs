@@ -9222,10 +9222,20 @@ mod tests {
         img.decls[21].payload =
             Payload::Shadow { target: 6, using: NONE, hidden: NONE, named: NONE };
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
-        let corrupt: [Corrupt; 21] = [
+        let corrupt: [Corrupt; 24] = [
             ("using: another name of the function", |i| set(i, 18, 16)),
             ("using: itself", |i| set(i, 21, 16)),
             ("using: a later one", |i| set(i, 22, 16)),
+            ("using: a later one of the name", |i| {
+                // `using na::v;` again and its shadow.
+                i.decls[22].name = i.decls[20].name;
+                i.decls[22].payload = Payload::Using { steps: vec![NnsRec::Ns(0)] };
+                i.decls[23].name = i.decls[20].name;
+                i.decls[23].payload =
+                    Payload::Shadow { target: 6, using: 22, hidden: NONE, named: 16 };
+                assert_eq!(decode(&encode(i)).as_ref(), Ok(&*i));
+                set(i, 22, 16);
+            }),
             ("using: another function's", |i| {
                 i.decls[25].payload =
                     Payload::Shadow { target: 2, using: 18, hidden: NONE, named: NONE };
@@ -9247,6 +9257,22 @@ mod tests {
             ("named: another name", |i| set(i, 20, 11)),
             ("named: itself", |i| set(i, 20, 21)),
             ("named: a later one", |i| set(i, 20, 23)),
+            ("named: a later one of the name", |i| {
+                let again = i.decls[16].clone();
+                i.decls.push(again);
+                assert_eq!(decode(&encode(i)).as_ref(), Ok(&*i));
+                set(i, 20, 26);
+            }),
+            ("named: another function's of the name", |i| {
+                // The block-scope name's index is one of `names` too.
+                let at = i.decls[19].name as usize;
+                while i.names.len() <= at {
+                    i.names.push("f".to_owned());
+                }
+                assert_eq!(decode(&encode(i)).as_ref(), Ok(&*i));
+                i.decls[25].payload =
+                    Payload::Shadow { target: 2, using: 24, hidden: NONE, named: 19 };
+            }),
             ("named: another function's", |i| {
                 i.decls[25].payload =
                     Payload::Shadow { target: 2, using: 24, hidden: NONE, named: 19 };

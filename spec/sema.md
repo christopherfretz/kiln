@@ -6899,10 +6899,23 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
   clang's `CheckUsingShadowDecl`. Two distinct entities of one name in
   one scope:
   - the unresolved target of a `using_if_exists` that names nothing
-    conflicts with every other declaration of the scope, in either order,
-    a class or enumeration included, but not with another unresolved one
-    nor with a namespace or namespace alias, which clang's lookup for a
-    using-declaration does not find (WP-6501);
+    conflicts with another declaration of its name in the scope, in either
+    order, a class or enumeration included (WP-6501), except:
+    - another unresolved target;
+    - a namespace or namespace alias declared before the
+      using-declaration, which clang's lookup for a using-declaration does
+      not find; a namespace declared after it is a redefinition;
+    - a class that only a friend declaration of a local class names before
+      the using-declaration: it binds no name ([class.friend]/11). clang
+      accepts that in a nested block or a lambda and refuses it in the
+      outermost block of a function; at namespace scope it refuses the
+      same with a class at that scope;
+    - declarations after the using-declaration that clang refuses and kiln
+      still accepts (WP-6631): a namespace alias, a structured binding, an
+      elaborated type specifier that declares the class
+      (`struct later *p;`), an enumerator of an unscoped enumeration at
+      namespace scope, and a class that a friend declaration of a local
+      class names first, also when the block then declares it;
   - a dependent using-declarator (`using A::f;` in a template whose `A` is
     a dependent base) conflicts with nothing: `using A::f; using P::f;` is
     valid in the definition and checked in each instantiation (WP-811);

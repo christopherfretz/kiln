@@ -8,8 +8,8 @@
 //! shadows of every using-declaration, and with `-g` the debug information
 //! names one target of each block-scope one, as clang 22 and clang 19 do:
 //! the most recently declared in a function that is no template, the first
-//! declared in an instantiation, and the other end again for each further
-//! instantiation the declaration went through (spec/sema-templates.md §5.5).
+//! declared in an instantiated function, and the other end again for each
+//! further one the declaration went through (spec/sema-templates.md §5.5).
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -327,6 +327,10 @@ fn debug_info_names_the_target_clang_names() {
         ("template <class U> int mt(U t) { using d::g; return g(t); }", "first"),
         ("struct N { int n(T t) { using d::g; return g(t); } }; int e(T); };", "first"),
         ("template <> int S<int>::e(int t) { using d::g; return g(t); }", "last"),
+        (
+            "template <class T> struct X { template <class U> int m(U) { return 0; } template <> int m(int t) { using d::g; return g(t); } };",
+            "first",
+        ),
     ];
     let mut text = "namespace d { int g(int); int g(char *); }\n".to_owned();
     for (f, _) in FORMS {
@@ -334,7 +338,7 @@ fn debug_info_names_the_target_clang_names() {
         text += "\n";
     }
     text += "namespace d { int g(long); }\n\
-             int use() { S<int> s; return plain(1) + once(1) + once(1L) + lambda(1) + generic(1) + twice(1) + thrice(1) + local(1) + in_generic(1) + in_local(1) + s.m(1) + s.mt(1) + S<int>::N().n(1) + s.e(1); }\n";
+             int use() { S<int> s; return plain(1) + once(1) + once(1L) + lambda(1) + generic(1) + twice(1) + thrice(1) + local(1) + in_generic(1) + in_local(1) + s.m(1) + s.mt(1) + S<int>::N().n(1) + s.e(1) + X<int>().m(1); }\n";
     let d = scratch("block-using-entity");
     std::fs::write(d.join("u.cpp"), text).unwrap();
     for level in LEVELS {
@@ -357,6 +361,55 @@ fn debug_info_names_the_target_clang_names() {
         }
         for ((form, want), got) in FORMS.iter().zip(got) {
             assert_eq!(got, [*want], "{level}: {form}");
+        }
+    }
+}
+
+/// Targets of several namespaces are not in the order of declaration in
+/// clang's list, and the most recently declared one is named, however often
+/// the function is instantiated: what clang names in these functions. So it
+/// is in a generic lambda in the instantiation of a class or a variable,
+/// here with targets of one namespace.
+#[test]
+fn debug_info_names_the_last_declared_of_several_namespaces() {
+    const IN: &str =
+        "namespace q { int g(int); int g(char *); } namespace r { int g(short, int); }\n";
+    const GENERIC: &str = "int f(int t0) { return [](auto t) { using d::g; return g(t); }(t0); }";
+    let directives = "namespace d { using namespace q; using namespace r; }";
+    let declarations = "namespace d { using r::g; using q::g; }";
+    let own = "namespace d { int g(int); int g(char *); }";
+    let cases = [
+        (directives, GENERIC, "_ZN1r1gEsi"),
+        (declarations, GENERIC, "_ZN1r1gEsi"),
+        (
+            directives,
+            "template <class T> int f(T t) { using d::g; return g(t); } template int f(int);",
+            "_ZN1r1gEsi",
+        ),
+        (
+            own,
+            "template <class T> struct S { int v = [](auto t) { using d::g; return g(t); }(1); }; int f() { return S<int>().v; }",
+            "_ZN1d1gEPc",
+        ),
+        (
+            own,
+            "template <class T> int v = [](auto t) { using d::g; return g(t); }(1); int f() { return v<int>; }",
+            "_ZN1d1gEPc",
+        ),
+    ];
+    let d = scratch("block-using-namespaces");
+    for (names, function, want) in cases {
+        std::fs::write(d.join("u.cpp"), format!("{IN}{names}\n{function}\n")).unwrap();
+        for level in LEVELS {
+            ok(&d, &[level, "-g", "-S", "-emit-llvm", "u.cpp", "-o", "u.ll"]);
+            let ir = std::fs::read_to_string(d.join("u.ll")).unwrap();
+            let entities = ir.lines().filter(|l| l.contains("!DIImportedEntity("));
+            let got: Vec<String> = entities
+                .filter(|l| !node(&ir, l, "scope: ").contains("Namespace("))
+                .filter(|l| !node(&ir, l, "scope: ").contains("!DICompileUnit("))
+                .map(|l| field(node(&ir, l, "entity: "), "linkageName: "))
+                .collect();
+            assert_eq!(got, [want], "{level}: {names} {function}");
         }
     }
 }

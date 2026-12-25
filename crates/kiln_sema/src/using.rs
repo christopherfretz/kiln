@@ -1215,11 +1215,14 @@ impl Sema<'_, '_> {
         // with anything but another one (clang `CheckUsingShadowDecl`,
         // `checkUsingShadowRedecl`; WP-6501). clang's lookup for a
         // using-declaration does not find a namespace or an alias of one
-        // (`LookupUsingDeclName`).
+        // (`LookupUsingDeclName`). A class that only a friend declaration
+        // in a local class names has no name in the block
+        // ([class.friend]/11).
         let missing = |k| k == DeclKind::UnresolvedUsingIfExists;
         let namespace = |k| matches!(k, DeclKind::Namespace | DeclKind::NamespaceAlias);
         if missing(ka) || missing(kb) {
-            return ka != kb && !namespace(ka) && !namespace(kb);
+            let unnamed = |d, k| namespace(k) || self.is_hidden_local_friend(d);
+            return ka != kb && !unnamed(a, ka) && !unnamed(b, kb);
         }
         let typedef = |k| matches!(k, DeclKind::Typedef | DeclKind::TypeAlias);
         if is_tag_kind(ka) || is_tag_kind(kb) {

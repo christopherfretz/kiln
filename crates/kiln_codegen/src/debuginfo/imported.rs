@@ -136,7 +136,7 @@ impl Cg<'_> {
         let mut targets: Vec<DeclId> =
             self.using_shadows(d).map(|s| self.shadow_target(s)).collect();
         targets.sort_by_key(|&t| std::cmp::Reverse(ast.first(t)));
-        if local && self.using_order_reversed(d) {
+        if local && self.one_namespace(&targets) && self.using_order_reversed(d) {
             targets.reverse();
         }
         let Some(t) = targets.into_iter().find(|&t| !self.undeduced_at(t, d, local)) else {
@@ -166,6 +166,18 @@ impl Cg<'_> {
         }
     }
 
+    /// Whether `targets` are declared in one namespace. Those of several,
+    /// found through using-directives or other using-declarations, are in
+    /// clang's list as its lookup found them, which need not be the order
+    /// of declaration: the most recently declared is named then, however
+    /// often the body was instantiated (WP-6501).
+    fn one_namespace(&self, targets: &[DeclId]) -> bool {
+        let ast = self.ast;
+        let mut all = targets.iter().map(|&t| ast.decls.get(t).ctx().map(|c| ast.first(c)));
+        let first = all.next();
+        all.all(|c| Some(c) == first)
+    }
+
     /// Whether clang has the shadows of block-scope using-declaration `d`
     /// the other way round, the first declared entity first (WP-6501).
     /// clang keeps the list with the newest shadow in front, and an
@@ -177,14 +189,21 @@ impl Cg<'_> {
     /// generic lambda is instantiated once more, from the body the enclosing
     /// function's instantiation made: the last target again for a generic
     /// lambda in a function template specialization, the first for a generic
-    /// lambda in that one.
+    /// lambda in that one. A lambda outside functions in the instantiation
+    /// of a class or variable (a default member initializer, the
+    /// initializer of a variable template) is instantiated with it, which
+    /// is not counted: its order is not reversed.
     fn using_order_reversed(&self, d: DeclId) -> bool {
         let ast = self.ast;
         let mut odd = false;
         let mut at = ast.decls.get(d).ctx();
         while let Some(f) = at {
+            let class = ast.decls.get(f).ctx();
             // The function a local class's (or closure type's) member is in.
-            let outer = ast.decls.get(f).ctx().and_then(|c| self.enclosing_fn(c));
+            let outer = class.and_then(|c| self.enclosing_fn(c));
+            if outer.is_none() && class.is_some_and(|c| self.closure_of_instantiation(c)) {
+                return false;
+            }
             odd ^= match (ast.spec_info(f), ast.member_spec_info(f)) {
                 (Some((_, s)), _) => {
                     s.kind != SpecKind::ExplicitSpecialization
@@ -198,6 +217,20 @@ impl Cg<'_> {
             at = outer;
         }
         odd
+    }
+
+    /// Whether `c` is the closure type of a lambda in a specialization of a
+    /// class or variable template, outside functions.
+    fn closure_of_instantiation(&self, c: DeclId) -> bool {
+        let ast = self.ast;
+        let mut at = ast.closure_owner(c);
+        while let Some(x) = at {
+            if ast.spec_info(x).is_some() {
+                return true;
+            }
+            at = ast.closure_owner(x).or_else(|| ast.decls.get(x).ctx());
+        }
+        false
     }
 
     /// The innermost function around the class `c`, if it is a local one.
