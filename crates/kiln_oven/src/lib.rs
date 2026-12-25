@@ -66,6 +66,7 @@ use std::time::Instant;
 
 pub use kiln_ast::class::{Subobject, SubobjectId};
 use kiln_ast::consts::ConstStore;
+use kiln_ast::expr::{ExprKind, StorageDuration};
 use kiln_ast::types::RecordLayout;
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
 use kiln_diag::Diag;
@@ -219,6 +220,44 @@ impl FoldValue {
     pub const fn strict_value(self) -> Option<ConstValueId> {
         if self.flags.is_empty() { Some(self.value) } else { None }
     }
+}
+
+/// The static and thread storage temporaries that initializer `init` of
+/// variable `var` extends, with their initializers, inner ones first: those
+/// [`Oven::fold_temporaries`] gives a value.
+fn unvalued_temporaries(ast: &Ast, init: ExprId, var: DeclId) -> Vec<(DeclId, ExprId)> {
+    let mut out = Vec::new();
+    let mut work = vec![init];
+    while let Some(e) = work.pop() {
+        match ast.exprs.get(e).kind() {
+            ExprKind::LambdaExpr | ExprKind::StmtExpr | ExprKind::RequiresExpr => continue,
+            // An argument rebuilt for this use has temporaries of its own.
+            ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => {
+                work.extend(ast.exprs.default_arg_rewritten(e));
+                continue;
+            }
+            ExprKind::MaterializeTemporaryExpr => {
+                let x = ast.exprs.operand(e);
+                if let Some(t) = ast.exprs.lifetime_extended_temporary(e)
+                    && let Some(l) = ast.decls.lifetime_extended(t)
+                    && l.value.is_none()
+                    && ast.first(l.extending) == ast.first(var)
+                    && matches!(
+                        ast.exprs.temporary_storage(e),
+                        StorageDuration::Static | StorageDuration::Thread
+                    )
+                    && !ast.needs_destruction(ast.exprs.get(x).ty())
+                    && value::holding_object(ast, t).is_none()
+                {
+                    out.push((t, x));
+                }
+            }
+            _ => {}
+        }
+        ast.exprs.children_into(e, &ast.lists, &mut work);
+    }
+    out.reverse();
+    out
 }
 
 /// Applies `policy` to a completed silent fold result and its reliance flags.
@@ -1546,7 +1585,6 @@ impl Oven {
     /// single-arg `CXXConstructExpr` / `CXXTemporaryObjectExpr`; WP-3772).
     #[inline]
     pub(crate) fn eval_rejected_expr_arg(&mut self, ast: &Ast, mut cur: ExprId) -> u8 {
-        use kiln_ast::expr::ExprKind;
         if !ast.has_eval_rejected() {
             return 0;
         }
@@ -2363,6 +2401,46 @@ impl Oven {
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = modes;
         (self.fold_notes, self.fold_elements) = kinds;
         v.filter(|v| automatic_referent(bridge.ast(), v.value).is_none())
+    }
+
+    /// Folds the temporaries without a value that initializer `e` of static or
+    /// thread storage variable `var` extends ([class.temporary]/6), where the
+    /// variable is emitted. The variable may still be initialized dynamically:
+    /// clang folds each temporary's own initializer (`CodeGenModule::
+    /// GetAddrOfGlobalTemporary`), and its start then does not store the value
+    /// (WP-5804). One that needs destruction is left to the start, as is a
+    /// structured binding's own object (CWG 3135). Silent; not recorded.
+    pub fn fold_temporaries(&mut self, bridge: &mut dyn SemaBridge, e: ExprId, var: DeclId) {
+        let temps = unvalued_temporaries(bridge.ast(), e, var);
+        if temps.is_empty() {
+            return;
+        }
+        // All at once first: a temporary's value can name another's.
+        if self.has_unverified_vars && self.ctx_depth == 0 {
+            let base = self.nested_frame_base();
+            self.verify_unchecked_vars(bridge, base);
+        }
+        let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int);
+        (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
+        let checking = std::mem::replace(&mut self.checking_next, true);
+        let lax = (self.run.lax, self.mem.lax);
+        (self.run.lax, self.mem.lax) = (true, true);
+        let host = self.host_enter(HostMode::Silent);
+        let mark = self.trial_mark();
+        if self.eval_ctx(bridge, e, Some(var), true, false, false).0.is_err() {
+            self.reclaim_failed(mark);
+        }
+        self.host_leave(host);
+        (self.run.lax, self.mem.lax) = lax;
+        self.checking_next = checking;
+        (self.fold_float_ub, self.fold_leaks, self.addr_int) = modes;
+        for (t, x) in temps {
+            if bridge.ast().decls.lifetime_extended(t).is_some_and(|l| l.value.is_none())
+                && let Some(v) = self.fold_static(bridge, x, None)
+            {
+                bridge.set_temporary_value(t, v.value);
+            }
+        }
     }
 
     /// The verdict on automatic variable `var` at its declaration, whose

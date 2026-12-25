@@ -442,6 +442,11 @@ fn fold_var_init(
     e: ExprId,
     var: DeclId,
 ) -> (Option<ConstValueId>, bool) {
+    // The storage waits for this place, so its temporaries do too.
+    let noted = b.ast.decls.var(var).is_some_and(|v| v.spec.is_init_noted());
+    if noted && !kiln_abi::mangle::is_internal_symbol(b.ast, var) {
+        oven.fold_temporaries(b, e, var);
+    }
     // The fact sema recorded (spec/ast.md §25): it decides, so code
     // generation and the fact agree by construction.
     match recorded_init(b.ast, var) {
@@ -477,7 +482,6 @@ fn fold_var_init(
     }
     // The storage of a variable that other object files can define too waits
     // for the fold here, though no read has a value (WP-5804).
-    let noted = b.ast.decls.var(var).is_some_and(|v| v.spec.is_init_noted());
     if !noted && b.ast.is_init_final(var) {
         return (None, false);
     }

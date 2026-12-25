@@ -30028,6 +30028,16 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     it starts. One with a non-trivial destructor has a guard that is 0, since
     its destructor is still to be registered, and its start stores the value
     too, also over kiln's own data.
+  - *The temporaries it extends* (`Oven::fold_temporaries`). `_ZGR1m_` of
+    `inline const int &m = v + 1;` is a shared variable of its own. When `m` is
+    started, clang folds the temporary's initializer where it emits `m`
+    (`CodeGenModule::GetAddrOfGlobalTemporary`): the value is its data and the
+    start only binds the reference. So kiln folds the temporaries of a shared
+    variable there too, whatever the variable's own verdict: at the end of the
+    outermost block or of the unit; at the declaration or instantiation nothing
+    changes. The start does not store such a value: the data can be read-only
+    (`const double &m = v + 1;`). A temporary with a non-trivial destructor has
+    no value; the start builds it.
   - *The fact* (§25.2) is that of the storage: *early static* where the
     second fold gave a value, else *dynamic*; never *constant*.
   - *The bits.* `is_init_final` (24) says that every read fails;

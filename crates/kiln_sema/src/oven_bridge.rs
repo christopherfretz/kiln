@@ -1106,6 +1106,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_fallback(b, e, var))
     }
 
+    /// [`Oven::fold_temporaries`].
+    pub(crate) fn fold_temporaries(&mut self, e: ExprId, var: DeclId) {
+        if self.eval_stack_ok(e) {
+            self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_temporaries(b, e, var));
+        }
+    }
+
     /// [`Oven::automatic_init_folds`].
     pub(crate) fn automatic_init_folds(
         &mut self,

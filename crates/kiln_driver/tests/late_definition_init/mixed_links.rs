@@ -542,16 +542,45 @@ const DESTRUCTOR_KINDS: [(&str, &str, &str); 5] = [
     ("thread_local", "inline thread_local const P m = P(v + 1);", "m.n"),
 ];
 
-/// Both tables of the shared library test, the second in a namespace and at
-/// file scope.
+/// The references and members of the shared library test that refer to a
+/// temporary, a variable of its own (`_ZGR1m_`). clang has the value as its
+/// data and only binds the reference when it starts, so kiln's data has it too.
+/// It can be read-only (`double`, `list`), so kiln's start does not store it.
+const TEMPORARY_KINDS: [(&str, &str, &str); 11] = [
+    ("inline", "inline const int &m = v + 1;", "m"),
+    ("member", "struct C { static inline const int &m = v + 1; };", "C::m"),
+    ("template", "template <class T> const int &m = v + 1;", "m<int>"),
+    (
+        "template_member",
+        "template <class T> struct C { static const int &m; };\n\
+         template <class T> const int &C<T>::m = v + 1;",
+        "C<int>::m",
+    ),
+    ("double", "inline const double &m = v + 1;", "m"),
+    (
+        "class",
+        "struct S { int n; constexpr S(int x) : n(x) {} }; inline const S &m = S(v + 1);",
+        "m.n",
+    ),
+    ("list", "struct S { int n; }; inline const S &m = {v + 1};", "m.n"),
+    ("nested", "struct R { const int &r; }; inline const R &m = {v + 1};", "m.r"),
+    ("object", "struct R { const int &r; }; inline R m = {v + 1};", "m.r"),
+    ("rvalue", "inline int &&m = v + 1;", "m"),
+    ("array", "typedef const int A[2]; inline A &m = {v + 1, 2};", "m[0]"),
+];
+
+/// The tables of the shared library test, all but the first in a namespace and
+/// at file scope.
 fn library_kinds() -> Vec<[String; 3]> {
     const P: &str = "struct P { int n; constexpr P(int x) : n(x) {} ~P() {} };\n";
     let mut kinds: Vec<_> = LIBRARY_KINDS.map(|(a, b, c)| [a, b, c].map(String::from)).into();
-    for (name, form, read) in DESTRUCTOR_KINDS {
+    let destructor = DESTRUCTOR_KINDS.map(|k| ("destructor", P, k));
+    let temporary = TEMPORARY_KINDS.map(|k| ("temporary", "", k));
+    for (table, class, (name, form, read)) in destructor.into_iter().chain(temporary) {
         let form = format!("{form} int Q() {{ return {read} + 1; }}");
-        kinds.push([format!("destructor_file_{name}"), format!("{P}{form}"), read.into()]);
-        let form = format!("{P}namespace N {{\n{V}{form}{V4}\n}}");
-        kinds.push([format!("destructor_namespace_{name}"), form, format!("N::{read}")]);
+        kinds.push([format!("{table}_file_{name}"), format!("{class}{form}"), read.into()]);
+        let form = format!("{class}namespace N {{\n{V}{form}{V4}\n}}");
+        kinds.push([format!("{table}_namespace_{name}"), form, format!("N::{read}")]);
     }
     kinds
 }

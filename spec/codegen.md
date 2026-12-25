@@ -4933,7 +4933,10 @@ Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
   with static storage becomes `_ZGR<var>_` (`let_global`): constant when
   the Oven folded it (the fold bridge now records
   `set_temporary_value`), else initialized in the variable's init
-  function with its destructor registered via `__cxa_atexit`.
+  function with its destructor registered via `__cxa_atexit`. The
+  temporary of a shared variable that is started is folded on its own
+  where the variable is emitted, and then not stored (spec/ast.md §25.1,
+  WP-5804).
 - **`constant` temporaries (WP-117, WP-204).** A `_ZGR` temporary is
   `constant` exactly as in clang's `GetAddrOfGlobalTemporary`: it has a
   constant initializer, and its *materialized type* is `const`, has no

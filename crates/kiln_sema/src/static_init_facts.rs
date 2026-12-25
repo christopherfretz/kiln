@@ -50,8 +50,8 @@ pub(crate) struct OpenNamespaces {
     /// blocks.
     blocks: u32,
     /// The variables declared in them, defined by other object files too,
-    /// whose storage is folded at the end of the outermost one (spec/ast.md
-    /// §25.1, WP-5584).
+    /// whose storage, or only the temporaries they extend, is folded at the end
+    /// of the outermost one (spec/ast.md §25.1, WP-5584).
     unemitted: Vec<DeclId>,
     /// Where the instantiated definitions are first needed.
     pub(crate) needs: crate::static_init_mark::Needs,
@@ -216,6 +216,16 @@ impl Sema<'_, '_> {
         let emission = self.emission(v, e, ty);
         let here = emission == Emission::Declaration
             || emission == Emission::BlockEnd && self.vis_namespaces.blocks == 0;
+        // Only the failed evaluation is that of the declaration: the variable,
+        // and with it the temporaries it extends, is emitted at the block's end.
+        if emission == Emission::Declaration
+            && self.vis_namespaces.blocks != 0
+            && !self.is_local_var(v)
+            && !self.is_instantiated_var(v)
+            && self.shared_storage(v)
+        {
+            self.vis_namespaces.unemitted.push(v);
+        }
         if self.ast.types.is_reference(ty) {
             // A read evaluates the initializer again: the value is not kept.
             let folds = self.folds_reference(e, v);
@@ -353,8 +363,11 @@ impl Sema<'_, '_> {
         }
         for v in std::mem::take(&mut self.vis_namespaces.unemitted) {
             let Some(e) = self.ast.decls.var(v).and_then(|d| d.init) else { continue };
-            let value = self.fold_static_fallback(e, v);
-            self.ast.decls.set_storage_fold(v, value.map(|c| c.value));
+            if self.folds_noted(v) {
+                let value = self.fold_static_fallback(e, v);
+                self.ast.decls.set_storage_fold(v, value.map(|c| c.value));
+            }
+            self.fold_temporaries(e, v);
         }
     }
 
