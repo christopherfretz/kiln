@@ -368,8 +368,10 @@ clang's `CodeGenModule` pipeline:
    explicit specialization or instantiation keeps the place where it is
    written. Clang hands a variable over again at each use, and one whose
    initializer has no side effect then moves behind the later use; kiln hands
-   it over once (docs/status/deviations.md).
-   (tests/conformance/temp.inst/var-template-auto-{read,chain*,start-order,again,order}-run.cpp,
+   it over once (docs/status/deviations.md). A static data member that may be
+   constant (`static inline const auto &m`, a written type too) is not handed
+   over at a reference made in another variable's initializer.
+   (tests/conformance/temp.inst/var-template-auto-{read,chain*,start-order,again,member-template-read,order}-run.cpp,
    var-template-{deduced-class,unknown-bound}-read-run.cpp)
 
    Inside a top-level namespace, linkage specification or export block
