@@ -1327,6 +1327,9 @@ pub struct Sema<'a, 'sm> {
     /// The [`class::HeldPart`] being parsed and its context; while an atomic
     /// constraint is substituted, set for a function template's.
     pub(crate) held_part: Option<(HeldPart, DeclId)>,
+    /// The context of the innermost part being parsed that is formed once,
+    /// in the pattern ([`Sema::enter_formed_once`]).
+    pub(crate) formed_once: Option<DeclId>,
     /// The entity a failed initialization names in place of "a variable"
     /// (clang `InitializedEntity::EK_Temporary` "a value" for `T{x}`,
     /// `EK_New` "a new value"): a `sema_init_conversion_failed` select.
@@ -2084,6 +2087,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             replaying_access: false,
             requires_access_replay: None,
             held_part: None,
+            formed_once: None,
             init_entity: None,
             arith_warning: None,
             init_var: None,

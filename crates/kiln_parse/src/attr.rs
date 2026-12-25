@@ -1844,6 +1844,10 @@ impl Parser<'_, '_> {
     /// The arguments of attribute `name`, if any: `Some(args)`, or `None`
     /// after a syntax error.
     pub(crate) fn parse_attr_args(&mut self, name: Symbol) -> Option<Vec<AttrArg>> {
+        self.formed_once(|p| p.parse_attr_args_in(name))
+    }
+
+    fn parse_attr_args_in(&mut self, name: Symbol) -> Option<Vec<AttrArg>> {
         if self.s.records_written_refs()
             && self.at(Punct::LParen)
             && late_tsa_attr(self.s.ast.symbols().as_str(name))
@@ -2202,7 +2206,7 @@ impl Parser<'_, '_> {
         let arg = if self.is_cxx_type_id_at(self.pos(), TypeIdContext::InParens).0 {
             self.parse_type_id().map(AttrArg::Type)
         } else {
-            self.parse_constant_expr().map(AttrArg::Expr)
+            self.formed_once(Self::parse_constant_expr).map(AttrArg::Expr)
         };
         // `alignas(Ts...)` ([dcl.align]/1, [temp.variadic]/5).
         let ellipsis = self.eat(Punct::Ellipsis);

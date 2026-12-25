@@ -252,8 +252,11 @@ impl Substituter<'_, '_, '_> {
                 at,
                 rbrace,
             );
-            if pending {
+            if pending && (dependent || self.sema.requires_value_pending(rq.body)) {
                 self.sema.ast.exprs.mark_value_dependent(x);
+            } else if pending {
+                let _ = self.sema.ast.exprs.set_satisfied(x, true);
+                self.sema.ast.exprs.mark_instantiation_dependent(x);
             }
             return Ok(x);
         }

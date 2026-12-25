@@ -188,6 +188,15 @@ impl Parser<'_, '_> {
         Some(self.s.act_on_throw(operand, loc))
     }
 
+    /// `f`, for a part that is formed once, in the pattern
+    /// ([`kiln_sema::Sema::enter_formed_once`]).
+    pub(crate) fn formed_once<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.s.enter_formed_once();
+        let r = f(self);
+        self.s.exit_formed_once(saved);
+        r
+    }
+
     /// constant-expression ([expr.const]): a conditional-expression,
     /// manifestly constant-evaluated (an immediate function context,
     /// [expr.const]/16).

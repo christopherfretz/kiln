@@ -227,9 +227,11 @@ pub struct AccessCheck {
 /// the enclosing class or function (spec/sema-templates.md §4.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldPart {
-    /// A requires-clause or the arguments of a type-constraint: checked
-    /// where the constraint is.
+    /// A requires-clause: checked where the constraint is.
     Constraint,
+    /// The arguments of the type-constraint of a variable's or return
+    /// type's placeholder: checked with the declaration.
+    Placeholder,
     /// A part of a member the class's instantiation does not form: a
     /// function parameter, a template parameter, a member alias template's
     /// type, a scoped enumeration's enumerator.
@@ -241,6 +243,11 @@ pub enum HeldPart {
         /// In a constraint.
         constraint: bool,
     },
+    /// An atomic constraint being substituted whose requires-expressions
+    /// are not checked again: a class partial specialization's, that of a
+    /// member defined outside its class, and at level 22 a function
+    /// template's ([`Sema::enter_atom`]).
+    Unchecked,
 }
 
 /// Whether the current full-expression needs an `ExprWithCleanups`

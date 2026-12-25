@@ -430,7 +430,7 @@ impl Parser<'_, '_> {
                     self.parse_expression().or_else(|| fail(d))
                 }
             } else {
-                self.parse_constant_expr().or_else(|| fail(d))
+                self.formed_once(Self::parse_constant_expr).or_else(|| fail(d))
             };
             if d.invalid {
                 self.skip_until(&[Punct::RSquare], true, false);

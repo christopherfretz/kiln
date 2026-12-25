@@ -2054,7 +2054,8 @@ impl Parser<'_, '_> {
             self.emit(d);
             return;
         };
-        let Some(e) = self.with_greater_op(true, Self::parse_constant_expr) else {
+        let width = |p: &mut Self| p.with_greater_op(true, Self::parse_constant_expr);
+        let Some(e) = self.formed_once(width) else {
             self.skip_until(&[Punct::RParen], false, true);
             return;
         };
@@ -4959,7 +4960,7 @@ impl Parser<'_, '_> {
                 if !self.at(Punct::RSquare) {
                     // An array bound is manifestly constant-evaluated.
                     self.s.enter_constant_evaluated();
-                    size = self.parse_assignment_expr();
+                    size = self.formed_once(Self::parse_assignment_expr);
                     self.s.exit_constant_evaluated(size);
                     if size.is_none() {
                         d.invalid = true;
@@ -7600,7 +7601,7 @@ impl Parser<'_, '_> {
                 && (!designator.is_empty() || self.array_designator_start())
             {
                 let l = self.bump().span.lo;
-                let Some(e) = self.parse_constant_expr() else {
+                let Some(e) = self.formed_once(Self::parse_constant_expr) else {
                     self.skip_until(&[Punct::RBrace], false, true);
                     return Err(());
                 };
@@ -7608,7 +7609,7 @@ impl Parser<'_, '_> {
                 let range = if let Some(ellipsis) = self.eat(Punct::Ellipsis) {
                     let d = self.s.diag(DiagId::sema_gnu_array_range, ellipsis);
                     self.emit(d);
-                    let Some(last) = self.parse_constant_expr() else {
+                    let Some(last) = self.formed_once(Self::parse_constant_expr) else {
                         self.skip_until(&[Punct::RBrace], false, true);
                         return Err(());
                     };

@@ -1253,23 +1253,44 @@ impl Sema<'_, '_> {
         self.held_part = saved;
     }
 
-    /// The [`HeldPart`] being parsed that a selection deferred to entity
-    /// `key` belongs to, if it is not in a body within the part with an
-    /// instantiation of its own.
-    fn held_part_of(&mut self, key: DeclId) -> Option<HeldPart> {
-        let (part, at) = self.held_part?;
+    /// Opens a part that is formed once, in the pattern, and not in each
+    /// instantiation, unless it is dependent: a template argument, a
+    /// template parameter's default argument, an array bound, an
+    /// alignment, an attribute's argument, a designator, the width of a
+    /// `_BitInt`. A requires-expression in it keeps the pattern's answer
+    /// for the constructors and destructors it selects
+    /// (spec/sema-templates.md §4.8).
+    pub fn enter_formed_once(&mut self) -> Option<DeclId> {
+        let at = self.access_start();
+        self.formed_once.replace(at)
+    }
+
+    /// Closes the part [`Sema::enter_formed_once`] opened.
+    pub fn exit_formed_once(&mut self, saved: Option<DeclId>) {
+        self.formed_once = saved;
+    }
+
+    /// The [`HeldPart`] being parsed that check `c`, deferred to entity
+    /// `key`, belongs to: only for a selection, and not in a body within
+    /// the part with an instantiation of its own.
+    fn held_part_of(&mut self, c: &AccessCheck, key: Option<DeclId>) -> Option<HeldPart> {
+        let (part, at) = self.held_part.filter(|_| self.is_selection(c))?;
         let ec = self.effective_context_at(at);
-        (self.dependent_access_key(&ec) == Some(key)).then_some(part)
+        (self.dependent_access_key(&ec) == key).then_some(part)
     }
 
     /// The part of a cast that each instantiation builds again
-    /// ([`HeldPart::Rebuilt`]).
+    /// ([`HeldPart::Rebuilt`]); in a constraint it is the constraint's.
     pub(crate) fn enter_rebuilt_cast(&mut self) -> Option<(HeldPart, DeclId)> {
-        let constraint = matches!(
-            self.held_part,
-            Some((HeldPart::Constraint | HeldPart::Rebuilt { constraint: true }, _))
-        );
-        self.enter_held_part(HeldPart::Rebuilt { constraint })
+        let part = match self.held_part.map(|h| h.0) {
+            None | Some(HeldPart::Deferred) => HeldPart::Rebuilt { constraint: false },
+            Some(part) if self.requires_body_ctx().is_some() => part,
+            Some(HeldPart::Placeholder | HeldPart::Rebuilt { constraint: false }) => {
+                HeldPart::Rebuilt { constraint: false }
+            }
+            Some(_) => HeldPart::Rebuilt { constraint: true },
+        };
+        self.enter_held_part(part)
     }
 
     /// Holds the selections since `lo`, in the return type or declarator
@@ -1300,8 +1321,38 @@ impl Sema<'_, '_> {
         let sm = self.diags.sm();
         let range = sm.expansion_loc(lo)..=sm.expansion_loc(hi);
         let held = |c: &&AccessCheck| self.is_held(c) && range.contains(&sm.expansion_loc(c.loc));
-        let object = |c: &AccessCheck| AccessCheck { object_class: Some(c.naming_class), ..*c };
-        all.iter().filter(held).map(object).collect()
+        all.iter().filter(held).map(|&c| self.released(c)).collect()
+    }
+
+    /// Check `c` as it is run: a held one with the object class of any
+    /// other selection.
+    fn released(&self, c: AccessCheck) -> AccessCheck {
+        let object_class = if self.is_held(&c) { Some(c.naming_class) } else { c.object_class };
+        AccessCheck { object_class, ..c }
+    }
+
+    /// Enters an atomic constraint of `entity` for its substitution; the
+    /// result is for [`Sema::exit_held_part`]. The atoms of a concept are
+    /// those of the constraint that names it.
+    pub(crate) fn enter_atom(&mut self, entity: DeclId) -> Option<(HeldPart, DeclId)> {
+        let saved = self.held_part;
+        let pattern = self.inst.concepts.member_constraints.get(&entity).map_or(entity, |m| m.0);
+        let kind = self.kind_of(entity);
+        let function = self.constraint_access_unchecked(entity);
+        // A class's partial specialization, not a variable's.
+        let partial =
+            self.ast.partial_spec_info(entity).is_some() && self.ast.decls.record(entity).is_some();
+        // A member that is no template, defined outside its class.
+        let outside =
+            !function && kind.is_function() && self.ast.latest(pattern) != self.ast.first(pattern);
+        if partial || outside || function && self.diags.clang_compat() >= 22 {
+            self.enter_held_part(HeldPart::Unchecked);
+        } else if function {
+            self.enter_held_part(HeldPart::Constraint);
+        } else if kind != DeclKind::Concept {
+            self.held_part = None;
+        }
+        saved
     }
 
     /// Whether `entity` is a function template other than a lambda's: clang
@@ -1319,9 +1370,21 @@ impl Sema<'_, '_> {
     /// ([temp.constr.atomic]/3). For a function, a lambda, and a class,
     /// variable or alias template
     /// ([`Sema::constraint_access_unchecked`]).
-    pub(crate) fn replay_constraint_access(&mut self, entity: DeclId, e: ExprId) -> bool {
+    /// `concept_id`: `e` is one. At level 22 a function's or alias
+    /// template's is not checked, as clang 22 forms its arguments once.
+    pub(crate) fn replay_constraint_access(
+        &mut self,
+        entity: DeclId,
+        e: ExprId,
+        concept_id: bool,
+    ) -> bool {
         let pattern = self.inst.concepts.member_constraints.get(&entity).map_or(entity, |m| m.0);
         let kind = self.kind_of(pattern);
+        let once = kind == DeclKind::TypeAliasTemplate
+            || kind.is_function() && self.lambda_of_call_op(pattern).is_none();
+        if concept_id && once && self.diags.clang_compat() >= 22 {
+            return true;
+        }
         if kind == DeclKind::Concept
             || self.constraint_access_unchecked(entity)
             || self.ast.template_info(pattern).is_none() && !kind.is_function()
@@ -1347,18 +1410,47 @@ impl Sema<'_, '_> {
         if let Some(again) = self.requires_access_replay.as_mut() {
             *again = true;
         } else if let Some(body) = self.requires_body_ctx() {
-            self.dependent_access.entry(body).or_default().push(c);
+            let key = self.dependent_access_key(ec);
+            if self.is_selection(&c) && self.keeps_pattern_answer(body, key) {
+                return;
+            }
+            let part = self.held_part_of(&c, key);
+            let held = matches!(part, Some(HeldPart::Constraint | HeldPart::Unchecked));
+            self.push_deferred(body, c, held);
         } else if let Some(k) = self.dependent_access_key(ec) {
-            let part = if self.is_selection(&c) { self.held_part_of(k) } else { None };
-            let held = match part {
-                Some(HeldPart::Rebuilt { .. }) if !self.kind_of(k).is_function() => return,
-                Some(HeldPart::Constraint | HeldPart::Rebuilt { constraint: true }) => true,
-                Some(HeldPart::Deferred) => !self.kind_of(k).is_function(),
-                _ => false,
+            let function = self.kind_of(k).is_function();
+            let held = match self.held_part_of(&c, Some(k)) {
+                Some(HeldPart::Rebuilt { .. }) if !function => return,
+                Some(HeldPart::Deferred) => !function,
+                None | Some(HeldPart::Placeholder | HeldPart::Rebuilt { constraint: false }) => {
+                    false
+                }
+                Some(_) => true,
             };
-            let c = AccessCheck { object_class: c.object_class.filter(|_| !held), ..c };
-            self.dependent_access.entry(k).or_default().push(c);
+            self.push_deferred(k, c, held);
         }
+    }
+
+    /// Whether requires-expression body `body`, whose access key is `key`,
+    /// keeps the answer of the pattern for a selected constructor or
+    /// destructor: one in what the pattern forms once
+    /// ([`Sema::enter_formed_once`]) or in another requires-expression.
+    fn keeps_pattern_answer(&mut self, body: DeclId, key: Option<DeclId>) -> bool {
+        if let Some(at) = self.formed_once {
+            let ec = self.effective_context_at(at);
+            if self.dependent_access_key(&ec) == key {
+                return true;
+            }
+        }
+        let outer = self.ast.decls.get(body).ctx();
+        outer.is_some_and(|c| self.requires_body_of(c).is_some())
+    }
+
+    /// Records `c` for the instantiation of `key`, `held` or not
+    /// ([`Sema::is_held`]).
+    fn push_deferred(&mut self, key: DeclId, c: AccessCheck, held: bool) {
+        let c = AccessCheck { object_class: c.object_class.filter(|_| !held), ..c };
+        self.dependent_access.entry(key).or_default().push(c);
     }
 
     fn run_access_check(&mut self, c: AccessCheck) -> bool {
@@ -2032,7 +2124,12 @@ impl Sema<'_, '_> {
     /// requirements are being formed in the current context, if no
     /// function or class lies between them.
     fn requires_body_ctx(&self) -> Option<DeclId> {
-        let mut cur = Some(self.access_start());
+        self.requires_body_of(self.access_ctx.unwrap_or(self.ctx))
+    }
+
+    /// [`Sema::requires_body_ctx`] for context `start`.
+    fn requires_body_of(&self, start: DeclId) -> Option<DeclId> {
+        let mut cur = Some(start);
         for _ in 0..10_000 {
             let c = cur?;
             match self.kind_of(c) {
@@ -2056,6 +2153,13 @@ impl Sema<'_, '_> {
         self.dependent_access.contains_key(&body)
     }
 
+    /// [`Sema::requires_access_pending`] for a check other than one of a
+    /// selected constructor or destructor: the value is not known either.
+    pub(crate) fn requires_value_pending(&self, body: DeclId) -> bool {
+        let checks = self.dependent_access.get(&body);
+        checks.is_some_and(|v| v.iter().any(|c| !self.is_selection(c)))
+    }
+
     /// Re-runs, where a requires-expression with body `body` is
     /// substituted and evaluated, the access checks of its requirements
     /// that its pattern passed only speculatively ([expr.prim.req.general]/5,
@@ -2067,14 +2171,15 @@ impl Sema<'_, '_> {
         let Some(mut checks) = self.dependent_access.get(&body).cloned() else {
             return Some(true);
         };
-        // In a function template's constraint (clang 22; clang 19 checks).
-        if self.held_part.is_some() && self.diags.clang_compat() >= 22 {
-            checks.retain(|c| !self.is_selection(c));
+        // Those written in the constraint itself, not in what it uses.
+        if self.held_part.is_some_and(|h| h.0 == HeldPart::Unchecked) {
+            checks.retain(|c| !self.is_held(c));
         }
         let records = self.effective_context().records;
         let saved = self.requires_access_replay.replace(false);
         let mut ok = true;
-        for mut c in checks {
+        for c in checks {
+            let mut c = self.released(c);
             if let Some(o) = c.object_class {
                 c.object_class = Some(self.instantiated_record(o, &records).unwrap_or(o));
             }

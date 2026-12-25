@@ -581,8 +581,8 @@ Version 376 (WP-5579) adds the written qualifiers of pseudo-destructors
 (`pseudo_dtors`) to `WrittenRefsSection`, validated on restore
 (spec/ast.md §18.10.1, §18.11.1).
 
-Version 406 (WP-6009) adds `Sema::held_part`, a transient field that is
-not written; its name changes the schema hash.
+Version 406 (WP-6009) adds `Sema::held_part` and `Sema::formed_once`,
+transient fields that are not written; their names change the schema hash.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

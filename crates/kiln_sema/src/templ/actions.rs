@@ -2496,7 +2496,7 @@ impl Sema<'_, '_> {
         // not decide the value: it is evaluated in each instantiation,
         // where the check is redone ([`Sema::replay_requires_access`],
         // spec/sema-templates.md §4.8).
-        if self.requires_access_pending(body) {
+        if self.requires_value_pending(body) {
             self.ast.exprs.mark_value_dependent(e);
         }
         if !self.ast.exprs.get(e).deps().is_none() {
@@ -2515,6 +2515,12 @@ impl Sema<'_, '_> {
                 self.inst.concepts.expr_sat.insert(e, s);
             }
             self.stamp_requires_holder(e);
+        }
+        // Selected constructors and destructors: the pattern keeps the
+        // value (`int a[requires { C(1); } ? 4 : -1]` is formed once), but
+        // an instantiation that rebuilds the expression checks again.
+        if self.requires_access_pending(body) {
+            self.ast.exprs.mark_instantiation_dependent(e);
         }
         e
     }

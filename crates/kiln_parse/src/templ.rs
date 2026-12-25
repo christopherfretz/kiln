@@ -1294,11 +1294,10 @@ impl Parser<'_, '_> {
         let mut tid = None;
         if self.at(Punct::Less) {
             let cap = self.s.capture_template_id_from_class(NameClass::Concept(c), qual, None);
-            let held = full.then(|| self.s.enter_held_part(HeldPart::Constraint));
+            let part = if full { HeldPart::Constraint } else { HeldPart::Placeholder };
+            let held = self.s.enter_held_part(part);
             let list = self.parse_template_arg_list();
-            if let Some(h) = held {
-                self.s.exit_held_part(h);
-            }
+            self.s.exit_held_part(held);
             let (parsed_args, langle, rangle) = list?;
             tid = self.record_template_id(
                 cap,
@@ -1615,7 +1614,7 @@ impl Parser<'_, '_> {
             let e = if self.at(Punct::LBrace) {
                 self.parse_init_list().ok().map(|l| self.s.act_on_braced_template_arg(&l))
             } else {
-                self.with_greater_op(false, Self::parse_constant_expr)
+                self.formed_once(|p| p.with_greater_op(false, Self::parse_constant_expr))
             };
             self.s.set_parsing_nttp_default(saved_nttp);
             let def_hi = self.s.written_ref_len();
@@ -1664,8 +1663,9 @@ impl Parser<'_, '_> {
         // or expressions, not the base-specifier's class-name.
         let saved = self.s.set_entering_context(false);
         // Template arguments are a type's (spec/ast.md §18.12.8).
-        let r =
-            self.in_mangled_type(|p| p.without_base_type_name(Self::parse_template_arg_list_in));
+        let r = self.formed_once(|p| {
+            p.in_mangled_type(|p| p.without_base_type_name(Self::parse_template_arg_list_in))
+        });
         self.s.set_entering_context(saved);
         r
     }
