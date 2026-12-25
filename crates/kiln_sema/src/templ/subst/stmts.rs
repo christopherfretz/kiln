@@ -1076,8 +1076,12 @@ impl Substituter<'_, '_, '_> {
         // (a local one of the pattern), whose own members are the targets;
         // nothing is added to such a scope later, so looking them up there
         // finds the pattern's set. An `UnresolvedUsingValue` is looked up
-        // now.
-        let bound = self.sema.kind_of(d) == DeclKind::Using
+        // now, and so is a pattern read from a module's declaration image,
+        // which does not carry the targets of a block-scope
+        // using-declaration (spec/modules.md, "Block-scope using family").
+        let using = self.sema.kind_of(d) == DeclKind::Using;
+        let bound = using
+            && self.sema.ast.decls.using_shadow_list(d).is_some()
             && (nns == pnns
                 || matches!(
                     self.sema.kind_of(ctx),
@@ -1086,7 +1090,11 @@ impl Substituter<'_, '_, '_> {
         if bound {
             return Ok(Some(self.sema.instantiate_bound_using(using_loc, q, dname, loc, d)));
         }
-        let r = self.sema.act_on_using_declarator(using_loc, Some(q), dname, loc, false, None);
+        // A using-declaration whose lookup finds nothing survives in the
+        // pattern only with `using_if_exists`.
+        let if_exists = using
+            && self.sema.lookup_qualified_dn(ctx, dname, crate::lookup::LookupKind::All).is_empty();
+        let r = self.sema.act_on_using_declarator(using_loc, Some(q), dname, loc, if_exists, None);
         r.map(Some).ok_or(SubstFail)
     }
 
