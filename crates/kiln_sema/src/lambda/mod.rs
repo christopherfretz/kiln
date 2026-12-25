@@ -657,6 +657,16 @@ impl Sema<'_, '_> {
         inner.last().is_some_and(|l| !l.body_open && l.heads == self.templ.heads.len())
     }
 
+    /// Whether what follows the parameters of a generic lambda is being
+    /// parsed: its exception specification, trailing return type and
+    /// *requires-clause*. Clang is in the call operator there, a template.
+    pub(crate) fn in_generic_lambda_signature(&self) -> bool {
+        let inner = self.lambdas.get(self.lambda_base..).unwrap_or_default();
+        inner
+            .last()
+            .is_some_and(|l| !l.body_open && l.post_params && l.heads < self.templ.heads.len())
+    }
+
     /// `<` after the *lambda-introducer*: opens the lambda's
     /// *template-parameter-list* ([expr.prim.lambda.general]/1), a head
     /// one level deeper than the enclosing ones. Closed with the lambda.

@@ -102,8 +102,10 @@ impl Sema<'_, '_> {
                             || self.ast.instantiated_from(v).is_some())
                     {
                         let loc = self.eloc(x);
-                        if !in_template || !self.record_template_arg_use(v, loc) {
+                        if !in_template {
                             self.odr_use_var_named_before(v, loc);
+                        } else if !self.record_template_arg_use(v, loc) {
+                            self.odr_use_var_in_template_decl(v, loc);
                         }
                     }
                 }
@@ -255,7 +257,7 @@ impl Sema<'_, '_> {
         let key = self.ast.first(def);
         let Some(uses) = self.inst.template_arg_uses.get(&key).cloned() else { return };
         for (v, loc) in uses {
-            self.odr_use_var_named_before(v, loc);
+            self.odr_use_var_in_template_decl(v, loc);
         }
     }
 

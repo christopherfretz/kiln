@@ -2740,6 +2740,10 @@ impl Sema<'_, '_> {
             && !self.in_default_arg_uses();
         if odr {
             self.make_template_arg_uses_before(loc);
+            if self.in_generic_lambda_signature() {
+                self.odr_use_var_in_template_decl(v, loc);
+                return;
+            }
         }
         // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
         // operand written in the source (`decltype(A<int>::value)`)
@@ -2771,6 +2775,23 @@ impl Sema<'_, '_> {
     /// [`Self::use_var_named_before`] for a use known to be an odr-use.
     pub(crate) fn odr_use_var_named_before(&mut self, v: DeclId, loc: Loc) {
         self.note_var_reference_inner(v, loc, true, false);
+    }
+
+    /// [`Self::odr_use_var_named_before`] for a template argument in the
+    /// declaration of a template that no instantiation converts again, as in
+    /// the base clause or a member's signature of a class template, and for
+    /// a name behind the parameters of a generic lambda. Clang makes no use of
+    /// `v` there. Kiln has always queued a variable whose definition is still
+    /// to be instantiated. One that has its initializer already, for its
+    /// type, starts only at a use of clang's (WP-6004): a static data member,
+    /// and what clang 19 counts among them, a member template's
+    /// specialization ([`Self::had_undeduced_type_in_clang19`]).
+    pub(super) fn odr_use_var_in_template_decl(&mut self, v: DeclId, loc: Loc) {
+        let member = self.is_implicit_static_member(self.ast.first(v))
+            || self.clang_compat < 22 && self.is_spec_of_instantiated_member_template(v);
+        if !member || self.might_be_constant_var(v) || !self.is_implicit_var_typed_by_init(v) {
+            self.odr_use_var_named_before(v, loc);
+        }
     }
 
     /// [`Self::note_var_referenced`] with its context decided: `odr`

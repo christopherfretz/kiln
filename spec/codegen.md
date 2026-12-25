@@ -349,7 +349,15 @@ clang's `CodeGenModule` pipeline:
    template's initializer, whether or not the template is ever instantiated
    (`template <class T> void f(X<&v<int>>);`,
    `template <auto &R = reg<int>> struct Plugin {};`). It sets no `USED`, so
-   Sema queues the variable. The initializer of a specialization that is only
+   Sema queues the variable. Not so for a static data member of a class
+   template instance (at clang 19 also a member template's specialization)
+   that cannot be constant, if the type comes from a dependent initializer: a
+   class template's base clause, an enumerator, an alias, the type of a member
+   and what follows the parameters of a generic lambda do not start it, as with
+   clang (`Sema::odr_use_var_in_template_decl`,
+   tests/conformance/temp.inst/static-member-template-declaration-run.cpp).
+   Clang does start it for the signature of a member template of a class
+   template, kiln does not. The initializer of a specialization that is only
    named is instantiated all the same, for the type, and what it odr-uses is
    defined: with `inline auto w = reg(&S<T>::v)`, `decltype(w<int>)` starts
    `S<int>::v` and not `w<int>`. No code is generated for that reference, so
