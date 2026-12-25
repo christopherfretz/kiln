@@ -642,6 +642,8 @@ fn excluded(args: &Args) -> Args {
         no_crash_diagnostics: d.no_crash_diagnostics,
         crash_diagnostics_dir: d.crash_diagnostics_dir,
         crash_for_testing: d.crash_for_testing,
+        // In C++ a component of its own, compared by name.
+        omit_completion_places: d.omit_completion_places,
         // A library entry's (which refuses `-include-pch`).
         env: d.env,
         no_side_outputs: d.no_side_outputs,
@@ -895,9 +897,31 @@ fn other_build(id: &[(String, String)], build: Option<&str>) -> Option<String> {
     Some(format!("{KILN_BUILD} differs: '{theirs}' (producer) vs '{ours}' (here)"))
 }
 
-/// The producer charged the account of a key with a bare missing place (WP-5838).
+/// The producer charged the account of a key with a bare missing place
+/// (WP-5838), and gave a completion that no type names a place, which it
+/// neither charges nor leaves bare (`2`, WP-5819).
 const UNPLACED_CHARGES: &str = "written-reference unplaced key charges";
-const UNPLACED_CHARGE_POLICY: &str = "1";
+const UNPLACED_CHARGE_POLICY: &str = "2";
+
+/// The producer ran with `-fkiln-omit-completion-places-for-testing`
+/// (WP-5819), whose keys lack places. Only such a producer has the
+/// component, and only a consumer with the option reads its snapshot.
+const COMPLETION_PLACES: &str = "written-reference completion places";
+const COMPLETION_PLACES_OMITTED: &str = "omitted for testing";
+
+/// The last components of [`identity_and_list`]'s C++ part: what the
+/// producer recorded for routes, facts, operands, spellings and the places
+/// of a key.
+fn add_evidence_policies(args: &Args, add: &mut dyn FnMut(&str, String)) {
+    add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
+    add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
+    add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+    add(SPELLING_COMPARISON, SPELLING_COMPARISON_POLICY.to_owned());
+    add(UNPLACED_CHARGES, UNPLACED_CHARGE_POLICY.to_owned());
+    if args.omit_completion_places {
+        add(COMPLETION_PLACES, COMPLETION_PLACES_OMITTED.to_owned());
+    }
+}
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
@@ -946,11 +970,7 @@ fn identity_and_list(
         add(BEFRIENDED_MEMBERS, BEFRIENDED_MEMBERS_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
-        add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
-        add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
-        add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
-        add(SPELLING_COMPARISON, SPELLING_COMPARISON_POLICY.to_owned());
-        add(UNPLACED_CHARGES, UNPLACED_CHARGE_POLICY.to_owned());
+        add_evidence_policies(args, &mut add);
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1611,6 +1631,12 @@ fn snapshot_head(
     }
     if let Some(why) = cxx_policy_difference(&id, std) {
         return Err((Refusal::configuration(why), false));
+    }
+    let omitted = component(&id, COMPLETION_PLACES);
+    if omitted
+        != (std.cplusplus && args.omit_completion_places).then_some(COMPLETION_PLACES_OMITTED)
+    {
+        return Err((Refusal::configuration("written-reference completion places differ"), false));
     }
     if args.records_odr_uses() && component(&id, ODR_USE_RECORDS) != Some(ODR_USE_RECORDS_VERSION) {
         return Err((Refusal::configuration("odr-use records differ"), false));
@@ -2759,11 +2785,13 @@ mod tests {
         let std = crate::toolchain::LangStd::parse("c++20").unwrap();
         let mut current = id(BASE);
         assert_eq!(cxx_policy_difference(&current, std), None);
+        let differ = Some("written-reference unplaced key charges differ");
+        // WP-5838's value: the places of WP-5819 are missing.
+        let charges = current.iter_mut().find(|(name, _)| name == UNPLACED_CHARGES).unwrap();
+        "1".clone_into(&mut charges.1);
+        assert_eq!(cxx_policy_difference(&current, std), differ);
         current.retain(|(name, _)| name != UNPLACED_CHARGES);
-        assert_eq!(
-            cxx_policy_difference(&current, std),
-            Some("written-reference unplaced key charges differ"),
-        );
+        assert_eq!(cxx_policy_difference(&current, std), differ);
     }
 
     fn with<'a>(extra: &[&'a str]) -> Vec<&'a str> {

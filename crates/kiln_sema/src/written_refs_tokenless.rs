@@ -2409,7 +2409,9 @@ impl Sema<'_, '_> {
             emit(self, Some(spec))
         });
         if let Some(perf) = tl_perf {
-            self.attach_selection_attempts(perf, attempts);
+            // In a constraint that opened no key scope the row is the
+            // template's and the attempts are not (WP-5819).
+            self.attach_selection_attempts_held(perf, attempts);
         } else {
             self.propagate_selection_attempts(attempts);
         }
@@ -2920,6 +2922,20 @@ impl Sema<'_, '_> {
         }
         self.note_token_less_coro_member(cause, loc, TokenLessRole::AwaitSuspend, susp);
         self.note_token_less_coro_member(cause, loc, TokenLessRole::AwaitResume, resume);
+    }
+
+    /// The `OperatorCoAwait` row at `loc` holds what the lookup of `operator
+    /// co_await` completed. The choices are on `operand`: with no such
+    /// operator the operand itself is the awaiter (WP-5819).
+    pub(crate) fn attach_coawait_operand_attempts(&mut self, operand: ExprId, loc: Loc) {
+        let attempts = self.take_expr_attempts(operand);
+        if attempts.is_unused() {
+            return;
+        }
+        match self.existing_token_less_performer(loc, TokenLessRole::OperatorCoAwait) {
+            Some(perf) => self.attach_selection_attempts(perf, attempts),
+            None => self.propagate_selection_attempts(attempts),
+        }
     }
 
     /// Records the promise lifecycle hooks and frame allocation/deallocation
