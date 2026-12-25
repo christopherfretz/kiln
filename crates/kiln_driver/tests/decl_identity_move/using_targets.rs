@@ -619,30 +619,47 @@ fn both_calls(path: &Path, pre: &str, post: &str, compat: u8) -> (Vec<Keys>, Vec
     (moved.unwrap(), edited.unwrap())
 }
 
+/// World, moved members, the calls after them, and the number of calls.
+type Calls = (String, String, &'static str, usize);
+
+const ISA: &str = "template <class To, class From> constexpr bool isa(const From &f) { \
+                   return f.kind == To::K; }";
+const TOKEN: &str = "struct Token { int kind; static constexpr int K = 3; };";
+
+/// The calls have the same keys after the move as in the edited text.
+fn same_calls(test: &str, forms: &[Calls]) {
+    let dir = scratch(test);
+    let path = dir.join("test.cpp");
+    for (world, moved, tail, count) in forms {
+        let f = form(world, moved, tail, Plan::Ok, Edited::All);
+        for compat in [19, 22] {
+            let (moved, edited) = both_calls(&path, &before(&f), &after(&f), compat);
+            assert_eq!(moved.len(), *count, "{}", before(&f));
+            assert!(moved == edited, "other keys at {compat} than\n{}", after(&f));
+        }
+        assert!(compiles(&path, &after(&f)));
+    }
+}
+
 // A using-declaration for a member of its own namespace, or of an inline
-// namespace of it, is transparent for `found_key`. The place after the move decides, so a call
-// has one key whether the moved using-declaration comes before it or not.
+// namespace of it, is transparent for `found_key`. The place after the move
+// decides, so a call has one key whether the moved using-declaration comes
+// before it or not.
 #[test]
 fn a_using_declaration_of_its_own_namespace_is_transparent() {
-    let dir = scratch("using-targets-calls");
-    let path = dir.join("test.cpp");
-    let isa = "template <class To, class From> constexpr bool isa(const From &f) { \
-               return f.kind == To::K; }";
-    let token = "struct Token { int kind; static constexpr int K = 3; };";
     let in_template =
         "template <class T> constexpr int go(const T &v) { return legacy::isa<Token>(v); }";
-    // World, moved members, the calls after them, and the number of calls.
     let forms = [
         // In a template that moves.
         (
-            format!("namespace acme {{ {isa} }}"),
-            format!("using acme::isa; {token} {in_template}"),
+            format!("namespace acme {{ {ISA} }}"),
+            format!("using acme::isa; {TOKEN} {in_template}"),
             "",
             1,
         ),
         // Later calls in text that stays, with written template arguments.
         (
-            format!("namespace acme {{ {isa} {token} }}"),
+            format!("namespace acme {{ {ISA} {TOKEN} }}"),
             "using acme::isa;".into(),
             "using acme::Token;
 template <class T> bool dependent(const T &v) { return acme::isa<Token>(v); }
@@ -671,13 +688,6 @@ int d() { return legacy::f(1); }",
             "int a() { return legacy::f(1); }",
             1,
         ),
-        // A member of an inline namespace of the destination.
-        (
-            "namespace acme { inline namespace v1 { int f(int); } }".into(),
-            "using acme::f;".into(),
-            "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
-            2,
-        ),
         (
             "namespace acme { int f(int); }\nnamespace alias = acme;".into(),
             "using alias::f; using ::acme::f;".into(),
@@ -692,9 +702,52 @@ int d() { return legacy::f(1); }",
 int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
             2,
         ),
+        // An overload after it: named directly, in the destination.
+        (
+            "namespace acme { int f(int); }".into(),
+            "using acme::f;".into(),
+            "namespace acme { long f(long); }
+int a() { return acme::f(1); }\nlong b() { return acme::f(1L); }
+template <class T> auto c(T t) { return acme::f(t); }",
+            3,
+        ),
+        (
+            "namespace acme { struct A {}; A operator+(A, A); }".into(),
+            "extern \"C++\" { using acme::operator+; }".into(),
+            "acme::A a(acme::A x) { return acme::operator+(x, x); }",
+            1,
+        ),
+        // The target moves with it.
+        (
+            String::new(),
+            "int f(int);\nusing legacy::f;".into(),
+            "int a() { return legacy::f(1); }",
+            1,
+        ),
+        // Another namespace stays visible.
+        (
+            "namespace other { int f(int); }\nnamespace acme { using other::f; }".into(),
+            "using other::f;".into(),
+            "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
+            2,
+        ),
+    ];
+    same_calls("using-targets-calls", &forms);
+}
+
+#[test]
+fn a_using_declaration_of_an_inline_namespace_member_is_transparent() {
+    let forms = [
+        // A member of an inline namespace of the destination.
+        (
+            "namespace acme { inline namespace v1 { int f(int); } }".into(),
+            "using acme::f;".into(),
+            "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
+            2,
+        ),
         // Named in an inline namespace of the destination.
         (
-            format!("namespace acme {{ inline namespace v1 {{ {isa} }} {token} }}"),
+            format!("namespace acme {{ inline namespace v1 {{ {ISA} }} {TOKEN} }}"),
             "using acme::v1::isa;".into(),
             "template <class T> bool dependent(const T &v) { return acme::isa<acme::Token>(v); }
 bool written(acme::Token v) { return acme::isa<acme::Token>(v); }
@@ -732,45 +785,8 @@ template <class T> auto c(T t) { return acme::f(t); }",
             "int a() { return legacy::f(1); }",
             1,
         ),
-        // An overload after it: named directly, in the destination.
-        (
-            "namespace acme { int f(int); }".into(),
-            "using acme::f;".into(),
-            "namespace acme { long f(long); }
-int a() { return acme::f(1); }\nlong b() { return acme::f(1L); }
-template <class T> auto c(T t) { return acme::f(t); }",
-            3,
-        ),
-        (
-            "namespace acme { struct A {}; A operator+(A, A); }".into(),
-            "extern \"C++\" { using acme::operator+; }".into(),
-            "acme::A a(acme::A x) { return acme::operator+(x, x); }",
-            1,
-        ),
-        // The target moves with it.
-        (
-            String::new(),
-            "int f(int);\nusing legacy::f;".into(),
-            "int a() { return legacy::f(1); }",
-            1,
-        ),
-        // Another namespace stays visible.
-        (
-            "namespace other { int f(int); }\nnamespace acme { using other::f; }".into(),
-            "using other::f;".into(),
-            "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
-            2,
-        ),
     ];
-    for (world, moved, tail, count) in forms {
-        let f = form(&world, &moved, tail, Plan::Ok, Edited::All);
-        for compat in [19, 22] {
-            let (moved, edited) = both_calls(&path, &before(&f), &after(&f), compat);
-            assert_eq!(moved.len(), count, "{}", before(&f));
-            assert!(moved == edited, "other keys at {compat} than\n{}", after(&f));
-        }
-        assert!(compiles(&path, &after(&f)));
-    }
+    same_calls("using-targets-inline", &forms);
 }
 
 #[test]
