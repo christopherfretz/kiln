@@ -402,8 +402,10 @@ fn equal_failed_calls_share_one_key() {
                 assert!(row.ends_with(&format!("#signature/e0 {account}")), "{level}: {row}");
                 assert!(row.starts_with("keys  key=deduce:f<S>("), "{level}: {row}");
             }
-            // All in one expression, which reuses the failed attempt (there
-            // is no repeat), then one there and two after it.
+            // All in one expression, then one there and two after it. In one
+            // expression kiln reuses the failed attempt, so there is no
+            // repeat. Clang substitutes again: once kiln does too, these keys
+            // are `diverged` as well, and this line expects `repeated(&one)`.
             let three = dump_each_way(&format!("{test}-3"), std, level, true, &hdr(thrice));
             assert_eq!(key_lines(&three), one, "{name} {level}, three calls");
             let main = format!("int main() {{ return {more}; }}\n");
