@@ -63,7 +63,7 @@ mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
-pub use class_reads::ClassReader;
+pub use class_reads::{ClassReader, trial_mode};
 pub use def_only::{
     DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, RoutePathMark,
 };

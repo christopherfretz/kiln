@@ -29,6 +29,12 @@ impl Sema<'_, '_> {
         let refs = &self.ast.written_refs;
         let mut open: FxHashMap<DeclId, bool> = FxHashMap::default();
         let mut open = |c| *open.entry(c).or_insert_with(|| refs.class_needs_record(&self.ast, c));
+        if kiln_ast::written_refs::trial_mode() == 0 {
+            for (_, reads) in lists {
+                reads.retain(|&c| open(c));
+            }
+            return;
+        }
         // The entities with such a class on their list, and what their rows
         // name.
         let mut rows: FxHashMap<DeclId, FxHashSet<DeclId>> = FxHashMap::default();
@@ -45,11 +51,16 @@ impl Sema<'_, '_> {
                 let _ = rows.entry(d).or_default();
             }
         }
+        let mut in_decl: FxHashMap<DeclId, FxHashSet<DeclId>> = FxHashMap::default();
+        let mut in_body: FxHashMap<DeclId, FxHashSet<DeclId>> = FxHashMap::default();
         if !rows.is_empty() {
             for (_, r) in (0..refs.spec_len_raw()).filter_map(|i| refs.spec_id_at(i)) {
                 if let Some(named) = rows.get_mut(&self.ast.first(r.spec)) {
                     self.name_with_scopes([r.entity, r.found, r.naming_class], named);
                 }
+            }
+            if matches!(kiln_ast::written_refs::trial_mode(), 3 | 4) {
+                self.trial_written_rows(lists, &mut in_decl, &mut in_body);
             }
             for (_, r) in (0..refs.token_less_len_raw()).filter_map(|i| refs.token_less_id_at(i)) {
                 if let Some(d) = r.spec.or(r.holder)
@@ -78,6 +89,15 @@ impl Sema<'_, '_> {
                 | ClassReader::Body(d) => {
                     let mut named = WrittenRefs::header_decls(&self.ast, d, None);
                     named.extend(rows.get(&self.ast.first(d)).into_iter().flatten().copied());
+                    let part = match *reader {
+                        ClassReader::Body(_) => Some(true),
+                        ClassReader::Declaration(_) => Some(false),
+                        _ => None,
+                    };
+                    if let Some(body) = part {
+                        let from = if body { &in_body } else { &in_decl };
+                        named.extend(from.get(&self.ast.first(d)).into_iter().flatten().copied());
+                    }
                     named
                 }
             };
@@ -87,6 +107,125 @@ impl Sema<'_, '_> {
                 reads.retain(|&c| open(c) || !named.contains(&c));
             }
         }
+    }
+
+    /// Measurement: what the written rows of each listed entity name, those in the body of a
+    /// function (its member initializers included) apart.
+    fn trial_written_rows(
+        &self,
+        lists: &[(ClassReader, Vec<DeclId>)],
+        decl: &mut FxHashMap<DeclId, FxHashSet<DeclId>>,
+        body: &mut FxHashMap<DeclId, FxHashSet<DeclId>>,
+    ) {
+        for (reader, _) in lists {
+            match *reader {
+                ClassReader::Declaration(d) => drop(decl.entry(self.ast.first(d)).or_default()),
+                ClassReader::Body(d) => drop(body.entry(self.ast.first(d)).or_default()),
+                _ => {}
+            }
+        }
+        let mut begins: FxHashMap<DeclId, Option<kiln_source::Loc>> = FxHashMap::default();
+        for (_, r) in self.ast.written_refs.iter() {
+            let Some(d) = r.enclosing else { continue };
+            let pattern = self.ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+            let begin = *begins.entry(pattern).or_insert_with(|| {
+                let def = self.ast.definition(pattern).unwrap_or(pattern);
+                let f = self.ast.decls.function(def)?;
+                Some(self.stmt_begin_loc(f.body?))
+            });
+            let inside = r.role == kiln_ast::written_refs::RefRole::MemInit
+                || begin.is_some_and(|b| r.range.lo >= b);
+            // The operand of a member initializer stands before the body.
+            let unsure = !inside
+                && matches!(self.kind_of(pattern), DeclKind::CXXConstructor)
+                && begin.is_some();
+            if unsure {
+                continue;
+            }
+            for d in [d, pattern] {
+                let d = self.ast.first(d);
+                if let Some(named) = if inside { body.get_mut(&d) } else { decl.get_mut(&d) } {
+                    self.name_with_scopes([r.entity, r.found, None], named);
+                }
+            }
+        }
+    }
+
+    /// Measurement: what the rows of each entity name, by the entity.
+    pub(super) fn trial_index(&self) -> FxHashMap<DeclId, Vec<DeclId>> {
+        let refs = &self.ast.written_refs;
+        let mut out: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
+        for (_, r) in refs.iter() {
+            if let Some(d) = r.enclosing {
+                let pattern = self.ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+                let e = [r.entity, r.found].into_iter().flatten();
+                out.entry(self.ast.first(pattern)).or_default().extend(e);
+            }
+        }
+        for (_, r) in (0..refs.spec_len_raw()).filter_map(|i| refs.spec_id_at(i)) {
+            let e = [r.entity, r.found, r.naming_class].into_iter().flatten();
+            out.entry(self.ast.first(r.spec)).or_default().extend(e);
+        }
+        for (_, r) in (0..refs.token_less_len_raw()).filter_map(|i| refs.token_less_id_at(i)) {
+            if let Some(d) = r.spec.or(r.holder) {
+                let e = [r.entity, r.found].into_iter().flatten();
+                out.entry(self.ast.first(d)).or_default().extend(e);
+            }
+        }
+        out
+    }
+
+    /// Measurement: the entities `reader` leads to by its header and rows.
+    pub(super) fn trial_names(
+        &self,
+        reader: ClassReader,
+        index: &FxHashMap<DeclId, Vec<DeclId>>,
+    ) -> FxHashSet<DeclId> {
+        let refs = &self.ast.written_refs;
+        let mut named;
+        let of = match reader {
+            ClassReader::Key(k) => {
+                let key = refs.subst_key(k);
+                named = WrittenRefs::header_decls(&self.ast, key.template, Some(key.args));
+                for r in refs.subst_rows(k) {
+                    self.name_with_scopes([r.entity, r.found, r.naming_class], &mut named);
+                }
+                key.template
+            }
+            ClassReader::Declaration(d) | ClassReader::ExceptionSpec(d) | ClassReader::Body(d) => {
+                named = WrittenRefs::header_decls(&self.ast, d, None);
+                d
+            }
+        };
+        let written = WrittenRefs::subst_written_decl(&self.ast, of);
+        let pattern = self.ast.template_info(written).and_then(|t| t.pattern).unwrap_or(written);
+        for d in [of, written, pattern] {
+            for &e in index.get(&self.ast.first(d)).into_iter().flatten() {
+                self.name_with_scopes([Some(e), None, None], &mut named);
+            }
+        }
+        // What a row names is reached with the pattern that it is made from.
+        let more: Vec<DeclId> =
+            named.iter().map(|&d| WrittenRefs::subst_written_decl(&self.ast, d)).collect();
+        named.extend(more.into_iter().map(|d| self.ast.first(d)));
+        named
+    }
+
+    /// Measurement: whether the entity `d` of a fact is among `names`, or is a class on the
+    /// reader's list so far, or a parameter of such a function.
+    pub(super) fn trial_named(&self, d: DeclId, names: &FxHashSet<DeclId>, out: &[DeclId]) -> bool {
+        let first = self.ast.first(d);
+        let is = |d: DeclId| {
+            let d = self.ast.first(d);
+            let written = self.ast.first(WrittenRefs::subst_written_decl(&self.ast, d));
+            names.contains(&d) || names.contains(&written) || out.contains(&d)
+        };
+        let template = |d: DeclId| self.ast.spec_info(d).is_some_and(|(_, i)| is(i.template));
+        if is(first) || template(first) {
+            return true;
+        }
+        self.kind_of(first) == DeclKind::ParmVar
+            && self.ast.decls.get(first).ctx().is_some_and(|f| is(f) || template(f))
     }
 
     /// Adds the closure of the definitions of the classes in `named`: their

@@ -2674,6 +2674,7 @@ impl Sema<'_, '_> {
         if let Some(def) = def
             && !matches!(qual, DtorQual::None)
         {
+            self.dtor_probe(def);
             // `x.N::~Q`: the destructor of the class `Q` names, a member of
             // `N` (the class itself when the qualifier was substituted);
             // `member_access` checks that `N` is the object's class or a
@@ -2726,6 +2727,7 @@ impl Sema<'_, '_> {
                 self.emit(msg);
                 return self.recover_err(&[base], loc);
             }
+            self.dtor_probe(def);
             self.ensure_implicit(def, crate::class::special::SpecialKind::Dtor);
             let canon = self.ast.types.canonical(self.class_type(def)).ty();
             let dn = self.ast.names.destructor(canon);

@@ -88,6 +88,8 @@ pub(crate) enum LateEdge {
     /// A class that had no definition when it was read: reached when it has
     /// one at the end of the unit (WP-5834).
     Undefined(DeclId),
+    /// Measurement: why a class was read.
+    Cause(DeclId, u8),
     /// A read that no name in the table stands for: of a class that a module
     /// image has no name for, or of one without a definition that no template
     /// gives one. Always reached (WP-5834).
@@ -224,6 +226,23 @@ impl Sema<'_, '_> {
     }
 
     /// [`Self::late_read`] of an edge a memo kept for its readers.
+    pub(crate) fn note_cause(&self, q: kiln_ast::QualType, why: u8) {
+        if kiln_ast::written_refs::trial_mode() != 2
+            || self.key_scopes.reads_muted.get() != 0
+            || !self.late_recording()
+            || self.no_extent_holder_open()
+        {
+            return;
+        }
+        if let Some(d) = self.ast.types.as_record(self.non_reference(q)) {
+            self.late_read_edge(LateEdge::Cause(self.ast.first(d), why));
+        }
+    }
+
+    pub(crate) fn dtor_probe(&self, d: DeclId) {
+        self.note_cause(self.class_type(d), 2);
+    }
+
     pub(crate) fn late_read_edge(&self, e: LateEdge) {
         self.late_queue(LateSource::Edge(e));
     }
@@ -821,6 +840,7 @@ impl Sema<'_, '_> {
             LateEdge::Class(d) => classes.slot.get(&d).map(|&c| n + nv + c as usize),
             LateEdge::Undefined(d) => classes.defined_late.contains(&d).then_some(unnamed),
             LateEdge::Unnamed => Some(unnamed),
+            LateEdge::Cause(..) => None,
         };
         let mut relied_by: Vec<Vec<u32>> = vec![Vec::new(); unnamed + 1];
         let mut steps = 0usize;
@@ -921,7 +941,7 @@ impl Sema<'_, '_> {
         let mut found = |e: &LateEdge, out: &mut LateClasses| match *e {
             LateEdge::Class(d) => out.add(d),
             LateEdge::Undefined(d) => undefined.push(d),
-            LateEdge::Key(_) | LateEdge::Vertex(_) | LateEdge::Unnamed => {}
+            LateEdge::Key(_) | LateEdge::Vertex(_) | LateEdge::Unnamed | LateEdge::Cause(..) => {}
         };
         let late = &self.templ.late;
         late.edges.iter().for_each(|e| found(e, &mut out));
@@ -971,21 +991,42 @@ impl Sema<'_, '_> {
         };
         let facts: FxHashSet<u32> =
             late.nodes.iter().filter(|(n, _)| listed(n)).map(|(_, &v)| v).collect();
-        let read = |edges: &[LateEdge]| {
+        let causes = std::cell::RefCell::new(Vec::new());
+        let through = matches!(kiln_ast::written_refs::trial_mode(), 4 | 5);
+        let mut fact_of: FxHashMap<u32, Vec<DeclId>> = FxHashMap::default();
+        if through {
+            for (n, &v) in late.nodes.iter().filter(|(n, _)| listed(n)) {
+                if let LateNode::Extent(d) | LateNode::ExcSpec(d) | LateNode::Body(d) = *n {
+                    fact_of.entry(v).or_default().push(d);
+                }
+            }
+        }
+        let index = if through { self.trial_index() } else { FxHashMap::default() };
+        let read = |reader: ClassReader, edges: &[LateEdge]| {
             let mut out: Vec<DeclId> = Vec::new();
             let mut seen: FxHashSet<u32> = FxHashSet::default();
             let mut matched: FxHashSet<SubstDelegation> = FxHashSet::default();
             let mut work: Vec<LateEdge> = edges.to_vec();
+            let mut names: Option<FxHashSet<DeclId>> = None;
             while let Some(e) = work.pop() {
                 match e {
                     LateEdge::Vertex(v) if !facts.contains(&v) && seen.insert(v) => {
                         work.extend_from_slice(late.vertex(v));
+                    }
+                    LateEdge::Vertex(v) if through && facts.contains(&v) && !seen.contains(&v) => {
+                        let names = names.get_or_insert_with(|| self.trial_names(reader, &index));
+                        let of = fact_of.get(&v).map_or(&[][..], Vec::as_slice);
+                        if !of.iter().any(|&d| self.trial_named(d, names, &out)) {
+                            let _ = seen.insert(v);
+                            work.extend_from_slice(late.vertex(v));
+                        }
                     }
                     // What selected a variable's initializer.
                     LateEdge::Key(d) if d.kind == SubstKind::PartialMatch && matched.insert(d) => {
                         work.extend(late.keys.get(&d).into_iter().flatten());
                     }
                     LateEdge::Class(d) | LateEdge::Undefined(d) => out.push(d),
+                    LateEdge::Cause(d, w) => causes.borrow_mut().push((reader, d, w)),
                     _ => {}
                 }
             }
@@ -994,7 +1035,7 @@ impl Sema<'_, '_> {
         let mut selected: FxHashMap<ClassReader, Vec<DeclId>> = FxHashMap::default();
         for (&d, edges) in &late.keys {
             if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
-                let reads = read(edges);
+                let reads = read(ClassReader::Key(k), edges);
                 // The match that selected a specialization's pattern is part
                 // of what the specialization is.
                 if d.kind == SubstKind::PartialMatch
@@ -1015,7 +1056,7 @@ impl Sema<'_, '_> {
                 LateNode::Body(d) => ClassReader::Body(d),
                 LateNode::Sat(..) | LateNode::Selection(_) => continue,
             };
-            let mut reads = read(late.vertex(v));
+            let mut reads = read(reader, late.vertex(v));
             reads.extend(selected.remove(&reader).unwrap_or_default());
             lists.push((reader, reads));
         }
@@ -1031,6 +1072,7 @@ impl Sema<'_, '_> {
         self.drop_named_classes(&mut lists);
         lists.retain(|l| !l.1.is_empty());
         self.ast.written_refs.set_class_reads(lists);
+        self.ast.written_refs.set_class_causes(causes.into_inner());
     }
 }
 

@@ -41,6 +41,15 @@ pub(super) struct ClassReads {
     lists: FxHashMap<ClassReader, Vec<DeclId>>,
     /// The keys charged for a definition with a miss of its own.
     missed: FxHashSet<SubstKeyId>,
+    causes: FxHashMap<(ClassReader, DeclId), u8>,
+}
+
+/// Measurement: 0 = the guard of WP-5834, 1 = the new guard, 2 = with causes.
+pub fn trial_mode() -> u32 {
+    static MODE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        std::env::var("KILN_TRIAL").ok().and_then(|s| s.parse().ok()).unwrap_or(1)
+    })
 }
 
 impl WrittenRefs {
@@ -67,6 +76,13 @@ impl WrittenRefs {
     /// Replaces every list of definitions read (the end of the unit).
     pub fn set_class_reads(&mut self, lists: Vec<(ClassReader, Vec<DeclId>)>) {
         self.subst.class_reads.lists = lists.into_iter().collect();
+    }
+
+    /// Measurement.
+    pub fn set_class_causes(&mut self, causes: Vec<(ClassReader, DeclId, u8)>) {
+        for (r, d, w) in causes {
+            *self.subst.class_reads.causes.entry((r, d)).or_default() |= w;
+        }
     }
 
     /// Notes that the charge of key `id` comes from a class definition.
@@ -138,6 +154,17 @@ impl WrittenRefs {
                 let mut s = String::new();
                 Self::write_spec_decl(d, ast, canon, pos, &mut s);
                 write_chosen_definition(d, ast, &mut s);
+                let why = self.subst.class_reads.causes.get(&(reader, d)).copied().unwrap_or(0);
+                let plain = match reader {
+                    ClassReader::Key(_) => "key",
+                    ClassReader::Declaration(e) | ClassReader::ExceptionSpec(e) | ClassReader::Body(e)
+                        if ast.spec_info(e).is_some() || ast.instantiated_from(e).is_some() || ast.member_spec_info(e).is_some() => "inst",
+                    _ => "plain",
+                };
+                if trial_mode() == 2 && !self.class_needs_record(ast, d) {
+                    let undef = ast.definition_unaudited(d).is_none();
+                    let _ = write!(s, " CLOSED cause={why} reader={plain} undef={undef}");
+                }
                 s
             })
             .collect();

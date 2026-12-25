@@ -127,6 +127,7 @@ impl Sema<'_, '_> {
             K::Dtor => self.ensure_implicit(c, K::Dtor),
         }
         if k == K::Dtor {
+            self.dtor_probe(c);
             if let Some(d) = self.ast.destructor(c) {
                 // M3 reuse probe (spec/ast.md §18.14.11, WP-5033).
                 self.probe_member_extent(d);

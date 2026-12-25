@@ -1414,6 +1414,7 @@ impl Sema<'_, '_> {
             return false;
         }
         let Some(r) = self.element_record(q) else { return true };
+        self.dtor_probe(r);
         if t == TypeTrait::IsTriviallyDestructible
             && !self.bits_of(r).contains(DefinitionBits::TRIVIAL_DTOR)
         {

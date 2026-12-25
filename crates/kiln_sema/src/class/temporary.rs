@@ -140,6 +140,13 @@ impl Sema<'_, '_> {
             && !bits.contains(DefinitionBits::USER_DECLARED_DTOR)
             && !bits.contains(DefinitionBits::DEFAULTED_DTOR_DELETED)
         {
+            if !(matches!(
+                n.kind(),
+                ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
+            ) && self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated))
+            {
+                self.dtor_probe(class);
+            }
             return e;
         }
         // [dcl.type.decltype]/2: a call operand of `decltype` makes no

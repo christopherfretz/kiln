@@ -2143,6 +2143,7 @@ impl Writer<'_, '_, '_> {
                 LateEdge::Class(d) => Some(self.late_class_rec(d, true)),
                 LateEdge::Undefined(d) => Some(self.late_class_rec(d, false)),
                 LateEdge::Unnamed => Some(LateEdgeRec::Unnamed),
+                LateEdge::Cause(..) => None,
             })
             .collect()
     }

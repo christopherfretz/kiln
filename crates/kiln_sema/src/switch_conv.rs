@@ -98,6 +98,7 @@ impl Sema<'_, '_> {
             self.emit(d);
             return Some(self.recover_err(&[cond], loc));
         }
+        self.note_cause(ty, 1);
         let mut viable: Vec<(DeclId, DeclId)> = Vec::new();
         let mut explicit: Vec<(DeclId, DeclId)> = Vec::new();
         let mut target: Option<QualType> = None;
