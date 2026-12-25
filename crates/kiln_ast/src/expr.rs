@@ -333,6 +333,13 @@ impl ExprFlags {
     /// (`.a.y = 3`'s list of `a`): it has no written extent (spec/ast.md
     /// §21.2).
     pub const DESIGNATED: ExprFlags = ExprFlags(1 << 4);
+    /// `CXXFunctionalCastExpr`: `T{y}` whose element `y` is a prvalue of
+    /// the class `T` and initializes the object itself ([dcl.init.list]/3,
+    /// [dcl.init.general]/16.6.1). The no-op cast only carries the written
+    /// extent of `T{y}` (spec/ast.md §21.2, WP-6087); the flag tells it
+    /// from `T(y)` in expression identity and in mangled names
+    /// ([`ExprArena::elided_list_element`]).
+    pub const ELIDED_LIST: ExprFlags = ExprFlags(1 << 4);
     /// `CXXNewExpr` / `CXXDeleteExpr`: `::new` / `::delete` (dump `global`).
     pub const GLOBAL: ExprFlags = ExprFlags(1 << 4);
     /// `CXXNewExpr`: an array new; `CXXDeleteExpr`: deletes an array
@@ -2000,6 +2007,65 @@ fn push_side<T>(v: &mut Vec<T>, x: T) -> u32 {
     i as u32
 }
 
+/// What the arena holds for one expression, taken apart for a reader that
+/// must not miss anything ([`ExprArena::parts`]).
+pub(crate) struct ExprParts<'a> {
+    pub kind: ExprKind,
+    pub bits: u8,
+    pub aux: u8,
+    pub ty: QualType,
+    pub a: u32,
+    pub b: u32,
+    pub name: Option<&'a DeclRefExtra>,
+    pub overload: Option<&'a OverloadedMember>,
+    pub designators: Option<&'a [Designator]>,
+    pub syntactic: Option<ExprId>,
+    pub array_trait: Option<&'a ArrayTraitExtra>,
+    /// The expression has values of the place where it is used.
+    pub at_use: bool,
+    pub union_field: Option<DeclId>,
+    pub written_type: Option<QualType>,
+    pub destroyed_type: Option<QualType>,
+    pub conversion_type: Option<QualType>,
+    pub offsetof_pattern: Option<&'a (QualType, Box<[OffsetofComponent]>)>,
+    pub offsetof_nodes: Option<&'a (QualType, Box<[OffsetofNode]>)>,
+    pub rewritten: Option<ExprId>,
+    pub fp_round: Option<crate::fp::FpRound>,
+    pub fp_env: bool,
+}
+
+impl ExprParts<'_> {
+    /// Whether the header is all there is.
+    pub(crate) fn header_only(&self) -> bool {
+        matches!(
+            self,
+            ExprParts {
+                kind: _,
+                bits: _,
+                aux: _,
+                ty: _,
+                a: _,
+                b: _,
+                name: None,
+                overload: None,
+                designators: None,
+                syntactic: None,
+                array_trait: None,
+                at_use: false,
+                union_field: None,
+                written_type: None,
+                destroyed_type: None,
+                conversion_type: None,
+                offsetof_pattern: None,
+                offsetof_nodes: None,
+                rewritten: None,
+                fp_round: None,
+                fp_env: false,
+            }
+        )
+    }
+}
+
 /// `CXXReflectExpr`'s `aux` tag for a dependent qualified-name operand.
 const REFLECT_DEPENDENT_NAME: u8 = crate::reflect::Reflectee::DEPENDENT_NAME_TAG;
 
@@ -2022,6 +2088,87 @@ impl ExprArena {
     /// The header of `e`.
     pub fn get(&self, e: ExprId) -> &ExprNode {
         &self.nodes[e.index() as usize]
+    }
+
+    /// All that is stored for `e` (spec/ast.md §18.14.13). Every field of
+    /// the header, the arena and its cold data is named here, without `..`:
+    /// a new one does not compile until it is passed on or named as one that
+    /// no comparison of two expressions needs.
+    pub(crate) fn parts(&self, e: ExprId) -> ExprParts<'_> {
+        let ExprArena {
+            nodes,
+            // Records that `a` or `b` index: by kind, through their accessors.
+            cond_arms: _,
+            declref_extras,
+            compound_assigns: _,
+            init_lists: _,
+            news: _,
+            lambdas: _,
+            cold,
+            // The builder's state, not the expression's.
+            round_scope: _,
+            fp_env_scope: _,
+        } = self;
+        let ColdExprData {
+            // Source locations.
+            end_loc: _,
+            trait_rhs_loc: _,
+            string_token_locs: _,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            source_loc,
+            string_maker,
+            // Values that evaluation found and kept.
+            default_imm: _,
+            // Stands only beside `source_loc`.
+            use_imm: _,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            // Computed from the type and the designator.
+            offsetof_layout: _,
+            offsetof_designator,
+            // Of a `CXXSpliceExpr`, which is compared whole.
+            splice_args: _,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+        } = cold;
+        // `deps` follow from the operands.
+        let ExprNode { kind, bits, deps: _, aux, ty, loc: _, a, b } = nodes[e.index() as usize];
+        ExprParts {
+            kind,
+            bits,
+            aux,
+            ty,
+            a,
+            b,
+            name: if kind == ExprKind::DeclRefExpr && b != 0 {
+                Some(&declref_extras[b as usize])
+            } else {
+                member_extra.get(e)
+            },
+            overload: member_overload.get(e),
+            designators: designators.get(e).map(|d| &**d),
+            syntactic: syntactic_list.get(e).copied(),
+            array_trait: array_trait.get(e),
+            at_use: source_loc.contains(e) || string_maker.contains(e),
+            union_field: union_field.get(e).copied(),
+            written_type: cast_written.get(e).or(compound_literal_written.get(e)).copied(),
+            destroyed_type: dtor_written_type.get(e).copied(),
+            conversion_type: conv_written_type.get(e).copied(),
+            offsetof_pattern: offsetof_pattern.get(e),
+            offsetof_nodes: offsetof_designator.get(e),
+            rewritten: default_arg_rewritten.get(e).copied(),
+            fp_round: fp_round.get(e).copied(),
+            fp_env: fp_env.contains(e),
+        }
     }
 
     /// Appends a record (the builder; the module image's loader).
@@ -2507,6 +2654,14 @@ impl ExprArena {
         let n = &mut self.nodes[e.index() as usize];
         assert!(n.kind == ExprKind::MemberExpr, "expected a member access, found {:?}", n.kind);
         n.bits |= ExprFlags::SPLICED.0;
+    }
+
+    /// The element `y` of `e`, a `T{y}` that is `y` itself
+    /// ([`ExprFlags::ELIDED_LIST`]).
+    pub fn elided_list_element(&self, e: ExprId) -> Option<ExprId> {
+        let n = self.get(e);
+        (n.kind() == ExprKind::CXXFunctionalCastExpr && n.has(ExprFlags::ELIDED_LIST))
+            .then(|| self.operand(e))
     }
 
     /// Marks the brace-less list `e` as opened by a designator
@@ -3699,12 +3854,20 @@ impl ExprArena {
     /// ([dcl.init.list]/3.2) the list-initialization it is: list-flagged,
     /// at `begin` (the `{`, or the initialized variable's name for a
     /// direct-list-initialization), ending at the `}` `rbrace`, as clang's
-    /// `CXXConstructExpr ... list` (spec/ast.md §21.2, WP-2723). A
-    /// construction that already keeps a closing token is left alone.
+    /// `CXXConstructExpr ... list` (spec/ast.md §21.2, WP-2723). With
+    /// `temporary` the list is a written `T{x}` and the construction a
+    /// `CXXTemporaryObjectExpr ... list` (WP-5987). A construction that
+    /// already keeps a closing token is left alone.
     ///
     /// # Panics
     /// If `e` is not a `CXXConstructExpr`.
-    pub fn set_construct_list_braces(&mut self, e: ExprId, begin: Loc, rbrace: Loc) {
+    pub fn set_construct_list_braces(
+        &mut self,
+        e: ExprId,
+        begin: Loc,
+        rbrace: Loc,
+        temporary: bool,
+    ) {
         if self.end_loc(e).is_some() {
             return;
         }
@@ -3716,6 +3879,10 @@ impl ExprArena {
         );
         n.aux |= 1 << 2;
         n.loc = begin;
+        if temporary {
+            // Both kinds have the same fields (`Builder::construct_like`).
+            n.kind = ExprKind::CXXTemporaryObjectExpr;
+        }
         let _ = self.cold.end_loc.insert(e, rbrace);
     }
 

@@ -138,12 +138,18 @@
 62:22-62:23  expr  't' -> t@62:17 in=Holds@61:28
 62:25-62:26  nns  'N' -> N@13:11 in=Holds@61:28 def-only=dependent-object,base=unknown:ord(::->N@13:11)
 62:25-62:26  nns  'N' -> S::N@23:10 spec=Holds@61:28
+62:25-62:26  nns  'N' -> No::N@86:20 key=sat:Holds@61:28<No> unsatisfied
 62:25-62:26  nns  'N' -> S::N@23:10 key=sat:Holds@61:28<S>
 62:37-62:38  nns  'W' -> N::W@14:27 q=62:25 in=Holds@61:28 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
+62:37-62:38  nns  'W' -> No::N::W@86:49 spec=Holds@61:28
 62:37-62:38  nns  'W' -> S::N::W@24:30 spec=Holds@61:28
+62:37-62:38  nns  'W' -> No::N::W@86:49 key=sat:Holds@61:28<No> unsatisfied
 62:37-62:38  nns  'W' -> S::N::W@24:30 key=sat:Holds@61:28<S>
 62:46-62:47  type  'W' -> N::W@14:27 q=62:37 tilde=62:45 in=Holds@61:28
+62:46-62:47  type  'W' -> No::N::W@86:49 spec=Holds@61:28
 62:46-62:47  type  'W' -> S::N::W@24:30 spec=Holds@61:28
+62:46-62:47  type  'W' -> (unresolved) key=sat:Holds@61:28<No> unsatisfied
+62:46-62:47  type  'W' -> No::N::W@86:49 key=sat:Holds@61:28<No> unsatisfied
 62:46-62:47  type  'W' -> S::N::W@24:30 key=sat:Holds@61:28<S>
 64:14-64:15  type  'T' -> T@63:17 in=Fails@63:28
 64:22-64:23  expr  't' -> t@64:17 in=Fails@63:28
@@ -198,6 +204,9 @@
 81:17-81:22  concept  'Holds' -> Holds@61:28 in=static_assert@81:3 routes=ord(::->Holds@61:28)
 81:36-81:37  type  'S' -> S@22:8 in=static_assert@81:3 routes=ord(::->S@22:8)
 81:30-81:35  concept  'Fails' -> Fails@63:28 in=static_assert@81:3 routes=ord(::->Fails@63:28)
+86:53-86:54  type  'Z' -> Z@12:8 in=No::N::W@86:49 routes=ord(::->Z@12:8)
+87:22-87:24  type  'No' -> No@86:8 in=static_assert@87:1 routes=ord(::->No@86:8)
+87:16-87:21  concept  'Holds' -> Holds@61:28 in=static_assert@87:1 routes=ord(::->Holds@61:28)
 keys  key=alias:Alias@59:26<S> rows=3 unaccounted=0 cert=1
 keys  key=alias:Alias@59:26<S> place=written:template@80:13
 keys  key=alias:Alias@59:26<S> made=spec:60:41-60:42 nns 'N' -> S::N@23:10 spec=Alias@59:26
@@ -210,17 +219,28 @@ keys  key=alias:N::D@16:26<int> place=written:nns@40:58
 keys  key=alias:N::D@16:26<int> place=written:type@40:67
 keys  key=alias:N::D@16:26<int> place=written:type@42:63
 keys  key=alias:N::D@16:26<int> root[0]=C<char>
-keys  key=sat:Fails@63:28<S> rows=5 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Fails@63:28<S> rows=5 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Fails@63:28<S> place=written:concept@81:30
 keys  key=sat:Fails@63:28<S> made=spec:64:25-64:26 nns 'N' -> S::N@23:10 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> made=spec:64:28-64:29 nns 'M' -> S::N::M@27:12 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> made=spec:64:40-64:41 nns 'W' -> S::N::M::W@27:41 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> made=spec:64:49-64:50 type 'W' -> S::N::M::W@27:41 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> root[0]=requires (S *t) { }
-keys  key=sat:Holds@61:28<S> rows=3 unaccounted=0 cert=1
+keys  key=sat:Fails@63:28<S> unaccounted-misses=1
+keys  key=sat:Holds@61:28<No> rows=4 unaccounted=2 unsatisfied cert=0
+keys  key=sat:Holds@61:28<No> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:Holds@61:28<No> skipped-reason=unknown:1
+keys  key=sat:Holds@61:28<No> skipped-at=62:22 reason=unknown
+keys  key=sat:Holds@61:28<No> place=written:concept@87:16
+keys  key=sat:Holds@61:28<No> made=spec:62:37-62:38 nns 'W' -> No::N::W@86:49 spec=Holds@61:28
+keys  key=sat:Holds@61:28<No> made=spec:62:46-62:47 type 'W' -> No::N::W@86:49 spec=Holds@61:28
+keys  key=sat:Holds@61:28<No> root[0]=requires (No *t) { }
+keys  key=sat:Holds@61:28<No> unaccounted-misses=1
+keys  key=sat:Holds@61:28<S> rows=3 unaccounted=1 cert=0
 keys  key=sat:Holds@61:28<S> place=written:concept@81:17
 keys  key=sat:Holds@61:28<S> made=spec:62:25-62:26 nns 'N' -> S::N@23:10 spec=Holds@61:28
 keys  key=sat:Holds@61:28<S> made=spec:62:37-62:38 nns 'W' -> S::N::W@24:30 spec=Holds@61:28
 keys  key=sat:Holds@61:28<S> made=spec:62:46-62:47 type 'W' -> S::N::W@24:30 spec=Holds@61:28
 keys  key=sat:Holds@61:28<S> root[0]=requires (S *t) { }
+keys  key=sat:Holds@61:28<S> unaccounted-misses=1
 token-less  60:31  builtin-conversion -> (builtin) in=Alias@59:26 spec=Alias@59:26 how=builtin

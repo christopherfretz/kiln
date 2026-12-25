@@ -1,0 +1,60 @@
+spec-miss  16:34 spec=value@16:63 frame=instantiation
+spec-miss  19:35 spec=both@19:82 frame=instantiation
+spec-miss  19:61 spec=both@19:82 frame=instantiation
+spec-miss  22:48 spec=C@22:28 frame=instantiation
+spec-miss  26:41 spec=size@26:78 frame=instantiation
+spec-miss  29:46 spec=al@29:26 frame=instantiation
+spec-miss  29:57 spec=al@29:26 frame=instantiation
+14:19-14:23  type  'info' -> info@10:7 in=(anonymous)@14:23 routes=ord(::->info@10:7)
+16:31-16:32  nns  'T' -> T@16:17 in=value@16:63
+16:69-16:70  type  'T' -> T@16:17 in=(anonymous)@16:70
+17:15-17:20  expr  'value' -> value<S>@16:63 found=value@16:63 in=static_assert@17:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->value@16:63),adl-ns(::->value@16:63)
+17:21-17:22  type  'S' -> S@11:8 in=static_assert@17:1 routes=ord(::->S@11:8)
+19:32-19:33  nns  'T' -> T@19:17 in=both@19:82
+19:53-19:55  expr  'ok' -> ok@14:16 in=both@19:82 adl-ns= routes=ord(::->ok@14:16)
+19:58-19:59  nns  'T' -> T@19:17 in=both@19:82
+19:87-19:88  type  'T' -> T@19:17 in=(anonymous)@19:88
+20:15-20:19  expr  'both' -> both<S>@19:82 found=both@19:82 in=static_assert@20:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->both@19:82),adl-ns(::->both@19:82)
+20:20-20:21  type  'S' -> S@11:8 in=static_assert@20:1 routes=ord(::->S@11:8)
+22:45-22:46  nns  'T' -> T@22:17 in=C@22:28
+23:17-23:18  type  'S' -> S@11:8 in=static_assert@23:1 routes=ord(::->S@11:8)
+23:15-23:16  concept  'C' -> C@22:28 in=static_assert@23:1 routes=ord(::->C@22:28)
+24:16-24:17  concept  'C' -> C@22:28 in=static_assert@24:1 routes=ord(::->C@22:28)
+26:38-26:39  nns  'T' -> T@26:17 in=size@26:78
+26:57-26:61  type  'info' -> info@10:7 in=size@26:78 routes=ord(::->info@10:7)
+26:83-26:84  type  'T' -> T@26:17 in=(anonymous)@26:84
+27:15-27:19  expr  'size' -> size<S>@26:78 found=size@26:78 in=static_assert@27:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->size@26:78),adl-ns(::->size@26:78)
+27:20-27:21  type  'S' -> S@11:8 in=static_assert@27:1 routes=ord(::->S@11:8)
+29:43-29:44  nns  'T' -> T@29:17 in=al@29:26
+29:54-29:55  nns  'T' -> T@29:17 in=al@29:26
+30:25-30:26  type  'S' -> S@11:8 in=static_assert@30:1 routes=ord(::->S@11:8)
+30:22-30:24  template  'al' -> al@29:26 in=static_assert@30:1 routes=ord(::->al@29:26)
+30:39-30:43  type  'info' -> info@10:7 in=static_assert@30:1 routes=ord(::->info@10:7)
+keys  key=sat:C@22:28<S> rows=0 unaccounted=1 cert=0
+keys  key=sat:C@22:28<S> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=sat:C@22:28<S> place=written:concept@23:15
+keys  key=sat:C@22:28<S> root[0]=requires { }
+keys  key=sat:C@22:28<S> unaccounted-misses=1
+keys  key=sat:C@22:28<int> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C@22:28<int> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:C@22:28<int> skipped-reason=unknown:1
+keys  key=sat:C@22:28<int> skipped-at=22:45 reason=unknown
+keys  key=sat:C@22:28<int> place=written:concept@24:16
+keys  key=sat:C@22:28<int> root[0]=requires { }
+keys  key=sat:C@22:28<int> unaccounted-misses=1
+keys  key=sat:both@19:82<S> rows=0 unaccounted=1 cert=0
+keys  key=sat:both@19:82<S> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=sat:both@19:82<S> place=written:expr@20:15
+keys  key=sat:both@19:82<S> root[0]=... != ...
+keys  key=sat:both@19:82<S> root[1]=ok(...)
+keys  key=sat:both@19:82<S> unaccounted-misses=1
+keys  key=sat:size@26:78<S> rows=0 unaccounted=1 cert=0
+keys  key=sat:size@26:78<S> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=sat:size@26:78<S> place=written:expr@27:15
+keys  key=sat:size@26:78<S> root[0]=sizeof (...) == sizeof(info)
+keys  key=sat:size@26:78<S> unaccounted-misses=1
+keys  key=sat:value@16:63<S> rows=0 unaccounted=1 cert=0
+keys  key=sat:value@16:63<S> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=sat:value@16:63<S> place=written:expr@17:15
+keys  key=sat:value@16:63<S> root[0]=... != ...
+keys  key=sat:value@16:63<S> unaccounted-misses=1
