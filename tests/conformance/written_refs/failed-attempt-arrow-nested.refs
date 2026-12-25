@@ -1,0 +1,52 @@
+11:19-11:20  type  'P' -> P@11:8 in=P::self@11:22 how=injected
+12:19-12:20  type  'Q' -> Q@12:8 in=Q::self@12:22 how=injected
+13:44-13:45  type  'T' -> T@13:17 in=A::m@13:35
+13:48-13:52  member  'self' -> (dependent) in=A::m@13:35
+13:48-13:52  member  'self' -> P::self@11:22 spec=A<P>@13:27
+13:48-13:52  member  'self' -> Q::self@12:22 spec=A<Q>@13:27
+13:54-13:55  member  'n' -> (dependent) in=A::m@13:35
+13:54-13:55  member  'n' -> P::n@11:16 spec=A<P>@13:27
+13:54-13:55  member  'n' -> Q::n@12:16 spec=A<Q>@13:27
+13:52-13:54  operator  '->' -> (dependent) in=A::m@13:35 search=operator->:per-instantiation(member)
+13:52-13:54  operator  '->' -> (builtin) spec=A<P>@13:27 how=builtin routes=none
+13:52-13:54  operator  '->' -> (builtin) spec=A<Q>@13:27 how=builtin routes=none
+14:21-14:22  type  'P' -> P@11:8 in=F::p@14:25 routes=ord(::->P@11:8)
+14:19-14:20  template  'A' -> A@13:27 in=F::p@14:25 routes=ord(::->A@13:27)
+14:30-14:31  type  'Q' -> Q@12:8 in=F::q@14:34 routes=ord(::->Q@12:8)
+14:28-14:29  template  'A' -> A@13:27 in=F::q@14:34 routes=ord(::->A@13:27)
+17:29-17:30  type  'T' -> T@17:17 in=g@17:27
+17:46-17:47  nns  'T' -> T@17:17 in=g@17:27
+17:49-17:50  expr  'p' -> (dependent) q=17:46 in=g@17:27 dep-lookup=type-member
+17:49-17:50  expr  'p' -> F::p@14:25 key=partial:g@17:27<F, void> failed
+17:52-17:56  member  'nope' -> (dependent) in=g@17:27
+17:52-17:56  member  'nope' -> (unresolved) key=partial:g@17:27<F, void> naming=A<P>@13:27 failed
+17:50-17:52  operator  '->' -> (dependent) in=g@17:27 search=operator->:per-instantiation(member)
+17:50-17:52  operator  '->' -> (builtin) key=partial:g@17:27<F, void> how=builtin routes=none failed
+17:27-17:28  spec-target  'g' -> g@16:41 in=g@17:27
+18:17-18:18  type  'F' -> F@14:8 in=static_assert@18:1 routes=ord(::->F@14:8)
+18:15-18:16  nns  'g' -> g@16:41 in=static_assert@18:1 routes=ord(::->g@16:41)
+18:21-18:22  expr  'v' -> g<F>::v@16:66 q=18:15 in=static_assert@18:1
+21:29-21:30  type  'T' -> T@21:17 in=h@21:27
+21:46-21:47  type  'T' -> T@21:17 in=h@21:27
+21:50-21:51  member  'q' -> (dependent) in=h@21:27
+21:50-21:51  member  'q' -> F::q@14:34 key=partial:h@21:27<F, void> failed
+21:53-21:57  member  'nope' -> (dependent) in=h@21:27
+21:53-21:57  member  'nope' -> (unresolved) key=partial:h@21:27<F, void> naming=A<Q>@13:27 failed
+21:51-21:53  operator  '->' -> (dependent) in=h@21:27 search=operator->:per-instantiation(member)
+21:51-21:53  operator  '->' -> (builtin) key=partial:h@21:27<F, void> how=builtin routes=none failed
+21:27-21:28  spec-target  'h' -> h@20:41 in=h@21:27
+22:17-22:18  type  'F' -> F@14:8 in=static_assert@22:1 routes=ord(::->F@14:8)
+22:15-22:16  nns  'h' -> h@20:41 in=static_assert@22:1 routes=ord(::->h@20:41)
+22:21-22:22  expr  'v' -> h<F>::v@20:66 q=22:15 in=static_assert@22:1
+keys  key=partial:g@17:27<F, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:g@17:27<F, void> fail=sema_no_member at=17:52
+keys  key=partial:g@17:27<F, void> place=written:nns@18:15
+keys  key=partial:g@17:27<F, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:g@17:27<F, void> root[0]=F
+keys  key=partial:g@17:27<F, void> root[1]=failed
+keys  key=partial:h@21:27<F, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:h@21:27<F, void> fail=sema_no_member at=21:53
+keys  key=partial:h@21:27<F, void> place=written:nns@22:15
+keys  key=partial:h@21:27<F, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:h@21:27<F, void> root[0]=F
+keys  key=partial:h@21:27<F, void> root[1]=failed

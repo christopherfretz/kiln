@@ -37,6 +37,22 @@ pub(crate) struct NewFn {
     pub explicit_object: bool,
 }
 
+impl NewFn {
+    /// A non-template, non-member function of type `ty`.
+    pub(crate) const fn plain(ty: QualType) -> NewFn {
+        NewFn {
+            ty,
+            is_static: false,
+            head: None,
+            requires: None,
+            enable_if: kiln_ast::ids::ListId::EMPTY,
+            member_using: false,
+            pass_object_size: false,
+            explicit_object: false,
+        }
+    }
+}
+
 impl Sema<'_, '_> {
     /// Picks, among the declarations `cands` found by redeclaration lookup
     /// (declaration order), the one the new function declaration `new`

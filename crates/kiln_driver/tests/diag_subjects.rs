@@ -491,6 +491,104 @@ fn instantiation_chain_beyond_the_limit() {
     assert!(shown < 12, "rendered frames are cut: {shown}");
 }
 
+/// The operand of [`COMPLETED`] and [`NOT_THE_CLASS`]: the only `3`.
+const OPERAND: &str = "3);";
+
+/// Overload resolution completes `K<int>` to convert the operand.
+const COMPLETED: &str = "template <class T> struct K { static_assert(sizeof(T) == 0); };\n\
+    int t(...);\nint t(const K<int> &);\nint x = t(3);\n";
+
+/// A class that an implicit conversion sequence completes has no point of
+/// instantiation: its frame names the operand (WP-5769).
+#[test]
+fn class_completed_for_a_conversion_is_requested_at_the_operand() {
+    let (r, _s) = compile("operand", COMPLETED, &[], &[], |_| {});
+    let rec = r.diagnostics.iter().find(|d| d.level == Level::Error).expect("an error");
+    assert_eq!(rec.instantiation_chain, FrameChain::Complete, "{rec:#?}");
+    assert_eq!(rec.instantiation.len(), 1, "{:#?}", rec.instantiation);
+    let poi = rec.instantiation[0].poi.spelled_at().map(|p| p.offset);
+    assert_eq!(poi, Some(offset(COMPLETED, OPERAND)), "{rec:#?}");
+}
+
+/// The same frame in a chain recorded for the drain: `h<int>` is queued
+/// while `K<int>` is completed for the operand, and fails at the end of the
+/// unit.
+#[test]
+fn drained_chain_through_a_class_requested_at_the_operand() {
+    let src = "void take(int *);\nvoid take(char *);\n\
+        template <class T> void h(T t) { take(t); }\n\
+        template <class T> constexpr int f(T t) { if (sizeof(T) == 0) h(t); return 1; }\n\
+        template <class T> struct K { int a[f(T())]; };\n\
+        int t(...);\nint t(const K<int> &);\nint x = t(3);\n";
+    let (r, _s) = compile("operand-drain", src, &[], &[], |o| o.drain_inst_chains = true);
+    let rec = record(&r, DiagId::sema_ovl_no_viable_function_in_call);
+    assert_eq!(rec.instantiation_chain, FrameChain::Complete, "{rec:#?}");
+    let pois: Vec<_> =
+        rec.instantiation.iter().map(|f| f.poi.spelled_at().map(|p| p.offset)).collect();
+    let at = |needle: &str| Some(offset(src, needle));
+    assert_eq!(pois, [at("h(t); return"), at("f(T())"), at(OPERAND)], "{rec:#?}");
+}
+
+/// Errors in a frame that has no place of its own, below the class that is
+/// completed for the operand:
+/// - the constructor template `S` deduced in the body of `K`;
+/// - the same while a partial specialization of `K` is matched;
+/// - the match of a partial specialization of another class, `Q<long>`.
+const NOT_THE_CLASS: [(&str, &str); 3] = [
+    (
+        "body",
+        "template <class T> struct D { static_assert(sizeof(T) == 0); using type = int; };\n\
+         struct S { template <class T, class U = typename D<T>::type> S(T); };\n\
+         int g(...);\nint g(S);\n\
+         template <class T> struct K { enum { z = sizeof(g(T())) }; };\n\
+         int t(...);\nint t(const K<int> &);\nint x = t(3);\n",
+    ),
+    (
+        "match",
+        "template <class T> struct D { static_assert(sizeof(T) == 0); using type = int; };\n\
+         struct S { template <class T, class U = typename D<T>::type> S(T); };\n\
+         int g(...);\nint g(S);\n\
+         template <class T, class V = void> struct K {};\n\
+         template <class T> struct K<T, decltype(void(sizeof(g(T()))))> {};\n\
+         int t(...);\nint t(const K<int> &);\nint x = t(3);\n",
+    ),
+    (
+        "other-match",
+        "template <class T> struct P { using type = typename T::none; };\n\
+         template <class T, class U = void> struct Q { T a; };\n\
+         template <class T> struct Q<T, typename P<T>::type> {};\n\
+         struct CV { operator Q<long> &(); };\n\
+         template <class T> T &lv();\n\
+         template <class T> struct K { enum { z = sizeof(true ? lv<T>() : CV()) }; };\n\
+         int t(...);\nint t(const K<Q<int>> &);\nint x = t(3);\n",
+    ),
+];
+
+/// The operand's place belongs to the class completed for it, or to the
+/// match of that class's own partial specializations: the outermost frame
+/// here. A frame below it that has no place is not given that one. (clang
+/// names the place inside `K` for such a frame; kiln has none, WP-5769.)
+#[test]
+fn only_the_completed_class_is_requested_at_the_operand() {
+    for (tag, src) in NOT_THE_CLASS {
+        let (r, _s) = compile(tag, src, &[], &[], |_| {});
+        let at = offset(src, OPERAND);
+        let errors: Vec<_> = r.diagnostics.iter().filter(|d| d.level == Level::Error).collect();
+        assert!(!errors.is_empty(), "{tag}");
+        let mut unplaced = 0;
+        for rec in errors {
+            assert_eq!(rec.instantiation_chain, FrameChain::Complete, "{tag}: {rec:#?}");
+            let pois: Vec<_> =
+                rec.instantiation.iter().map(|f| f.poi.spelled_at().map(|p| p.offset)).collect();
+            let (outer, below) = pois.split_last().expect("an instantiation");
+            assert_eq!(*outer, Some(at), "{tag}: {rec:#?}");
+            assert!(!below.contains(&Some(at)), "{tag}: {rec:#?}");
+            unplaced += below.iter().filter(|p| p.is_none()).count();
+        }
+        assert_eq!(unplaced, 1, "{tag}: the frame this is about");
+    }
+}
+
 /// `h<int>` is queued while `a<int>` (deduced return type, so
 /// instantiated at once in the parse) is on the stack, and instantiated
 /// in the end-of-unit drain, where that stack is gone.

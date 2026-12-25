@@ -667,13 +667,17 @@ int vuse(V d, V* p) { return k(d.twice<7>) + k(p->twice<2>); }
 /// Every expression's `(kind, client extent text, Ast::begin_loc..end_loc
 /// text)` of `src` parsed with the written-reference table `on` or off.
 fn both_views(src: &str, on: bool) -> Vec<(String, Option<String>, Option<String>)> {
+    views(src, &ParseOptions { written_refs: on, ..ParseOptions::default() })
+}
+
+/// [`both_views`] with any options.
+fn views(src: &str, opts: &ParseOptions) -> Vec<(String, Option<String>, Option<String>)> {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts = ParseOptions { written_refs: on, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     assert_eq!(engine.error_count(), 0, "the source has errors");
     drop(engine);
     let lexo = LexOptions::new(opts.std);
@@ -721,6 +725,196 @@ fn rebuilt_names_lists_and_member_variable_templates_have_their_text() {
         // WP-2724: the `>` ends the access.
         has("MemberExpr", "d.twice<7>");
         has("MemberExpr", "p->twice<2>");
+    }
+}
+
+/// WP-5987: a written `Y{y}` of a non-aggregate class is a
+/// `CXXTemporaryObjectExpr` from its type to its `}` at both levels, in a
+/// template, in its instantiation and outside; only a list without a type
+/// (`Y v{y}`, `return {y}`) is a `CXXConstructExpr`. An aggregate's
+/// `A{a}` keeps the functional cast around the copy.
+#[test]
+fn a_braced_temporary_of_its_own_class_is_a_temporary_object() {
+    let src = r"
+struct Y { Y(); Y(int); };
+struct A { int a; };
+void take(const Y&);
+Y f(Y y) { take(Y{y}); Y v{y}; return {y}; }
+template <class T> void g(T, Y z) { take(Y{z}); }
+template void g(int, Y);
+A h(A a) { return A{a}; }
+";
+    for clang_compat in [19, 22] {
+        for written_refs in [false, true] {
+            let opts = ParseOptions { clang_compat, written_refs, ..ParseOptions::default() };
+            let v = views(src, &opts);
+            let kinds = |text: &str| -> Vec<&str> {
+                let whole = |e: &Option<String>| e.as_deref() == Some(text);
+                let mut k: Vec<&str> = v
+                    .iter()
+                    .filter(|(k, c, a)| k.starts_with("CXX") && whole(c) && whole(a))
+                    .map(|(k, ..)| k.as_str())
+                    .collect();
+                k.sort_unstable();
+                k.dedup();
+                k
+            };
+            let at = format!("level {clang_compat}, written refs {written_refs}");
+            assert_eq!(kinds("Y{y}"), ["CXXTemporaryObjectExpr"], "{at}");
+            assert_eq!(kinds("Y{z}"), ["CXXTemporaryObjectExpr"], "{at}");
+            assert_eq!(kinds("v{y}"), ["CXXConstructExpr"], "{at}");
+            assert_eq!(kinds("{y}"), ["CXXConstructExpr"], "{at}");
+            assert_eq!(kinds("A{a}"), ["CXXConstructExpr", "CXXFunctionalCastExpr"], "{at}");
+        }
+    }
+}
+
+/// The classes of the WP-6087 tests: `C` has constructors, `G` is an
+/// aggregate, `B` a template whose argument ends in `>>`.
+const TEMPORARIES: &str = r"
+#define RB }
+#define GG >>
+#define ID(...) __VA_ARGS__
+using size_t = decltype(sizeof 0);
+inline void *operator new(size_t, void *p) noexcept { return p; }
+struct C {
+  C(); C(int); C(const C &); ~C();
+  int n;
+  C m() const; bool operator!() const; C operator+(const C &) const;
+};
+struct G { int n; C c; };
+template <int I> struct Id {};
+template <class T> struct B { B(); B(int); int n; };
+struct Any { template <class T> Any(T &&); };
+int f(Any); int f(int, Any);
+bool k; C c; void *p;
+";
+
+/// Every `x` put for `@` in `places` is an expression with exactly that
+/// text, at both levels: in a function and in a template's pattern, which
+/// its instantiation shares or repeats.
+fn whole_text_in(places: &[&str], x: &str, std: kiln_lex::Std, at: &str) {
+    use std::fmt::Write;
+    let missing = |places: &[&str], clang_compat: u32| {
+        let mut src = TEMPORARIES.to_owned();
+        for (i, place) in places.iter().enumerate() {
+            let body = place.replace('@', x);
+            let _ = write!(
+                src,
+                "auto plain{i}() {{ {body} }}\n\
+                 template <class T> auto tmpl{i}(T) {{ {body} }}\n\
+                 template auto tmpl{i}(int);\n"
+            );
+        }
+        let opts = ParseOptions { clang_compat, std, ..ParseOptions::default() };
+        let found: Vec<String> =
+            views(&src, &opts).into_iter().filter_map(|(_, client, _)| client).collect();
+        let want: usize = places.iter().map(|p| 2 * p.matches('@').count()).sum();
+        let whole = found.iter().filter(|t| *t == x).count();
+        let cut = x.strip_suffix(">>").map(|t| format!("{t}>"));
+        whole < want || cut.is_some_and(|c| found.contains(&c))
+    };
+    for clang_compat in [19, 22] {
+        if missing(places, clang_compat) {
+            let bad: Vec<_> = places.iter().filter(|p| missing(&[**p], clang_compat)).collect();
+            panic!("{at} level {clang_compat}: `{x}` is no expression's text in {bad:?}");
+        }
+    }
+}
+
+/// WP-6087: a `new` without an initializer ends at the last token of its
+/// type, also when that is the second `>` of a split `>>`.
+#[test]
+fn a_new_expression_without_initializer_ends_at_its_types_last_token() {
+    let news = [
+        "new B<Id<21>>",
+        "new B<Id<21> >",
+        "new B<B<Id<21>>>",
+        "new B<B<B<Id<21>>>>",
+        "new (p) B<Id<21>>",
+        "::new B<Id<21>>",
+        "new B<Id<21>>*",
+        "new B<Id<21>>[3]",
+        "new const B<Id<21>>",
+        "new (B<Id<21>>)",
+        "new B<Id<21>>()",
+        "new B<Id<21>>{}",
+        "new C",
+    ];
+    let places = [
+        "f(@);",
+        "f(1, @);",
+        "auto v = @; (void)v;",
+        "return @;",
+        "(void)@;",
+        "static_cast<void>(@);",
+        "(void)(k ? @ : @);",
+        "throw @;",
+        "(void)(1, @);",
+        "(void)!@;",
+        "(void)(@ > (@));",
+        "(void)(@ >= (@));",
+        "delete @;",
+    ];
+    for x in news {
+        whole_text_in(&places, x, kiln_lex::Std::Cxx20, "C++20");
+        if !x.ends_with('*') {
+            whole_text_in(&["(void)(@)->n;"], x, kiln_lex::Std::Cxx20, "C++20");
+        }
+    }
+}
+
+/// WP-6087: `T{y}` with a prvalue `y` of the class is a node from `T` to
+/// its `}`, though `y` initializes the object itself.
+#[test]
+fn a_braced_prvalue_of_the_class_has_its_own_node() {
+    let lists = [
+        "C{C{}}",
+        "C{(C{})}",
+        "C{((C{}))}",
+        "C{C{C{}}}",
+        "C{C{C{(C{C{}})}}}",
+        "C{C{},}",
+        "C{C{1}}",
+        "C{C(1)}",
+        "C{C()}",
+        "C{k ? C{} : C{}}",
+        "C{c + c}",
+        "C{c.m()}",
+        "C{static_cast<C>(c)}",
+        "C<%C<%%>%>",
+        "C{C{} RB",
+        "B<Id<21>>{B<Id<21>>{}}",
+        "B<Id<21>>{(B<Id<21>>())}",
+        "G{G{}}",
+        "G{(G{})}",
+        "C((C{}))",
+        "C{c}",
+        "C{}",
+    ];
+    let places = [
+        "f(@);",
+        "f(1, @);",
+        "auto v = @; (void)v;",
+        "const auto &v = @; (void)v;",
+        "return @;",
+        "(void)@;",
+        "static_cast<void>(@);",
+        "(void)(k ? @ : @);",
+        "throw @;",
+        "(void)(1, @);",
+        "(void)(@, 1);",
+        "(void)@.n;",
+        "(void)sizeof(@);",
+    ];
+    for x in lists {
+        for (std, at) in [(kiln_lex::Std::Cxx17, "C++17"), (kiln_lex::Std::Cxx20, "C++20")] {
+            whole_text_in(&places, x, std, at);
+        }
+        if x.starts_with('C') {
+            let operands = ["(void)!@;", "(void)(@ + @);", "(void)@.m();"];
+            whole_text_in(&operands, x, kiln_lex::Std::Cxx20, "C++20");
+        }
     }
 }
 

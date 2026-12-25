@@ -1097,6 +1097,8 @@ impl Mangler<'_, '_> {
             TypeView::LValueRef(r) | TypeView::RValueRef(r) => r,
             _ => operand,
         };
+        // Not the alignment an `alignof` keeps (`ExprArena::fixed_alignof`): a
+        // name is made at the end of the unit, in clang too.
         let layout = || crate::layout::type_size_align(ast, operand, &target);
         let value = match kind {
             TraitKind::SizeOf => layout().size,
@@ -2498,6 +2500,18 @@ impl Mangler<'_, '_> {
         let ast = self.ast;
         let node = ast.exprs.get(expr);
         match node.kind() {
+            // `T{y}` that is `y` itself (no `InitListExpr` between).
+            ExprKind::CXXFunctionalCastExpr
+                if let Some(element) = ast.exprs.elided_list_element(expr) =>
+            {
+                self.out.push_str("tl");
+                self.ty(node.ty());
+                if !self.expression(element) {
+                    return false;
+                }
+                self.out.push('E');
+                true
+            }
             ExprKind::CXXFunctionalCastExpr => {
                 let mut sub = self.skip_implicit(ast.exprs.operand(expr));
                 if ast.exprs.get(sub).kind() == ExprKind::CXXConstructExpr
