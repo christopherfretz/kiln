@@ -468,11 +468,14 @@ header as the main file (its diagnostics, its errors, its dependency
 list). That pass and the snapshot pass read the same files in the same
 order; they differ only in the header's place. So when the command line
 asks for nothing beyond diagnostics and dependencies
-(`pch_snapshot::single_pass_allowed`: no `-v`, `-verify`, time trace,
+(`pch_snapshot::single_pass_blocker`: no `-v`, `-verify`, time trace,
 declaration image, report, dump, module output or `-MG`, and a C++
 header: a C header takes two passes, since C has a main-file-only
 diagnostic, an internal declaration used in an extern inline function,
-that the list below does not cover), the snapshot
+that the list below does not cover; nor `KILN_VERIFY_WRITTEN_REFS=1`,
+whose check of the header's failed attempts needs the header pass,
+since the consumer starts a new ledger of them, spec/ast.md §18.14.12),
+the snapshot
 pass runs first, with its diagnostics counted instead of shown, and goes
 on as a consumer with an empty main file would (`enter_next_main_file`,
 then `continue_preprocessed`: the end-of-translation-unit work). If it

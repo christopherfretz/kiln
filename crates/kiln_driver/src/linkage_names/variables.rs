@@ -47,16 +47,30 @@ impl Record<'_> {
         }
         let inst = self.emit.var_instantiation_linkage(d);
         if self.emit.discardable_var(def) {
-            let retained = ast.inherited_attr(def, AttrKind::USED).is_some()
-                || ast.static_init_fact(def).is_some_and(|fact| {
-                    fact.destruction == Some(StaticDestruction::Registered)
-                        || fact.init == StaticInit::Dynamic
-                            && ast
-                                .decls
-                                .var(def)
-                                .and_then(|v| v.init)
-                                .is_some_and(|i| self.emit.may_have_side_effects(i))
-                });
+            // As `Cg::var_must_emit`, a specialization that is only named
+            // is not retained (WP-5674).
+            let named_only = ast.is_uninstantiated_var_spec(d, &self.handed_over_vars);
+            // Code generation gets an implicit instantiation where a use
+            // instantiates its definition and where its walk of the unit
+            // finds one. Neither holds for an `auto` member of a class
+            // template instance whose initializer Sema has, for the lambda
+            // in it, before any use. The same for what an imported unit
+            // instantiated.
+            let handed_over = inst != Some(VariableInstantiation::Implicit)
+                || self.instantiated_vars.contains(&d)
+                || self.emit.walk_reaches_var(d);
+            let retained = !named_only
+                && handed_over
+                && (ast.inherited_attr(def, AttrKind::USED).is_some()
+                    || ast.static_init_fact(def).is_some_and(|fact| {
+                        fact.destruction == Some(StaticDestruction::Registered)
+                            || fact.init == StaticInit::Dynamic
+                                && ast
+                                    .decls
+                                    .var(def)
+                                    .and_then(|v| v.init)
+                                    .is_some_and(|i| self.emit.may_have_side_effects(i))
+                    }));
             return if retained {
                 Emission::Always(Always::Retained)
             } else if inst.is_some() {
@@ -151,7 +165,10 @@ impl Record<'_> {
         let external_cleanup = def.is_none()
             && ast.inherited_attr(d, AttrKind::NO_DESTROY).is_none()
             && ast.decls.get(d).ty().is_some_and(|ty| ast.needs_destruction(ty));
-        let dynamic = needs || external_cleanup || def.is_none() && !constant;
+        // Of a specialization that is only named nothing is instantiated, so
+        // it is no declaration of a variable that is initialized elsewhere.
+        let only_named = ast.is_declared_only_var_spec(d, &self.handed_over_vars);
+        let dynamic = needs || external_cleanup || def.is_none() && !constant && !only_named;
         // Constant weak and selectany definitions can acquire an alias
         // through another ordered TLS initializer. The declaration's own
         // initialization evidence cannot settle that question. A discardable
@@ -203,14 +220,7 @@ impl Record<'_> {
     // request a wrapper even if the initializer later folds. No alias is
     // then needed when Cg::emit_tls_wrapper_body examines the final value.
     fn pending_tls_initializer(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        self.emit.var_instantiation_linkage(d).is_some()
-            && ast
-                .templates
-                .end_of_tu_defs()
-                .iter()
-                .chain(ast.templates.ref_var_insts().iter().map(|(_, _, v)| v))
-                .any(|&v| ast.first(v) == d)
+        self.emit.var_instantiation_linkage(d).is_some() && self.instantiated_vars.contains(&d)
     }
 
     pub(super) fn local_names(

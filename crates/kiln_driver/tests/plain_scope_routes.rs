@@ -3440,6 +3440,16 @@ fn lose_type_routes(refs: &mut kiln_ast::written_refs::WrittenRefs) {
 /// The lines that invariant P reports in the unit `text`, after `change` to
 /// what the unit recorded.
 fn lines_reported_after(text: &str, change: impl FnOnce(&mut kiln_sema::Sema<'_, '_>)) -> Vec<u32> {
+    lines_reported(text, true, change)
+}
+
+/// [`lines_reported_after`], the recorder making no route set at all if
+/// `make_routes` is false.
+fn lines_reported(
+    text: &str,
+    make_routes: bool,
+    change: impl FnOnce(&mut kiln_sema::Sema<'_, '_>),
+) -> Vec<u32> {
     let sm = SourceManager::new();
     let fid = sm.add_virtual("t.cpp", text.to_owned()).expect("file");
     let interner = std::sync::Arc::new(kiln_source::symbol::Interner::new());
@@ -3454,16 +3464,22 @@ fn lines_reported_after(text: &str, change: impl FnOnce(&mut kiln_sema::Sema<'_,
         kiln_pp::PpOptions::new(kiln_lex::Std::Cxx20),
     );
     pp.enter_main_file(fid);
-    let (mut sema, _) = kiln_parse::parse_preprocessed_retained(
-        pp,
-        std::sync::Arc::clone(&interner),
-        &engine,
-        target,
-        &written_ref_options(),
-        kiln_parse::ConstexprLimits::default(),
-        None,
-    );
-    sema.report_written_ref_faults();
+    let parse = || {
+        kiln_parse::parse_preprocessed_retained(
+            pp,
+            std::sync::Arc::clone(&interner),
+            &engine,
+            target,
+            &written_ref_options(),
+            kiln_parse::ConstexprLimits::default(),
+            None,
+        )
+    };
+    let (mut sema, _) =
+        if make_routes { parse() } else { kiln_ast::written_refs::without_new_routes(parse) };
+    if make_routes {
+        sema.report_written_ref_faults();
+    }
     assert_eq!(engine.error_count(), 0);
     change(&mut sema);
     sema.report_written_ref_faults();
@@ -3477,6 +3493,28 @@ fn a_unit_reports_every_plain_name_that_it_recorded_without_routes() {
     // By the line where the name is spelled: that of `d` in the body of `N`.
     let lost = lines_reported_after(ROUTELESS, |sema| lose_type_routes(&mut sema.ast.written_refs));
     assert_eq!(lost, [3, 4, 6, 7]);
+}
+
+/// WP-5689: an elaborated name found through a using-directive needs its route
+/// set. When the recorder never makes one, the row is not excused as an
+/// elaborated name without routes: it still names the directive.
+#[cfg(debug_assertions)]
+#[test]
+fn an_elaborated_name_found_through_a_directive_is_reported_if_no_routes_were_made() {
+    let text = "\
+namespace k { struct J {}; }
+using namespace k;
+#define N J
+struct N *d;
+struct J *e;
+J *f;
+struct S {};
+struct S *g;
+";
+    assert!(lines_reported(text, true, |_| ()).is_empty());
+    // By the line where the name is spelled: that of `d` in the body of `N`.
+    // `g` names a tag of the scope itself and needs no routes.
+    assert_eq!(lines_reported(text, false, |_| ()), [3, 5, 6]);
 }
 
 /// WP-5689: a tentative parse drops rows. What was noted for one does not

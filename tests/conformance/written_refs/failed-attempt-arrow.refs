@@ -392,7 +392,7 @@
 106:54-106:56  operator  '->' -> (dependent) in=fn@106:25 search=operator->:per-instantiation(member)
 106:54-106:56  operator  '->' -> (builtin) key=deduce:fn(int) -> decltype(dv<type-parameter-0-0 *>()->size) template<type-parameter-0-0><No>#signature/e1 how=builtin routes=none failed
 108:25-108:27  type  'No' -> No@13:8 in=static_assert@108:1 routes=ord(::->No@13:8)
-108:22-108:24  expr  'fn' -> fn<No>@107:25 found=fn@107:25 in=static_assert@108:1 adl-ns= routes=ord(::->fn@107:25)
+108:22-108:24  expr  'fn' -> fn<No>@107:25 found=fn@107:25 in=static_assert@108:1 adl-ns= routes=ord(::->fn@107:25) cand=ord(fn@106:25,fn@107:25)+adl()
 109:48-109:49  type  'T' -> T@109:17 in=Has@109:28
 109:45-109:47  expr  'dv' -> (dependent) in=Has@109:28 held def=1+adl
 109:45-109:47  expr  'dv' def=dv@10:24
@@ -1296,16 +1296,18 @@ keys  key=sat:Has@109:28<No> place=written:concept@110:16
 keys  key=sat:Has@109:28<No> made=spec:109:45-109:47 expr 'dv' -> dv<No *>@10:24 found=dv@10:24 spec=Has@109:28 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:Has@109:28<No> made=spec:109:54-109:56 operator '->' -> (builtin) spec=Has@109:28 how=builtin routes=none
 keys  key=sat:Has@109:28<No> root[0]=requires { }
-keys  key=sat:Lacks@190:28<S> rows=3 unaccounted=0 cert=1
+keys  key=sat:Lacks@190:28<S> rows=3 unaccounted=1 cert=0
 keys  key=sat:Lacks@190:28<S> place=written:concept@192:15
 keys  key=sat:Lacks@190:28<S> made=spec:190:48-190:50 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=Lacks@190:28 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:Lacks@190:28<S> made=spec:190:57-190:59 operator '->' -> (builtin) spec=Lacks@190:28 how=builtin routes=none
 keys  key=sat:Lacks@190:28<S> root[0]=!requires { }
-keys  key=sat:LacksStar@191:28<S> rows=3 unaccounted=0 cert=1
+keys  key=sat:Lacks@190:28<S> unaccounted-misses=1
+keys  key=sat:LacksStar@191:28<S> rows=3 unaccounted=1 cert=0
 keys  key=sat:LacksStar@191:28<S> place=written:concept@192:27
 keys  key=sat:LacksStar@191:28<S> made=spec:191:53-191:54 operator '*' -> (builtin) spec=LacksStar@191:28 how=builtin routes=none
 keys  key=sat:LacksStar@191:28<S> made=spec:191:54-191:56 expr 'dv' -> dv<S *>@10:24 found=dv@10:24 spec=LacksStar@191:28 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:LacksStar@191:28<S> root[0]=!requires { }
+keys  key=sat:LacksStar@191:28<S> unaccounted-misses=1
 token-less  108:36  builtin-conversion -> (builtin) in=static_assert@108:1 how=builtin
 token-less  171:45  builtin-conversion -> (builtin) in=static_assert@171:1 how=builtin
 token-less  172:43  builtin-conversion -> (builtin) in=static_assert@172:1 how=builtin

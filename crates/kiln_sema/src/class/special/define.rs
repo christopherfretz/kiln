@@ -16,12 +16,12 @@ use kiln_ast::decl::{
     InitStyle, VarSpec,
 };
 use kiln_ast::expr::{
-    BinaryOp, CastKind, ConstructInfo, ConstructionKind, ExprFlags, ExprKind, NonOdrUse, Radix,
-    UnaryOp, ValueCategory,
+    BinaryOp, CastKind, ConstructInfo, ConstructionKind, DeclRefExtra, ExprFlags, ExprKind,
+    NonOdrUse, Radix, UnaryOp, ValueCategory,
 };
 use kiln_ast::names::DeclName;
 use kiln_ast::stmt::LoopData;
-use kiln_ast::types::{Quals, TypeView};
+use kiln_ast::types::{Nns, Quals, TypeView};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId, TypeId};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -253,6 +253,9 @@ pub(crate) struct Saved {
     /// `a < b` there) is not part of the template, so its immediate
     /// invocations are evaluated ([expr.const]/25).
     dependent_depth: u32,
+    /// The lookups of the calls around the use, whose rows are not made
+    /// yet: the body's calls do not push them out.
+    call_lookups: crate::written_candidates::CallLookups,
 }
 
 impl Sema<'_, '_> {
@@ -343,6 +346,7 @@ impl Sema<'_, '_> {
             pending_tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             access_ctx: self.access_ctx.take(),
             dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
+            call_lookups: std::mem::take(&mut self.written_walk_prov.call_lookups),
         };
         self.ctx = member;
         let fty = self.ast.decls.get(member).ty().unwrap_or(QualType::ERROR);
@@ -375,6 +379,7 @@ impl Sema<'_, '_> {
         self.special.pending_tid_uses.extend(inner);
         self.access_ctx = saved.access_ctx;
         self.ast.templates.dependent_depth = saved.dependent_depth;
+        self.written_walk_prov.call_lookups = saved.call_lookups;
     }
 
     // -- implicit definitions ------------------------------------------------
@@ -406,11 +411,17 @@ impl Sema<'_, '_> {
         // definition's context note), so the default member initializers
         // it instantiates note the exception-specification evaluation.
         self.resolve_exception_spec(f, loc);
+        if self.trait_computation_void() {
+            // Defined at the next use ([`crate::trait_hold`]).
+            return;
+        }
         // clang's `DefineImplicit*` complete the class (a trivial `x = y`
         // of a class with an implicit assignment operator describes it in
         // full under limited `-g`).
         self.note_complete_required(self.tag_type(class));
         let saved = self.push_synth(f, SynthKind::Special(kind), loc);
+        let step = self.begin_trait_step();
+        let made = self.ast.decls.next_id();
         if matches!(kind, SpecialKind::CopyCtor | SpecialKind::CopyAssign)
             && self.std >= kiln_lex::Std::Cxx11
             && n.flags().contains(DeclFlags::IMPLICIT)
@@ -430,6 +441,13 @@ impl Sema<'_, '_> {
                 true
             }
         };
+        if self.end_trait_step(step, None) {
+            // Left undefined: the next use defines it.
+            let discarded = self.locals_made_since(f, made);
+            self.pop_synth(saved);
+            self.retire_body_vars(&discarded);
+            return;
+        }
         if ok {
             let at = self.ast.decls.get(f).loc();
             let body = self.implicit_body(f, &[], at);
@@ -599,6 +617,10 @@ impl Sema<'_, '_> {
                 }
                 _ => {}
             }
+        }
+        if self.trait_computation_void() {
+            // The definition is put back ([`crate::trait_hold`]).
+            return true;
         }
         if !info.out.is_empty() {
             let _ = self.builder().set_ctor_inits(ctor, &info.out);
@@ -849,6 +871,11 @@ impl Sema<'_, '_> {
         if self.ast.decls.get(field).has(DeclFlags::INVALID) {
             return None;
         }
+        if self.trait_computation_void() && self.inst.deferred_nsdmis.contains_key(&field) {
+            // Put back, or not instantiated ([`crate::trait_hold`]): it is
+            // parsed, so the error below would be wrong.
+            return None;
+        }
         if self.ast.decls.field(field).and_then(|x| x.init).is_none() {
             self.default_member_init_not_yet_parsed(field, loc);
             return None;
@@ -890,7 +917,9 @@ impl Sema<'_, '_> {
         // One per field at the same constructor (clang does not
         // deduplicate; the field is invalid afterwards).
         self.emit(d.with_note(note).allow_duplicate());
-        if !self.sfinae_traps() {
+        // A held error is diagnosed again where it is needed, and the
+        // initializer can be parsed by then.
+        if !self.sfinae_traps() && !self.trait_hold_covers() {
             self.invalidate(field);
         }
     }
@@ -1545,6 +1574,9 @@ impl Sema<'_, '_> {
                 continue;
             };
             let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+            if !self.require_param_not_open_enum(pty, a) {
+                return None;
+            }
             // A reference parameter bound to a temporary narrows like the
             // temporary's initialization (`check_narrowing`).
             if narrowing {
@@ -1729,7 +1761,10 @@ impl Sema<'_, '_> {
                 None => invalid = true,
             }
         }
-        if invalid {
+        if invalid || self.trait_computation_void() {
+            // With an error held, the definition is put back
+            // ([`crate::trait_hold`]): no body, or the next use would
+            // find the operator defined.
             return false;
         }
         let obj = self.assign_object(explicit, this_ty, obj_ty, loc);
@@ -1840,7 +1875,9 @@ impl Sema<'_, '_> {
                 }
             };
             self.mark_function_referenced(op, loc);
-            let callee = self.builder().member(to, op, QualType::BOUND_MEMBER, false, loc, None);
+            let qualified = self.nonvirtual_call_qualifier(op, ty);
+            let callee =
+                self.builder().member(to, op, QualType::BOUND_MEMBER, false, loc, qualified);
             let params = self.param_decls(op);
             let pty =
                 params.first().and_then(|&x| self.ast.decls.get(x).ty()).unwrap_or(QualType::ERROR);
@@ -1858,6 +1895,21 @@ impl Sema<'_, '_> {
         let lt = self.ety(to);
         let e = self.builder().binary(BinaryOp::Assign, to, rhs, lt, loc);
         Some(self.builder().expr_stmt(e))
+    }
+
+    /// The qualifier `C::` of the call `to.C::operator=(from)` that assigns
+    /// a subobject of class type `ty` by its operator `op`: the call
+    /// ignores "any possible virtual overriding functions in more derived
+    /// classes" ([class.copy.assign]/12), for a base, a member and an array
+    /// element alike (clang `buildSingleCopyAssignRecursively`). `None` for
+    /// an operator that is not virtual, whose call needs none.
+    fn nonvirtual_call_qualifier(&mut self, op: DeclId, ty: QualType) -> Option<DeclRefExtra> {
+        if !crate::class::is_virtual(&self.ast, op) {
+            return None;
+        }
+        let ty = QualType::unqual(self.ast.types.canonical(ty).ty());
+        let qualifier = self.ast.types.nns(Nns::Type { prefix: None, ty, template_kw: false });
+        Some(DeclRefExtra { qualifier: Some(qualifier), ..DeclRefExtra::default() })
     }
 
     /// The element-wise loop of [class.copy.assign]/12.2 for an array

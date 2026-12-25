@@ -1620,14 +1620,8 @@ pub(crate) fn entry_args(
     work_dir: &WorkDir,
     response_files_expanded: bool,
 ) -> Args {
-    let mut args = if response_files_expanded {
-        Args::parse_expanded_as(argv0, command_line)
-    } else {
-        Args::parse_as(argv0, command_line)
-    };
-    args.env = env.clone();
+    let mut args = Args::parse_command(argv0, command_line, response_files_expanded, env, work_dir);
     args.no_side_outputs = true;
-    args.resolve_work_dir(work_dir);
     args
 }
 

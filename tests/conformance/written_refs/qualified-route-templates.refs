@@ -13,7 +13,7 @@
 20:1-20:6  nns  'alias' -> alias@16:11 in=object@20:17 routes=ord(::->alias@16:11)
 20:8-20:11  template  'Box' -> source::Box@9:26 q=20:1 in=object@20:17 udir=source@13:1 routes=qual(front@12:11,steps=udir:source@13:1->source::Box@9:26)
 21:30-21:35  nns  'alias' -> alias@16:11 in=explicit_call@21:5 routes=ord(::->alias@16:11)
-21:37-21:42  expr  'exact' -> source::exact<int>@5:23 found=front::exact@14:15 q=21:30 in=explicit_call@21:5 routes=qual(front@12:11->front::exact@14:15),qual(front@12:11->front::exact@14:15)
+21:37-21:42  expr  'exact' -> source::exact<int>@5:23 found=front::exact@14:15 q=21:30 in=explicit_call@21:5 routes=qual(front@12:11->front::exact@14:15),qual(front@12:11->front::exact@14:15) cand=ord(source::exact@5:23~front::exact@14:15,source::exact@6:23~front::exact@14:15)
 22:33-22:38  nns  'alias' -> alias@16:11 in=explicit_pointer@22:7 routes=ord(::->alias@16:11)
 22:40-22:45  expr  'exact' -> source::exact<int>@5:23 found=front::exact@14:15 q=22:33 in=explicit_pointer@22:7 routes=qual(front@12:11->front::exact@14:15),qual(front@12:11->front::exact@14:15)
 23:38-23:39  type  'T' -> T@23:16 in=t@23:40

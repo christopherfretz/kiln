@@ -37,20 +37,21 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlReach, AdlSet, AdlSetId, AssumedTemplateLookup, DeduceRegion, DeduceRegions, DeductionExtra,
-    DeductionParamKind, DelegationRole, ExemptReach, ExemptReason, FailReason, FoundDecl,
-    FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD,
-    REF_DEPENDENT, REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK,
-    REF_FOLDED_OPERAND, REF_GROUP, REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
-    RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
-    SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SelectionPlace, SkipCommit, SkipReason,
-    SkippedName, SpecMissFrame, SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation, SubstFail,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TID_FLAGS_MASK, TOKEN_LESS_DEPENDENT,
-    TemplateDeclKind, TemplateIdContext, TemplateIdRecognition, TemplateIdRecognitionBasis,
-    TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath,
-    Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
+    DeductionParamKind, DelegationRole, ExemptReach, ExemptReason, FOUND_INCOMPLETE_UNMAPPED,
+    FailReason, FoundDecl, FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch,
+    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
+    REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
+    REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
+    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
+    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
+    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
+    SUBST_NO_ACCOUNT, SelectionPlace, SkipCommit, SkipReason, SkippedName, SpecMissFrame, SpecRef,
+    SpecRefId, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome,
+    SubstRef, TID_FLAGS_MASK, TOKEN_LESS_DEPENDENT, TemplateDeclKind, TemplateIdContext,
+    TemplateIdRecognition, TemplateIdRecognitionBasis, TokenLessCause, TokenLessId, TokenLessRole,
+    TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names,
+    search_reversible,
 };
 use kiln_ast::written_refs::{
     CallerEvent, DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer,
@@ -70,7 +71,7 @@ const Q_SPEC: u32 = NONE - 2;
 const PROTO_PARAM: u32 = 0x1000_0000;
 
 /// The fixed size of an entry, a row and a node (for `count`).
-const ADL_SET_BYTES: usize = 5 * 4;
+const ADL_SET_BYTES: usize = 6 * 4;
 const ROUTE_SET_BYTES: usize = 1 + 2 * 4;
 const ROUTE_NAME_BYTES: usize = 1 + 4;
 const ROUTE_ITEM_BYTES: usize = 1 + 4 * 4;
@@ -168,6 +169,9 @@ pub(super) struct AdlSetRec {
     list: Vec<u32>,
     bringer_ends: Vec<u32>,
     bringers: Vec<u32>,
+    /// What the lookup found (an index into `found_sets`), or [`NONE`]
+    /// (spec/ast.md §18.13.11, WP-5763).
+    found: u32,
 }
 
 /// The definition-only routes of one entry (spec/ast.md §18.16.9,
@@ -374,6 +378,11 @@ pub(super) struct RefsRec {
     leads: Vec<[u32; 9]>,
     found_sets: Vec<FoundRec>,
     found_rows: Vec<[u32; 2]>,
+    /// The ordinary candidates of the resolved calls and operators (`entry,
+    /// found set`), then of the token-less selections (`selection, found
+    /// set`), each strictly sorted (spec/ast.md §18.13.11, WP-5763).
+    cand_rows: Vec<[u32; 2]>,
+    token_less_cand_rows: Vec<[u32; 2]>,
     groups: Vec<Vec<u32>>,
     /// Whether the unit recorded its substitution keys completely.
     keys_on: bool,
@@ -399,6 +408,12 @@ pub(super) struct RefsRec {
     /// tagged delegation records of kind `Deduction` (§18.14.12, WP-5001);
     /// one the image cannot carry is counted in `keys_left_out`.
     key_fail_regions: Vec<DelegRec>,
+    /// The completed constraint checks found to select nothing without a
+    /// token, and not carried as a key (spec/ast.md §18.14.4, WP-6214):
+    /// those that were trivial, and those whose key is left out. Template
+    /// word and arguments. The importer judges one the image cannot carry
+    /// anew.
+    judged_checks: Vec<(u32, Vec<ArgRec>)>,
     /// Token-less selections (spec/ast.md §18.15, WP-3706).
     token_less: Vec<TokenLessRec>,
     /// Friend template-head written-reference ranges (`[friend_rec, head_idx,
@@ -442,7 +457,7 @@ pub(super) struct RefsRec {
     /// columns with `primary < companion`; spec/ast.md §18.4, WP-4721).
     dtor_companions: Vec<[u32; 2]>,
     /// The `Type` entries without a route set that name the tag of an
-    /// elaborated-type-specifier, strictly sorted (spec/ast.md §18.16.5,
+    /// elaborated-type-specifier, strictly sorted (spec/ast.md §18.16.1,
     /// WP-5689).
     elaborated_tags: Vec<u32>,
     /// The written qualifier and the destroyed type's name of each carried
@@ -797,6 +812,8 @@ struct RefMemos {
     strs: FxHashMap<Symbol, u32>,
     chains: FxHashMap<UdirChainId, u32>,
     qual_paths: FxHashMap<QualPath, u32>,
+    found: FxHashMap<FoundSetId, u32>,
+    candidates: FxHashMap<FoundSetId, u32>,
 }
 
 impl Writer<'_, '_, '_> {
@@ -913,6 +930,7 @@ impl Writer<'_, '_, '_> {
         let bringer_ends = set.bringer_ends_raw().to_vec();
         let bringers =
             set.bringers_raw().iter().map(|&d| self.ref_word(d)).collect::<Option<Vec<u32>>>()?;
+        let found = set.found().map_or(NONE, |f| self.ref_candidates(f, memos, out));
         let i = out.sets.len() as u32;
         out.sets.push(AdlSetRec {
             ns: set.namespaces().len() as u32,
@@ -920,9 +938,63 @@ impl Writer<'_, '_, '_> {
             list,
             bringer_ends,
             bringers,
+            found,
         });
         memos.adl.insert(s, i);
         Some(i)
+    }
+
+    /// The index of the candidate set `s` in `out` (spec/ast.md §18.13.11).
+    /// A candidate the image does not carry is left out, and the set then
+    /// says so ([`FOUND_INCOMPLETE_UNMAPPED`]).
+    fn ref_candidates(&self, s: FoundSetId, memos: &mut RefMemos, out: &mut RefsRec) -> u32 {
+        if let Some(i) = self.ref_found_set(s, memos, out) {
+            return i;
+        }
+        if let Some(&i) = memos.candidates.get(&s) {
+            return i;
+        }
+        let f = self.s.ast.written_refs.found_set(s);
+        let word = |e: &FoundDecl| {
+            let d = self.ref_word(e.decl)?;
+            // A using-shadow the image does not carry: its target is the
+            // candidate.
+            Some([d, if e.found == e.decl { d } else { self.ref_word(e.found).unwrap_or(d) }])
+        };
+        let decls: Vec<[u32; 2]> = f.decls.iter().filter_map(word).collect();
+        let lost = decls.len() != f.decls.len();
+        let flags = f.flags | if lost { FOUND_INCOMPLETE_UNMAPPED } else { 0 };
+        let i = out.found_sets.len() as u32;
+        out.found_sets.push(FoundRec { how: f.how as u8, flags, decls });
+        memos.candidates.insert(s, i);
+        i
+    }
+
+    /// The ordinary candidates of the section's calls, operators and
+    /// token-less selections, by `map` and `tl_map`.
+    fn ref_ordinary_candidates(
+        &self,
+        map: &[u32],
+        tl_map: &FxHashMap<TokenLessId, u32>,
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) {
+        let t = &self.s.ast.written_refs;
+        for &(id, s) in t.ordinary_candidate_rows() {
+            if map[id.index()] != NONE {
+                let set = self.ref_candidates(s, memos, out);
+                out.cand_rows.push([map[id.index()], set]);
+            }
+        }
+        for &(id, s) in t.token_less_ordinary_candidate_rows() {
+            if let Some(&row) = tl_map.get(&id) {
+                let set = self.ref_candidates(s, memos, out);
+                out.token_less_cand_rows.push([row, set]);
+            }
+        }
+        // In the order of the rows a reader appends each; in another it
+        // would insert it at its place, which gives the same table.
+        out.token_less_cand_rows.sort_unstable();
     }
 
     /// Like [`Self::ref_set`], emitting carryable specialization/member records
@@ -938,11 +1010,13 @@ impl Writer<'_, '_, '_> {
             set.namespaces().iter().chain(set.classes()).chain(set.enums()).copied().collect();
         let bringer_ends = set.bringer_ends_raw().to_vec();
         let bringer_ids: Vec<DeclId> = set.bringers_raw().to_vec();
+        let found = set.found();
         let list = all.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
         let bringers =
             bringer_ids.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
+        let found = found.map_or(NONE, |f| self.ref_candidates(f, memos, out));
         let i = out.sets.len() as u32;
-        out.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers });
+        out.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers, found });
         memos.adl.insert(s, i);
         Some(i)
     }
@@ -1285,8 +1359,7 @@ impl Writer<'_, '_, '_> {
         let spec_map = self.ref_specs(&map, &mut memos, &mut out)?;
         self.ref_nodes(&map, &mut memos, &mut out)?;
         self.ref_paths(&map, &mut memos, &mut out)?;
-        let mut found_memo = FxHashMap::default();
-        self.ref_found(&map, &mut found_memo, &mut out)?;
+        self.ref_found(&map, &mut memos, &mut out)?;
         self.ref_groups(&mut out)?;
         self.ref_leads(&map, &mut out)?;
         self.ref_dtor_companions(&map, &mut out)?;
@@ -1311,11 +1384,12 @@ impl Writer<'_, '_, '_> {
         }
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
+        self.ref_ordinary_candidates(&map, &tl_map, &mut memos, &mut out);
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
         self.ref_fn_sig_keys(&key_map, &mut out);
         self.ref_late(&mut out);
         self.ref_friend_heads(&map, &mut out)?;
-        self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
+        self.ref_search(&map, &spec_map, &mut memos, &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
         Ok(())
     }
@@ -2203,6 +2277,8 @@ impl Writer<'_, '_, '_> {
         // Per producer key, the image index the next carried key takes: a
         // spelling's run start in image indices.
         let mut image_index_at: Vec<u32> = Vec::with_capacity(t.subst_key_len());
+        let mut kept_checks = t.judged_checks_sorted();
+        let mut certified = None;
         for (id, k) in t.subst_keys() {
             image_index_at.push(out.keys.len() as u32);
             let rows = t.subst_rows(id);
@@ -2385,6 +2461,12 @@ impl Writer<'_, '_, '_> {
             } else {
                 out.keys_left_out[0] += 1;
                 out.keys_left_out[1] += k.row_len();
+                if k.kind == SubstKind::Satisfaction
+                    && certified.get_or_insert_with(|| t.subst_certified(&s.ast))[id.index()]
+                    && t.check_names_something(&s.ast, k.delegation())
+                {
+                    kept_checks.push((k.template, k.args));
+                }
             }
         }
         // Carry regions whose declaration word and contiguous entry runs are
@@ -2396,7 +2478,19 @@ impl Writer<'_, '_, '_> {
             let mut out_spans = Vec::with_capacity(spans.len());
             let mut ok = true;
             for sp in spans {
-                if sp.lo == sp.hi {
+                // A repeated class head whose run is not carried keeps an
+                // empty span: it leaves the class's group open and says
+                // nothing about the declaration's own parts.
+                let run = sp.lo as usize..sp.hi as usize;
+                let lost = sp.part.is_enclosing() && {
+                    let first = map.get(run.start).copied().unwrap_or(NONE);
+                    first == NONE
+                        || !run.clone().all(|i| {
+                            let at = first.wrapping_add((i - run.start) as u32);
+                            map.get(i).copied() == Some(at)
+                        })
+                };
+                if sp.lo == sp.hi || lost {
                     out_spans.push(RegionSpanRec {
                         lo: NONE,
                         hi: NONE,
@@ -2482,6 +2576,15 @@ impl Writer<'_, '_, '_> {
                     (Some(rec), true) => out.key_fail_regions.push(rec),
                     (None, _) => out.keys_left_out[0] += 1,
                 }
+            }
+        }
+        kept_checks.sort_unstable();
+        kept_checks.dedup();
+        for (template, args) in kept_checks {
+            if let Some(word) = self.ref_word(template)
+                && let Ok(args) = self.spec_arg_recs_with_holes(args, true)
+            {
+                out.judged_checks.push((word, args));
             }
         }
         self.ref_template_ids(map, memos, out);
@@ -2622,12 +2725,7 @@ impl Writer<'_, '_, '_> {
 
     /// The found sets of the section's dependent entries (spec/ast.md
     /// §18.12), by `map`; an element the image does not carry fails it.
-    fn ref_found(
-        &self,
-        map: &[u32],
-        memo: &mut FxHashMap<FoundSetId, u32>,
-        out: &mut RefsRec,
-    ) -> W<()> {
+    fn ref_found(&self, map: &[u32], memos: &mut RefMemos, out: &mut RefsRec) -> W<()> {
         const UNCARRIED: &str = "a found declaration the image does not carry";
         let t = &self.s.ast.written_refs;
         for &(id, _) in t.found_rows() {
@@ -2636,21 +2734,16 @@ impl Writer<'_, '_, '_> {
             if entry == NONE {
                 continue;
             }
-            let set = self.ref_found_set(s, memo, out).ok_or(UNCARRIED)?;
+            let set = self.ref_found_set(s, memos, out).ok_or(UNCARRIED)?;
             out.found_rows.push([entry, set]);
         }
         Ok(())
     }
 
-    /// The index of found set `s` in `out`, interned through `memo`;
+    /// The index of found set `s` in `out`, interned through `memos`;
     /// `None` when the image does not carry one of its declarations.
-    fn ref_found_set(
-        &self,
-        s: FoundSetId,
-        memo: &mut FxHashMap<FoundSetId, u32>,
-        out: &mut RefsRec,
-    ) -> Option<u32> {
-        if let Some(&i) = memo.get(&s) {
+    fn ref_found_set(&self, s: FoundSetId, memos: &mut RefMemos, out: &mut RefsRec) -> Option<u32> {
+        if let Some(&i) = memos.found.get(&s) {
             return Some(i);
         }
         let f = self.s.ast.written_refs.found_set(s);
@@ -2662,7 +2755,7 @@ impl Writer<'_, '_, '_> {
         }
         let i = out.found_sets.len() as u32;
         out.found_sets.push(FoundRec { how: f.how as u8, flags: f.flags, decls });
-        memo.insert(s, i);
+        memos.found.insert(s, i);
         Some(i)
     }
 
@@ -2674,7 +2767,7 @@ impl Writer<'_, '_, '_> {
         &self,
         map: &[u32],
         spec_map: &FxHashMap<SpecRefId, u32>,
-        (found, scopes): (&mut FxHashMap<FoundSetId, u32>, &mut RefMemos),
+        memos: &mut RefMemos,
         out: &mut RefsRec,
     ) -> W<()> {
         let t = &self.s.ast.written_refs;
@@ -2688,14 +2781,14 @@ impl Writer<'_, '_, '_> {
             let mut words = [head, NONE, NONE, NONE, NONE];
             for (w, a) in words[1..3].iter_mut().zip(s.adl) {
                 if let Some(a) = a {
-                    *w = self.ref_found_set(a, found, out)?;
+                    *w = self.ref_found_set(a, memos, out)?;
                 }
             }
             if let Some(n) = s.ne_scopes {
-                words[3] = self.ref_set(n, scopes, out)?;
+                words[3] = self.ref_set(n, memos, out)?;
             }
             if let Some(f) = s.ne_found {
-                words[4] = self.ref_found_set(f, found, out)?;
+                words[4] = self.ref_found_set(f, memos, out)?;
             }
             Some(*memo.entry(words).or_insert_with(|| {
                 out.search_pool.push(words);
@@ -2914,6 +3007,7 @@ fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
         for &d in &set.bringers {
             b.u32(d);
         }
+        b.u32(set.found);
     }
     b.len(t.route_strings.len());
     for s in &t.route_strings {
@@ -3008,10 +3102,12 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
             b.u32(g);
         }
     }
-    b.len(t.found_rows.len());
-    for &[entry, set] in &t.found_rows {
-        b.u32(entry);
-        b.u32(set);
+    for rows in [&t.found_rows, &t.cand_rows, &t.token_less_cand_rows] {
+        b.len(rows.len());
+        for &[row, set] in rows {
+            b.u32(row);
+            b.u32(set);
+        }
     }
     b.len(t.groups.len());
     for g in &t.groups {
@@ -3542,6 +3638,11 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
             b.u32(d.extra);
         }
     }
+    b.len(t.judged_checks.len());
+    for (template, args) in &t.judged_checks {
+        b.u32(*template);
+        b.args(args);
+    }
 }
 
 /// The `N` words of a fixed-size record, in order.
@@ -3571,7 +3672,8 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         for _ in 0..mb {
             bringers.push(r.u32()?);
         }
-        t.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers });
+        let found = r.u32()?;
+        t.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers, found });
     }
     for _ in 0..r.count(4)? {
         t.route_strings.push(r.str()?);
@@ -3674,8 +3776,10 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
         }
         t.found_sets.push(FoundRec { how, flags, decls });
     }
-    for _ in 0..r.count(FOUND_ROW_BYTES)? {
-        t.found_rows.push([r.u32()?, r.u32()?]);
+    for rows in [&mut t.found_rows, &mut t.cand_rows, &mut t.token_less_cand_rows] {
+        for _ in 0..r.count(FOUND_ROW_BYTES)? {
+            rows.push([r.u32()?, r.u32()?]);
+        }
     }
     for _ in 0..r.count(GROUP_BYTES)? {
         let m = r.count(4)?;
@@ -4155,6 +4259,9 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             if fail { t.key_fail_regions.push(d) } else { t.key_passes.push(d) }
         }
     }
+    for _ in 0..r.count(4 + 4)? {
+        t.judged_checks.push((r.u32()?, r.args_with_holes(true)?));
+    }
     Ok(())
 }
 
@@ -4429,6 +4536,16 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && f.decls.iter().all(|&[d, g]| word_ok(d) && word_ok(g))
     }) && t.found_rows.windows(2).all(|w| w[0][0] < w[1][0])
         && t.found_rows.iter().all(|&[entry, set]| entry < ne && set < nf);
+    // The candidates of a set or row: an argument-dependent lookup's in a
+    // set, an ordinary one's on a row, once each.
+    let found_by_adl = |i: u32| t.found_sets[i as usize].how == RefLookup::Adl as u8;
+    let nt = t.token_less.len() as u32;
+    let ok_candidates =
+        t.sets.iter().all(|s| s.found == NONE || s.found < nf && found_by_adl(s.found))
+            && [(&t.cand_rows, ne), (&t.token_less_cand_rows, nt)].iter().all(|&(rows, n)| {
+                rows.windows(2).all(|w| w[0][0] < w[1][0])
+                    && rows.iter().all(|&[row, set]| row < n && set < nf && !found_by_adl(set))
+            });
     // Groups of two or more records; every shared entry's `enclosing`
     // the first of one.
     let ok_groups = t.groups.iter().all(|g| g.len() >= 2 && g.iter().all(|&w| word_ok(w)))
@@ -4583,7 +4700,14 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         });
     let ok_place_incomplete = (t.keys_on || t.place_incomplete.is_empty())
         && t.place_incomplete.windows(2).all(|w| w[0].0 < w[1].0)
-        && t.place_incomplete.iter().all(|&(key, _)| (key as usize) < t.keys.len());
+        && t.place_incomplete.iter().all(|&(key, reason)| {
+            // A bare missing place is in the key's account (WP-5838), beside
+            // the charge of its skipped places (WP-5745).
+            t.keys.get(key as usize).is_some_and(|k| {
+                k.unaccounted != k.skips.as_ref().map_or(0, |s| s.charged)
+                    || PlaceIncomplete::from_u8(reason).is_none_or(PlaceIncomplete::is_exempt)
+            })
+        });
     let ok_extent_miss = (t.keys_on || t.extent_miss.is_empty())
         && t.extent_miss.windows(2).all(|w| w[0] < w[1])
         && t.extent_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
@@ -4654,6 +4778,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_spec_ord_routes
         && ok_leads
         && ok_found
+        && ok_candidates
         && ok_groups
         && ok_keys
         && ok_token_less
@@ -5041,6 +5166,9 @@ fn keys_ok(
                     && key_extra_ok(img, SubstKind::Deduction, d.template, raw, word_ok)
             })
         })
+        && t.judged_checks
+            .iter()
+            .all(|(w, args)| *w != LEX_TU && word_ok(*w) && list_ok(args, true))
         && t.inst_caller_events
             .windows(2)
             .all(|w| (w[0].entity, w[0].reach) < (w[1].entity, w[1].reach))
@@ -5118,6 +5246,7 @@ fn keys_ok(
                 && t.key_outer_bounds.is_empty()
                 && t.key_passes.is_empty()
                 && t.key_fail_regions.is_empty()
+                && t.judged_checks.is_empty()
                 && t.inst_caller_events.is_empty()
                 && t.fn_sig_keys.is_empty()
                 && t.late_vertices.is_empty()
@@ -5277,18 +5406,27 @@ impl Sema<'_, '_> {
                 w => cx.ids.get(w as usize).copied(),
             }
         };
+        let mut found_ids = vec![None; t.found_sets.len()];
+        let candidates: Vec<Option<FoundSetId>> = t
+            .sets
+            .iter()
+            .map(|s| {
+                (s.found != NONE).then(|| self.image_candidates(t, s.found, &dec, &mut found_ids))
+            })
+            .collect();
         let set = |w: u32| -> Option<AdlSet> {
             let s = t.sets.get(w as usize)?;
             let list = s.list.iter().map(|&x| dec(x)).collect::<Option<Vec<DeclId>>>()?;
             let bringers = s.bringers.iter().map(|&x| dec(x)).collect::<Option<Vec<DeclId>>>()?;
             let (ns, cls) = (s.ns as usize, s.cls as usize);
-            Some(AdlSet::from_raw_parts(
+            let set = AdlSet::from_raw_parts(
                 &list[..ns],
                 &list[ns..ns + cls],
                 &list[ns + cls..],
                 s.bringer_ends.clone(),
                 bringers,
-            ))
+            );
+            Some(set.with_found(candidates[w as usize]))
         };
         let chains = self.image_udir_chains(t, &dec);
         let qual_paths = self.image_qual_paths(t, &dec);
@@ -5409,12 +5547,22 @@ impl Sema<'_, '_> {
             let name = (name != NONE).then(|| pushed[name as usize]);
             self.ast.written_refs.note_pseudo_dtor_link(cx.built.expr(expr), qualifier, name);
         }
-        let mut found_ids = vec![None; t.found_sets.len()];
         self.image_found(t, &pushed, &dec, &mut found_ids);
         self.image_search(t, &pushed, &spec_ids, (&dec, &set, &route_ids), &mut found_ids);
         self.image_groups(t, &dec);
+        let keys_before = self.ast.written_refs.subst_key_len();
         let key_ids = self.image_keys(img, tys, cx, t, &pushed, (&dec, &set, &route_ids));
         let tl_ids = self.image_token_less(cx, t, &loc, (&dec, &set, &route_ids));
+        for &[entry, set] in &t.cand_rows {
+            let s = self.image_candidates(t, set, &dec, &mut found_ids);
+            self.ast.written_refs.set_ordinary_candidates(pushed[entry as usize], s);
+        }
+        for &[row, set] in &t.token_less_cand_rows {
+            if let Some(id) = tl_ids[row as usize] {
+                let s = self.image_candidates(t, set, &dec, &mut found_ids);
+                self.ast.written_refs.set_token_less_ordinary_candidates(id, s);
+            }
+        }
         for &(raw_tag, place, extra, key) in &t.place_attempts {
             let Some(kid) = key_ids.get(key as usize).copied().flatten() else {
                 continue;
@@ -5493,7 +5641,17 @@ impl Sema<'_, '_> {
         for &(key, reason) in &t.place_incomplete {
             if let Some(kid) = key_ids.get(key as usize).copied().flatten() {
                 let r = PlaceIncomplete::from_u8_fail_closed(reason);
-                self.ast.written_refs.note_place_incomplete(kid, r);
+                // The account of a key this image committed holds the charge
+                // of a missing place already (WP-5838). The other branch is a
+                // safe default that no import takes: the template of an
+                // image's key is a record of that image, an image that
+                // declares a name the importer has is not merged (its source
+                // is replayed), and building an image commits no key.
+                if kid.index() >= keys_before {
+                    self.ast.written_refs.restore_place_incomplete(kid, r);
+                } else {
+                    self.ast.written_refs.note_place_incomplete(kid, r);
+                }
             }
         }
         for m in &t.made_by {
@@ -5890,7 +6048,8 @@ impl Sema<'_, '_> {
     }
 
     /// The section's per-specialization misses (spec/ast.md §18.9.4
-    /// "Misses", WP-3919), noted again.
+    /// "Misses", WP-3919), noted again. The exporter's attempts are not in
+    /// the image, so the verifier takes each miss as justified (WP-6033).
     fn image_spec_misses(
         &mut self,
         t: &RefsRec,
@@ -5902,6 +6061,7 @@ impl Sema<'_, '_> {
                 && let Some(frame) = SpecMissFrame::from_u8(frame)
             {
                 let m = kiln_ast::written_refs::SpecMiss { spec, at: loc(at), frame };
+                self.note_verifier_non_attempt_spec_miss(m.spec, m.at);
                 self.ast.written_refs.note_spec_miss(m);
             }
         }
@@ -6324,9 +6484,10 @@ impl Sema<'_, '_> {
         let mut at = 0usize;
         let mut rows = Vec::new();
         let mut imported_delegations = Vec::new();
+        let mut unmapped_checks = Vec::new();
         let mut key_ids: Vec<Option<SubstKeyId>> = Vec::with_capacity(t.keys.len());
         let keys_before = self.ast.written_refs.subst_key_len();
-        for k in &t.keys {
+        for (at_key, k) in t.keys.iter().enumerate() {
             let recs = &t.key_rows[at..at + k.rows as usize];
             at += k.rows as usize;
             rows.clear();
@@ -6492,6 +6653,36 @@ impl Sema<'_, '_> {
                 key_ids.push(None);
                 left_keys += 1;
                 left_rows += k.rows;
+                let relies = !k.delegations.is_empty()
+                    || t.place_attempts.iter().any(|&(tag, place, _, key)| {
+                        tag & 0x7F == 3 && place as usize == at_key && key != place
+                    });
+                if k.kind == SubstKind::Satisfaction as u8
+                    && k.unaccounted == 0
+                    && !k.diverged
+                    && !relies
+                {
+                    unmapped_checks.push((k.template, &k.args));
+                }
+            }
+        }
+        // Before the accounts below are settled: a check that the exporter
+        // judged keeps its answer, although the importer, which has the
+        // unit's later declarations too, may judge it otherwise (WP-6214).
+        // So does one whose key is in the image but could not be mapped, if
+        // that key is certified by itself.
+        let judged = t.judged_checks.iter().map(|(template, args)| (*template, args, false));
+        let unmapped = unmapped_checks.into_iter().map(|(template, args)| (template, args, true));
+        for (template, args, had_key) in judged.chain(unmapped) {
+            if let Some(template) = dec(template)
+                && let Some(args) = self.image_key_args(img, tys, cx.ids, args, true)
+            {
+                let template = self.ast.first(template);
+                let kind = SubstKind::Satisfaction;
+                let d = SubstDelegation { kind, template, args, extra: 0 };
+                if !had_key || self.ast.written_refs.check_names_something(&self.ast, d) {
+                    self.ast.written_refs.note_judged_check(template, args);
+                }
             }
         }
         // Reconcile delegation accounts after all keys in the image have been
@@ -6760,6 +6951,31 @@ impl Sema<'_, '_> {
         Some(s)
     }
 
+    /// The importer's candidate set of the section's found set `set`
+    /// (spec/ast.md §18.13.11): one with an element the importer cannot map
+    /// is kept without it and says so ([`FOUND_INCOMPLETE_UNMAPPED`]).
+    fn image_candidates(
+        &mut self,
+        t: &RefsRec,
+        set: u32,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+        sets: &mut [Option<FoundSetId>],
+    ) -> FoundSetId {
+        if let Some(s) = self.image_found_set(t, set, dec, sets) {
+            return s;
+        }
+        let f = &t.found_sets[set as usize];
+        let decls: Vec<FoundDecl> = f
+            .decls
+            .iter()
+            .filter_map(|&[d, g]| Some(FoundDecl { decl: self.ast.first(dec(d)?), found: dec(g)? }))
+            .collect();
+        let lost = decls.len() != f.decls.len();
+        let flags = f.flags | if lost { FOUND_INCOMPLETE_UNMAPPED } else { 0 };
+        let how = RefLookup::from_u8(f.how).unwrap_or_default();
+        self.ast.written_refs.intern_found(&decls, how, flags)
+    }
+
     /// The unit's operator search records (spec/ast.md §18.13.10): one
     /// with a found set the importer cannot map is left out.
     fn image_search(
@@ -6936,6 +7152,7 @@ mod tests {
                 list: vec![0],
                 bringer_ends: vec![1],
                 bringers: vec![1],
+                found: 1,
             }],
             route_strings: vec!["f".into()],
             route_chains: vec![vec![1, 7]],
@@ -6976,8 +7193,16 @@ mod tests {
                 [1, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE],
                 [2, NONE, NONE, 0, NONE, NONE, NONE, NONE, 0],
             ],
-            found_sets: vec![FoundRec { how: 1, flags: 1, decls: vec![[1, 1], [0, 1]] }],
+            found_sets: vec![
+                FoundRec { how: 1, flags: 1, decls: vec![[1, 1], [0, 1]] },
+                FoundRec {
+                    how: RefLookup::Adl as u8,
+                    flags: FOUND_INCOMPLETE_UNMAPPED,
+                    decls: vec![[1, 1]],
+                },
+            ],
             found_rows: vec![[1, 0]],
+            cand_rows: vec![[0, 0], [2, 0]],
             groups: vec![vec![7, 1]],
             keys_on: true,
             keys: sample_keys(int),
@@ -7269,6 +7494,10 @@ mod tests {
                 t.key_fail_regions[0].extra = t.key_passes[0].extra;
             }),
             ("failed region of a non-template", |t| t.key_fail_regions[0].template = LEX_TU),
+            ("judged check of the unit", |t| t.judged_checks.push((LEX_TU, Vec::new()))),
+            ("judged check of a template out of range", |t| {
+                t.judged_checks.push((9999, Vec::new()));
+            }),
             ("unknown failed region", |t| t.key_fail_regions[0].extra |= 0xF << 28),
             ("passed step with keys off", |t| {
                 t.keys.clear();
@@ -8140,7 +8369,14 @@ mod tests {
             ("a `<` without its `>`", |t| t.leads[0][5] = 4),
             ("found set of an unknown lookup", |t| t.found_sets[0].how = 99),
             ("found declaration past the records", |t| t.found_sets[0].decls[0][1] = 1000),
-            ("found row of no set", |t| t.found_rows[0][1] = 1),
+            ("found row of no set", |t| t.found_rows[0][1] = 2),
+            ("candidates of no set", |t| t.sets[0].found = 2),
+            ("argument-dependent candidates of another lookup", |t| t.sets[0].found = 0),
+            ("ordinary candidates of argument-dependent lookup", |t| t.cand_rows[0][1] = 1),
+            ("ordinary candidates of no set", |t| t.cand_rows[0][1] = 2),
+            ("ordinary candidates of no entry", |t| t.cand_rows[1][0] = 1000),
+            ("ordinary candidates out of order", |t| t.cand_rows.swap(0, 1)),
+            ("candidates of no token-less selection", |t| t.token_less_cand_rows.push([1000, 0])),
             ("found rows out of order", |t| t.found_rows.insert(0, [1, 0])),
             ("a group of one", |t| t.groups[0].truncate(1)),
             ("group declaration past the records", |t| t.groups[0][1] = 1000),
@@ -8321,7 +8557,10 @@ mod tests {
                 list: vec![LEX_TU],
                 bringer_ends: Vec::new(),
                 bringers: Vec::new(),
+                found: NONE,
             }],
+            found_sets: vec![FoundRec { how: 1, flags: 0, decls: vec![[1, 1]] }],
+            token_less_cand_rows: vec![[0, 0]],
             token_less: vec![
                 TokenLessRec {
                     cause_kind: 3,
@@ -8470,7 +8709,7 @@ mod tests {
             }),
             ("unknown flag", |t| t.search_pool[1][0] |= 4 << 16),
             ("flags past a byte", |t| t.search_pool[1][0] |= 0x100 << 16),
-            ("found set past the sets", |t| t.search_pool[0][2] = 1),
+            ("found set past the sets", |t| t.search_pool[0][2] = 99),
             ("found set without an ADL search", |t| t.search_pool[1][1] = 0),
             ("ADL search without its found set", |t| t.search_pool[0][1] = NONE),
             ("member-rev on `!=`", |t| t.search_pool[0][0] |= 2 << 8),
@@ -8784,6 +9023,15 @@ mod tests {
             PlaceIncomplete::from_u8_fail_closed(table(&mut decoded).place_incomplete[0].1),
             PlaceIncomplete::Unplaced
         );
+
+        // WP-5838: the account holds the charge of a bare missing place, so
+        // a known `Unplaced` on an account of zero is malformed.
+        let mut charged = img.clone();
+        table(&mut charged).place_incomplete = vec![(2, PlaceIncomplete::Unplaced as u8)];
+        table(&mut charged).keys[2].unaccounted = 1;
+        assert_eq!(decode(&encode(&charged)), Ok(charged.clone()));
+        table(&mut charged).keys[2].unaccounted = 0;
+        check_bad("a key without a place has a zero account", charged);
 
         // WP-5026: extent_miss round-trip and validation.
         let mut with_extent = img.clone();
@@ -9394,6 +9642,104 @@ mod tests {
         let sibling = ct.subst_key_of(SubstKind::PartialMatch, ca, long, 0).unwrap();
         assert_eq!(ct.subst_attempt_places(sibling), &[SelectionPlace::Subst(kept)]);
         assert_eq!(ct.subst_place_incomplete(sibling), None);
+    }
+
+    /// spec/ast.md §18.13.11 (WP-5763): a candidate the image does not
+    /// carry, or the importer cannot map, is left out and the set says so;
+    /// the others stay. In the ordinary and the argument-dependent part.
+    #[test]
+    fn a_candidate_without_a_counterpart_marks_its_set() {
+        use kiln_abi::Target;
+        use kiln_ast::written_refs::AdlSet;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("lost.cppm", "struct A; struct U; x\n".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        let kw_loc = sm.loc(main, 0);
+        producer.act_on_module_directive(
+            kw_loc,
+            true,
+            crate::modules::Directive::Module { name: "lost", partition: None, kw_loc },
+        );
+        let [a, uncarried] = [("A", 7), ("U", 17)].map(|(name, off)| {
+            let sym = producer.ast.symbols().intern(name);
+            let loc = sm.loc(main, off);
+            producer.act_on_tag(
+                kiln_ast::types::TagKeyword::Struct,
+                Some((sym, loc)),
+                None,
+                crate::decl::TagUse::Declaration,
+                0,
+                None,
+                loc,
+            )
+        });
+        let tu = producer.ast.tu;
+        let t = &mut producer.ast.written_refs;
+        let entry = t
+            .push(WrittenRef {
+                range: Span::new(sm.loc(main, 20), sm.loc(main, 21)),
+                entity: Some(a),
+                found: None,
+                enclosing: Some(tu),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: 0,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            })
+            .unwrap();
+        let both = [a, uncarried].map(|decl| FoundDecl { decl, found: decl });
+        let ordinary = t.intern_found(&both, RefLookup::Unqualified, 0);
+        t.set_ordinary_candidates(entry, ordinary);
+        let adl = t.intern_found(&both, RefLookup::Adl, 0);
+        t.set_adl(entry, AdlSet::new(&[], &[], &[]).with_found(Some(adl)));
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        writer.one(a, &mut super::super::Pass::default()).unwrap();
+        writer.refs_section().unwrap();
+        for f in &table(&mut writer.img).found_sets {
+            assert_eq!((f.decls.len(), f.flags), (1, FOUND_INCOMPLETE_UNMAPPED));
+        }
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+        let bytes = encode(&writer.img);
+        assert!(decode(&bytes).is_ok());
+
+        let mut consumer = sema();
+        consumer.load_module_image("lost.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        let refs = &consumer.ast.written_refs;
+        let (id, r) = refs.iter().find(|(_, r)| r.role == RefRole::Expr).expect("the call");
+        let c = refs.call_candidates(id).expect("recorded");
+        assert_eq!(c.incomplete(), FOUND_INCOMPLETE_UNMAPPED);
+        assert_eq!(c.ordinary.unwrap().decls.len(), 1);
+        assert_eq!(c.argument_dependent.unwrap().decls.len(), 1);
+        let kept = r.entity.unwrap();
+
+        // The same for a record of the image without a counterpart here.
+        let t = RefsRec {
+            found_sets: vec![FoundRec {
+                how: RefLookup::Unqualified as u8,
+                flags: 0,
+                decls: vec![[1, 1], [2, 2]],
+            }],
+            ..RefsRec::default()
+        };
+        let set = consumer.image_candidates(&t, 0, &|w| (w == 1).then_some(kept), &mut [None]);
+        let set = consumer.ast.written_refs.found_set(set);
+        assert_eq!((set.decls.len(), set.flags), (1, FOUND_INCOMPLETE_UNMAPPED));
     }
 
     #[test]

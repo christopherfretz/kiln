@@ -46,7 +46,13 @@ impl Sema<'_, '_> {
     pub(crate) fn pure_virtual_notes(&mut self, mut msg: Diag, class: DeclId) -> Diag {
         let first = self.ast.first(class);
         let Some(def) = self.ast.definition(first) else { return msg };
-        if !self.abstract_noted.insert(first) {
+        // A held error is not the first diagnostic: none is printed.
+        let noted = if self.trait_hold_covers() {
+            self.abstract_noted.contains(&first)
+        } else {
+            !self.abstract_noted.insert(first)
+        };
+        if noted {
             return msg;
         }
         let subs = graph::subobject_graph(&self.ast, def);
