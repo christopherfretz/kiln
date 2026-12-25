@@ -471,7 +471,7 @@ impl CodegenJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
-            discard_check: a.discard_check(),
+            discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,
             odr_uses: a.records_odr_uses(),
@@ -787,7 +787,7 @@ impl CodegenJob<'_> {
         }
         // After IR generation too: it can evaluate more constants.
         job.write_image_reports(sm, tu.image_census.as_ref(), engine);
-        a.report_discard_log(engine);
+        a.write_discard_log(tu.discard_log.as_ref(), engine);
         a.constexpr.write_report(&a.input_files, &tu.oven, sm, engine);
         let mut err = job.stderr.clone();
         a.constexpr.write_profile(&a.input_files, &tu.oven, &tu.ast, sm, main_id, engine, &mut err);
@@ -1275,7 +1275,7 @@ fn plan<'a>(
             Phase::Bitcode => {
                 steps.push(Step::Frontend { input, dest: Dest::Pipe, hod: None });
                 let mut cmd = Command::new(tc, Tool::LlvmAs);
-                cmd.arg("-o").arg(out()).arg("-");
+                cmd.output(out()).arg("-");
                 steps.push(Step::External { cmd, piped: true });
             }
             Phase::Assembly | Phase::Object => {
@@ -1290,7 +1290,7 @@ fn plan<'a>(
                     && let Some(z) = args.debug.compression()
                 {
                     let mut cmd = Command::new(tc, Tool::Objcopy);
-                    cmd.arg(format!("--compress-debug-sections={}", z.name())).arg(out());
+                    cmd.arg(format!("--compress-debug-sections={}", z.name())).in_place(out());
                     steps.push(Step::External { cmd, piped: false });
                 }
             }
@@ -1401,7 +1401,7 @@ fn assembler(args: &Args, tc: &Toolchain, source: &str, out: String) -> Command 
         }
     }
     cmd.arg("-Qunused-arguments").arg("-c").arg("-x").arg("assembler").arg(source);
-    cmd.arg("-o").arg(out);
+    cmd.output(out);
     cmd
 }
 
@@ -1790,7 +1790,7 @@ fn lto_passes(args: &Args, tc: &Toolchain) -> Option<Vec<Command>> {
 fn lto_writer(args: &Args, tc: &Toolchain, out: String) -> Command {
     if args.disable_llvm_passes {
         let mut cmd = Command::new(tc, Tool::LlvmAs);
-        cmd.arg("-o").arg(out).arg("-");
+        cmd.output(out).arg("-");
         return cmd;
     }
     let mut cmd = Command::new(tc, Tool::Opt);
@@ -1811,7 +1811,7 @@ fn lto_writer(args: &Args, tc: &Toolchain, out: String) -> Command {
     } else {
         cmd.arg("-module-summary");
     }
-    cmd.arg("-o").arg(out).arg("-");
+    cmd.output(out).arg("-");
     cmd
 }
 
@@ -1878,7 +1878,7 @@ fn opt_commands(args: &Args, tc: &Toolchain, passes: &str) -> Vec<Command> {
                 | kiln_ast::sanitize::SanitizerSet::MEMORY.0,
         ),
     );
-    run.arg("-o").arg("-").arg("-");
+    run.output("-").arg("-");
     if matches!(Phase::of(args), Phase::Object | Phase::Link)
         || (args.codegen.lto.is_some() && Phase::of(args) == Phase::Bitcode)
     {
@@ -1889,7 +1889,7 @@ fn opt_commands(args: &Args, tc: &Toolchain, passes: &str) -> Vec<Command> {
         return vec![run];
     }
     let mut names = Command::new(tc, Tool::Opt);
-    names.arg("-discard-value-names").arg("-S").arg("-o").arg("-").arg("-");
+    names.arg("-discard-value-names").arg("-S").output("-").arg("-");
     vec![run, names]
 }
 
@@ -1965,11 +1965,11 @@ fn llc(args: &Args, tc: &Toolchain, phase: Phase, out: String, input: &str) -> C
             let dwo = dwo_name(args, input);
             cmd.arg(format!("-split-dwarf-file={dwo}"));
             if phase != Phase::Assembly {
-                cmd.arg(format!("-split-dwarf-output={dwo}"));
+                cmd.split_dwarf_output(dwo);
             }
         }
     }
-    cmd.arg("-o").arg(out).arg("-");
+    cmd.output(out).arg("-");
     cmd
 }
 
@@ -2105,7 +2105,7 @@ fn link_command(args: &Args, tc: &Toolchain, inputs: &[(usize, String)]) -> Comm
     if links_libstdcxx_exp(args, tc) {
         cmd.arg("-lstdc++exp");
     }
-    cmd.arg("-o").arg(args.output.clone().unwrap_or_else(|| "a.out".to_owned()));
+    cmd.output(args.output.clone().unwrap_or_else(|| "a.out".to_owned()));
     cmd
 }
 
@@ -2370,10 +2370,7 @@ fn execute(
                 // text is not kept alongside a copy (WP-633).
                 let mut data = text.map(String::into_bytes).unwrap_or_default();
                 // The coverage pass of `opt` writes the notes file itself.
-                let notes = Some(gcov_files(args, &input.path).0).filter(|_| {
-                    args.coverage.gcov_notes()
-                        && cmds.iter().any(|c| c.args.iter().any(|a| a.contains(GCOV_PASS)))
-                });
+                let notes = args.coverage.gcov_notes().then(|| gcov_files(args, &input.path).0);
                 let mut ok = !notes.is_some_and(|n| is_input(&n, args, diag_opts, io));
                 for cmd in &cmds {
                     if !ok {
@@ -2550,7 +2547,7 @@ fn run_hod(
     if writes_input(cmd, args, diag_opts, io) {
         return HodStep::Failed;
     }
-    let obj = crate::hod::output(cmd).filter(|o| *o != "-");
+    let obj = cmd.output.as_deref();
     if args.verbose {
         let mut err = io.stderr.clone();
         let _ = err.write_all(cmd.render(false).as_bytes());
@@ -2602,7 +2599,7 @@ fn run_in_process(
     if Phase::of(args) == Phase::Link && temp.create().is_err() {
         return HodStep::Fallback { failed: false };
     }
-    let obj = crate::hod::output(llc).filter(|o| *o != "-");
+    let obj = llc.output.as_deref();
     if args.verbose {
         let mut err = io.stderr.clone();
         let _ = err.write_all(in_process_line(llc, false).as_bytes());
@@ -2672,7 +2669,7 @@ impl HodOutput {
     /// The `-o` file of `cmd`; `None` for standard output or a loop of
     /// links.
     fn of(args: &Args, cmd: &Command) -> Option<HodOutput> {
-        let path = crate::hod::output(cmd).filter(|o| *o != "-")?;
+        let path = cmd.output.as_deref()?;
         let mut file = args.fs_path(path).into_owned();
         let mut link = false;
         // Linux follows at most 40 links.
@@ -2777,7 +2774,7 @@ fn is_input(path: &str, args: &Args, diag_opts: &DiagOptions, io: &Io) -> bool {
 
 /// [`is_input`] for each file `cmd` writes ([`Command::outputs`]).
 fn writes_input(cmd: &Command, args: &Args, diag_opts: &DiagOptions, io: &Io) -> bool {
-    cmd.outputs().into_iter().any(|path| is_input(path, args, diag_opts, io))
+    cmd.outputs().any(|path| is_input(path, args, diag_opts, io))
 }
 
 /// A [`Step::Preprocess`]: the `-E` job of the assembler-with-cpp input

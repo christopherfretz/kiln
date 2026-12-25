@@ -180,7 +180,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fkiln-crash-for-testing=<phase>` | hidden (kiln's tests): panic on purpose in `<phase>`; see "Internal compiler errors" (WP-911) |
 | `-fkiln-host-call-test-handler` | hidden (kiln's tests only, not a supported interface): register the test host-call handler, which makes `__builtin_kiln_host_call` visible (spec/host-calls.md §7). An error with a precompiled header or module interface output (WP-1990) |
 | `-fkiln-bmi-kind=<1\|2>` | hidden (kiln's tests and measurements): the kind of module file `--precompile` / `-fmodule-output` writes. `1`: the source capsule only; `2` (the default): the capsule plus the carried constant results when at least one is carried, else kind 1. `-v` names the kind written and why (spec/modules.md §11.11). Any other value is `invalid value`; the last one wins (WP-985) |
-| `-fkiln-discard-trials-log=<path>`, `-fkiln-discard-trials-skip=<path>` | hidden (kiln's tests and measurements): the two passes of the discarded-only marks' over-mark check (spec/ast.md §18.14.14); `-log` writes the identity of every overload trial, `D|` discarded or `V|` viable, and `-skip` reads such a log and skips every trial that was discarded and never viable. Outside the PCH identity and an implicit module's cache key; the last one (with `-fkiln-discard-marks=`) wins (WP-5127) |
+| `-fkiln-discard-trials-log=<path>`, `-fkiln-discard-trials-skip=<path>` | hidden (kiln's tests and measurements): the two passes of the discarded-only marks' over-mark check (spec/ast.md §18.14.14); `-log` writes the identity of every overload trial, `D|` discarded or `V|` viable, and `-skip` reads such a log and skips every trial that was discarded and never viable. Nothing is written without `-fkiln-written-ref-keys`. Outside the PCH identity and an implicit module's cache key; the last one (with `-fkiln-discard-marks=`) wins (WP-5127) |
 | `-fkiln-bmi-image`, `-fno-kiln-bmi-image` | hidden, **off by default** (kiln's tests and measurements): at `--precompile` / `-fmodule-output`, also write the declaration image section when the unit qualifies (the file is then kind 2 even with no constant result carried; `-v` adds ", with a declaration image of N declarations" or "(no declaration image: <reason>)"); at an import, build a module whose file has an image from the image instead of replaying its capsule. Either side alone is harmless: no section is written, or a present one is ignored. Not part of the flags fingerprint. The last one wins (spec/modules.md §11.11 "Part 2a", WP-1048) |
 | `-fkiln-bmi-image-census` | hidden (kiln's measurements): with `--precompile` / `-fmodule-output`, also print on stderr how much of the unit the declaration image carries: per fallback reason, how many top-level declarations it refuses first and the first example, and the attributes of those refused for their attributes; the module file is unchanged. `=all` also lists every refused declaration with its reason (WP-1320). See spec/modules.md §11.11 "Fallback census" (WP-1070) |
 
@@ -4398,10 +4398,13 @@ its functions to bytecode.
   job is about to open it, under the path it opens, and before a tool that
   writes it is started (hod, `opt`, `llc`, the assembler, the linker). So an
   output that no job writes is never an error, whatever its name (a `-MF`
-  without `-MD`, the module file of a unit that is no interface, everything
-  under `-###`), and outputs that were written before, by an earlier job of
-  the command or by the same one, are there and complete. A link is not run
-  after such an error. This holds for every output a job writes, named
+  without `-MD`, the module file of a unit that is no interface, an object
+  under `-###`). Precompiled headers, header units and module files, with
+  their dependency files and traces, are written under `-###` too today
+  (WP-6378), and so they are checked there.
+  After such an error the outputs that were written before, by an earlier job
+  of the command or by the same one, are there and complete. What the same
+  job would have written later is not there, and a link is not run. This holds for every output a job writes, named
   (`-o`, `-MF`, `-MJ`, `-fmodule-output=`, `-ftime-trace=`,
   `-fconstexpr-report=`, `-fconstexpr-profile=`) or by default (`x.o`,
   `x.pcm`, `x.d`, `x.json`, `x.dwo`, `x.gcno`, `a.out`, ...). A trace that
@@ -4409,11 +4412,13 @@ its functions to bytecode.
   regular files count: `-x c++ /dev/null -o /dev/null` works. The inputs are
   the command line's input files, with a `-fmodule-header=user|system`
   header as it is found; included headers, `-include` files, imported module
-  files, standard input and what only the linker reads (`-l`, `-T`, `-Wl,`)
-  are not compared. Nor are outputs that kiln does not name: those of
-  options passed through to a tool (`-Wl,-Map=<f>`, `-Wa,-MD,<f>`).
-  `kiln-scan-deps` compares its `-o` and a scanned command's `-MF` file with
-  the inputs of the scanned commands. clang overwrites the input; g++ has
+  files, response files, standard input and what only the linker reads (`-l`,
+  `-T`, `-Wl,`) are not compared. Nor are outputs that kiln does not name:
+  those of options passed through to a tool (`-Wl,-Map=<f>`, `-Wa,-MD,<f>`,
+  and `-Xlinker -o -Xlinker <f>`, with which the linker writes `<f>`).
+  `kiln-scan-deps` compares its `-o` and each scanned command's `-MF` file
+  with the inputs of all the commands it scans, whichever comes first, and
+  with the compilation database. clang overwrites the input; g++ has
   the error for `-o` (`tests/output_paths.rs`).
 - `-fsyntax-only` leaves the `-o` path alone, as clang: nothing is opened,
   created or cut (WP-6019; before, the file was made empty). Two cases

@@ -248,6 +248,7 @@ impl SyntaxJob<'_> {
         // on to the end after a fatal error.
         while !pp.next().is_eof() {}
         drop(pp);
+        self.0.args.write_discard_log(tu.discard_log.as_ref(), engine);
         engine.flush();
         let after = [
             (engine.error_count() > 0, "errors"),
@@ -382,7 +383,7 @@ impl SyntaxJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
-            discard_check: a.discard_check(),
+            discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
             odr_uses: a.records_odr_uses(),
@@ -729,8 +730,8 @@ impl SyntaxJob<'_> {
         drop(pp);
         result.dep_list = deps;
         job.write_image_reports(sm, tu.image_census.as_ref(), engine);
+        a.write_discard_log(tu.discard_log.as_ref(), engine);
         if !entry {
-            a.report_discard_log(engine);
             a.constexpr.write_report(&a.input_files, &tu.oven, sm, engine);
             let mut err = job.stderr.clone();
             a.constexpr.write_profile(

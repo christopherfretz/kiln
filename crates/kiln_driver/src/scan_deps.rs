@@ -242,6 +242,61 @@ struct Command {
     words: Vec<String>,
 }
 
+impl Command {
+    /// The directory as the entry names it, `.` after `--`.
+    fn dir(&self) -> &str {
+        self.directory.as_deref().unwrap_or(".")
+    }
+
+    /// The base of the absolute `file-deps` of the full format: clang's
+    /// working directory. `cwd` is the scanner's.
+    fn base(&self, cwd: Option<&std::path::Path>) -> std::path::PathBuf {
+        cwd.map_or_else(|| std::path::PathBuf::from(self.dir()), |w| w.join(self.dir()))
+    }
+
+    /// The compiler and its arguments.
+    fn split(&self) -> (&str, &[String]) {
+        self.words.split_first().map_or(("", &[][..]), |(c, rest)| (c.as_str(), rest))
+    }
+
+    /// The parsed command line. Response files are read in the process's
+    /// working directory, the command's.
+    fn parse(&self, scanner_compat: Option<ClangCompat>) -> Args {
+        let (compiler, cargs) = self.split();
+        if let Ok(expanded) = crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process()) {
+            Args::parse_as_with_fallback_compat(compiler, &expanded.words, true, scanner_compat)
+        } else {
+            let mut args =
+                Args::parse_as_with_fallback_compat(compiler, cargs, false, scanner_compat);
+            // A failed GNU expansion leaves the config evidence uncertain.
+            // The Linux scanner's quoting is still GNU.
+            args.errors
+                .retain(|error| !matches!(error, crate::args::ArgError::WindowsResponseFiles));
+            args
+        }
+    }
+}
+
+/// The input files of `c`, before anything is scanned; none for an entry
+/// whose directory cannot be entered (its scan reports that). Leaves the
+/// process in the entry's directory, as [`scan_command`].
+fn input_files(
+    c: &Command,
+    scanner_compat: Option<ClangCompat>,
+    cwd: Option<&std::path::Path>,
+) -> InputFiles {
+    if c.directory.is_some() && std::env::set_current_dir(c.base(cwd)).is_err() {
+        return InputFiles::default();
+    }
+    let args = c.parse(scanner_compat);
+    // The scan reports what is wrong with the command.
+    let sm = SourceManager::new();
+    let silent = SharedWriter::new(std::io::sink());
+    let drv = make_engine(&sm, &DiagOptions::default(), silent, None);
+    let tc = crate::toolchain_of(&args, &drv);
+    InputFiles::of(&args, &tc)
+}
+
 /// A P1689 rule (one per scanned command).
 struct Rule {
     primary: String,
@@ -331,6 +386,14 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
     // working directory, and restores it before writing its result.
     let cwd = std::env::current_dir().ok();
     let mut results = Results::default();
+    // A file that one command writes (`-MF`) can be the input of another,
+    // a later one too; the database is an input of the scanner itself. The
+    // files of the command after `--` are found by its own scan.
+    let known = opts.database.as_deref().map(|db| {
+        let db = InputFiles::one(db);
+        let of = |c| input_files(c, scanner_compat, cwd.as_deref());
+        InputFiles::all(std::iter::once(db).chain(commands.iter().map(of)))
+    });
     let mut rc = 0;
     for c in &commands {
         if !scan_command(
@@ -339,6 +402,7 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
             flavour,
             scanner_compat,
             cwd.as_deref(),
+            known.as_ref(),
             &mut io,
             &mut results,
         ) {
@@ -371,13 +435,12 @@ fn scan_command(
     flavour: Flavour,
     scanner_compat: Option<ClangCompat>,
     cwd: Option<&std::path::Path>,
+    known: Option<&InputFiles>,
     io: &mut Io,
     results: &mut Results,
 ) -> bool {
-    // The base of the absolute `file-deps` of the full format: clang's
-    // working directory, `.` after `--`.
-    let dir = c.directory.as_deref().unwrap_or(".");
-    let base = cwd.map_or_else(|| std::path::PathBuf::from(dir), |w| w.join(dir));
+    let dir = c.dir();
+    let base = c.base(cwd);
     let fail = |results: &mut Results| {
         if format == Format::Full {
             results.units.push(None);
@@ -393,21 +456,8 @@ fn scan_command(
         header(io, flavour, name, &format!("error: cannot change to directory '{dir}': {msg}\n"));
         return fail(results);
     }
-    let (compiler, cargs) = match c.words.split_first() {
-        Some((compiler, rest)) => (compiler.as_str(), rest),
-        None => ("", &[][..]),
-    };
-    let mut args = if let Ok(expanded) =
-        crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process())
-    {
-        Args::parse_as_with_fallback_compat(compiler, &expanded.words, true, scanner_compat)
-    } else {
-        let mut args = Args::parse_as_with_fallback_compat(compiler, cargs, false, scanner_compat);
-        // A failed GNU expansion leaves the config evidence uncertain.
-        // The Linux scanner's quoting is still GNU.
-        args.errors.retain(|error| !matches!(error, crate::args::ArgError::WindowsResponseFiles));
-        args
-    };
+    let (compiler, cargs) = c.split();
+    let mut args = c.parse(scanner_compat);
     args.scan_deps = true;
     // The make and full formats list every header whatever the command
     // asks.
@@ -420,8 +470,8 @@ fn scan_command(
 
     let capture = Capture::default();
     let diags = SharedWriter::new(capture.clone());
-    let scanned = scan(&mut args, &c.words, diags);
-    results.input_files = results.input_files.and(&args.input_files);
+    let scanned = scan(&mut args, &c.words, known, diags);
+    results.input_files = args.input_files.clone();
     let text = String::from_utf8_lossy(&capture.0.lock().unwrap_or_else(PoisonError::into_inner))
         .into_owned();
     header(io, flavour, &name, &text);
@@ -583,8 +633,14 @@ fn write_or_report(
 }
 
 /// Preprocesses the input of `args` with modules recorded, and sets its
-/// input files; `None` after reporting an error to `diags`.
-fn scan(args: &mut Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned> {
+/// input files (`known`, those of all commands, for a compilation database);
+/// `None` after reporting an error to `diags`.
+fn scan(
+    args: &mut Args,
+    cmd: &[String],
+    known: Option<&InputFiles>,
+    diags: SharedWriter,
+) -> Option<Scanned> {
     let mut diag_opts = DiagOptions::from_args(&args.diag_args);
     diag_opts.clang_compat = args.predef.clang_compat.major();
     // clang-scan-deps reports errors only (its scanner drops `#warning`).
@@ -601,7 +657,7 @@ fn scan(args: &mut Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned>
         crate::emit_arg_error(e, &drv);
     }
     let tc = crate::toolchain_of(args, &drv);
-    args.input_files = InputFiles::of(args, &tc);
+    args.input_files = known.cloned().unwrap_or_else(|| InputFiles::of(args, &tc));
     let args: &Args = args;
     let inputs: Vec<_> = args
         .inputs

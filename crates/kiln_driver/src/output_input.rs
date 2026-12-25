@@ -5,11 +5,10 @@
 //! ([`crate::link::Command::outputs`]): no list of the names the jobs will
 //! choose is made anywhere, since such a list can differ from them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kiln_diag::{Diag, DiagEngine, DiagId};
-use kiln_sema::DiscardCheck;
 use kiln_source::Span;
 
 use crate::args::{Action, Args, AsmKind, HeaderUnitLookup, Input};
@@ -71,9 +70,15 @@ impl InputFiles {
         InputFiles(Arc::new(files))
     }
 
-    /// These files and `more`: the commands of a scan.
-    pub(crate) fn and(&self, more: &InputFiles) -> InputFiles {
-        InputFiles(Arc::new(self.0.iter().chain(more.0.iter()).cloned().collect()))
+    /// The file `path`, named from the process's working directory.
+    pub(crate) fn one(path: &str) -> InputFiles {
+        let id = regular_file(Path::new(path));
+        InputFiles(Arc::new(id.map(|id| (id, path.to_owned())).into_iter().collect()))
+    }
+
+    /// The files of every one of `sets`: the commands of a scan.
+    pub(crate) fn all(sets: impl IntoIterator<Item = InputFiles>) -> InputFiles {
+        InputFiles(Arc::new(sets.into_iter().flat_map(|s| s.0.to_vec()).collect()))
     }
 
     /// Whether `path`, as the caller is about to open it for writing (or
@@ -98,30 +103,23 @@ impl Args {
         self.input_files.check(&self.fs_path(path))
     }
 
-    /// The discarded-only marks' check of this run's jobs: without its log
-    /// when that is an input ([`Args::report_discard_log`]).
-    pub(crate) fn discard_check(&self) -> DiscardCheck {
-        match self.refused_discard_log() {
-            Some(_) => DiscardCheck::Marks,
-            None => self.discard_check.clone(),
-        }
-    }
-
-    /// The error for a `-fkiln-discard-trials-log=` that is an input.
-    pub(crate) fn report_discard_log(&self, engine: &DiagEngine<'_>) {
-        if let Some((path, why)) = self.refused_discard_log() {
+    /// Writes the trial log of `-fkiln-discard-trials-log=`: its path as
+    /// named (this switch has no working directory) and its text. An error
+    /// if that is an input.
+    pub(crate) fn write_discard_log(
+        &self,
+        log: Option<&(PathBuf, String)>,
+        engine: &DiagEngine<'_>,
+    ) {
+        let Some((path, text)) = log else { return };
+        if let Err(why) = self.input_files.check(path) {
             Diag::new(DiagId::drv_cannot_open_output, Span::INVALID)
-                .arg(path)
+                .arg(path.display())
                 .arg(why)
                 .emit(engine);
+            return;
         }
-    }
-
-    fn refused_discard_log(&self) -> Option<(String, String)> {
-        let DiscardCheck::Log(path) = &self.discard_check else { return None };
-        // Written as named: this switch has no working directory.
-        let why = self.input_files.check(path).err()?;
-        Some((path.display().to_string(), why))
+        let _ = std::fs::write(path, text);
     }
 }
 
