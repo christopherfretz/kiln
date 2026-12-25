@@ -1574,6 +1574,9 @@ impl Sema<'_, '_> {
                 continue;
             };
             let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+            if !self.require_param_not_open_enum(pty, a) {
+                return None;
+            }
             // A reference parameter bound to a temporary narrows like the
             // temporary's initialization (`check_narrowing`).
             if narrowing {

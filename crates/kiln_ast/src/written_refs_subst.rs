@@ -473,10 +473,15 @@ impl WrittenRefs {
         &self.entries[lo..hi]
     }
 
-    /// Whether `decl` has a recorded region table (even if empty).
+    /// Whether `decl` has a recorded region table (even if empty). A table
+    /// that holds only the class heads it repeats (§18.19) is none: it says
+    /// nothing about the declaration's own parts.
     #[inline]
     pub fn has_subst_region(&self, decl: DeclId) -> bool {
-        self.subst.regions.contains_key(&decl)
+        self.subst.regions.contains_key(&decl) && {
+            let spans = self.subst_region_spans(decl);
+            spans.is_empty() || spans.iter().any(|s| !s.part.is_enclosing())
+        }
     }
 
     /// Whether `decl` has at least one recorded region span belonging to
@@ -6193,9 +6198,7 @@ mod tests {
     /// WP-4742 ([temp.deduct]/7-8, [except.spec]/13): `RegionPart` variants
     /// for `Deduction` (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`)
     /// round-trip through `from_u8`, belong only to `SubstKind::Deduction`,
-    /// `has_subst_region_for` isolates `Deduction` spans from other kinds, and
-    /// `set_subst_region` withholds the region cleanly past `u16::MAX` spans
-    /// without panicking.
+    /// and `has_subst_region_for` isolates `Deduction` spans from other kinds.
     #[test]
     fn deduction_region_parts_and_has_subst_region_for() {
         for (raw, part) in [
@@ -6218,10 +6221,15 @@ mod tests {
             (16, RegionPart::Body),
             (17, RegionPart::Members),
             (18, RegionPart::FunctionDefault),
+            (19, RegionPart::EnclosingNttpType),
+            (20, RegionPart::EnclosingTtpParams),
+            (21, RegionPart::EnclosingConstraint),
+            (22, RegionPart::AbbreviatedConstraint),
+            (23, RegionPart::EnclosingArgs),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(19), None);
+        assert_eq!(RegionPart::from_u8(24), None);
         for part in [
             RegionPart::DeclType,
             RegionPart::EnumBase,
@@ -6229,6 +6237,11 @@ mod tests {
             RegionPart::Body,
             RegionPart::Members,
             RegionPart::FunctionDefault,
+            RegionPart::EnclosingNttpType,
+            RegionPart::EnclosingTtpParams,
+            RegionPart::EnclosingConstraint,
+            RegionPart::AbbreviatedConstraint,
+            RegionPart::EnclosingArgs,
         ] {
             assert!(SubstKind::ALL.into_iter().all(|kind| !part.belongs_to(kind)));
         }
@@ -6285,9 +6298,18 @@ mod tests {
                 (e2, RegionPart::Noexcept, 0),
             ]
         );
+    }
 
-        // Overflowing `u16::MAX` region spans must withhold the region cleanly
-        // (clearing any prior region, no panic).
+    /// Overflowing `u16::MAX` region spans must withhold the region cleanly
+    /// (clearing any prior region, no panic).
+    #[test]
+    fn an_overflowing_subst_region_is_withheld() {
+        let mut t = table(true);
+        dep_entry(&mut t);
+        let ft = DeclId::new(2);
+        let span = RegionSpan { lo: 0, hi: 1, part: RegionPart::ReturnType, index: 0 };
+        t.set_subst_region(ft, &[span]);
+        assert!(t.has_subst_region_for(ft, SubstKind::Deduction));
         let huge = vec![
             RegionSpan { lo: 0, hi: 1, part: RegionPart::DefaultArg, index: 0 };
             usize::from(u16::MAX) + 1

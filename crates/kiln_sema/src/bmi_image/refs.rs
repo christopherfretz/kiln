@@ -2457,7 +2457,19 @@ impl Writer<'_, '_, '_> {
             let mut out_spans = Vec::with_capacity(spans.len());
             let mut ok = true;
             for sp in spans {
-                if sp.lo == sp.hi {
+                // A repeated class head whose run is not carried keeps an
+                // empty span: it leaves the class's group open and says
+                // nothing about the declaration's own parts.
+                let run = sp.lo as usize..sp.hi as usize;
+                let lost = sp.part.is_enclosing() && {
+                    let first = map.get(run.start).copied().unwrap_or(NONE);
+                    first == NONE
+                        || !run.clone().all(|i| {
+                            let at = first.wrapping_add((i - run.start) as u32);
+                            map.get(i).copied() == Some(at)
+                        })
+                };
+                if sp.lo == sp.hi || lost {
                     out_spans.push(RegionSpanRec {
                         lo: NONE,
                         hi: NONE,

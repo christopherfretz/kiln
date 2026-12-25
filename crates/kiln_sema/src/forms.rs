@@ -415,7 +415,8 @@ impl Sema<'_, '_> {
     /// clang's `RequireCompleteType(TyBeginLoc, ElemTy,
     /// err_invalid_incomplete_type_use, FullRange)` in
     /// `BuildCXXTypeConstructExpr`: the class `ty` names (the element
-    /// class of an array) must be complete for `T(...)` or `T{...}`
+    /// class of an array), or an enumeration in its own instantiated
+    /// list, must be complete for `T(...)` or `T{...}`
     /// ([expr.type.conv]/2 creates an object of it, [basic.def]/5). False
     /// after a diagnostic: an undefined class template specialization is
     /// reported by its instantiation ("implicit instantiation of undefined
@@ -424,7 +425,7 @@ impl Sema<'_, '_> {
     /// declaration's note.
     pub(crate) fn require_complete_construct(&mut self, ty: QualType, loc: Loc, end: Loc) -> bool {
         let elem = self.base_element(ty);
-        if self.ast.types.as_record(elem).is_none() {
+        if self.ast.types.as_record(elem).is_none() && !self.is_open_enum_instance(elem) {
             return true;
         }
         let reported = self.undefined_spec(elem).is_some_and(|r| {

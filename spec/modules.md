@@ -2234,6 +2234,8 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   Version 32 also requires the layouts of arrays, atomic types and
   enumerations completed after their first use, and the alignment of an
   array of unknown bound (WP-5906, spec/oven.md).
+  Version 33 also requires that a name of an enumeration in its own list means
+  the instantiated enumeration (WP-5944, spec/sema-templates.md).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6343,7 +6345,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 284 (WP-5906) adds a word to the
+**Versioning and the fingerprint.** Version 285 (WP-5944) has the layout of
+version 284. An older image can hold a wrong value for an enumerator whose value
+names its own enumeration in an instantiation, and what was computed from it.
+Version 284 (WP-5906) adds a word to the
 `sizeof` and `alignof` records of version 283, the second word of a
 `UnaryExprOrTypeTraitExpr`: the alignment an `alignof` keeps
 (`ExprArena::fixed_alignof`). An older image can hold values, class layouts and
@@ -6430,7 +6435,12 @@ carried selection place, its place, template declaration word, optional key
 index, optional specialization declaration word, completeness flag, and
 per-parameter `(kind, operand expr words)` list (operands from uncarried bodies
 fail closed by degrading `Deduced` to `Other` and setting `complete = 0`;
-spec/ast.md §18.14.12). Version 214 (WP-5165) carries the
+spec/ast.md §18.14.12). Version 286 (WP-5691) carries the region parts of
+a class head that an out-of-class member declaration repeats
+(`EnclosingNttpType`, `EnclosingTtpParams`, `EnclosingConstraint`,
+`EnclosingArgs`) and `AbbreviatedConstraint` parts in `refs`. A copy whose entries the image does not carry is written as an
+empty span, so the class's answer in the importer is
+`incomplete(open-group)` (spec/ast.md §18.19). Version 214 (WP-5165) carries the
 unit's quiet-window count (`suspended_instantiations`), parsed template
 argument-list spans (`arg_lists`), and the selection-coverage region
 parts (`DeclType`, `EnumBase`, `Contract`, `Body`, `Members`,

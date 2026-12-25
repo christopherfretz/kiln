@@ -548,7 +548,14 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 394 (WP-5906) is a new diagnostic id
 /// (`sema_enum_alignment_changed`) and the uses of opaque enumerations
 /// behind it (`Sema::opaque_enum_uses`, not written, named by the schema).
-pub(crate) const FORMAT_VERSION: u32 = 394;
+/// Version 395 (WP-5944) adds the diagnostic ids
+/// `sema_member_not_yet_instantiated` and
+/// `note_non_instantiated_member_here`, which change only the schema hash.
+/// Version 396 (WP-5691) records the class heads that out-of-class member
+/// declarations repeat (`RegionPart::Enclosing*`, `HeadBuild::repeats_class`)
+/// and the constraints of abbreviated function templates
+/// (`RegionPart::AbbreviatedConstraint`).
+pub(crate) const FORMAT_VERSION: u32 = 396;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

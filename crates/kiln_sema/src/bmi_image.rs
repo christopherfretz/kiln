@@ -349,7 +349,15 @@ use locs::{FileRec, LocTable, SlocRec};
 /// come from the size 0 of an array whose element was completed later, from
 /// the alignment 1 of an array of unknown bound, or from an atomic type laid
 /// out before its class.
-pub const IMAGE_VERSION: u32 = 284;
+/// Version 285 (WP-5944) has the layout of version 284. An older image can
+/// hold a wrong value for an enumerator whose value names its own
+/// enumeration in an instantiation, and what was computed from it.
+/// Version 286 (WP-5691) records the class heads that out-of-class member
+/// declarations repeat (`RegionPart::Enclosing*`) and the constraints of
+/// abbreviated function templates (`RegionPart::AbbreviatedConstraint`) as
+/// region spans in `refs`. An older image would answer that a class head
+/// has no copies.
+pub const IMAGE_VERSION: u32 = 286;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

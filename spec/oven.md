@@ -4315,6 +4315,16 @@ slot is rebuilt in place (`Types::refresh`, which also counts the
 rebuilds in `Types::rebuilt`). It is part of `Types::footprint`, which
 `Oven::footprint` includes.
 
+**Enumerations used in their own list (WP-5944).** An unscoped
+enumeration without a fixed underlying type has none until its closing
+brace ([dcl.enum]/7), but a value in its list may use a pointer to it
+(`Y = sizeof(M *)`). Its slot is then laid out as `int` and is
+provisional like an incomplete class's. The next `Types::intern` of the
+enumeration, of an array of it or of a pointer to either rebuilds the
+slot in place once the underlying type is known (`Types::upgrade_enum`)
+and gives the interned arrays of it their size (`resize_arrays`). Test:
+`dcl.enum/enum-size-after-pointer-in-its-list-run.cpp`.
+
 **Object identity in the walks (WP-1490).** Every walk above decides
 "this subobject is the object the access designates" by one predicate,
 `Types::same_object(t, p)`: the same class (either possibly a

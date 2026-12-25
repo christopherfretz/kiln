@@ -2645,10 +2645,13 @@ fn open_keys_of_a_conversion_and_a_guide_outside_a_template() {
     }
 }
 
-/// The key of an explicit specialization of a member template names the
-/// primary, whose clause was checked.
+/// An explicit specialization of a member template writes the clause again
+/// without a pair (spec/ast.md §18.19, WP-5691), so the member's group is open
+/// before any key is asked. The key itself still names the primary, whose
+/// clause was checked (WP-5685), which this program no longer shows, nor does
+/// another form of such a specialization: the table of §18.19 opens them all.
 #[test]
-fn a_member_specializations_open_key_leaves_the_primarys_clause_incomplete() {
+fn a_member_specialization_opens_the_primarys_clause() {
     let clause = FAILS_FIRST.replace("S<T>", "S<U>");
     let source = format!(
         "template<class T> struct S;\n\
@@ -2659,8 +2662,31 @@ fn a_member_specializations_open_key_leaves_the_primarys_clause_incomplete() {
     for level in ["22", "19"] {
         assert_eq!(
             clause_coverage("member-specialization", level, &source, &clause),
-            (vec!["incomplete(key-account".to_owned(); 2], true)
+            (vec!["incomplete(open-group(no-region))".to_owned(); 2], true)
         );
+    }
+}
+
+/// The same where the only key is closed: the check of `M<long>::m` says
+/// nothing about the copy of the clause in `M<int>::m`, which an edit of the
+/// name has to change too.
+#[test]
+fn a_member_specialization_nobody_calls_leaves_the_primarys_clause_incomplete() {
+    let clause = "requires requires { typename U::type; }";
+    let copy = format!("template<> template<class U> int M<int>::m(U) {clause} {{ return 0; }}\n");
+    for (copy, state) in [(copy.as_str(), "incomplete(open-group(no-region))"), ("", "complete")] {
+        let source = format!(
+            "struct I {{ using type = int; }};\n\
+             template<class T> struct M {{ template<class U> static int m(U) {clause} {{ return 1; }} }};\n\
+             {copy}int a = M<long>::m(I{{}});\n"
+        );
+        for level in ["22", "19"] {
+            assert_eq!(
+                clause_coverage("member-specialization-closed", level, &source, clause),
+                (vec![state.to_owned()], false),
+                "level {level}, {source}"
+            );
+        }
     }
 }
 

@@ -331,8 +331,8 @@ fn kind2_falls_back_to_kind1() {
 }
 
 /// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12), WP-6087 (17), WP-5792
-/// (30), WP-5906 (31). The importer validates older constant sections and
-/// re-evaluates their source under the current policy.
+/// (30), WP-5906 (31), WP-5944 (32). The importer validates older constant
+/// sections and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
@@ -353,7 +353,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11, 12, 17, 28, 30, 31] {
+    for version in [7u32, 8, 9, 10, 11, 12, 17, 28, 30, 31, 32] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -2685,9 +2685,10 @@ fn kind2_declaration_image_fallback() {
 /// key accounts lack the charge of a bare missing place (WP-5838), 262, the
 /// last one without the candidates of a call (WP-5763), 263, whose keys lack
 /// the place of a completion no type names (WP-5819), 277, the last one
-/// without the qualifier of a destructor name (WP-5792), and 283, the last one
+/// without the qualifier of a destructor name (WP-5792), 283, the last one
 /// whose `sizeof` and `alignof` records are a word shorter and whose stored
-/// layouts of arrays and atomic types can be wrong (WP-5906).
+/// layouts of arrays and atomic types can be wrong (WP-5906), and 284, whose
+/// enumerators that name their own enumeration can have a wrong value (WP-5944).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2695,7 +2696,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, 238, 242, 262, 263, 277, 283, version - 1] {
+    for older in [225, 231, 238, 242, 262, 263, 277, 283, 284, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();

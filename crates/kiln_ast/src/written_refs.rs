@@ -3846,6 +3846,30 @@ pub enum RegionPart {
     Members = 17,
     /// A function parameter's written default argument (§18.19; no key reads it).
     FunctionDefault = 18,
+    /// The type of a non-type template parameter in a class's template head
+    /// that an out-of-class member declaration repeats (`index` = the head's
+    /// template depth; §18.19; no key reads it).
+    EnclosingNttpType = 19,
+    /// A template template parameter's own list in a repeated class head
+    /// (`index` as [`RegionPart::EnclosingNttpType`]).
+    EnclosingTtpParams = 20,
+    /// The requires-clause or a type-constraint of a repeated class head
+    /// (`index` as [`RegionPart::EnclosingNttpType`]). After the two others:
+    /// a placeholder type-constraint has the extent of its parameter's type,
+    /// and the later part classifies the entry, as in the class's own head.
+    EnclosingConstraint = 21,
+    /// A requires-clause or a type-constraint of a function template one of
+    /// whose constraints has no span (`index` as [`RegionPart::Constraint`]).
+    /// Its satisfaction keys keep no account and no key reads this part. A
+    /// guard that no known form reaches (§18.19).
+    AbbreviatedConstraint = 22,
+    /// The template arguments of a class template's partial specialization
+    /// that the qualifier of an out-of-class declaration repeats
+    /// (`template <class T> struct A<T, P<T>>::N {};`; `index` as
+    /// [`RegionPart::EnclosingNttpType`]). A function or variable that is a
+    /// member of the partial specialization itself has them as its own
+    /// [`RegionPart::Args`].
+    EnclosingArgs = 23,
 }
 
 impl RegionPart {
@@ -3871,13 +3895,52 @@ impl RegionPart {
             16 => Some(RegionPart::Body),
             17 => Some(RegionPart::Members),
             18 => Some(RegionPart::FunctionDefault),
+            19 => Some(RegionPart::EnclosingNttpType),
+            20 => Some(RegionPart::EnclosingTtpParams),
+            21 => Some(RegionPart::EnclosingConstraint),
+            22 => Some(RegionPart::AbbreviatedConstraint),
+            23 => Some(RegionPart::EnclosingArgs),
             _ => None,
         }
     }
 
+    /// The part of an out-of-class member declaration that repeats this part
+    /// of its class's template head ([temp.mem]/1) or a partial
+    /// specialization's arguments (§18.19 "Copies of a class's head").
+    pub const fn repeated(self) -> Option<RegionPart> {
+        match self {
+            RegionPart::NttpType => Some(RegionPart::EnclosingNttpType),
+            RegionPart::TtpParams => Some(RegionPart::EnclosingTtpParams),
+            RegionPart::Constraint => Some(RegionPart::EnclosingConstraint),
+            RegionPart::Args => Some(RegionPart::EnclosingArgs),
+            _ => None,
+        }
+    }
+
+    /// Whether the part is a declaration's own requires-clause or
+    /// type-constraint, with an account ([`RegionPart::Constraint`]) or
+    /// without ([`RegionPart::AbbreviatedConstraint`]).
+    pub const fn is_constraint(self) -> bool {
+        matches!(self, RegionPart::Constraint | RegionPart::AbbreviatedConstraint)
+    }
+
+    /// Whether the part lies in a repeated class head or in the qualifier
+    /// after it. Such a span says
+    /// nothing about the declaration's own parts.
+    pub const fn is_enclosing(self) -> bool {
+        matches!(
+            self,
+            RegionPart::EnclosingNttpType
+                | RegionPart::EnclosingTtpParams
+                | RegionPart::EnclosingConstraint
+                | RegionPart::EnclosingArgs
+        )
+    }
+
     /// Whether this part belongs to a substitution key of `kind`. The
     /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`,
-    /// `Members`, `FunctionDefault`, §18.19) belong to none.
+    /// `Members`, `FunctionDefault`, the `Enclosing` parts and
+    /// `AbbreviatedConstraint`, §18.19) belong to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {

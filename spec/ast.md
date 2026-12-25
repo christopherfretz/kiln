@@ -11927,6 +11927,13 @@ complete, not only what it adds, and in the order of the points of
 declaration. `namespace n { struct S { struct Q *p; }; }` has `members(n)` =
 `S, Q`, `members(S)` = `p`, and the lexical members `S` and `Q, p`.
 
+The body of a `requires`-expression has members but no lexical ones
+(`lexical_members` is empty): a variable, class or alias that a statement
+expression in it declares (`requires { ({ int m = 1; m; }); }`) is in the list of
+its `DeclStmt` only. Not so yet in the value of an enumerator of a function
+template's local enumeration: an instantiation puts it into the enumeration's
+list too (WP-6585).
+
 **The rule** (`kiln_sema::lexical_owner`). The lexical containers are:
 
 - the translation unit;
@@ -12046,7 +12053,7 @@ translation unit:
 | `TemplatePattern` | its template is listed (a friend template's too, by the class) |
 | `FunctionTypeParameter`: `using F = void(int a);` | a parameter of a type, not of a function |
 | `RequiresBody` | its requires-expression has it |
-| `FunctionOwned`: parameters, bindings, labels, handler, condition and range-`for` variables, init-captures, using-shadows, indirect fields | the owner has no member list and no `DeclStmt` declares it |
+| `FunctionOwned`: parameters (also of a requires-expression), bindings, labels, handler, condition and range-`for` variables, init-captures, using-shadows, indirect fields | the owner has no member list and no `DeclStmt` declares it |
 | `ClosureType` | its lambda-expression has it |
 | `ImplicitSpecialization` | named or instantiated implicitly, not written as a declaration |
 | `Instantiated` | made by an instantiation and not listed by what it made: the pattern of a member template, a class first declared by an elaborated-type-specifier (instantiations add nothing) |
@@ -26672,6 +26679,16 @@ the selection happens:
   names (`in=Box::@109:10` for a dependent structured binding,
   `in=f(type-parameter-0-0 &)::(lambda)::operator()` for a range-for in a
   lambda of `f`).
+  A row recorded while the value of an enumerator is substituted, in the
+  context of the member enumeration that is defined with its class (or
+  local class), is held by the pattern's enumerator in the same way
+  (WP-5944, `written_refs/token-less-enum-value-holder.cpp`). Three kinds
+  of row in a value do not have that holder yet (WP-5991): the conversion
+  of the whole value to an underlying type that is not fixed, made after
+  the last enumerator (held by the class, also outside a template), the
+  rows of a scoped member enumeration defined when it is required (held by
+  the enumeration), and those of a block-scope enumeration (held by the
+  function).
   Where the construct lies outside the specialization (a default
   template argument substituted while deducing at the call) the
   templated declaration holds it, as it holds its template-head's names
@@ -26925,7 +26942,8 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 `token-less-coroutines`, `token-less-defaulted-cmp`; holders and
 defaulted-comparison routes, WP-3957: `token-less-holders`,
 `token-less-cmp-routes`, `token-less-cmp-using-decl-enum`,
-`token-less-cmp-template`, `token-less-cmp-template-out-of-line`, and the PCH
+`token-less-cmp-template`, `token-less-cmp-template-out-of-line`; values of
+enumerators, WP-5944: `token-less-enum-value-holder`; and the PCH
 pair `token-less-pch` / `token-less-pch-include`).
 
 ### 18.16 Lookup routes (WP-3885, WP-4142)
@@ -29149,7 +29167,8 @@ the same `part` and `index` in source order (a head with a type-constraint
 and a requires-clause, then a trailing requires-clause: `Constraint`
 ordinals 0, 1, 2). Twin kinds, which several declarations of an entity may
 write: `NttpType`, `TtpParams`, `Constraint`, `ReturnType`, `ParamType`,
-`Noexcept`, `Args`, `AliasType`, `DeclType`, `EnumBase`, `Contract`. Alias
+`Noexcept`, `Args`, `AliasType`, `DeclType`, `EnumBase`, `Contract`,
+`AbbreviatedConstraint`. Alias
 expansion still reads only the first declaration's type-id. Unique kinds,
 written by one declaration by rule: `DefaultArg`, `Explicit`,
 `BaseClause`, `VarInit`, `ConstexprBody`, `Body`, `Members`,
@@ -29177,7 +29196,39 @@ keys read, keys on records (on the declaration itself, never read by a key:
   definitions receive no `Members` part);
 - `Args` on an out-of-line member declarator that repeats its class
   partial's template argument list. This span belongs to the member and
-  does not participate in the partial's key account.
+  does not participate in the partial's key account. It is recorded for a
+  function or a variable that is a member of the partial itself; every other
+  copy of the list is an `EnclosingArgs`;
+- `EnclosingArgs(depth)`: the argument list of a partial specialization that
+  another declaration outside its class repeats: a member class, a member
+  enumeration, a member class template or a partial specialization of one, a
+  member of any of these (`template <class T> void A<T, P<T>>::N::h() {}`).
+  `depth` is that of the partial's head, as for the three kinds below, so a
+  declaration within two partial specializations has two (WP-5691);
+- `EnclosingNttpType(depth)`, `EnclosingTtpParams(depth)` and
+  `EnclosingConstraint(depth)`: the type of a non-type parameter, the
+  parameter list of a template template parameter and a type-constraint or
+  the requires-clause of a template head that a declaration written outside
+  its class repeats for an enclosing class template, a member class template
+  or a partial specialization of one (`template <class T> requires (C<T>)
+  void G<T>::m() {}`; WP-5691). The parts are on the declaration the head is
+  written for: a member function, a member class, a static data member, a
+  member enumeration, a member template, a member partial specialization, or
+  a friend declaration that names a member. `depth` is the head's template
+  depth, 0 for the outermost one, and `ordinal` counts that head's parts of
+  the kind in source order. They are recorded only for a head that kiln has
+  compared with the class's own head and found equivalent
+  ([temp.over.link]/6, [temp.class]/3): a head that does not match is
+  diagnosed and has no part. No key reads them
+  (`RegionPart::belongs_to` is false), and none is ever substituted;
+- `AbbreviatedConstraint(i)`: a requires-clause or an explicit
+  type-constraint of a function template one of whose constraints has no span
+  (WP-5691), with the index a `Constraint` has. It keeps the declarations
+  paired while the satisfaction keys stay without an account
+  (`unaccounted=?`, §18.14.11). It is a guard: with WP-5645 every constraint
+  has its span, also one of a parameter of a placeholder type, and no known
+  form reaches this part. The index reads it only if the template has more
+  than one written declaration.
 
 A declaration of a templated function with no such span gets an empty
 `ReturnType` span, which marks its region as recorded. The index paints
@@ -29191,7 +29242,10 @@ template's `Satisfaction` keys.
 **Twins.** Two parts of a twin kind in two declarations of one entity
 (`Ast::redecls_of`, explicit-instantiation directives left out) pair when
 their `(part, index, ordinal)` agree and both legs hold. A partial's `Args`
-parts also pair with the copies in its out-of-line member declarations.
+parts also pair with the `Args` and `EnclosingArgs` copies in the
+declarations of its members, and the `NttpType`, `TtpParams` and
+`Constraint` parts of a class with the `Enclosing` copies of its head (see
+"Copies of a class's head").
 
 1. *Equivalence.* `pattern_part_root(ast, ix, part)` gives the written
    AST root of a twin part. A constraint's span must identify one
@@ -29286,6 +29340,181 @@ closed across all silent requirement positions without any row exemption.
 **No exemption.** Rows of the entry's group or of a twin do not clear
 Clause A, Clause B, Clause C, or `requires-expr`. They are tested after the existing
 `Uncovered` kinds; the first kind that applies is reported.
+
+**Copies of a class's head (WP-5691).** Kiln substitutes the head of the
+class, never a copy of it, so a copy has no row of its own and names the
+part of the class it repeats. The class is found from the copy's declaration
+and the head's depth, never by comparing names. The copy pairs with the class part of
+the same kind and ordinal if both heads have the same number of such parts
+and both legs above hold; the class part is the one of the declaration that
+the class's other declarations are compared with. Then
+
+- the twins of a site in the class's head are its copies in the class's
+  other declarations and every `Enclosing` copy, in source order;
+- the twins of a site in a copy are the sites of the class's own
+  declarations. The other copies are not listed: the class's site names
+  them. A class with *n* members defined outside it has *n* copies, so the
+  lists together are linear in *n*.
+- `selection_copies(ast, ix, id)` returns all of them, the class's sites
+  and every copy, from any member of the group. An edit of one copy must be
+  made in each of them ([temp.over.link]/6), so the requalification
+  queries `dependent_site_admissible` and
+  `dependent_site_respell_admissible` ask it, and refuse with
+  `UnverifiedSelection` if it has no complete answer.
+
+The answer of a copy is that of the class's part: its keys, misses, open
+accounts and uncovered kinds. A copy that cannot be paired is
+`Incomplete(OpenGroup)`, and so is each site of the class's head from then
+on. This is the answer for
+
+- a class template that a friend declaration with a template head is bound to
+  without being one of its declarations (`friend struct ::G;`, `q::G`,
+  `O::G`), and every class template of the unit if a friend is not bound
+  (below);
+- a qualified friend declaration that names a member and repeats its class's
+  head (`template <class U> requires (C<U>) friend void G<U>::m();`), whether
+  or not the head is recorded: the class it names is not followed. If the
+  name has the arguments of a partial specialization, the `Args` of that
+  partial specialization are open too, and of no other;
+- the arguments of a partial specialization, if a declaration of one of its
+  members, in the class or outside, writes them again in its own type (below);
+- a member of an explicit specialization or of an instantiated class
+  (`template <> template <class U> requires (C<U>) void G<int>::I<U>::m() {}`),
+  where the member class that the head is compared with was substituted;
+- a class of which one member's head has no region table.
+
+A declaration of a member with no repeated head (`template <> void
+G<int>::m()`) writes no copy and changes nothing.
+
+**Constraints of abbreviated templates (WP-5691).** They are `Constraint`
+parts (WP-5645) and pair as those of a written head do, also with a
+declaration that has a written head
+(`template <class T> void f(T a) requires C<decltype(a)>;` and
+`void f(auto a) requires C<decltype(a)> {}`). Before any use the sites are
+`Complete` with no rows. Once a key substitutes the constraint they are
+`Incomplete(KeyAccount)`, whether the constraint is satisfied or not, because
+such a clause is not judged (§18.14.11, WP-6101); with a written head the same
+sites are `Complete`. If the first declaration has a written head, the key is
+that head's.
+
+**Members repeated without a pair (WP-5691).** A member whose declaration is
+repeated where kiln keeps no pair opens the groups of that member. Its sites
+are `Incomplete(OpenGroup)` with `NoRegion` and the declaration that repeats
+it.
+
+| the member is written again by | the member's sites |
+|---|---|
+| a friend with a template head, of the class (`template <class T> friend auto A<T>::g(T) -> decltype(f(T()));`) or of the member template | open, and the whole unit if the friend is not bound (below) |
+| the explicit specialization of a member template (`template <> template <class U> auto A<int>::g(U) -> decltype(f(U()));`) | open |
+| its definition outside the class, also of a member (function, variable, class, enumeration or template) of a partial specialization or of a member class template | twins, and so are the arguments of the partial specialization in its qualifier; if its type writes them once more they are open |
+| an unqualified friend with a template head that is a declaration of the same class template (`template <class T> requires (f(T())) friend struct A;`) | twins |
+| the explicit specialization of a member that is not a template, an explicit instantiation, a friend with no template head | unchanged: no copy that has to match |
+| a deduction guide, an overriding function, a using-declaration of a base's member | unchanged: another entity, or no copy |
+
+A friend with a template head or a requires-clause is *bound* if kiln
+recorded the declaration that it declares again and its qualifier writes each
+class around that declaration by the class's own name
+(`WrittenRefs::friend_repeats`). One type name counts as the class's own name:
+a type name without a qualifier that is itself a member of a class around the
+friend, is not dependent, and stands for that very class, if neither the class
+nor a class around it is a template, a specialization or an instance
+(`typedef S Z; template <class, class> friend struct Z::N;`). The friend's own
+head is compared as for any other friend. What a friend opens depends on
+whether it is bound:
+
+- *It is bound.* It opens the declaration it is bound to and the heads of the
+  classes in its qualifier. If it is bound to a member, it opens the members
+  of the same name in the partial and explicit specializations of the class
+  too, because the match is known only for the primary template; a special
+  member goes by its kind there. A class
+  template is opened with its head and so with the copies of that head, but not
+  its partial specializations, which no friend can declare ([temp.friend]/8).
+  An unqualified friend of a class template or of a function template opens
+  in the same way if it is in a class template (also before that has an
+  instance), and so does one that names a member template of an enclosing
+  class.
+- *It is bound to a member of an instance* (`A<int>::g`): it opens every
+  member template of that name in the class template or partial specialization
+  that the instance was made from.
+- *It is not bound.* It can repeat any class or function of the unit, and it
+  opens all of them: the heads of all class templates, the arguments of all
+  partial specializations, and the declaration of every class, member and
+  function. This is the answer for a dependent qualifier (`Z::g`), for a
+  class that is named by a type name, an alias template or `decltype`
+  (`A<T>::S::g`, `L<T>::g`), for a name that the qualifier's class inherits,
+  for a type name that a base class, a namespace, an inline namespace or a
+  using-declaration brings,
+  for a name with several overloads of which none was selected, for a friend
+  whose record lacks the template head it was written with, and for one whose
+  written form a declaration image does not carry. A form that is not named
+  here falls on this side as well.
+
+A friend that declares its entity for the first time repeats nothing. Neither
+does one without a template head and a requires-clause whose qualifier and
+type can hold no constraint and no expression (the qualifier of a template
+name in them counts as well: `P<decltype(f(V()))>::template Q`), also if it names an instance
+through a parameter of its class
+(`template <class V> class B { friend void A<V>::g(V); };`). A placeholder
+return type, `decltype`, `noexcept(expr)` and an array bound can hold one, and
+so can every kind of type that `is_plain_type` does not name; such a friend is
+bound or not as if it had a head. A friend that kiln ignores
+(`template <class U> friend struct Z::N;` with a dependent `Z`, not supported
+by clang either) has no declaration and repeats nothing.
+
+**Arguments that a member's type writes (WP-5691).** The type of a member
+can write the arguments of its partial specialization once more:
+
+```cpp
+template <class T> typename A<T, P<T>>::type A<T, P<T>>::f() {}
+```
+
+Kiln has no pair for that place, so the arguments are
+`Incomplete(OpenGroup)` with `NoRegion`, at the partial specialization and at
+each copy. A declaration of a member names the template once in its qualifier,
+if it has one, and by the injected class name otherwise; any other name of
+the template in its return type, its parameters, the type of a variable or its
+heads is such a place. So is a type name, an alias template or a template
+whose default argument leads to the template, and a dependent type name whose
+declaration has no record.
+
+What one declaration of a member writes alone can name the specialization
+too. There the name means the current instantiation only as long as its
+arguments are the ones in the class:
+
+```cpp
+template <class T> void A<T, P<T>>::N::f() { A<T, P<T>>::type x; }
+```
+
+Kiln does not list such a place. The arguments are open in the same way, at
+the partial specialization and at each copy (`Args`, `EnclosingArgs`), if a
+member at any depth is defined outside the partial specialization and
+something written once in that definition names the template, with any
+arguments, or a type name, an alias template or a template whose default
+argument leads to the template. Written once are the body with its
+mem-initializers, lambdas and local classes, an initializer, a default
+argument and, for a class, its bases and everything between its braces,
+friends included. The injected class name alone repeats no arguments and
+opens nothing; neither does a dependent member name
+(`typename ty<T>::t::type`), which is never the current instantiation. This
+opens more than it has to (WP-6462): `Complete` would be right if the name has
+other arguments, if it stands where `typename` is implied, if no member is
+looked up in it (a base `D<A<T, P<T>>>`), or if a constructor delegates.
+Inside the partial specialization's own braces kiln does not
+look: if a body, an initializer, an explicit-specifier or a default argument
+there names the specialization in this way, the answer is a wrong `complete`
+(WP-6401).
+
+An open member is open in all that a second declaration must repeat: the
+declaration's type, its heads and its constraints, also those of an
+abbreviated function template (`Constraint` or `AbbreviatedConstraint`), which
+have no twin of their own. The parts that one declaration alone writes keep their answers:
+a body, a mem-initializer, an initializer, a default argument, an
+explicit-specifier.
+
+The explicit specialization of a member template redeclares the member that
+was instantiated with its class. It opens the written member with the same
+name and position in the class, or the partial specialization, that the
+instance was made from; if no position agrees, every member of that name.
 
 The twins of an entry are the entries at its offset in the paired parts.
 `selection_group(ast, ix, id)` returns them with the parts, or the gap that
@@ -29424,13 +29653,15 @@ adds four further checks, each fault a `drv_verify_written_refs`:
    and every covered `DEPENDENT` entry whose owner has more than one
    written declaration lies in an innermost span covering its owner (or a
    shared decl-specifier-seq span covering its owner, which fails closed as
-   `UnclassifiedPosition`).
+   `UnclassifiedPosition`). A repeated class head has a part for every part
+   of the head it repeats; no kind of member is exempt (WP-5691).
 2. *Evidence enumeration.* Every concrete class, function, and variable
    specialization in `ast.decls` that instantiates a pattern is present in
    the substitution-evidence index (or its pattern is marked fail-closed).
 3. *Twin sweep.* For each closed group with a recorded resolution, replay
    its reached part and the unread twins for the same specialization or
-   key arguments in a private semantic state. Local satisfaction replay
+   key arguments in a private semantic state. An `Enclosing` copy is not
+   replayed: the AST keeps no parameter list for it. Local satisfaction replay
    uses the original argument levels and point of instantiation. Carried
    keys obtain a point from their recorded selection places. A replay that
    reproduces the recorded choices checks each twin's result and

@@ -167,7 +167,8 @@ impl Sema<'_, '_> {
     /// `_Atomic ( t )` (C11 6.7.2.4, a clang extension in C++): the atomic
     /// type of `t`, or `None` after diagnosing an array, function,
     /// reference, atomic, cv-qualified or `_BitInt` `t` (clang
-    /// `BuildAtomicType`, which rejects every bit-precise integer type).
+    /// `BuildAtomicType`, which rejects every bit-precise integer type), or
+    /// an enumeration in its own instantiated enumerator list.
     /// A dependent `t` is checked at instantiation. As in clang, the type
     /// requires `t` complete, so a class template specialization is
     /// instantiated here: nothing that uses the atomic type looks through
@@ -187,6 +188,7 @@ impl Sema<'_, '_> {
                 TypeView::Atomic(_) => Some(3),
                 _ if !c.quals().is_empty() => Some(4),
                 TypeView::BitInt { .. } => Some(5),
+                TypeView::Enum(_) if self.is_open_enum_instance(c) => Some(6),
                 _ => None,
             };
             if let Some(k) = bad {

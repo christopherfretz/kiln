@@ -3426,6 +3426,61 @@ declaration-only `template<> struct A<int>::N;`:
    declared once (WP-600,
    `class.mem.general/opaque-enum-redeclared-template-run.cpp`); one
    defined out of line is defined with the class from that definition.
+   An enumeration is declared before its enumerator list
+   ([basic.scope.pdecl]), so `enum_decl` records the instantiated
+   enumeration as the instance of the pattern's (the member map and link
+   for a member, `locals` at block scope) right after `act_on_tag` and
+   before it substitutes the enumerators; its callers do not record it. A
+   value that names the enumeration (`Y = sizeof(M *)`, `M::X`) then names
+   the one being defined, incomplete unless its underlying type is fixed.
+   Until the closing brace `EnumData::OPEN_INSTANCE` marks an incomplete
+   one (`Sema::is_open_enum_instance`), and an expression that needs it
+   complete is ill-formed, as in clang. No single place asks for a complete
+   enumeration, so each of these asks the predicate:
+   - a static, C-style or functional cast of an operand of another type to
+     it, `M()`, `M{...}`, `_Atomic(M)`; an operand that has the type already
+     converts nothing, so `static_cast<M>(r)`, `(M)r`, `M(r)` and `auto(r)`
+     are valid (GCC 14 refuses them);
+   - an assignment to an `M`, a variable, list element or init-capture of it
+     (`conv::implicit_convert`);
+   - a parameter of type `M` in a call of a named function, through a pointer
+     or of a constructor (`require_param_not_open_enum`). Overload resolution
+     does not look at it: `f(M)` is chosen before `f(...)` and is then an
+     error. An overloaded operator in operator notation (`o << r`, `o(r)`) is
+     accepted, as in clang;
+   - a call that returns `M`, except as the operand of `decltype` or the
+     right operand of a comma there ([dcl.type.decltype]/2; clang refuses
+     these too, docs/status/deviations.md), a lambda with the written return
+     type `M`. A deduced one (`return r;`) and the value of a statement
+     expression are valid;
+   - an `M` as operand of `reinterpret_cast`, also to `M`, of a cast to another
+     enumeration or a pointer, of `!`, `__real__` and `__imag__`, as the index
+     of a subscript or of pointer arithmetic (`is_index_operand`), in a
+     pseudo-destructor call.
+   Not asked yet, so still accepted (WP-6355): a conversion of an `M` to a
+   complex type, an assignment of one to an atomic object, a shift of a vector
+   by one, an `M` made from `{}` for a reference parameter, a `switch` on one, a
+   structured binding of an array of them
+   (`temp.inst/enum-incomplete-uses-accepted-in-its-own-list.cpp`). An error in
+   the noexcept-specifier of a lambda in a `requires` is an error of the
+   program, not a failed requirement (WP-6355).
+   Reading an `M` as a number or a `bool` is valid (`int i = r;`, `if (r)`,
+   `r && true`). So `requires { M(0); }` in the list is false and `sf<M>(0)`
+   fails to deduce. Outside a template all of these are still accepted
+   (WP-5954).
+   When a value fails to substitute, the record is taken back
+   (`forget_member`, `locals`): the next substitution of the pattern, such
+   as the first element of a pack expansion after the probe for the
+   pack's length, makes an enumeration of its own. So does each further
+   element: at block scope a recorded instance is reused only by a
+   redeclaration in the same block. A value of an out-of-line definition that
+   names a member declared after the opaque declaration is clang's "no
+   member 'f' in 'A<int>'; it has not yet been instantiated"
+   (`member_not_reached`) (WP-5944,
+   `temp.inst/member-enum-names-itself.cpp`,
+   `dcl.enum/block-enum-names-itself-in-template.cpp`,
+   `temp.inst/enum-cast-in-its-own-list.cpp`,
+   `temp.variadic/lambda-enum-in-pack-expansion.cpp`).
 5. `template enum ...`: a qualified name is "enumerations cannot be
    explicitly instantiated". An unqualified name, like `template<> enum
    E ...`, gives "enumeration cannot be a template" at the token after

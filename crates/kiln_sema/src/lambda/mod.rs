@@ -1502,10 +1502,7 @@ impl Sema<'_, '_> {
         self.end_closure_head_extent_at_body(f);
         let outer_this = self.current_this();
         let id = self.lambdas.last().map(|t| t.id);
-        let this_ty = match id {
-            Some(id) => self.lambda_body_this(id, outer_this),
-            None => outer_this,
-        };
+        let this_ty = id.map_or(outer_this, |id| self.lambda_body_this(id, outer_this));
         let fty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
         // The return type as written (matching `act_on_start_function_def`,
         // WP-4146): canonicalizing via `types.proto` strips the written
@@ -1584,6 +1581,7 @@ impl Sema<'_, '_> {
                 s.init_cap_vars = vars;
             }
         }
+        self.check_lambda_result_complete(f, ret);
         for p in params {
             if let Some(sym) = self.ast.decls.get(p).name().as_ident() {
                 self.check_shadow(p, sym);
@@ -1610,6 +1608,18 @@ impl Sema<'_, '_> {
         if let Some(state) = self.func.as_mut() {
             state.this_ty = this_ty;
             state.constexpr_rules = explicit_constexpr;
+        }
+    }
+
+    /// clang `ActOnStartOfFunctionDef`: the return type of a definition is
+    /// complete ([dcl.fct.def.general]/2), here of the call operator `f`
+    /// that returns an enumeration in its own list.
+    fn check_lambda_result_complete(&mut self, f: DeclId, ret: QualType) {
+        if self.is_open_enum_instance(ret) {
+            let at = self.ast.decls.get(f).loc();
+            let msg = self.diag(DiagId::sema_func_def_incomplete_result, at).arg(self.ty_arg(ret));
+            self.emit(msg);
+            self.invalidate(f);
         }
     }
 

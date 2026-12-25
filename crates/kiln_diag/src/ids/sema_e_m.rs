@@ -439,6 +439,7 @@ sema_member_fn_drops_quals = Error (3) "'this' argument to member function '{0}'
 sema_member_fn_object_address_space = Error (2) "cannot initialize object parameter of type {0} with an expression of type {1}";
 sema_member_fn_ref_qual_mismatch = Error (3) "'this' argument to member function '{0}' is an {1:lvalue|rvalue}, but function has {2:non-const lvalue|rvalue} ref-qualifier";
 sema_member_name_of_class = Error (1) "member '{0}' has the same name as its class";
+sema_member_not_yet_instantiated = Error (2) "no member '{0}' in {1}; it has not yet been instantiated";
 sema_member_pointer_conv_via_virtual = Error (3) "conversion from pointer to member of class {0} to pointer to member of class {1} via virtual base {2} is not allowed";
 sema_member_qualification = Error (1) "non-friend class member '{0}' cannot have a qualified name";
 sema_member_redeclared = Error (0) "class member cannot be redeclared";
