@@ -2529,8 +2529,13 @@ and read-only tooling queries on a finished `Ast`:
   `scope_for_hiding`. `Tag` finds tags only: what a declaration, definition
   or friend redeclares. `Elaborated` is the lookup of a reference
   `struct S` ([basic.lookup.elab]/1): it finds what `Type` finds, and tags
-  only in C. Beside a tag it ignores a typedef-name for that very type, as
-  clang keeps one result per type. Of the namespaces that a qualifying
+  only in C. Beside a tag it ignores a typedef-name for that very type and an
+  alias template diagnosed as redefining the tag. A using-declaration does not
+  look up a tag: if it finds a class or enumeration and a typedef-name for
+  that type, it names the typedef-name (`Ast::using_result`). The compiler asks
+  this for a name of a block and for `friend struct S;`. At namespace scope it
+  does not, and accepts `struct d::S` after
+  `namespace d { using a::S; }`, which clang refuses. Of the namespaces that a qualifying
   namespace nominates, each gives its own result first: a class in one and a
   typedef of it in another one refuse `struct Q::S`. The
   requalification queries ask it for the name of an

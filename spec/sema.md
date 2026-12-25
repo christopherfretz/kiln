@@ -2900,7 +2900,13 @@ argument deduction not allowed in function prototype"); the ids
     typedef-name found beside the very type it designates is ignored
     (`typedef struct S S;`; `using ::tm; typedef struct ::tm tm;` of one
     nominated namespace), and so is an alias template diagnosed as
-    redefining the tag. The texts are clang's:
+    redefining the tag. A using-declaration `using a::S;` is no such
+    lookup: when `a` has the class through a using-declaration and a
+    typedef-name for it, `using a::S;` names the typedef-name, and
+    `struct S` after it is ill-formed in a block, as is
+    `friend struct S;` in a namespace (`Ast::using_result`). kiln
+    accepts it at namespace scope (`struct d::S`), clang does not. The
+    texts are clang's:
     "typedef 'S' cannot be referenced with the 'struct' specifier" when
     the lookup finds no tag; "a type named 'S' is hidden by a
     declaration in a different namespace" when a qualified name finds a
@@ -2911,7 +2917,7 @@ argument deduction not allowed in function prototype"); the ids
     (`struct T::S`) is checked at the instantiation, a substitution
     failure in the immediate context. `friend struct S;` keeps its own
     check (`diagnose_friend_tag_non_tag`). Tests:
-    `dcl.type.elab/tag-beside-type-name{,-ok,-friend,-hides-two,-inline,-inline-directive,-moved,-moved-run,-one-type,-one-type-bad,-redefinition,-conflict}.cpp`,
+    `dcl.type.elab/tag-beside-type-name{,-ok,-friend,-hides-two,-inline,-inline-directive,-moved,-moved-run,-one-type,-one-type-bad,-redefinition,-conflict,-nominated,-using,-using-ok,-using-pch,-using-module,-using-header-unit}.cpp`,
     `.c` (WP-6279).
   - `struct N::X;` (or an opaque `enum N::E : int;`) outside an
     explicit specialization or instantiation is "forward declaration
