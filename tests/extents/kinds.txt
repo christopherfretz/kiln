@@ -169,23 +169,11 @@ quirk tests/conformance/written_refs/destructor-written-types.cpp:1917 clang 19 
 # 5.8 "Position"): kiln keeps one initializer list for all uses, with the
 # initializer of the elements left out at the list's end; clang has that node
 # only in the copy it makes for a use that leaves elements out.
-quirk tests/conformance/support.srcloc/Inputs/use-array-new-unbuilt.h:1170 clang has no initializer for left-out elements in `NEW(Some, {1, 2})`
-quirk tests/conformance/support.srcloc/Inputs/use-array-new-unbuilt.h:1226 clang has no initializer for left-out elements in `NEW(Never, {1, 2})`
-quirk tests/conformance/support.srcloc/Inputs/use-array-new-unbuilt.h:1289 clang has no initializer for left-out elements in `NEW(Member, {{1}, {2}})`
-quirk tests/conformance/support.srcloc/Inputs/use-array-new-unbuilt.h:1339 clang has no initializer for left-out elements in `NEW(Some, {1, 2})`
-quirk tests/conformance/support.srcloc/Inputs/use-array-new-unbuilt.h:1404 clang has no initializer for left-out elements in `NEW(Never, {1, 2})`
-quirk tests/conformance/support.srcloc/Inputs/use-array-new-unbuilt.h:1531 clang has no initializer for left-out elements in `NEW(Some, {1, 2})`
 quirk tests/conformance/support.srcloc/use-array-new-contexts-run.cpp:2402 clang has no initializer for left-out elements in `new Element[line() < 2000 ? 2 : 2]{{1}, {2}}`
+quirk tests/conformance/support.srcloc/use-array-new-lazy-run.cpp:3944 clang has no initializer for left-out elements in `new (buffer, 1) Throws[BOUND]{1, 2}`
 quirk tests/conformance/support.srcloc/use-array-new-needed-run.cpp:1237 clang has no initializer for left-out elements in `new S<5>[line() < 1000 ? 2 : 2]{1, S<5>()}`
-quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:1265 clang has no initializer for left-out elements in `new Never[BOUND]{1, 2}`
-quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:1331 clang has no initializer for left-out elements in `new Constexpr[BOUND]{1, 2}`
-quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:1411 clang has no initializer for left-out elements in `new Constexpr[BOUND]{1, 2}`
-quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:1484 clang has no initializer for left-out elements in `new Never[BOUND]{1, 2}`
-quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:1607 clang has no initializer for left-out elements in `new Never[BOUND]{1, 2}`
-quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:1714 clang has no initializer for left-out elements in `new Never[BOUND]{1, 2}`
 quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:2782 clang has no initializer for left-out elements in `new Derived[BOUND]{1, 2}`
 quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:2852 clang has no initializer for left-out elements in `new Default[BOUND]{{1, 1}, {2, 2}}`
-quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:2919 clang has no initializer for left-out elements in `new Except<int>[BOUND]{1, 2}`
 quirk tests/conformance/support.srcloc/use-array-new-unneeded-run.cpp:3002 clang has no initializer for left-out elements in `new Inherits[BOUND]{Inherits(1), Inherits(2)}`
 quirk tests/conformance/support.srcloc/use-template-unbuilt-run.cpp:619 clang has no initializer for left-out elements in `NEW(T, {1, 2})`
 quirk tests/conformance/support.srcloc/use-template-unusable-run.cpp:2157 clang has no initializer for left-out elements in `new T[line() < 1000 ? 4 : 2]{1, 2}`
