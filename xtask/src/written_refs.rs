@@ -2029,6 +2029,9 @@ fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// The last line of `-fkiln-dump-written-ref-census`.
+const LAST_CENSUS_LINE: &str = "census-naming-audit-misses ";
+
 const VERIFIER_FAILED: &str = "kiln internal check failed (written-reference ranges)";
 
 /// Runs in the repository root, as the test runner does: `args:` may name
@@ -2061,7 +2064,7 @@ fn run_one(
 /// The census text of one compile. A compile that failed has none: the error
 /// says how it ended (exit code, signal, timeout) and what it wrote first, or
 /// everything it wrote with `all` (a header unit, whose file is gone). Nor has
-/// a compiler that printed none.
+/// a compiler that printed none, or one that was cut off.
 fn census_of_compile(
     what: &str,
     out: &process::Output,
@@ -2085,6 +2088,9 @@ fn census_of_compile(
     if !text.lines().any(|l| l.starts_with("census-")) {
         return Err(format!("{what}: {}: no census on stdout", out.describe_end()));
     }
+    if !text.ends_with('\n') || !text.lines().any(|l| l.starts_with(LAST_CENSUS_LINE)) {
+        return Err(format!("{what}: {}: the census on stdout is cut off", out.describe_end()));
+    }
     Ok(text)
 }
 
@@ -2101,7 +2107,14 @@ fn census_files(
     let total = files.len() + failed.len();
     let mut rep = CensusReport::default();
     for (file, flags) in files {
-        let out = run_one(compiler, file, flags, verify, timeout)?;
+        let out = match run_one(compiler, file, flags, verify, timeout) {
+            Ok(out) => out,
+            Err(e) => {
+                // The compiler does not start: no need to say so for every file.
+                failed.push(format!("{}: {e}, the files after it did not run", file.display()));
+                break;
+            }
+        };
         match census_of_compile(&file.display().to_string(), &out, verify, false) {
             Ok(text) => {
                 rep.files += 1;
@@ -3859,7 +3872,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
     #[cfg(unix)]
     #[test]
     fn census_fails_on_a_failed_compile() {
-        let files = ["crash", "good", "hang", "killed", "mute", "other", "verifier"];
+        let files = ["crash", "cut", "good", "hang", "killed", "mute", "other", "verifier"];
         let files = files.map(|n| format!("{n}.cpp"));
         let files = files.each_ref().map(|n| (n.as_str(), "int i;\n"));
         let dir = census_test_dir("failed-compile", &files);
@@ -3872,12 +3885,14 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
              */mute.cpp|*/umbrella.cpp) exit 3;;\n\
              */other.cpp) echo hello; exit 0;;\n\
              */verifier.cpp) echo 'kiln internal check failed (written-reference ranges)' >&2;;\n\
-             esac\necho 'census-spec-misses 1'\n",
+             */cut.cpp) echo 'census-spec-misses 1'; exit 0;;\n\
+             esac\necho 'census-spec-misses 1'\necho 'census-naming-audit-misses 0'\n",
         );
         let limit = Duration::from_secs(5);
         let check = |err: String| {
-            assert!(err.starts_with("6 of 7 files gave no census:"), "{err}");
+            assert!(err.starts_with("7 of 8 files gave no census:"), "{err}");
             assert!(err.contains("crash.cpp: exit code 134: thread main panicked\n"), "{err}");
+            assert!(err.contains("cut.cpp: exit code 0: the census on stdout is cut off"), "{err}");
             assert!(err.contains("hang.cpp: timed out after 5."), "{err}");
             assert!(err.contains("killed.cpp: killed by signal 11: overflow"), "{err}");
             assert!(err.contains("mute.cpp: exit code 3: empty stderr"), "{err}");
@@ -3934,7 +3949,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let stub = stub_compiler(
             &dir,
             "#!/bin/sh\npwd >> \"$0.pwd\"\nfor a; do printf '[%s]' \"$a\"; done >> \"$0.log\"\n\
-             echo >> \"$0.log\"\necho census-spec-misses 0\n",
+             echo >> \"$0.log\"\necho census-naming-audit-misses 0\n",
         );
         let limit = Duration::from_secs(60);
         let (rep, left_out) = run_conformance_written_refs(&stub, &t, false, limit).unwrap();
@@ -3974,6 +3989,60 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// WP-6312: `%{gcc_toolchain}` and `%{libcxx_modules}` stand for the
+    /// directories the runner found. A test that names one where there is none
+    /// is left out; an error of the search is the test's error.
+    #[test]
+    fn census_leaves_out_a_test_without_its_toolchain() {
+        let root = repo_root();
+        let case = |name: &str| TestCase {
+            path: root.join(name),
+            name: name.to_owned(),
+            lang: Lang::Cxx,
+            is_header: false,
+        };
+        let flags = |args: &str, gcc, libcxx| {
+            let tools = Toolchains {
+                compiler: Path::new("kiln++"),
+                gcc: OnceCell::from(gcc),
+                libcxx: OnceCell::from(libcxx),
+            };
+            let spec = directives::parse(&format!("//@ args: {args}\n"), Lang::Cxx).unwrap();
+            match conformance_flags(&spec, &case("t.cpp"), &root, &tools) {
+                Ok(Taken::Compiled(flags)) => flags.join(" "),
+                Ok(Taken::LeftOut(why)) => format!("left out: {why}"),
+                Err(e) => format!("error: {e}"),
+            }
+        };
+        let dir = |d: &str| Ok(Some(PathBuf::from(d)));
+        let failed = || Err("no such file".to_owned());
+        let gcc = "--gcc-toolchain=%{gcc_toolchain}";
+        assert_eq!(flags(gcc, dir("/g"), failed()), "-std=c++26 --gcc-toolchain=/g");
+        assert_eq!(flags(gcc, Ok(None), failed()), "left out: no GCC for `%{gcc_toolchain}`");
+        assert_eq!(flags(gcc, failed(), Ok(None)), "error: no such file");
+        let libcxx = "-I%{libcxx_modules}/std";
+        assert_eq!(flags(libcxx, failed(), dir("/m")), "-std=c++26 -I/m/std");
+        assert_eq!(
+            flags(libcxx, failed(), Ok(None)),
+            "left out: no libc++ module sources for `%{libcxx_modules}`"
+        );
+        assert_eq!(flags(libcxx, Ok(None), failed()), "error: no such file");
+        assert_eq!(flags("-DX", failed(), failed()), "-std=c++26 -DX");
+    }
+
+    /// WP-6312: a compiler that does not start ends the suite and keeps the
+    /// failures found before it.
+    #[test]
+    fn census_keeps_the_failures_before_a_compiler_that_does_not_start() {
+        let files = [(PathBuf::from("/t/a.cpp"), vec![]), (PathBuf::from("/t/b.cpp"), vec![])];
+        let before = vec!["/t/bad.cpp: malformed directives".to_owned()];
+        let none = Path::new("/no-such-directory/kiln++");
+        let err = census_files(none, &files, before, false, Duration::from_secs(60)).unwrap_err();
+        assert!(err.contains("\n  /t/bad.cpp: malformed directives\n  /t/a.cpp: "), "{err}");
+        assert!(err.ends_with(", the files after it did not run"), "{err}");
+        assert!(!err.contains("b.cpp"), "{err}");
+    }
+
     /// WP-6312: a named input is found from the caller's directory although
     /// the compiler starts in the repository root.
     #[cfg(unix)]
@@ -3982,7 +4051,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let dir = census_test_dir("relative", &[]);
         let stub = stub_compiler(
             &dir,
-            "#!/bin/sh\nfor f; do :; done\n[ -f \"$f\" ] && echo census-spec-misses 0\n",
+            "#!/bin/sh\nfor f; do :; done\n[ -f \"$f\" ] && echo census-naming-audit-misses 0\n",
         );
         let input = [PathBuf::from("src/written_refs.rs")];
         assert!(input[0].is_file() && !repo_root().join(&input[0]).exists());
@@ -4002,7 +4071,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         std::os::unix::fs::symlink("nowhere.cpp", t.join("dangling.cpp")).unwrap();
         let stub = stub_compiler(
             &dir,
-            "#!/bin/sh\nfor f; do :; done\ncase $f in */good.cpp) echo census-spec-misses 0;;\n\
+            "#!/bin/sh\nfor f; do :; done\ncase $f in */good.cpp) echo census-naming-audit-misses 0;;\n\
              *) exit 134;; esac\n",
         );
         let err =
@@ -4029,7 +4098,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             run_llvm_support(&stub, &dir, &dir, &dir, "c++17", false, limit)
         };
         let err = stub(
-            "#!/bin/sh\nfor f; do :; done\ncase $f in */B.cpp) echo census-spec-misses 1;;\n\
+            "#!/bin/sh\nfor f; do :; done\ncase $f in */B.cpp) echo census-naming-audit-misses 0;;\n\
              *) printf 'overflow\\nmore\\n' >&2; exit 134;; esac\n",
         )
         .unwrap_err();
@@ -4038,7 +4107,8 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             "2 of 3 files gave no census:\n  A.cpp: exit code 134: overflow\n  \
              C.cpp: exit code 134: overflow"
         );
-        let rep = stub("#!/bin/sh\necho census-spec-misses 1\n").unwrap();
+        let rep = stub("#!/bin/sh\necho census-spec-misses 1\necho census-naming-audit-misses 0\n")
+            .unwrap();
         assert_eq!((rep.files, rep.spec_misses), (3, 3));
         let _ = std::fs::remove_dir_all(&dir);
     }
