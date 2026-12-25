@@ -3763,8 +3763,8 @@ reports a dropped statement, part or declaration lookup.
   (`g(auto, int i = [] { return v<4>; }())`) and no template encloses the
   function: its uses, of variables and functions, are made where it is written.
   A member function's stays part of the template, and a lambda's in a member
-  initializer does not. Before 22, clang 19 has this for a function whose first
-  template parameter is an `auto` pack; kiln does not
+  initializer does not. Before 22, clang 19 has this for a function whose
+  template parameters are all `auto` packs; kiln does not
   (`Sema::outside_default_arg_lambdas`,
   `temp.inst/default-argument-lambda-body-variable-run.cpp`). A class
   template's member declarations have such a record under the class, replayed
