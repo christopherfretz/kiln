@@ -23,6 +23,7 @@ use kiln_source::{FileId, Loc, Overlay, SourceManager, Span};
 
 use crate::args::Args;
 use crate::deps::{DepCallbacks, DepList, on_search_event};
+use crate::gcc_selection::GccSelection;
 use crate::toolchain::{LangStd, SystemIncludes, Toolchain};
 use crate::{SharedWriter, make_engine, time};
 
@@ -950,7 +951,11 @@ impl Job<'_> {
             ("reflection-mangling", format!("-fkiln-reflection-mangling={mangling}")),
             ("clang-compat", format!("-fclang-compat={}", p.clang_compat.major())),
         ];
-        fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+        // Only a module file built with this testing option has the field.
+        let omitted = a
+            .omit_completion_places
+            .then(|| ("completion-places", "-fkiln-omit-completion-places-for-testing".to_owned()));
+        fields.into_iter().chain(omitted).map(|(k, v)| (k.to_owned(), v)).collect()
     }
 
     /// Where this job's module file goes (spec/modules.md §11.6):
@@ -1238,6 +1243,7 @@ impl Job<'_> {
                 interner: &interner,
                 engine: &engine,
                 target: &target,
+                gcc: GccSelection::of(self.args, self.toolchain),
                 lang: &self.std,
                 asm: self.asm,
                 main,
