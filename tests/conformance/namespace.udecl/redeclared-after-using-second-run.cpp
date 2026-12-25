@@ -18,6 +18,7 @@
 //@ stdout: G  outside 55 | 22 2 22 22
 //@ stdout: template first 2 2
 //@ stdout: twin 7
+//@ stdout: operator 5 | 2 2
 //@ stdout: namespace 22 55 55
 //@ stdout: block 55
 // clang-format off
@@ -48,6 +49,15 @@ int P::m(int, int b = 5) { return b; }
 struct A : Q { using Q::m; int m(int) { return 7; } };
 template <class T> int twin(T) { A a; return a.m(0); }
 
+// The call operator.
+struct H { int operator()(int, int); int operator()(long); };
+struct I : H { using H::operator(); };
+int H::operator()(int, int b = 5) { return b; }
+int H::operator()(long) { return 2; }
+struct J : I { using I::operator(); };
+template <class T> int call(T) { J j; return j(0); }
+template <class C> int call_dependent(C c) { return c(0); }
+
 namespace p { struct S {}; int f(S, int, int); int f(S, long); int g(int, int); int g(long); }
 namespace q { struct U : p::S {}; using p::f; using p::g; }
 namespace p { int f(S, int, int b = 5) { return b; } int f(S, long) { return 2; } int g(int, int b = 5) { return b; } int g(long) { return 2; } }
@@ -61,6 +71,7 @@ int main() {
   runD(); runE0(); runE(); runF(); runG();
   printf("template first %d %d\n", first(E0()), first(E()));
   printf("twin %d\n", twin(0));
+  printf("operator %d | %d %d\n", J()(0), call(0), call_dependent(J()));
   printf("namespace %d%d %d %d\n", adl(q::U()), adl(r::U()), bound(0), argument(0));
   printf("block %d\n", block(0));
 }

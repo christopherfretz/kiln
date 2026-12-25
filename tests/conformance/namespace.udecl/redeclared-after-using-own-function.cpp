@@ -5,19 +5,29 @@
 // ambiguous, whether the default argument is there before the
 // using-declaration (Before) or a redeclaration adds it (After). clang 22 and
 // 19 reject the first class and accept the second and the namespace; GCC 16.1
-// rejects all three, GCC 13 and 14 the namespace only (WP-5941).
+// rejects all three, GCC 13 and 14 the namespace only. A call of the
+// namespace's function in a template is bound at the definition and ambiguous
+// as well; a class member's there is not (redeclared-after-using-second-run.cpp;
+// WP-5941).
 //@ expect: compile-fail
 //@ strict-diags
 //@ skip(clang): clang does not see the default argument a redeclaration adds
-//@ diag: 34:10 error "call to member function 'm' is ambiguous"
-//@ diag: 22:17 note "candidate function"
-//@ diag: 23:39 note "candidate function"
-//@ diag: 35:9 error "call to member function 'm' is ambiguous"
-//@ diag: 25:38 note "candidate function"
-//@ diag: 26:9 note "candidate function"
-//@ diag: 36:14 error "call to 'm' is ambiguous"
-//@ diag: 28:31 note "candidate function"
-//@ diag: 30:19 note "candidate function"
+//@ diag: 44:10 error "call to member function 'm' is ambiguous"
+//@ diag: 32:17 note "candidate function"
+//@ diag: 33:39 note "candidate function"
+//@ diag: 45:9 error "call to member function 'm' is ambiguous"
+//@ diag: 35:38 note "candidate function"
+//@ diag: 36:9 note "candidate function"
+//@ diag: 46:14 error "call to 'm' is ambiguous"
+//@ diag: 38:31 note "candidate function"
+//@ diag: 40:19 note "candidate function"
+//@ diag: 49:48 error "call to 'm' is ambiguous"
+//@ diag: 38:31 note "candidate function"
+//@ diag: 40:19 note "candidate function"
+//@ diag: 50:60 error "call to 'm' is ambiguous"
+//@ diag: 51:36 note "in instantiation of function template specialization 'in_template_dependent<int>' requested here"
+//@ diag: 38:31 note "candidate function"
+//@ diag: 40:19 note "candidate function"
 // clang-format off
 struct B0 { int m(int, int = 5); };
 struct Before : B0 { using B0::m; int m(int); };
@@ -35,3 +45,7 @@ int call(Before b, After a) {
   r = a.m(0);
   return r + x::m(0);
 }
+
+template <class T> int in_template(T) { return x::m(0); }
+template <class T> int in_template_dependent(T t) { return x::m(t); }
+int instantiate = in_template(0) + in_template_dependent(0);

@@ -85,7 +85,13 @@ constexpr int B::m(int, int b = 5) const { return b; }
 constexpr int B::m(long) const { return 2; }
 ";
 
+/// `E` names `D`'s using-declaration after the redeclaration, from the file
+/// that uses the header or the module.
 const MEMBER_USES: &str = "
+struct E : D { using D::m; };
+template <class T> constexpr int second(T t) { return E().m(0) * 10 + E().m(t); }
+static_assert(second(0) == 22);
+static_assert(E().m(0) == 5);
 static_assert(object(0) == 2);
 static_assert(argument(0) == 2);
 static_assert(X<int>().self() == 2);
@@ -446,6 +452,46 @@ static_assert(D().m(0) == 5);\n",
         assert_eq!(code, 0, "{err}");
         let import = ["-fsyntax-only", "-fmodule-file=late=late.pcm", "use.cpp"];
         let (code, err) = kiln(&dir, &[&common[..], &import].concat());
+        assert_eq!(code, 0, "{err}");
+    }
+}
+
+/// What a module adds in its private module fragment stays unseen when a
+/// precompiled header imports the module ([module.reach]/3), whether the
+/// consumer restores the header or reads it again.
+#[test]
+fn a_header_s_import_does_not_see_the_private_fragment() {
+    let dir = scratch("redeclared-after-using-private-pch");
+    let unit = "export module fragment;
+export {
+namespace n { char f(int, int); int f(long); }
+namespace q { using n::f; }
+struct B { char m(int, int); int m(long); };
+struct D : B { using B::m; };
+}
+module :private;
+namespace n { char f(int, int = 5); }
+char B::m(int, int b = 5) { return char(b); }
+static_assert(sizeof(q::f(0)) == 1 && sizeof(D().m(0)) == 1);
+";
+    std::fs::write(dir.join("fragment.cppm"), unit).unwrap();
+    std::fs::write(dir.join("p.h"), "import fragment;\n").unwrap();
+    let uses = "static_assert(sizeof(n::f(0)) == sizeof(int));
+static_assert(sizeof(q::f(0)) == sizeof(int));
+static_assert(sizeof(D().m(0)) == sizeof(int));
+";
+    std::fs::write(dir.join("m.cpp"), uses).unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let common = ["-std=c++20", compat];
+        let build = ["--precompile", "-x", "c++-module", "fragment.cppm", "-o", "f.pcm"];
+        let (code, err) = kiln(&dir, &[&common[..], &build].concat());
+        assert_eq!(code, 0, "{err}");
+        let file = "-fmodule-file=fragment=f.pcm";
+        let build = [file, "-x", "c++-header", "p.h", "-o", "p.pch"];
+        let (code, err) = kiln(&dir, &[&common[..], &build].concat());
+        assert_eq!(code, 0, "{err}");
+        let with = [file, "-fsyntax-only", "-include-pch", "p.pch", "m.cpp"];
+        let (code, err) = kiln(&dir, &[&common[..], &with].concat());
         assert_eq!(code, 0, "{err}");
     }
 }

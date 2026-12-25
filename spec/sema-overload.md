@@ -1429,7 +1429,8 @@ newest declaration in the scope of the one named, as of the lookup, so
 that a call before the redeclaration does not see it. `found_now` applies
 it to what a lookup filters, `adl_lookup_in` to argument-dependent lookup.
 Not taken: a declaration a direct lookup would not see (a module's
-redeclaration that is not exported), a block-scope or friend declaration,
+redeclaration that is not exported, or one in the private module fragment
+of another unit, [module.reach]/3), a block-scope or friend declaration,
 an explicit instantiation, or the explicit specialization of a class
 template's member function (it can add no default argument,
 [temp.expl.spec]/19, and keeps the template's); and never one older than
@@ -1446,13 +1447,15 @@ which is a fault (open, WP-5967).
 
 A function the scope declares itself beside the using-declaration (`using
 B::m; int m(int);`) stays a candidate of its own: when the added default
-argument makes both viable, the call is ambiguous ([over.match.best]).
+argument makes both viable, the call is ambiguous ([over.match.best]), for
+a namespace's function also in a template.
 
 **In a template.** kiln repeats some lookups when a template is
 instantiated: a member access whose object is rebuilt, a member of the
 current instantiation, argument-dependent lookup. While an instantiation
 is in progress a lookup through a using-shadow returns the declaration the
-using-declaration named, as it did before WP-5941; inside a templated
+using-declaration named, as it did before WP-5941 (a using-declaration
+that names another one takes over that one's declaration); inside a templated
 entity so does a class member lookup when the template is defined. A call
 of a namespace-scope function that is not dependent is bound when the
 template is defined and sees what a lookup outside a template sees at that
