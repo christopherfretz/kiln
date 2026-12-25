@@ -13,6 +13,7 @@
 namespace legacy { struct B { int m(); }; }
 int f(int);
 struct Base { int n; };
+template <class> using Int = int;
 template <class T> struct C : legacy::B, Base {
   C *self;
   struct H {
@@ -22,6 +23,7 @@ template <class T> struct C : legacy::B, Base {
       struct L { H *h; } l;
       return l.h->p->legacy::B::m();
     }
+    int unknown(C **a) { return a[unknown(a)]->legacy::B::m(); }
   };
   int local() {
     struct L { C *a[1]; } l;
@@ -50,6 +52,14 @@ template <class T> struct C : legacy::B, Base {
     a[*new auto(h.z)]->legacy::B::m();
     auto i = h.z;
     a[i]->legacy::B::m();
+    typedef __typeof__(h.z) I;
+    I()[a]->legacy::B::m();
+    _Generic(0, int: p, __typeof__(h.p): p)->legacy::B::m();
+    a[((int[]){h.z})[0]]->legacy::B::m();
+    struct S { static int f() { return 0; } };
+    a[S::f()]->legacy::B::m();
+    int k[noexcept(h.z)];
+    a[k[0]]->legacy::B::m();
     return 0;
   }
   int settled(H h, C **a, C *p) {
@@ -58,6 +68,10 @@ template <class T> struct C : legacy::B, Base {
     a[(int)h.z]->legacy::B::m();
     static_cast<C *>(h.p)->legacy::B::m();
     _Generic(0, int: p, default: h.p)->legacy::B::m();
+    int k[noexcept(sizeof(h.z))];
+    a[k[0]]->legacy::B::m();
+    Int<__typeof__(h.z)> i = 0;
+    a[i]->legacy::B::m();
     return 0;
   }
 };

@@ -7,7 +7,7 @@
 // definition's: 4, as in clang 19 and 22 (WP-6021). GCC has not every form.
 //@ expect: run
 //@ std: c++20
-//@ stdout: 67 rows
+//@ stdout: 86 rows
 extern "C" int printf(const char *, ...);
 namespace std { class type_info; }
 void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
@@ -36,6 +36,10 @@ inline int gi(int) { return 0; }
 inline int gn(int) noexcept { return 0; }
 inline int gd(const D &) { return 0; }
 inline int gv(int, ...) { return 0; }
+template <class> using Al = int;
+template <int> using Al3 = int;
+struct Gt { template <class> int gt() { return 0; } };
+template <int> struct In0 { struct In { static constexpr int s = 0; }; };
 typedef int V4 __attribute__((vector_size(16)));
 template <class U> concept Any = true;
 struct Conv { int z; Conv(int) : z(0) {} };
@@ -75,11 +79,31 @@ struct Bn { int n = 0; int fb() { return 0; } static int sb() { return 0; } };
   R(temporary, C().own, ) R(own_, own, ) R(own_this, this->own, ) R(own_self, self->own, )     \
   R(own_cast, ((C *)h.p)->own, ) R(base_name, n, ) R(base_qualified, this->Bn::n, )            \
   R(base_static, sb(), ) R(static_, si(0), ) R(default_argument, sd(0), )                      \
-  R(own_bound, os[0], ) R(index_first, 0[k], int k[1] = {})
+  R(own_bound, os[0], ) R(index_first, 0[k], int k[1] = {})                                    \
+  R(noexcept_throws, k[0], int k[noexcept(gi(sizeof(h.z))) + 1] = {})                          \
+  R(noexcept_reinterpret, k[0], int k[noexcept(reinterpret_cast<__typeof__(h.z) *>(0))] = {})  \
+  R(noexcept_size_of, k[0], int k[noexcept(alignof(h.z))] = {})                                \
+  R(noexcept_generic, k[0], int k[noexcept(_Generic(0, int: 0, default: h.zf()))] = {})        \
+  R(noexcept_choose, k[0], int k[noexcept(__builtin_choose_expr(1, 0, h.zf()))] = {})          \
+  R(noexcept_nothrow, k[0], int k[noexcept(gn(0))] = {})                                       \
+  R(noexcept_argument, Arr<noexcept(sizeof(h.z))>().z, )                                       \
+  R(noexcept_operand, k[0], int k[noexcept(sizeof(h.z))] = {})                                 \
+  R(alias_dropped, k, Al<__typeof__(h.z)> k = 0)                                               \
+  R(alias_dropped_value, k, Al3<sizeof(h.z)> k = 0)                                            \
+  R(alias_dropped_template, ft<Al<__typeof__(h.z)>>(0), )                                      \
+  R(alias_dropped_bound, k[0], int k[sizeof(Al<__typeof__(h.z)>)] = {})                        \
+  R(parameter_function_type, k == 0, int (*k)(int *) = 0)                                      \
+  R(variable_value, k[0], int n = sizeof(h.z); int k[!__is_rvalue_expr(n)] = {})               \
+  R(variable_volatile, k * 0, const volatile int n = sizeof(h.z); int k = __is_rvalue_expr(n)) \
+  R(generic_associations, _Generic(0, int: 0, char: h.z), )                                    \
+  R(value_init_int, V(), typedef int V) R(literal_bound, ((int[]){(int)h.z})[0], )             \
+  R(constant_ref, k[0], static constexpr int n = 4; constexpr const int &r = n; int k[r] = {})
 template <class T> struct C : T, B1, Bn {
   struct H {
     int z; bool b; int *q; C *p; D d; Eq e; Ptr r; V4 v; int a[2]; _Atomic(int) t; __builtin_va_list l;
+    int zf() { return z; }
   };
+  template <class U> using MA = __typeof__(((H *)0)->z);
   C *self = this;
   int own = 0;
   __typeof__(((H *)0)->z) ot = 0;
