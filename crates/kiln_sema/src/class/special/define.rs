@@ -253,6 +253,9 @@ pub(crate) struct Saved {
     /// `a < b` there) is not part of the template, so its immediate
     /// invocations are evaluated ([expr.const]/25).
     dependent_depth: u32,
+    /// The lookups of the calls around the use, whose rows are not made
+    /// yet: the body's calls do not push them out.
+    call_lookups: crate::written_candidates::CallLookups,
 }
 
 impl Sema<'_, '_> {
@@ -343,6 +346,7 @@ impl Sema<'_, '_> {
             pending_tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             access_ctx: self.access_ctx.take(),
             dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
+            call_lookups: std::mem::take(&mut self.written_walk_prov.call_lookups),
         };
         self.ctx = member;
         let fty = self.ast.decls.get(member).ty().unwrap_or(QualType::ERROR);
@@ -375,6 +379,7 @@ impl Sema<'_, '_> {
         self.special.pending_tid_uses.extend(inner);
         self.access_ctx = saved.access_ctx;
         self.ast.templates.dependent_depth = saved.dependent_depth;
+        self.written_walk_prov.call_lookups = saved.call_lookups;
     }
 
     // -- implicit definitions ------------------------------------------------
@@ -416,6 +421,7 @@ impl Sema<'_, '_> {
         self.note_complete_required(self.tag_type(class));
         let saved = self.push_synth(f, SynthKind::Special(kind), loc);
         let step = self.begin_trait_step();
+        let made = self.ast.decls.next_id();
         if matches!(kind, SpecialKind::CopyCtor | SpecialKind::CopyAssign)
             && self.std >= kiln_lex::Std::Cxx11
             && n.flags().contains(DeclFlags::IMPLICIT)
@@ -437,7 +443,9 @@ impl Sema<'_, '_> {
         };
         if self.end_trait_step(step, None) {
             // Left undefined: the next use defines it.
+            let discarded = self.locals_made_since(f, made);
             self.pop_synth(saved);
+            self.retire_body_vars(&discarded);
             return;
         }
         if ok {
@@ -493,8 +501,7 @@ impl Sema<'_, '_> {
         };
         let Some(op) = self
             .ast
-            .decls
-            .members(class)
+            .own_members(class)
             .find(|&m| self.is_user_declared(m) && self.special_kind_of(m) == Some(want))
         else {
             return;

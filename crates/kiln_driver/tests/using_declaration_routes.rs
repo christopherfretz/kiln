@@ -341,11 +341,72 @@ constexpr Color local_color() {
                 let raw = fe.ast.written_refs.get(id).found.unwrap();
                 let introducer = fe.ast.shadow_using(raw).unwrap();
                 assert_eq!(fe.ast.decls.get(introducer).kind(), DeclKind::UsingEnum);
-                assert!(matches!(
+                assert_eq!(
                     using_declaration_routes(fe.ast, fe.sm, id, None),
-                    UsingDeclarationRoutes::Unknown(_)
-                ));
+                    UsingDeclarationRoutes::Unknown(UsingRouteUnknown::Unkeyable(introducer)),
+                );
             }
+        });
+    }
+}
+
+/// The introducer of a name found through `using enum` has no declaration
+/// identity key: the reason names it wherever the lookup recorded the route
+/// (WP-5587). Class lookup keeps no origin.
+#[test]
+fn using_enum_names_report_the_introducer_as_unkeyable() {
+    let dir = scratch("using-enum-reason");
+    let path = dir.join("uses.cpp");
+    let src = "
+enum class Tu { tu_scope };
+using enum Tu;
+int a = static_cast<int>(tu_scope);
+struct S { enum class E { of_class }; enum U { of_class_plain }; };
+namespace n {
+  enum class E { ns_scope };
+  using enum E;
+  int b = static_cast<int>(ns_scope);
+  using enum S::E;
+  int c = static_cast<int>(of_class);
+  using enum S::U;
+  int d = of_class_plain;
+  enum P { plain };
+}
+namespace n { int e = static_cast<int>(ns_scope) + 1; }
+int f() { using enum n::E; return static_cast<int>(ns_scope) + 2; }
+int g() { using enum n::P; return plain + 3; }
+int h = static_cast<int>(n::ns_scope) + 4;
+struct C { using enum n::E; int m() { return static_cast<int>(ns_scope) + 5; } };
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            for (phrase, name) in [
+                ("(tu_scope)", "tu_scope"),
+                ("b = static_cast<int>(ns_scope)", "ns_scope"),
+                ("(of_class)", "of_class"),
+                ("d = of_class_plain", "of_class_plain"),
+                ("(ns_scope) + 1", "ns_scope"),
+                ("(ns_scope) + 2", "ns_scope"),
+                ("return plain", "plain"),
+                ("n::ns_scope) + 4", "ns_scope"),
+            ] {
+                let id = at(fe, src, phrase, name, RefRole::Expr);
+                let raw = fe.ast.written_refs.get(id).found.unwrap();
+                let introducer = fe.ast.shadow_using(raw).unwrap();
+                assert_eq!(fe.ast.decls.get(introducer).kind(), DeclKind::UsingEnum, "{phrase}");
+                assert_eq!(
+                    using_declaration_routes(fe.ast, fe.sm, id, None),
+                    UsingDeclarationRoutes::Unknown(UsingRouteUnknown::Unkeyable(introducer)),
+                    "c{compat} {phrase}",
+                );
+            }
+            let id = at(fe, src, "(ns_scope) + 5", "ns_scope", RefRole::Expr);
+            assert_eq!(
+                using_declaration_routes(fe.ast, fe.sm, id, None),
+                UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin),
+                "c{compat} class member",
+            );
         });
     }
 }
@@ -575,6 +636,41 @@ static_assert(D::sf(2) == 1);
             let id = at(fe, src, "decltype(D{})::Ty", "Ty", RefRole::Type);
             let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
             assert_eq!(chain(fe, &binding), ["D"]);
+        });
+    }
+}
+
+/// WP-5792: the instantiation looks `N` of `l.N::B::ov` up again in the class
+/// of an open object, so the definition's set is no closed answer.
+#[test]
+fn a_member_qualifier_of_an_open_object_is_not_closed() {
+    let src = "
+struct B1 { int ov(int); int ov(long); };
+struct B2 { int ov(int); int ov(long); };
+struct HN { struct N { using B = B2; }; };
+namespace N { using B = B1; }
+struct Has : B2, HN {};
+template <class T> int open(T t) { struct L : T, virtual B1 {} l; return l.N::B::ov(+t); }
+template <class T> int none(T t) { struct L : T {} l; return l.N::B::ov(1); }
+template <class T> int closed(T t) { struct L : B1 {} l; return l.N::B::ov(-t); }
+";
+    let dir = scratch("open-member-qualifier");
+    let path = dir.join("use.cpp");
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            for (phrase, dependent_base) in [("l.N::B::ov(+t)", true), ("l.N::B::ov(-t)", false)] {
+                let id = at(fe, src, phrase, "ov", RefRole::Member);
+                let answer = using_declaration_routes(fe.ast, fe.sm, id, None);
+                let UsingDeclarationRoutes::Definition { candidates, open } = answer else {
+                    panic!("{phrase}: {answer:?}")
+                };
+                assert_eq!(candidates.len(), 2, "{phrase}");
+                assert_eq!(open.dependent_base, dependent_base, "{phrase}");
+                assert!(!open.adl && !open.unresolved_using, "{phrase}");
+            }
+            let id = at(fe, src, "l.N::B::ov(1)", "ov", RefRole::Member);
+            assert!(fe.ast.written_refs.found_at_definition(id).is_none());
         });
     }
 }

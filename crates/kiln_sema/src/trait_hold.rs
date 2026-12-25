@@ -10,11 +10,12 @@
 //! while the template has no instantiation no diagnostic is required
 //! ([temp.res.general]/6), and g++ gives none. Such an error is *held*:
 //!
-//! - nothing is printed, and each step of the computation it was met in
+//! - it does not print here, and each step of the computation it was met in
 //!   (an instantiated *noexcept-specifier* or default member initializer,
 //!   an implicit exception specification, the definition of an implicit
 //!   member that an initializer needs) is put back as that step ends
 //!   ([`Sema::end_trait_step`]), so nothing formed later reads its result
+//!   (a function or vtable the step used stays used, WP-6458)
 //!   and the next use computes and diagnoses it again;
 //! - the rest of the computation is not run
 //!   ([`Sema::trait_computation_void`]);
