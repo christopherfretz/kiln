@@ -6,6 +6,10 @@
 // shared key is diverged and carries no certificate, whichever comes first;
 // its recorded spelling has the first attempt's closure too (WP-6333,
 // spec/ast.md 18.14.1).
+// One line of the dump is a known fault, stored as it is today: the key of the
+// match `partial:Pair<L1, L1>` has `cert=1`, although `Pair<L2, L1>` has the
+// same name and does not match: a match that fails in the deduction has no key
+// and marks none. WP-6754 makes that key diverged.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys --target=x86_64-unknown-linux-gnu
 //@ written-refs: attempt-name-pair.refs
