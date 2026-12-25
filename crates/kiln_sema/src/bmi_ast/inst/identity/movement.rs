@@ -6,6 +6,7 @@ use kiln_ast::decl::{DeclKind, FriendKind, PayloadClass};
 use kiln_ast::linkage::LanguageLinkage;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
+use kiln_ast::types::Nns;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -334,6 +335,17 @@ impl<'a> DeclIdentityMove<'a> {
         is_moved_in(self.ast, &self.moved, &self.retained, Some(&self.block_stays), d)
     }
 
+    /// The path by which the edited text names namespace `ns` for its
+    /// member `d`: under the destination if `d` moves. `None` for a path
+    /// with an unnamed namespace and for an undecided placement.
+    pub fn namespace_path_for(&self, d: DeclId, ns: DeclId) -> Option<Vec<&'a str>> {
+        let mut path = namespace_path(self.ast, ns)?;
+        if self.is_moved(d)? && path.starts_with(self.rename.from) {
+            path.splice(..self.rename.from.len(), self.rename.to.iter().copied());
+        }
+        Some(path)
+    }
+
     fn validate_destinations(&self) -> Result<(), DeclIdentityMoveError> {
         if self.moved.is_empty() || self.rename.from == self.rename.to {
             return Ok(());
@@ -425,6 +437,9 @@ impl<'a> DeclIdentityMove<'a> {
         Ok(Some(scope))
     }
 
+    // What a using-declaration introduces competes under the name and
+    // kind of each target ([namespace.udecl]/1, [enum.udecl]/3): compare
+    // target by target, never the using-declaration itself.
     fn check_destination_name(
         &self,
         incoming: DeclId,
@@ -432,46 +447,93 @@ impl<'a> DeclIdentityMove<'a> {
         blocks: &BlockExterns,
     ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
+        let mut introduced: Vec<(DeclName, Vec<DeclId>)> = Vec::new();
+        for shadow in ast.using_shadows(incoming) {
+            let name = ast.decls.get(shadow).name();
+            let target = canonical_selection(ast, ast.strip_shadow(shadow));
+            match introduced.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, targets)) => targets.push(target),
+                None => introduced.push((name, vec![target])),
+            }
+        }
         let node = ast.decls.get(incoming);
-        let candidates = match ast.lookup_ns_qualified(scope, node.name(), LookupKind::All) {
+        if introduced.is_empty() && node.kind() != DeclKind::UsingEnum {
+            introduced.push((node.name(), vec![incoming]));
+        }
+        for (name, targets) in introduced {
+            let named = self.now_named(incoming, name);
+            self.check_introduced_name(incoming, (name, &targets, &named), scope, blocks)?;
+        }
+        Ok(())
+    }
+
+    // What the namespace that using-declaration `u` names has under `name`
+    // now, including overloads it gained after `u`. The edit can put `u`
+    // before or after those, so they are neither targets nor competitors.
+    fn now_named(&self, u: DeclId, name: DeclName) -> Vec<DeclId> {
+        let ast = self.ast;
+        let ns = match ast.using_qualifier(u).map(|nns| ast.types.nns_view(nns)) {
+            Some(Nns::Global) => ast.tu,
+            Some(Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. }) => ast.first(ns),
+            _ => return Vec::new(),
+        };
+        let NsLookupResult::Found(now) = ast.lookup_ns_qualified(ns, name, LookupKind::All) else {
+            return Vec::new();
+        };
+        now.iter().map(|entry| canonical_selection(ast, ast.strip_shadow(entry.decl))).collect()
+    }
+
+    fn check_introduced_name(
+        &self,
+        incoming: DeclId,
+        (name, targets, named): (DeclName, &[DeclId], &[DeclId]),
+        scope: DeclId,
+        blocks: &BlockExterns,
+    ) -> Result<(), DeclIdentityMoveError> {
+        let ast = self.ast;
+        let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
+        let candidates = match ast.lookup_ns_qualified(scope, name, LookupKind::All) {
             NsLookupResult::NotFound => Vec::new(),
             NsLookupResult::Found(v) => v,
-            NsLookupResult::Ambiguous(_) => {
-                return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
-            }
+            NsLookupResult::Ambiguous(_) => return Err(ambiguity),
         };
         // Hidden friends and module-invisible declarations in the direct
         // scope can occupy an identity even when qualified lookup omits them.
-        let local = ast.lookup_local(scope, node.name());
-        let hidden = blocks.get(&(scope, node.name())).into_iter().flatten().copied();
+        let local = ast.lookup_local(scope, name);
+        let hidden = blocks.get(&(scope, name)).into_iter().flatten().copied();
         let candidates =
             candidates.into_iter().map(|entry| entry.decl).chain(local.iter()).chain(hidden);
         let mut seen = FxHashSet::default();
-        let mut incoming_shape = None;
+        let mut shapes = None;
         for candidate in candidates {
             let existing = canonical_selection(ast, ast.strip_shadow(candidate));
-            if existing == incoming || !seen.insert(existing) {
+            let own = targets.contains(&existing) || named.contains(&existing);
+            if own || !seen.insert(existing) {
                 continue;
             }
-            let kind = ast.decls.get(existing).kind();
-            let overloadable = |k: DeclKind| k.is_function() || k == DeclKind::FunctionTemplate;
-            if !overloadable(node.kind()) || !overloadable(kind) {
+            if !overloadable(ast, existing) || !targets.iter().all(|&d| overloadable(ast, d)) {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming, existing });
             }
             if identity_parent(ast, existing).map(|parent| ast.first(parent)) != Some(scope) {
-                return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
+                return Err(ambiguity);
             }
-            let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
-            let existing_shape = encode_overload_signature(ast, existing, self, ambiguity)?;
-            if incoming_shape.is_none() {
-                incoming_shape = Some(encode_overload_signature(ast, incoming, self, ambiguity)?);
+            let shape = |d| encode_overload_signature(ast, d, self, ambiguity);
+            let existing_shape = shape(existing)?;
+            if shapes.is_none() {
+                let introduced = targets.iter().map(|&d| shape(d));
+                shapes = Some(introduced.collect::<Result<Vec<_>, _>>()?);
             }
-            if incoming_shape.as_ref() == Some(&existing_shape) {
+            if shapes.as_ref().is_some_and(|shapes| shapes.contains(&existing_shape)) {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming, existing });
             }
         }
         Ok(())
     }
+}
+
+fn overloadable(ast: &Ast, d: DeclId) -> bool {
+    let kind = ast.decls.get(d).kind();
+    kind.is_function() || kind == DeclKind::FunctionTemplate
 }
 
 struct BlockHost {

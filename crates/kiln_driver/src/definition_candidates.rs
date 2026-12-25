@@ -1,5 +1,6 @@
 //! Definition-time lookup evidence for independently parsed images.
 
+use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{
     FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, REF_INEXACT, RefLookup, RefRole,
     WrittenRefId,
@@ -19,7 +20,10 @@ pub struct DefinitionCandidate {
     pub how: RefLookup,
     /// The target declaration's parse-independent identity.
     pub decl_key: Box<[u8]>,
-    /// The found declaration's parse-independent identity.
+    /// The parse-independent identity of the found declaration. A
+    /// using-declaration for a member of its own namespace, or of an
+    /// inline namespace of it, is transparent here: the key is that of the
+    /// member (WP-6524).
     pub found_key: Box<[u8]>,
 }
 
@@ -83,7 +87,8 @@ pub fn definition_candidates(
         |d| decl_identity_key(ast, sm, d, rename).ok_or(DefinitionCandidatesError::Unkeyable(d));
     collect_candidates(ast, id, |decl, found, how| {
         let decl_key = key(decl)?;
-        let found_key = if decl == found { decl_key.clone() } else { key(found)? };
+        let introduced = introduction(ast, found, |_, _| None);
+        let found_key = if decl == introduced { decl_key.clone() } else { key(introduced)? };
         Ok(DefinitionCandidate { decl, found, how, decl_key, found_key })
     })
 }
@@ -98,11 +103,59 @@ pub fn definition_candidates_after_move(
     movement: &DeclIdentityMove<'_>,
     id: WrittenRefId,
 ) -> Result<DefinitionCandidates, DeclIdentityMoveError> {
-    collect_candidates(movement.ast(), id, |decl, found, how| {
+    let ast = movement.ast();
+    collect_candidates(ast, id, |decl, found, how| {
         let decl_key = movement.entity_key(decl)?;
-        let found_key = movement.declaration_key(found)?;
+        let introduced = introduction(ast, found, |d, ns| movement.namespace_path_for(d, ns));
+        let found_key = movement.declaration_key(introduced)?;
         Ok(DefinitionCandidate { decl, found, how, decl_key, found_key })
     })
+}
+
+/// What `found` stands for in `found_key`. A using-declaration for a member
+/// of the namespace it is in, or of an inline namespace of that one at any
+/// depth, adds no route: whether lookup finds the member or its shadow
+/// depends only on which was declared before the use. A target that lookup
+/// reaches there only through a using-directive is no such member: the
+/// using-declaration hides what else the directive brings.
+///
+/// `path` is the path of a namespace for a member after an edit; without
+/// one, namespaces compare as entities. A namespace-wide rename needs no
+/// paths: it makes one namespace of two only at its destination, whose own
+/// declarations have no key under it.
+fn introduction<'a>(
+    ast: &'a Ast,
+    found: DeclId,
+    path: impl Fn(DeclId, DeclId) -> Option<Vec<&'a str>>,
+) -> DeclId {
+    let mut at = found;
+    let mut seen = Vec::new();
+    while let Some(using) = ast.shadow_using(at)
+        && !seen.contains(&at)
+        && let Some(home) = ast.semantic_parent(using).map(|ns| ast.first(ns))
+        && matches!(ast.decls.get(home).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+    {
+        let member = ast.shadow_named(at).unwrap_or_else(|| ast.strip_shadow(at));
+        let home_path = path(using, home);
+        let mut ns = ast.semantic_parent(member).map(|ns| ast.first(ns));
+        while let Some(n) = ns {
+            let own = match (&home_path, path(member, n)) {
+                (Some(home), Some(n)) => *home == n,
+                _ => home == n,
+            };
+            if own {
+                break;
+            }
+            let inline = ast.is_inline_namespace(n);
+            ns = ast.semantic_parent(n).filter(|_| inline).map(|ns| ast.first(ns));
+        }
+        if ns.is_none() {
+            break;
+        }
+        seen.push(at);
+        at = member;
+    }
+    at
 }
 
 fn collect_candidates<E>(
