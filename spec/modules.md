@@ -289,8 +289,14 @@ names, exported or not (/4.2, `Sema::module_adl_friend`, WP-6408; not one
 with internal linkage). For both, the definition of the class that holds the
 friend declaration must be reachable ([module.reach]/3): one in the private
 module fragment of an imported unit is not (`UnitInfo::private_from`,
-`Sema::friend_reachable`), also when the call is in an instantiation of the
-module's own template ([module.context]/3). An instantiated class counts by its
+`Sema::friend_reachable`), also when the call is in an instantiation the
+importer requires of the module's own template ([module.context]/3). For a call
+in an instantiation the unit that counts is that of the point of instantiation
+([temp.point], `Sema::module_poi_unit`): an importer makes the instantiations a
+module's unit required again at the end of its own unit, and those still reach
+what the module's unit did. Every queued definition and vtable use therefore
+keeps the unit that required it (`PendingInst::unit`, `VtableUse::unit`), and
+what an instantiation requires takes over its unit. An instantiated class counts by its
 template's definition. Units of the same module still reach it, as in clang,
 although a module with a private fragment should have one unit
 ([module.private.frag]/1, no diagnostic required). A class of the global module
@@ -308,29 +314,46 @@ A friend declaration never exports ([module.interface]/2: an exported
 declaration inhabits a namespace scope, a friend declaration its class;
 WP-6408). Each declaration's owner still keeps whether an `export` was open
 when it was made, a friend's too, also one an instantiation makes;
-`Ast::decl_is_exported` leaves the friends out, and visibility, the
-redeclaration check of [module.interface]/6 and the check of an exported
-using-declaration ask it. So with `int g(E);` and
+`Ast::decl_is_exported` leaves the friends out, and visibility, the check of an
+exported using-declaration ([module.interface]/5) and, for the new declaration,
+the redeclaration check of /6 ask it. For the earlier declarations /6 asks how the
+entity was introduced: a friend declaration in a class that is not exported, or
+the first declaration that is no friend, without `export`, makes a later `export`
+an error. After a friend declaration in an exported class alone the `export` is
+accepted, as by every compiler, although the friend introduced the function
+without it. `export using n::g;` is refused when only friend declarations of `n::g`
+stand in an `export`. So with `int g(E);` and
 `export struct E { friend int g(E); };`, in either order, an importer finds
 `g` by argument-dependent lookup and not by name. Naming it is
 `'g' is declared in module 'm' but is not exported: a friend declaration does
 not export it`, with a note at the declaration. When `int g(E);` comes
-first, clang 19 finds `g` by name too; clang 22 does in a named namespace and in
-a linkage specification, and in the global namespace finds it in neither way.
+first, clang 19 finds `g` by name too; clang 22 does in a linkage specification
+and, when the importer has no `g` of its own there, in a named namespace, and in
+the global namespace finds it in neither way.
 When the friend comes first, clang 19 and 22 find `g` as kiln does. An
 importer's own `int g(E)` is another function when `g` was declared first at
-namespace scope; when a friend declaration in an `export` introduced it, it is an
+namespace scope, and a call that finds the friend too is ambiguous between the
+two; when a friend declaration in an `export` introduced it, it is an
 error, as in clang 19 and 22 (`Sema::module_redecl_candidate`).
 Tests: `module.interface/friend-not-exported-run.cpp`,
 `friend-not-exported-errors.cpp`, `friend-instantiated-in-export.cpp`,
 `friend-export-redeclaration-errors.cpp`, `friend-then-export-errors.cpp`,
+`friend-first-export-redeclaration-errors.cpp`, `friend-export-using-errors.cpp`,
+`friend-export-forms-run.cpp`, `friend-export-forms-errors.cpp`,
+`friend-own-declaration-errors.cpp`, `friend-own-overload-errors.cpp`,
 `friend-reachable-run.cpp`; in `module.private.frag/`: `friend-class-run.cpp`,
 `friend-class-errors.cpp`, `friend-class-instantiation.cpp`,
+`friend-class-instantiated-in-module-run.cpp`,
+`friend-class-instantiated-in-module-unused.cpp`,
+`friend-class-instantiated-forms-run.cpp`, `friend-class-std-containers-run.cpp`,
 `friend-class-merged-run.cpp`, `friend-class-merged-own-run.cpp`.
 Limit (WP-6428): a friend declaration in a class of the importer
 (`import m; struct C2 { friend int g(E); };`) is matched with a function of
 the imported module that is not visible there, and refused as attached to
 another module; clang 19 and 22 and g++ 16.1 accept it.
+Limit (WP-6639): each lookup of a function that many classes befriend walks all
+its friend declarations, so an importer that calls it once per class takes time
+that grows with the square of their number.
 
 The standard's /5 example: `f(x)` finds `R::f` through `R::X`, `f(x, S::Z())`
 does not consider `S::f` although `S` is associated
@@ -403,8 +426,11 @@ only when the same name is also findable by the template's own definition
 context, which is what clang's instantiation-context rule allows anyway in
 every case libc++ exercises.
 
-**Reachability.** Every declaration of an imported unit is reachable
-([module.reach]/3 allows it): member access, class completeness, default
+**Reachability.** Every declaration of an imported unit is taken as reachable
+([module.reach]/3 allows it for a unit, and not for a private module fragment,
+where it is a deviation: a class defined there is complete in an importer, its
+base classes included, WP-6638). The friends of a class of the fragment are the
+exception (above). So member access, class completeness, default
 arguments and inline / constexpr / template definitions all work through
 import, since they never go through the namespace-scope filter.
 

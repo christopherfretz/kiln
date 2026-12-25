@@ -21,6 +21,8 @@ pub struct PendingInst {
     /// a snapshot: an entry restored from one has none.
     #[snap(skip)]
     pub origin: u32,
+    /// The unit of its point of instantiation (`Sema::module_poi_unit`).
+    pub unit: u16,
 }
 
 impl Sema<'_, '_> {
@@ -36,7 +38,8 @@ impl Sema<'_, '_> {
                 });
             }
             let origin = self.inst.stack.origin_here();
-            self.inst.pending.push_back(PendingInst { decl, poi, origin });
+            let unit = self.module_poi_unit();
+            self.inst.pending.push_back(PendingInst { decl, poi, origin, unit });
         }
     }
 
@@ -121,7 +124,8 @@ impl Sema<'_, '_> {
             return;
         }
         let origin = self.inst.stack.origin_here();
-        self.inst.pending.push_back(PendingInst { decl, poi, origin });
+        let unit = self.module_poi_unit();
+        self.inst.pending.push_back(PendingInst { decl, poi, origin, unit });
     }
 
     /// Instantiates every queued definition, including the ones queued
@@ -182,7 +186,7 @@ impl Sema<'_, '_> {
             Vec<crate::class::VtableUse>,
             bool,
             Option<DeclId>,
-            (u32, u32),
+            super::stack::DrainState,
         );
         let mut saved: Vec<Saved> = Vec::new();
         loop {
@@ -201,7 +205,7 @@ impl Sema<'_, '_> {
                 let outer = std::mem::take(&mut self.inst.pending);
                 let outer_vt = std::mem::take(&mut self.vtable_uses);
                 let prev = self.inst.drain_capture.replace((self.inst.stack.len(), None));
-                let origin = (self.inst.stack.drain_origin, self.inst.stack.drain_base);
+                let origin = self.inst.stack.drain_state();
                 let var_def = self.instantiate_pending(p);
                 let frame = std::mem::replace(&mut self.inst.drain_capture, prev).and_then(|c| c.1);
                 // Keep the definition's frame for what it required (not
@@ -251,7 +255,7 @@ impl Sema<'_, '_> {
         // the frames kept for the definitions that required it
         // (spec/diag.md §10.6); so does the definition's frame kept for
         // what it requires, after this returns, until its scope is left.
-        let _ = self.inst.stack.enter_drained(p.origin);
+        let _ = self.inst.stack.enter_drained(p.origin, p.unit);
         let res = self.instantiate_pending_inner(p);
         self.inst.anon_window.pending_drain_target = saved_target;
         res

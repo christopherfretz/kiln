@@ -1332,6 +1332,20 @@ impl Sema<'_, '_> {
         self.ast.modules.note_explicit_inst_def(first, unit);
     }
 
+    /// The unit of the point of instantiation of what is instantiated or
+    /// queued now ([temp.point]): the current one, and in the end-of-unit
+    /// drain the one that required the entry being drained. An importer
+    /// makes the instantiations again that a module's unit required
+    /// (WP-6408).
+    pub(crate) fn module_poi_unit(&self) -> u16 {
+        let stack = &self.inst.stack;
+        if stack.drain_phase {
+            stack.drain_unit
+        } else {
+            self.ambient_of_pattern().module_ambient.cur()
+        }
+    }
+
     /// The current unit's index (spec/modules.md §6 dedup records).
     pub fn module_current_unit(&self) -> u16 {
         self.ambient().module_ambient.cur()
@@ -1411,10 +1425,21 @@ impl Sema<'_, '_> {
             // exported redeclaration (WP-6408). One that came first, in a
             // class that is not exported, does introduce the entity: a
             // later `export` stays an error, as in g++ (clang accepts it,
-            // and clang 22's importers do not find the function).
+            // and clang 22's importers do not find the function). One in an
+            // exported class leaves the question to the first declaration
+            // at namespace scope, as every compiler.
+            let introduced = || {
+                std::iter::successors(Some(prev), |&x| self.ast.prev(x))
+                    .filter(|&x| {
+                        !is_friend_decl(&self.ast, x) && !self.ast.is_block_scope_extern(x)
+                    })
+                    .last()
+            };
             if self.ast.decl_is_exported(d, od)
                 && op.purview
-                && !op.exported
+                && (!op.exported
+                    || is_friend_decl(&self.ast, first_prev)
+                        && introduced().is_some_and(|x| !mt.owner(x).exported))
                 && a.is_some()
                 && !self.ast.is_block_scope_extern(first_prev)
             {

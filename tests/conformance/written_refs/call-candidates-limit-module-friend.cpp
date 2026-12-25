@@ -9,3 +9,5 @@ import m;
 int touch(...);
 constexpr int x = sizeof(touch((q::E *)0, 1));
 int main() { int (*volatile p)() = probe; return p ? 50 : 7; }
+// Exported at namespace scope too: the route is the namespace, not the class.
+constexpr int y = sizeof(shown((q::E *)0));

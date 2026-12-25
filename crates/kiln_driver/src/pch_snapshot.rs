@@ -544,8 +544,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// operator had (`AdlSet::found`, `WrittenRefsSection::candidate_rows` and
 /// its token-less twin).
 /// Version 407 (WP-6408) carries where a module unit's private module fragment
-/// begins (`UnitInfo::private_from`) and adds the
-/// `sema_module_not_exported_friend` diagnostic id.
+/// begins (`UnitInfo::private_from`) and the unit that required each queued
+/// instantiation and vtable (`PendingInst::unit`, `VtableUse::unit`), and adds
+/// the `sema_module_not_exported_friend` diagnostic id.
 pub(crate) const FORMAT_VERSION: u32 = 407;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

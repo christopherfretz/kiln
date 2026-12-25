@@ -427,6 +427,11 @@ pub struct InstantiationStack {
     /// holds the kept frames when it is known ([`Self::enter_drained`]).
     #[snap(skip)]
     pub(crate) drain_base: u32,
+    /// In the drain, the unit of the point of instantiation of the item
+    /// being drained (`PendingInst::unit`, `VtableUse::unit`); what the
+    /// item requires inherits it (`Sema::module_poi_unit`, WP-6408).
+    #[snap(skip)]
+    pub(crate) drain_unit: u16,
     /// Record the chain that requests each pending instantiation
     /// (`ParseOptions::drain_inst_chains`, WP-5447).
     #[snap(skip)]
@@ -435,6 +440,10 @@ pub struct InstantiationStack {
     #[snap(skip)]
     pub(crate) origins: Vec<OriginNode>,
 }
+
+/// What [`InstantiationStack::leave_drained`] restores: the drain's
+/// origin link, base height and unit.
+pub(crate) type DrainState = (u32, u32, u16);
 
 impl InstantiationStack {
     /// A pending instantiation or a vtable use requested by the chain
@@ -448,20 +457,28 @@ impl InstantiationStack {
     /// what was live between them and it (an `auto` function instantiated
     /// in the kept definition's body, which queued it), and an unknown
     /// one reads [`FrameChain::Partial`](kiln_diag::FrameChain). Returns
-    /// the state to restore once the item is done.
-    pub(crate) fn enter_drained(&mut self, origin: u32) -> (u32, u32) {
-        let prev = (self.drain_origin, self.drain_base);
+    /// the state to restore once the item is done. `unit` is the unit that
+    /// required the item.
+    pub(crate) fn enter_drained(&mut self, origin: u32, unit: u16) -> DrainState {
+        let prev = self.drain_state();
         if self.drain_phase {
             self.drain_origin = origin;
             self.drain_base = u32::try_from(self.frames.len()).unwrap_or(u32::MAX);
+            self.drain_unit = unit;
         }
         prev
     }
 
     /// Restores the drain state [`Self::enter_drained`] returned.
-    pub(crate) fn leave_drained(&mut self, (origin, base): (u32, u32)) {
+    pub(crate) fn leave_drained(&mut self, (origin, base, unit): DrainState) {
         self.drain_origin = origin;
         self.drain_base = base;
+        self.drain_unit = unit;
+    }
+
+    /// The drain state [`Self::leave_drained`] restores.
+    pub(crate) fn drain_state(&self) -> DrainState {
+        (self.drain_origin, self.drain_base, self.drain_unit)
     }
 
     /// The origin link below the frames of the item being processed: in

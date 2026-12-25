@@ -135,6 +135,12 @@ impl ModuleTable {
         (i >= from && !self.units.iter().any(|u| u.saw_again(i))).then_some(unit)
     }
 
+    /// Whether units `a` and `b` are one unit or units of one named module.
+    pub fn same_module(&self, a: u16, b: u16) -> bool {
+        let module = |u: u16| self.units.get(usize::from(u)).and_then(|u| u.module.as_deref());
+        a == b || module(a).is_some_and(|m| module(b) == Some(m))
+    }
+
     /// The named module `d` is attached to by its owner (not considering
     /// linkage specifications): `Some` for a declaration in a purview.
     pub fn purview_module(&self, d: DeclId) -> Option<&str> {

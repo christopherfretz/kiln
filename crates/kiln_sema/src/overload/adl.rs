@@ -497,10 +497,12 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the class definition that holds friend declaration `x` is
-    /// reachable from the current unit ([module.reach]/3): not one in the
-    /// private module fragment of another module's unit. An instantiated
-    /// class's definition is its template's. kiln takes every other
-    /// definition of an imported unit as reachable (spec/modules.md §5).
+    /// reachable ([module.reach]/3) from the current unit or, in an
+    /// instantiation, from the unit of its point of instantiation
+    /// ([module.context]/3): not one in the private module fragment of
+    /// another module's unit. An instantiated class's definition is its
+    /// template's. kiln takes every other definition of an imported unit
+    /// as reachable (spec/modules.md §5).
     fn friend_reachable(&self, x: DeclId) -> bool {
         let mt = &self.ast.modules;
         if !mt.active {
@@ -508,9 +510,6 @@ impl Sema<'_, '_> {
         }
         let from = |&x: &DeclId| self.ast.instantiated_from(x);
         let written = std::iter::successors(Some(x), from).last().unwrap_or(x);
-        mt.private_unit(written).is_none_or(|u| {
-            let same = &self.ambient_of_pattern().module_ambient.same;
-            same.get(usize::from(u)).copied().unwrap_or(false)
-        })
+        mt.private_unit(written).is_none_or(|u| mt.same_module(u, self.module_poi_unit()))
     }
 }

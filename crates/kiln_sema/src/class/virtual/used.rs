@@ -31,6 +31,8 @@ pub(crate) struct VtableUse {
     /// snapshot: a use restored from one has none.
     #[snap(skip)]
     pub(crate) origin: u32,
+    /// The unit that uses it (`Sema::module_poi_unit`).
+    pub(crate) unit: u16,
 }
 
 impl Sema<'_, '_> {
@@ -80,7 +82,8 @@ impl Sema<'_, '_> {
                 }
             }
             let origin = self.inst.stack.origin_here();
-            self.vtable_uses.push(VtableUse { class: def, loc, origin });
+            let unit = self.module_poi_unit();
+            self.vtable_uses.push(VtableUse { class: def, loc, origin, unit });
         }
     }
 
@@ -143,9 +146,9 @@ impl Sema<'_, '_> {
         let uses = std::mem::take(&mut self.vtable_uses);
         // In the drain, what a use instantiates continues through the
         // chain that used the vtable (spec/diag.md §10.6).
-        let outer = (self.inst.stack.drain_origin, self.inst.stack.drain_base);
-        for VtableUse { class, loc, origin } in uses {
-            let _ = self.inst.stack.enter_drained(origin);
+        let outer = self.inst.stack.drain_state();
+        for VtableUse { class, loc, origin, unit } in uses {
+            let _ = self.inst.stack.enter_drained(origin, unit);
             let reqs = self.inst.anon_window.vtable_requesters.remove(&self.ast.first(class));
             if self.vtable_emitted_elsewhere(class) {
                 continue;

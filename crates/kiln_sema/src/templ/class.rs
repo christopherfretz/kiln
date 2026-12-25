@@ -2798,10 +2798,12 @@ impl Sema<'_, '_> {
                     && (!self.might_be_constant_var(v) || self.inst.quiet_pending.insert(v))
                 {
                     let origin = self.inst.stack.origin_here();
+                    let unit = self.module_poi_unit();
                     self.inst.pending.push_back(super::pending::PendingInst {
                         decl: v,
                         poi,
                         origin,
+                        unit,
                     });
                 }
             } else if self.is_implicit_var_spec(v)
