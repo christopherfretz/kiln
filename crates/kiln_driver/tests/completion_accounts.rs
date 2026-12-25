@@ -1074,7 +1074,10 @@ fn an_initializer_that_counts_has_no_key_and_its_readers_count() {
         .collect::<Vec<_>>();
     for level in ["22", "19"] {
         let found = |flip: &str| {
-            accounts(&kiln(&dir, level, &[flip, "-fkiln-dump-written-refs", "t.cpp"]).0, &of)
+            accounts(
+                &kiln(&dir, level, &[flip, "-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"]).0,
+                &of,
+            )
         };
         let plain = found("-UFLIP");
         for reader in readers {
@@ -1099,7 +1102,7 @@ fn an_initializer_that_counts_has_no_key_and_its_readers_count() {
             assert_eq!(plain.contains_key(key), recorded, "{level} {key}: {plain:?}");
         }
         let flipped = found("-DFLIP");
-        for (key, account) in flipped.iter().filter(|(key, _)| key.contains("H")) {
+        for (key, account) in flipped.iter().filter(|(key, _)| key.contains('H')) {
             assert!(!is_certified(account), "{level} {key} {account}");
         }
     }
