@@ -26201,7 +26201,7 @@ A substitution does not always reach every name of its pattern: it stops
 at the first failure, and a constraint is decided without the operands
 that no longer matter. The result is right without them, and still an
 edit can change what the text left out would find. A key therefore
-records the places it skipped, each with a reason. In three known classes of
+records the places it skipped, each with a reason. In four known classes of
 programs it misses one and still reads `cert=1`: **Known false
 certificates** below. Every other statement of this section is to be read
 with that exception.
