@@ -5463,7 +5463,7 @@ static_assert(sizeof(middle<S>(0)) == {ret} && sizeof(ret<S>(0)) == {ret});
 }
 
 /// The class `S` of the object inherits the first name of the qualifier, from
-/// one or two bases up. A certified key names `S` as the class that was searched
+/// one or two bases up. Each key names `S` as the class that was searched
 /// (`naming_class`), not only the base that has the name: a member of that name
 /// added to `S` hides it and changes the answer (WP-6274).
 #[test]
@@ -5523,7 +5523,6 @@ static_assert(sizeof(alias{i}<S>(0)) == {ret} && sizeof(ret{i}<S>(0)) == {ret});
                 parse_with_keys_args("dtor_inherited", &src, &[level.to_owned()], |fe| {
                     let ast = fe.ast;
                     let wr = &ast.written_refs;
-                    let certified = wr.subst_certified(ast);
                     let name = |d| match ast.decls.get(d).name().as_ident() {
                         Some(s) => s.as_str(ast.symbols()).to_owned(),
                         None => String::new(),
@@ -5541,17 +5540,13 @@ static_assert(sizeof(alias{i}<S>(0)) == {ret} && sizeof(ret{i}<S>(0)) == {ret});
                             .map(|r| r.naming_class.map(name))
                             .collect();
                         let of = name(key.template);
-                        let own = key.kind == SubstKind::Alias || of.starts_with("ret");
-                        if own && certified[id.index()] {
+                        if key.kind == SubstKind::Alias || of.starts_with("ret") {
                             assert_eq!(first, [Some("S".to_owned())], "{what}: {of}");
                             searched += 1;
                         }
                     }
-                    // Not certified: an alias key without a row for the `W`
-                    // before the `~` of `Self::template W<int>::~W()`, and two
-                    // failed ones without a row for the `->`. A deduction that
-                    // succeeds has no key of its own.
-                    let keys = if edited { names.len() - 1 } else { 2 * names.len() - 3 };
+                    // A deduction that succeeds has no key of its own.
+                    let keys = if edited { names.len() } else { 2 * names.len() };
                     assert_eq!(searched, keys, "{what}");
                 });
             }
@@ -5590,7 +5585,6 @@ static_assert(sizeof(arrow<H>(0)) == {ret});
             parse_with_keys_args("dtor_hidden_class", &src, &[level.to_owned()], |fe| {
                 let ast = fe.ast;
                 let wr = &ast.written_refs;
-                let certified = wr.subst_certified(ast);
                 let name = |d| match ast.decls.get(d).name().as_ident() {
                     Some(s) => s.as_str(ast.symbols()).to_owned(),
                     None => String::new(),
@@ -5598,7 +5592,7 @@ static_assert(sizeof(arrow<H>(0)) == {ret});
                 let mut searched = Vec::new();
                 for (id, key) in wr.subst_keys() {
                     let of = name(key.template);
-                    if !["A", "dot", "arrow"].contains(&of.as_str()) || !certified[id.index()] {
+                    if !["A", "dot", "arrow"].contains(&of.as_str()) {
                         continue;
                     }
                     let first: Vec<_> = wr
