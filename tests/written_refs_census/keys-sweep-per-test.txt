@@ -68,6 +68,7 @@ tests/conformance/c.math/gnu-lib-builtins.cpp unrecorded-selection=31
 tests/conformance/c.math/gnu-lib-sqrt.cpp unrecorded-selection=31
 tests/conformance/char.traits.require/assign.cpp unrecorded-selection=399
 tests/conformance/char.traits.require/bulk-ops-run.cpp unrecorded-selection=80
+tests/conformance/class.abstract/abstract-in-mem-initializer-list-ctor-run.cpp unrecorded-selection=1
 tests/conformance/class.base.init/template-id-base-initializer.cpp unrecorded-selection=1
 tests/conformance/class.compare.default/first-required-in-template-run.cpp unrecorded-selection=29
 tests/conformance/class.compare.default/template-ordinary-lookup-equality-comparable.cpp unrecorded-selection=29
