@@ -266,6 +266,7 @@ impl Sema<'_, '_> {
             }
         }
         let tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
+        self.note_trait_operands(t, &tys);
         let suspended = self.var_init_trait_reads(t, &tys);
         let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
         self.resume_class_reads(suspended);

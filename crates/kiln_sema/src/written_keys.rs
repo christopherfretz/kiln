@@ -788,6 +788,9 @@ pub(crate) enum ScopeEvent {
     /// The substitution asked for the definition of this class, a
     /// specialization or a member of one ([`Sema::note_key_completion`]).
     Completes(DeclId),
+    /// A trait read the definition of a class outside templates that is made
+    /// from one ([`Sema::note_trait_operands`]).
+    ReadsUnnamed,
 }
 
 /// How an attempt-capable key scope ended.
@@ -6547,9 +6550,33 @@ impl Sema<'_, '_> {
             return;
         }
         let class = self.ast.first(class);
-        if !self.is_of_specialization(class) {
+        if self.is_of_specialization(class) {
+            self.push_key_event(ScopeEvent::Completes(class));
+        }
+    }
+
+    /// The substitution of a concept, an alias template or a partial
+    /// specialization evaluates trait `t`: whether the answer depends on a
+    /// class outside templates that is made from one, by a base, a member or
+    /// a function of it ([`WrittenRefs::trait_reads_inside`]). No row names
+    /// that template, so the key counts it.
+    pub(crate) fn note_trait_operands(&mut self, t: TypeTrait, operands: &[QualType]) {
+        if self.key_scopes.scopes.is_empty() || !self.ast.written_refs.subst_keys_on() {
             return;
         }
+        match WrittenRefs::trait_reads_inside(&self.ast, t, operands) {
+            Some(classes) => {
+                for class in classes {
+                    self.push_key_event(ScopeEvent::Completes(class));
+                }
+            }
+            None => self.push_key_event(ScopeEvent::ReadsUnnamed),
+        }
+    }
+
+    /// Puts `event` into the key scope that a definition read now is read
+    /// for, if there is one of a kind that counts them.
+    fn push_key_event(&mut self, event: ScopeEvent) {
         let id = match self.extent_holder() {
             ExtentHolder::Key(id) => id,
             ExtentHolder::Attempt => {
@@ -6568,7 +6595,6 @@ impl Sema<'_, '_> {
             _ => return,
         };
         let Some(s) = self.key_scopes.scopes.get_mut(id.0 as usize) else { return };
-        let event = ScopeEvent::Completes(class);
         if counts_completions(s.kind) && s.events.last() != Some(&event) {
             s.events.push(event);
         }
@@ -6603,6 +6629,7 @@ impl Sema<'_, '_> {
                 last = Some(class);
                 !named(class)
             }
+            ScopeEvent::ReadsUnnamed => true,
             _ => false,
         })
     }
@@ -7561,6 +7588,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
                 | ScopeEvent::Completes(_)
+                | ScopeEvent::ReadsUnnamed
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -20399,6 +20427,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
                 | ScopeEvent::Completes(_)
+                | ScopeEvent::ReadsUnnamed
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -22190,6 +22219,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)
             | ScopeEvent::Completes(_)
+            | ScopeEvent::ReadsUnnamed
             | ScopeEvent::Twin(_, _)
             | ScopeEvent::TokenLessTwin(_, _) => None,
         };

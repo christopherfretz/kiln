@@ -996,6 +996,21 @@ impl WrittenRefs {
         })
     }
 
+    /// The specializations that trait `t` reads inside of the classes among
+    /// `operands` that are written outside templates, by their bases and
+    /// members: `struct B : Q<X> {}` is another class with another
+    /// specialization of `Q`, and its name does not tell (spec/ast.md
+    /// §18.14.11). `None` when a template has a say in an operand in another
+    /// way. Read from the definition as it is written, so that it is the same
+    /// whoever asks first.
+    pub fn trait_reads_inside(
+        ast: &crate::Ast,
+        t: crate::expr::TypeTrait,
+        operands: &[crate::ids::QualType],
+    ) -> Option<Vec<DeclId>> {
+        trivial::trait_reads_inside(ast, t, operands)
+    }
+
     /// Whether check `d` can make a selection with no token that nothing
     /// else can charge its key for (spec/ast.md §18.14.11): no region entry
     /// stands for it, and one that fails leaves no row. For a constraint

@@ -21639,10 +21639,30 @@ no key when it names nothing.
   A default template argument that deduction fills counts for its caller.
   An operand of a built-in trait counts when the trait needs its definition:
   `D` of `__is_base_of(B, D)` does and `B` does not, also where `B` is complete
-  already. The bases and members of `D` do not count either. A call that copies
+  already. A call that copies
   its argument needs the definition of the argument's class, so an alias over
   `sizeof(f(declval<T>()))` counts it when the parameter of `f` is not a
   reference.
+  An argument written outside templates names its class, and with it what the
+  definition of that class says, but not which specialization a base or a
+  member of it is. With `template<class T> struct Q {};` and
+  `struct B : Q<X> {}` the answer of `__is_empty(B)` changes with a
+  `template<> struct Q<X> { int y; }`. So a trait also counts each
+  specialization that it reads inside of such an operand and that no row
+  names: a base, a member or an element of one, the same of the ordinary
+  classes among them, and the class that a type written there is a member of
+  (`typename Tr<X>::type`). A trait that reads functions (`__is_constructible`,
+  `__is_convertible` and the like) reads the types in the declarations of all
+  members as well; one that reads the layout (`__is_empty`, `__is_base_of`)
+  does not. A specialization that only stands behind a pointer is not read, and
+  an operand that is a pointer to a class only when another operand is made of
+  a different class: `D *` from `D *` needs no definition. An enumeration, and
+  a form inside of the class, that is not closed in another way (point 1 to 7
+  of the next item; `nullptr` and braces around closed expressions are closed
+  here) counts. This is read from the written definition, not when the class is
+  completed, so it does not matter whether another key, a plain question or an
+  object completed the class before. The other operations record what they find
+  in a base or a member.
   A constraint of a member counts its own class when it names another member of
   it, as in `template<class T> struct C { using own = typename Tr<T>::type; C()
   requires D<own>; };`: the key has no row for `own` or `Tr<T>::type`, and a
@@ -21661,11 +21681,11 @@ no key when it names nothing.
     counted, as a value;
   - a class that the definition of another class, a variable or a function body
     completes (WP-5834);
-  - a class written outside templates. It is judged by the next item when an
-    argument of the key names it, and not at all when only the type of an
-    operand does.
+  - a class written outside templates itself, unless the next item counts it.
 
-  A key that names the class it completes, instead of counting it, is WP-6486.
+  A key that names the class it completes, instead of counting it, is WP-6486,
+  and one that names the classes inside of an ordinary class WP-5834: the
+  count is the safe side until then.
 - **Closed types (WP-5645).** A class or an enumeration written outside
   templates can be made from a template all the same: `enum G : typename
   Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or
