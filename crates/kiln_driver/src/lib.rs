@@ -1643,10 +1643,12 @@ fn run_jobs(
             inputs.iter().map(|&input| cdb::CdbJob { input, output: out.clone() }).collect();
         let sm = SourceManager::new();
         let e = make_engine(&sm, diag_opts, io.stderr.clone(), Some(&args.program));
-        if !cdb::write(args, tc, &jobs, &e) {
-            errors += 1;
-        }
+        let written = cdb::write(args, tc, &jobs, &e);
         e.flush();
+        // As clang, no job runs without it.
+        if !written {
+            return 1;
+        }
     }
     for input in inputs {
         // spec/driver.md "Assembler inputs": `-E`, `-M` and
