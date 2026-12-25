@@ -76,7 +76,12 @@ pub fn is_source(input: &Input) -> bool {
     if input.lang.is_some() || input.asm.is_some() || input.path == "-" {
         return true;
     }
-    let ext = Path::new(&input.path).extension().and_then(|e| e.to_str()).unwrap_or("");
+    is_source_path(&input.path)
+}
+
+/// Whether the extension of `path` is one of a C or C++ source or header.
+pub(crate) fn is_source_path(path: &str) -> bool {
+    let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("");
     matches!(
         ext,
         "c" | "i"
@@ -471,6 +476,7 @@ impl CodegenJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            omit_completion_places: a.omit_completion_places,
             discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,
@@ -480,6 +486,7 @@ impl CodegenJob<'_> {
             decl_order_verify: crate::env::decl_order_verify(&a.env),
             verify_lexical_lists: crate::env::verify_lexical_lists(&a.env),
             fault_lexical_lists: crate::env::fault_lexical_lists(&a.env),
+            verify_held_vars: crate::env::verify_held_vars(&a.env),
             decl_extents: a.decl_extents,
             ns_layout: !a.no_ns_layout,
             clause_extents: a.clause_extents,
@@ -616,6 +623,7 @@ impl CodegenJob<'_> {
         if a.dump_written_refs {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
             tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
+            tu.ast.written_refs.set_entity_dump(a.dump_key_entities);
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
         if a.dump_selection_coverage {
@@ -1072,7 +1080,7 @@ pub fn compile(
         crate::cdb::write(args, tc, &jobs, &drv);
     }
     if args.print_commands {
-        print_version(&mut io.stderr, tc, None);
+        print_version(&mut io.stderr, tc, args, false);
         let mut err = io.stderr.clone();
         for step in &plan {
             let _ = err.write_all(render(step, true).as_bytes());
@@ -1994,9 +2002,9 @@ pub(crate) fn toolchain_link_args(args: &Args, tc: &Toolchain) -> Vec<String> {
     }
     if let Some(d) = &args.gcc_install_dir {
         v.push(format!("--gcc-install-dir={d}"));
-    } else if let Some(g) = tc.gcc.as_ref().filter(|_| tc.gcc_from_driver) {
-        // The headers came from `toolchain::DEFAULT_GCC`'s installation;
-        // link against the same one rather than clang++'s own choice.
+    } else if let Some(g) = tc.gcc_unknown_to_clang() {
+        // Link against the installation the headers came from rather than
+        // clang++'s own choice.
         v.push(format!("--gcc-install-dir={}", g.path));
     }
     v
@@ -2898,6 +2906,7 @@ fn frontend(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gcc_selection::GccOrigin;
 
     fn args(v: &[&str]) -> Args {
         Args::parse(&v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
@@ -3170,7 +3179,7 @@ mod tests {
     /// the expected link commands do not depend on the build environment.
     fn searched_toolchain() -> Toolchain {
         Toolchain {
-            gcc_from_driver: false,
+            gcc_origin: GccOrigin::Search,
             ..Toolchain::new(crate::toolchain::Target::host(), None, None, None)
         }
     }
@@ -3182,12 +3191,18 @@ mod tests {
             triple: "x86_64-redhat-linux".to_owned(),
             version: "13".to_owned(),
         };
-        let tc = Toolchain { gcc: Some(gcc), gcc_from_driver: true, ..searched_toolchain() };
-        let cmd = link_command(&args(&["a.o"]), &tc, &[(0, "a.o".to_owned())]);
-        assert_eq!(
-            cmd.args,
-            ["--gcc-install-dir=/opt/gcc/lib/gcc/x86_64-redhat-linux/13", "a.o", "-o", "a.out"]
-        );
+        let tc =
+            |gcc_origin| Toolchain { gcc: Some(gcc.clone()), gcc_origin, ..searched_toolchain() };
+        let install_dir = "--gcc-install-dir=/opt/gcc/lib/gcc/x86_64-redhat-linux/13";
+        for origin in [GccOrigin::BuildDefault, GccOrigin::Program] {
+            let cmd = link_command(&args(&["a.o"]), &tc(origin), &[(0, "a.o".to_owned())]);
+            assert_eq!(cmd.args, [install_dir, "a.o", "-o", "a.out"]);
+            // WP-5681: `--sysroot` is passed beside it.
+            let a = args(&["--sysroot=/s", "a.o"]);
+            let cmd = link_command(&a, &tc(origin), &[(0, "a.o".to_owned())]);
+            assert_eq!(cmd.args, ["--sysroot=/s", install_dir, "a.o", "-o", "a.out"]);
+        }
+        let tc = tc(GccOrigin::Program);
         // An explicit `--gcc-install-dir=` wins.
         let a = args(&["--gcc-install-dir=/x", "a.o"]);
         let cmd = link_command(&a, &tc, &[(0, "a.o".to_owned())]);

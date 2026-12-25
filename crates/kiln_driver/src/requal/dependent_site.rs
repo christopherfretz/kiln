@@ -406,6 +406,7 @@ impl DependentSiteState {
             let ast = session.ast;
             let mut dests = HashSet::new();
             if session.opening_split {
+                dests.extend(edited_lookup.split_reopened_namespaces().map(|ns| ast.first(ns)));
                 return Ok(dests);
             }
             for merge in edited_lookup.rename_merges() {

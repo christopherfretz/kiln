@@ -350,9 +350,9 @@ using x23 = X23<int>;
 // another reader: a deduction (X8d1), a pointer conversion (X8d2), a
 // template template parameter (X8d3), a default template argument (X8d6), a
 // requires-clause (X8d7), a name formed before the reader (X8d8), a
-// `noexcept` operand (X8d9). Clean twins, certified: X8k1 (the rejected
-// partial specialization's head is clean) and X8k10 (a clean declared-only
-// partial specialization, matched: incomplete in both worlds).
+// `noexcept` operand (X8d9). Clean twins, charged only for the argument `T`
+// that IsC leaves out: X8k1 (the rejected partial specialization's head is
+// clean) and X8k10 (a clean declared-only one, incomplete in both worlds).
 template <class T, class = void> struct IsC : IC<bool, false> {};
 template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
 struct Base8 {};

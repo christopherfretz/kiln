@@ -43,6 +43,7 @@ pub use front_end::{
     SkippedDroppedDirReason, SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin,
     SkippedProbeOutcome,
 };
+pub mod gcc_selection;
 mod help;
 pub mod hod;
 mod host_test;
@@ -173,9 +174,10 @@ use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions};
 use kiln_source::{SourceManager, Span};
 
 use crate::args::{Action, ArgError, Args, Lang};
+use crate::compiler_identity::CommandProgram;
 use crate::pp_cmd::{Job, JobResult};
 use crate::syntax_cmd::SyntaxJob;
-use crate::toolchain::{GccSearch, LangStd, Target, Toolchain};
+use crate::toolchain::{GccRequest, LangStd, Target, Toolchain};
 
 /// A [`Write`]r shared between the driver and its diagnostic engines.
 #[derive(Clone)]
@@ -480,11 +482,7 @@ fn delegate(
     i32::from(!ok)
 }
 
-pub(crate) fn print_version(
-    w: &mut dyn Write,
-    tc: &Toolchain,
-    verbose_compat: Option<(kiln_pp::ClangCompat, args::ClangCompatSource)>,
-) {
+pub(crate) fn print_version(w: &mut dyn Write, tc: &Toolchain, args: &Args, verbose: bool) {
     let dir = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|p| p.display().to_string()))
@@ -501,7 +499,8 @@ pub(crate) fn print_version(
         Ok(i) => writeln!(w, "LLVM backend: {} ({})", i.major, i.dir.display()),
         Err(_) => writeln!(w, "LLVM backend: none (kiln supports LLVM {})", llvm::supported_text()),
     };
-    if let Some((compat, source)) = verbose_compat {
+    if verbose {
+        let (compat, source) = (args.predef.clang_compat, args.predef.clang_compat_source);
         let _ = writeln!(w, "Clang compat: {} ({})", compat.major(), source.label());
     }
     // A wrapper with an in-process back end names it (spec/driver.md
@@ -509,9 +508,10 @@ pub(crate) fn print_version(
     if let Some(l) = version::built_in_backend() {
         let _ = writeln!(w, "{l}");
     }
-    if verbose_compat.is_some()
-        && let Some(g) = &tc.gcc
-    {
+    if let Some(reason) = tc.gcc_program_unused.as_ref().filter(|_| verbose) {
+        let _ = writeln!(w, "GCC of the command's program '{}' not used: {reason}", args.argv0);
+    }
+    if verbose && let Some(g) = &tc.gcc {
         for c in &tc.gcc_candidates {
             let _ = writeln!(w, "Found candidate GCC installation: {c}");
         }
@@ -522,6 +522,8 @@ pub(crate) fn print_version(
             g.path
         );
     }
+    // Which files this kiln reads back (spec/driver.md "Build identity").
+    let _ = writeln!(w, "{}", version::build_line(verbose));
 }
 
 /// The standard of an input in `lang`, or the error to report (also the
@@ -990,6 +992,25 @@ pub(crate) fn existing_inputs<'a>(
 /// `--gcc-install-dir` / `--gcc-toolchain`, `--llvm-dir`), reporting a bad
 /// target, GCC directory or explicitly named LLVM to `drv`. Shared with the crash reproducer ([`crash`]).
 pub(crate) fn toolchain_of(args: &Args, drv: &DiagEngine<'_>) -> Toolchain {
+    toolchain_for(args, &CommandProgram::of(args), drv)
+}
+
+/// [`toolchain_of`] for `args`, whose program is `program`.
+pub(crate) fn toolchain_for(
+    args: &Args,
+    program: &CommandProgram,
+    drv: &DiagEngine<'_>,
+) -> Toolchain {
+    toolchain_with(args, program, toolchain::DEFAULT_GCC, drv)
+}
+
+/// [`toolchain_for`] in a kiln built with `KILN_DEFAULT_GCC=<default_gcc>`.
+fn toolchain_with(
+    args: &Args,
+    program: &CommandProgram,
+    default_gcc: Option<&str>,
+    drv: &DiagEngine<'_>,
+) -> Toolchain {
     let target = match &args.target {
         None => Target::host(),
         Some(t) => Target::parse(t).unwrap_or_else(|| {
@@ -1001,7 +1022,7 @@ pub(crate) fn toolchain_of(args: &Args, drv: &DiagEngine<'_>) -> Toolchain {
     // working directory (spec/driver.md "Working directory").
     let dir =
         |d: &Option<String>| d.as_deref().map(|d| args.fs_path(d).to_string_lossy().into_owned());
-    let mut tc = Toolchain::new_in(
+    let mut tc = Toolchain::without_gcc(
         target,
         dir(&args.sysroot).as_deref(),
         dir(&args.resource_dir).as_deref(),
@@ -1015,17 +1036,26 @@ pub(crate) fn toolchain_of(args: &Args, drv: &DiagEngine<'_>) -> Toolchain {
         e.emit(drv);
     }
     let (install_dir, gcc_toolchain) = (dir(&args.gcc_install_dir), dir(&args.gcc_toolchain));
-    let gcc_search = match (&install_dir, &gcc_toolchain) {
-        (Some(d), _) => GccSearch::InstallDir(d),
-        (None, Some(d)) => GccSearch::Toolchain(d),
-        (None, None) => GccSearch::Default,
+    let header_sysroot = dir(if args.isysroot.is_some() { &args.isysroot } else { &args.sysroot });
+    let request = GccRequest {
+        install_dir: install_dir.as_deref(),
+        toolchain: gcc_toolchain.as_deref(),
+        program: Some((&args.argv0, program)),
+        header_sysroot: header_sysroot.as_deref(),
+        default_gcc,
     };
-    if gcc_search != GccSearch::Default
-        && let Err(dir) = tc.select_gcc(gcc_search)
-    {
+    if let Err(dir) = tc.choose_gcc(&request, &args.env) {
         Diag::new(DiagId::drv_invalid_gcc_install_dir, Span::INVALID).arg(dir).emit(drv);
     }
     tc
+}
+
+/// [`toolchain_of`] with its diagnostics dropped.
+pub(crate) fn quiet_toolchain_of(args: &Args) -> Toolchain {
+    let dsm = SourceManager::new();
+    let diag_opts = DiagOptions::default();
+    let drv = make_engine(&dsm, &diag_opts, SharedWriter::new(io::sink()), None);
+    toolchain_of(args, &drv)
 }
 
 /// The realized header search list of parsed command-line `args` (WP-4220):
@@ -1037,10 +1067,7 @@ pub(crate) fn toolchain_of(args: &Args, drv: &DiagEngine<'_>) -> Toolchain {
 /// The C++ vs C mode follows the first input's language ([`Args::input_lang`])
 /// when an input is present, else `-std=` when recognized, else [`Args::mode`].
 pub fn search_list(args: &Args) -> kiln_pp::SearchList {
-    let dsm = SourceManager::new();
-    let diag_opts = DiagOptions::default();
-    let drv = make_engine(&dsm, &diag_opts, SharedWriter::new(io::sink()), None);
-    let tc = toolchain_of(args, &drv);
+    let tc = quiet_toolchain_of(args);
     let cplusplus = args
         .inputs
         .first()
@@ -1106,8 +1133,12 @@ pub(crate) fn unsupported_clang_command(args: &Args) -> Option<&ArgError> {
         .find(|e| matches!(e, ArgError::ClangClMode { .. } | ArgError::WindowsResponseFiles))
 }
 
-pub(crate) fn refuse_clang_command(args: &Args, drv: &DiagEngine<'_>) -> bool {
-    if clang_config::refuse(args, drv) {
+pub(crate) fn refuse_clang_command(
+    args: &Args,
+    program: &CommandProgram,
+    drv: &DiagEngine<'_>,
+) -> bool {
+    if clang_config::refuse(args, program, drv) {
         return true;
     }
     if let Some(error) = unsupported_clang_command(args) {
@@ -1246,12 +1277,13 @@ pub(crate) fn run_prepared_as(
     let dsm = SourceManager::new();
     let drv =
         make_engine(&dsm, &driver_options(&diag_opts), io.stderr.clone(), Some(&args.program));
-    if refuse_clang_command(&args, &drv) {
+    let program = CommandProgram::of(&args);
+    if refuse_clang_command(&args, &program, &drv) {
         drv.flush();
         return 1;
     }
     command_line_checks(&args, &drv);
-    let tc = toolchain_of(&args, &drv);
+    let tc = toolchain_for(&args, &program, &drv);
     pch_snapshot::phase("toolchain");
     toolchain_checks(&args, &tc, &drv);
     if args.help {
@@ -1268,15 +1300,11 @@ pub(crate) fn run_prepared_as(
         return rc;
     }
     if args.version {
-        print_version(&mut io.stdout, &tc, None);
+        print_version(&mut io.stdout, &tc, &args, false);
         let _ = io.stdout.flush();
     }
     if args.verbose {
-        print_version(
-            &mut io.stderr,
-            &tc,
-            Some((args.predef.clang_compat, args.predef.clang_compat_source)),
-        );
+        print_version(&mut io.stderr, &tc, &args, true);
     }
     let inputs = existing_inputs(&args, None, &drv);
     if no_inputs(&args, &inputs)
@@ -1609,7 +1637,7 @@ fn run_jobs(
         // WP-1745: `-###` with `-E`, `-M` or `-fsyntax-only`: the version
         // block, then the in-process step of each input (spec/driver.md
         // "`-###`"); nothing runs.
-        print_version(&mut io.stderr, tc, None);
+        print_version(&mut io.stderr, tc, args, false);
         let mut err = io.stderr.clone();
         for input in inputs.iter().filter(|i| i.asm != Some(args::AsmKind::Plain)) {
             let line = if args.action == Action::SyntaxOnly && input.asm.is_none() {

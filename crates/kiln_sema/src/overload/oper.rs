@@ -546,8 +546,12 @@ impl Sema<'_, '_> {
                     .filter(|(_, b)| b.is_none())
                     .map(|(&e, _)| e)
                     .collect();
-                for name in [Some(op), extra].into_iter().flatten() {
-                    self.adl_lookup_dn(DeclName::operator(name), &adl_args, loc, &mut fns);
+                if self.records_written_refs() && !self.is_c() {
+                    self.oper_adl_recorded([Some(op), extra], &adl_args, loc, &mut fns);
+                } else {
+                    for name in [Some(op), extra].into_iter().flatten() {
+                        self.adl_lookup_dn(DeclName::operator(name), &adl_args, loc, &mut fns);
+                    }
                 }
                 self.note_oper_adl(loc);
                 let adl: Vec<(DeclId, DeclId)> = fns[n_unqual..].to_vec();
@@ -561,6 +565,48 @@ impl Sema<'_, '_> {
         let out = self.resolve_set(&mut set);
         self.ovl.lists.truncate(mark);
         (set, out, types, reversible)
+    }
+
+    /// The argument-dependent lookups of [`Self::oper_set_inner`] for
+    /// `names` with written references recorded: appends to `fns` what
+    /// [`Self::adl_lookup_dn`] would for each name, and keeps what each
+    /// lookup found, `fns` before them being ordinary lookup's, for the
+    /// operator's row (spec/ast.md §18.13.11, WP-5763).
+    fn oper_adl_recorded(
+        &mut self,
+        names: [Option<OO>; 2],
+        adl_args: &[ExprId],
+        loc: Loc,
+        fns: &mut Vec<(DeclId, DeclId)>,
+    ) {
+        let ordinary = fns.clone();
+        let mut lists = Vec::with_capacity(2);
+        // One associated set for both names: nothing between the two
+        // searches changes it.
+        let assoc = self.adl_associated_set_with(adl_args, loc, true);
+        for name in names.into_iter().flatten() {
+            self.note_adl_bases_read(assoc.bases_expanded());
+            let before = fns.len();
+            let mut all = Vec::new();
+            let dn = DeclName::operator(name);
+            let _ = self.adl_lookup_in(dn, &assoc, fns, false, Some(&mut all));
+            if fns.len() > before {
+                self.note_attempt_bound_lookup();
+            }
+            lists.push((dn, all));
+        }
+        let Some(op) = names[0] else { return };
+        let decls = self.ast.decls.len();
+        let searched: Vec<DeclName> = lists.iter().map(|l| l.0).collect();
+        let flags = self.adl_unsearched(&searched, adl_args, &assoc, fns);
+        self.keep_call_lookup(
+            DeclName::operator(op),
+            loc,
+            adl_args,
+            (assoc, decls, flags),
+            lists,
+            ordinary,
+        );
     }
 
     /// Resolves the operator `form` applied to `args` (the first operand

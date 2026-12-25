@@ -78,6 +78,7 @@
 //! | `imported_bodies_walked` | rebuilt | imported bodies already walked for `used` functions; a walk again hands nothing new (the handed ones are in the AST) |
 //! | `cfg_body`, `uninit_scratch` | scratch | the flow graph and analysis buffers of the body being finished |
 //! | `walk_stack`, `conv_walk_stack`, `equiv_scratch`, `cand_scratch`, `deduce_scratch` | scratch | reused walk and deduction buffers |
+//! | `opaque_enum_uses` | scratch | which opaque enumerations' alignment the unit used, for `-Wenum-alignment-changed` alone: a use in the prefix is not carried, and a definition after it is silent (WP-5906) |
 //! | `complex_div_unmet` | scratch | the prefix's own end-of-TU warning list: clang does not serialize `ExcessPrecisionNotSatisfied`, so the consumer warns only about its own divisions (WP-1795) |
 //! | `recent_toks` | scratch | the last tokens the parser consumed, read only while a name it just parsed is recorded (WP-3866) |
 //! | `trait_oper_lookups` | scratch | delta counter of the non-member operator lookups builtin traits ran, read only within one trait's build (WP-5437) |
@@ -306,7 +307,7 @@ macro_rules! sema_fields {
                 declspec_nulls, image_texprs, bmi, extensions_silenced,
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
                 key_scopes, alias_guide_scope, spec_key_kind, nttp_resolve],
-            scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
+            scratch: [cfg_body, uninit_scratch, opaque_enum_uses, walk_stack, conv_walk_stack, equiv_scratch,
                 cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
                 written_walk_prov, lmarks, emitted_failures, trait_oper_lookups, trait_oper_sites,
                 trait_oper_watch, trait_oper_places, delayed_diag_seq, lexical_text,
@@ -676,6 +677,8 @@ macro_rules! root_impl {
                 // Replacing `templ` invalidates the trait and body memo generations.
                 self.miss_sets_replaced();
                 self.sync_round_scope();
+                // The prefix may have declared some.
+                self.opaque_enum_uses.declared = true;
                 // The Oven's and these fields' ids index the AST decoded
                 // before them (spec/snap.md "Id ranges").
                 if let Err(why) = self.check_restored().and_then(|()| self.ast.check_ids(r)) {
@@ -756,8 +759,10 @@ macro_rules! root_impl {
                 let mut h = SchemaHash::new("configured root", "Sema")
                     .field::<Ast>("ast")
                     // Earlier snapshots can hold complete partial match accounts
-                    // whose roots still omit the non-type parameter types (WP-4246).
-                    .root_field("written refs with NTTP type roots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
+                    // whose roots still omit the non-type parameter types (WP-4246),
+                    // and failed ones whose roots keep the tree of a failed slot
+                    // (WP-5603).
+                    .root_field("written refs with failed root slots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
                     .root_field("oven", kiln_oven::Oven::SNAP_SCHEMA_HASH);
                 $( h = reg_hash(h, stringify!($s), |x| &x.$s); )*
                 $( h = h.skip(stringify!($c), "()"); )*
@@ -774,7 +779,7 @@ macro_rules! root_impl {
                 let mut d = Desc::new("configured root")
                     .hash(Self::SNAP_SCHEMA_HASH)
                     .field::<Ast>("ast")
-                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with NTTP type roots")
+                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with failed root slots")
                     .field::<kiln_oven::Oven>("oven");
                 $( d = reg(d, stringify!($s), |x| &x.$s); )*
                 $( d = d.skip::<()>(stringify!($c)); )*
@@ -855,7 +860,7 @@ impl Sema<'_, '_> {
             _ => return Err("the scopes are not the translation unit's alone"),
         }
         self.ctx = tu;
-        self.written_memos.restore(&self.ast.written_refs)
+        self.written_memos.restore(&self.ast)
     }
 }
 
