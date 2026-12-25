@@ -1860,8 +1860,10 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
   the check of the comparison category types and the note that explains a
   failed `is_trivially_copyable` requirement.
 - What copies a query of clang asks `Ast::copies_like_clang`: the same bit,
-  and no copy or move member that its constraints rule out, unless clang calls
-  the class trivially copyable all the same. Its readers are the "is a POD"
+  and no copy or move member that its constraints rule out and no deleted one
+  with a signature of its own (`T(const T &, ...) = delete`, `operator=(T) =
+  delete`; also in a base or member at any depth), unless clang calls the class
+  trivially copyable all the same. Its readers are the "is a POD"
   shortcut of `__has_trivial_*` and `__has_nothrow_*`, `__is_pod` before
   C++11, `__is_trivially_equality_comparable` of a by-value operand, the
   `va_arg`, `extern "C"` and uninitialized-member warnings, and code

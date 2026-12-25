@@ -2457,11 +2457,13 @@ impl Ast {
 
     /// Whether class definition `class` is trivially copyable for the places
     /// that copy clang's `isTriviallyCopyableType` or `isPODType` and that no
-    /// program can ask directly: `TRIVIALLY_COPYABLE`, but clang counts a
-    /// copy or move member that its constraints rule out as not trivial. By
-    /// the wording such a member does not matter, so the bit alone would
-    /// move `__has_trivial_*`, `__has_nothrow_*`, the `va_arg` warning and
-    /// the form of the generated code away from clang. `struct { const E e; }`
+    /// program can ask directly: `TRIVIALLY_COPYABLE`, but clang counts two
+    /// members as not trivial that do not matter by the wording: a copy or
+    /// move member of the class that its constraints rule out, and a deleted
+    /// one with an unusual signature (`T(const T &, ...) = delete`), here or
+    /// in the class of a base or member. The bit alone would move
+    /// `__has_trivial_*`, `__has_nothrow_*`, the `va_arg` warning and the
+    /// form of the generated code away from clang. `struct { const E e; }`
     /// stays trivially copyable here (spec/sema-class.md §4.7.3 lists the
     /// readers of both).
     pub fn copies_like_clang(&self, class: DeclId) -> bool {
@@ -2472,7 +2474,74 @@ impl Ast {
                     self.decls.function(m).is_some_and(|f| {
                         f.spec.not_selected() && f.params != crate::ids::ListId::EMPTY
                     })
-                }))
+                }) && !self.holds_nontrivial_deleted_copy(class))
+    }
+
+    /// Whether class definition `class`, or the class of a base or non-static
+    /// data member at any depth, declares a copy or move member as deleted
+    /// that is not trivial: its signature is not the implicit member's
+    /// ([class.copy.ctor]/11, [class.copy.assign]/9).
+    fn holds_nontrivial_deleted_copy(&self, class: DeclId) -> bool {
+        use crate::types::TypeView;
+        let record_of = |mut q: crate::ids::QualType| {
+            loop {
+                q = match self.types.canonical_view(q) {
+                    TypeView::ConstantArray(a) => a.elem,
+                    TypeView::IncompleteArray(e) => e,
+                    _ => break self.types.as_record(q),
+                };
+            }
+        };
+        self.own_members(class).any(|m| {
+            let node = self.decls.get(m);
+            if node.kind() == DeclKind::Field {
+                return node
+                    .ty()
+                    .and_then(record_of)
+                    .and_then(|c| self.definition(c))
+                    .is_some_and(|c| self.holds_nontrivial_deleted_copy(c));
+            }
+            self.decls.function(m).is_some_and(|f| {
+                f.spec.is_deleted()
+                    && f.spec.defaulted() == crate::decl::Defaulted::No
+                    && !f.spec.is_trivial()
+                    && self.is_copy_or_move(m, class)
+            })
+        }) || self
+            .decls
+            .bases(class, &self.lists)
+            .filter_map(|b| self.definition(self.types.as_record(b.ty)?))
+            .any(|c| self.holds_nontrivial_deleted_copy(c))
+    }
+
+    /// Whether member function `m` of class `class` is a copy or move
+    /// constructor or assignment operator ([class.copy.ctor]/1, /2,
+    /// [class.copy.assign]/1, /3).
+    fn is_copy_or_move(&self, m: DeclId, class: DeclId) -> bool {
+        use crate::types::TypeView;
+        let node = self.decls.get(m);
+        let Some(f) = self.decls.function(m) else { return false };
+        let params = self.lists.get(f.params);
+        let assign = node.name().as_operator() == Some(crate::names::OverloadedOperator::Equal);
+        let has_default = |&p: &u32| {
+            self.decls.param(DeclId::new(p)).is_some_and(|x| {
+                x.default_arg.is_some()
+                    || x.flags & crate::decl::ParamData::DEFAULT_ARG_PENDING != 0
+            })
+        };
+        // The last parameter of an assignment operator: the first can be an
+        // explicit object parameter.
+        let p = match (node.kind(), params) {
+            (DeclKind::CXXConstructor, [p, rest @ ..]) if rest.iter().all(has_default) => p,
+            (DeclKind::CXXMethod, [.., p]) if assign => p,
+            _ => return false,
+        };
+        let Some(q) = self.decls.get(DeclId::new(*p)).ty() else { return false };
+        let of = match self.types.canonical_view(q) {
+            TypeView::LValueRef(t) | TypeView::RValueRef(t) => t,
+            _ => q,
+        };
+        self.types.as_record(of).is_some_and(|r| self.first(r) == self.first(class))
     }
 
     /// Whether `d` belongs to a failed silent substitution of one of the
