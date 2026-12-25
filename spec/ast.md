@@ -15864,8 +15864,8 @@ classification for the supported patterns.
   trailing `requires`-clause or contract specifier; WP-4819, WP-4836) — and
   emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
-  A name in a requires-expression needs one only when the substitution
-  resolved it. The substitution goes on after a name whose lookup failed there
+  A name in a requires-expression needs one only when the substitution resolved
+  it. The substitution goes on after a name whose lookup failed there
   ([expr.prim.req.general]/5) and does not reach every name: not those behind
   the failure, nor an operand that a logical operator does not need. Such a
   name has neither (§18.9.3). For this the verifier keeps, in no stored field,
@@ -15873,15 +15873,14 @@ classification for the supported patterns.
   (WP-6252). Three functions of §18.9.4 note them, before they record anything:
   `note_written_spec_target` (an expression), `note_written_spec_node` (a type
   or template name) and `resolve_written_spec` (an overload set, once a call or
-  a target type selects from it). In the conformance tests every row of a name
-  in a requires-expression has its note; a new recording site that bypasses the
-  three would leave its names there unchecked. Two limits remain. Names whose
-  rows belong to the owner of a constraint have one row for all
-  specializations, and the elements of a pack expansion share one as well, so
-  the loss of the row that one of them needs shows only when no row of the name
-  is left. A unit that starts from a snapshot has no notes for what was
-  instantiated before it; there it checks the names outside
-  requires-expressions, and the unit that made the snapshot checks all.
+  a target type selects from it). A new recording site that bypasses the three
+  would leave its names there unchecked. Two limits remain. Names whose rows
+  belong to the owner of a constraint have one row for all specializations, and
+  the elements of a pack expansion share one as well, so the loss of the row
+  that one of them needs shows only when no row of the name is left. A unit
+  that starts from a snapshot has no notes for what was instantiated before it;
+  there it checks the names outside requires-expressions, and the unit that
+  made the snapshot checks all.
   What the verifier keeps belongs to the specialization whose rows were being
   recorded. While a function template's arguments are deduced that is the
   template: `end_written_spec_sfinae` and `end_written_spec_deduction` then drop
