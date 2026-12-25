@@ -11507,4 +11507,9 @@ fn instantiations_of_an_import_find_its_static_functions() {
     check_unit_of_instantiations(&d, unit, "E e; return call(e);");
     let from = image_notes(&d, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
     assert_eq!(from, ["note: imported 'm' from its declaration image"]);
+    let image = ["-fkiln-bmi-image", "-fmodule-file=m=m.pcm"];
+    ok(&d, &[&image[..], &["u.cpp", "m.o", "-o", "iu"]].concat());
+    assert!(Command::new(d.join("iu")).status().unwrap().success(), "from the image");
+    let own = kiln(&d, &[&image[..], &["-fsyntax-only", "own.cpp"]].concat());
+    assert_ne!(own.code, 0, "from the image: the importer's own instantiation finds `g`");
 }
