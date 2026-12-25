@@ -11458,9 +11458,10 @@ fn not_exported_friend_note_is_at_the_declaration() {
 }
 
 /// Importers of the module `unit`, whose `in` returns 1, link and run: from
-/// the module file and the module's source, directly and through a
-/// precompiled header that imports it. `own.cpp`, which requires an
-/// instantiation of the module's template itself, is refused.
+/// the module file, from the module's source, and through a precompiled
+/// header that imports the module file (such a header stores no snapshot;
+/// its consumers read it again). `own.cpp`, which requires an instantiation
+/// of the module's template itself, is refused.
 fn check_unit_of_instantiations(d: &Path, unit: &str, own: &str) {
     std::fs::write(d.join("m.cppm"), unit).unwrap();
     std::fs::write(d.join("p.h"), "import m;\n").unwrap();
@@ -11474,16 +11475,17 @@ fn check_unit_of_instantiations(d: &Path, unit: &str, own: &str) {
         assert!(Command::new(d.join("u")).status().unwrap().success(), "{m}");
         let own = kiln(d, &["-fsyntax-only", m, "own.cpp"]);
         assert_ne!(own.code, 0, "{m}: the importer's own instantiation finds `g`");
-        ok(d, &[m, "-x", "c++-header", "p.h", "-o", "p.pch"]);
-        ok(d, &[m, "-include-pch", "p.pch", "pu.cpp", "m.o", "-o", "pu"]);
-        assert!(Command::new(d.join("pu")).status().unwrap().success(), "{m}, header");
     }
+    let m = "-fmodule-file=m=m.pcm";
+    ok(d, &[m, "-x", "c++-header", "p.h", "-o", "p.pch"]);
+    ok(d, &[m, "-include-pch", "p.pch", "pu.cpp", "m.o", "-o", "pu"]);
+    assert!(Command::new(d.join("pu")).status().unwrap().success(), "header");
 }
 
 /// An instantiation the module's unit requires is made again at the end of
 /// each importer, in the context of the module's unit ([temp.point]/1,
 /// [module.context]/1; WP-6408): it finds a friend of a class of the
-/// private module fragment, also when a precompiled header holds the queue.
+/// private module fragment.
 #[test]
 fn instantiations_of_an_import_keep_their_unit() {
     let d = scratch("wp6408-unit");
