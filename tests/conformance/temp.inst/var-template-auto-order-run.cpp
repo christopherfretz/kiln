@@ -1,7 +1,7 @@
 //@ expect: run
 //@ std: c++20
 //@ stdout: 0 0 0 0 0 0
-// WP-6004: clang 19/22: 0; g++ 14/16.1 and kiln before: 1 ([basic.start.dynamic]/1 leaves the order open).
+// WP-6004: 0 with clang 19/22, 1 with g++ 14/16.1: the order is unspecified ([basic.start.dynamic]/1).
 extern "C" int printf(const char *, ...);
 int e(int i) { return i; }
 template <int I> inline auto a = e(1);
