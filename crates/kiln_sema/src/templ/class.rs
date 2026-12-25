@@ -2950,11 +2950,12 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records for codegen variable template specialization `v` at a reference
-    /// that instantiates its definition, if it may be constant and its type
-    /// has a placeholder: the initializer is there since `v` was first
-    /// named, so nothing else says that the definition is wanted, which need
-    /// not be an odr-use (`Ast::is_only_named_var_spec`; WP-6004). Recorded at
+    /// Records for codegen variable template specialization or static data
+    /// member `v` at a reference that instantiates its definition, if it may
+    /// be constant and its type has a placeholder: the initializer is there
+    /// since `v` was first named, so nothing else says that the definition is
+    /// wanted, which need not be an odr-use (`Ast::is_only_named_var_spec`;
+    /// WP-6004), or gives `v` its place in the start order. Recorded at
     /// each such reference: code generation makes a definition once, at the
     /// first. One that cannot be constant is queued at an odr-use
     /// ([`Self::is_implicit_var_typed_by_init`]).
@@ -2982,7 +2983,13 @@ impl Sema<'_, '_> {
             return;
         }
         let v = self.ast.first(v);
-        if self.is_implicit_var_spec(v)
+        if odr
+            && self.is_implicit_static_member(v)
+            && self.ast.decls.var(v).is_some_and(|x| x.init.is_some() && !x.spec.is_constexpr())
+            && self.ast.var_type_deduced_from_init(v)
+        {
+            self.queue_var_use(v, loc);
+        } else if self.is_implicit_var_spec(v)
             && self.ast.decls.var(v).is_some_and(|x| x.init.is_some())
             && self.ast.var_type_deduced_from_init(v)
         {
@@ -3010,11 +3017,7 @@ impl Sema<'_, '_> {
         !self.inst.deferred_inits.contains(&v)
             && !self.inst.member_defs.contains(&v)
             && self.ast.decls.var(v).is_some_and(|x| x.init.is_some())
-            && (self.is_implicit_var_spec(v)
-                || self
-                    .ast
-                    .member_spec_info(self.ast.first(v))
-                    .is_some_and(|(_, m)| m.kind == SpecKind::ImplicitInstantiation))
+            && (self.is_implicit_var_spec(v) || self.is_implicit_static_member(v))
             && (self.var_pattern_deduces_type(v) || self.var_pattern_has_ctad(v))
             && self.ast.governing_explicit_inst_kind(v).is_none()
     }
@@ -3102,6 +3105,14 @@ impl Sema<'_, '_> {
     /// instantiated (not explicitly specialized or instantiated).
     pub(crate) fn is_implicit_var_spec(&self, v: DeclId) -> bool {
         self.ast.spec_info(v).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
+    }
+
+    /// Whether `v` is a static data member that the implicit instantiation of
+    /// its class template declared.
+    fn is_implicit_static_member(&self, v: DeclId) -> bool {
+        self.ast
+            .member_spec_info(self.ast.first(v))
+            .is_some_and(|(_, m)| m.kind == SpecKind::ImplicitInstantiation)
     }
 
     /// Whether `v` specializes a member template of an instantiated class
