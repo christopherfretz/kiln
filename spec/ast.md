@@ -30008,7 +30008,11 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     finds the guard set. The price is a call for each access at -O0 (at -O1 and
     more the wrapper is inlined, and a test of `_ZTH<name>` remains), and an IR
     that is not clang's. For the others the guard is for a shared library: its
-    start runs on the executable's variable, which can be read-only data. *Not
+    start runs on the executable's variable, which can be read-only data.
+    With a non-trivial destructor the data is writable and the guard 0, since
+    the destructor is still to be registered; the start stores the value too:
+    the variable can be another object's, which has zero in it until its own
+    start, and that start does nothing once the guard is set. *Not
     cured:* the reverse, a library of kiln that reads such a variable while it
     starts, where the executable is clang's and starts it later: it reads zero
     (docs/status/deviations.md). Nothing here applies to a variable whose

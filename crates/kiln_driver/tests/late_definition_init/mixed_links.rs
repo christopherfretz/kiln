@@ -530,6 +530,32 @@ const LIBRARY_KINDS: [(&str, &str, &str); 8] = [
     ),
 ];
 
+/// The `const` objects with a destructor of the shared library test. kiln has
+/// them as data where they stand in a namespace and starts them at file scope.
+/// The library's start sets the guard of the executable's variable, so it
+/// stores the value too.
+const DESTRUCTOR_KINDS: [(&str, &str, &str); 5] = [
+    ("inline", "inline const P m = P(v + 1);", "m.n"),
+    ("weak", "__attribute__((weak)) extern const P m = P(v + 1);", "m.n"),
+    ("member", "struct C { static inline const P m = P(v + 1); };", "C::m.n"),
+    ("array", "inline const P m[1] = {P(v + 1)};", "m[0].n"),
+    ("thread_local", "inline thread_local const P m = P(v + 1);", "m.n"),
+];
+
+/// Both tables of the shared library test, the second in a namespace and at
+/// file scope.
+fn library_kinds() -> Vec<[String; 3]> {
+    const P: &str = "struct P { int n; constexpr P(int x) : n(x) {} ~P() {} };\n";
+    let mut kinds: Vec<_> = LIBRARY_KINDS.map(|(a, b, c)| [a, b, c].map(String::from)).into();
+    for (name, form, read) in DESTRUCTOR_KINDS {
+        let form = format!("{form} int Q() {{ return {read} + 1; }}");
+        kinds.push([format!("destructor_file_{name}"), format!("{P}{form}"), read.into()]);
+        let form = format!("{P}namespace N {{\n{V}{form}{V4}\n}}");
+        kinds.push([format!("destructor_namespace_{name}"), form, format!("N::{read}")]);
+    }
+    kinds
+}
+
 /// An executable by kiln and a shared library by clang, or the reverse. The
 /// library's start finds the executable's variable, which is read-only data
 /// when kiln wrote it, and its guard, which says "started".
@@ -547,7 +573,7 @@ fn a_shared_library_shares_the_variable() {
         int main() { int b = two(); int a = one();\n\
         printf(\"%d %d%s\\n\", a, b, at_two() == at_one() ? \" one\" : \"\"); }\n";
     let mut wrong = Vec::new();
-    for (name, form, read) in LIBRARY_KINDS {
+    for [name, form, read] in library_kinds() {
         let dir = scratch::scratch(&format!("mixed_links_library_{name}"));
         let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
         let header = format!("{V}{form}{V4}");

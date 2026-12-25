@@ -4527,11 +4527,15 @@ impl<'a> Cg<'a> {
         self.add_global_annotations(d, gval(g))?;
         self.note_used_attrs(d, gval(g));
         if needs_init || needs_dtor {
+            // The start registers the destructor and sets the guard. Where
+            // the variable is another object file's, that object may have no
+            // value in it yet, and its own start then does nothing.
+            let perform = needs_init || any_init.is_some() && self.late_shared(first);
             if self.module_var_inits == ModuleVarInitMode::Deferred {
-                self.to_emit.push(Def::VarInit(d, g, needs_init));
+                self.to_emit.push(Def::VarInit(d, g, perform));
                 self.reserve_module_var_init_slot(first, d);
             } else {
-                self.emit_var_init_fn(d, g, needs_init)?;
+                self.emit_var_init_fn(d, g, perform)?;
             }
         } else if any_init.is_some() {
             self.started_guard(first, g)?;

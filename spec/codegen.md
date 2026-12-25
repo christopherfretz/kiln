@@ -6116,10 +6116,11 @@ guarantees it a constant initializer and a trivial destructor
   too), uses the wrapper for every access of a `thread_local` one, and the
   wrapper tests `extern_weak` `_ZTH<name>` as for a variable that is not
   defined here. A GNU `weak` variable has the same guard in a comdat of its
-  own. A shared static local (`Cg::starts_shared_local`) has writable data and
-  the guard in a comdat of its own, not in `@llvm.used`: its function tests the
-  guard (`Cg::guarded_init`). Reasons: spec/ast.md §25.1 "What is final and what
-  is folded again".
+  own. One with a non-trivial destructor has a guard that is 0 and writable
+  data, and its start stores the value too. A shared static local
+  (`Cg::starts_shared_local`) has writable data and the guard in a comdat of its
+  own, not in `@llvm.used`: its function tests the guard (`Cg::guarded_init`).
+  Reasons: spec/ast.md §25.1 "What is final and what is folded again".
 - Tests: `tests/codegen/thread_local.cpp`,
   `tests/codegen/module_thread_local.cpp` (oracle 22),
   `tests/conformance/basic.stc.thread/module-tls-run.cpp`.
