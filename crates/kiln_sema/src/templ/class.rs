@@ -1303,9 +1303,12 @@ impl Sema<'_, '_> {
         loc: Loc,
         oven: &mut kiln_oven::Oven,
     ) -> bool {
-        if let Some(r) = self.undefined_spec(t) {
-            // The query's answer may rest on it (spec/ast.md §18.14.11).
-            self.note_class_read(r);
+        // The query reads the class, or that it has no definition (spec/ast.md
+        // §18.14.11, WP-5834).
+        if let Some(d) = self.subobject_class(self.ast.types.canonical(t)) {
+            self.note_class_read(d);
+        }
+        if self.undefined_spec(t).is_some() {
             return true;
         }
         if self.eval_replay.is_some()

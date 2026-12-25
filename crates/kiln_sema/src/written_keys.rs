@@ -11866,7 +11866,7 @@ impl Sema<'_, '_> {
     /// The class a subobject of type `ty` (canonical) is or is an array
     /// of, as a first declaration; `None` for a non-class (a reference or
     /// pointer member is no subobject of its referent).
-    fn subobject_class(&self, mut ty: QualType) -> Option<DeclId> {
+    pub(crate) fn subobject_class(&self, mut ty: QualType) -> Option<DeclId> {
         let ast = &self.ast;
         while let Some(e) = ast.types.element(ty) {
             ty = ast.types.canonical(e);
