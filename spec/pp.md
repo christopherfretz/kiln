@@ -1881,62 +1881,77 @@ goes from a token to `origin`, to `exp(exp).def`, to the chain, and with
   answer for themselves.
 - `#__VA_OPT__( )` makes one string literal, so all its tokens, from the
   `#` to the `)`, have one answer, with or without a `##` beside it.
-- A `##` before a `__VA_OPT__( )` joins the first operand of its contents,
-  one after it the last operand, each with the chain that it is in there.
-  A call without variadic arguments joins what stands outside. So in `a ##
-  __VA_OPT__(b ## c x) ## d` the tokens `a`, `b`, `c`, `x` and `d` all
-  answer `(a, d)`: calls give `abc xd` and `ad`. In `__VA_OPT__(p q) ##
-  __VA_OPT__(r s) ## b` no call joins `q` and `r` with `s` and `b`: these
-  are two chains. The other tokens of the contents are in the chains that
-  they form there (`__VA_OPT__(+ kw_ ## N)`: `kw_` and `N` answer
-  `(kw_, N)`, the `+` for itself), and `__VA_OPT__`, `(` and `)` answer for
-  themselves.
-- A `##` beside a comma links nothing, since no token has a comma and
-  another character: the comma, the operator, and the operand on the other
-  side unless something else links it, answer for themselves. The GNU
-  form `, ## __VA_ARGS__` is one such case. In `, ## __VA_ARGS__ ## N`
-  the parameters are a chain, `(__VA_ARGS__, N)`.
+- A `##` before a `__VA_OPT__( )` joins the first operand of its contents, one
+  after it the last operand, each with the chain that it is in there. A call
+  without variadic arguments joins what stands outside. So in `a ##
+  __VA_OPT__(b ## c x) ## d` the tokens `a`, `b`, `c`, `x` and `d` all answer
+  `(a, d)`: calls give `abc xd` and `ad`. In `__VA_OPT__(p q) ## __VA_OPT__(r
+  s) ## b` no call joins `q` and `r` with `s` and `b`: these are two chains.
+  Contents that arguments can leave empty let the paste through: with `F(N, M,
+  ...)` as `a ## __VA_OPT__(N M) ## __VA_OPT__(b)` the call `F(,,v)` gives
+  `ab`, so `a`, `N`, `M` and `b` all answer `(a, b)`. Only named parameters
+  can be empty there, `__VA_ARGS__` cannot. The other tokens of the contents
+  are in the chains that they form there (`__VA_OPT__(+ kw_ ## N)`: `kw_` and
+  `N` answer `(kw_, N)`, the `+` for itself), and `__VA_OPT__`, `(` and `)`
+  answer for themselves.
+- A `##` beside a comma is one like any other: `N ## , ## M` answers `(0, 4)`,
+  and the call `A('` newline `,'` newline `)` makes the one token `','` of it.
+  Only the GNU `, ## __VA_ARGS__` pastes nothing, so the comma and the
+  `__VA_ARGS__` are not linked there. It is the variadic parameter, under its
+  own name in a macro with `args...`, right after the `##` or right before
+  another one, where the token before is the list's comma, also with a
+  `__VA_OPT__(` between them (`, ## __VA_OPT__(__VA_ARGS__ ## c)`). The
+  language mode does not matter. All else is linked: `N ## ,` in
+  `N ## , ## __VA_ARGS__`; `, ## b` with a parameter that is not the variadic
+  one; and `, ## __VA_OPT__(__VA_ARGS__)`, where no `##` stands right beside
+  the parameter and the comma is pasted with its first token. In
+  `, ## __VA_ARGS__ ## M` a call without variadic arguments pastes the comma
+  with `M`, so all three are in one chain. So is `c` in
+  `, ## __VA_OPT__(N __VA_ARGS__ ## c)`: with an empty `N` and one token as
+  the variadic arguments that token is lost, as in clang (gcc keeps it), and
+  the comma is pasted with `c`.
 - Only the definition's own text counts. A `##` that an argument brings is
   no operator, and what another macro pasted has its chain in that macro's
   definition.
 
-A range is no list of members. It covers every token between its ends,
-also ones that are in another chain or in none: in `a ## __VA_OPT__(b m c)
-## d`, `m` lies in `(a, d)` and answers for itself. Equal answers mean the
-same chain, not a place in the range. And equal answers do not mean that
-one call joins the two: above, `a` and `x` are each in one token with `d`,
-in different calls, and never with each other. The rule asks for one answer
-there, so the range is longer than any one token.
+A range is no list of members. It covers every token between its ends, also
+ones that are in another chain or in none: in `a ## __VA_OPT__(b m c) ## d`,
+`m` lies in `(a, d)` and answers for itself. Equal answers mean the same
+chain, not a place in the range. And equal answers do not mean that one call
+joins the two: above, `a` and `x` are each in one token with `d`, in different
+calls, and never with each other. The rule asks for one answer there, so the
+range is longer than any one token.
 
-Beyond the comma the query does not judge whether a paste is valid. `N ##
-+ ## M` answers `(0, 4)`, though every call that would join its tokens is
-an error; the call with both arguments empty is accepted and joins nothing.
-In a row marked `invalid` the last operand was not joined; the ones
-before it were.
+Equal answers can also stand for no call at all, which is the safe side: a
+reader never takes one token for two. The query does not judge whether a paste
+gives a token: `( ## M` answers `(0, 2)`, though no token begins with `(` and
+goes on. And it takes each use of a parameter for itself: in
+`N ## __VA_OPT__(N ## M K) ## y` it links `N` and `y`, though only an empty
+`N` leaves the contents empty. In a row marked `invalid` the last operand was
+not joined; the ones before it were.
 
 `None` means that `d` or `tok` is not recorded (an index out of range, a
 builtin, which has no list, a `Structure` record), or that the list has two
 `##` in a row. With an empty operand beside such a run, a `##` of it is
-applied to a token further away (as in clang: `x N ## ## b` gives `xb`, `a
-## ## N c` gives `ac`), so no chain can be read from the text, and every
+applied to a token further away (as in clang: `x N ## ## b` gives `xb`,
+`a ## ## N c` gives `ac`), so no chain can be read from the text, and every
 token of the list answers `None`.
 
-Each `#define` that defines a macro has its own `DefIx`, so a redefinition
-(an identical one too) and each inclusion of a file that defines a macro
-anew are asked separately. A definition refused with an error (`##` at an
-end of the list) has none, and the definition before it stays. The
-definition is at hand from the source text, the command line, a PCH
-snapshot with its record, a header unit, and a named module replayed as
-source. Two carriers do not have it, and then there is no `DefIx` to ask
-with: a definition from a PCH built without the record that this compile
-has not met (`RESTORED`), and one of a named module read from its
-declaration image (`Origin::Imported`, `IMPORTED`; "Carriage"). The query
-scans the definition's whole list for each question and stores nothing:
-nothing is computed for a definition that is not asked about, and no dump
-prints it. A reader that asks for every token of a list pays the square of
-its length (all of libstdc++ 14's headers: 21,763 list tokens in 11,807
-definitions, the longest list 964 tokens), so one that needs a whole list
-keeps the answers.
+Each `#define` that defines a macro has its own `DefIx`, so a redefinition (an
+identical one too) and each inclusion of a file that defines a macro anew are
+asked separately. A definition refused with an error (`##` at an end of the
+list) has none, and the definition before it stays. The definition is at hand
+from the source text, the command line, a PCH snapshot with its record, a
+header unit, and a named module replayed as source. Two carriers do not have
+it, and then there is no `DefIx` to ask with: a definition from a PCH built
+without the record that this compile has not met (`RESTORED`), and one of a
+named module read from its declaration image (`Origin::Imported`, `IMPORTED`;
+"Carriage"). The query goes over the definition's whole list for each
+question, in time that grows with its length, and stores nothing: nothing is
+computed for a definition that is not asked about, and no dump prints it. A
+reader that asks for every token of a list pays the square of its length (all
+of libstdc++ 14's headers: 21,763 list tokens in 11,807 definitions, the
+longest list 964 tokens), so one that needs a whole list keeps the answers.
 
 `mades()` lists every made entry's base in order, `mades_of(e)` those of
 expansion `e`, `made_text(sm, loc)` the spelling of the whole entry, and

@@ -1392,7 +1392,7 @@ pub(crate) fn param_uses(def: &MacroDef, va_opt: Symbol) -> Vec<(u32, crate::rec
 /// replacement list stands in, `(tok, tok)` where nothing is pasted with it;
 /// `None` past the end of the list and for a list with two `##` in a row
 /// (spec/pp.md "Paste chain of a body token"). Tokens that some call pastes
-/// into one token have equal answers.
+/// into one token have equal answers. Linear in the length of the list.
 pub(crate) fn paste_chain(def: &MacroDef, va_opt: Symbol, tok: usize) -> Option<(usize, usize)> {
     let body = &def.body;
     // With an empty operand beside it, a `##` of such a run is applied to a
@@ -1400,103 +1400,114 @@ pub(crate) fn paste_chain(def: &MacroDef, va_opt: Symbol, tok: usize) -> Option<
     if tok >= body.len() || body.windows(2).any(|w| w[0].is_paste_op() && w[1].is_paste_op()) {
         return None;
     }
-    let chains = paste_chains(def, va_opt);
-    let in_chain = |&k: &usize| chains[k].is_some() && chains[k] == chains[tok];
-    // A chain starts and ends with an operand (`a ## __VA_OPT__()` is only
-    // the `a`).
-    let operand = |k: &usize| in_chain(k) && !body[*k].is_paste_op();
-    let first = (0..body.len()).find(operand).unwrap_or(tok);
-    let last = (0..body.len()).rfind(operand).unwrap_or(tok);
+    let mut chain = paste_links(def, va_opt);
+    let first = chain_start(&mut chain, tok);
+    // A chain ends with an operand (`a ## __VA_OPT__()` is only the `a`).
+    let ends = |&k: &usize| !body[k].is_paste_op() && chain_start(&mut chain, k) == first;
+    let last = (first..body.len()).rev().find(ends).unwrap_or(first);
     // Of a `#x` that nothing is pasted with, only the `x` gives a token.
     let only_hash = last == first + 1 && body[first].is_punct(Punct::Hash);
-    let alone = only_hash || tok < first || tok > last;
-    Some(if alone { (tok, tok) } else { (first, last) })
+    Some(if only_hash || tok > last { (tok, tok) } else { (first, last) })
 }
 
-/// The chain number of each token of `def`'s replacement list; `None` for
-/// `__VA_OPT__`, its parentheses, and a `##` that links nothing. A chain
-/// has the operands that one call joins with every `__VA_OPT__( )` present,
-/// and those that one call joins with all of them absent, closed under
-/// "joined in some call". Operands are told apart as in
-/// [`Preprocessor::expand_args`], for any arguments.
-fn paste_chains(def: &MacroDef, va_opt: Symbol) -> Vec<Option<u32>> {
-    let body = &def.body;
-    let comma = |i: usize| body[i].is_punct(Punct::Comma);
-    let mut chains: Vec<Option<u32>> = vec![None; body.len()];
-    let mut count = 0u32;
-    // The chain of the operand before, if the `##` after it continues it;
-    // whether one did, with each `__VA_OPT__( )` present / absent.
-    let (mut before, mut linked, mut linked_absent) = (None, false, false);
-    // The chain of the last operand outside any `__VA_OPT__( )` that a call
-    // without variadic arguments joins with what follows.
-    let mut outside: Option<u32> = None;
-    // The `)` of the `__VA_OPT__( )` that `i` is in, and of the one before.
-    let (mut close, mut closed) = (None, None);
-    let mut i = 0;
-    while i < body.len() {
-        if close == Some(i) {
-            (close, closed) = (None, Some(i));
-            i += 1;
-            continue;
-        }
-        if body[i].is_paste_op() && i > 0 && i + 1 < body.len() {
-            // No token has a comma and another character, so a `##` beside a
-            // comma joins nothing (the GNU `, ## __VA_ARGS__` is one case).
-            let next = match va_opt_group(def, va_opt, i + 1) {
-                Some(end) if close.is_none() && i + 3 < end => i + 3,
-                _ => i + 1,
-            };
-            let prev = if closed == Some(i - 1) { i - 2 } else { i - 1 };
-            linked_absent = !comma(i - 1) && !comma(i + 1);
-            linked = !comma(prev) && !comma(next);
-            if linked {
-                let own = *before.get_or_insert_with(|| {
-                    count += 1;
-                    count
-                });
-                chains[i] = Some(own);
-            }
-            i += 1;
-            continue;
-        }
-        if close.is_none()
-            && let Some(end) = va_opt_group(def, va_opt, i)
-        {
-            if !linked_absent {
-                outside = None;
-            }
-            if end == i + 2 && !linked {
-                before = None;
-            }
-            close = Some(end);
-            // Empty: a `##` on both sides goes through it.
-            (linked, linked_absent) = (linked && end != i + 2, false);
-            i += 2;
-            continue;
-        }
-        let end = stringized_end(def, va_opt, i);
-        let mut own = match before {
-            Some(c) if linked => c,
-            _ => {
-                count += 1;
-                count
-            }
-        };
-        chains[i..=end].fill(Some(own));
-        if close.is_none() {
-            if linked_absent && let Some(o) = outside {
-                for c in chains.iter_mut().filter(|c| **c == Some(own)) {
-                    *c = Some(o);
-                }
-                own = o;
-            }
-            outside = Some(own);
-        }
-        before = Some(own);
-        (linked, linked_absent) = (false, false);
-        i = end + 1;
+/// The first token of the chain that `k` is in, by the links that
+/// [`paste_links`] made; shortens the way for the next question.
+fn chain_start(chain: &mut [usize], mut k: usize) -> usize {
+    while chain[k] != k {
+        chain[k] = chain[chain[k]];
+        k = chain[k];
     }
-    chains
+    k
+}
+
+/// For each token of `def`'s replacement list an earlier one of its chain,
+/// or itself. Operands are linked when some call applies a `##` to them, as
+/// [`Preprocessor::expand_args`] does for any arguments; a `##` is linked to
+/// an operand on its left. One pass with every `__VA_OPT__( )` present and
+/// one with all of them absent.
+fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
+    let body = &def.body;
+    let comma = |k: usize| body[k].is_punct(Punct::Comma);
+    let variadic = def.params.last().copied().filter(|_| def.variadic);
+    let mut chain: Vec<usize> = (0..body.len()).collect();
+    for absent in [false, true] {
+        // The operands that a `##` can find on its left here, in one call or
+        // another (three at most); whether a `##` stands just before `i`.
+        let (mut left, mut pasted) = (Vec::new(), false);
+        // The `__VA_OPT__( )` that `i` is in: its first token and its `)`;
+        // the operands before it, by a `##`; whether arguments can leave all
+        // of it up to `i` empty.
+        let (mut group, mut outside, mut hollow) = (None, Vec::new(), false);
+        let mut i = 0;
+        while i < body.len() {
+            if body[i].is_paste_op() {
+                pasted = true;
+                if let Some(&k) = left.first().filter(|_| chain[i] == i) {
+                    chain[i] = k;
+                }
+                i += 1;
+                continue;
+            }
+            if group.is_some_and(|(_, close)| close == i) {
+                left.truncate(1);
+                if hollow {
+                    left.append(&mut outside);
+                }
+                group = None;
+                i += 1;
+                continue;
+            }
+            if !pasted {
+                left.clear();
+            }
+            if group.is_none()
+                && let Some(close) = va_opt_group(def, va_opt, i)
+            {
+                if absent || close == i + 2 {
+                    // Empty: a `##` on both sides goes through it.
+                    pasted = false;
+                    i = close + 1;
+                } else {
+                    // One of each kind is enough: the contents link them.
+                    outside = [true, false]
+                        .iter()
+                        .filter_map(|&c| left.iter().copied().find(|&k| comma(k) == c))
+                        .collect();
+                    (group, hollow) = (Some((i + 2, close)), true);
+                    i += 2;
+                }
+                continue;
+            }
+            let end = stringized_end(def, va_opt, i);
+            chain[i + 1..=end].fill(i);
+            let name = body[i].ident();
+            let is_va = name.is_some() && name == variadic;
+            // The GNU `, ## __VA_ARGS__` pastes nothing.
+            let gnu = is_va
+                && (i > 0 && body[i - 1].is_paste_op()
+                    || body.get(i + 1).is_some_and(PpTok::is_paste_op));
+            for &k in left.iter().filter(|&&k| !(gnu && comma(k))) {
+                let (a, b) = (chain_start(&mut chain, k), chain_start(&mut chain, i));
+                chain[a.max(b)] = a.min(b);
+            }
+            // The comma stays on the left of what follows when there are no
+            // variadic arguments; and in `, ## __VA_OPT__(N __VA_ARGS__ ##
+            // c)` with an empty `N`, where the first token of the arguments
+            // is dropped (as in clang).
+            let dropped = hollow && group.is_some_and(|(first, _)| first < i);
+            let kept = match (absent, dropped) {
+                (true, _) => std::mem::take(&mut left),
+                (_, true) => outside.clone(),
+                _ => Vec::new(),
+            };
+            left = vec![i];
+            left.extend(kept.into_iter().filter(|&k| gnu && comma(k)));
+            hollow &= !is_va && name.is_some_and(|s| def.param_index(s).is_some());
+            pasted = false;
+            i = end + 1;
+        }
+    }
+    chain
 }
 
 /// The index of the `)` when a `__VA_OPT__( )` starts at `body[i]`.
