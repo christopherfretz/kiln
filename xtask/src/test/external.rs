@@ -135,6 +135,7 @@ pub fn command(compiler: &Path, kind: CompilerKind, path: &Path, mode: &[&str]) 
     }
     if kind == CompilerKind::Kiln {
         c.env("KILN_LLVM_DIR", crate::oracle::Oracle::from_env().unwrap_or_default().llvm_dir());
+        super::runner::verify_held_vars(&mut c);
     }
     c.arg(path);
     c
@@ -295,6 +296,21 @@ pub fn execute(opts: &Options, outside_only: bool) -> Result<Summary, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kiln++ that compiles a case checks its variables
+    /// (`spec/harness.md` "The held-variable check"); another compiler
+    /// gets no such variable.
+    #[test]
+    fn an_external_case_runs_the_held_variable_check() {
+        let var = |kind| {
+            let c = command(Path::new("c++"), kind, Path::new("a.cpp"), &["-fsyntax-only"]);
+            c.get_envs().find(|(k, _)| *k == "KILN_VERIFY_HELD_VARS").map(|(_, v)| v.is_some())
+        };
+        // Set by the harness's caller: the compiler inherits it.
+        let inherited = std::env::var_os("KILN_VERIFY_HELD_VARS").is_some();
+        assert_eq!(var(CompilerKind::Kiln), (!inherited).then_some(true));
+        assert_eq!(var(CompilerKind::Clang), None);
+    }
 
     #[test]
     fn external_corpus_counts_only() {

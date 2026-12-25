@@ -10,7 +10,9 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, NnsId, TemplateNameId};
 use kiln_ast::types::{ArgView, ExcSpec, RefQual, TemplateArg, TemplateName, TypeFlags, TypeView};
-use kiln_ast::written_refs::{DeduceRegion, DeduceRegions, DeductionStep, FailReason, SubstKind};
+use kiln_ast::written_refs::{
+    DeduceRegion, DeduceRegions, DeductionStep, FailReason, SkipReason, SubstKind,
+};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -24,7 +26,7 @@ use crate::templ::deduce::{
 use crate::templ::order::ObjectParam;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{OwnFnPart, Substituter};
-use crate::written_keys::{DeductionClose, KeyScopeId};
+use crate::written_keys::{DeductionClose, KeyScopeId, LostAttempt};
 
 /// A failed deduction (clang's `DeductionFailureInfo`).
 #[derive(Clone, Debug, kiln_snap::Snap)]
@@ -671,7 +673,7 @@ impl Sema<'_, '_> {
         self.end_deduced_default_attempt(default_attempt, r.is_ok(), signature_missed);
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let keys_before = self.ast.written_refs.subst_key_len();
-        let (key, memo_hit, droppable) =
+        let (key, memo_hit, lost) =
             self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
         if let Some(k) = key
             && dscope.failed_deduce()
@@ -692,10 +694,9 @@ impl Sema<'_, '_> {
         }
         if r.is_err() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
-            let dropped = key.is_none() && droppable;
             self.record_discarded_attempt(lookup, key, caller, memo_hit, was_repeat);
-            if dropped {
-                self.note_dropped_attempt(SubstKind::Deduction, ft_first, caller, loc);
+            if key.is_none() {
+                self.charge_lost_attempt(lost, SubstKind::Deduction, ft_first, caller, loc);
             }
         }
         if let Some(m) = wmark {
@@ -753,23 +754,22 @@ impl Sema<'_, '_> {
     }
 
     /// Closes the deduction's key scope: the key it committed or matched,
-    /// whether that was a memoised repeat, and whether a failure without a
-    /// key would be a dropped attempt ([`Sema::key_scope_droppable`]).
+    /// whether that was a memoised repeat, and what a failure without a key
+    /// owes its caller ([`Sema::key_scope_lost_attempt`]).
     fn finish_deduction_scope(
         &mut self,
         dscope: &DeductionScope,
         succeeded: bool,
         lookup: Option<&crate::written_specs::WrittenLookupAttempt>,
-    ) -> (Option<kiln_ast::written_refs::SubstKeyId>, bool, bool) {
+    ) -> (Option<kiln_ast::written_refs::SubstKeyId>, bool, LostAttempt) {
         let Some(id) = dscope.scope else {
-            return (None, false, false);
+            return (None, false, LostAttempt::Unfit);
         };
         if succeeded {
             let _ = self.close_deduction_key(id, DeductionClose::Succeeded);
-            return (None, false, false);
+            return (None, false, LostAttempt::Unfit);
         }
         let reached = lookup.map_or(&[][..], |a| a.occurrences.as_slice());
-        let stable = self.ast.exprs.lambdas.len() == dscope.lambdas;
         let args = match dscope.outcome {
             Some(
                 DeductionScopeOutcome::Failed { args, .. }
@@ -777,7 +777,12 @@ impl Sema<'_, '_> {
             ) => Some(args),
             Some(DeductionScopeOutcome::Aborted | DeductionScopeOutcome::Unrecorded) | None => None,
         };
-        let droppable = args.is_some() && self.key_scope_droppable(id, stable, args);
+        let stable = self.key_scope_stable(id, dscope.lambdas, args);
+        let lost = if args.is_some() {
+            self.key_scope_lost_attempt(id, stable, args)
+        } else {
+            LostAttempt::Unfit
+        };
         match dscope.outcome {
             Some(DeductionScopeOutcome::Failed { args, step, index, reason, memo_spec }) => (
                 self.close_deduction_key(
@@ -794,7 +799,7 @@ impl Sema<'_, '_> {
                     },
                 ),
                 memo_spec.is_some(),
-                droppable,
+                lost,
             ),
             Some(DeductionScopeOutcome::Rejected { args, step, index, memo_spec }) => (
                 self.close_deduction_key(
@@ -810,15 +815,15 @@ impl Sema<'_, '_> {
                     },
                 ),
                 memo_spec.is_some(),
-                droppable,
+                lost,
             ),
             Some(DeductionScopeOutcome::Aborted) | None => {
                 let _ = self.close_deduction_key(id, DeductionClose::Aborted);
-                (None, false, false)
+                (None, false, LostAttempt::Unfit)
             }
             Some(DeductionScopeOutcome::Unrecorded) => {
                 self.close_deduction_key_unrecorded(id);
-                (None, false, false)
+                (None, false, LostAttempt::Unfit)
             }
         }
     }
@@ -949,6 +954,7 @@ impl Sema<'_, '_> {
                     // expansion is retained, not a length conflict.
                     sub.partial_pack = partial;
                     let r = sub.with_written_scope(scope, |sub| {
+                        sub.pack.cut_reason = SkipReason::PackElement;
                         sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                     });
                     sub.partial_pack = None;
@@ -957,6 +963,7 @@ impl Sema<'_, '_> {
                     continue;
                 }
                 let e = sub.with_written_scope(scope, |sub| {
+                    sub.pack.cut_reason = SkipReason::PackElement;
                     sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                 });
                 match e.map_err(failed_in(fail_at, params))? {
@@ -2410,6 +2417,7 @@ impl Sema<'_, '_> {
                 Ok(spec)
             }
             Some((_, failed)) => {
+                self.record_unchecked_guide(ft, canonical);
                 let mut diag = failed.err().flatten();
                 let spec = self.ast.templates.find_spec(ft, canonical);
                 let mut memo = false;

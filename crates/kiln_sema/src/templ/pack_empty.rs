@@ -80,6 +80,26 @@ pub(crate) struct PackCollector {
 }
 
 impl Substituter<'_, '_, '_> {
+    /// Whether the pattern names one template parameter pack and nothing
+    /// else that it expands.
+    pub(crate) fn expands_one_pack(&self, patterns: &[PackPattern]) -> bool {
+        let mut col = PackCollector::default();
+        for &pat in patterns {
+            match pat {
+                PackPattern::Type(q, loc) => self.sema.collect_type_packs(q, loc, &mut col, 0),
+                PackPattern::Expr(e) => self.sema.collect_expr_packs(e, &mut col, 0),
+                _ => return false,
+            }
+        }
+        let at = |h: &PackHit| match *h {
+            PackHit::TemplateParm { depth, index, .. } => Some((depth, index)),
+            _ => None,
+        };
+        !col.unknown
+            && col.hits.first().is_some_and(|f| at(f).is_some())
+            && col.hits.iter().all(|h| at(h) == at(&col.hits[0]))
+    }
+
     /// Pre-checks the unexpanded packs of `patterns` before substituting the
     /// pattern (WP-4387).
     pub(crate) fn precheck_patterns(&mut self, patterns: &[PackPattern]) -> PackPrecheck {

@@ -1,34 +1,31 @@
 // [dcl.constexpr]/1: if any declaration of a function or function template has
 // a constexpr or consteval specifier, all its declarations shall contain the
-// same specifier. Covers friend declarations naming non-dependent and dependent
-// special members (constructors, destructors, conversions, constructor
-// templates) and function template specializations (WP-3732).
-// clang 19 skips dependent special-member friends and friend function template
-// specializations; GCC 16 skips friend special-member constexpr mismatches.
+// same specifier. Covers friend declarations naming special members of a
+// dependent class (constructors, destructors, conversions, constructor
+// templates) (WP-3732). A friend that names a function template
+// specialization is not compared with its template (WP-5928,
+// friend-spec-constexpr-keeps-template-run.cpp): NonDep and the friend
+// `g<T>` of S are accepted (against [temp.friend]/8: no specifier at all).
+// clang 19 skips dependent special-member friends; GCC 16 skips friend
+// special-member constexpr mismatches.
 //@ expect: compile-fail
 //@ strict-diags
 //@ args: -std=c++20
-//@ skip(clang): clang 19 skips dependent special-member and template-specialization friend constexpr mismatches
+//@ skip(clang): clang 19 skips dependent special-member friend constexpr mismatches
 //@ skip(gcc): GCC 16 does not compare friend special-member constexpr specifiers
-//@ diag: 53:25 error "constexpr declaration of 'g' follows non-constexpr declaration"
-//@ diag: 33:25 note "previous declaration is here"
-//@ diag: 54:25 error "consteval declaration of 'cf' follows constexpr declaration"
-//@ diag: 34:35 note "previous declaration is here"
-//@ diag: 60:29 error "constexpr declaration of 'X' follows non-constexpr declaration"
-//@ diag: 82:8 note "in instantiation of template class 'S<int>' requested here"
+//@ diag: 57:29 error "constexpr declaration of 'X' follows non-constexpr declaration"
+//@ diag: 79:8 note "in instantiation of template class 'S<int>' requested here"
+//@ diag: 36:5 note "previous declaration is here"
+//@ diag: 58:29 error "consteval declaration of 'X' follows constexpr declaration"
+//@ diag: 37:15 note "previous declaration is here"
+//@ diag: 59:19 error "non-constexpr declaration of 'X' follows constexpr declaration"
+//@ diag: 38:15 note "previous declaration is here"
+//@ diag: 60:29 error "constexpr declaration of '~X' follows non-constexpr declaration"
 //@ diag: 39:5 note "previous declaration is here"
-//@ diag: 61:29 error "consteval declaration of 'X' follows constexpr declaration"
-//@ diag: 40:15 note "previous declaration is here"
-//@ diag: 62:19 error "non-constexpr declaration of 'X' follows constexpr declaration"
-//@ diag: 41:15 note "previous declaration is here"
-//@ diag: 63:29 error "constexpr declaration of '~X' follows non-constexpr declaration"
-//@ diag: 42:5 note "previous declaration is here"
-//@ diag: 64:29 error "constexpr declaration of 'operator int' follows non-constexpr declaration"
-//@ diag: 43:5 note "previous declaration is here"
-//@ diag: 65:48 error "constexpr declaration of 'X' follows non-constexpr declaration"
-//@ diag: 44:24 note "previous declaration is here"
-//@ diag: 66:25 error "constexpr declaration of 'g' follows non-constexpr declaration"
-//@ diag: 33:25 note "previous declaration is here"
+//@ diag: 61:29 error "constexpr declaration of 'operator int' follows non-constexpr declaration"
+//@ diag: 40:5 note "previous declaration is here"
+//@ diag: 62:48 error "constexpr declaration of 'X' follows non-constexpr declaration"
+//@ diag: 41:24 note "previous declaration is here"
 
 template <class U> void g(U);
 template <class U> constexpr void cf(U);
@@ -50,10 +47,10 @@ template <class T> struct A {
 };
 
 struct NonDep {
-  friend constexpr void g<int>(int);
-  friend consteval void cf<int>(int);
-  friend constexpr void cf<double>(double); // valid
-  friend consteval void ce<int>(int);       // valid
+  friend constexpr void g<int>(int);        // accepted, not compared
+  friend consteval void cf<int>(int);       // accepted, not compared
+  friend constexpr void cf<double>(double); // accepted
+  friend consteval void ce<int>(int);       // accepted
 };
 
 template <class T> struct S {
@@ -63,7 +60,7 @@ template <class T> struct S {
   friend constexpr A<T>::X::~X();
   friend constexpr A<T>::X::operator int();
   template <class U> friend constexpr A<T>::X::X(U, int);
-  friend constexpr void g<T>(T);
+  friend constexpr void g<T>(T); // accepted, not compared
 };
 
 // Valid: every friend's constexpr/consteval specifier matches the target.

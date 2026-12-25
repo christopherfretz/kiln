@@ -79,6 +79,7 @@ keys  key=base-clause:UseNttpClass@49:8<int> place=written:nns@50:15
 keys  key=base-clause:UseNttpClass@49:8<int> root[0]=IC<bool, HasNttpClass<int>::value>
 keys  key=base-clause:UseNttpClass@49:8<int> unaccounted-misses=1
 keys  key=base-clause:UseNttpClass@49:8<long> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:UseNttpClass@49:8<long> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:UseNttpClass@49:8<long> delegation=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1
 keys  key=base-clause:UseNttpClass@49:8<long> place=written:nns@51:16
 keys  key=base-clause:UseNttpClass@49:8<long> root[0]=IC<bool, HasNttpClass<long>::value>
@@ -94,7 +95,10 @@ keys  key=base-clause:UseNttpConv@68:8<long> delegation=deduce:HasNttpConv<long,
 keys  key=base-clause:UseNttpConv@68:8<long> place=written:nns@70:16
 keys  key=base-clause:UseNttpConv@68:8<long> root[0]=IC<bool, HasNttpConv<long, 0>::value>
 keys  key=base-clause:UseNttpConv@68:8<long> unaccounted-misses=1
-keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 rows=0 unaccounted=1 failed cert=0
+keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 rows=0 unaccounted=2 failed cert=0
+keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 skipped-reason=unknown:1
+keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 skipped-at=43:47 reason=unknown
 keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 fail=sema_expr_not_cce
 keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 place=spec:expr@46:36 in=HasNttpClass<long>@41:8
 keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 discarded-only=candidate:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0>@43:15 for=spec:expr@46:36 in=HasNttpClass<long>@41:8@46:36
