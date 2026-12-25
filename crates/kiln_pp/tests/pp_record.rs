@@ -759,6 +759,7 @@ fn paste_chain_long_lists() {
             many(" ## __VA_OPT__(N b)", n),
             vec![(0, (0, 4)), (6 * n - 2, (6 * n - 7, 6 * n - 2))],
         ),
+        ("VARS(...) a", many(" ## __VA_ARGS__", n), vec![(65_537, (0, 2 * n))]),
         (
             "COMMAS(...) a",
             many(" ## , ## __VA_ARGS__", n),
@@ -777,7 +778,6 @@ fn paste_chain_long_lists() {
                 assert_eq!(rec.paste_chain(d, tok), Some(want), "{head} b{tok}");
             }
         }
-        println!("{:?}", start.elapsed());
         assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
     });
 }
@@ -1005,6 +1005,9 @@ fn paste_chain_beside_a_comma() {
         ("GA(N, ...) , ## N ## __VA_OPT__(N __VA_ARGS__ ## c)", "AAAA..AAAA."),
         ("GF(N, ...) , ## __VA_OPT__(N) ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..A.A..AAAA."),
         ("GX(N, ...) __VA_ARGS__ ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..AAAA."),
+        ("GT(N, ...) , ## x ## __VA_OPT__(N __VA_ARGS__ ## c)", "AAAA..ABBB."),
+        ("GU(N, M, ...) , ## __VA_OPT__(N M) ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..AA.A..AAAA."),
+        ("GG(N, ...) , N ## __VA_OPT__(N __VA_ARGS__ ## c)", ".AA..ABBB."),
         ("GZ(N, ...) x ## N ## __VA_OPT__(N __VA_ARGS__ ## c)", "AAAA..ABBB."),
         ("GR(N, ...) , ## __VA_OPT__(N __VA_ARGS__) ## c", "AA..AA.AA"),
         ("GY(a, ...) g(a ; ## __VA_ARGS__)", "...AAA."),
