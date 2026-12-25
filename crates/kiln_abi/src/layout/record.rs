@@ -121,22 +121,6 @@ fn is_incomplete_array(ast: &Ast, q: QualType) -> bool {
     matches!(ast.types.canonical_view(q), TypeView::IncompleteArray(_))
 }
 
-/// The bits a member of type `q`, whose layout is `info`, takes: those of its
-/// type, except for an array whose element enumeration was given a larger
-/// alignment after the array type was written. The array itself keeps its size
-/// ([`Layouter::type_info`]); in a class each of its dimensions takes a
-/// multiple of the alignment.
-fn member_width(lay: &mut Layouter<'_>, q: QualType, info: Info) -> u64 {
-    match lay.ast().types.canonical_view(q) {
-        TypeView::ConstantArray(a) => {
-            let e = lay.type_info(a.elem);
-            align_to(member_width(lay, a.elem, e).saturating_mul(a.size), info.align)
-        }
-        TypeView::QualifiedArray { base, .. } => member_width(lay, QualType::unqual(base), info),
-        _ => info.width,
-    }
-}
-
 /// Lays out the class definition `def` (its contained classes are
 /// already in the session).
 #[allow(
@@ -153,8 +137,7 @@ pub(super) fn layout_record(lay: &mut Layouter<'_>, def: DeclId) -> RecordFacts 
     // only through sugar).
     let mut ins = Vec::with_capacity(descs.len());
     for d in &descs {
-        let mut info = lay.type_info(d.ty);
-        info.width = member_width(lay, d.ty, info);
+        let info = lay.member_info(d.ty);
         let max_align = props::max_align_attr(ast, d.decl, target, &mut |q| lay.type_info(q).align);
         ins.push(FieldIn {
             desc: *d,

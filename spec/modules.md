@@ -6284,15 +6284,15 @@ refused top-level declaration in source order, "refused: <example>:
 **Versioning and the fingerprint.** Version 251 (WP-6345) has the layout of
 version 250; an older image can hold values and template arguments computed
 from the `alignof` of an enumeration without the attribute of a redeclaration
-before its definition. Version 250 (WP-5906) has the layout of
-version 238; an older image can hold values, class layouts and template
-arguments computed from the size 0 of an array whose element was completed
-after its first use, the alignment 1 of an array of unknown bound, or an
-atomic type laid out before its class. A `UnaryExprOrTypeTraitExpr` holds
-the alignment an `alignof` keeps (`ExprArena::fixed_alignof`) in its second
-word. Version 231 (WP-5557) requires a template's defaulted comparisons to use
-the operators unqualified lookup finds at the `= default`, with the layout
-of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
+before its definition. Version 250 (WP-5906) adds a word to the `sizeof` and
+`alignof` records of version 238, the second word of a
+`UnaryExprOrTypeTraitExpr`: the alignment an `alignof` keeps
+(`ExprArena::fixed_alignof`). An older image can hold values, class layouts and
+template arguments computed from the size 0 of an array whose element was
+completed after its first use, the alignment 1 of an array of unknown bound, or
+an atomic type laid out before its class. Version 231 (WP-5557) requires a
+template's defaulted comparisons to use the operators unqualified lookup finds
+at the `= default`, with the layout of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27

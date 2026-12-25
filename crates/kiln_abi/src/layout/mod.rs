@@ -157,6 +157,10 @@ pub struct Layouter<'a> {
     /// The classes this session laid out, in order (for
     /// [`Layouter::into_complete_cache`]).
     fresh: Vec<DeclId>,
+    /// The type of a class member is being laid out: an array of
+    /// enumerations takes a multiple of its alignment there
+    /// ([`Layouter::member_info`]).
+    in_member: bool,
 }
 
 impl<'a> Layouter<'a> {
@@ -168,6 +172,7 @@ impl<'a> Layouter<'a> {
             records: FxHashMap::default(),
             in_progress: FxHashSet::default(),
             fresh: Vec::new(),
+            in_member: false,
         }
     }
 
@@ -179,6 +184,7 @@ impl<'a> Layouter<'a> {
             records: cache.records,
             in_progress: FxHashSet::default(),
             fresh: Vec::new(),
+            in_member: false,
         }
     }
 
@@ -476,10 +482,21 @@ impl<'a> Layouter<'a> {
         let e = self.type_info(elem);
         let width = e.width.saturating_mul(count);
         let mut rounded = align_to(width, e.align);
-        if rounded != width && self.is_enum_element(elem) {
+        if rounded != width && !self.in_member && self.is_enum_element(elem) {
             rounded = width;
         }
         Info { width: rounded, align: e.align }
+    }
+
+    /// [`Self::type_info`] of the type of a class member. Only an array whose
+    /// element enumeration was given a larger alignment after the array type
+    /// was written differs: each of its dimensions takes a multiple of the
+    /// alignment (WP-6246).
+    fn member_info(&mut self, q: QualType) -> Info {
+        let outer = std::mem::replace(&mut self.in_member, true);
+        let info = self.type_info(q);
+        self.in_member = outer;
+        info
     }
 
     /// Whether the elements of an array of `q` are enumerations, through

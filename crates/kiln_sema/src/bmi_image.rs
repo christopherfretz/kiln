@@ -298,7 +298,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
-/// Version 250 (WP-5906) has the layout of version 238. Values, class layouts
+/// Version 250 (WP-5906) carries the alignment an `alignof` keeps, one more
+/// word in each `sizeof` and `alignof` record. Values, class layouts
 /// and template arguments of an older image can come from the size 0 of an
 /// array whose element was completed later, from the alignment 1 of an array
 /// of unknown bound, or from an atomic type laid out before its class.

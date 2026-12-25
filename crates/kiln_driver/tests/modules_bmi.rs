@@ -2374,10 +2374,11 @@ fn kind2_declaration_image_fallback() {
 /// The source capsule remains usable when its declaration image is older:
 /// also the version 225 of a kiln that had the same layout and another
 /// lookup for a template's defaulted comparison (WP-5557), and 231, the last
-/// version without definition-only routes (WP-5764), and 238, whose stored
-/// layouts of arrays and atomic types can be wrong (WP-5906), and 250, whose
-/// `sizeof` and `alignof` records are a word shorter and whose `alignof` of
-/// an enumeration can miss an attribute (WP-6345).
+/// version without definition-only routes (WP-5764), and 238, whose
+/// `sizeof` and `alignof` records are a word shorter and whose stored layouts
+/// of arrays and atomic types can be wrong (WP-5906), and 250, which has the
+/// layout of 251 and whose `alignof` of an enumeration can miss an attribute
+/// (WP-6345).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;

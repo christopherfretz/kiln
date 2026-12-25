@@ -1903,9 +1903,10 @@ Redeclaration and linkage rules:
   declaration of the enumeration up to the definition counts
   (`Ast::enum_has_attrs`), an opaque redeclaration between the first
   declaration and the definition included (WP-6345). Known deviation
-  (WP-6404): until the definition, and without one, the first declaration's
-  alignment holds, as in clang 19; clang 22 uses that of the declaration a name
-  refers to, the redeclaration's
+  (WP-6404): until the `{` of the definition, and without one, the first
+  declaration's alignment holds, as in clang 19 (`alignof(E)` inside the braces
+  too, if the size or the alignment was asked before); clang 22 uses that of
+  the declaration a name refers to, the redeclaration's
   (`dcl.enum/run-opaque-enumeration-redeclared-aligned-before-definition.cpp`).
   The check is made where
   the array type is written: when a template is instantiated, an element type
@@ -1913,7 +1914,10 @@ Redeclaration and linkage rules:
   so `E[N]` written after `enum E : char;` stays valid after a definition with
   `aligned(8)`, and an array of enumerations keeps the size of its elements
   (`E[2]` is 2 bytes) in the emitted layout too. As a member of a class such
-  an array still takes a multiple of the alignment, unlike clang (WP-6246).
+  an array still takes a multiple of the alignment, unlike clang (WP-6246;
+  `Layouter::member_info`). No other array is concerned: a member whose type is
+  a typedef of an array with `aligned` takes the size of the array
+  (`dcl.align/typedef-aligned-array-member-layout-run.cpp`).
   Tests:
   `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
   `dcl.array/run-array-of-enumeration-aligned-later.cpp`,
