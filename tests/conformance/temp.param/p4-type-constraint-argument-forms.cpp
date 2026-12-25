@@ -7,13 +7,14 @@
 //@ expect: compile-fail
 //@ std: c++20
 //@ strict-diags
-//@ diag: 23:14 error "constant expression evaluates to 300 which cannot be narrowed to type 'char'"
-//@ diag: 23:14 note "insert an explicit cast to silence this issue"
-//@ diag: 28:16 error "template argument for template template parameter must be a class template or type alias template"
-//@ diag: 32:29 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
-//@ diag: 36:17 error "non-type template argument is not a constant expression"
-//@ diag: 36:17 note "function parameter 'p' with unknown value cannot be used in a constant expression"
-//@ diag: 35:23 note "declared here"
+//@ diag: 24:13 warning "braces around scalar initializer"
+//@ diag: 24:14 error "constant expression evaluates to 300 which cannot be narrowed to type 'char'"
+//@ diag: 24:14 note "insert an explicit cast to silence this issue"
+//@ diag: 29:16 error "template argument for template template parameter must be a class template or type alias template"
+//@ diag: 33:29 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 37:17 error "non-type template argument is not a constant expression"
+//@ diag: 37:17 note "function parameter 'p' with unknown value cannot be used in a constant expression"
+//@ diag: 36:23 note "declared here"
 template <class T, int N> concept S = sizeof(T) >= N;
 template <class T, char N> concept C = true;
 template <class T, template <class> class X> concept Tt = true;

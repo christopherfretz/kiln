@@ -515,6 +515,7 @@ tests/conformance/temp.names/template-kw-before-member-qualifier-run.cpp unrecor
 tests/conformance/temp.over.link/alignof-operand-two-units-run.cpp unrecorded-selection=29
 tests/conformance/temp.over.link/substituted-pack-two-units-run.cpp unrecorded-selection=1
 tests/conformance/temp.param/class-template-placeholder-nttp.cpp unrecorded-selection=3
+tests/conformance/temp.param/p4-type-constraint-argument-static-member-run.cpp unrecorded-selection=2
 tests/conformance/temp.pre/p6-template-cxx-linkage-ok.cpp unswept:spec-replay=2 unrecorded-selection=93
 tests/conformance/temp.res/dependent-call-braced-args.cpp unrecorded-selection=3
 tests/conformance/temp.res/dependent-delete.cpp unrecorded-selection=4
