@@ -370,7 +370,9 @@ clang's `CodeGenModule` pipeline:
    initializer has no side effect then moves behind the later use; kiln hands
    it over once (docs/status/deviations.md). A static data member that may be
    constant (`static inline const auto &m`, a written type too) is not handed
-   over at a reference made in another variable's initializer.
+   over at a reference made in another variable's initializer, nor is a
+   variable template specialization with a written type that may be constant
+   (`inline const int v`).
    (tests/conformance/temp.inst/var-template-auto-{read,chain*,start-order,again,member-template-read,order}-run.cpp,
    var-template-{deduced-class,unknown-bound}-read-run.cpp)
 
