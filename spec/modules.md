@@ -6326,7 +6326,12 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 277 (WP-5674) has the layout of
+**Versioning and the fingerprint.** Version 285 (WP-6501) has the layout of
+version 277. Each shadow of a block-scope using-declaration has a record that
+names it, unless one of them cannot be carried. An older image has no such
+record, and an instantiation from it would look the name up again
+("Block-scope using family").
+Version 277 (WP-5674) has the layout of
 version 276. A static data member template declared as an array of unknown
 bound and used before its definition has the bound of the definition
 (spec/sema-templates.md §4.11); an older image can hold the bound 1 in the
