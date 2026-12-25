@@ -1434,8 +1434,9 @@ fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
         // The operands that a `##` can find on its left here, in one call or
         // another (three at most); whether a `##` stands just before `i`.
         let (mut left, mut pasted) = (Vec::new(), false);
-        // Whether the token on the left can be a comma: one of the list or
-        // of the variadic arguments, right there or before empty operands.
+        // Whether the token on the left can be a comma: one of the list, of
+        // the variadic arguments or of an expanded argument, right there or
+        // before empty operands.
         let mut at_comma = false;
         // The `__VA_OPT__( )` that `i` is in: its first token and its `)`;
         // the operands before it, by a `##`; whether arguments can leave all
@@ -1489,9 +1490,9 @@ fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
             let name = body[i].ident();
             let is_va = name.is_some() && name == variadic;
             // The GNU `, ## __VA_ARGS__` pastes nothing.
-            let gnu = is_va
-                && (i > 0 && body[i - 1].is_paste_op()
-                    || body.get(i + 1).is_some_and(PpTok::is_paste_op));
+            let beside = i > 0 && body[i - 1].is_paste_op()
+                || body.get(i + 1).is_some_and(PpTok::is_paste_op);
+            let gnu = is_va && beside;
             for &k in left.iter().filter(|&&k| !(gnu && comma(k))) {
                 let (a, b) = (chain_start(&mut chain, k), chain_start(&mut chain, i));
                 chain[a.max(b)] = a.min(b);
@@ -1513,7 +1514,9 @@ fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
             }
             let can_be_empty = !is_va && name.is_some_and(|s| def.param_index(s).is_some());
             hollow &= can_be_empty;
-            at_comma = comma(i) || is_va || at_comma && can_be_empty;
+            // The argument of a parameter with no `##` beside it is expanded,
+            // and can be a comma then; one that is pasted never ends in one.
+            at_comma = comma(i) || is_va || can_be_empty && (at_comma || !beside);
             pasted = false;
             i = end + 1;
         }

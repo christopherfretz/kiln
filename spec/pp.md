@@ -1909,7 +1909,15 @@ goes from a token to `origin`, to `exp(exp).def`, to the chain, and with
   with `M`, so all three are in one chain. So is `c` in
   `, ## __VA_OPT__(N __VA_ARGS__ ## c)`: with an empty `N` and one token as
   the variadic arguments that token is lost, as in clang (gcc keeps it), and
-  the comma is pasted with `c`.
+  the comma is pasted with `c`. The comma need not be the list's own there:
+  the variadic arguments can bring it, and so can the argument of a named
+  parameter with no `##` on either side, which is expanded first. With
+  `#define C ,` and `F(Q, N, M, R, ...)` as
+  `Q ## __VA_OPT__(N) ## __VA_OPT__(M __VA_ARGS__ ## R)`, the call `F('`
+  newline `,C,,'` newline `,v)` makes one token `','` of `Q`, `N` and `R`, so
+  all four parameters answer `(Q, R)`. In
+  `N ## __VA_OPT__(M __VA_ARGS__ ## R)` the argument of `N` is not expanded,
+  `N` and `M` are one chain, and `__VA_ARGS__` and `R` another.
 - Only the definition's own text counts. A `##` that an argument brings is
   no operator, and what another macro pasted has its chain in that macro's
   definition.

@@ -784,8 +784,10 @@ fn paste_chain_long_lists() {
 
 /// A generated replacement list, one string per token: `items` operands and
 /// `__VA_OPT__( )`, most with a `##` between them. A group has up to three
-/// operands, often only parameters. With `once` no parameter but `va` stands
-/// in it twice.
+/// operands, often only parameters. Every sixth list ends in the operands
+/// that a comma can go through: `x __VA_OPT__(P) ## __VA_OPT__(Q va ## y)`,
+/// each part with and without a `##`. With `once` no parameter but `va`
+/// stands in it twice.
 fn generated_list(
     below: &mut impl FnMut(u64) -> u64,
     items: u64,
@@ -832,6 +834,29 @@ fn generated_list(
             out.extend(operand(below, false));
         }
     }
+    if below(6) == 0 {
+        let paste = |below: &mut dyn FnMut(u64) -> u64, out: &mut Vec<_>| {
+            if below(4) > 0 {
+                out.push("##");
+            }
+        };
+        paste(below, &mut out);
+        if below(2) == 0 {
+            out.extend(operand(below, true));
+            paste(below, &mut out);
+        }
+        if below(3) > 0 {
+            out.extend(["__VA_OPT__", "("]);
+            out.extend(operand(below, true));
+            out.push(")");
+            paste(below, &mut out);
+        }
+        out.extend(["__VA_OPT__", "("]);
+        out.extend(operand(below, true));
+        out.extend([va, "##"]);
+        out.extend(operand(below, false));
+        out.push(")");
+    }
     out
 }
 
@@ -876,7 +901,7 @@ fn operand_heads(list: &[&str], class: &mut [usize]) -> Vec<usize> {
 
 /// Generated definitions, each called with every combination of empty and
 /// other arguments: a lone `'` among them, which pastes to a character
-/// literal, with a comma too. Two body tokens have equal answers exactly when
+/// literal, with a comma too, and a macro `C` that expands to one. Two body tokens have equal answers exactly when
 /// a chain of calls applies a `##` to them. `None` in every second list,
 /// where a parameter stands twice: only that no answer is too narrow, since
 /// the query takes each use of a parameter for itself.
@@ -890,7 +915,7 @@ fn paste_chain_is_what_some_call_joins() {
         seed ^= seed << 17;
         (seed >> 20) % n
     };
-    let mut src = String::from("#define E\n");
+    let mut src = String::from("#define E\n#define C ,\n");
     let mut lists = Vec::new();
     for i in 0..DEFS {
         let (once, named) = (i % 2 == 0, i % 8 > 5);
@@ -901,17 +926,18 @@ fn paste_chain_is_what_some_call_joins() {
         let _ = writeln!(src, "#define F{i}(P, Q, R, S, {dots}) {}", list.join(" "));
         let used: Vec<&str> =
             ["P", "Q", "R", "S"].into_iter().filter(|p| list.contains(p)).collect();
-        // Used twice, a parameter can be empty in one place only: `E`, which
-        // is a name beside a `##` and nothing elsewhere.
-        let kinds: usize = if once { 2 } else { 3 };
+        // `C` and `E` are names beside a `##`, and a comma and nothing
+        // elsewhere. So a parameter used twice can be empty in one place only.
+        let kinds: usize = if once { 3 } else { 4 };
         for call in 0..kinds.pow(used.len() as u32) {
-            for va in ["", ",", ",v", ",v w", ",'", ",E", ",,", ",v,"] {
+            for va in ["", ",", ",v", ",v w", ",'", ",E", ",,", ",v,", ",C"] {
                 let mut arg = |p: &str| {
                     let k = used.iter().position(|&u| u == p).map_or(0, |k| k as u32);
                     match call / kinds.pow(k) % kinds {
                         _ if !used.contains(&p) => "",
                         0 => "",
                         1 => ["n", "n m", "'", "="][below(4) as usize],
+                        2 => ["C", "C", "n C", "C n"][below(4) as usize],
                         _ => "E",
                     }
                 };
@@ -1007,8 +1033,22 @@ fn paste_chain_beside_a_comma() {
         ("GX(N, ...) __VA_ARGS__ ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..AAAA."),
         ("GT(N, ...) , ## x ## __VA_OPT__(N __VA_ARGS__ ## c)", "AAAA..ABBB."),
         ("GU(N, M, ...) , ## __VA_OPT__(N M) ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..AA.A..AAAA."),
+        (
+            "GI(N, M, R, S, ...) , ## __VA_OPT__(N M ## R) ## __VA_OPT__(S __VA_ARGS__ ## c)",
+            "AA..AAAA.A..AAAA.",
+        ),
         ("GG(N, ...) , N ## __VA_OPT__(N __VA_ARGS__ ## c)", ".AA..ABBB."),
         ("GZ(N, ...) x ## N ## __VA_OPT__(N __VA_ARGS__ ## c)", "AAAA..ABBB."),
+        // Or one that the argument of a named parameter expands to; with a
+        // `##` beside it the argument is not expanded.
+        (
+            "NA(Q, N, M, R, ...) Q ## __VA_OPT__(N) ## __VA_OPT__(M __VA_ARGS__ ## R)",
+            "AA..A.A..AAAA.",
+        ),
+        ("NB(N, M, R, ...) N ## __VA_OPT__(M __VA_ARGS__ ## R)", "AA..ABBB."),
+        ("NE(M, N, S, ...) __VA_OPT__(M ## N) ## __VA_OPT__(S __VA_ARGS__ ## c)", "..AAA.A..ABBB."),
+        ("NC(N) N ## , ## 1", "AAAAA"),
+        ("GH(N, M, ...) , ## __VA_OPT__(N M) ## __VA_ARGS__", "AA..AB.BB"),
         ("GR(N, ...) , ## __VA_OPT__(N __VA_ARGS__) ## c", "AA..AA.AA"),
         ("GY(a, ...) g(a ; ## __VA_ARGS__)", "...AAA."),
         ("GO(...) q ## __VA_OPT__(,) ## __VA_ARGS__", "AA..A.AA"),
@@ -1019,6 +1059,27 @@ fn paste_chain_beside_a_comma() {
     }
     with_record(&src, MemoryResolver::new(), |_, interner, rec, _| {
         check_forms(rec, interner, &forms);
+    });
+}
+
+/// The comma can come from the argument of a named parameter: `','` is made
+/// of the `Q`, of the comma that `N` expands to, and of the `R`.
+#[test]
+fn paste_chain_named_comma() {
+    let src = "\
+#define C ,
+#define F(Q, N, M, R, ...) Q ## __VA_OPT__(N) ## __VA_OPT__(M __VA_ARGS__ ## R)
+int a = F('
+,C,,'
+,v);
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        assert_eq!(toks[3].1, "','");
+        assert!(!rec.made(sm, toks[3].0).unwrap().invalid);
+        let d = last_def(rec, interner, "F");
+        for tok in [0, 4, 10, 12] {
+            assert_eq!(rec.paste_chain(d, tok), Some((0, 12)), "b{tok}");
+        }
     });
 }
 
