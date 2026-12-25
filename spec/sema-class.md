@@ -1331,14 +1331,17 @@ note `replace 'default' with 'delete'` (or an error when the declared type
 differs, [dcl.fct.def.default]/2).
 
 **Anonymous structs and unions (WP-6272).** The implicit copy and move members
-of an anonymous STRUCT are deleted as its members require, like those of a
-named one, and through them those of the enclosing class: a class with
+of an anonymous struct or union are deleted as its members require, like those
+of a named one. Those of an anonymous STRUCT decide for the enclosing class: a
+class with
 `struct { NoCopy n; };` is not copy constructible, one with `struct { const
 int c; };` or `struct { int &r; };` is not assignable. clang 22 and g++ do the
 same; clang 19 answers yes for the traits of all three and refuses the copy
-itself. Those of an anonymous UNION are never deleted, because nothing calls
-them: `walk_subobjects` of the enclosing class visits the variant members at
-any depth. A `const` variant member of non-class type is not among the reasons
+itself. Nothing calls those of an anonymous UNION: `walk_subobjects` of the
+enclosing class visits the variant members at any depth. But the union is
+passed in a register by its own constructors (`can_pass_in_registers`), and
+the enclosing class with it, so a copy constructor that finds nothing to call
+is deleted there and not only non-trivial, as in clang. A `const` variant member of non-class type is not among the reasons
 there, as in clang (g++ and [class.copy.assign]/7.2 delete the operator).
 
 **Trivial unions (P3074R7, C++26; WP-743; `trivial_unions()`).** From
@@ -1840,8 +1843,7 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
 
   Anonymous members need two rules more. An implicit copy or move member of a
   union that is not trivial is deleted ([class.union.general]/4), so for the
-  wording it is not eligible, also in an anonymous union, for which
-  `should_delete` says no (§4.2). And clang takes the members of an anonymous
+  wording it is not eligible, also in an anonymous union. And clang takes the members of an anonymous
   member for members of the enclosing class (rule 3 above goes through them,
   `selected_all_trivial`), so a deleted copy or move member of the anonymous
   class itself hides none of them.

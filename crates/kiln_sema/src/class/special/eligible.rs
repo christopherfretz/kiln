@@ -244,8 +244,7 @@ impl Sema<'_, '_> {
             .filter(|&(m, k)| COPY_KINDS.contains(&k) && self.is_eligible_special(m))
             .collect();
         // An implicit copy or move member of a union is trivial or deleted
-        // ([class.union.general]/4); `should_delete` says no for one of an
-        // anonymous union, which nothing calls.
+        // ([class.union.general]/4).
         let union = self.is_union(d);
         let mut any = false;
         for (m, k) in own {

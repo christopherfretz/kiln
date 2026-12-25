@@ -302,17 +302,6 @@ impl Sema<'_, '_> {
             };
             return (DeleteReason::Yes, notes);
         }
-        // The copy and move members of an anonymous union are never called;
-        // `walk_subobjects` of the enclosing class visits the variant
-        // members instead. Those of an anonymous struct are called by the
-        // enclosing class's, and are deleted as its members require.
-        if k != K::DefaultCtor
-            && k != K::Dtor
-            && bits.contains(DefinitionBits::ANONYMOUS)
-            && self.is_union(class)
-        {
-            return (DeleteReason::No, Vec::new());
-        }
         let mut notes = Vec::new();
         if self.ast.decls.get(f).has(DeclFlags::IMPLICIT)
             && matches!(k, K::CopyCtor | K::CopyAssign)
