@@ -8,7 +8,7 @@
 //@ expect: run
 //@ std: c++20
 //@ skip(gcc): GCC 14 and 16 instantiate `bad<int>`, an error
-#include <typeinfo>
+namespace std { class type_info {}; }
 extern "C" int printf(const char *, ...);
 int started[80];
 int start(int i) {
