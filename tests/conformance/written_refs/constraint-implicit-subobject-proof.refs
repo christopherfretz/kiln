@@ -138,9 +138,10 @@ keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> place=written:c
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> made=spec:constraint-implicit-subobject.h:36:53-constraint-implicit-subobject.h:36:54 member 'i' -> StableOuter<N::X>::i@constraint-implicit-subobject.h:35:55 spec=Stable@constraint-implicit-subobject.h:36:27
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> made=spec:constraint-implicit-subobject.h:36:55-constraint-implicit-subobject.h:36:56 member 'b' -> StableInner<N::X>::b@constraint-implicit-subobject.h:34:45 spec=Stable@constraint-implicit-subobject.h:36:27
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> root[0]=StableOuter<X>().i.b
-keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> rows=0 unaccounted=0 cert=1
+keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> rows=0 unaccounted=1 cert=0
 keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> place=written:concept@constraint-implicit-subobject.h:37:31
 keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> root[0]=requires { }
+keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> unaccounted-misses=1
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> rows=2 unaccounted=1 cert=0
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> place=spec:expr@constraint-implicit-subobject.h:23:47 in=F@constraint-implicit-subobject.h:23:27
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> made=spec:constraint-implicit-subobject.h:10:43-constraint-implicit-subobject.h:10:44 member 'i' -> Explicit<N::X>::i@constraint-implicit-subobject.h:5:46 spec=f@constraint-implicit-subobject.h:10:52

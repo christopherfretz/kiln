@@ -74,7 +74,14 @@ impl Sema<'_, '_> {
             && matches!(self.exc_of(first), ExcSpec::Deferred(_))
             && depth <= MAX_DEPTH
             && !self.unparsed_exc.contains(&first);
-        if !unobservable_implicit_ctor_dtor && !computes_here {
+        // A computed specification is accounted also when this request does not
+        // look at its value: the computation instantiated the specifications of
+        // the members it calls, and no other record of the reader says what
+        // that read, completed or defined (WP-5829).
+        if (!unobservable_implicit_ctor_dtor
+            || self.ast.decls.function(first).is_some_and(|fd| fd.spec.exc_spec_computed()))
+            && !computes_here
+        {
             self.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, first);
         }
         if self.uninstantiated_exc.contains_key(&first) {
@@ -141,9 +148,9 @@ impl Sema<'_, '_> {
         // exception-specification context (spec/eval-session.md §5.1).
         let unit = self.sess_unit_begin_synth();
         // The computation is a lazy member extent (WP-5033 M3): it records
-        // a miss of every part it reads, and charges the holder below only
-        // when this read is observable.
-        let me = self.begin_member_extent(first, !unobservable_implicit_ctor_dtor);
+        // a miss of every part it reads, and charges the holder below, also
+        // when this request does not look at the value (WP-5829).
+        let me = self.begin_member_extent(first, true);
         let nothrow = self.implicit_nothrow(first, class, k, &inherited, depth);
         self.end_member_extent(me, None, crate::written_keys::MemberFact::ExceptionSpec);
         self.sess_window_end(crate::session::Key::Exc(first), unit);
