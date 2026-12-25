@@ -25500,7 +25500,6 @@ word is a claim about what every supported compiler does.
 | `disjunct-after-satisfied` | the right side of `\|\|` in a constraint, skipped whole | yes |
 | `rest-of-declaration` | a later part of a function template's declaration, by the list below; not counted | yes |
 | `fold-element-after-deciding` | a fold element behind the one that decided | no |
-| `later-requirement` | a requirement of a requires-expression behind one at which every supported compiler stops, by the list below | yes |
 | `parameter-only` | a part that is nothing but a parameter, by the definition above; not counted | no |
 | `unknown` | everything else | no |
 
@@ -25509,12 +25508,17 @@ The words are never merged, and a place that cannot tell is `unknown`.
 wrongly where that is wrong (**Known false certificates**, point 3).
 `discarded-statement`, `concept-argument-of-skipped`,
 `atom-operand-after-deciding`, `discarded-in-dependent-lambda`,
-`rest-of-expression`, `rest-of-trial` and
+`rest-of-expression`, `later-requirement`, `rest-of-trial` and
 `rest-of-deduction` are reserved: places of those kinds print `unknown`
 where they are found (a candidate left out of a trial at level 22 is not:
 **Known false certificates**, point 5). A skipped operand of a constraint is
 `unknown` when the constraint can be substituted with the arguments of an
 enclosing template first (a friend, a member of a templated class).
+A place in a requirement of a requires-expression behind the one that failed
+is `unknown` too, whatever the failure is (WP-6223): `later-requirement` is
+not given, because a failure for kiln need not be one for g++, and because a
+compiler can instantiate a part of the later requirement when it reads the
+definition. `docs/design/wp-6223-later-requirement.md` has the programs.
 
 **A skipped operand of a constraint counts**, although no compiler checks it
 once the operand to its left decides. It stays part of the normal form of the
@@ -25523,100 +25527,6 @@ change of a concept named only there can make another overload, partial
 specialization or member the more constrained one, in every compiler, and no
 row and no other key shows it, because the comparison itself leaves no record.
 It counts wherever it stands, also where nothing is compared.
-
-**`later-requirement`** (WP-6223) says that no supported compiler (g++ 13, 14
-and 16.1, clang 19 and 22) substitutes or evaluates the place for the key:
-the check of a requires-expression stopped, for each of them, at a requirement
-in front of the one the place stands in ([expr.prim.req.general]/5: the
-requirements are checked in lexical order, and the check stops when the result
-is determined). It says nothing about the text of a diagnostic: when a program
-is rejected, g++ can print later requirements in its explanation of the failed
-constraint. It counts like every other skipped place, so `cert=0` stays.
-
-The kind of a failure does not carry that claim. `sizeof(T[0])` is valid for
-g++ and not for clang and kiln when `T` is a class, so a candidate, a partial
-specialization or a concept that needs it is there for g++ alone, and a call
-or a member that fails here succeeds there. The word is therefore given for a
-closed list of failures, each with what it may rest on, shown by a program for
-each compiler; behind any other failure the place is `unknown`:
-
-1. A name that is not found: `T::n`, `typename T::n` or `t.n`, itself the
-   requirement or an operand of the unary and binary operators and calls it
-   is made of. `T` is a template type parameter and `t` a parameter of the
-   requires-expression with a *plain* type (below). The type is no class
-   (arithmetic, pointer, member pointer, array, function, `nullptr_t`, or an
-   enumeration that is neither formed from a template nor declared inside
-   one: in `Te<A>::En` g++ can choose another `Te<A>`), or a class that is
-   complete, no closure type and neither
-   formed from a template nor declared inside one, that has no
-   using-enum-declaration, and whose bases, at any depth, are such classes,
-   named by themselves or by a typedef outside templates. In
-   `struct B : Pick<A>::t` g++ can choose another `Pick<A>`, and so another
-   base.
-2. A comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`, `<=>`) that is the whole
-   expression of the requirement, of an arithmetic or `_Complex` operand with
-   a pointer, a member pointer, a `nullptr_t`, an array or a function, in
-   either order. Both operands are parameters of the requires-expression with
-   a plain type. A literal or `T()` is no such operand: g++ takes `T()` for a
-   null pointer constant.
-
-A type is *plain* when it is written from a template type parameter or a
-built-in type with nothing but cv, `&`, `&&` and `*` around it. A typedef
-outside templates is looked through, and an alias template outside templates
-that has one parameter and names it in a plain form. So are `remove_reference`,
-`remove_const`, `remove_volatile`, `remove_cv` and `remove_cvref`, as `::type`,
-as `_t` and as the compiler's builtin, when the class template is declared in
-namespace `std`: the standard gives their specializations, and a program may
-not add one. `<concepts>` writes `const remove_reference_t<T>&`.
-
-Not on the list, among others: a call without a viable function, an ambiguous
-one and one of a deleted function, an operator with an operand of class or
-enumeration type, a nested requirement or a return constraint that is not
-satisfied, `sizeof` and `alignof` of a formed type, casts, `new`,
-initialization, and a name behind two steps (`t->n`, `t.B::n`, `T::U::n`).
-
-What stands behind the failure must depend on a template parameter, as it is
-written and in all its parts. Every compiler instantiates `Inj<int>` in
-`requires { T::nope; sizeof(Inj<int>); }` at the definition, whatever `T::nope`
-gives later. When one part behind the failed requirement does not depend on a
-parameter, or is not known to, no place behind it has the word. The list is
-closed here too:
-
-- Every expression and subexpression is instantiation-dependent or an integer,
-  character or boolean literal, and none is a fold or a lambda. The type of a
-  type requirement is dependent, and an expression with a return constraint is
-  type-dependent.
-- Every name on record is dependent; or a template parameter; or a parameter
-  of the requires-expression with a dependent type; or a namespace, a
-  compiler builtin, or a class template, a variable template or a concept with
-  a template parameter written in its own argument list; or the function a
-  dependent expression calls; or the concept behind the `->` of a
-  type-dependent expression. An alias template is none of these: it can drop
-  its argument (`template <class T> using D = Inj<int>;`), or take one from a
-  default. Neither is a class, a typedef or a variable.
-
-- *Never the rest of the failing requirement*: another operand of its
-  expression, its return type or the `noexcept` behind it. Those places are
-  `unknown`: in `requires { T::nope + hit(t); }` g++ goes on to `hit`, and in
-  `requires { { T::nope } -> Is<decltype(hit(t))>; }` clang does. When, in a
-  failure of the list, such a rest depends on a parameter and has no name of
-  its own, it is a place of its own (`unknown`) beside the later
-  requirements. A requirement behind whose failure nothing is left
-  (`T::nope;`) has no such place.
-- A requires-expression inside the failing requirement gives the word by its
-  own stop: in `requires { requires requires { T::nope; hit(t); }; t.b; }`
-  `hit` has it, and `b`, behind a nested requirement that is not satisfied, is
-  `unknown`. A place has one word, that of the inner stop.
-- Only in the key of a constraint, and only when the requires-expression was
-  checked once under that key. These places are `unknown`: a requires-expression
-  in a lambda, in a pack expansion, or left dependent by an earlier
-  substitution; one whose earlier requirement is still dependent; one with a
-  failed parameter; the constraints of a friend or of a member of a templated
-  class.
-- Places are compared by their position. So all are `unknown` when a macro
-  writes a name on record or a brace of the requires-expression, and when the
-  names of the constraint, the braces and the requirements do not all stand in
-  one file. Other text from a macro (`T::nope + ONE; hit(t);`) changes nothing.
 
 **`rest-of-declaration`** says that g++ 13, 14 and 16.1 and clang 19 and 22
 stop at the failure and leave the place alone, as kiln does. It is given

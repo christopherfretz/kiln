@@ -51,18 +51,7 @@ pub enum SkipReason {
     DiscardedInLambda = 8,
     /// The rest of the expression that failed. Reserved.
     RestOfExpression = 9,
-    /// A requirement of a requires-expression behind one at which every
-    /// supported compiler stops. A closed list (spec/ast.md §18.14.15): a
-    /// name that is not found in a type that is no class or in an ordinary
-    /// class, and a comparison of a number with a pointer whose operands are
-    /// parameters of the requires-expression. The types of both are written
-    /// from a template parameter or a built-in type with only cv, `&`, `&&`
-    /// and `*` around it,
-    /// or by `std::remove_reference`, `remove_const`, `remove_volatile`,
-    /// `remove_cv` or `remove_cvref` (the standard gives their
-    /// specializations, and a program may not add any). Any other failure
-    /// gives [`Self::Unknown`], and so does a part behind the failure that
-    /// depends on no parameter.
+    /// A later requirement of the requires-expression. Reserved.
     LaterRequirement = 10,
     /// The rest of a candidate's trial. Reserved.
     RestOfTrial = 11,
