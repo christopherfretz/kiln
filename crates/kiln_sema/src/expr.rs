@@ -2111,6 +2111,21 @@ impl Sema<'_, '_> {
         ) {
             return None;
         }
+        if self.ast.exprs.elided_list_element(x).is_some() {
+            // `T{y}` that is `y` itself: clang asks its `InitListExpr`,
+            // which only knows the class (WP-6087).
+            let class = self.ast.types.as_record(self.ast.exprs.get(x).ty())?;
+            let attr = *self.ast.attrs.get(self.find_attr(class, AttrKind::NODISCARD)?);
+            let text = ExprId::from_raw(attr.a).and_then(|m| self.string_msg(m));
+            let name = format!("'{}'", self.nodiscard_shown(&attr));
+            return Some(if self.clang_compat >= 22 {
+                self.unused_type_warning("0", class, name, text, loc)
+            } else if let Some(text) = text {
+                (DiagId::sema_unused_result_msg, loc, vec![name, text])
+            } else {
+                (DiagId::sema_unused_result, loc, vec![name])
+            });
+        }
         let inner = self.ignore_imp_casts(self.ast.exprs.operand(x));
         match self.ast.exprs.get(inner).kind() {
             ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr | ExprKind::CXXMemberCallExpr => {
@@ -2175,7 +2190,8 @@ impl Sema<'_, '_> {
     }
 
     pub(crate) fn find_attr(&self, d: DeclId, kind: AttrKind) -> Option<AttrId> {
-        let mut cur = Some(d);
+        let own = self.ast.class_keeps_own_attrs(d);
+        let mut cur = Some(if own { self.ast.definition(d).unwrap_or(d) } else { d });
         let mut n = 0;
         while let Some(x) = cur {
             if let Some(a) = self
@@ -2187,7 +2203,7 @@ impl Sema<'_, '_> {
                 return Some(a);
             }
             n += 1;
-            if n > 4096 {
+            if own || n > 4096 {
                 break;
             }
             cur = self.ast.prev(x);
@@ -3408,6 +3424,9 @@ impl Sema<'_, '_> {
                 let kind = self.odr_name_kind();
                 self.note_odr_pattern(d, at, kind);
             }
+            if self.unevaluated == 0 && self.deferring_template_id_use.is_none() {
+                self.note_use_in_template_head(d, at);
+            }
             self.exc_spec_needed(d, at);
             if let Some(ule) = self.deferring_template_id_use {
                 if self.unevaluated == 0 && self.in_template() {
@@ -4507,7 +4526,7 @@ impl Sema<'_, '_> {
             return self.recover_err(&[e], loc);
         }
         if self.ast.types.is_pointer(t) {
-            if !self.check_pointer_arith(t, loc) {
+            if !self.completing_at(loc, |s| s.check_pointer_arith(t, loc)) {
                 return self.recover_err(&[e], loc);
             }
         } else if self.ast.types.as_complex(t).is_some() {
@@ -6548,7 +6567,7 @@ impl Sema<'_, '_> {
         }
         let t2 = conv::decay(self, t);
         let f2 = conv::decay(self, f);
-        if let Some((t3, f3, ty)) = self.composite_pointer(t2, f2) {
+        if let Some((t3, f3, ty)) = self.completing_at(loc, |s| s.composite_pointer(t2, f2)) {
             return self.builder().conditional(c2, t3, f3, ty, loc);
         }
         // [expr.cond]/7.2 (P2996): two `std::meta::info` arms.
@@ -6908,7 +6927,7 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_c_subscript_void_pointer, loc);
             return self.builder().subscript(b, i, elem, loc);
         }
-        if !self.require_complete(elem, loc) {
+        if !self.completing_at(loc, |s| s.require_complete(elem, loc)) {
             // clang `err_subscript_incomplete_or_sizeless_type`.
             let msg = self.diag(DiagId::sema_subscript_incomplete_type, loc).arg(self.ty_arg(elem));
             self.emit(self.incomplete_note(msg, elem));
@@ -7242,7 +7261,11 @@ impl Sema<'_, '_> {
             && let Some(id) = self.ast.decls.builtin_id(b)
             && kiln_ast::decl::builtin::is_custom(id)
         {
-            return self.builtin_custom_call(callee, b, id, args, &braced, loc, rparen);
+            // The row is the name's, also under parentheses.
+            let place = self.expr_row_performer(self.ignore_parens(callee));
+            return self.with_selection_place(place, |s| {
+                s.builtin_custom_call(callee, b, id, args, &braced, loc, rparen)
+            });
         }
         // A member function named by a member access with no overload set
         // to resolve (`x.f()`): a placeholder return type is deduced first,
@@ -8890,6 +8913,14 @@ impl Sema<'_, '_> {
         if kind == TraitKind::SizeOf {
             self.warn_sizeof_array_decay(e);
             self.capture_vla_operand(e, ty);
+            // An operand of variably modified type is evaluated (a GNU
+            // extension; clang's `TransformToPotentiallyEvaluated`).
+            let flags = self.ast.types.qflags(ty);
+            if self.unevaluated == 0
+                && flags.contains(kiln_ast::types::TypeFlags::VARIABLY_MODIFIED)
+            {
+                self.mark_operand_evaluated(e);
+            }
         }
         let st = self.size_type();
         self.builder().trait_of_expr(kind, e, st, loc)
@@ -9194,7 +9225,13 @@ impl Sema<'_, '_> {
         if !self.misaligned.is_empty() && style != CastStyle::Dynamic {
             self.discard_misaligned_member_address(ty, e);
         }
-        let r = self.build_explicit_cast(style, ty, e, loc, rparen);
+        let r = if matches!(style, CastStyle::CStyle | CastStyle::Functional)
+            && self.expr_is_value_dependent(e)
+        {
+            self.checking_dependent_cast(|s| s.build_explicit_cast(style, ty, e, loc, rparen))
+        } else {
+            self.build_explicit_cast(style, ty, e, loc, rparen)
+        };
         if !self.is_err_expr(r) && !self.expr_is_type_dependent(r) {
             self.commit_template_id_use(e);
         }

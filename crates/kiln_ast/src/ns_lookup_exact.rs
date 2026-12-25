@@ -764,7 +764,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.view.rename_merges()
     }
 
-    /// Projects an in-place split with a fresh root and directive insertions.
+    /// Projects an in-place split with destination root `new_root` and directive
+    /// insertions. The root is new, or reopens the namespace of that name in the
+    /// enclosing scope.
     /// The caller certifies each opening and insertion boundary in file text.
     ///
     /// # Errors
@@ -783,7 +785,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     }
 
     /// Projects an in-place split partitioned into ordered wrap segments per
-    /// lexical opening, with a fresh destination root and directive insertions.
+    /// lexical opening, with a destination root and directive insertions as in
+    /// [`Self::with_opening_split`].
     /// The caller certifies every cut boundary and insertion boundary in file text.
     ///
     /// # Errors
@@ -1088,6 +1091,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.split.as_ref().is_some_and(|split| {
             split.namespace(self, ns).is_ok_and(|ns| split.is_part(ns, primary))
         })
+    }
+
+    /// The primaries of the namespaces of this unit that the destinations of a
+    /// split projection reopen. Empty in any other view, and where the
+    /// destination root is new.
+    pub fn split_reopened_namespaces(&self) -> impl Iterator<Item = DeclId> + '_ {
+        self.split.iter().flat_map(|split| split.reopened())
     }
 
     /// Returns the unique projected namespace (`NsRef::Real` or `NsRef::New`)

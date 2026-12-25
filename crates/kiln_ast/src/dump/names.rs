@@ -1,7 +1,7 @@
 //! Names, values and value shapes over an [`Ast`]: the [`TypeNames`] and
 //! [`PrintEnv`] implementations the dump prints types and values with.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 
 use kiln_source::symbol::Symbol;
@@ -26,11 +26,18 @@ use crate::types::{
 /// (no stack exhaustion on adversarial input).
 const MAX_DEPTH: u32 = 64;
 
-/// The active function signatures in a substitution-key name.
+/// The scopes of a substitution key whose component is being printed
+/// ([`AstNames::write_key_scope`]).
 #[derive(Debug)]
-pub struct SubstFunctionFrame<'a> {
-    function: DeclId,
+pub struct SubstNameFrame<'a> {
+    decl: DeclId,
     parent: Option<&'a Self>,
+}
+
+impl SubstNameFrame<'_> {
+    fn holds(frame: Option<&Self>, decl: DeclId) -> bool {
+        std::iter::successors(frame, |f| f.parent).any(|f| f.decl == decl)
+    }
 }
 
 /// The [`TypeNames`] and [`PrintEnv`] of an [`Ast`], optionally with the
@@ -90,11 +97,15 @@ pub struct AstNames<'a> {
     pub subst_key_args: bool,
     /// The source and owner ordinals shared by substitution-key names.
     pub subst_names: Option<&'a crate::diag_names::SubstKeyNames>,
-    /// Recursion guard for a signature that contains one of its own types.
-    pub subst_function_frame: Option<&'a SubstFunctionFrame<'a>>,
+    /// Recursion guard for a signature or a template argument list that
+    /// contains an entity declared inside it (a closure).
+    pub subst_name_frame: Option<&'a SubstNameFrame<'a>>,
     /// Print template parameters inside a canonical expression profile
     /// by position while keeping the spellings of other names.
     pub positional_template_parms: bool,
+    /// Print every template parameter by position ([`write_param_position`]):
+    /// text to compare, not to show (spec/ast.md §18.14.13).
+    pub param_positions: bool,
     /// The function-name span recorder (spec/ast.md §24.3): with one,
     /// every declaration name and template argument list is written with
     /// in-band markers. Set only by the function-name funnel.
@@ -128,6 +139,10 @@ pub struct AstNames<'a> {
     /// under an `Nns::Type` with `template_kw` ([`TypeNames::dedup_nns_template_kw`],
     /// WP-4875).
     pub dedup_nns_template_kw: bool,
+    /// Set when the name has a part that another entity's can share: the
+    /// placeholder of an expression ([`Self::placeholder`]) or the ordinal
+    /// of a closure ([`Self::subst_closure_ordinal`]).
+    pub shared_part: Option<&'a Cell<bool>>,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -152,8 +167,9 @@ impl<'a> AstNames<'a> {
             key: false,
             subst_key_args: false,
             subst_names: None,
-            subst_function_frame: None,
+            subst_name_frame: None,
             positional_template_parms: false,
+            param_positions: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -161,6 +177,7 @@ impl<'a> AstNames<'a> {
             pos_observer: None,
             unnamed_locs: None,
             dedup_nns_template_kw: false,
+            shared_part: None,
         }
     }
 
@@ -179,8 +196,9 @@ impl<'a> AstNames<'a> {
             key: false,
             subst_key_args: false,
             subst_names: None,
-            subst_function_frame: None,
+            subst_name_frame: None,
             positional_template_parms: false,
+            param_positions: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -188,6 +206,7 @@ impl<'a> AstNames<'a> {
             pos_observer: None,
             unnamed_locs: None,
             dedup_nns_template_kw: false,
+            shared_part: None,
         }
     }
 
@@ -546,6 +565,15 @@ impl<'a> AstNames<'a> {
     /// their converted arguments, closures by location, and functions as
     /// `f<args>(params) quals`; linkage specifications, export blocks and
     /// unscoped enumerations are transparent.
+    ///
+    /// A closure's scope is the declaration it is written in
+    /// ([expr.prim.lambda.closure]/2), so what a component prints (template
+    /// arguments, a parameter's type, a signature) can hold a closure whose
+    /// scope is that component again. In a substitution key every component
+    /// is therefore printed under a [`SubstNameFrame`] of its declaration,
+    /// and one already being printed prints a marker. A name leads to an
+    /// enclosing declaration only through this function, so no key's name
+    /// is endless.
     fn write_key_scope(&self, ctx: Option<DeclId>, depth: u32, out: &mut String) {
         let Some(c) = ctx else { return };
         if depth > MAX_DEPTH {
@@ -559,6 +587,42 @@ impl<'a> AstNames<'a> {
         }
         let parent = self.key_context(c);
         self.write_key_scope(parent, depth + 1, out);
+        if !self.subst_key_args || kind.is_function() || kind == DeclKind::FunctionTemplate {
+            // [`Self::write_key_function`] has its own frame.
+            return self.write_key_scope_component(c, parent, out);
+        }
+        let decl = self.ast.first(c);
+        if SubstNameFrame::holds(self.subst_name_frame, decl) {
+            return self.write_enclosing_key_scope(c, out);
+        }
+        let frame = SubstNameFrame { decl, parent: self.subst_name_frame };
+        let names = AstNames { subst_name_frame: Some(&frame), ..*self };
+        names.write_key_scope_component(c, parent, out);
+    }
+
+    /// A scope of a key inside its own component: what the component
+    /// prints beside its name is left out, with a marker.
+    fn write_enclosing_key_scope(&self, c: DeclId, out: &mut String) {
+        let ast = self.ast;
+        match ast.decls.get(c).kind() {
+            DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm
+            | DeclKind::ParmVar => out.push_str("(enclosing parameter)::"),
+            _ => {
+                self.write_key_component(c, out);
+                if ast.spec_info(c).is_some() || ast.partial_spec_info(c).is_some() {
+                    out.push_str("<(enclosing arguments)>");
+                }
+                out.push_str("::");
+            }
+        }
+    }
+
+    /// The component of [`Self::write_key_scope`] that scope `c` prints.
+    fn write_key_scope_component(&self, c: DeclId, parent: Option<DeclId>, out: &mut String) {
+        let n = self.ast.decls.get(c);
+        let kind = n.kind();
         match kind {
             DeclKind::Enum if self.ast.is_transparent(c) => {}
             k if k.is_function() || (self.subst_key_args && k == DeclKind::FunctionTemplate) => {
@@ -633,15 +697,7 @@ impl<'a> AstNames<'a> {
     /// A template parameter's declaration context is the scope where its
     /// head was parsed. The template supplies its distinct owning scope.
     fn subst_template_parameter_owner(&self, parm: DeclId) -> Option<DeclId> {
-        let ast = self.ast;
-        (0..)
-            .map_while(|i| ast.templates.info(i))
-            .find(|t| {
-                ast.lists
-                    .iter::<DeclId>(ast.templates.param_list(t.params).params)
-                    .any(|p| p == parm)
-            })
-            .map(|t| t.decl)
+        self.ast.template_of_parameter(parm)
     }
 
     fn write_key_function_head(&self, c: DeclId, out: &mut String) {
@@ -662,17 +718,13 @@ impl<'a> AstNames<'a> {
         }
         let ast = self.ast;
         let c = ast.first(c);
-        let mut parent = self.subst_function_frame;
-        while let Some(frame) = parent {
-            if frame.function == c {
-                out.push_str("(enclosing function)");
-                return;
-            }
-            parent = frame.parent;
+        if SubstNameFrame::holds(self.subst_name_frame, c) {
+            out.push_str("(enclosing function)");
+            return;
         }
-        let frame = SubstFunctionFrame { function: c, parent: self.subst_function_frame };
+        let frame = SubstNameFrame { decl: c, parent: self.subst_name_frame };
         let names = AstNames {
-            subst_function_frame: Some(&frame),
+            subst_name_frame: Some(&frame),
             expr_types: PrintOptions::CANONICAL,
             ..*self
         };
@@ -832,6 +884,9 @@ impl<'a> AstNames<'a> {
     /// append nothing.
     pub fn write_name(&self, d: DeclId, out: &mut String) {
         let n = self.ast.decls.get(d);
+        if self.param_positions && write_param_position(self.ast, d, out) {
+            return;
+        }
         if self.subst_key_args {
             if n.kind() == DeclKind::ParmVar {
                 self.write_key_param_position(d, out);
@@ -1437,6 +1492,9 @@ impl<'a> AstNames<'a> {
         ) {
             return None;
         }
+        // Two signatures that differ only in a lambda-expression, and a
+        // repeated attempt, have closures with one ordinal.
+        self.note_shared_part();
         if let Some(names) = self.subst_names {
             return Some(names.lambda_ordinal(lambda));
         }
@@ -1961,8 +2019,7 @@ impl<'a> AstNames<'a> {
     )]
     fn expr(&self, e: ExprId, depth: u32, out: &mut String) {
         if depth > MAX_DEPTH {
-            out.push_str("...");
-            return;
+            return self.placeholder(out);
         }
         let ast = self.ast;
         let exprs = &ast.exprs;
@@ -2347,14 +2404,16 @@ impl<'a> AstNames<'a> {
             ExprKind::CXXFunctionalCastExpr => {
                 write_type(&ast.types, self, n.ty(), self.expr_types, out);
                 let sub = exprs.operand(e);
-                let braced = exprs.get(sub).kind() == ExprKind::InitListExpr;
-                if !braced {
-                    out.push('(');
-                }
+                let (open, close) = if exprs.get(sub).kind() == ExprKind::InitListExpr {
+                    ("", "")
+                } else if exprs.elided_list_element(e).is_some() {
+                    ("{", "}")
+                } else {
+                    ("(", ")")
+                };
+                out.push_str(open);
                 self.expr(sub, d, out);
-                if !braced {
-                    out.push(')');
-                }
+                out.push_str(close);
             }
             k @ (ExprKind::CXXStaticCastExpr
             | ExprKind::CXXConstCastExpr
@@ -2557,10 +2616,7 @@ impl<'a> AstNames<'a> {
             }
             // clang's `VisitRequiresExpr`.
             ExprKind::RequiresExpr => {
-                let Some(rq) = ast.requires_of(e) else {
-                    out.push_str("...");
-                    return;
-                };
+                let Some(rq) = ast.requires_of(e) else { return self.placeholder(out) };
                 out.push_str("requires ");
                 let mut parms = ast.lists.iter::<DeclId>(rq.params).peekable();
                 if parms.peek().is_some() {
@@ -2760,7 +2816,21 @@ impl<'a> AstNames<'a> {
                 });
                 self.expr(exprs.delete_operand(e), d, out);
             }
-            _ => out.push_str("..."),
+            _ => self.placeholder(out),
+        }
+    }
+
+    /// `...` for an expression this printer cannot print, unlike the one of
+    /// a pack expansion or a variadic parameter list, which is part of the
+    /// expression or the type.
+    fn placeholder(&self, out: &mut String) {
+        self.note_shared_part();
+        out.push_str("...");
+    }
+
+    fn note_shared_part(&self) {
+        if let Some(shared) = self.shared_part {
+            shared.set(true);
         }
     }
 
@@ -2831,8 +2901,7 @@ impl AstNames<'_> {
         let Some(concept) =
             DeclId::from_raw(x.a()).filter(|_| x.kind() == ExprKind::ConceptSpecializationExpr)
         else {
-            out.push_str("...");
-            return;
+            return self.placeholder(out);
         };
         self.write_name(concept, out);
         let Some(args) = crate::ids::ArgListId::from_raw(x.b()) else { return };
@@ -2975,6 +3044,9 @@ impl TypeNames for AstNames<'_> {
     }
 
     fn invented_parm(&self, decl: DeclId) -> Option<Option<(DeclId, crate::ids::ArgListId)>> {
+        if self.param_positions {
+            return None;
+        }
         self.invented_parm_of(decl)
     }
 
@@ -3102,7 +3174,14 @@ impl TypeNames for AstNames<'_> {
         out.push_str(self.ast.symbols().as_str(sym));
     }
 
+    fn param_positions(&self) -> bool {
+        self.param_positions
+    }
+
     fn write_template_param(&self, associated: DeclId, index: u32, out: &mut String) {
+        if self.param_positions && write_replaced_param_position(self.ast, associated, index, out) {
+            return;
+        }
         if self.spans.is_none() {
             return self.ast.write_replaced_param(associated, index, out);
         }
@@ -3441,6 +3520,49 @@ impl PrintEnv for Ast {
 /// True if `f` is a decl that carries `DeclFlags::IMPLICIT`.
 pub(super) fn is_implicit(ast: &Ast, d: DeclId) -> bool {
     ast.decls.get(d).has(DeclFlags::IMPLICIT)
+}
+
+/// Writes template parameter `d` by position (spec/ast.md §18.14.13): its
+/// kind, depth, index and pack-ness, a constant parameter also its canonical
+/// type, then its declaration; a template template parameter also its own
+/// list in the same way. False for any other declaration, which has no
+/// position and keeps its name.
+pub(crate) fn write_param_position(ast: &Ast, d: DeclId, out: &mut String) -> bool {
+    let Some(p) = ast.template_parm(d) else { return false };
+    let n = ast.decls.get(d);
+    let kind = match n.kind() {
+        DeclKind::NonTypeTemplateParm => 'N',
+        DeclKind::TemplateTemplateParm => 'X',
+        _ => 'T',
+    };
+    let ty = n.ty().filter(|_| kind == 'N').map(|q| ast.types.canonical(q));
+    let at = (kind, u32::from(p.depth), u32::from(p.index), p.pack);
+    crate::types::write_parm_position(at, ty, Some(d), out);
+    if kind == 'X' {
+        out.push('{');
+        if let Some(l) = p.params {
+            let l = *ast.templates.param_list(l);
+            for q in ast.lists.iter::<DeclId>(l.params) {
+                write_param_position(ast, q, out);
+                out.push(',');
+            }
+        }
+        out.push('}');
+    }
+    true
+}
+
+/// [`write_param_position`] of parameter `index` of template `associated`.
+pub(crate) fn write_replaced_param_position(
+    ast: &Ast,
+    associated: DeclId,
+    index: u32,
+    out: &mut String,
+) -> bool {
+    ast.template_info(associated)
+        .map(|i| *ast.templates.param_list(i.params))
+        .and_then(|l| ast.lists.iter::<DeclId>(l.params).nth(index as usize))
+        .is_some_and(|p| write_param_position(ast, p, out))
 }
 
 #[cfg(test)]

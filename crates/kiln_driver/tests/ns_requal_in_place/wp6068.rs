@@ -8,9 +8,11 @@ use std::fmt::Write as _;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{QualLink, REF_BUILTIN};
 use kiln_driver::{
-    MemberDeclaratorForm, rename_rule_plan, respell_admissible, respell_admissible_projected,
-    respell_member_declarator_admissible, respell_member_declarator_in_place,
-    respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
+    MemberDeclaratorForm, OpeningWrapSegment, PlacementOptions, SplitDirectivePair,
+    SplitDirectiveRespelling, SplitGuardedImport, SplitSide, rename_rule_plan, respell_admissible,
+    respell_admissible_projected, respell_member_declarator_admissible,
+    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
+    respell_namespace_declarator_in_place,
 };
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
@@ -647,4 +649,348 @@ fn a_child_that_merges_through_an_inline_namespace_refuses_only_its_names() {
             );
         }
     }
+}
+
+/// `text` as one file, with `legacy` renamed to `acme`.
+fn single(text: &str) -> Program {
+    Program {
+        files: [("main.cpp".to_owned(), text.to_owned())].into(),
+        rule: ("legacy".into(), "acme".into()),
+        units: vec![("main.cpp".into(), Vec::new())],
+    }
+}
+
+/// The names of `text` that do not keep their meaning, at both levels.
+fn assert_answers(text: &str, expected: &[&str]) {
+    for (compat, std) in BOTH_LEVELS {
+        let out = run_unit(&single(text), 0, compat, std);
+        assert_eq!(out.answers, expected, "{compat}\n{text}\n{}", out.log);
+    }
+}
+
+fn parsed(text: &str, check: impl Fn(&FrontEnd<'_, '_>) + Send + Sync) {
+    let sources = Sources::new("", text);
+    for (compat, std) in BOTH_LEVELS {
+        sources.check_with_args(compat, &[std], &check);
+    }
+}
+
+/// The location of `name` in the first `context` of `text`.
+fn at(text: &str, context: &str, name: &str) -> u32 {
+    let start = text.find(context).unwrap_or_else(|| panic!("no {context:?}"));
+    u32::try_from(start + context.find(name).unwrap()).unwrap()
+}
+
+fn row_at(
+    fe: &FrontEnd<'_, '_>,
+    text: &str,
+    (context, name): (&str, &str),
+    role: RefRole,
+) -> WrittenRefId {
+    let want = Some((fe.main_file.unwrap(), at(text, context, name)));
+    fe.ast
+        .written_refs
+        .iter()
+        .find_map(|(id, r)| (r.role == role && fe.sm.offset_of(r.range.lo) == want).then_some(id))
+        .unwrap_or_else(|| panic!("no {role:?} row {name:?} in {context:?}"))
+}
+
+fn decl_at(fe: &FrontEnd<'_, '_>, text: &str, (context, name): (&str, &str)) -> DeclId {
+    let want = Some((fe.main_file.unwrap(), at(text, context, name)));
+    let decls = &fe.ast.decls;
+    decls
+        .ids()
+        .find(|&d| fe.sm.offset_of(decls.get(d).loc()) == want)
+        .unwrap_or_else(|| panic!("no declaration {name:?} in {context:?}"))
+}
+
+/// Whether `row` keeps its meaning as written.
+fn as_written(
+    fe: &FrontEnd<'_, '_>,
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+) -> Result<(), RequalReason> {
+    respell_admissible(session, row, 0, NsRef::Real(fe.ast.tu), false).map(|_| ())
+}
+
+/// The openings of `legacy`, in the order of the text.
+fn openings(fe: &FrontEnd<'_, '_>) -> Vec<DeclId> {
+    let legacy = fe.ast.symbols().intern("legacy");
+    fe.ast
+        .namespace_defs()
+        .filter(|n| fe.ast.decls.get(n.decl).name().as_ident() == Some(legacy))
+        .map(|n| n.decl)
+        .collect()
+}
+
+/// The session that renames `openings` to `acme` and leaves the others.
+fn renamed<'a>(fe: &'a FrontEnd<'a, '_>, openings: &[DeclId]) -> RequalSession<'a, 'static> {
+    let acme = fe.ast.symbols().intern("acme");
+    let pp = fe.pp.record().unwrap();
+    RequalSession::with_retained_openings(fe.ast, fe.sm, pp, openings, acme, &[]).unwrap()
+}
+
+/// `namespace D {` in the renamed text reopens `acme::i::D`
+/// ([namespace.def.general]/2): `S` as written would find `acme::i::D::S`.
+#[test]
+fn a_lookup_in_a_child_that_merges_through_an_inline_namespace_has_no_answer() {
+    assert_answers(
+        "namespace acme { inline namespace i { namespace D { struct S { int v = 1; }; } } }\n\
+         struct S { int v = 7; };\n\
+         namespace legacy { namespace D { inline int k() { return S{}.v; } } }\n\
+         int main() { return legacy::D::k(); }\n",
+        &["S -> ::", "legacy::D::k refused QualifierUnstable"],
+    );
+}
+
+/// The same one level further down: `g(1)` as written would select
+/// `acme::v1::D::E::g(int)`.
+#[test]
+fn a_lookup_below_a_child_that_merges_through_an_inline_namespace_has_no_answer() {
+    assert_answers(
+        "namespace acme { inline namespace v1 { namespace D { namespace E {\n\
+         inline int g(int) { return 1; } } } } }\n\
+         namespace legacy { namespace D { namespace E {\n\
+         inline int g(long) { return 7; } inline int f() { return g(1); } } } }\n\
+         int main() { return legacy::D::E::f(); }\n",
+        &["g refused QualifierUnstable", "legacy::D::E::f refused QualifierUnstable"],
+    );
+}
+
+/// The two halves of an inline namespace must agree about `abi_tag`: the tag
+/// would otherwise reach the members of the other half.
+#[test]
+fn an_abi_tag_on_one_half_of_an_inline_namespace_refuses_the_names_of_its_parent() {
+    const TAG: &str = "__attribute__((abi_tag(\"x\"))) ";
+    for (acme, legacy, expected) in [
+        ("", "", "legacy::g -> acme::v1::"),
+        (TAG, TAG, "legacy::g -> acme::v1::"),
+        ("", TAG, "legacy::g refused NoEvidence"),
+        (TAG, "", "legacy::g refused NoEvidence"),
+    ] {
+        assert_answers(
+            &format!(
+                "namespace acme {{ inline namespace {acme}v1 {{ int z(); }} }}\n\
+                 namespace legacy {{ inline namespace {legacy}v1 {{ inline int g() {{ return 7; }} }} }}\n\
+                 int main() {{ return legacy::g(); }}\n"
+            ),
+            &[expected],
+        );
+    }
+}
+
+/// `acme` is declared where the dependency opens it, before the renamed text.
+#[test]
+fn a_name_through_the_reopened_namespace_is_read_before_the_renamed_text() {
+    assert_answers(
+        "namespace acme { inline int z() { return 3; } }\n\
+         inline int u() { return acme::z(); }\n\
+         namespace legacy { inline int f() { return 1; } }\n\
+         int main() { return legacy::f() + u(); }\n",
+        &["legacy::f -> acme::"],
+    );
+}
+
+/// Both directives nominate the one namespace.
+#[test]
+fn a_directive_that_names_the_reopened_namespace_stays() {
+    assert_answers(
+        "namespace acme { inline int z() { return 3; } }\n\
+         namespace legacy { inline int f() { return 1; } }\n\
+         using namespace acme; using namespace legacy;\n\
+         int main() { return f() + z(); }\n",
+        &["legacy -> acme"],
+    );
+}
+
+/// The rename of one of two openings: `acme::yaml` is the namespace that the
+/// alias named before, with the renamed `yaml` in it.
+#[test]
+fn an_alias_through_the_reopened_namespace_stays() {
+    let text = "namespace acme { namespace yaml { } using namespace yaml; }\n\
+        namespace legacy { namespace yaml { struct Y; } } namespace legacy { inline int f() { return 3; } }\n\
+        namespace m = acme::yaml; using namespace m;\n\
+        int main() { return legacy::f(); }\n";
+    parsed(text, |fe| {
+        let all = openings(fe);
+        for part in [&all[..], &all[..1], &all[1..]] {
+            let session = renamed(fe, part);
+            for (what, role) in [("acme", RefRole::Nns), ("yaml", RefRole::NamespaceAlias)] {
+                let row = row_at(fe, text, ("acme::yaml;", what), role);
+                assert_eq!(as_written(fe, &session, row), Ok(()), "{what} {}", part.len());
+            }
+        }
+    });
+}
+
+/// The projected owners of the declarations of `members`, each a name and the
+/// text around it, where every opening of `legacy` in `text` moves.
+fn assert_owners(text: &str, members: &[(&str, &str)], expected: NsRef) {
+    parsed(text, |fe| {
+        let session = renamed(fe, &openings(fe));
+        for &member in members {
+            let owner = session.projected_owner(decl_at(fe, text, member));
+            assert_eq!(owner, Ok(expected), "{member:?}");
+        }
+    });
+}
+
+/// A member of `acme` belongs to the one projected namespace.
+#[test]
+fn a_member_of_the_reopened_namespace_has_the_owner_of_the_renamed_ones() {
+    assert_owners(
+        "namespace acme { int z(); }\nnamespace legacy { int f(); }\nint main() { }\n",
+        &[("f()", "f"), ("z()", "z")],
+        NsRef::New(0),
+    );
+}
+
+/// So does a specialization of a template of `acme`.
+#[test]
+fn a_specialization_in_the_reopened_namespace_has_the_owner_of_its_template() {
+    assert_owners(
+        "namespace acme { template<class T> int ft(T) { return 1; }\n\
+         template<> inline int ft<int>(int) { return 2; } }\n\
+         namespace legacy { inline int f() { return acme::ft(1); } }\n\
+         int main() { return legacy::f(); }\n",
+        &[("ft(T)", "ft"), ("ft<int>(int)", "ft")],
+        NsRef::New(0),
+    );
+}
+
+/// The unnamed namespaces of the two are one as well.
+#[test]
+fn the_unnamed_namespaces_of_the_two_halves_are_one() {
+    assert_owners(
+        "namespace acme { namespace { int a; } }\nnamespace legacy { namespace { int b; } }\n\
+         int main() { }\n",
+        &[("a;", "a"), ("b;", "b")],
+        NsRef::New(1),
+    );
+}
+
+/// `RequalSession::projected_namespace` gives one identity for both halves.
+#[test]
+fn the_reopened_namespace_has_the_identity_of_the_renamed_one() {
+    let text = "namespace acme { int z(); }\nnamespace legacy { int f(); }\nint main() { }\n";
+    parsed(text, |fe| {
+        let session = renamed(fe, &openings(fe));
+        let acme = fe.ast.enclosing_namespace_by_ctx(decl_at(fe, text, ("z()", "z")));
+        for target in [NsRef::Real(acme), NsRef::New(0)] {
+            let namespace = session.projected_namespace(target).unwrap();
+            assert_eq!(namespace.namespace, NsRef::New(0), "{target:?}");
+        }
+    });
+}
+
+/// It is inline there if either half is.
+#[test]
+fn a_joined_namespace_is_inline_if_either_half_is() {
+    for (acme, legacy) in [("inline ", ""), ("", "inline "), ("inline ", "inline "), ("", "")] {
+        let text = format!(
+            "namespace acme {{ {acme}namespace v1 {{ int z(); }} }}\n\
+             namespace legacy {{ {legacy}namespace v1 {{ int g(); }} }}\nint main() {{ }}\n"
+        );
+        parsed(&text, |fe| {
+            let session = renamed(fe, &openings(fe));
+            let v1 = session.projected_owner(decl_at(fe, &text, ("g()", "g"))).unwrap();
+            let v1 = session.projected_namespace(v1).unwrap();
+            assert_eq!(v1.inline, !(acme.is_empty() && legacy.is_empty()), "{text}");
+        });
+    }
+}
+
+/// A client may respell a directive that names the reopened namespace.
+#[test]
+fn a_directive_that_names_the_reopened_namespace_can_be_respelled() {
+    let text = "namespace acme { inline int z() { return 3; } }\n\
+        namespace legacy { inline int f() { return 1; } }\n\
+        using namespace acme;\n\
+        int main() { return z(); }\n";
+    parsed(text, |fe| {
+        let acme = [fe.ast.symbols().intern("acme")];
+        let row = row_at(fe, text, ("using namespace acme", "acme"), RefRole::UsingDirective);
+        let directive = fe.ast.written_refs.get(row).enclosing.unwrap();
+        let openings = openings(fe);
+        let session = RequalSession::with_respelled_split_segments(
+            fe.ast,
+            fe.sm,
+            fe.pp.record().unwrap(),
+            (&openings, &[segment(openings[0], SplitSide::Moved)]),
+            acme[0],
+            &[],
+            &[SplitDirectiveRespelling { directive, written: &acme, rooted: true, target: &acme }],
+            &PlacementOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(session.respelled_directives(), [row]);
+        let z = row_at(fe, text, ("return z()", "z"), RefRole::Expr);
+        assert_eq!(as_written(fe, &session, z), Ok(()));
+    });
+}
+
+fn segment(opening: DeclId, side: SplitSide) -> OpeningWrapSegment {
+    OpeningWrapSegment { opening, start: None, end: None, side }
+}
+
+/// A directive pair whose guarded import names the joined namespace: `acme`
+/// followed by `tail`, with `open` and `close` around the members of each half.
+fn assert_guarded_pair(tail: &[&str], (open, close): (&str, &str)) {
+    let path = ["legacy"].iter().chain(tail).copied().collect::<Vec<_>>().join("::");
+    let text = format!(
+        "namespace acme {{ {open}int z();{close} }}\n\
+         namespace legacy {{ {open}inline int f() {{ return 1; }}{close} }}\n\
+         namespace legacy {{ {open}inline int s() {{ return 2; }}{close} }}\n\
+         using namespace {path};\nint after;\n\
+         int main() {{ return f() + s(); }}\n"
+    );
+    parsed(&text, |fe| {
+        let names = |root| {
+            let names = std::iter::once(root).chain(tail.iter().copied());
+            names.map(|n| fe.ast.symbols().intern(n)).collect::<Vec<_>>()
+        };
+        let (retained, target) = (names("legacy"), names("acme"));
+        let last = *tail.last().unwrap_or(&"legacy");
+        let context = format!("using namespace {path}");
+        let row = row_at(fe, &text, (&context, last), RefRole::UsingDirective);
+        let openings = openings(fe);
+        let segments =
+            [segment(openings[0], SplitSide::Moved), segment(openings[1], SplitSide::Retained)];
+        let guard = SplitGuardedImport {
+            at: fe.sm.loc(fe.main_file.unwrap(), at(&text, "int after;", "int")),
+            target: &target,
+            id: 0x6068,
+        };
+        let session = RequalSession::with_split_directive_pairs(
+            fe.ast,
+            fe.sm,
+            fe.pp.record().unwrap(),
+            (&openings, &segments),
+            target[0],
+            &[],
+            &[SplitDirectivePair {
+                retained_directive: fe.ast.written_refs.get(row).enclosing.unwrap(),
+                retained: &retained,
+                guard: Some(guard),
+            }],
+        )
+        .unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+        for name in ["f", "s"] {
+            let row = row_at(fe, &text, ("return f() + s()", name), RefRole::Expr);
+            assert_eq!(as_written(fe, &session, row), Ok(()), "{name}\n{text}");
+        }
+    });
+}
+
+/// The root is found as a member of the unit and as the destination root, but
+/// it is one namespace.
+#[test]
+fn a_guarded_directive_pair_names_the_joined_root() {
+    assert_guarded_pair(&[], ("", ""));
+}
+
+/// Each half of the root declares the child.
+#[test]
+fn a_guarded_directive_pair_names_a_joined_child() {
+    assert_guarded_pair(&["D"], ("namespace D { ", " }"));
 }

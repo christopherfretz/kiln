@@ -30,6 +30,22 @@ mod oracle_retry;
 mod pch_diff;
 pub use pch_diff::{ProducerShapes, SyntheticPchs};
 
+const VERIFY_HELD_VARS: &str = "KILN_VERIFY_HELD_VARS";
+
+/// Switches the held-variable check (spec/ast.md §5.1), whose faults are
+/// errors, on for `cmd`, a kiln++ the harness runs, unless its variable is
+/// `set` in the harness's own environment, which the compiler inherits.
+pub(super) fn verify_held_vars_unless(cmd: &mut Command, set: bool) {
+    if !set {
+        cmd.env(VERIFY_HELD_VARS, "1");
+    }
+}
+
+/// [`verify_held_vars_unless`], as the harness's environment has the variable.
+pub(super) fn verify_held_vars(cmd: &mut Command) {
+    verify_held_vars_unless(cmd, std::env::var_os(VERIFY_HELD_VARS).is_some());
+}
+
 /// Everything a worker needs; shared read-only between threads.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // independent command-line switches
@@ -1618,9 +1634,11 @@ impl Test<'_> {
         })
     }
 
-    /// [`set_kiln_env`] with the toolchain of this run.
+    /// [`set_kiln_env`] with the toolchain of this run, and
+    /// [`verify_held_vars`].
     fn kiln_env(&self, cmd: &mut Command) {
         set_kiln_env(cmd, self.cfg.llvm_dir.as_ref());
+        verify_held_vars(cmd);
     }
 
     /// Verify declarative rows in a written-reference test's source unit, or

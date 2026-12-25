@@ -28,7 +28,8 @@ pub use indep::{SplitOpeningIndependence, SplitWatchedHead, SplitWatchedQuery};
 pub enum SplitSide {
     /// Stays in the original namespace path.
     Retained,
-    /// Moves to the fresh destination namespace path.
+    /// Moves to the destination namespace path, which is new or reopens a
+    /// namespace of the unit.
     Moved,
 }
 
@@ -1742,6 +1743,11 @@ impl OpeningSplit {
             NsRef::Real(_) => None,
             NsRef::New(i) => self.destinations.get(i as usize)?.existing,
         }
+    }
+
+    /// The primaries of the namespaces that the destinations reopen.
+    pub(super) fn reopened(&self) -> impl Iterator<Item = DeclId> + '_ {
+        self.destinations.iter().filter_map(|dest| dest.existing)
     }
 
     /// Whether some destination reopens a namespace of the unit.
