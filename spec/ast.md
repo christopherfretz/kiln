@@ -21653,13 +21653,20 @@ no key when it names nothing.
   classes among them, and the class that a type written there is a member of
   (`typename Tr<X>::type`). A trait that reads functions (`__is_constructible`,
   `__is_convertible` and the like) reads the types in the declarations of all
-  members as well; one that reads the layout (`__is_empty`, `__is_base_of`)
-  does not. A specialization that only stands behind a pointer is not read, and
-  an operand that is a pointer to a class only when another operand is made of
-  a different class: `D *` from `D *` needs no definition. An enumeration, and
-  a form inside of the class, that is not closed in another way (point 1 to 7
-  of the next item; `nullptr` and braces around closed expressions are closed
-  here) counts. This is read from the written definition, not when the class is
+  members as well; one that reads the layout does not. What a reference member
+  refers to counts for every trait except those whose answer cannot depend on
+  it: `__is_empty`, `__is_aggregate`, `__is_final`, `__is_polymorphic`,
+  `__is_standard_layout`, `__is_base_of`, `__builtin_is_virtual_base_of` and
+  `__is_pointer_interconvertible_base_of`, which read the layout, and the
+  traits that only read the form of a type. A trait that is not on this list
+  counts it: with `struct Rf { const Q<X> &m; };` a `template<> struct Q<X> {
+  Q(int); }` changes `__is_constructible(Rf, int)`. A specialization that only
+  stands behind a pointer is not read, and an operand that is a pointer to a
+  class only when another operand is made of a different class: converting
+  `D *` to `D *` needs no definition. An enumeration, and a form inside of the
+  class, that is not closed in another way (point 1 to 7 of the next item;
+  `nullptr` and braces around closed expressions are closed here) counts. This
+  is read from the written definition, not when the class is
   completed, so it does not matter whether another key, a plain question or an
   object completed the class before. The other operations record what they find
   in a base or a member.
@@ -21680,7 +21687,12 @@ no key when it names nothing.
     template parameter (WP-5834). A `sizeof(X<T *>)` in the signature is
     counted, as a value;
   - a class that the definition of another class, a variable or a function body
-    completes (WP-5834);
+    completes (WP-5834). For a trait this is a known error, also where the
+    class stands in the initializer of a variable template or of a static data
+    member, in a default template argument, in a base clause or in the return
+    type of a called function template: the alias `int[var<T> ? 1 : 2]` over
+    `template<class T> constexpr bool var = __is_empty(Q<T>);` is certified,
+    and a specialization of `Q` changes it;
   - a class written outside templates itself, unless the next item counts it.
 
   A key that names the class it completes, instead of counting it, is WP-6486,
