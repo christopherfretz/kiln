@@ -253,6 +253,9 @@ pub(crate) struct Saved {
     /// `a < b` there) is not part of the template, so its immediate
     /// invocations are evaluated ([expr.const]/25).
     dependent_depth: u32,
+    /// The lookups of the calls around the use, whose rows are not made
+    /// yet: the body's calls do not push them out.
+    call_lookups: crate::written_candidates::CallLookups,
 }
 
 impl Sema<'_, '_> {
@@ -343,6 +346,7 @@ impl Sema<'_, '_> {
             pending_tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             access_ctx: self.access_ctx.take(),
             dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
+            call_lookups: std::mem::take(&mut self.written_walk_prov.call_lookups),
         };
         self.ctx = member;
         let fty = self.ast.decls.get(member).ty().unwrap_or(QualType::ERROR);
@@ -375,6 +379,7 @@ impl Sema<'_, '_> {
         self.special.pending_tid_uses.extend(inner);
         self.access_ctx = saved.access_ctx;
         self.ast.templates.dependent_depth = saved.dependent_depth;
+        self.written_walk_prov.call_lookups = saved.call_lookups;
     }
 
     // -- implicit definitions ------------------------------------------------

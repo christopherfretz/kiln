@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod toolchain;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1755,10 +1756,8 @@ fn real_libstdcxx_iterator_and_type_traits() {
                 && (e.message.contains("'iterator'") || e.message.contains("'type_traits'"))
         });
         if missing_header && std::env::var_os("CI").is_none() {
-            eprintln!(
-                "libstdc++ <iterator>/<type_traits> not found on this host ({:?}); skipping",
-                probe_res.first_error
-            );
+            let test = "real_libstdcxx_iterator_and_type_traits";
+            toolchain::missing(toolchain::REQUIRE_GCC, test, "no libstdc++ headers on this host");
             return;
         }
         panic!(

@@ -1516,12 +1516,15 @@ impl Sema<'_, '_> {
     /// `p->[S::]F::~Q` names, looked up as
     /// [`Sema::act_on_member_destructor_q`] looks it up (in `S`, else
     /// where the expression is; the typename-specifier `S::F` for a
-    /// dependent `S`), for the written-reference table (spec/ast.md
-    /// §18.4). `None` when it names no type (diagnosed by the access).
+    /// dependent `S`, or for an `F` that only the `S` of the class of
+    /// `object`, an expression and whether the access is an arrow, can
+    /// have), for the written-reference table (spec/ast.md §18.4). `None`
+    /// when it names no type (diagnosed by the access).
     pub fn pseudo_destructor_first_type(
         &mut self,
         qual: Option<crate::using::Qualifier>,
         fname: kiln_source::symbol::Symbol,
+        object: (ExprId, bool),
     ) -> Option<QualType> {
         if let Some(sq) = qual
             && self.is_dependent_ctx(sq.ctx)
@@ -1533,7 +1536,28 @@ impl Sema<'_, '_> {
             None => self.lookup_name(fname, LookupKind::Ordinary),
         };
         let named = self.type_named_by(&found);
-        self.injected_named(named).map(|(t, _)| t)
+        let ty = self.injected_named(named).map(|(t, _)| t);
+        if ty.is_none()
+            && let Some(sq) = qual
+            && let Some(nns) = self.dtor_dependent_chain(object, sq.nns)
+        {
+            return Some(self.ast.types.dependent_name(TagKeyword::None, nns, fname));
+        }
+        ty
+    }
+
+    /// The qualifier `S` (`nns`) of `x.S::Only::~Only()` as a dependent one,
+    /// if the class of `object` can have an `S` with an `Only`, which the
+    /// `S` found here has not ([`Sema::dtor_qualifier_open`]).
+    fn dtor_dependent_chain(
+        &mut self,
+        object: (ExprId, bool),
+        nns: kiln_ast::NnsId,
+    ) -> Option<kiln_ast::NnsId> {
+        if !self.dtor_qualifier_open(object, nns) {
+            return None;
+        }
+        self.dependent_member_chain(nns)
     }
 
     /// The template-name `name` of `~name<args>` in a pseudo-destructor
@@ -1759,6 +1783,17 @@ impl Sema<'_, '_> {
         // type-name is diagnosed at the definition even on a dependent
         // object (clang's `ActOnPseudoDestructorExpr`; WP-1192).
         if dependent && t1.is_none() {
+            // `x.S::Only::~Only()`: `Only` can be in the object's class's
+            // `S` (see `act_on_nested_name_component`; WP-5792).
+            if let Some(sq) = qual
+                && let Some(nns) = self.dtor_dependent_chain((base, arrow), sq.nns)
+            {
+                let ctx = self.decltype_scope_marker();
+                let qual = Some(crate::using::Qualifier { ctx, nns, loc: sq.loc });
+                let first = (fname, floc, fty);
+                return self
+                    .pseudo_destructor_named(base, qual, first, q, tilde, loc, op_loc, arrow);
+            }
             let text = self.ast.symbols().as_str(fname).to_owned();
             let msg = self
                 .diag(DiagId::sema_pseudo_dtor_not_type, floc)
@@ -1826,8 +1861,63 @@ impl Sema<'_, '_> {
         {
             let _ = self.ast.templates.pseudo_dtor_first.insert(r, (f, floc));
         }
+        // `p->S::F::~Q()`: `S` is looked up in the object's class at
+        // instantiation, as the qualifier of any member is
+        // ([basic.lookup.qual.general]/2-3; WP-5792).
+        if let (Some(sq), Some((f, _))) = (qual, t1)
+            && self.ast.exprs.get(r).kind() == ExprKind::CXXPseudoDestructorExpr
+        {
+            let nns = self.ast.types.nns(kiln_ast::types::Nns::Type {
+                prefix: Some(sq.nns),
+                ty: self.unelaborated(f),
+                template_kw: false,
+            });
+            self.note_dtor_qualifier(r, (base, arrow), nns, sq.loc);
+            self.note_written_loc(crate::templ::written::WrittenKey::Nns(nns), floc);
+            self.note_written_dtor_first_node(r, self.unelaborated(f), floc);
+        }
         self.note_dtor_lookup(r, destroyed, dtor_shadow, dtor_origin);
         r
+    }
+
+    /// Whether `S` (`nns`) of `x.S::F::~Q` on object `base` can name
+    /// something else in the object's class in an instantiation: the class
+    /// is not known yet, or is open ([`Sema::object_class_qualifier_open`]).
+    /// The current instantiation written as a specialization (`A<T *>` in a
+    /// partial specialization, a member class template) is known.
+    fn dtor_qualifier_open(&self, (base, arrow): (ExprId, bool), nns: kiln_ast::NnsId) -> bool {
+        let bt = self.ety(base);
+        if self.plain_object_class(bt, arrow).is_some() {
+            return self.object_class_qualifier_open(bt, arrow, nns);
+        }
+        let t = &self.ast.types;
+        let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) };
+        self.is_dependent_member_object(base, arrow)
+            && obj.is_none_or(|o| self.current_instantiation_record(o).is_none())
+    }
+
+    /// Keeps the qualifier `S::F::` (`nns`, at `at`) of pseudo-destructor
+    /// `r` on object `base`, found where the expression is, if
+    /// [`Sema::dtor_qualifier_open`].
+    fn note_dtor_qualifier(
+        &mut self,
+        r: ExprId,
+        object: (ExprId, bool),
+        nns: kiln_ast::NnsId,
+        at: Loc,
+    ) {
+        if self.ast.types.nns_prefix(nns).is_some() && self.dtor_qualifier_open(object, nns) {
+            let _ = self.ast.templates.expr_nns.insert(r, nns);
+            let _ = self.ast.templates.expr_begin.insert(r, at);
+        }
+    }
+
+    /// `q` without an elaborated-type wrapper (`Q::TZ<int>`: `TZ<int>`).
+    pub(crate) fn unelaborated(&self, q: QualType) -> QualType {
+        match self.ast.types.view(q.ty()) {
+            TypeView::Elaborated { named, .. } => named,
+            _ => q,
+        }
     }
 
     /// `x.N::~Q` on a class object (see [`Sema::act_on_member_destructor_q`]).
@@ -2632,6 +2722,12 @@ impl Sema<'_, '_> {
             // The `.`/`->`, where an instantiation diagnoses the access.
             if op_loc != loc {
                 let _ = self.ast.templates.member_op_loc.insert(e, op_loc);
+            }
+            // `p->S::TT<int>::~TT<int>()` (`F` not an identifier).
+            if let DtorQual::Written(q) = qual
+                && !self.is_dependent_ctx(q.ctx)
+            {
+                self.note_dtor_qualifier(e, (b, arrow), q.nns, q.loc);
             }
             return Some(e);
         }

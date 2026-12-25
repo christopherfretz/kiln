@@ -3711,9 +3711,10 @@ reports a dropped statement, part or declaration lookup.
   the specialization it names, outside unevaluated operands, in
   `InstState::template_arg_uses` keyed by the definition's first
   declaration (`note_template_arg_use`), and each instantiation of that
-  definition marks the recorded functions referenced after its body
-  (`mark_template_arg_uses`), except those in a constexpr `if` branch
-  the substitution discarded (`Substituter::discarded`, [stmt.if]/2).
+  definition marks the recorded functions referenced
+  (`begin_template_arg_uses`, `end_template_arg_uses`), except those in a
+  constexpr `if` branch the substitution discarded
+  (`drop_template_arg_uses`, [stmt.if]/2).
   clang 22 does not instantiate them; GCC 16 does
   (`temp.inst/function-template-argument-instantiated.cpp`). An argument
   in the body of a non-generic lambda (nested or not) is recorded under
@@ -3736,6 +3737,125 @@ reports a dropped statement, part or declaration lookup.
   behaviour (a recorded decision, WP-1603 (1), docs/status/deviations.md
   "Template argument in a member declaration",
   `temp.inst/function-template-argument-member-declaration.cpp`).
+- A variable follows the rule functions have (WP-5674): a reference written in
+  the definition of a templated function or class, a discarded statement, a
+  default argument or a default member initializer does not require its
+  definition ([temp.inst]/12, [stmt.if]/2), so
+  `Sema::note_var_referenced` instantiates only a variable that may be usable
+  in constant expressions there. The use is made again where it counts: by the
+  substitution of the template, which also walks the expressions it shares
+  with the pattern (`reference_shared_decl`); by a call that uses the default
+  argument or a constructor that uses the member initializer
+  (`queue_default_arg_uses`); and, for a non-type template argument, which is
+  converted once, from the record above (`note_template_arg_vars`). A class
+  template's member declarations have such a record under the class, replayed
+  when the class is instantiated (`mark_class_template_arg_uses`), and the
+  initializer of a data member one under the member, replayed when that
+  initializer is instantiated (`var_init`, `instantiate_nsdmi`). A
+  specialization named before its template's definition and first used after it
+  is queued there. An instantiation that a default argument or default member
+  initializer requires is not part of it: `in_inst_context` sets
+  `default_arg_uses` aside, so that the uses in another template's member
+  initializer are made when that is instantiated, not when the outer argument
+  is used (`temp.inst/default-argument-nested-instantiation-run.cpp`). Tests:
+  `temp.inst/var-template-not-instantiated-run.cpp`,
+  `var-template-use-instantiated-run.cpp`,
+  `var-template-default-argument-run.cpp`, `var-template-use-place-*-run.cpp`,
+  `var-template-named-then-used-*run.cpp`.
+- "In the definition" is a matter of the declaration context
+  (`Sema::in_dependent_definition`, clang's
+  `CurContext->isDependentContext()`): a template head alone does not make it
+  dependent. So the initializer of a variable template at namespace scope or in
+  a class that is not a template, a default template argument there, and an
+  argument in an alias template's type use the functions and variables they name
+  non-dependently where they are written, although the template is never
+  instantiated, and those in a member template's head when its class is
+  instantiated (WP-5674). A default template argument that is itself the name
+  or the address of a function template specialization uses nothing, with every
+  compiler. [temp.inst]/12 can be read either way; GCC instantiates nothing in
+  these places (docs/status/deviations.md). An error in a function used there is
+  reported: such a template is ill-formed, no diagnostic required
+  ([temp.res.general]/6). Tests:
+  `temp.inst/var-template-uninstantiated-initializer-run.cpp`,
+  `template-head-use-errors.cpp`, `template-head-use-dependent.cpp`.
+  A requires-clause is no such place: every compiler instantiates what it names
+  only where the constraint is checked ([temp.constr.atomic]/3; clang parses it
+  as an unevaluated operand), except inside a constant expression in it, such
+  as a template argument (`Sema::enter_requires_clause`). Tests:
+  `temp.inst/requires-clause-use-waits.cpp`, `requires-clause-use-checked.cpp`.
+- The order of these uses is the order of dynamic initialization, which
+  [basic.start.dynamic]/1 leaves open for implicitly instantiated variables and
+  which programs see. It is clang's (WP-5674). `mark_shared_expr_referenced`
+  walks in written order, the template arguments of a name before the name. An
+  expression is formed again after its operands (clang's `TreeTransform` drops
+  implicit nodes on the way down), so what it uses itself comes after what all
+  its operands name:
+  1. a member function template named through an object, and `operator()`;
+  2. the implicit conversions of the operands, in their order, inside out: the
+     conversion function or constructor, then the destructor of the temporary;
+     those in a braced list belong to the expression around the list;
+  3. the default arguments or default member initializers it uses;
+  4. any other operator function, the constructor of a written temporary and
+     then its destructor, the allocation and deallocation functions.
+
+  The array bounds of a variably modified type that `sizeof` or a cast names
+  are operands of it (a GNU extension; `temp.inst/shared-vla-bound-run.cpp`).
+  The expression operand of `sizeof` is evaluated if its type is variably
+  modified (C17 6.5.3.4/2): `build_trait_expr` makes its uses with
+  `mark_operand_evaluated`, as for the operand of a `typeid`.
+  A free function and a member function that is not a template are used where
+  they are named, before the arguments. The destructor of a temporary that is
+  written is used before its operands instead, unless the temporary is a call
+  argument, the right operand of a binary operator, the operand of a cast, an
+  initializer or a returned value (`TransformInitializer`). The operands of a
+  `new` go size, placement arguments, initializer; those of a rewritten
+  comparison as written; a `delete` uses the destructor before the
+  deallocation function; aggregate initialization uses the destructor of a
+  member's class before the member's conversion, that of a base after
+  ([dcl.init.aggr]/8; `temp.inst/shared-list-element-destructor-run.cpp`). In
+  a parenthesized one the default member initializers come before the
+  conversions, and a member's destructor after its conversion. A
+  fold-expression is the exception: its initial operand, then its elements
+  from the first to the last, are substituted before they are combined, in a
+  right fold too, where clang goes from the last element to the first and
+  combines each one before the next (docs/status/deviations.md). Five orders
+  are not clang's yet, each among those that [basic.start.dynamic]/1 leaves
+  open: a default argument or default member initializer
+  outside a template makes its uses in the order in which it was parsed (clang
+  walks it from the outside in); a member function that is not a template,
+  called on an object that depends on a template parameter, is used after the
+  arguments; the destructor of a temporary that is formed again because an
+  operand of it depends on a template parameter is always used after the
+  operands; a constructor whose argument has a dependent type is used before
+  its default arguments, a converting constructor before the conversion
+  function of its argument, a default member initializer of a parenthesized
+  list before its conversions; and a `new` with a value-dependent operand uses the
+  allocation function before the constructor.
+  A C-style or functional cast whose single operand is value-dependent makes
+  no use where the template is defined, as clang's is dependent there: the
+  definition checks it (`Sema::checking_dependent_cast`), and what a default
+  argument or default member initializer it calls uses is left under that
+  expression (`InstState::deferred_default_uses`). The next use of the default
+  argument makes these uses, before the function's own; in the template's
+  instantiation that is the cast (`use_cast_defaults`). `static_cast`, `T{...}`
+  and `T(a, b)` make them in the definition, as in clang. Tests:
+  `temp.inst/var-template-cast-order-run.cpp`, `var-template-cast-use-run.cpp`,
+  `var-template-cast-not-used.cpp`.
+  The recorded template arguments are used where they stand among the
+  body's other uses
+  (`begin_template_arg_uses`, `make_template_arg_uses_before`), not after the
+  body. A use made by an instantiation of the drain puts a variable that waits
+  in an outer queue already on the current one too (`queue_var_use`): the
+  definition whose initializer reads it is handed over after it, so the
+  initializer finds the value. Tests:
+  `temp.inst/var-template-written-order-run.cpp`,
+  `var-template-operand-order-run.cpp`,
+  `var-template-conversion-order-run.cpp`,
+  `var-template-coroutine-order-run.cpp`,
+  `var-template-implicit-order-run.cpp`,
+  `var-template-right-fold-order-run.cpp`,
+  `var-template-initialization-order-run.cpp`,
+  `tests/codegen/var_template_use_place.cpp`.
 - Each definition the drain instantiates is recorded in
   `TemplateTables::end_of_tu_defs` for codegen (spec/codegen.md §2a),
   in clang's order ([temp.point]/7: the end of the TU is a point of
@@ -4667,7 +4787,22 @@ with a `VarTemplateSpecialization` decl.
   (`auto&`, `int (&r)[3] = v<int>`) and a range-for range. When the
   specialization's declaration was formed before its variable template
   was defined, a use needing the bound instantiates the initializer of
-  the now-reachable definition ([temp.inst]/7 and /9, WP-4021). A variable
+  the now-reachable definition ([temp.inst]/7 and /9, WP-4021).
+  `Sema::instantiate_late_var_spec` does this for every use before the
+  definition, at the end of the unit at the latest (WP-5674). A definition
+  without an initializer default-initializes the specialization
+  (`struct M { template<class T> static T m; };`, a use of `M::m<D>`, then
+  `template<class T> T M::m;`), at the location of that definition, and is
+  handed to code generation like any other; a static data member declared as
+  an array of unknown bound takes the definition's type, so its bound, with or
+  without an initializer. A member partial specialization without an
+  initializer is such a definition too, first declared in the class or outside
+  it ([basic.def]/2; clang takes the second for a declaration and leaves its
+  specializations undefined, spec/ast.md §29.1). A reference or a `const`
+  integer whose definition lacks the initializer it needs is not
+  instantiated at the end of the unit: clang instantiates a variable usable in
+  constant expressions at its reference only, so it stays undefined without a
+  diagnostic (`tests/conformance/temp.inst/var-template-late-*.cpp`). A variable
   usable in constant expressions is instantiated when referenced
   (below), so `decltype(v<int>)` and `v<int>[2]` in a constant
   expression see the bound too. An explicit instantiation definition
@@ -4860,10 +4995,10 @@ WP-070b):
   the error at the definition, noted at the use (primary, partial
   specialization, out-of-line static data member template). An
   explicit specialization of a static data member without an
-  initializer is a declaration ([temp.expl.spec]/14), and an
-  out-of-class member partial specialization without one is not
-  instantiated as a definition (`is_spec_of_out_of_line_def`;
-  `dcl.init.general/const-default-init-var-template.cpp`).
+  initializer is a declaration ([temp.expl.spec]/14). The error for an
+  out-of-class member partial specialization without one is given at its
+  own declaration, not again at the use
+  (`dcl.init.general/const-default-init-var-template.cpp`).
 - [temp.expl.spec]/14 (WP-572): that declaration
   (`template<> int C<char>::n;`, `template<> int S::v<char>;`) is not a
   definition for any purpose: `Ast::is_member_spec_declaration` (shared
@@ -5284,33 +5419,185 @@ here because the GCC cases reaching them are template tests:
 - **Dependent forms** are resolved:
   - `DependentScopeDeclRefExpr` becomes qualified lookup;
   - `UnresolvedLookupExpr` becomes an overload set plus ADL (§3.5);
-  - `CXXDependentScopeMemberExpr` becomes member lookup. Its qualifier's
-    first component `N` (`t.N::m`, `p->N::m`) is a member-qualified name
-    whose lookup context, the object's type, was dependent at the
-    definition, so `N` was found there by unqualified lookup only
-    ([basic.lookup.qual.general]/2-3); in the specialization nothing is
-    dependent (/3, note 2), and `N` is looked up in the object's class
-    first: when the class has an `N` naming something else, the
-    qualifier is formed again from it, each later component (a name, or
-    a template-id with its arguments substituted) looked up in what the
-    one before it now names (`Substituter::relook_member_root`); the
-    definition's `N` stands when the class has none (clang's
-    `FirstQualifierInScope`). Not looked up again (as clang): a first
-    component that is a template-id (`t.TB<int>::f()`: the template name
-    found at the definition is kept), `::`, `decltype`; an object that
-    was the current instantiation at the definition (`this->N::f()`,
-    `p->N::f()` with `p` an `S*` in `S`: the class was known there,
-    `pattern_object_dependent`); a destructor name's qualifier
-    (`t.T::~T()` destroys the object whatever `T` names in its class).
-    At the definition, a later component the definition's `N` does not
-    have (`t.acme::Only::f()` with `Only` only in the class's `acme`)
-    makes the specifier dependent (`acme::Only::` as identifiers, looked
-    up at instantiation), not an error (`Sema::act_on_nested_name_component`,
-    `TemplState::member_dependent_chain`; WP-3406). Tests:
-    `tests/conformance/basic.lookup.qual.general/p3-member-qualifier-{object-class-first,definition-binding}-run.cpp`,
-    `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`;
+  - `CXXDependentScopeMemberExpr` becomes member lookup, its qualifier
+    looked up as follows;
   - `CXXUnresolvedConstructExpr` becomes [expr.type.conv];
   - `ParenListExpr` becomes the initialization of its variable.
+- **The first name of a member access's qualifier** (`N` of `x.N::B::m`,
+  `p->N::B::m`, and of the destructor form `x.N::B::~B()`) is a
+  member-qualified name: its lookup context is the type of the object
+  expression ([basic.lookup.qual.general]/2). There is one rule for all
+  objects (WP-3406, WP-5792):
+  1. *At the definition* `N` is looked up in the object's class if it is
+     known, then where the expression is.
+  2. *In an instantiation* `N` is looked up again in the class of the
+     substituted object, if that class was **open** at the definition.
+     The class is instantiated first if it is not yet, for `x->` on an
+     array the class of its elements (`Substituter::member_object_for_qualifier`,
+     WP-6189).
+     When it has an `N` that names something else, the qualifier is
+     formed again from it, each later component (a name, or a
+     template-id with its arguments substituted) looked up in what the
+     one before it now names (`Substituter::relook_member_root`);
+     ambiguity and access are diagnosed there. When it has none, the
+     definition's `N` stands (clang's `FirstQualifierInScope`).
+  3. The definition's answer is final when the class was not open.
+
+  An object's class is open when an instantiation can find another
+  member `N` in it:
+  - the object is of a dependent type other than the current
+    instantiation (`T`, `T *`, `S<T>` outside `S`); or
+  - it is of a class declared in a template (a member class, or a local
+    class of a function template) that does not enclose the access and
+    is no template's or partial specialization's own pattern
+    (`Sema::is_open_object_class`), and that is incomplete at the
+    access, or is a member class (an explicit specialization can replace
+    it), or has a base, at any depth, that is dependent, incomplete or
+    itself open. A local class's own member `N` closes it: nothing in a
+    base can hide it.
+
+  The class that encloses the access (`this->N::f()`; `p->N::f()` in `S`
+  with `p` a variable or parameter declared as `S *`, or a data member of
+  `S` itself) is the current instantiation, or as a local class
+  cannot change without its member function, and is not open: the
+  definition's `N` stands, also when the class has a dependent base with
+  another `N`. So it does for the pattern of a class template, partial
+  specialization or member class template in a friend (or friend template)
+  defined in it, and for the class written out with its own arguments
+  ([temp.dep.type]/1.1, /1.3): `C<T>` in the primary template, `C<T *>`
+  in the partial specialization `C<T *>`, `C<T, int, Ts...>`, an alias
+  declaration for one of these, or an alias template that names one of
+  these, except those of WP-5875 below. Any other arguments (`C<U>` in a
+  member template of `C<T>`, also where `U` becomes `T`; `C<T, I + 0>`)
+  name an unknown specialization, and `N` is looked up again. It is also
+  looked up again, in kiln and in clang 19 and 22, where the definition does
+  not know the type of the object expression, although it will be the class:
+  `(*&c).`, `(&c)->`, `(p + 0)->`, `(b ? c : c).` and a call `c.me().`.
+
+  Known difference (WP-5875): in the following accesses the object is of
+  the class itself, but kiln looks `N` up again and calls the function of
+  the class's `N`. clang 19 and 22 and g++ keep the definition's `N`, or
+  g++ rejects the access (the alias template in some of the forms):
+  - `(*c).N::` on an array `c` of the class (`C c[2]`), where `c[0].N::`
+    keeps the definition's;
+  - `(*a)->N::` and `(**a).N::` on an array `a` of pointers to the class
+    (`C *a[2]`), where `a[0]->N::` keeps the definition's;
+  - in a primary template, the class named through an alias template at
+    namespace scope with a non-type parameter
+    (`template <class T, int I> using A = D<T, I>;` and `A<T, I> &c` in
+    `D`) or a pack of non-type parameters (`A<T, I...>`); at level 19 also
+    with a template template parameter or a pack of them.
+
+  Known difference (WP-6102): kiln looks `N` up again, and clang 19 and 22
+  and g++ keep the definition's, also for a data member of the class
+  reached through an object written with its arguments (`q->self->N::` with
+  `C<T> *q` and `C *self` in `C`; with `C *q` and for `this->self->` the
+  definition's stands), for the same in a member class template
+  (`h->p->N::` with `H<U> *h`), and for an array element whose index is an
+  unscoped enumerator of the class (`a[z0].N::`).
+
+  For `c->N::` on an array of the class the definition's `N` stands in
+  kiln and in g++ 13, 14 and 16.1. clang 19 and 22 look it up again there,
+  although `c->` is `(*c).` ([expr.ref]/2) and they keep the definition's
+  for `(*c).`
+  (`tests/conformance/basic.lookup.qual.general/p3-member-qualifier-own-class-array-run.cpp`).
+  The other way round, clang 19 and 22 look `N` up again where the alias
+  template is a member of another class (`Out::AM<T>` for `Out::M<T>`), and
+  kiln keeps the definition's if its parameters are types.
+
+  Known difference (WP-6021): the definition's `N` stands in kiln also for
+  an object of the enclosing class that is reached through a data member of
+  a member class or a local class: `h.p->`, `(h.p)->`, `(*h.p).`,
+  `hp->p->`, `h.a[0]->` and `H{this}.p->` with
+  `struct H { S *p; S *a[2]; };` in `S`, and `l.p->` with a local
+  `struct L { S *p; } l;`. clang 19 and 22 look `N` up again for these
+  seven; g++ 13, 14 and 16.1 keep the definition's
+  (docs/status/deviations.md).
+
+  *How the instantiation tells.* Nothing is stored at the definition. The
+  substitution compares the type that the pattern's object has with the
+  class that it becomes (`Substituter::relook_applies`): the object was
+  the current instantiation if the class encloses the instantiated
+  function (`Sema::encloses_with_friends`: for a friend, the class it is
+  defined in) and the written arguments are those of the template or
+  partial specialization from which the class is instantiated
+  (`Substituter::names_pattern_of`). For a partial specialization the
+  arguments of the canonical type are compared, which holds the default
+  ones that the source omits: `C<T *>` names the partial specialization
+  `C<T *, T *>` with `class U = T`, but `C<T *, U>` never.
+
+  For `x->N::B::m()` on an `x` of class type, which is
+  `x.operator->()->N::B::m()` ([over.ref]/1), the class of `x` itself
+  decides whether `N` is looked up again, and the class that the last
+  `operator->` returns is then the one searched
+  (`Substituter::member_object_for_qualifier`). So the definition's `N`
+  stands for an `x` that is the current instantiation (`C &x`, `C<T> &x`,
+  `C<T *> &x` in the partial specialization `C<T *>`), whatever its
+  `operator->` returns, and `N` is looked up again for an `x` of type
+  `SP<T>`, or `SP<C>` in `C`. clang 19 and 22 do the same, except for the
+  objects of WP-6021 above
+  (`Sema::pattern_object`, `Substituter::names_pattern_of`).
+
+  An access on an open class is a
+  `CXXDependentScopeMemberExpr` at the definition although the
+  definition found every name: the member, its type and value category
+  are the instantiation's, so `decltype`, `noexcept`, `sizeof` and a
+  declaration's signature that hold it are dependent.
+
+  *The standard.* [basic.lookup.qual.general]/3 looks a qualified name
+  up in its lookup context "unless the lookup context [...] is
+  dependent and is not the current instantiation", and in a
+  specialization "no names are dependent" (note 2). A member class of
+  the current instantiation is a dependent type ([temp.dep.type]/10.3
+  of the working draft, /7.3 in C++23). A local class is the current
+  instantiation in the definition of its function ([temp.dep.type]/1.5),
+  and a qualified name is dependent when its lookup context is the current
+  instantiation, has a dependent base, and the lookup finds nothing
+  (/5.4): `N` of `l.N::B::m()` with `struct L : T {} l;`. g++ 13, 14 and
+  16.1 look nothing up again for any of these objects.
+
+  By the letter of /5.4, `N` of `this->N::B::m()` in a class template with
+  a dependent base is dependent too, and a base's `N` would be found in the
+  instantiation. clang 19 and 22 and g++ 13, 14 and 16.1 all keep the
+  definition's, and so does kiln (docs/status/deviations.md for both). A
+  reading, not a fact: the unqualified lookup of
+  [basic.lookup.qual.general]/3, for a name that ends a
+  nested-name-specifier and is not found in the object's class, binds `N`
+  at the definition, so "finds nothing" may not be meant for it.
+
+  *Only the class is searched again.* A namespace that the qualifier
+  names is not: with `namespace N1 { using B = B1; }`,
+  `namespace O { using namespace N1; }` and `x.O::B::m()` in a template,
+  a `using B = B2;` added to `O` between the definition and the
+  instantiation is not seen, and `B1::m` is called: what is declared
+  after the definition is not found by a lookup made there
+  ([temp.res.general]/1), and no name of the qualifier is found in the
+  object's class. g++ 13, 14 and 16.1 do the same; clang 19 and 22
+  rebuild the specifier in the instantiation and find `O::B`.
+
+  *Not looked up again* (as clang): a first component that is a
+  template-id (`t.TB<int>::f()`: the template name found at the
+  definition is kept), `::`, `decltype`. In `x.F::~Q()`, with one
+  component, `F` stays too (`t.T::~T()` destroys the object whatever
+  `T` names in its class). In `x.S::F::~Q()`, `F` and `Q` are both
+  looked up in what `S` names ([basic.lookup.qual.general]/4), each as
+  the typename-specifier `S::F`, `S::Q`, `Q` first, as clang 22
+  (`Substituter::pseudo_destructor_relooked`). clang 19 rejects these
+  forms when only the object's class supplies `S`; kiln accepts them at
+  level 19 too (`p3-member-qualifier-destructor-cxx19-run.cpp`).
+
+  A later component that the definition's `N` does not have
+  (`t.acme::Only::f()` with `Only` only in the class's `acme`) makes the
+  specifier dependent (`acme::Only::` as identifiers, looked up at
+  instantiation), not an error, for open classes
+  (`Sema::act_on_nested_name_component`,
+  `TemplState::member_dependent_chain`). Tests:
+  `tests/conformance/basic.lookup.qual.general/p3-member-qualifier-*.cpp`
+  (`-own-operator-arrow-run.cpp` for the class's own `operator->`),
+  `p4-member-qualifier-destructor-diag.cpp`,
+  `tests/conformance/class.local/member-class-defined-later*-run.cpp`,
+  `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`,
+  `spec-member-qualifier-open-class.cpp`.
 - **A resolved `MemberExpr` naming a member function template
   specialization** is rebuilt from the member name and the template
   arguments *as written* ([temp.arg.explicit]/4; clang
@@ -5837,6 +6124,166 @@ out-of-line definition that follows `A<int> a;` adds nothing to
 `deprecated`, `pure`, `const`, `cold` and every other attribute: WP-837).
 Tests: `tests/codegen/member_template_late_attrs.cpp` (IR),
 `dcl.attr.nodiscard/member-template-late-definition.cpp`.
+
+**Class templates and their member classes**
+(`Substituter::class_body_attrs`, `inherited_class_attrs`; WP-5800). A
+class specialization is instantiated from the definition of its pattern
+and has what the merge of the pattern's declarations up to that definition
+leaves on it (clang `mergeDeclAttributes`, then `InstantiateAttrs`), so
+`template<class T> struct __attribute__((packed)) S;` followed by a plain
+definition gives a packed `S<int>`. The chain is merged one declaration
+after the other, oldest first:
+
+- An attribute of the older declaration is inherited when the newer one
+  has none of its kind (`annotate`: none with the same string); its
+  dependent operands are substituted.
+- `aligned` / `alignas` (clang `mergeAlignedAttrs`,
+  `Sema::inherited_aligned_of_chain`): the strictest of the older
+  declaration's when it is stricter than all of the newer one's, and an
+  `alignas` when the newer one has none; nothing at a step where either
+  side has a dependent one. So `aligned(sizeof(T) * 8)` on the first
+  declaration alone does not align the specializations, as in clang.
+- Not merged: `visibility` and `type_visibility` (codegen reads the
+  pattern's), `mode`, `abi_tag` and `preferred_name` (read from the
+  template).
+
+An attribute of a declaration after the definition is dropped with
+clang's warning (spec/sema.md §4.5; not `packed` and `aligned` of a friend
+declaration, below), an `alignas` there is an error. The
+same holds for a member class, a member class template, a class first
+declared as a friend, and an explicit specialization of a member class or
+member class template (`template<> struct [[gnu::packed]] O<int>::M;`),
+whose own declarations are merged among themselves.
+
+*A friend declaration* of a class template, or of a class in a template, has a
+part in the merge as any other declaration has, wherever the definition stands
+(`Sema::merge_friend_attrs`). Its GNU `packed` and `aligned` count after the
+definition too, for each specialization instantiated after the friend, whether
+the friend's name is qualified or not
+(`Sema::friend_layout_counts_after_def`; g++), so that units with the friend
+before and after the definition agree, whatever other specializations they
+use. They go onto the definition; a specialization instantiated before has its
+own copy of the attributes and keeps its layout. A member class of a class
+template is instantiated by its own use, not with the class it is in. clang's
+warning (`sema_attribute_precede_definition`) comes once per attribute, if a
+class instantiated before goes without it. A class in the block of a templated
+function is instantiated with the whole block, so its friend's always
+count. `ms_struct` and `gcc_struct` after the definition are always dropped
+with that warning. The exceptions:
+
+- Its `aligned` counts only if no earlier declaration of the class has one: a
+  friend declaration grants access and does not restate the class's
+  alignment. This is the answer of clang and g++ alike for
+  `template<class T> struct __attribute__((aligned(64))) S;` before a friend
+  with a stricter `aligned(128)` or a dependent `aligned(sizeof(T))`: 64 for
+  both. A plain redeclaration in the friend's place gives clang's 128 and
+  the natural alignment. Two friends with different values give two units
+  that see them in different orders different layouts, so a friend's
+  `aligned` that is dropped and asks for another alignment is reported:
+  "attribute 'aligned' is already applied with different arguments"
+  (`sema_duplicate_attribute`, `-Wignored-attributes`), with a note at the
+  strictest earlier one. clang and g++ say nothing.
+- An earlier declaration with a *dependent* `aligned`, which no declaration
+  inherits (above), does not stop a friend's `aligned`. With one, a friend's
+  layout attributes count as in clang: not at namespace scope, nor for a
+  definition out of the class; for the next declaration in the class when the
+  friend declaration is in the member's own class
+  (`Sema::take_held_friend_attrs`); not after the definition. g++ inherits
+  the dependent `aligned`, and the friend's rule above would give neither
+  compiler's layout.
+- An unqualified friend that reaches a class template of an inline (or
+  unnamed) namespace nested in its own gives none of the attributes named in
+  the next item: clang drops them, and for g++ it declares another template.
+  Nor does one that reaches a template of another namespace through a
+  *using-declaration*, as in clang; g++ counts its `packed` and `aligned`
+  (docs/status/deviations.md).
+- A friend *template* declared in a templated class (a class template, a partial
+  specialization, or a class nested in one) gives no `packed`, `aligned`,
+  `ms_struct`, `gcc_struct`, `may_alias`, `unused`, `trivial_abi` or
+  `warn_unused_result`, as in clang. g++ does the same for an unqualified name
+  only: it counts the `packed` and `aligned` of a qualified one
+  (`friend struct __attribute__((packed)) ::S;`), whether the templated class
+  is instantiated or not (docs/status/deviations.md). An explicit
+  specialization is not a templated class, and a befriended member class
+  that is no template follows the rule.
+- The same attributes in a `[[...]]` between the class-key and the name give
+  nothing. clang rejects an attribute list there and g++ ignores it; kiln
+  accepts it (WP-5835). An `alignas` there is compared with the other
+  declarations' as in any redeclaration.
+- `trivial_abi` and `warn_unused_result`, which only clang has on a class, count
+  as in clang: not on a friend declaration at namespace scope that is not the
+  first one; on a friend of a member's own class for the next declaration in
+  that class (`Sema::take_held_friend_attrs`), so not for a definition out of
+  the class with none in between. On a friend of a class of the same block
+  `trivial_abi` counts; `warn_unused_result` does in clang, and is still
+  dropped here (WP-6008).
+
+No text decides. For the layout attributes, `may_alias` and `unused` clang's
+answer depends on where the definition stands, with the same declarations and
+without a warning: a definition in the friend's class or block has them, one at
+namespace scope or out of the class has not. g++ has them in both cases, and
+kiln with it
+(docs/status/deviations.md). A friend declaration of an ordinary class or an
+enumeration is not covered by this rule; where its layout attributes differ
+from clang and g++ is WP-6007. The kinds not named here, and all but the layout
+kinds of an ordinary class, are WP-6005.
+Tests: `dcl.attr.grammar/template-redecl-friend-*.cpp`.
+
+**Partial and explicit specializations of a class template** (and of a
+member class template) are not merged at all (`Ast::class_keeps_own_attrs`):
+each declaration keeps its own attributes, the definition's decide the
+layout and everything else, and no check compares them with an earlier or
+a later declaration's (clang `ActOnClassTemplateSpecialization` never calls
+`mergeDeclAttributes`); `deprecated` and `unavailable` are those of the
+latest declaration before the use. The readers go through `Ast::attr_redecls` /
+`attr_self_and_prev`. g++ ignores them on the earlier declarations too,
+with a warning.
+
+**Variable templates** (`Substituter::var_spec_attrs`; WP-5800). A
+specialization has the attributes of the *first* declaration of its
+pattern, the template's or the partial specialization's (clang
+`BuildVarTemplateInstantiation` instantiates `getFirstDecl()`; the
+exceptions for alignment are below): an
+`aligned`, `section`, `weak` or `used` that only the definition after an
+`extern` declaration has does nothing. A member variable template's
+specialization also gets those of the out-of-line definition when that is
+instantiated, over the first declaration's by kind, the strictest alignment
+of both (`Ast::var_spec_attr_decls`, `Sema::late_var_spec_attrs`; clang
+`InstantiateVariableDefinition`, `MergeVarDecl`). `used`, `retain` and
+`tls_model` are read from the same declarations by codegen
+(`Ast::emission_attr`); `used` and `retain` count only on a definition.
+
+`visibility` is not copied and does not follow these rules: codegen reads it from
+all declarations of the template (`kiln_ast::visibility`), also from one after
+the definition, which clang ignores (WP-6000). A partial specialization's own
+has no effect, as in clang, and the primary template's counts; clang rejects two
+that differ on its declarations, kiln does not (WP-6000).
+
+*Deviations* (`Sema::later_var_alignments`): alignment on a later
+declaration than the first of a namespace-scope variable template or a
+partial specialization of one, which clang ignores.
+
+- An `alignas` on the definition holds: a declaration that is not a
+  definition may leave it out ([dcl.align]), so
+  `template<class T> extern T v; template<class T> alignas(64) T v = T();`
+  has the alignment 64. g++ agrees for a partial specialization, not for the
+  template itself.
+- Of a partial specialization's GNU `aligned` attributes the strictest of
+  all declarations counts, as in g++, so the object is never less aligned
+  than one of its declarations asks. No text decides; code that relies on
+  the declaration would otherwise find an under-aligned object. For the
+  template itself the first declaration's alone counts, as in clang and g++.
+
+Only declarations seen before the specialization is formed count, in every
+compiler. A GNU `aligned` that a redeclaration adds after a definition
+without one is dropped with clang's warning, as for every entity
+(spec/sema.md §4.5; g++ applies it to a partial specialization). After a
+definition that has one, a stricter one counts for a partial specialization,
+as in g++ (clang: the first declaration's), and not for the template itself,
+as in every compiler. A partial or explicit specialization's `alignas` that differs
+from the definition's, or that the definition lacks, is an error, as in
+clang (g++ accepts both for a partial one).
+Tests: `tests/conformance/dcl.attr.grammar/template-redecl-*.cpp`.
 
 An explicit specialization ([temp.expl.spec]) is a declaration of its
 own: its attributes are checked and attached to it (`declare_explicit_spec`
@@ -12296,7 +12743,7 @@ requires-clause scope.**
   class `A` declares no non-template `f` of that type but a member
   function template whose specialization the type deduces
   ([temp.friend]/1.2, [temp.deduct.decl]) befriends that one
-  specialization (`declare_member_template_spec_friend`); a matching
+  specialization (`declare_deduced_spec_friend`); a matching
   non-template member wins. A non-dependent friend specialization of a
   class member, with or without template arguments, is access-checked
   ([class.friend]/9), the "declared private here" note at the friend as
