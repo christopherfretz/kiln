@@ -461,6 +461,7 @@ fn the_count_is_the_same_from_an_image() {
 /// is counted whatever it was made from, wherever its type comes from and
 /// whichever kind of key asks for it.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table")]
 fn every_class_and_kind_of_key_is_counted() {
     const PARTIAL: &str = "template<class F> struct uf;\n\
         #ifndef FLIP\ntemplate<class A> struct uf<A *> { int x; };\n\
@@ -607,7 +608,9 @@ fn every_class_and_kind_of_key_is_counted() {
 }
 
 /// A row that names the class, something in it or a name looked up in it
-/// stands for it, and an ordinary class is not counted.
+/// stands for it. An ordinary class is not counted, and neither is a class
+/// that only the definition of an ordinary one completes (its base, the type
+/// of its member).
 #[test]
 fn a_named_class_is_not_counted() {
     const SOURCE: &str = "template<class T> struct X { using type = int; int x; static int s; \
@@ -617,15 +620,60 @@ fn a_named_class_is_not_counted() {
         template<class T> concept Static = requires { T::s; };\n\
         template<class T> concept Assign = requires(T &r) { r = r; };\n\
         template<class T> concept Ordinary = requires(T *p) { ++p; typename X<T>; };\n\
+        struct Q { X<long> m; };\nstruct R : X<char> {};\n\
+        template<int> struct I {};\ntemplate<class T> using Inner = I<__is_constructible(T)>;\n\
+        using q = Inner<Q>;\nusing r = Inner<R>;\n\
         bool b = Member<X<int>> && Type<X<int>> && Static<X<int>> && Assign<X<int>> && Ordinary<P>;\n";
     let dir = scratch("completion-accounts-named");
     std::fs::write(dir.join("t.cpp"), SOURCE).unwrap();
     for level in ["22", "19"] {
         let dump = kiln(&dir, level, &["-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"]).0;
-        let found = accounts(&dump, &["sat:"]);
-        assert_eq!(found.len(), 5, "{found:?}");
+        let found = accounts(&dump, &["sat:", "alias:"]);
+        assert_eq!(found.len(), 7, "{found:?}");
         for (key, account) in found {
             assert!(is_certified(&account), "{key}, level {level}: {account}");
         }
+    }
+}
+
+/// A constraint of a member that names a typedef of its own class counts that
+/// class: the typedef can come from a template, and the key has no row for it
+/// (`Tr<T>::type` is a place of `C`). Written directly in the constraint, it
+/// has one, and the key keeps its certificate.
+#[test]
+fn a_typedef_of_the_constraints_own_class_counts() {
+    const SOURCE: &str = "template<class T> constexpr bool dc = __is_constructible(T);\n\
+        template<class T> struct Tr { using type = T; };\n\
+        #ifdef FLIP\nstruct N { N(int); };\n\
+        template<> struct Tr<long> { using type = N; };\n#endif\n\
+        template<class T> struct C { using own = typename Tr<T>::type;\n\
+        C() requires dc<own> = default;\nC(...) requires (!dc<own>) {} };\n\
+        template<class T> struct D {\n\
+        D() requires dc<typename Tr<T>::type> = default;\n\
+        D(...) requires (!dc<typename Tr<T>::type>) {} };\n\
+        int n = sizeof(C<long>) + sizeof(D<long>);\n";
+    let dir = scratch("completion-accounts-own");
+    std::fs::write(dir.join("t.cpp"), SOURCE).unwrap();
+    for level in ["22", "19"] {
+        let mut answers = Vec::new();
+        for flip in [&[][..], &["-DFLIP"]] {
+            let args = [flip, &["-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"]].concat();
+            let dump = kiln(&dir, level, &args).0;
+            for (class, certified) in [("sat:C", false), ("sat:D", true)] {
+                let found = accounts(&dump, &[class]);
+                assert_eq!(found.len(), 2, "level {level} {flip:?}: {found:?}");
+                for (key, account) in &found {
+                    assert_eq!(
+                        is_certified(account),
+                        certified,
+                        "{level} {flip:?} {key}: {account}"
+                    );
+                }
+                answers.push(found.values().map(|a| is_unsatisfied(a)).collect::<Vec<_>>());
+            }
+        }
+        // `Tr<long>` turns every answer round.
+        assert_ne!(answers[0], answers[2], "level {level}");
+        assert_ne!(answers[1], answers[3], "level {level}");
     }
 }

@@ -444,9 +444,6 @@ struct WalkStep {
 #[derive(Clone, Copy)]
 pub(crate) struct TraitReads {
     mark: usize,
-    /// How many of the reads are the trait's operands, noted before the
-    /// evaluation ([`Sema::trait_operands_noted`]).
-    operands: usize,
     holder: HolderStamp,
     #[cfg(debug_assertions)]
     audited: bool,
@@ -6539,7 +6536,8 @@ impl Sema<'_, '_> {
 
     /// The substitution of a concept, an alias template or a partial
     /// specialization asks for the definition of `class`: whether there is
-    /// one, and what it declares, can change the answer, and no place in the pattern has a row for the question
+    /// one, and what it declares, can change the answer, and no place in
+    /// the pattern has a row for the question
     /// (spec/ast.md §18.14.11, WP-6366). The key decides at its close, when
     /// all its rows are there ([`Self::completes_unnamed_class`]). A default
     /// template argument that deduction fills reads it for its caller. An
@@ -9440,16 +9438,10 @@ impl Sema<'_, '_> {
         }
         Some(TraitReads {
             mark,
-            operands: 0,
             holder,
             #[cfg(debug_assertions)]
             audited,
         })
-    }
-
-    /// Everything noted since `r` began is an operand of the trait.
-    pub(crate) fn trait_operands_noted(&self, r: &mut TraitReads) {
-        r.operands = self.key_scopes.class_reads.borrow().len() - r.mark;
     }
 
     /// Closes a trait read scope (WP-5055 §3.3): each class read (as a
@@ -9479,9 +9471,7 @@ impl Sema<'_, '_> {
         // reads queued so far (rules L and M) are applied first, or a miss
         // read earlier in the same class would be seen only at its end.
         self.drain_base_choice_reads();
-        let operands: Vec<DeclId> =
-            reads.iter().take(r.operands).map(|&d| self.ast.first(d)).collect();
-        let missed = self.drain_class_reads(&mut reads, Some(&operands));
+        let missed = self.drain_class_reads(&mut reads, true);
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
@@ -9500,16 +9490,15 @@ impl Sema<'_, '_> {
 
     /// The drain of a read scope (WP-5055 §3.3): maps `reads` to first
     /// declarations, once each, and walks every class with a definition
-    /// (a pattern's specializations are what complete); with `operands`,
-    /// those of a trait, it also links each as a completion of the holder.
-    /// Whether a walk missed.
+    /// (a pattern's specializations are what complete); `link` also links
+    /// each as a completion of the holder. Whether a walk missed.
     ///
-    /// An operand is noted before the evaluation and is no question for
-    /// its definition: the trait that needs it asks itself. `B` of
-    /// `__is_base_of(B, D)` would count for the key only where `B` happens
-    /// to be complete already.
-    fn drain_class_reads(&mut self, reads: &mut Vec<DeclId>, operands: Option<&[DeclId]>) -> bool {
-        let link = operands.is_some();
+    /// The link counts nothing for a class without a name
+    /// ([`Self::note_key_completion`]): a trait that needs a definition has
+    /// asked for it itself. The other reads are operands that it does not
+    /// complete (`B` of `__is_base_of(B, D)`) and bases and members, which
+    /// the definition of another class completed.
+    fn drain_class_reads(&mut self, reads: &mut Vec<DeclId>, link: bool) -> bool {
         for d in reads.iter_mut() {
             *d = self.ast.first(*d);
         }
@@ -9521,10 +9510,7 @@ impl Sema<'_, '_> {
             if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
                 continue;
             }
-            if let Some(operands) = operands {
-                if !operands.contains(&c) {
-                    self.note_key_completion(c);
-                }
+            if link {
                 self.link_completion_as(c, None, true, None);
             } else if missed {
                 break;
@@ -9671,7 +9657,7 @@ impl Sema<'_, '_> {
             self.charge_var_init_reads();
         }
         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
-        let missed = self.drain_class_reads(&mut reads, None) || charged || also(self);
+        let missed = self.drain_class_reads(&mut reads, false) || charged || also(self);
         let holder = self.extent_holder();
         if missed && matches!(holder, ExtentHolder::Key(_)) && !self.is_shadow_repeat_holder(holder)
         {

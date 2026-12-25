@@ -21639,9 +21639,16 @@ no key when it names nothing.
   A default template argument that deduction fills counts for its caller.
   An operand of a built-in trait counts when the trait needs its definition:
   `D` of `__is_base_of(B, D)` does and `B` does not, also where `B` is complete
-  already. A call that copies its argument needs the definition of the
-  argument's class, so an alias over `sizeof(f(declval<T>()))` counts it when
-  the parameter of `f` is not a reference.
+  already. The bases and members of `D` do not count either. A call that copies
+  its argument needs the definition of the argument's class, so an alias over
+  `sizeof(f(declval<T>()))` counts it when the parameter of `f` is not a
+  reference.
+  A constraint of a member counts its own class when it names another member of
+  it, as in `template<class T> struct C { using own = typename Tr<T>::type; C()
+  requires D<own>; };`: the key has no row for `own` or `Tr<T>::type`, and a
+  specialization of `Tr` changes the answer. `D<typename Tr<T>::type>` written
+  there has the row and does not count. A typedef that is only a parameter of
+  the class (`own = T`) counts as well, although it needs no account.
   Not counted:
   - a class that the signature of a function template completes when the
     constraint calls the function. With
