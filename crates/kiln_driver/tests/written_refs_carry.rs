@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod toolchain;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -340,7 +341,8 @@ fn libcxx_enum_fact_keys_distinguish_representation_from_convertibility() {
                 ],
             );
             if out.stderr.contains("'type_traits' file not found") {
-                eprintln!("Skipping {compat}: libc++ headers are unavailable");
+                let test = "libcxx_enum_fact_keys_distinguish_representation_from_convertibility";
+                toolchain::missing(toolchain::REQUIRE_LLVM, test, "no libc++ headers on this host");
                 continue;
             }
             assert_eq!(out.code, 0, "{compat} {size}: {}", out.stderr);
@@ -467,9 +469,10 @@ fn libstdcxx_enum_completeness_and_comparison_keys_stay_certified() {
                 ],
             );
             if out.stderr.contains("'concepts' file not found")
-                && std::env::var_os("KILN_REQUIRE_GCC").is_none()
+                && !toolchain::required(toolchain::REQUIRE_GCC)
             {
-                eprintln!("Skipping {compat}: libstdc++ headers are unavailable");
+                let test = "libstdcxx_enum_completeness_and_comparison_keys_stay_certified";
+                toolchain::skipped(test, "no libstdc++ headers on this host");
                 continue;
             }
             let mut cases = Vec::new();
@@ -683,13 +686,14 @@ fn split_points(src: &str) -> Vec<usize> {
 }
 
 /// Whether the corpus file is one this test splits: it compiles, and
-/// has no module, PCH or `#include` lines of its own. A module unit (a
-/// module-declaration line) is skipped too: a PCH of its prefix cannot
-/// carry a snapshot (`Parser.mods` is not at rest after the module
-/// declaration), so its consumers process the header again.
+/// has no module, header unit, PCH or `#include` lines of its own. A
+/// module unit (a module-declaration line) is skipped too: a PCH of its
+/// prefix cannot carry a snapshot (`Parser.mods` is not at rest after the
+/// module declaration), so its consumers process the header again.
 fn splittable(src: &str) -> bool {
     !src.contains("//@ expect: compile-fail")
         && !src.contains("//@ module:")
+        && !src.contains("//@ header-unit:")
         && !src.contains("//@ pch:")
         && !src.lines().any(|l| {
             let l = l.trim_start();
@@ -997,20 +1001,22 @@ fn without_key_lines(dump: &str) -> String {
 fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     let plain_on = without_key_lines(on);
     // A trait's `type-query` row for the non-member operator lookups it ran
-    // is made with keys off too (spec/ast.md §18.16.7, WP-5437), and the
-    // same row stays with keys on.
+    // is made with keys off too (spec/ast.md §18.16.7, WP-5437), as is the
+    // `decl-init` row of a comparison found deleted (same section, the implicit
+    // `==` of a class with only a `<=>`), and the same row stays with keys on.
     let mut trait_off = String::with_capacity(off.len());
     let mut problems = Vec::new();
     for line in off.lines() {
-        let type_query = line
-            .strip_prefix("token-less  ")
-            .and_then(|r| r.split_once("  "))
-            .is_some_and(|(_, r)| r.starts_with("type-query "));
-        if !type_query {
+        let row = line.strip_prefix("token-less  ").and_then(|r| r.split_once("  "));
+        let either = row.is_some_and(|(_, r)| {
+            r.starts_with("type-query ")
+                || (r.starts_with("decl-init ") && r.contains("::operator==@"))
+        });
+        if !either {
             trait_off.push_str(line);
             trait_off.push('\n');
         } else if !on.lines().any(|l| l == line) {
-            problems.push(format!("a keys-off type-query row is gone with keys on: {line}"));
+            problems.push(format!("a keys-off row is gone with keys on: {line}"));
         }
     }
     let off = trait_off.as_str();
@@ -1192,6 +1198,9 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
     if kind == "default" && !failed && !rejected && owner_delegates_to(dump, owner, key) {
         return true;
     }
+    if kind == "default" && !failed && !rejected && unkeyed_attempt_made(dump, key, owner) {
+        return true;
+    }
     // The key's kind precedes the owner and its arguments follow it.
     if rest.strip_prefix(owner).is_some_and(|args| args.starts_with('<')) {
         return true;
@@ -1208,6 +1217,18 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
         return true;
     }
     failed_partial && member_partial_arguments(rest, owner).is_some()
+}
+
+/// Whether an attempt of `owner` that has no key of its own can have made
+/// default-argument key `key` (spec/ast.md §18.14.8, WP-6333): the key's
+/// place is then the written call, and the attempt keeps a miss.
+fn unkeyed_attempt_made(dump: &str, key: &str, owner: &str) -> bool {
+    let kept = format!(" spec={owner} frame=discarded-no-key");
+    dump.lines().any(|l| l.starts_with("spec-miss  ") && l.ends_with(&kept))
+        && dump
+            .lines()
+            .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" place=written:"))
+            .any(|(h, _)| key.strip_prefix(h).is_some_and(|t| t.is_empty() || t.starts_with(' ')))
 }
 
 /// The arguments (from their `<`) of partial key `key` (after the kind) when
@@ -1568,6 +1589,28 @@ fn only_a_failed_key_that_counts_a_miss_covers_it() {
     assert!(refusal(&completed, &failed).starts_with("miss disappeared without a matching"));
 }
 
+/// A default-argument key covers a miss of an attempt that has no key only
+/// when the attempt keeps another miss and the key's place is a written one.
+#[test]
+fn an_unkeyed_attempt_that_keeps_a_miss_can_lose_one_to_a_default() {
+    let gone = "spec-miss  5:17 spec=f@8:9 frame=discarded-no-key\n";
+    let kept = "spec-miss  8:20 spec=f@8:9 frame=discarded-no-key\n";
+    let row = "5:17-5:21  expr  'g' -> g@4:5 key=default:G@5:8<A>#1 routes=ord(::->g@4:5)\n\
+               keys  key=default:G@5:8<A>#1 rows=1 unaccounted=0 cert=1\n";
+    let place = "keys  key=default:G@5:8<A>#1 place=written:expr@9:9\n";
+    let off = format!("{gone}{kept}");
+    let compare = |on: &[&str]| compare_keys_dump(&off, &on.concat());
+    assert_eq!(compare(&[kept, row, place]), Ok(()));
+    let no_miss = compare_keys_dump(gone, &[row, place].concat());
+    assert!(no_miss.is_err(), "no miss is left");
+    let other = kept.replace("f@8:9", "h@8:9");
+    let others = compare_keys_dump(&[gone, &other].concat(), &[&other, row, place].concat());
+    assert!(others.is_err(), "another's miss");
+    assert!(compare(&[kept, row]).is_err(), "no written place");
+    assert!(compare(&[kept, row, &place.replace("<A>", "<B>")]).is_err(), "another key's place");
+    assert!(compare(&[kept, &row.replace("5:17", "5:18"), place]).is_err(), "another occurrence");
+}
+
 /// Pin the comparison's exceptions using the dump format.
 #[test]
 fn keys_can_cover_only_a_matching_miss() {
@@ -1681,13 +1724,12 @@ fn keys_can_cover_only_a_matching_miss() {
     }
 }
 
-/// The rule of [`compare_keys_dump`] for a failed name without an entry, on
-/// the compiler's own dumps (spec/ast.md §18.14.8, WP-5613). The first
-/// program has one such name. The second has two, each in a requirement of
-/// its own, and its key counts them once: the rule refuses it, which is its
-/// known limit.
+/// The rule of [`compare_keys_dump`] on the compiler's own dumps (spec/ast.md
+/// §18.14.8): one reflected name that fails in a requirement, and two, each in
+/// a requirement of its own. The key has a row for each (WP-5560) and one miss
+/// for the value of the requires-expressions, so the rule accepts both.
 #[test]
-fn a_failed_key_counts_names_that_fail_in_requirements_once() {
+fn a_failed_key_has_a_row_for_each_reflected_name_that_fails() {
     let dir = scratch("keys-count-once");
     let program = |bound: &str| {
         format!(
@@ -1713,16 +1755,8 @@ fn a_failed_key_counts_names_that_fail_in_requirements_once() {
             let lines = |dump: &str| dump.lines().filter(|l| l.starts_with("spec-miss  ")).count();
             assert_eq!((lines(&off), lines(&on)), (misses, 0), "{level}:\n{off}\n{on}");
             assert_eq!(failed_key_misses(&on, "P@3:27"), 1, "{level}:\n{on}");
-            let answer = compare_keys_dump(&off, &on);
-            if misses == 1 {
-                assert_eq!(answer, Ok(()), "{level}");
-            } else {
-                let why = answer.unwrap_err();
-                assert!(
-                    why.contains("a key can count several names that fail in requirements once"),
-                    "{level}: {why}"
-                );
-            }
+            assert_eq!(on.matches(" -> (unresolved) key=partial:P@3:27<").count(), misses);
+            assert_eq!(compare_keys_dump(&off, &on), Ok(()), "{level}");
         }
     }
 }
@@ -2172,6 +2206,78 @@ N<Prv> b;\n";
     assert!(replayed.stderr.contains(&note), "{}", replayed.stderr);
     assert!(!replayed.stderr.contains("corrupt"), "{}", replayed.stderr);
     assert_eq!(keyed(&replayed, "m.cppm"), text);
+}
+
+/// WP-6375: the argument-list span check (spec/ast.md §18.19 "Verify")
+/// compares the lists the unit writes with the names of their own inclusion,
+/// not with those a PCH or a declaration image holds at the same bytes of
+/// the same header. The restore and the image are asserted. The second header
+/// is a class body with a list in a member's base-clause, as in libstdc++'s
+/// `ext/pb_ds`.
+#[test]
+fn argument_list_spans_pass_when_a_header_is_also_in_a_pch_or_an_image() {
+    for (name, header) in [
+        ("arg-list-spans", "EXPORT template <class T> void NAME(TMPL<typename T::type>);\n"),
+        (
+            "arg-list-spans-class",
+            "EXPORT template <class T> struct NAME {\n\
+             struct entry : public TMPL<typename T::type> {};\nentry *p;\n};\n",
+        ),
+    ] {
+        argument_list_spans_pass_for(name, header);
+    }
+}
+
+fn argument_list_spans_pass_for(name: &str, header: &str) {
+    let dir = scratch(name);
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("g.h", header);
+    write(
+        "p.h",
+        "template <class> struct B;\n#define EXPORT\n#define NAME f\n#define TMPL B\n\
+         #include \"g.h\"\n",
+    );
+    write("u.cpp", "#undef NAME\n#define NAME g\n#include \"g.h\"\n");
+    write(
+        "m.cppm",
+        "export module m;\nexport template <class> struct B;\n#define EXPORT export\n\
+         #define NAME f\n#define TMPL B\n#include \"g.h\"\n#undef NAME\n\
+         #define NAME h\n#include \"g.h\"\n",
+    );
+    write(
+        "import.cpp",
+        "import m;\ntemplate <class> struct C;\n#define EXPORT\n#define NAME g\n\
+         #define TMPL C\n#include \"g.h\"\n",
+    );
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let compile = |args: &[&str]| {
+            let flags = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+            let out = kiln(&dir, &[&flags[..], args].concat());
+            assert_eq!(out.code, 0, "{compat} {args:?}: {}", out.stderr);
+            out
+        };
+        let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+        let names =
+            |out: &Out| out.stdout.lines().filter(|l| l.contains("'type' -> (dependent)")).count();
+
+        compile(&["-fkiln-pch-snapshot", "-x", "c++-header", "p.h", "-o", "p.pch"]);
+        let used = compile(
+            &[&dump[..], &["-fkiln-pch-snapshot", "-include-pch", "p.pch", "u.cpp"]].concat(),
+        );
+        assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+        assert_eq!(names(&used), 2, "{}", used.stdout);
+
+        let image = "-fkiln-bmi-image";
+        compile(&[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let import = [image, "-fmodule-file=m=m.pcm", "import.cpp"];
+        let imported = compile(&[&dump[..], &import].concat());
+        assert!(
+            imported.stderr.contains("imported 'm' from its declaration image"),
+            "{}",
+            imported.stderr
+        );
+        assert_eq!(names(&imported), 3, "{}", imported.stdout);
+    }
 }
 
 /// spec/ast.md §18.14.5: a module unit compiled with the table but
@@ -2969,6 +3075,136 @@ inline int p0 = P<Der<n::S<int>>>::v;\n";
         "{}",
         via_pch.stdout
     );
+}
+
+/// A PCH of `header` gives a unit the dump that including `header` gives, and
+/// the dump has `want`.
+fn assert_pch_dump_is_the_textual_one(
+    dir: &str,
+    kind: &str,
+    level: &str,
+    header: &str,
+    want: &str,
+) {
+    let dir = scratch(dir);
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("u.cpp"), "int u;\n").unwrap();
+    let common = ["-std=c++20", level, "-fkiln-written-ref-keys"];
+    let make = ["-x", "c++-header", "h.h", "-o", "h.pch"];
+    let written = kiln(&dir, &[&common[..], &make].concat());
+    assert_eq!(written.code, 0, "{kind} {level}: {}", written.stderr);
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs", "u.cpp"];
+    let used = kiln(&dir, &[&common[..], &dump, &["-include-pch", "h.pch"]].concat());
+    assert_eq!(used.code, 0, "{kind} {level}: {}", used.stderr);
+    assert!(
+        used.stderr.contains("snapshot-timing: note: matches; restoring it")
+            && !used.stderr.contains("not used"),
+        "{kind} {level}: {}",
+        used.stderr
+    );
+    let direct = kiln(&dir, &[&common[..], &dump, &["-include", "h.h"]].concat());
+    assert_eq!(direct.code, 0, "{kind} {level}: {}", direct.stderr);
+    assert_eq!(used.stdout, direct.stdout, "{kind} {level}");
+    assert!(used.stdout.contains(want), "{kind} {level}: {}", used.stdout);
+}
+
+/// WP-6088: a key of each kind, with a row on the first name of a member's
+/// qualifier, which the definition resolved and the object's class has as
+/// something else (spec/ast.md §18.14.5, §18.14.11), is restored from a PCH,
+/// and the dump is the one of the textual include. So is a row whose entity is
+/// the one the definition found, in another naming class.
+#[test]
+fn relooked_member_qualifiers_are_restored_from_a_pch() {
+    const COMMON: &str = "\
+template <class T> T dv() noexcept;\n\
+struct A { int size; };\n\
+struct Z { char size; };\n\
+struct S : A { using A = Z; };\n\
+struct SZ : Z { using A = Z; };\n\
+namespace N { struct B { int size; }; }\n\
+struct SN : N::B { struct N { using B = Z; }; };\n\
+struct Q { struct B {}; };\n\
+struct SQ : Q::B { struct Q : ::Q {}; };\n";
+    // The kind, the header's own lines, and the start of a line of the dump that
+    // the key must have.
+    let cases = [
+        (
+            "deduction",
+            "template <class T> auto fn(int) -> decltype(dv<T *>()->A::size);\n\
+             template <class T> char fn(...);\n\
+             inline unsigned long n = sizeof(fn<S>(0));\n",
+            "'A' -> S::A@h.h:4:22 key=deduce:fn(int)",
+        ),
+        (
+            "deduction, failed at the destructor name",
+            "template <class T> auto fn(int) -> decltype(dv<T *>()->N::B::~B());\n\
+             template <class T> char fn(...);\n\
+             inline unsigned long n = sizeof(fn<SN>(0));\n",
+            "'N' -> SN::N@h.h:7:27 key=deduce:fn(int)",
+        ),
+        (
+            "deduction, the same entity in a naming class",
+            "template <class T> auto fn(int) -> decltype(dv<T *>()->Q::B::~B(), T::nope);\n\
+             template <class T> char fn(...);\n\
+             inline unsigned long n = sizeof(fn<SQ>(0));\n",
+            "'B' -> Q::B@h.h:8:19 key=deduce:fn(int)",
+        ),
+        (
+            "concept",
+            "template <class T> concept C = sizeof(dv<T *>()->A::size) == 1;\n\
+             inline constexpr bool yes = C<SZ>, no = C<S>;\n",
+            "'A' -> SZ::A@h.h:5:23 key=sat:C@",
+        ),
+        (
+            "alias",
+            "template <class T> using X = decltype(dv<T *>()->A::size);\n\
+             inline X<SZ> x = 0;\n",
+            "'A' -> SZ::A@h.h:5:23 key=alias:X@",
+        ),
+        (
+            "default argument",
+            "template <class T, class U = decltype(dv<T *>()->A::size)> struct D { U u; };\n\
+             inline D<SZ> d{};\n",
+            "'A' -> SZ::A@h.h:5:23 key=default:D@",
+        ),
+        (
+            "partial specialization",
+            "template <class T, class U> struct P { static const int v = 0; };\n\
+             template <class T> struct P<T, decltype(dv<T *>()->A::size)> {\n\
+             static const int v = 1; };\n\
+             inline int p = P<SZ, char>::v + P<SZ, int>::v;\n",
+            "'A' -> SZ::A@h.h:5:23 key=partial:P@",
+        ),
+        (
+            "base clause",
+            "template <int N> struct B {};\n\
+             template <class T> struct D : B<sizeof(dv<T *>()->A::size)> {};\n\
+             inline D<SZ> d{};\n",
+            "'A' -> SZ::A@h.h:5:23 key=base-clause:D@",
+        ),
+        (
+            "constraint of a lambda",
+            "inline constexpr auto l = []<class T>(T *)\n\
+             requires (sizeof(dv<T *>()->A::size) == 1) { return 0; };\n\
+             inline int v = l(static_cast<SZ *>(nullptr));\n",
+            "'A' -> SZ::A@h.h:5:23 key=sat:l::(lambda #1)::operator()@",
+        ),
+        (
+            "constraint of a lambda in a template, a key without a recorded region",
+            "template <class> int in_template() {\n\
+             return []<class T>(T *) requires (sizeof(dv<T *>()->A::size) == 1) {\n\
+             return 0; }(static_cast<SZ *>(nullptr)); }\n\
+             inline int v = in_template<int>();\n",
+            "'A' -> SZ::A@h.h:5:23 key=sat:in_template<int>()",
+        ),
+    ];
+    for (i, (kind, own, want)) in cases.iter().enumerate() {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let dir = format!("relooked-pch-{i}{level}");
+            let header = format!("{COMMON}{own}");
+            assert_pch_dump_is_the_textual_one(&dir, kind, level, &header, want);
+        }
+    }
 }
 
 /// spec/ast.md §18.9.1, §18.14.2 (WP-3695): `SpecRef::naming_class` and
@@ -11896,7 +12132,7 @@ bool eq(const P& x, const P& y) { return x == y; }
 ///   importer-side reflection query with `reason=const-eval` preserved (since
 ///   purview reflection-splice bodies currently fall back to replay rather than
 ///   emitting declaration images), and a separate GCC-16 `<meta>` case tests
-///   real `#include <meta>` when GCC 16 is present.
+///   real `#include <meta>` in `wp4790_real_meta_const_eval_row_is_unplaced`.
 /// - D9 (`PatternNode::ExprRow` + `new T(x)` in templates) round-trips
 ///   identically through PCH and BMI declaration images.
 #[test]
@@ -12100,47 +12336,6 @@ struct E { template <class T, class = typename T::nope> E(T); E(int); };
         d3_bmi.stdout
     );
 
-    // Real `#include <meta>` test 32 with GCC 16 when available in the workspace.
-    let gcc16 = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .map(|a| a.join(".toolchain/gcc-16.1.0-image/usr/local"))
-        .chain(std::env::var_os("CARGO_HOME").into_iter().filter_map(|p| {
-            PathBuf::from(p).parent().map(|d| d.join("gcc-16.1.0-image/usr/local"))
-        }))
-        .find(|p| p.join("include/c++/16.1.0/meta").is_file());
-    if let Some(gcc16) = gcc16 {
-        let meta_src = "\
-#include <meta>
-struct S {};
-struct E { template <class T, class = typename T::nope> E(T); E(int); };
-static_assert(!std::meta::is_constructible_type(^^E, {^^S}));
-";
-        std::fs::write(dir.join("t32_meta.cpp"), meta_src).unwrap();
-        let tc = format!("--gcc-toolchain={}", gcc16.display());
-        let meta_out = kiln_verified(
-            &dir,
-            &[
-                "-std=c++26",
-                "-freflection",
-                &tc,
-                "-fsyntax-only",
-                "-fkiln-written-ref-keys",
-                "-fkiln-dump-written-refs",
-                "t32_meta.cpp",
-            ],
-        );
-        assert_eq!(meta_out.code, 0, "test 32 <meta> failed:\n{}", meta_out.stderr);
-        assert!(
-            meta_out.stdout.lines().any(|l| {
-                l.starts_with("keys  key=deduce:E::E(")
-                    && l.contains("<S>")
-                    && l.contains("place=unplaced reason=const-eval")
-            }),
-            "test 32 <meta> must print place=unplaced reason=const-eval for E::E<S>:\n{}",
-            meta_out.stdout
-        );
-    }
-
     // 3. Test 29/30 (`PatternNode::ExprRow` + `new T(x)`): PCH and BMI round-trip.
     let d9_hdr = "\
 struct M { template <class U, class = typename U::nope> M(U); M(int); };
@@ -12229,6 +12424,48 @@ template <class T> R2 mk3(int x) { return new (Tag{}) T(x); }
             && d9_bmi.stdout.contains("place=tokenless:converting-ctor@d9_mod.cppm:9:43 in=mk3<M>"),
         "D9 BMI missing expected new-expression places:\n{}",
         d9_bmi.stdout
+    );
+}
+
+/// WP-4790 Addendum D.10, test 32 with the real `#include <meta>`
+/// (GCC 16.1): the constant evaluation's overload resolution of
+/// `E::E<S>` prints `place=unplaced reason=const-eval`. A test of its own,
+/// so that a log shows whether it ran (WP-6065).
+#[test]
+fn wp4790_real_meta_const_eval_row_is_unplaced() {
+    let Some(gcc16) = toolchain::gcc16_meta("wp4790_real_meta_const_eval_row_is_unplaced") else {
+        return;
+    };
+    let dir = scratch("wp4790-real-meta");
+    let meta_src = "\
+#include <meta>
+struct S {};
+struct E { template <class T, class = typename T::nope> E(T); E(int); };
+static_assert(!std::meta::is_constructible_type(^^E, {^^S}));
+";
+    std::fs::write(dir.join("t32_meta.cpp"), meta_src).unwrap();
+    let tc = format!("--gcc-toolchain={}", gcc16.display());
+    let meta_out = kiln_verified(
+        &dir,
+        &[
+            "-std=c++26",
+            "-freflection",
+            &tc,
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "t32_meta.cpp",
+        ],
+    );
+    assert_eq!(meta_out.code, 0, "test 32 <meta> failed:\n{}", meta_out.stderr);
+    assert!(
+        meta_out.stdout.lines().any(|l| {
+            l.starts_with("keys  key=deduce:E::E(")
+                && l.contains("<S>")
+                && l.contains("place=unplaced reason=const-eval")
+        }),
+        "test 32 <meta> must print place=unplaced reason=const-eval for E::E<S>:\n{}",
+        meta_out.stdout
     );
 }
 

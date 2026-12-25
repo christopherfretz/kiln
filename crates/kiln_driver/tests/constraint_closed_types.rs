@@ -269,6 +269,9 @@ fn what_is_too_deep_to_read_is_counted() {
     let around_a_template = |n| within(n, template) + "int a = sizeof(H<int>::g(1));";
     let around_an_enumeration = |n| within(n, "enum G : int {};") + size;
     let around_a_class = |n| within(n, "struct G { int i; };") + size;
+    let of_a_constant = "\ntemplate<class V> concept K = Any<V> && v == 4;\nbool a = K<int>;";
+    let around_a_variable = |n| within(n, "inline constexpr int v = 4;") + of_a_constant;
+    let around_an_enumerator = |n| within(n, "enum E : int { v = 4 };") + of_a_constant;
     let members = |n| {
         let fields = (0..n).fold(String::new(), |all, i| all + &format!("char c{i}; "));
         format!("struct G {{ {fields} }};\n{size}")
@@ -283,10 +286,12 @@ fn what_is_too_deep_to_read_is_counted() {
         format!("template<class> struct X;\n{to_bool}\nbool a = K<{arg} *>;")
     };
     // The size that is read to its end, and the one that is not.
-    let programs: [(Program, usize, usize); 7] = [
+    let programs: [(Program, usize, usize); 9] = [
         (&around_a_template, 9, 70),
         (&around_an_enumeration, 9, 70),
         (&around_a_class, 9, 70),
+        (&around_a_variable, 9, 70),
+        (&around_an_enumerator, 9, 70),
         (&members, 9, 5000),
         (&pointers, 9, 70),
         (&bounds, 9, 70),
@@ -399,6 +404,55 @@ fn a_type_named_in_the_clause_is_counted() {
     {
         let found = concept_of(&dir, types, &format!("{clause} && sizeof(T) > 0"), "int");
         assert_eq!(found, [(true, true); 2], "{clause}");
+    }
+}
+
+/// A trait about a type that the clause names itself counts as well, unless
+/// the trait does not look into the type (WP-6214). The key of the check has
+/// to say so: an alias that asks for the concept counts with any such trait.
+#[test]
+fn a_trait_about_a_type_named_in_the_clause_is_counted() {
+    let dir = scratch("constraint-closed-types-named-trait");
+    let ask = |clause: &str| {
+        let source = format!(
+            "template<class> struct Tr {{ using type = int; }};\ntemplate<class> struct Y {{}};\n#ifdef FLIP\n\
+             template<> struct Tr<int> {{ using type = char; }};\n\
+             template<> struct Y<int> {{ virtual ~Y(); Y(const Y &); int i; }};\n\
+             #endif\n\
+             struct Q {{}}; struct D : Y<int> {{}}; struct M {{ Y<int> m; }};\n\
+             enum G : Tr<int>::type {{}}; enum U : int {{}};\n\
+             template<class T> concept K = {clause} && sizeof(T) > 0;\nbool b = K<int>;\n"
+        );
+        let [at_22, at_19] = ["22", "19"].map(|level| {
+            [false, true].map(|flip| {
+                let text = dump(&dir, &source, level, flip);
+                let mut keys = text.lines().filter(|l| l.starts_with("keys  key=sat:K@"));
+                let key = keys.find(|l| l.contains(" rows=")).map(str::to_owned);
+                key.map(|k| (k.ends_with(" cert=1"), !k.contains(" unsatisfied ")))
+            })
+        });
+        assert_eq!(at_22, at_19, "{source}");
+        at_22
+    };
+    // `Y<int>` in a base, a member and an array; an underlying type.
+    for clause in [
+        "!__is_polymorphic(D)",
+        "__is_empty(D)",
+        "__is_standard_layout(M)",
+        "__is_trivially_copyable(M[2])",
+        "__is_layout_compatible(G, U)",
+    ] {
+        assert_eq!(ask(clause), [Some((false, true)), Some((false, false))], "{clause}");
+    }
+    // A trivial check has no key.
+    for clause in [
+        "!__is_polymorphic(Q)",
+        "__is_empty(Q)",
+        "__is_layout_compatible(U, U)",
+        "__is_same(D, D)",
+        "__is_enum(G)",
+    ] {
+        assert_eq!(ask(clause), [None, None], "{clause}");
     }
 }
 

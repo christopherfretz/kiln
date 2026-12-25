@@ -925,7 +925,36 @@ impl Sema<'_, '_> {
             }
             return self.is_complete(elem);
         }
-        target::is_complete_object(&self.ast, q)
+        // One view for both: every use of a type comes through here.
+        match self.ast.types.canonical_view(q) {
+            TypeView::Atomic(v) => self.is_complete(v),
+            view => target::is_complete_view(&self.ast, view),
+        }
+    }
+
+    /// Whether `q` is an enumeration without a fixed underlying type whose
+    /// enumerator list is being instantiated: incomplete until its closing
+    /// brace ([dcl.enum]/6), so an object of it cannot be made.
+    pub(crate) fn is_open_enum_instance(&self, q: QualType) -> bool {
+        self.ast.types.as_enum(q).and_then(|e| self.ast.definition(e)).is_some_and(|def| {
+            let data = self.ast.decls.enumeration(def);
+            data.is_some_and(|x| x.flags & EnumData::OPEN_INSTANCE != 0)
+        })
+    }
+
+    /// clang `GatherArgumentsForCall`: a parameter's type is complete when
+    /// argument `a` initializes it, here for an enumeration in its own
+    /// list ([`Sema::is_open_enum_instance`]). An overloaded operator in
+    /// operator notation does not ask it, as in clang. False after a
+    /// diagnostic.
+    pub(crate) fn require_param_not_open_enum(&mut self, param: QualType, a: ExprId) -> bool {
+        if !self.is_open_enum_instance(param) {
+            return true;
+        }
+        let at = self.begin_loc(a);
+        let msg = self.diag(DiagId::sema_init_incomplete_type, at).arg(self.ty_arg(param));
+        self.emit(msg);
+        false
     }
 
     /// An operator-function-id (literal-operator-id) declarator written
@@ -10631,6 +10660,17 @@ impl Sema<'_, '_> {
             self.discard_initializer(&init);
             return;
         }
+        // [class.abstract]/3 for a type the declarator could not yet tell
+        // to be abstract: a deduced one, or a class template
+        // specialization instantiated just now (clang
+        // `AddInitializerToDecl`'s `RequireNonAbstractType`; of the base
+        // element type, as in `act_on_uninit`).
+        let abs = if self.ast.types.is_array(ty) { self.base_element(ty) } else { ty };
+        if self.require_non_abstract(loc, abs, crate::class::AbstractUse::Variable) {
+            self.invalidate(v);
+            self.discard_initializer(&init);
+            return;
+        }
         let braced = matches!(init, Initializer::List(_));
         let e = self.perform_var_init(v, ty, init, loc, direct);
         if self.ast.exprs.get(e).kind() == ExprKind::CXXParenListInitExpr {
@@ -11489,6 +11529,19 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Where the default-initialization of variable `v` is: at `v`; for an
+    /// implicit variable template specialization at the definition it is
+    /// instantiated from, which follows `v`'s own location when `v` was used
+    /// before it (clang makes a second declaration there, WP-5674).
+    fn uninit_var_loc(&self, v: DeclId) -> Loc {
+        let at = if self.is_implicit_var_spec(v) {
+            self.ast.spec_info(v).map(|(_, i)| i.from).filter(|&f| self.ast.decls.var(f).is_some())
+        } else {
+            None
+        };
+        self.ast.decls.get(at.unwrap_or(v)).loc()
+    }
+
     fn default_init_var(&mut self, v: DeclId) {
         if self.ast.decls.decomp_bindings(v).is_some() {
             self.decomposition_requires_init(v);
@@ -11525,7 +11578,7 @@ impl Sema<'_, '_> {
         }
         let spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         let ty = vn.ty().unwrap_or(QualType::ERROR);
-        let loc = vn.loc();
+        let loc = self.uninit_var_loc(v);
         let name = self.name_for_diagnostic(v);
         let Some(ty) = self.ctad_uninit(v, ty, loc) else { return };
         // [temp.res.general]/6: checked when instantiated.
@@ -11632,6 +11685,7 @@ impl Sema<'_, '_> {
     fn uninit_array_or_reference(&mut self, v: DeclId) -> bool {
         let vn = *self.ast.decls.get(v);
         let Some(ty) = vn.ty() else { return false };
+        let loc = self.uninit_var_loc(v);
         let spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         if spec.storage() == VarStorage::Extern
             || !self.ast.is_var_definition(v)
@@ -11643,10 +11697,10 @@ impl Sema<'_, '_> {
         if matches!(self.ast.types.canonical_view(ty), TypeView::IncompleteArray(_)) {
             let msg = if spec.is_constexpr() {
                 let name = self.name_for_diagnostic(v);
-                let msg = self.diag(DiagId::sema_constexpr_var_non_constant, vn.loc()).arg(name);
+                let msg = self.diag(DiagId::sema_constexpr_var_non_constant, loc).arg(name);
                 self.about_decl(msg, v)
             } else {
-                self.diag(DiagId::sema_typecheck_incomplete_array_needs_initializer, vn.loc())
+                self.diag(DiagId::sema_typecheck_incomplete_array_needs_initializer, loc)
             };
             self.emit(msg);
             self.invalidate(v);
@@ -11658,7 +11712,7 @@ impl Sema<'_, '_> {
             return false;
         }
         let name = self.decl_name(v);
-        let msg = self.diag(DiagId::sema_reference_var_requires_init, vn.loc()).arg(name);
+        let msg = self.diag(DiagId::sema_reference_var_requires_init, loc).arg(name);
         self.emit(msg);
         true
     }
@@ -11819,14 +11873,11 @@ impl Sema<'_, '_> {
         // corresponding declarations must have the same target scope
         // (WP-3806, WP-3825).
         let raw = self.lookup_in_dn(q, dname, LookupKind::Ordinary).found;
-        if raw.is_empty() {
-            self.note_qualified_friend_lookup_miss(q, dname, loc);
-        }
         let mut visible: Vec<DeclId> = Vec::new();
         let mut direct: Vec<DeclId> = Vec::new();
         let mut direct_matches: Vec<(DeclId, DeclId)> = Vec::new();
         let mut seen_firsts: Vec<DeclId> = Vec::new();
-        for x in raw {
+        for &x in &raw {
             if self.kind_of(x) == DeclKind::UsingShadow {
                 if direct_matches.is_empty()
                     && let Some(t) = self.friend_shadow_matches(x, Some(new_fn))
@@ -11912,6 +11963,12 @@ impl Sema<'_, '_> {
         if let Some(&(_, m)) = direct_matches.first() {
             return QualifiedFriendMatch::Matched(m);
         }
+        if raw.is_empty() || !hidden.is_empty() {
+            // The row's routes come from a second lookup of the entity's
+            // name, which finds neither a miss nor a hidden friend: keep
+            // this one (WP-6391).
+            self.note_qualified_redecl_walk(q, dname, LookupKind::Ordinary, loc);
+        }
         if let Some(&(_, m)) = hidden_matches.first() {
             return QualifiedFriendMatch::Matched(m);
         }
@@ -11978,14 +12035,6 @@ impl Sema<'_, '_> {
             requires: d.trailing_requires,
             enable_if: self.new_fn_enable_if(&d.attrs),
             ..NewFn::plain(ty)
-        }
-    }
-
-    /// The direct table includes hidden friends, even when the
-    /// signature-indexed redeclaration search would skip them.
-    fn note_qualified_friend_lookup_miss(&mut self, q: DeclId, dname: DeclName, loc: Loc) {
-        if self.records_namespace_lookup(q, loc) && self.ast.lookup_local(q, dname).is_empty() {
-            self.note_qualified_redecl_walk(q, dname, LookupKind::Ordinary, loc);
         }
     }
 
@@ -13264,6 +13313,7 @@ impl Sema<'_, '_> {
                 self.check_template_param_shadow(n, nloc);
             }
             let opaque_enum = is_enum && fixed.is_some();
+            self.opaque_enum_uses.declared |= opaque_enum && use_ != TagUse::Definition;
             // [temp.local]/6, [dcl.type.elab]/2: `struct T *p;` whose
             // name finds a type or template template parameter redeclares
             // it (clang `ActOnTag`: diagnosed, then the lookup result is
@@ -14917,8 +14967,10 @@ impl Sema<'_, '_> {
             .with(DefinitionBits::STRUCTURAL);
         if self.ast.decls.record(r).is_some_and(|x| x.lambda.is_some()) {
             // [expr.prim.lambda.closure]/2: a closure type is not an
-            // aggregate.
-            bits = bits.without(DefinitionBits::AGGREGATE);
+            // aggregate. The rules that read the bits of a class being
+            // finished, such as the deleted copy assignment operator of a
+            // closure with a capture (/13), see that it is a closure type.
+            bits = bits.without(DefinitionBits::AGGREGATE).with(DefinitionBits::LAMBDA);
             let captures = self
                 .ast
                 .decls
@@ -15551,6 +15603,7 @@ impl Sema<'_, '_> {
             self.ast.decls.replace_fixed_enum_int_type(e, t);
         }
         let _ = self.builder().complete_enum_definition(e, computed);
+        self.check_enum_alignment_change(e);
     }
 
     // -- namespaces and linkage --------------------------------------------------
@@ -19474,7 +19527,7 @@ impl Sema<'_, '_> {
         true
     }
 
-    fn is_ambiguous_nested_lookup(&self, found: &crate::lookup::Found) -> bool {
+    pub(crate) fn is_ambiguous_nested_lookup(&self, found: &crate::lookup::Found) -> bool {
         if found.decls.len() < 2 || found.ambiguity.is_some() {
             return false;
         }
@@ -20224,7 +20277,12 @@ impl Sema<'_, '_> {
                 let e = self.check_alignment_expr(*e, loc, syntax)?;
                 a = e.raw();
             }
-            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => b = t.to_raw(),
+            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => {
+                match self.opaque_enum_alignas(*t, loc, syntax) {
+                    Some(e) => a = e.raw(),
+                    None => b = t.to_raw(),
+                }
+            }
             // The assumption as written; converted by
             // `act_on_attributed_stmt` once its statement is known.
             (AttrKind::ASSUME, Some(AttrArg::Expr(e))) => a = e.raw(),

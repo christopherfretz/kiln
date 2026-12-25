@@ -7,7 +7,9 @@ use kiln_ast::dump::{DumpOptions, dump_to_string};
 use kiln_ast::ns_lookup::{NsTokenAction, NsTokenRewrites, rename_rewrites};
 use kiln_parse::{ConstexprLimits, continue_preprocessed, new_sema, parse_prefix, parse_tu};
 use kiln_pp::{PpOptions, Preprocessor};
+use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
+use std::collections::HashSet;
 
 struct ParsedRun {
     ast: Ast,
@@ -852,6 +854,55 @@ static_assert(z1 == 1 && z2 == 1 && [:r2:]::v == 1);
         Arch::X86_64,
         true,
     );
+}
+
+/// The entries of the `^^` operands (spec/ast.md §18.4.1, WP-5560) and the
+/// search of the written `^^` expressions name the same tokens, and
+/// `rename_rewrites` reads both: a site that one of them missed would
+/// show here.
+#[test]
+fn reflection_operand_entries_and_the_expression_search_agree() {
+    let src = "\
+namespace llvm { constexpr int x = 42; namespace yaml { constexpr int y = 7; } }
+namespace L = llvm;
+constexpr auto r1 = ^^llvm; constexpr auto r2 = ^^::llvm; constexpr auto r3 = ^^llvm::x;
+constexpr auto r4 = ^^L; constexpr auto r5 = ^^llvm::yaml; constexpr auto r6 = ^^ :: llvm :: yaml;
+static_assert([:^^llvm:]::x == 42 && [:^^llvm::yaml:]::y == 7);
+namespace spliced_use { using namespace [:^^llvm:]; constexpr int z = x; }
+template <decltype(^^int) R> constexpr int g() { return [:R:]::x; }
+template <class T> constexpr auto h() { return ^^llvm; }
+constexpr int z1 = g<r1>() + g<^^llvm>(); constexpr auto z2 = h<int>();
+";
+    for (root, count) in [("llvm", 6), ("llvm::yaml", 3)] {
+        let mut u = run_parse(src, Arch::X86_64, true, false, None);
+        assert!(u.errors.is_empty(), "{:?}", u.errors);
+        let ns = find_ns(&u.ast, &u.i, root);
+        let entries: HashSet<Loc> = u
+            .ast
+            .written_refs
+            .reflect_operands()
+            .iter()
+            .map(|&id| u.ast.written_refs.get(id))
+            .filter(|r| r.entity.is_some_and(|d| u.ast.first(d) == ns))
+            .map(|r| r.range.lo)
+            .collect();
+        let path: Vec<Symbol> = root.split("::").chain(["w"]).map(|s| u.i.intern(s)).collect();
+        let renames = [(ns, path.as_slice())];
+        let cf = NsCounterfactual { rename_ns: &renames, ..Default::default() };
+        // Without a written reference only the openings and the search are
+        // left.
+        u.ast.written_refs = kiln_ast::written_refs::WrittenRefs::default();
+        u.ast.written_refs.set_on(true);
+        let openings: HashSet<Loc> = u.ast.decl_extents.iter().map(|(_, e)| e.name.lo).collect();
+        let searched: HashSet<Loc> = rename_rewrites(&u.ast, &u.sm, &cf)
+            .expect(root)
+            .iter()
+            .map(|(at, _)| at)
+            .filter(|at| !openings.contains(at))
+            .collect();
+        assert_eq!(entries, searched, "{root}");
+        assert_eq!(entries.len(), count, "{root}");
+    }
 }
 
 #[test]

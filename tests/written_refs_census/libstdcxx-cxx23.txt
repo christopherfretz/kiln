@@ -47,10 +47,10 @@ kind=partial keys=1724 complete=1703 certified=1234 no-account=0 rows=53 unkeyed
   unaccounted by reason: silent 0  miss 15  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
-kind=sat keys=2936 complete=1713 certified=828 no-account=4 rows=2089 unkeyed=0
-  unaccounted by role:   expr 196  member 5  operator 256  type 124
-  unaccounted by reason: silent 581  miss 840  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 0  short-circuit 529
+kind=sat keys=2936 complete=1713 certified=828 no-account=0 rows=2089 unkeyed=0
+  unaccounted by role:   expr 203  member 5  operator 257  type 124
+  unaccounted by reason: silent 589  miss 844  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 0  short-circuit 534
   foreign: 0  expanded: 0
 kind=var-init keys=482 complete=482 certified=480 no-account=0 rows=59 unkeyed=0
   unaccounted by role:   none
@@ -158,7 +158,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=4 no-account=0 tus=1 template=std::reverse_iterator
   kind=default unaccounted=4 no-account=0 tus=1 template=std::__ratio_less_impl
   kind=default unaccounted=4 no-account=0 tus=1 template=std::__ratio_less_impl_1
-  kind=sat unaccounted=0 no-account=4 tus=1 template=std::<deduction guide for tuple>
+  kind=sat unaccounted=4 no-account=0 tus=1 template=std::<deduction guide for tuple>
   kind=sat unaccounted=4 no-account=0 tus=1 template=std::_Vector_base::_Vector_impl::_Vector_impl
   kind=sat unaccounted=4 no-account=0 tus=1 template=std::__detail::__cpp17_bidi_iterator
   kind=sat unaccounted=4 no-account=0 tus=1 template=std::__detail::__cpp17_fwd_iterator

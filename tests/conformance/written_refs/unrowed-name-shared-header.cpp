@@ -1,6 +1,6 @@
 // Two overloads can differ only in a part of the signature that a key's
 // header prints as `...` (the operand of `^^`) or by a closure's number. An
-// attempt that fails on a name no row can hold commits no key there: both
+// attempt that fails on such an operand or closure commits no key there: both
 // would have one header. The name keeps its `discarded-no-key` line
 // (WP-5613, spec/ast.md 18.14.3).
 // [temp.over.link]/5, [temp.deduct.general]/8.

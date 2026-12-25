@@ -1729,7 +1729,8 @@ keys  key=sat:HasBegin@263:28<RM> root[0]=requires (RM t) { }
 keys  key=sat:g8d7@405:80<char> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:g8d7@405:80<char> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:g8d7@405:80<char> skipped-reason=unknown:1
-keys  key=sat:g8d7@405:80<char> skipped-at=405:47 reason=unknown
+keys  key=sat:g8d7@405:80<char> skipped-after=405:40#1
+keys  key=sat:g8d7@405:80<char> skipped-at=405:47 reason=unknown after=405:40#1
 keys  key=sat:g8d7@405:80<char> place=spec:expr@407:42 in=X8d7@407:26
 keys  key=sat:g8d7@405:80<char> discarded-only=candidate:g8d7(int) -> bool template<type-parameter-0-0> head requires(requires { sizeof(P8d7<type-parameter-0-0, Meta>); })@405:80 for=spec:expr@407:42 in=X8d7@407:26@407:42
 keys  key=sat:g8d7@405:80<char> root[0]=requires { }
