@@ -62,6 +62,25 @@ struct Written {
     alias: Option<(TemplateNameId, ArgListId)>,
 }
 
+/// Whether an expression of `kind` is unsettled over an array, a pointer or a
+/// function whose bound, pointee or parameters are not known: `k + 0`, `k ==
+/// p`, `(0, k)`, `z ? k : k`, `f(k)`, `&k`. Every form that is not here, nor
+/// has an arm of its own in [`Walk::expr`], is settled over one, as clang's
+/// `!k` is.
+fn is_open_over_pointer(kind: ExprKind) -> bool {
+    matches!(
+        kind,
+        ExprKind::BinaryOperator
+            | ExprKind::CompoundAssignOperator
+            | ExprKind::ConditionalOperator
+            | ExprKind::BinaryConditionalOperator
+            | ExprKind::CallExpr
+            | ExprKind::CXXMemberCallExpr
+            | ExprKind::CXXOperatorCallExpr
+            | ExprKind::UnaryOperator
+    )
+}
+
 /// Whether [`Walk::noexcept_value`] does not look at an expression of `kind`
 /// nor into it.
 fn is_unevaluated(kind: ExprKind) -> bool {
@@ -240,12 +259,24 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         self.todo.push(Step::Expr(e, asked));
     }
 
+    /// The operands of `e`. One that is an array, a pointer or a function
+    /// does not count by its bound, pointee or parameters: only in the forms
+    /// of [`is_open_over_pointer`].
     fn operands(&mut self, e: ExprId, asked: Asked) {
         let s = self.sema;
+        let x = &s.ast.exprs;
+        let open = is_open_over_pointer(x.get(e).kind());
         let mut children = std::mem::take(&mut self.children);
-        s.ast.exprs.children_into(e, &s.ast.lists, &mut children);
-        for c in children.drain(..) {
-            self.operand(c, asked);
+        x.children_into(e, &s.ast.lists, &mut children);
+        for mut c in children.drain(..) {
+            while !open && x.get(c).kind() == ExprKind::ImplicitCastExpr {
+                c = x.operand(c);
+            }
+            if open || !self.points(c) {
+                self.operand(c, asked);
+            } else {
+                self.built_in(c, Some(Use::Not), asked);
+            }
         }
         self.children = children;
     }
@@ -278,9 +309,9 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
                         UnaryOp::Deref | UnaryOp::Plus | UnaryOp::LNot | UnaryOp::Extension
                     ) =>
             {
-                self.built_in(e, None);
+                self.built_in(e, None, Asked::Type);
             }
-            ExprKind::StmtExpr if !value => self.built_in(e, None),
+            ExprKind::StmtExpr if !value => self.built_in(e, None, Asked::Type),
             // The type of the operand, which the operand names or not: `*p`
             // and `!p` are settled for a `p` of type `C *`.
             ExprKind::UnaryOperator if x.unary_op(e) != UnaryOp::AddrOf => {
@@ -389,14 +420,27 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         }
     }
 
+    /// Whether `e` is an array, a pointer, a function or a pointer to a
+    /// member.
+    fn points(&self, e: ExprId) -> bool {
+        let s = self.sema;
+        let q = s.ety(e);
+        let t = &s.ast.types;
+        t.is_pointer(q)
+            || t.is_array(q)
+            || t.is_function(q)
+            || crate::conv::scs::member_pointer_parts(s, q).is_some()
+    }
+
     /// `*e`, `!e`, `+e` and `({ e; })`: clang builds these operators at the
     /// definition for an `e` that is an array or a pointer, also one with a
     /// bound or a pointee that is not known. `*k` and `!k` are settled for
     /// `int k[sizeof(h.z)]`, and so is `!p` for `__typeof__(h.z) *p`; `*p`
     /// is not, nor is `k[0]` (clang gives that one no type).
     ///
-    /// With `last` it asks for `last` done to `e`.
-    fn built_in(&mut self, e: ExprId, last: Option<Use>) {
+    /// With `last` it asks for `last` done to `e`. An operand that is no
+    /// name and has no written type is asked for `asked`.
+    fn built_in(&mut self, e: ExprId, last: Option<Use>, asked: Asked) {
         let s = self.sema;
         let x = &s.ast.exprs;
         // Down to the operand that has a declared or written type. A list:
@@ -407,13 +451,8 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             // Each operand of a `noexcept` operator is asked for: once. A
             // conversion has the answer of its operand, not the type.
             if x.get(base).kind() != ExprKind::ImplicitCastExpr
-                && let Some(&unsettled) = self.known.get(&(base, Asked::Type))
+                && let Some(&unsettled) = self.known.get(&(base, asked))
             {
-                let q = s.ety(base);
-                let t = &s.ast.types;
-                let points = t.is_pointer(q)
-                    || t.is_array(q)
-                    || crate::conv::scs::member_pointer_parts(s, q).is_some();
                 // In `h.p->p->p` it is the object, asked for already.
                 let object = |walk: &mut Self| {
                     x.get(base).kind() == ExprKind::MemberExpr
@@ -421,7 +460,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
                             !walk.started(|walk| walk.todo.push(Step::Type(declared)))
                         })
                 };
-                if !(unsettled && points) || object(self) {
+                if !(unsettled && self.points(base)) || object(self) {
                     self.unsettled |= unsettled;
                     return;
                 }
@@ -467,7 +506,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         // Whether the type is a pointer to `w`, not `w`.
         let mut pointer = x.get(base).kind() == ExprKind::CXXNewExpr;
         let Some((mut w, deduced)) = self.type_of_name(base) else {
-            self.todo.push(Step::Expr(base, Asked::Type));
+            self.todo.push(Step::Expr(base, asked));
             return;
         };
         while let Some(last) = uses.pop() {
@@ -687,7 +726,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         match x.generic_control(e, &s.ast.lists) {
             GenericControl::Expr(c) if s.ast.types.is_dependent(s.ety(c)) => self.unsettled = true,
             // An array is a pointer there.
-            GenericControl::Expr(c) => self.built_in(c, Some(Use::Decay)),
+            GenericControl::Expr(c) => self.built_in(c, Some(Use::Decay), Asked::Type),
             GenericControl::Type(t, _) => self.known_type(t),
         }
         for t in x.generic_assocs(e, &s.ast.lists).iter().filter_map(|a| a.ty) {
@@ -808,12 +847,16 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             | ExprKind::CompoundAssignOperator
             | ExprKind::CStyleCastExpr
             | ExprKind::CXXStaticCastExpr => self.asks(n, Asked::Type),
+            ExprKind::UnaryOperator => self.asks(n, Asked::Type),
             // `!p` is settled for `__typeof__(h.z) *p`, but it reads `p`, an
             // expression of a type that is not known.
-            ExprKind::UnaryOperator => {
-                self.asks(n, Asked::Type)
-                    || x.unary_op(n) == UnaryOp::LNot
-                        && self.started(|w| w.built_in(x.operand(n), Some(Use::Decay)))
+            ExprKind::ImplicitCastExpr
+                if matches!(
+                    x.cast_kind(n),
+                    CastKind::LValueToRValue | CastKind::ArrayToPointerDecay
+                ) && self.points(x.operand(n)) =>
+            {
+                self.started(|w| w.built_in(x.operand(n), Some(Use::Decay), Asked::Type))
             }
             ExprKind::CXXDynamicCastExpr => {
                 self.asks(n, Asked::Type)
@@ -961,7 +1004,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         }
         if asked == Asked::Type && x.get(e).has(ExprFlags::ARROW) {
             // The object is `*b`, also for an array `b`.
-            self.built_in(b, Some(Use::Star));
+            self.built_in(b, Some(Use::Star), Asked::Type);
         } else {
             self.todo.push(Step::Expr(b, asked));
         }
