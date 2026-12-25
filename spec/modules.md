@@ -270,12 +270,18 @@ qualified and class-scope name lookup), by ADL, and by redeclaration lookup:
 
 A using-declaration is filtered by its own owner, not its target's: `export
 namespace std { using std::vector; }` makes `std::vector` visible to an
-importer although the class template, declared in std's GMF, is not. A
-purview shadow is filtered the same way, so the shadow of a non-exported
-using-declaration is invisible even when its target is visible (WP-1068).
-A global-module shadow (a header's `using ::size_t;`) is exempt, like every
-implicit declaration, since an importer's own `#include` of the guarded
-header does not redeclare it (`module.import/import-std-compat.cpp`).
+importer although the class template, declared in std's GMF, is not. So the shadow of a non-exported
+using-declaration is invisible even when its target is visible (WP-1068),
+and so is one of another unit's global module (a header's
+`using ::size_t;`; WP-5893): an importer's own `#include` declares it again
+or takes it over with the text (§6). A using-declaration has no linkage, so
+two that name different entities in two units do not conflict. One that names
+the same entity as an earlier one replaces it in lookup; a unit takes the
+latest of them that it sees (`ColdDeclData::shadow_replaced`).
+A using-directive is filtered by its owner too
+(`Sema::module_directive_visible`): one in another unit's global module does
+not count, except a visible header unit's, and one in another module's
+purview counts only if it is exported.
 
 ADL ([basic.lookup.argdep]/4, `Sema::module_adl_visible`) uses the same
 predicate plus: a function that is *exported*, attached to a named module
@@ -381,72 +387,78 @@ re-includes them all). Since there is no deserialiser to merge
 definitions, the parser deduplicates by source position.
 
 Each namespace-scope declaration parsed while modules are active records
-`(start key, end key, token count, DeclId range, unit)`, where a key is the
-(file, offset) of a token's expansion location and of its spelling
-location. At the start of a namespace-scope declaration, if a record from
-**another unit** has the same start key, and the token `count - 1` ahead
-has the same end key, the declaration is skipped (its tokens consumed, its
-pragma events still processed) and the DeclId range of **every** record
-from another unit with the same start key, end key and length is merged
-into the current unit (visible as if declared there). Merging all of them
-matters when one text was parsed several times, as `<stddef.h>`'s
-`__need_size_t` sections are under std.compat: lookup can find any of the
-resulting redeclarations. Re-parsing the same text
-in the *same* unit is never skipped, so genuine redefinitions are still
-diagnosed.
+`(start key, end key, token count, token hash, scope, DeclId range, unit)`,
+where a key is the (file, offset) of a token's expansion location and of
+its spelling location, the hash is a 64-bit one of the kind and the
+spelling of each token after macro expansion, in order, and the scope is
+the enclosing namespace (the entity) and whether the declaration has C
+language linkage. At the start of a namespace-scope declaration that has a
+record from **another unit** with the same start key, end key and length,
+the declaration is skipped only if it is certain to declare the same
+entities (WP-5893, `Parser::module_recorded`, `Sema::module_text_shared`):
 
-**The tokens (WP-5893).** Two units can expand one text to different
-tokens of the same number (a macro, an `#if` inside the declaration), and
-then declare different things there. Each record therefore also holds a
-64-bit hash of its tokens after macro expansion: the kind and the spelling
-of each, in order, not its place. A declaration is passed over for a record
-with the same hash. (Nothing is stored in a module file; two different texts
-of the same number of tokens with the same hash, or a record made from a
-snapshot prefix, which has none, are treated as the same text.) Where
-the hashes differ (`Parser::text_differs`):
+- the tokens (their hash) and the scope are the same: one text included in
+  `namespace q` of the module and in `namespace w` here declares the names
+  of two namespaces; and
+- everything recorded is attached to the module that a declaration here
+  is attached to ([module.unit]/7: the global module, or in a module
+  unit's purview and outside a linkage specification that module). A
+  typedef-name in a module is parsed again too, as its type can be the
+  module's, and `Sema::module_check_links` lets it be declared again: it is
+  no entity; and
+- nothing recorded has internal linkage, by its declaration, its unnamed
+  namespace, its type or its template arguments (`Ast::linkage`; an alias:
+  of its type), and none is a `static_assert` or an `asm` declaration,
+  which has its effect in each unit. What a use only instantiated is not
+  declared there and does not count.
 
-- a namespace, a linkage specification or an export is entered, and its
-  declarations are checked one by one;
-- a declaration that no longer has any of the recorded names is parsed;
-- a function or a variable with internal linkage ([basic.link]/3), or one
-  attached to the recorded unit's named module and not exported, is another
-  entity in each unit and is parsed, and with it the internal declarations
-  that name it, which have the same text but another meaning;
-- so is a class, an enumeration, an alias or a template of these, if
-  everything in the recorded unit that names it is the unit's own too;
-- a function with external linkage in the global module is parsed if its
-  parameters, or for a template its template-head, return type or
-  constraints, are written differently ([basic.scope.scope]/3,
-  [temp.over.link]/6) and it has no default argument;
-- everything else is still taken for the recorded declaration: a function
-  of the global module that differs in its body, default arguments or
-  exception specification only, a variable, class or enumeration with
-  external linkage, a specialization, a member defined outside its class,
-  whatever names a declaration so taken, and in or after an imported header
-  unit, whose declarations are all visible here, all of the above but
-  another name.
+Its tokens are then consumed, its pragma events still processed, and the
+DeclId range of **every** record from another unit with the same tokens and
+scope at that place is merged into the current unit (visible as if declared
+there). Merging all of them matters when one text was parsed several times,
+as `<stddef.h>`'s `__need_size_t` sections are under std.compat: lookup can
+find any of the resulting redeclarations. Re-parsing the same text in the
+*same* unit is never skipped, so genuine redefinitions are still diagnosed.
 
-The last group is one entity with two definitions, ill-formed with no
-diagnostic required ([basic.def.odr]/15), except for these, where a unit
-uses the recorded meaning though its own differs: an internal class that a
-declaration with external linkage names, an internal declaration that was
-declared before with the same text, a declaration of a module's purview
-that the importer has before the import, a header unit's internal
-declaration, and a declaration whose text is the same but in which a name,
-or a pragma before it, means something else.
+Anything else is **parsed**, and the redeclaration rules decide whether it
+is the recorded entity ("Merging by entity" below) or another one. So a
+namespace block that holds one internal declaration is entered, and its
+other declarations are skipped one by one.
+
+Between a header unit and its importer the linkage does not matter: equal
+text is one declaration. (An inline function of the header that means
+another internal entity by it in each unit is ill-formed, no diagnostic
+required.) What a snapshot prefix declares is recorded in the
+snapshot with the same fields (`PrefixKey`).
+
+After `import "h.h";` the header unit's declarations are all visible, so
+a definition with other tokens is a redefinition, as in clang 22; with the
+same tokens it is accepted, where clang 22 rejects a function or a
+variable.
+
+A limit, an error on a valid program: a declaration image (§11.11) holds no
+tokens, so a text that the importer shares with the module's own
+`extern "C++"` part or with another unit of its module is parsed again, and
+is a redefinition.
+
+An internal declaration of a header unit gives way in every lookup to one of
+its kind and name (a function: and type) that the importer has of its own
+(`Sema::module_header_twin`); it can have one only from before the import.
+
+Not on that list: a declaration of the global module with external linkage
+whose tokens are the same in two units, but where a name, or a pragma
+before it, means something else, is one entity with two different
+definitions, ill-formed with no diagnostic required ([basic.def.odr]/15).
 
 Two consequences. A constant that a module file carries (§11.11) is known by
-its place, so none is used in a text whose tokens differ
-(`Sema::module_note_text_differs`). And one object can now hold internal
+its place, so none is used in a text that is parsed again
+(`Sema::module_note_text_differs`). And one object can hold internal
 entities of one name from several units (an inline function of the module
-that the importer emits calls the module's `static int f()`): the second
-unit's gets a suffix in the form of an ABI tag, `_ZL1fv` and `_ZL1fB2u1v`
-(`Mangler::unit_twin`). No other object names either.
-
-A mismatch in position or length falls back to finer records (a namespace
-block that differs is entered and its members checked one by one); a
-declaration that still differs is parsed and can then be a redefinition
-error, where real ODR merging would accept it: a documented deviation.
+that the importer emits calls the module's `static int f()`): if the unit
+being compiled declares one of that name too, the imported unit's gets a
+suffix in the form of an ABI tag, `_ZL1fv` for the compiled unit's and
+`_ZL1fB2u1v` for the imported one (`Mangler::unit_twin`). The compiled
+unit's own names never change.
 
 **Merging by entity (WP-460).** Where the positions differ (another
 header path, an importer's GMF that declares the entity itself), the
@@ -477,9 +489,6 @@ belong, for that unit, to another translation unit (WP-1156). Both are
   position check above cannot match it); a variable, a variable template
   specialization and a function keep the new definition as a
   redeclaration of the entity; a concept is created out of lookup.
-- *An opaque enum redeclaration* (which creates no declaration of its
-  own) merges the hidden enumeration it redeclares
-  (`module_merge_hidden_redecl`).
 - *An enumerator looked up in its enumeration* (`En::ea`, `Sc::sa`, `E::ea`,
   `EnAlias::ea`, `decltype(e)::ea`) is always visible once its enumeration
   is named, whether scoped or unscoped ([module.reach]/5; WP-4300). In

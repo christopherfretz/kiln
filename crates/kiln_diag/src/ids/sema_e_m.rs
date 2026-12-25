@@ -480,7 +480,7 @@ sema_module_private_in_impl = Error (0) "private module fragment in module imple
 sema_module_private_no_module = Error (0) "private module fragment declaration with no preceding module declaration";
 sema_module_private_redefined = Error (0) "private module fragment redefined";
 sema_module_redecl_attachment = Error (3) "declaration of '{0}' in {1} follows declaration in {2}";
-sema_module_text_differs = WarningOff [ModuleTextMismatch] (2) "'{0}' has different tokens here than in {1}; the declaration of {1} is used";
+sema_module_text_differs = WarningOff [ModuleTextMismatch] (2) "'{0}' has different tokens here than in {1}; it is one entity with two definitions";
 // [basic.link]/15.1.2: a use in an inline variable's initializer in a module interface (clang 22's -WTU-local-entity-exposure warning, its text; WP-1678).
 sema_module_tu_local_exposed = Warning [TULocalEntityExposure] (1) "TU local entity '{0}' is exposed";
 sema_module_unimported_use = Error (2) "declaration of '{0}' must be imported from module '{1}' before it is required";

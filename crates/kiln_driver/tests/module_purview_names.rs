@@ -263,3 +263,42 @@ fn other_units_of_the_module() {
     }
     check(&bad);
 }
+
+/// A constant in the purview of an interface has external linkage, inside
+/// `extern "C++"` too, and can be exported ([basic.link]/3.2). One of the
+/// global module fragment is internal, and no using-declaration exports it.
+#[test]
+fn an_exported_constant_of_a_linkage_specification() {
+    let dir = scratch("module-purview-names-constants");
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    write(
+        "m.cppm",
+        "module;\nconst int g = 9;\nexport module m;\n\
+         export extern \"C++\" { const int a = 1; constexpr auto f = [](auto x) { return x; }; }\n\
+         export extern \"C++\" const int b = 2;\nextern \"C++\" { export const int c = 3; }\n\
+         export extern \"C++\" { namespace n { const int d = 4; } }\n\
+         extern \"C++\" { const int e = 5; }\n",
+    );
+    write(
+        "t.cpp",
+        "import m;\nstatic_assert(a == 1 && b == 2 && c == 3 && n::d == 4 && f(6) == 6);\n",
+    );
+    write("u.cppm", "module;\nconst int g = 9;\nexport module u;\nexport using ::g;\n");
+    // Without braces it is as `extern` ([dcl.link]/8).
+    write(
+        "v.cppm",
+        "module;\nextern \"C++\" const int g = 9;\nextern \"C\" const int h = 9;\n\
+         export module v;\nexport using ::g;\nexport using ::h;\n",
+    );
+    for level in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let ok = |args: &[&str]| {
+            let (code, messages) = kiln(&dir, &[&[level], args].concat());
+            assert!(code == Some(0), "{level} {args:?}: {messages}");
+        };
+        ok(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+        ok(&["-fmodule-file=m=m.pcm", "-fsyntax-only", "t.cpp"]);
+        ok(&["-fsyntax-only", "v.cppm"]);
+        let (code, messages) = kiln(&dir, &[level, "-fsyntax-only", "u.cppm"]);
+        assert!(code == Some(1) && messages.contains("internal linkage"), "{level}: {messages}");
+    }
+}

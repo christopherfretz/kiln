@@ -6382,7 +6382,13 @@ impl Sema<'_, '_> {
         // conflicts.
         let alias_using =
             (alias && self.templ.cur.is_some() && ds.loc.is_valid()).then_some(ds.loc);
-        if let Some(p) = prev {
+        // A typedef-name that only another unit declares, for another type,
+        // is no redeclaration (clang `filterNonConflictingPreviousTypedefDecls`).
+        let other = |s: &Self, p: DeclId| {
+            let old = s.ast.decls.typedef(p).map(|t| t.underlying);
+            old.is_some_and(|t| !s.ast.types.same_type(t, underlying)) && s.module_hidden_global(p)
+        };
+        if let Some(p) = prev.filter(|&p| !other(self, p)) {
             let pk = self.ast.decls.get(p).kind();
             if matches!(pk, DeclKind::Typedef | DeclKind::TypeAlias)
                 && (alias_template_prev.is_some() == self.templ.cur.is_some())
@@ -7891,6 +7897,7 @@ impl Sema<'_, '_> {
                         self.hold_after_def(stash, true);
                     } else if ok != nk
                         && !self.ast.decls.get(p).flags().contains(DeclFlags::INVALID)
+                        && !self.module_hidden_global(p)
                     {
                         let msg = self
                             .diag(DiagId::sema_constexpr_redecl_mismatch, d.name_loc())
@@ -8713,6 +8720,16 @@ impl Sema<'_, '_> {
                         MergedDefault::Deferred(_, param) => param,
                         MergedDefault::None => unreachable!("the inherited default is present"),
                     };
+                    // Another unit's declaration gives it for that unit.
+                    if self
+                        .ast
+                        .decls
+                        .get(origin)
+                        .ctx()
+                        .is_some_and(|f| self.module_hidden_global(f))
+                    {
+                        continue;
+                    }
                     let note = self
                         .diag(DiagId::note_previous_definition, self.ast.decls.get(origin).loc());
                     let msg = self.diag(DiagId::sema_default_arg_redefinition, p.loc);
@@ -9790,7 +9807,7 @@ impl Sema<'_, '_> {
         // The same entity defined in another unit's global module
         // fragment: merged, not redefined (spec/modules.md §6).
         if !ext && prev_def && !self.module_merge_hidden_definition(p) {
-            let msg = self.diag(DiagId::sema_redefinition, at).arg(n);
+            let msg = self.module_redefinition(at, n, p);
             let msg = self.note_prev(msg, p, true);
             self.emit(msg);
             return true;
@@ -9949,6 +9966,9 @@ impl Sema<'_, '_> {
                 // instantiation (clang `MergeVarDeclTypes`; WP-330).
                 let compatible = skip_invalid
                     || self.redecl_var_types_compatible(pty, ty)
+                    // Another unit's definition of the entity, whose type
+                    // is deduced already (spec/modules.md §6).
+                    || self.is_undeduced_auto(ty) && self.module_hidden_global(p)
                     || self.in_local_scope()
                         && (self.is_dependent_type(pty) || self.is_dependent_type(ty));
                 if skip_invalid {
@@ -12071,7 +12091,7 @@ impl Sema<'_, '_> {
             && !self.is_dependent_friend_fn(prev)
             // The same function defined in another unit's global module
             // fragment: merged, its body kept (spec/modules.md §6).
-            && (deleted.is_some() || !self.module_merge_hidden_definition(prev))
+            && !self.module_merge_hidden_definition(prev)
             && !self.c_can_redefine_function(prev)
         {
             // clang `CheckForFunctionRedefinition`: in a GNU dialect, an
@@ -12093,7 +12113,10 @@ impl Sema<'_, '_> {
                 self.diag(DiagId::sema_redefinition, loc).arg(name)
             };
             let msg = self.note_prev(msg, prev, true);
-            self.emit(msg);
+            // Another module's function: `module_check_links` tells.
+            if !self.module_attached_elsewhere(prev) {
+                self.emit(msg);
+            }
             // clang `CheckForFunctionRedefinition` invalidates the
             // redefinition (a later redeclaration is not checked against it).
             self.invalidate(f);
@@ -13159,7 +13182,7 @@ impl Sema<'_, '_> {
         let mut keyword = keyword;
         let mut prev = None;
         let mut redefined = false;
-        let mut merged_dup = false;
+        let mut merged_dup = None;
         // A name of another kind (`kind_conflict`): the tag is declared
         // anyway, invalid and hidden from lookup (clang's recovery as an
         // anonymous tag).
@@ -13325,15 +13348,12 @@ impl Sema<'_, '_> {
                     if self.ast.definition(p).is_some() {
                         // Diagnosed as the specialization already
                         // (`respecialized`): no further redefinition error.
-                        if self
-                            .ast
-                            .definition(p)
-                            .is_some_and(|d| self.module_merge_hidden_definition(d))
-                        {
+                        let def = self.ast.definition(p);
+                        merged_dup = def.filter(|&d| self.module_merge_hidden_definition(d));
+                        if merged_dup.is_some() {
                             // Silent (spec/modules.md §6): the body is
                             // skipped like a redefinition's.
                             redefined = true;
-                            merged_dup = true;
                         } else if !respecialized {
                             redefined = self.diag_tag_redefinition(p, n, nloc);
                         }
@@ -13370,9 +13390,6 @@ impl Sema<'_, '_> {
                     if let Some(inst) = inst {
                         self.module_merge_hidden_redecl(p);
                         return inst;
-                    }
-                    if head.is_none() && is_enum {
-                        self.module_merge_hidden_redecl(p);
                     }
                 }
             } else if let Some(q) = qualifier {
@@ -13501,8 +13518,9 @@ impl Sema<'_, '_> {
             self.builder().set_decl_qualifier(d, nns);
         }
         self.note_born_invalid(d);
-        if merged_dup {
+        if let Some(def) = merged_dup {
             self.note_merged_duplicate(d);
+            self.modules.merged_tag = Some((d, def));
         }
         let proto_tag = self.c_in_proto_tag_scope() && qualifier.is_none() && !conflict;
         if proto_tag && prev.is_none() && (name.is_some() || is_enum) {
@@ -13734,7 +13752,7 @@ impl Sema<'_, '_> {
         let Some(def) = self.ast.definition(p) else {
             return false;
         };
-        let msg = self.diag(DiagId::sema_redefinition, nloc).arg(sym_str(self, n));
+        let msg = self.module_redefinition(nloc, &sym_str(self, n), def);
         let msg = self.note_prev(msg, def, true);
         self.emit(msg);
         true
@@ -15193,7 +15211,7 @@ impl Sema<'_, '_> {
         if !scoped {
             self.check_enumerator_shadow(e, name, loc);
         }
-        if let Some(p) = clash {
+        if let Some(p) = clash.filter(|&p| !self.module_hidden_global(p)) {
             let id = if self.ast.decls.get(p).kind() == DeclKind::EnumConstant {
                 DiagId::sema_redefinition_of_enumerator
             } else {
@@ -15673,6 +15691,7 @@ impl Sema<'_, '_> {
             if matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit)
                 && let Some(e) = s.entity
             {
+                self.module_note_directive(e, nominated, d);
                 self.ast.add_using_directive(e, nominated);
                 self.note_udir_decl(e, nominated, d);
             }
@@ -16418,7 +16437,7 @@ impl Sema<'_, '_> {
                 self.lookup_current_scope(name)
             }
             .into_iter()
-            .find(|&d| !is_tag_kind(self.kind_of(d)))
+            .find(|&d| !is_tag_kind(self.kind_of(d)) && self.module_visible_redecl(d).is_some())
             // [class.mem.general]/22: the injected-class-name is a member
             // of the class too (clang `CheckAnonMemberRedeclaration`).
             .or_else(|| (in_class && self.is_class_named(ctx, name)).then_some(ctx));
@@ -20831,10 +20850,12 @@ impl Sema<'_, '_> {
             TypeView::Typedef { decl, .. } if t.quals().is_empty() => Some(decl),
             _ => None,
         };
-        let of_tmpl = ts
-            .as_record(t)
-            .and_then(|r| self.ast.spec_info(r))
-            .is_some_and(|(_, i)| self.ast.first(i.template) == self.ast.first(tmpl));
+        let of_tmpl = ts.as_record(t).and_then(|r| self.ast.spec_info(r)).is_some_and(|(_, i)| {
+            // One merged into a definition of another module unit is that
+            // template (WP-5893).
+            let of = self.module_merged_tag(d).and_then(|m| self.ast.described_template(m));
+            self.ast.first(i.template) == self.ast.first(of.unwrap_or(tmpl))
+        });
         if typedef.is_some() && of_tmpl {
             return true;
         }

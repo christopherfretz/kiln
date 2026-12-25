@@ -3528,12 +3528,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
     }
 
-    /// How many units declared an entity of the name of `d` with internal
-    /// linkage ([basic.link]/3) before the unit that declared `d`, which
-    /// has it too; `None` for none. The entities of an imported unit that
-    /// an importer emits (what an inline function calls) stand in one
-    /// object beside its own, and `static int f();` of each is another
-    /// function: `_ZL1fv` and `_ZL1fB2u1v`. No other object names one.
+    /// For an imported unit's `d` with internal linkage ([basic.link]/3):
+    /// how many units before it (the one being compiled is the first)
+    /// declared an entity of its name with internal linkage; `None` for
+    /// none. What an importer emits of an imported unit (what an inline
+    /// function calls) stands in one object beside its own, and
+    /// `static int f();` of each is another function: `_ZL1fv` is the
+    /// compiled unit's own, `_ZL1fB2u1v` the imported one. No other object
+    /// names it.
     fn unit_twin(&self, d: DeclId) -> Option<usize> {
         let ast = self.ast;
         if !ast.modules.active || ast.modules.units.len() < 2 || !is_file_context(ast, d) {
@@ -3541,7 +3543,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         // A specialization belongs to the unit that instantiated it.
         let d = ast.spec_info(ast.first(d)).map_or(d, |(_, s)| s.template);
-        let n = ast.decls.get(d);
+        // A structured binding declaration goes by its first name.
+        let first = ast.decls.decomp_bindings(d).and_then(|l| ast.lists.at::<DeclId>(l, 0));
+        let n = ast.decls.get(first.unwrap_or(d));
         let name = n.name();
         if name == DeclName::EMPTY {
             return None;
@@ -3550,9 +3554,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let own = unit(d);
         let same = ast.lookup_local(n.ctx()?, name);
         let mut before = Vec::new();
-        for o in same.iter().take_while(|&o| unit(o) != own) {
+        for o in same.iter() {
             let u = unit(o);
-            if !before.contains(&u) && self.has_internal_linkage(o) {
+            if u < own && !before.contains(&u) && self.has_internal_linkage(o) {
                 before.push(u);
             }
         }
@@ -3563,6 +3567,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// these `d` has internal linkage.
     fn has_internal_linkage(&self, d: DeclId) -> bool {
         let p = self.ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+        let p = self.ast.decls.binding_decomp(p).unwrap_or(p);
         has_internal_linkage(self.ast, self.ast.first(p))
     }
 

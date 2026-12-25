@@ -1654,15 +1654,15 @@ impl Sema<'_, '_> {
         // The parameter lists of every earlier declaration: a default
         // given by any of them is inherited by `prev` (clang's
         // `OldParam->hasDefaultArgument()` sees an inherited one).
-        let olds: Vec<Vec<DeclId>> = match prev {
+        let olds: Vec<(Vec<DeclId>, bool)> = match prev {
             Some(t) => match self.pattern_of(t) {
                 Some(pat) => self
                     .ast
                     .redecls_of(pat)
                     .filter_map(|x| self.ast.described_template(x))
-                    .map(|x| self.template_params(x))
+                    .map(|x| (self.template_params(x), self.module_of_elsewhere(x)))
                     .collect(),
-                None => vec![self.template_params(t)],
+                None => vec![(self.template_params(t), self.module_of_elsewhere(t))],
             },
             None => Vec::new(),
         };
@@ -1673,9 +1673,11 @@ impl Sema<'_, '_> {
         let mut prev_default: Option<Loc> = None;
         for (i, &p) in params.iter().enumerate() {
             let new_loc = self.templ.default_locs.get(&p).copied();
+            // Another unit's declaration gives its default for that unit.
             let old_loc = olds
                 .iter()
-                .find_map(|l| l.get(i).and_then(|&o| self.templ.default_locs.get(&o).copied()));
+                .filter(|&&(_, hidden)| new_loc.is_none() || !hidden)
+                .find_map(|(l, _)| self.templ.default_locs.get(l.get(i)?).copied());
             let pack = self.ast.template_parm(p).is_some_and(|x| x.pack);
             match (new_loc, old_loc) {
                 (Some(n), Some(o)) => {

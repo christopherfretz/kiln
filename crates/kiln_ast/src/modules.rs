@@ -284,8 +284,10 @@ impl crate::Ast {
         use crate::decl::{DeclFlags, DeclKind};
         let mut d = raw;
         let n = self.decls.get(d);
-        let purview_shadow = n.kind() == DeclKind::UsingShadow && self.modules.owner(raw).purview;
-        let implicit = n.has(DeclFlags::IMPLICIT) && !purview_shadow;
+        // A using-declaration's shadow and a member of an anonymous union are
+        // implicit, but declared.
+        let implicit = n.has(DeclFlags::IMPLICIT)
+            && !matches!(n.kind(), DeclKind::UsingShadow | DeclKind::IndirectField);
         if n.kind() == DeclKind::Namespace || implicit || !n.loc().is_valid() {
             return None;
         }
@@ -366,6 +368,13 @@ impl crate::Ast {
     ) -> Option<DeclId> {
         if is_visible(raw) {
             return Some(raw);
+        }
+        if self.decls.get(raw).kind() == crate::decl::DeclKind::UsingShadow {
+            let replaced = &self.decls.cold.shadow_replaced;
+            return std::iter::successors(replaced.get(raw).copied(), |&s| {
+                replaced.get(s).copied()
+            })
+            .find(|&s| is_visible(s));
         }
         if let Some(pattern) = self.template_info(raw).and_then(|t| t.pattern) {
             return self

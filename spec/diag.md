@@ -1521,9 +1521,9 @@ diagnostic differently (`... within a module purview`), the corpus test is
 kiln alone has two more (WP-5893, spec/modules.md §5, §6):
 `note_module_different_entities` at an ambiguity between entities of two
 modules, and the warning `sema_module_text_differs`
-(`-Wmodule-text-mismatch`, off by default) at a declaration of the main file
+(`-Wmodule-text-mismatch`, off by default) at a definition of the main file
 after an import whose tokens differ from the imported unit's at the same
-place, but which is the same entity, so that the imported one is used.
+place, but which defines the same entity and is merged with it.
 
 ## 12. Deviations from clang 19
 

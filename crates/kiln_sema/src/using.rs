@@ -1065,6 +1065,10 @@ impl Sema<'_, '_> {
                 }
                 continue;
             }
+            // Another unit's using-declaration or internal declaration.
+            if self.module_hidden_global(e) && !self.module_redecl_candidate(e) {
+                continue;
+            }
             // [namespace.udecl]/11 (example): two using-declarators may
             // introduce functions with the same parameter-type-list (a
             // call is then ambiguous); only a function declared in the
@@ -1750,6 +1754,8 @@ impl Sema<'_, '_> {
         for p in self.lookup_current_scope(name) {
             match self.kind_of(p) {
                 DeclKind::NamespaceAlias if self.ast.resolve_alias(p) == ns => prev = Some(p),
+                // Another unit's alias has no linkage: not this one.
+                DeclKind::NamespaceAlias if self.module_hidden_global(p) => {}
                 DeclKind::NamespaceAlias => {
                     let was = self.decl_name(self.ast.resolve_alias(p));
                     let msg = self

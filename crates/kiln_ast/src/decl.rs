@@ -2021,6 +2021,10 @@ pub struct ColdDeclData {
     /// lookup found its target directly (spec/ast.md §4.2, WP-3401;
     /// `Ast::shadow_named`).
     pub shadow_named: ColdMap<DeclId, DeclId>,
+    /// `UsingShadow` → the earlier shadow of the same entity in the same
+    /// scope that it replaced in lookup: another module unit may see only
+    /// that one ([`crate::Ast::module_visible_redecl_with`]; WP-5893).
+    pub shadow_replaced: ColdMap<DeclId, DeclId>,
     /// Conversion function template specialization → the target type its
     /// name prints with (the pattern's, substituted before any return
     /// type deduction; clang's instantiated declaration name). The
@@ -2133,6 +2137,7 @@ impl Default for ColdDeclData {
             using_shadows: ColdMap::new("using_shadows"),
             shadow_using: ColdMap::new("shadow_using"),
             shadow_named: ColdMap::new("shadow_named"),
+            shadow_replaced: ColdMap::new("shadow_replaced"),
             conversion_spec_target: ColdMap::new("conversion_spec_target"),
             compound_literal: ColdMap::new("compound_literal"),
             init_fp: ColdMap::new("init_fp"),
@@ -2152,7 +2157,7 @@ impl Default for ColdDeclData {
 }
 
 impl ColdDeclData {
-    fn rows(&self) -> [MemRow; 47] {
+    fn rows(&self) -> [MemRow; 48] {
         [
             self.lexical_ctx.mem_row(),
             self.written_ns.mem_row(),
@@ -2188,6 +2193,7 @@ impl ColdDeclData {
             self.using_shadows.mem_row(),
             self.shadow_using.mem_row(),
             self.shadow_named.mem_row(),
+            self.shadow_replaced.mem_row(),
             self.conversion_spec_target.mem_row(),
             self.compound_literal.mem_row(),
             self.init_fp.mem_row(),

@@ -8167,6 +8167,7 @@ impl Sema<'_, '_> {
         // A block-scope directive (WP-1343) is the block's, as the
         // parser's: not the function's for later lookups.
         if !self.ast.decls.get(at).kind().is_function() {
+            self.module_note_directive(at, ns, d);
             self.ast.add_using_directive(at, ns);
             self.written_walk_prov.udir_decls.clear();
         }

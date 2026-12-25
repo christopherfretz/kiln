@@ -4,11 +4,10 @@
 //! (spec/modules.md §6).
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::DeclKind;
 use kiln_ast::decl_extents::{ModuleDeclExtent, ModuleDeclKind};
 use kiln_lex::{Punct, TokKind};
 use kiln_pp::DirectiveKind;
-use kiln_sema::modules::Directive;
+use kiln_sema::modules::{Directive, TextScope};
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, Span};
 
@@ -26,26 +25,19 @@ pub(crate) struct Key {
 
 /// One parsed namespace-scope declaration.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Rec {
+struct Rec {
     end: Key,
-    pub(crate) ntoks: u32,
-    pub(crate) lo: u32,
-    pub(crate) hi: u32,
-    pub(crate) unit: u16,
+    ntoks: u32,
+    lo: u32,
+    hi: u32,
+    unit: u16,
     /// No other record is of a part of it: not a namespace, a linkage
     /// specification or an export.
-    pub(crate) leaf: bool,
-    /// The hash of its tokens; `None` for a snapshot prefix's.
-    text: Option<u64>,
-    /// A function's signature ([`crate::same_text::signature`]).
-    pub(crate) sig: Option<u64>,
-    /// Its identifiers (`TokenSource::text_ids`).
-    pub(crate) ids: (u32, u32),
+    leaf: bool,
+    /// The hash of its tokens, and where it stands.
+    text: u64,
+    scope: TextScope,
 }
-
-/// A function's signature as its body starts; `None`: not understood.
-#[derive(Clone, Copy, Debug)]
-struct Head(Option<u64>);
 
 /// The parser's module state (present once modules are active).
 #[derive(Debug, Default)]
@@ -54,19 +46,15 @@ pub(crate) struct ParseModules {
     /// start of the next namespace-scope declaration.
     pending: Vec<Event>,
     /// Parsed declarations by start position.
-    pub(crate) records: FxHashMap<Key, Vec<Rec>>,
-    /// How many there are, and how many per unit.
+    records: FxHashMap<Key, Vec<Rec>>,
+    /// How many there are.
     count: u32,
-    pub(crate) counts: FxHashMap<u16, u32>,
-    /// The signature of the function being defined, taken before its body
-    /// while its tokens are still kept.
-    head: Option<Head>,
-    pub(crate) differing: crate::same_text::Differing,
 }
 
 /// What `module_before_decl` decided about the next declaration.
 pub(crate) enum BeforeDecl {
-    /// Another unit already parsed this text: its tokens were consumed.
+    /// Another unit already declared the same entities with this text: its
+    /// tokens were consumed.
     Skipped,
     /// Parse it; `Some` when it is recorded for deduplication.
     Parse(Option<DeclStart>),
@@ -78,8 +66,21 @@ pub(crate) struct DeclStart {
     pos: usize,
     first: DeclId,
     text: TextMark,
+    scope: TextScope,
     /// [`ParseModules::count`] before it.
     count: u32,
+}
+
+/// [`DeclStart`] in a snapshot prefix (WP-1395): the first token's index
+/// and location, and the next declaration.
+pub(crate) struct PchStart {
+    pos: usize,
+    at: Loc,
+    first: DeclId,
+    text: TextMark,
+    scope: TextScope,
+    /// How many keys were noted before it.
+    count: usize,
 }
 
 impl Parser<'_, '_> {
@@ -117,10 +118,9 @@ impl Parser<'_, '_> {
                 lo: x.lo,
                 hi: x.hi,
                 unit,
-                leaf: false,
-                text: None,
-                sig: None,
-                ids: (0, 0),
+                leaf: x.leaf,
+                text: x.text,
+                scope: x.scope,
             };
             if let Some(m) = &mut self.mods {
                 m.records.entry(key).or_default().push(rec);
@@ -129,9 +129,8 @@ impl Parser<'_, '_> {
     }
 
     /// At a namespace-scope declaration's start in a snapshot prefix
-    /// (WP-1395): its first token's index and location, and the next
-    /// declaration.
-    pub(crate) fn pch_key_start(&mut self) -> Option<(usize, Loc, DeclId)> {
+    /// (WP-1395).
+    pub(crate) fn pch_key_start(&mut self) -> Option<PchStart> {
         let noted = self.s.records_prefix_keys();
         if !noted || self.at_eof() || self.in_replay() {
             return None;
@@ -140,20 +139,38 @@ impl Parser<'_, '_> {
         if t.kind == TokKind::Punct(Punct::Semi) {
             return None;
         }
-        Some((self.token_index(), t.span.lo, self.s.ast.decls.next_id()))
+        let pos = self.token_index();
+        Some(PchStart {
+            pos,
+            at: t.span.lo,
+            first: self.s.ast.decls.next_id(),
+            text: self.token_source_mut().text_mark(pos),
+            scope: self.s.module_text_scope(),
+            count: self.s.prefix_key_count(),
+        })
     }
 
     /// After it: notes the declaration for the prefix's keys.
-    pub(crate) fn pch_key_end(&mut self, start: Option<(usize, Loc, DeclId)>) {
-        let Some((pos0, at, first)) = start else { return };
+    pub(crate) fn pch_key_end(&mut self, start: Option<PchStart>) {
+        let Some(st) = start else { return };
         let pos = self.token_index();
-        if self.in_replay() || pos <= pos0 {
+        if self.in_replay() || pos <= st.pos {
             return;
         }
-        let Ok(ntoks) = u32::try_from(pos - pos0) else { return };
+        let Ok(ntoks) = u32::try_from(pos - st.pos) else { return };
         let end = self.tok_at(pos - 1).span.lo;
-        let (lo, hi) = (first.index(), self.s.ast.decls.next_id().index());
-        self.s.note_prefix_key(kiln_sema::modules::PrefixKey { start: at, end, ntoks, lo, hi });
+        let mark = self.token_source_mut().text_mark(pos);
+        let k = kiln_sema::modules::PrefixKey {
+            start: st.at,
+            end,
+            ntoks,
+            lo: st.first.index(),
+            hi: self.s.ast.decls.next_id().index(),
+            leaf: self.s.prefix_key_count() == st.count,
+            text: text_between(st.text, mark, ntoks),
+            scope: st.scope,
+        };
+        self.s.note_prefix_key(k);
     }
 
     /// Queues a module event for the next declaration start.
@@ -264,7 +281,8 @@ impl Parser<'_, '_> {
 
     /// At the start of a namespace-scope declaration: processes the
     /// pending module events, then skips the declaration if another unit
-    /// already parsed the same text (spec/modules.md §6).
+    /// already declared the same entities with the same text
+    /// (spec/modules.md §6).
     pub(crate) fn module_before_decl(&mut self) -> BeforeDecl {
         self.module_flush();
         if self.at_eof() {
@@ -279,25 +297,21 @@ impl Parser<'_, '_> {
         let unit = self.s.module_current_unit();
         let at = self.token_index();
         let text = self.token_source_mut().text_mark(at);
-        if let Some((r, same_text)) = self.module_recorded(key, unit) {
-            if let Some(h) = same_text {
-                self.token_source_mut().text_pass(at + r.ntoks as usize, h);
-            }
+        let scope = self.s.module_text_scope();
+        if let Some(r) = self.module_recorded(key, unit, scope) {
+            self.token_source_mut().text_pass(at + r.ntoks as usize, r.text);
             for _ in 0..r.ntoks {
                 self.bump();
             }
             // Every parse of the same text (a header re-entered under
             // `__need_*` macros redeclares the same typedef) becomes
-            // visible: lookup may find any of them. If the text is not
-            // known to be the same, every one of the same length.
+            // visible: lookup may find any of them.
             let same: Vec<(u32, u32)> = self.mods.as_ref().map_or_else(Vec::new, |m| {
                 m.records.get(&key).map_or_else(Vec::new, |v| {
                     v.iter()
                         .filter(|o| {
                             o.unit != unit
-                                && o.ntoks == r.ntoks
-                                && o.end == r.end
-                                && (same_text.is_none() || o.text.is_none() || o.text == same_text)
+                                && (o.ntoks, o.text, o.scope) == (r.ntoks, r.text, r.scope)
                         })
                         .map(|o| (o.lo, o.hi))
                         .collect()
@@ -308,92 +322,51 @@ impl Parser<'_, '_> {
             }
             return BeforeDecl::Skipped;
         }
-        self.token_source_mut().hold_from(at);
-        let count = self.mods.as_mut().map_or(0, |m| {
-            m.head = None;
-            m.count
-        });
         BeforeDecl::Parse(Some(DeclStart {
             key,
             pos: at,
             first: self.s.ast.decls.next_id(),
             text,
-            count,
+            scope,
+            count: self.mods.as_ref().map_or(0, |m| m.count),
         }))
     }
 
-    /// The record of another unit the declaration here is passed over
-    /// for, and the hash of its tokens if they are the same.
-    fn module_recorded(&mut self, key: Key, unit: u16) -> Option<(Rec, Option<u64>)> {
-        let all = self.mods.as_ref()?.records.get(&key)?.iter().filter(|r| r.unit != unit);
-        let recs: Vec<Rec> = all
-            .clone()
-            .filter(|r| {
-                let e = self.peek(r.ntoks as usize - 1);
-                e.kind != TokKind::Eof && self.module_key(e.span.lo) == Some(r.end)
-            })
-            .copied()
-            .collect();
-        // The last token of what is not the same text here.
-        let last = all.filter(|r| r.leaf && r.end.exp.0 == key.exp.0).map(|r| r.end.exp.1).max();
-        let note = |s: &mut kiln_sema::Sema| {
-            if let Some(last) = last {
-                s.module_note_text_differs(key.exp.0, key.exp.1, last);
-            }
+    /// The record of another unit whose declarations the tokens here
+    /// declare again: the same tokens in the same namespace, and entities
+    /// that the two units share. Anything else is parsed, and sema tells
+    /// whether it declares the same entity.
+    fn module_recorded(&mut self, key: Key, unit: u16, scope: TextScope) -> Option<Rec> {
+        self.s.module_text_differs(None);
+        let recs: Vec<Rec> = {
+            let all = self.mods.as_ref()?.records.get(&key)?;
+            all.iter().filter(|r| r.unit != unit).copied().collect()
         };
-        let Some(&first) = recs.first() else {
-            note(&mut self.s);
-            return None;
-        };
-        let again =
-            |r: &Rec| self.mods.as_ref().is_some_and(|m| m.differing.is_again(unit, r.lo, r.hi));
-        if recs.iter().any(again) {
-            note(&mut self.s);
-            return None;
-        }
+        // The last token of what is parsed again.
+        let last = recs.iter().filter(|r| r.leaf && r.end.exp.0 == key.exp.0);
+        let last = last.map(|r| r.end.exp.1).max();
         let at = self.token_index();
-        let text = self.token_source().text_ahead(at, at + first.ntoks as usize);
-        let same = |r: &&Rec| r.ntoks == first.ntoks && r.text == text && text.is_some();
-        if let Some(&r) = recs.iter().find(same) {
-            return Some((r, text));
-        }
-        // A snapshot prefix's declaration: its text is not known.
-        if let Some(&r) = recs.iter().find(|r| r.text.is_none()) {
-            return Some((r, None));
-        }
-        note(&mut self.s);
-        for r in &recs {
-            if !self.text_differs(r, unit) {
-                if unit == 0 {
-                    self.s.module_warn_text_kept(r.lo, r.hi, self.loc());
-                }
-                return Some((first, None));
+        let mut differs = !recs.is_empty();
+        for r in recs {
+            let e = self.peek(r.ntoks as usize - 1);
+            if e.kind == TokKind::Eof || self.module_key(e.span.lo) != Some(r.end) {
+                continue;
             }
+            let text = self.token_source().text_ahead(at, at + r.ntoks as usize);
+            if text != Some(r.text) {
+                continue;
+            }
+            differs = false;
+            if r.scope == scope && self.s.module_text_shared(r.lo, r.hi) {
+                return Some(r);
+            }
+        }
+        let start = differs.then(|| self.loc());
+        self.s.module_text_differs(start);
+        if let Some(last) = last {
+            self.s.module_note_text_differs(key.exp.0, key.exp.1, last);
         }
         None
-    }
-
-    /// Before the body of function `f`, defined at namespace scope: notes
-    /// what tells it from other functions.
-    pub(crate) fn module_before_body(&mut self, f: DeclId) {
-        if self.mods.as_ref().is_none_or(|m| m.head.is_some()) || self.in_replay() {
-            return;
-        }
-        let sig = self.module_signature(f, self.token_index());
-        self.token_source_mut().hold_from(usize::MAX);
-        if let Some(m) = &mut self.mods {
-            m.head = Some(Head(sig));
-        }
-    }
-
-    /// The signature of `f`, whose tokens up to `to` are kept.
-    fn module_signature(&self, f: DeclId, to: usize) -> Option<u64> {
-        let n = self.s.ast.decls.get(f);
-        let all =
-            n.kind() == DeclKind::FunctionTemplate || self.s.ast.described_template(f).is_some();
-        let src = self.token_source();
-        let toks = src.window(src.held(), to)?;
-        crate::same_text::signature(toks, n.name().as_ident(), all, &self.kw, self.sm)
     }
 
     /// After a namespace-scope declaration: records it and checks the
@@ -409,36 +382,18 @@ impl Parser<'_, '_> {
         let end_tok = self.tok_at(pos - 1);
         let Some(end) = self.module_key(end_tok.span.lo) else { return };
         let mark = self.token_source_mut().text_mark(pos);
-        let (lo, hi) = (st.first.index(), self.s.ast.decls.next_id().index());
-        let (count, head) = self.mods.as_ref().map_or((0, None), |m| (m.count, m.head));
-        let leaf = count == st.count;
-        // A function that is only declared here.
-        let declared = || {
-            let is_fn = |k| matches!(k, DeclKind::Function | DeclKind::FunctionTemplate);
-            let f = (lo..hi)
-                .map(DeclId::new)
-                .find(|&d| self.s.ast.decls.get(d).kind() != DeclKind::ParmVar)?;
-            (leaf && is_fn(self.s.ast.decls.get(f).kind()))
-                .then(|| self.module_signature(f, pos))
-                .flatten()
-        };
-        let sig = head.map_or_else(declared, |h| h.0);
-        self.token_source_mut().hold_from(usize::MAX);
         let rec = Rec {
             end,
             ntoks,
-            lo,
-            hi,
+            lo: st.first.index(),
+            hi: self.s.ast.decls.next_id().index(),
             unit: self.s.module_current_unit(),
-            leaf,
-            text: Some(text_between(st.text, mark, ntoks)),
-            sig,
-            ids: (st.text.ids, mark.ids),
+            leaf: self.mods.as_ref().is_some_and(|m| m.count == st.count),
+            text: text_between(st.text, mark, ntoks),
+            scope: st.scope,
         };
         if let Some(m) = &mut self.mods {
             m.count += 1;
-            *m.counts.entry(rec.unit).or_default() += 1;
-            m.head = None;
             m.records.entry(st.key).or_default().push(rec);
         }
     }

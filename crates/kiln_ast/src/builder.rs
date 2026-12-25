@@ -279,6 +279,10 @@ impl<'a> AstBuilder<'a> {
             true,
         );
         self.register_name(h.ctx, h.name, d, prev, false, false);
+        if let Some(prev) = prev {
+            let r = self.ast.decls.cold.shadow_replaced.insert(d, prev);
+            debug_assert!(r.is_ok(), "a new shadow replaced one before: {r:?}");
+        }
         d
     }
 

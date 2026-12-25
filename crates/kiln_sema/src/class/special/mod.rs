@@ -523,6 +523,9 @@ impl Sema<'_, '_> {
         // A deleted definition is a definition ([dcl.fct.def.general]/1).
         let first = self.ast.first(f);
         if first != f && self.is_deleted_fn(first) {
+            if self.module_merge_hidden_definition(first) {
+                return;
+            }
             let prev = self.ast.prev(f).filter(|&q| self.is_deleted_fn(q)).unwrap_or(first);
             let m = self
                 .diag(DiagId::sema_redefinition, self.ast.decls.get(f).loc())

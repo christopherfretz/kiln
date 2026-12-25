@@ -21,7 +21,7 @@ mod header_unit;
 mod same_text;
 use crate::lookup::{Found, LookupKind};
 use crate::scope::{Scope, ScopeKind};
-pub use same_text::{TextDecl, TextKind};
+pub use same_text::TextScope;
 
 /// A module or import directive, as the preprocessor parsed it
 /// (`kiln_pp::DirectiveKind`, converted by the parser).
@@ -226,6 +226,18 @@ pub(crate) struct ModSema {
     /// [`Self::prefix_keys`] are being recorded (a snapshot producer's
     /// prefix; off again at its end).
     recording_prefix_keys: bool,
+    /// Where the declaration being parsed starts, if it has other tokens
+    /// than another unit's at the same place
+    /// ([`Sema::module_text_differs`]).
+    text_differs: Option<Loc>,
+    /// The last class or enumeration whose definition was merged: what was
+    /// declared for it, and the other unit's definition
+    /// ([`Sema::module_merged_tag`]).
+    pub(crate) merged_tag: Option<(DeclId, DeclId)>,
+    /// The using-directives of a namespace (primary) seen while modules are
+    /// active, with the namespace each nominates
+    /// ([`Sema::module_note_directive`]).
+    directives: FxHashMap<DeclId, Vec<(DeclId, DeclId)>>,
 }
 
 /// One namespace-scope declaration of a snapshot prefix: its first and
@@ -238,6 +250,11 @@ pub struct PrefixKey {
     pub ntoks: u32,
     pub lo: u32,
     pub hi: u32,
+    /// No other key is of a part of it.
+    pub leaf: bool,
+    /// The hash of its tokens.
+    pub text: u64,
+    pub scope: TextScope,
 }
 
 /// What a declaration is attached to ([module.unit]/7), for a message.
@@ -253,12 +270,16 @@ fn internal(s: &Sema<'_, '_>, d: DeclId) -> bool {
 }
 
 /// `const int n = 1;`, in no unnamed namespace (not the pattern of a
-/// variable template, which has no linkage of its own).
+/// variable template, which has no linkage of its own). Not in a purview,
+/// inside `extern "C++"` neither ([basic.link]/3.2), nor directly in a
+/// linkage specification without braces, which is as `extern` ([dcl.link]/8).
 fn internal_const(s: &Sema<'_, '_>, d: DeclId) -> bool {
     let ast = &s.ast;
     let first = ast.first(d);
     ast.decls.get(first).kind() == DeclKind::Var
         && !internal_storage(s, first)
+        && !ast.modules.owner(first).purview
+        && !ast.decls.is_single_line_linkage(first)
         && ast.described_template(first).is_none()
         && ast.formal_linkage(first) == kiln_ast::linkage::Linkage::Internal
 }
@@ -266,6 +287,12 @@ fn internal_const(s: &Sema<'_, '_>, d: DeclId) -> bool {
 /// `static`, or in an unnamed namespace.
 fn internal_storage(s: &Sema<'_, '_>, d: DeclId) -> bool {
     let ast = &s.ast;
+    // A structured binding, or a member of an anonymous union, is declared
+    // as its variable is.
+    let d = ast.decls.binding_decomp(d).unwrap_or_else(|| match ast.decls.get(d).kind() {
+        DeclKind::IndirectField => ast.lists.iter(ast.indirect_field_chain(d)).next().unwrap_or(d),
+        _ => d,
+    });
     let first = ast.first(d);
     let n = ast.decls.get(first);
     let by_storage = match n.kind() {
@@ -335,6 +362,12 @@ impl Sema<'_, '_> {
         if self.modules.recording_prefix_keys {
             self.modules.prefix_keys.push(k);
         }
+    }
+
+    /// How many were noted.
+    #[must_use]
+    pub fn prefix_key_count(&self) -> usize {
+        self.modules.prefix_keys.len()
     }
 
     /// The prefix ends: nothing more is noted.
@@ -926,6 +959,9 @@ impl Sema<'_, '_> {
     /// (the global module is one module: [module.global.frag]/1,
     /// spec/modules.md §6). `None` when no declaration is visible.
     pub(crate) fn module_visible_redecl(&self, raw: DeclId) -> Option<DeclId> {
+        if self.module_header_twin(raw) {
+            return None;
+        }
         self.ast.module_visible_redecl_with(raw, |d| self.module_visible(d))
     }
 
@@ -933,6 +969,8 @@ impl Sema<'_, '_> {
     /// (or translation unit) `ns`: also treats an unscoped enumerator as
     /// visible when `ns` holds a visible `UsingShadow` targeting its
     /// enumeration (`export using ::En;`, WP-4300).
+    /// An internal declaration of a header unit gives way to the current
+    /// unit's own for the same name ([`Self::module_header_twin`]).
     pub(crate) fn module_visible_redecl_in(&self, ns: DeclId, raw: DeclId) -> Option<DeclId> {
         self.module_visible_redecl(raw).or_else(|| {
             self.ast
@@ -941,6 +979,31 @@ impl Sema<'_, '_> {
                 })
                 .then_some(raw)
         })
+    }
+
+    /// Whether the header unit's declaration `raw` in `ns` has internal
+    /// linkage and the current unit declares one of its kind and name (for
+    /// a function: and type) there, before the import: two entities.
+    fn module_header_twin(&self, raw: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        let (unit, cur) = (mt.owner(raw).unit, self.module_current_unit());
+        if unit == cur || !self.module_is_header(unit) || !internal(self, raw) {
+            return false;
+        }
+        let key = |d: DeclId| {
+            let n = self.ast.decls.get(d);
+            (n.kind(), n.kind().is_function().then(|| n.ty().map(|t| self.ast.types.canonical(t))))
+        };
+        let Some(ns) = self.ast.decls.get(raw).ctx() else { return false };
+        let same = self.ast.lookup_local(ns, self.ast.decls.get(raw).name());
+        same.iter_ordinary()
+            .any(|d| mt.owner(d).unit == cur && key(d) == key(raw) && internal(self, d))
+    }
+
+    /// Whether unit `u` is a header unit.
+    pub(super) fn module_is_header(&self, u: u16) -> bool {
+        let u = self.ast.modules.units.get(usize::from(u));
+        u.is_some_and(|u| u.kind == UnitKind::Header)
     }
 
     /// The declarations a lookup of `name` that found nothing would find
@@ -1139,7 +1202,7 @@ impl Sema<'_, '_> {
             return false;
         }
         if self.module_visible(raw) {
-            return true;
+            return !self.module_header_twin(raw);
         }
         let exported = self
             .module_scope_decl(raw)
@@ -1196,12 +1259,14 @@ impl Sema<'_, '_> {
             return true;
         }
         let e = self.ast.strip_shadow(d);
+        if e != d && !o.purview {
+            // A using-declaration has no linkage: only a visible one.
+            return self.module_visible_redecl(raw).is_some();
+        }
         if internal(self, e) {
-            // A header unit's constant is still taken for the importer's of
-            // the same name, as its other declarations are (spec §6).
-            let header =
-                |u: u16| mt.units.get(usize::from(u)).is_some_and(|u| u.kind == UnitKind::Header);
-            return internal_const(self, e) && (header(o.unit) || header(cur));
+            // An imported header unit's are declared here, as its other
+            // declarations are (spec §6).
+            return self.module_is_header(o.unit) && self.module_visible(raw);
         }
         if o.purview
             && self.ambient().module_ambient.same.get(usize::from(o.unit)).copied().unwrap_or(false)
@@ -1224,6 +1289,77 @@ impl Sema<'_, '_> {
                 s.kind == ScopeKind::LinkageSpec
                     && s.entity.is_some_and(|e| self.kind_of(e) == DeclKind::LinkageSpec)
             })
+    }
+
+    /// Notes the using-directive `d` in `ctx` before it enters the lookup
+    /// tables ([`kiln_ast::Ast::add_using_directive`]).
+    pub(crate) fn module_note_directive(&mut self, ctx: DeclId, nominated: DeclId, d: DeclId) {
+        if !self.ast.modules.active {
+            return;
+        }
+        let nominated = self.ast.first(nominated);
+        let mut cur = Some(self.ast.primary_context(self.ast.redecl_context(ctx)));
+        while let Some(c) = cur {
+            // One that is there without a note counts in every unit (a
+            // snapshot prefix's).
+            let notes = self.modules.directives.entry(c).or_default();
+            if notes.iter().any(|&(n, _)| n == nominated)
+                || !self.ast.lookup.using_directives(c).contains(&nominated)
+            {
+                notes.push((nominated, d));
+            }
+            let inline =
+                self.ast.decls.namespace(c).is_some_and(kiln_ast::decl::NamespaceData::is_inline);
+            cur = self.ast.decls.get(c).ctx().filter(|_| inline);
+            cur = cur.map(|p| self.ast.primary_context(self.ast.redecl_context(p)));
+        }
+    }
+
+    /// Whether a using-directive of namespace `ctx` for `nominated` counts in
+    /// the current unit: only if one of them is visible,
+    /// also when lookup sees hidden declarations.
+    pub(crate) fn module_directive_visible(&self, ctx: DeclId, nominated: DeclId) -> bool {
+        let Some(notes) = self.modules.directives.get(&ctx) else { return true };
+        let mut of = notes.iter().filter(|&&(n, _)| n == nominated).peekable();
+        of.peek().is_none() || {
+            let see_hidden = self.modules.see_hidden.replace(false);
+            let any = of.any(|&(_, d)| self.module_visible(d));
+            self.modules.see_hidden.set(see_hidden);
+            any
+        }
+    }
+
+    /// The module that a declaration made now is attached to.
+    pub(super) fn module_current_attachment(&self) -> Option<&str> {
+        let unit = self.ast.modules.units.get(usize::from(self.module_current_unit()))?;
+        if self.module_declares_attached() { unit.module.as_deref() } else { None }
+    }
+
+    /// The definition that the class or enumeration `d`, just returned by
+    /// [`Sema::act_on_tag`], was merged into: what its declarators have as
+    /// their type.
+    pub fn module_merged_tag(&self, d: DeclId) -> Option<DeclId> {
+        self.modules.merged_tag.filter(|&(m, _)| m == d).map(|(_, def)| def)
+    }
+
+    /// Whether `prev` is attached to another module than a declaration
+    /// made now: a second declaration is ill-formed for that alone
+    /// ([basic.link]).
+    pub(crate) fn module_attached_elsewhere(&self, prev: DeclId) -> bool {
+        self.ast.modules.active
+            && self.ast.module_attachment(prev) != self.module_current_attachment()
+    }
+
+    /// The error at a second definition of `prev`, named `name`, in clang's
+    /// words: a redefinition, or that the two belong to different modules.
+    pub(crate) fn module_redefinition(&self, at: Loc, name: &str, prev: DeclId) -> Diag {
+        if !self.module_attached_elsewhere(prev) {
+            return self.diag(DiagId::sema_redefinition, at).arg(name);
+        }
+        self.diag(DiagId::sema_module_redecl_attachment, at)
+            .arg(name)
+            .arg(module_shown(self.module_current_attachment()))
+            .arg(module_shown(self.ast.module_attachment(prev)))
     }
 
     /// A redeclaration in the current unit of `prev`, an entity of the
@@ -1251,6 +1387,7 @@ impl Sema<'_, '_> {
         if !self.module_hidden_global(def) {
             return false;
         }
+        self.module_warn_text_merged(def);
         self.module_merge_one(def);
         if let Some(t) = self.ast.described_template(def) {
             self.module_merge_one(t);
@@ -1258,7 +1395,8 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// True if `d` is a namespace-scope declaration of the global module
+    /// True if `d` is a declaration written at namespace scope (a member
+    /// defined outside its class too) and attached to the global module
     /// that the current unit does not see: one of another named unit's
     /// global module fragment (never visible except by a merge,
     /// [module.global.frag]/3: the GMF is not exported), or one of a
@@ -1266,20 +1404,45 @@ impl Sema<'_, '_> {
     /// the importer's own declarations before the `import` that built
     /// the current module unit in-process (another translation unit,
     /// [basic.def.odr]/15; WP-1156).
-    fn module_hidden_global(&self, d: DeclId) -> bool {
+    pub(crate) fn module_hidden_global(&self, d: DeclId) -> bool {
         let mt = &self.ast.modules;
         if !mt.active || !self.inst.stack.is_empty() {
             return false;
         }
-        let Some(s) = self.module_scope_decl(d) else { return false };
-        let o = mt.owner(s);
-        let ma = &self.ambient().module_ambient;
-        if o.unit == ma.cur() || o.purview {
+        let Some(s) = self
+            .module_scope_decl(d)
+            .or_else(|| self.out_of_line_member(d).and(Some(d)).filter(|&d| self.at_scope(d)))
+        else {
             return false;
-        }
-        let u = usize::from(o.unit);
-        mt.units.get(u).is_some_and(|info| {
-            info.kind.is_named() || !ma.visible.get(u).copied().unwrap_or(false)
+        };
+        let o = mt.owner(s);
+        o.unit != self.ambient().module_ambient.cur()
+            && self.ast.module_attachment(s).is_none()
+            && !self.module_visible_owner(s, o)
+    }
+
+    /// Whether `d` is written in another unit that is not an imported
+    /// header unit: [`Self::module_hidden_global`], but also once merged.
+    pub(crate) fn module_of_elsewhere(&self, d: DeclId) -> bool {
+        let unit = self.ast.modules.owner(d).unit;
+        let visible = &self.ambient().module_ambient.visible;
+        self.ast.modules.active
+            && unit != self.module_current_unit()
+            && self.ast.module_attachment(d).is_none()
+            && !(self.module_is_header(unit)
+                && visible.get(usize::from(unit)).copied().unwrap_or(false))
+    }
+
+    /// Whether `d` is written at namespace scope.
+    pub(super) fn at_scope(&self, d: DeclId) -> bool {
+        self.ast.decls.lexical_ctx(d).is_some_and(|c| {
+            matches!(
+                self.kind_of(c),
+                DeclKind::TranslationUnit
+                    | DeclKind::Namespace
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            )
         })
     }
 
@@ -1410,7 +1573,9 @@ impl Sema<'_, '_> {
             );
             let (a, b) = (self.module_attachment(from), self.module_attachment(prev_from));
             let name = self.decl_name_str(dn.name());
-            if a != b {
+            // A typedef-name is no entity: it may be declared again.
+            let alias = matches!(dn.kind(), DeclKind::Typedef | DeclKind::TypeAlias);
+            if a != b && !alias {
                 let note = self.diag(DiagId::note_previous_declaration, pn.loc());
                 let m = self
                     .diag(DiagId::sema_module_redecl_attachment, dn.loc())

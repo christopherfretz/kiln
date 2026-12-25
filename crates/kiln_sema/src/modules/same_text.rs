@@ -1,249 +1,112 @@
-//! What the parser asks about a recorded namespace-scope declaration when
-//! the text at its position differs in another unit (spec/modules.md §6,
-//! WP-5893).
+//! What the parser asks about a namespace-scope declaration of another
+//! unit whose tokens are written again at the same position
+//! (spec/modules.md §6, WP-5893).
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::linkage::Linkage;
+use kiln_ast::templates::SpecKind;
 use kiln_diag::DiagId;
-use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc};
 
-use super::{UnitKind, internal};
 use crate::Sema;
 
-/// What a recorded declaration declares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextKind {
-    /// No entity: a `static_assert`, an empty declaration.
-    Nothing,
-    /// One function or function template at namespace scope; no name for an
-    /// operator. `all`: its whole declaration tells it from others, not
-    /// only its parameters (a template: [temp.over.link]/6).
-    Function { name: Option<Symbol>, all: bool },
-    /// Variables.
-    Variable,
-    /// A class, an enumeration, an alias, a concept or a class or alias
-    /// template: later declarations are built on it.
-    Type,
-    /// Anything else: a member defined outside its class, a specialization,
-    /// a using-directive, a linkage specification.
-    Other,
-}
-
-/// See [`Sema::module_text_decl`].
-#[derive(Clone, Debug)]
-pub struct TextDecl {
-    pub kind: TextKind,
-    /// The declarations of two units declare two entities: internal linkage
-    /// ([basic.link]/3), or attached to a named module ([module.unit]/7).
-    pub own: bool,
-    /// The names a user can name it by; `None`: not certain.
-    pub names: Option<Vec<Symbol>>,
+/// Where a declaration at namespace scope stands: the innermost namespace
+/// (its first declaration), and whether it has C language linkage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
+pub struct TextScope {
+    namespace: DeclId,
+    extern_c: bool,
 }
 
 impl Sema<'_, '_> {
-    /// What the recorded declarations `lo..hi` are, seen from the current
-    /// unit.
-    pub fn module_text_decl(&self, lo: u32, hi: u32) -> TextDecl {
-        let tops = self.text_tops(lo, hi);
-        let mut kind = TextKind::Nothing;
-        let mut own = true;
-        for &d in &tops {
-            let k = self.text_kind(d);
-            if k == TextKind::Nothing {
-                continue;
-            }
-            own &= self.text_own(d);
-            kind = match kind {
-                TextKind::Nothing => k,
-                x if x == k && !matches!(k, TextKind::Function { .. }) => k,
-                // `struct S { } s;`: the variable is of the type.
-                TextKind::Type | TextKind::Variable
-                    if matches!(k, TextKind::Type | TextKind::Variable) =>
-                {
-                    TextKind::Type
-                }
-                _ => TextKind::Other,
-            };
+    /// Where a declaration made now stands.
+    pub fn module_text_scope(&self) -> TextScope {
+        let c = self.context();
+        let own = matches!(self.kind_of(c), DeclKind::Namespace | DeclKind::TranslationUnit);
+        let outer = if own { None } else { self.ast.innermost_namespace(c) };
+        TextScope {
+            namespace: self.ast.primary_context(outer.unwrap_or(c)),
+            extern_c: self.ctx_is_extern_c(c),
         }
-        let own = own && kind != TextKind::Nothing;
-        TextDecl { kind, own, names: self.text_names(&tops, lo, hi) }
     }
 
-    /// Whether what `lo..hi` declares was already passed over in the
-    /// current unit, here or in an earlier declaration of the same entity.
-    pub fn module_text_passed(&self, lo: u32, hi: u32) -> bool {
-        let cur = usize::from(self.module_current_unit());
-        let Some(u) = self.ast.modules.units.get(cur) else { return false };
-        let passed = |d: DeclId| {
-            let k = u.merged.partition_point(|&(a, _)| a <= d.index());
-            k > 0 && u.merged[k - 1].1 > d.index()
-        };
-        self.text_tops(lo, hi).into_iter().any(|d| self.ast.redecls_of(d).any(passed))
+    /// Whether `lo..hi`, which another unit declared with the tokens
+    /// written here in the same scope, declares the same entities here:
+    /// none has internal linkage, and each belongs to one module, there and
+    /// here ([basic.link], [basic.def.odr]/15). What has no entity (a
+    /// `static_assert`, an `asm`) has its effect in each unit. A header
+    /// unit and its text are taken for one whatever the linkage.
+    pub fn module_text_shared(&self, lo: u32, hi: u32) -> bool {
+        let module = self.module_current_attachment();
+        let shared = self.module_is_header(self.module_current_unit())
+            || lo < hi && self.module_is_header(self.ast.modules.owner(DeclId::new(lo)).unit);
+        (lo..hi).map(DeclId::new).all(|d| self.text_decl_shared(d, module, shared))
     }
 
-    /// The declarations of `lo..hi` that are not a part of another one.
-    fn text_tops(&self, lo: u32, hi: u32) -> Vec<DeclId> {
+    /// [`Self::module_text_shared`] for one declaration, of `module` if it is
+    /// attached to one; `any`: whatever its linkage.
+    fn text_decl_shared(&self, d: DeclId, module: Option<&str>, any: bool) -> bool {
         let ast = &self.ast;
-        let within = |d: DeclId| d.index() >= lo && d.index() < hi;
-        (lo..hi)
-            .map(DeclId::new)
-            .filter(|&d| {
-                let n = ast.decls.get(d);
-                if n.has(DeclFlags::IMPLICIT)
-                    || matches!(
-                        n.kind(),
-                        DeclKind::ImplicitParam
-                            | DeclKind::ParmVar
-                            | DeclKind::Empty
-                            | DeclKind::EnumConstant
-                            | DeclKind::TemplateTypeParm
-                            | DeclKind::NonTypeTemplateParm
-                            | DeclKind::TemplateTemplateParm
-                    )
-                    || ast.described_template(d).is_some_and(within)
-                {
-                    return false;
-                }
-                let mut c = n.ctx();
-                while let Some(x) = c {
-                    if within(x) && !is_block(self.kind_of(x)) {
-                        return false;
-                    }
-                    c = ast.decls.get(x).ctx();
-                }
-                true
+        let n = ast.decls.get(d);
+        let k = n.kind();
+        // A part of another declaration is judged with it; what an
+        // instantiation made is not written here.
+        if n.has(DeclFlags::IMPLICIT) && k != DeclKind::Var // not an anonymous union's
+            || matches!(k, DeclKind::ParmVar | DeclKind::ImplicitParam | DeclKind::EnumConstant)
+            || !self.at_scope(d)
+            || ast.spec_info(d).is_some_and(|(_, s)| {
+                matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
             })
-            .collect()
-    }
-
-    fn text_kind(&self, d: DeclId) -> TextKind {
-        let n = self.ast.decls.get(d);
-        if n.ctx().is_some_and(|c| !is_scope(self.kind_of(c)))
-            || self.ast.spec_info(d).is_some()
-            || self.ast.member_spec_info(d).is_some()
         {
-            return TextKind::Other;
+            return true;
         }
-        match n.kind() {
-            DeclKind::StaticAssert => TextKind::Nothing,
-            k @ (DeclKind::Function | DeclKind::FunctionTemplate) => TextKind::Function {
-                name: n.name().as_ident(),
-                all: k == DeclKind::FunctionTemplate,
-            },
-            DeclKind::Var | DeclKind::VarTemplate => TextKind::Variable,
-            DeclKind::CXXRecord
-            | DeclKind::Enum
-            | DeclKind::Typedef
-            | DeclKind::TypeAlias
-            | DeclKind::ClassTemplate
-            | DeclKind::TypeAliasTemplate
-            | DeclKind::Concept => TextKind::Type,
-            _ => TextKind::Other,
+        if matches!(k, DeclKind::StaticAssert | DeclKind::FileScopeAsm) {
+            return any;
+        }
+        if ast.module_attachment(d) != module {
+            return false;
+        }
+        any || match k {
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                n.ty().is_none_or(|t| ast.type_linkage(t) != Linkage::Internal)
+            }
+            // `extern "C++" const int n = 1;` is as `extern` ([dcl.link]/8).
+            DeclKind::Var if ast.decls.is_single_line_linkage(d) => {
+                n.ty().is_none_or(|t| ast.type_linkage(t) != Linkage::Internal)
+            }
+            _ => ast.linkage(d) != Linkage::Internal,
         }
     }
 
-    /// Whether another unit's declaration at `d`'s place declares another
-    /// entity than `d` does.
-    fn text_own(&self, d: DeclId) -> bool {
-        let ast = &self.ast;
-        // The entity a member or a specialization belongs to.
-        let mut e = d;
-        while let Some(c) = ast.decls.get(e).ctx() {
-            if is_scope(self.kind_of(c)) {
-                break;
-            }
-            e = c;
-        }
-        if internal(self, e) {
-            return !ast.extern_c_escapes_unnamed_namespace(ast.first(e));
-        }
-        // Attached to the recorded unit's named module. (What the current
-        // unit attaches to its module is taken for a recorded declaration
-        // of the global module: a declaration before `import M;` would be a
-        // conflict with one in M's purview.)
-        let mut c = ast.decls.get(d).ctx();
-        while let Some(x) = c {
-            if self.kind_of(x) == DeclKind::LinkageSpec {
-                return false;
-            }
-            c = ast.decls.get(x).ctx();
-        }
-        let o = ast.modules.owner(ast.described_template(e).unwrap_or(e));
-        o.purview && ast.modules.units.get(usize::from(o.unit)).is_some_and(|u| u.kind.is_named())
+    /// Notes the start of a declaration that has other tokens than another
+    /// unit's at the same place; `None`: not known to have.
+    pub fn module_text_differs(&mut self, at: Option<Loc>) {
+        self.modules.text_differs = at;
     }
 
-    fn text_names(&self, tops: &[DeclId], lo: u32, hi: u32) -> Option<Vec<Symbol>> {
-        let mut v = Vec::new();
-        for &d in tops {
-            if self.kind_of(d) == DeclKind::StaticAssert {
-                continue;
-            }
-            // A member is named through its class.
-            let mut e = d;
-            while let Some(c) = self.ast.decls.get(e).ctx() {
-                if is_scope(self.kind_of(c)) {
-                    break;
-                }
-                e = c;
-            }
-            match self.ast.decls.get(e).name().as_ident() {
-                Some(s) => v.push(s),
-                None if self.kind_of(e) == DeclKind::Enum => {}
-                None => return None,
-            }
-        }
-        for d in (lo..hi).map(DeclId::new) {
-            let n = self.ast.decls.get(d);
-            if n.kind() == DeclKind::EnumConstant
-                && let Some(s) = n.name().as_ident()
-            {
-                v.push(s);
-            }
-        }
-        Some(v)
-    }
-
-    /// Whether the current unit can declare another entity of the name of
-    /// what `lo..hi` declares, and find only its own: a header unit's
-    /// declarations are all visible to its importer, where a use would
-    /// find both.
-    pub fn module_text_hidden(&self, lo: u32, hi: u32) -> bool {
-        let cur = usize::from(self.module_current_unit());
-        self.ast.modules.units.get(cur).is_some_and(|u| u.kind != UnitKind::Header)
-            && !self.text_tops(lo, hi).into_iter().any(|d| self.module_visible(d))
-    }
-
-    /// The main file's declaration at `at`, after an import, is passed over
-    /// for `lo..hi`, which has other tokens: warns that the imported one is
-    /// used.
-    pub fn module_warn_text_kept(&mut self, lo: u32, hi: u32, at: Loc) {
-        let Some(&name) = self.module_text_decl(lo, hi).names.iter().flatten().next() else {
+    /// The definition made now, of the main file after an import, is merged
+    /// into `def`: warns if their texts are known to differ.
+    pub(super) fn module_warn_text_merged(&mut self, def: DeclId) {
+        let Some(at) = self.modules.text_differs else { return };
+        if self.module_current_unit() != 0 {
             return;
-        };
-        let u = &self.ast.modules.units[usize::from(self.ast.modules.owner(DeclId::new(lo)).unit)];
+        }
+        let u = &self.ast.modules.units[usize::from(self.ast.modules.owner(def).unit)];
         let unit = match &u.module {
             Some(m) => format!("module {m}"),
             None => format!("header unit {}", u.key.trim_start_matches('"')),
         };
-        let name = self.ast.symbols().as_str(name).to_owned();
+        let name = self.decl_name_str(self.ast.decls.get(def).name());
         let msg = self.diag(DiagId::sema_module_text_differs, at).arg(name).arg(unit);
         self.emit(msg);
     }
 
-    /// The text at `lo..hi` of `f` has other tokens in another unit: what a
+    /// The text at `lo..hi` of `f` is parsed again in another unit: what a
     /// module file says about the constants in it (spec/modules.md §11.11)
     /// may be about the other ones.
     pub fn module_note_text_differs(&mut self, f: FileId, lo: u32, hi: u32) {
         let end = self.bmi.differs.entry((f, lo)).or_default();
         *end = hi.max(*end);
     }
-}
-
-fn is_block(k: DeclKind) -> bool {
-    matches!(k, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export)
-}
-
-fn is_scope(k: DeclKind) -> bool {
-    is_block(k) || k == DeclKind::TranslationUnit
 }

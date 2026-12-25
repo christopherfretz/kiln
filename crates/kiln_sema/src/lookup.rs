@@ -7,7 +7,7 @@
 //! Qualified lookup searches one context's table.
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::lookup::ClassLookupOptions;
+use kiln_ast::lookup::{ClassLookupOptions, LookupEdgeProvider};
 /// Lookup-table entry flags (owned by spec/sema-overload.md §2.3): a hidden
 /// friend's entry is `ADL_ONLY`, invisible to ordinary and qualified
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
@@ -20,6 +20,24 @@ use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::scope::{Ns, ScopeKind};
+
+/// The AST's edges without the using-directives that only a hidden unit has
+/// (spec/modules.md §5).
+impl LookupEdgeProvider for Sema<'_, '_> {
+    fn local_ordinary(&self, ctx: DeclId, name: DeclName) -> impl Iterator<Item = DeclId> + '_ {
+        self.ast.local_ordinary(ctx, name)
+    }
+
+    fn using_directives(&self, ctx: DeclId) -> impl DoubleEndedIterator<Item = DeclId> + '_ {
+        self.ast
+            .using_directives(ctx)
+            .filter(move |&nominated| self.module_directive_visible(ctx, nominated))
+    }
+
+    fn has_no_using_directives(&self) -> bool {
+        self.ast.has_no_using_directives()
+    }
+}
 
 /// Named namespace declarations and aliases by spelling. A name with
 /// distinct declarations has no unique candidate, even if only one is
@@ -515,7 +533,7 @@ impl Sema<'_, '_> {
         let mut origins = Vec::new();
         let holder = self.ast.primary_context(ctx);
         let filtered = self.ast.walk_ns_qualified_origins(
-            &self.ast,
+            self,
             ctx,
             name,
             kind,
@@ -1479,8 +1497,8 @@ impl Sema<'_, '_> {
                 && let Some(e) = s.entity
             {
                 let holder = self.ast.primary_context(e);
-                let dirs = tables.using_directives(holder);
-                work.extend(dirs.iter().rev().map(|&n| (n, e, UdirVia::Namespace(holder), false)));
+                let dirs = LookupEdgeProvider::using_directives(self, holder);
+                work.extend(dirs.rev().map(|n| (n, e, UdirVia::Namespace(holder), false)));
                 // Process local directives at their lexical namespace's
                 // turn. A directive in a re-entered namespace can reach
                 // the same nominee at a nearer lookup level.
@@ -1533,8 +1551,8 @@ impl Sema<'_, '_> {
                     index.insert(n, out.len());
                 }
                 out.push((n, self.common_namespace(n, eff), via, transitive));
-                let next = tables.using_directives(n);
-                work.extend(next.iter().rev().map(|&m| (m, eff, UdirVia::Namespace(n), true)));
+                let next = LookupEdgeProvider::using_directives(self, n);
+                work.extend(next.rev().map(|m| (m, eff, UdirVia::Namespace(n), true)));
             }
         }
         out

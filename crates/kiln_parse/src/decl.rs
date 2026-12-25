@@ -3584,7 +3584,7 @@ impl Parser<'_, '_> {
         let Some(d) = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc)
         else {
             if use_ == TagUse::Definition {
-                self.skip_redefined_tag_body(ds, keyword, kw_loc);
+                self.skip_redefined_tag_body(ds, None, keyword, kw_loc);
             } else {
                 ds.invalid = true;
                 let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
@@ -3706,7 +3706,7 @@ impl Parser<'_, '_> {
             self.s.claim_written_proto_params(decls_before as u32, Some(d));
         }
         if use_ == TagUse::Definition && self.s.tag_body_skipped(d) {
-            self.skip_redefined_tag_body(ds, keyword, kw_loc);
+            self.skip_redefined_tag_body(ds, Some(d), keyword, kw_loc);
             return;
         }
         let heads = (nested && use_ == TagUse::Definition).then(|| self.s.hide_open_heads());
@@ -4098,11 +4098,26 @@ impl Parser<'_, '_> {
     }
 
     /// A discarded tag definition. Its body is skipped and the declarators
-    /// it heads get an error type (spec/sema.md §4.4).
-    fn skip_redefined_tag_body(&mut self, ds: &mut DeclSpec, keyword: TagKeyword, kw_loc: Loc) {
+    /// it heads get an error type (spec/sema.md §4.4), or that of the
+    /// definition `d` was merged into (spec/modules.md §6).
+    fn skip_redefined_tag_body(
+        &mut self,
+        ds: &mut DeclSpec,
+        d: Option<DeclId>,
+        keyword: TagKeyword,
+        kw_loc: Loc,
+    ) {
         self.skip_class_body();
-        ds.invalid = true;
-        let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
+        let merged = d.and_then(|d| self.s.module_merged_tag(d));
+        let ty = merged.map_or(QualType::ERROR, |def| self.s.elaborated_tag_type(def, keyword));
+        ds.invalid = merged.is_none();
+        if merged.is_some() {
+            ds.tag = merged;
+            ds.tag_declares = true;
+            ds.tag_defined = true;
+            ds.keyword = keyword;
+        }
+        let _ = ds.set_base(TypeSpecKind::Named, Some(ty), kw_loc);
         let spelling = match keyword {
             TagKeyword::Struct => "struct",
             TagKeyword::Class => "class",
@@ -4118,6 +4133,8 @@ impl Parser<'_, '_> {
         if self.at(Punct::LBrace) {
             self.bump();
             self.skip_until(&[Punct::RBrace], false, true);
+            // clang `SkipCXXMemberSpecification` drops the attributes too.
+            self.parse_gnu_attr_seq_dropped();
         }
     }
 
@@ -7346,7 +7363,6 @@ impl Parser<'_, '_> {
                     });
                 self.s.act_on_function_definition_declarator(f);
                 let body_lo = self.loc();
-                self.module_before_body(f);
                 self.parse_function_definition(f, ctor);
                 self.ext_body(Some(f), body_lo);
             }

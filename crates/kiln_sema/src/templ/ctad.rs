@@ -548,6 +548,11 @@ impl Sema<'_, '_> {
             } else {
                 DiagId::sema_deduction_guide_redeclared
             };
+            // The guide of another unit's global module (spec/modules.md §6).
+            if id == DiagId::sema_deduction_guide_redeclared && self.module_merge_hidden_redecl(p) {
+                self.invalidate(g);
+                return;
+            }
             // The latest one is noted, a redeclaration diagnosed before
             // included (clang keeps it in the redeclaration chain).
             let m = self.diag(id, loc);

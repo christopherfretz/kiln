@@ -899,9 +899,10 @@ impl Sema<'_, '_> {
             self.check_partial_args(tmpl, head, &sid.args, &sid.arg_locs, true, def, range)?;
         let prev = if let Some(i) = self.find_partial_decl(tmpl, conv.canonical, head) {
             let p = self.ast.templates.partial(i).map(|p| p.partial).ok_or(())?;
+            let prev_def = self.ast.redecls_of(p).find(|&r| self.ast.is_var_definition(r));
             if Self::declares_definition(d, vspec)
-                && let Some(prev_def) =
-                    self.ast.redecls_of(p).find(|&r| self.ast.is_var_definition(r))
+                && let Some(prev_def) = prev_def
+                && !self.module_merge_hidden_definition(prev_def)
             {
                 let msg =
                     self.diag(DiagId::sema_redefinition, sid.loc).arg(self.partial_spec_name(p));
@@ -1014,9 +1015,8 @@ impl Sema<'_, '_> {
                 if let Some(prev_def) = prev_def
                     && !self.module_merge_hidden_definition(prev_def)
                 {
-                    let msg = self
-                        .diag(DiagId::sema_redefinition, loc)
-                        .arg(self.spec_decl_name(tmpl, info.print_args));
+                    let name = self.spec_decl_name(tmpl, info.print_args);
+                    let msg = self.module_redefinition(loc, &name, prev_def);
                     let msg = self.note_prev(msg, prev_def, true);
                     self.emit(msg);
                     return Err(());

@@ -321,7 +321,10 @@ impl Sema<'_, '_> {
                             Some(false)
                         };
                         if let Some(replaced_deferred) = replaced_deferred {
-                            if let Some(def) = prev_def.filter(|_| !spec_decl) {
+                            let defined = prev_def.filter(|&def| {
+                                !spec_decl && !self.module_merge_hidden_definition(def)
+                            });
+                            if let Some(def) = defined {
                                 if implies_inline && late_inline {
                                     // The first inline declaration of a constexpr
                                     // member gets the inline diagnostic here.

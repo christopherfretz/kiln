@@ -151,8 +151,9 @@ impl Ast {
     /// function, whatever its context: that of a statement expression in a
     /// local class or enumeration has the class or enumeration as its
     /// context (a local class has no static data members,
-    /// [class.local]/4). Meaningful for a unit without errors: a failed
-    /// declaration can leave both.
+    /// [class.local]/4). A function merged into another module unit's
+    /// definition has no body, so its variables do not count. Meaningful for
+    /// a unit without errors: a failed declaration can leave both.
     pub fn held_var_faults(&self) -> Vec<HeldVarFault> {
         let walk = Reach::over(self, None);
         let mut held = Held { ast: self, vars: HashSet::new() };
@@ -173,7 +174,10 @@ impl Ast {
             let n = self.decls.get(d);
             let retired = self.decls.var_is_retired(d);
             if n.kind() != DeclKind::Var
-                || !retired && (held.vars.contains(&d) || !self.is_function_local(d))
+                || !retired
+                    && (held.vars.contains(&d)
+                        || !self.is_function_local(d)
+                        || self.in_merged_body(d))
             {
                 continue;
             }
@@ -188,6 +192,20 @@ impl Ast {
         }
         faults.sort_by_key(|f| f.var().raw());
         faults
+    }
+
+    /// Whether `d` is local to a function whose definition here is merged into
+    /// that of another module unit (spec/modules.md §6): its body is left out.
+    fn in_merged_body(&self, d: DeclId) -> bool {
+        self.modules.active
+            && std::iter::successors(self.decls.get(d).ctx(), |&c| self.decls.get(c).ctx()).any(
+                |c| {
+                    self.decls.function(c).is_some_and(|f| f.body.is_none())
+                        && self.definition(c).is_some_and(|p| {
+                            self.modules.owner(p).unit != self.modules.owner(c).unit
+                        })
+                },
+            )
     }
 
     /// The uses of `loose`, variables that are retired, or that sema made

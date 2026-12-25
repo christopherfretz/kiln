@@ -685,6 +685,12 @@ impl Ast {
         }
     }
 
+    /// The weakest linkage among the entities type `q` names
+    /// ([`Self::linkage`]).
+    pub fn type_linkage(&self, q: QualType) -> Linkage {
+        LinkageWalk::new(self).type_arg_linkage(q)
+    }
+
     /// Linkage of a frozen constant object (`PtrBase::Const`, WP-4293): the
     /// weaker of its type's linkage and its embedded values' linkage (matching
     /// `DeclKind::TemplateParamObject`).

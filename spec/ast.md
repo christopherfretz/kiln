@@ -585,6 +585,11 @@ read with `Ast::using_target`/`Ast::using_qualifier`):
     spec/modules.md §11.11 kind 21). The dump is unchanged, and no list
     changes order or targets.
 
+    `ColdDeclData::shadow_replaced` (WP-5893) has a row for a repeated
+    using-declaration's shadow: the earlier shadow of the same entity that it
+    replaced in lookup, for a module unit that sees only that one
+    (spec/modules.md §5). A PCH snapshot carries it.
+
   - `Ast::using_terminal(s)` (WP-5267) returns the terminal declaration
     and the named shadows in traversal order, starting with
     `shadow_named(s)`. The step list excludes `s` and the terminal
@@ -10935,7 +10940,9 @@ struct ExprNode {        // 20 bytes
      in a statement expression or a lambda that sema substituted into and
      did not keep: in a requires-clause, a `requires`-expression, a pack
      element whose first attempt failed.
-     The statements of a body that sema made and discarded do not count.
+     The statements of a body that sema made and discarded do not count,
+     nor do the variables of a function whose definition is merged into the
+     one of another module unit (spec/modules.md §6): that body is left out.
      And no expression, capture, constant or written reference that such a
      walk reaches and no odr-use record names a retired variable, or
      another that sema made and no statement declares, the entries of a

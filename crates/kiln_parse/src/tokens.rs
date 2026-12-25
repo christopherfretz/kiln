@@ -29,7 +29,7 @@ use kiln_source::{FileId, Loc, Span};
 
 use crate::keywords::ALTERNATIVE_TOKENS;
 use crate::pragma::{PragmaCx, classify};
-use crate::same_text::{HOLD_MAX, TextLog, TextMark};
+use crate::same_text::{TextLog, TextMark};
 use crate::token_table::TokenRow;
 
 /// A preprocessor event the parser acts on when it reaches the token
@@ -404,9 +404,6 @@ pub struct TokenSource<'a, 'sm> {
     /// The hash of the tokens passed, once modules are active
     /// (spec/modules.md §6).
     text: Option<Box<TextLog>>,
-    /// Consumed tokens from this one on are kept: the start of the
-    /// namespace-scope declaration being parsed, up to its body.
-    hold: usize,
 }
 
 impl std::fmt::Debug for TokenSource<'_, '_> {
@@ -446,7 +443,6 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             ns_rewrites: None,
             pch_replay_end_offsets,
             text: None,
-            hold: usize::MAX,
         }
     }
 
@@ -630,14 +626,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         if self.keep_all {
             return;
         }
-        let mut keep_from = pos.saturating_sub(KEEP_BEHIND);
-        if self.hold < keep_from {
-            if keep_from - self.hold < HOLD_MAX {
-                keep_from = self.hold;
-            } else {
-                self.hold = usize::MAX;
-            }
-        }
+        let keep_from = pos.saturating_sub(KEEP_BEHIND);
         let n = keep_from.saturating_sub(self.base);
         if n >= RELEASE_BATCH && n < self.toks.len() {
             if let Some(log) = &mut self.text {
@@ -670,24 +659,9 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         }
     }
 
-    /// The identifiers passed ([`TextMark::ids`]).
-    pub(crate) fn text_ids(&self) -> &[Symbol] {
-        self.text.as_ref().map_or(&[], |log| &log.ids)
-    }
-
     /// The tokens `a..b`, if the window holds them.
-    pub(crate) fn window(&self, a: usize, b: usize) -> Option<&[Token]> {
+    fn window(&self, a: usize, b: usize) -> Option<&[Token]> {
         self.toks.get(a.checked_sub(self.base)?..b.checked_sub(self.base)?)
-    }
-
-    /// Where the tokens kept begin.
-    pub(crate) fn held(&self) -> usize {
-        self.hold
-    }
-
-    /// Keeps the consumed tokens from `pos` on (`usize::MAX`: none).
-    pub(crate) fn hold_from(&mut self, pos: usize) {
-        self.hold = pos;
     }
 
     /// The next pending event if it precedes token `pos` or an earlier one.

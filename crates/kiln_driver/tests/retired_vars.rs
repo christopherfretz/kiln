@@ -714,6 +714,36 @@ fn the_check_reports_a_variable_of_every_context() {
     assert!(!ok && err.contains(want), "{err}");
 }
 
+/// In an importer the check leaves out the variables of a function that is
+/// merged into the module's definition and so has no body (spec/modules.md
+/// §6), and still reports those of a function with a body of its own.
+#[test]
+fn the_check_reports_a_variable_of_an_importer() {
+    let dir = scratch::scratch("retired-planted-importer");
+    let header = "struct R { int d[2]; constexpr const int *begin() const { return d; }
+      constexpr const int *end() const { return d + 2; } }; inline constexpr R r{{1, 2}};
+    inline int merged() { static int kept = ONE; return kept; }\n";
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    let module = "module;\n#define ONE 1\n#include \"h.h\"\nexport module m;\n";
+    std::fs::write(dir.join("m.cppm"), module).unwrap();
+    let own = "import m;\n#define ONE 1 + 0\n#include \"h.h\"\n
+      int NAME() { int s = 0; template for (constexpr int v : r) { s += v; }
+        return s + merged(); }\n";
+    std::fs::write(dir.join("a.cpp"), own.replace("NAME", "held_verify_kept")).unwrap();
+    std::fs::write(dir.join("b.cpp"), own.replace("NAME", "f")).unwrap();
+    let run = |args: &[&str]| {
+        run_checked(&dir, &BASE.iter().chain(args).copied().collect::<Vec<_>>(), "1")
+    };
+    let (ok, err) = run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert!(ok, "{err}");
+    let (ok, err) = run(&["-fsyntax-only", "-fmodule-file=m=m.pcm", "a.cpp"]);
+    let want = "variable '__end' of 'held_verify_kept' has an initializer and is declared by no \
+                statement";
+    assert!(!ok && err.contains(want) && !err.contains("'kept'"), "{err}");
+    let (ok, err) = run(&["-fsyntax-only", "-fmodule-file=m=m.pcm", "b.cpp"]);
+    assert!(ok && !err.contains("error"), "{err}");
+}
+
 /// `Ast::reachable_exprs` reaches the expressions of `Ast::eval_loops`.
 #[test]
 fn the_kept_loops_are_reachable() {

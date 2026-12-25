@@ -535,8 +535,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// the counting probes of an expansion statement
 /// (`ExpansionData::count`, `count_form`) and the loops of a body made to
 /// iterate a range argument (`eval_loops`).
-/// Version 396 (WP-5893) has two new diagnostic ids (`DiagId`'s schema
-/// hash).
+/// Version 396 (WP-5893) has the token hash, the scope and the leaf mark of
+/// a prefix's declarations (`PrefixKey`), the shadow that a repeated
+/// using-declaration's replaced (`shadow_replaced`) and two diagnostic ids.
 pub(crate) const FORMAT_VERSION: u32 = 396;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
