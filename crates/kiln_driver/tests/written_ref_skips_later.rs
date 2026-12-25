@@ -90,7 +90,10 @@ fn places(tag: &str, source: &str, level: u32, of: &str) -> Vec<(String, String)
 }
 
 /// A program: its name, its text, the keys looked at and the places wanted.
-type Program<'a> = (&'a str, String, &'a str, &'a [(&'a str, &'a str)]);
+type Program<'a> = (&'a str, String, &'a str, Places<'a>);
+
+/// Tokens and their words.
+type Places<'a> = &'a [(&'a str, &'a str)];
 
 fn check(programs: &[Program<'_>]) {
     let mut wrong = String::new();
@@ -290,8 +293,8 @@ fn every_failure_of_the_list_has_the_word() {
     check(&programs);
 }
 
-const LATER_HIT: &[(&str, &str)] = &[("hit", LATER)];
-const UNKNOWN_HIT: &[(&str, &str)] = &[("hit", UNKNOWN)];
+const LATER_HIT: Places<'_> = &[("hit", LATER)];
+const UNKNOWN_HIT: Places<'_> = &[("hit", UNKNOWN)];
 
 /// Enumerations inside templates, and names behind two steps.
 const ENUMS: &str = "\
@@ -605,11 +608,12 @@ template <class T> using Drop = Inj<int>;
 template <class...> using Void = void;
 template <class T> struct St : Inj<T> { template <class U> static int f(U); };
 template <class A, class B> struct Pair { using t = int; };
+Inj<int> operator\"\"_x(unsigned long long);
 ";
-    let whole: &[(&str, &str)] = &[("requires", UNKNOWN)];
-    let with_type: &[(&str, &str)] = &[("hit", UNKNOWN), ("t", UNKNOWN)];
-    let inner: &[(&str, &str)] = &[("in", UNKNOWN)];
-    let programs: Vec<(&str, &str, &[(&str, &str)])> = vec![
+    let whole: Places<'_> = &[("requires", UNKNOWN)];
+    let with_type: Places<'_> = &[("hit", UNKNOWN), ("t", UNKNOWN)];
+    let inner: Places<'_> = &[("in", UNKNOWN)];
+    let programs: Vec<(&str, &str, Places<'_>)> = vec![
         ("specialization", "sizeof(Inj<int>)", whole),
         ("builtin", "sizeof(int)", whole),
         ("call", "hit(acme::E())", whole),
@@ -624,6 +628,7 @@ template <class A, class B> struct Pair { using t = int; };
         ("nested", "requires requires { t.in; sizeof(Inj<int>); }", inner),
         ("static", "hit(t); St<int>::f(t)", &[("hit", UNKNOWN), ("f", UNKNOWN)]),
         ("in_type", "hit(t); typename Pair<T, decltype(hit(acme::E()))>::t", with_type),
+        ("literal_operator", "hit(t, sizeof(1_x))", UNKNOWN_HIT),
         ("lambda", "hit(t); [](auto) { return hit(acme::E()); }", UNKNOWN_HIT),
         ("alias", "hit(t); sizeof(Drop<T>)", UNKNOWN_HIT),
         ("alias_less", "hit(t); typename LB<(sizeof(T) < 2), int>", UNKNOWN_HIT),
