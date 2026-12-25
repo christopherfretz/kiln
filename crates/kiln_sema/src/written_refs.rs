@@ -5665,6 +5665,13 @@ impl Sema<'_, '_> {
         let names_template = self.kind_of(key) == DeclKind::ClassTemplate;
         let Some(hit) = found.decls.iter().map(|&d| self.unwrap_indirect_field(d)).find(|&d| {
             let f = self.ast.first(d);
+            // A friend of a class template's pattern that is the first
+            // declaration of the entity is its key (WP-6391). Only a
+            // qualified name compares by it here. An unqualified row keeps
+            // the record it had: `friend class M;` in `M` itself, which such
+            // a friend declares first, does not say that the name was found
+            // as the injected-class-name. That record is wrong, and to
+            // correct it is WP-6710.
             f == key
                 || (qual_ns.is_some() && self.ast.entity_key(f) == self.ast.entity_key(key))
                 || (p.in_class

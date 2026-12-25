@@ -27067,20 +27067,25 @@ function declaration). Specifically, after the redeclaration forms of
   `Qualified` route to the friend, with the inline-namespace steps of the
   qualifier, beside the routes to the declarations of the name that lookup
   sees (WP-6391). Its `found` is the declaration the namespace's lookup
-  table holds: of several friend declarations of the function the latest,
-  as in an `AdlFriend` route. The route records which declaration the
-  declarator matched; it does not say that lookup finds the friend.
+  table holds. Of several friend declarations of the function that is the
+  one which took the entry last: a friend of a class takes it where it is
+  written, a friend in a class template's pattern only when that class is
+  instantiated, or when it is the first declaration of the function. The
+  route records which declaration the declarator matched; it does not say
+  that lookup finds the friend. A reader tells it from a route to a lookup
+  result by `found`, whose friend kind is `FriendKind::Undeclared` exactly
+  for the hidden friend: qualified lookup never returns one.
   Another hidden friend of the name has no route, a declarator that
   matches no declaration has none to any, and a use of the name
   (`n::f(c)`) never has one. A class cannot be redeclared this way
   (WP-6397). A friend declaration that names a specialization of a hidden
   friend template (role `SpecTarget`) has the route to that template by
   the same rule.
-- For a function or a class template whose first declaration is a friend in
-  a class template's pattern (`Ast::entity_key`, §4.4), the row's entity is
-  that friend while the table holds a later declaration. Completeness and
-  `WrittenRefs::route_selected` compare the two by `entity_key`
-  (WP-6391).
+- For a function, a class or a class template whose first declaration is a
+  friend in a class template's pattern (`Ast::entity_key`, §4.4), the row's
+  entity is that friend while the table holds a later declaration.
+  Completeness and `WrittenRefs::route_selected` compare the two by
+  `entity_key` (WP-6391).
 - After a **block-scope function declaration** (`int f();` inside function
   `g`), unqualified lookup inside the block
   (`RouteKind::Ordinary { scope: g, .. }`) reports the **block-scope
