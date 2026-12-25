@@ -17016,6 +17016,10 @@ names to be carried.
   and `pseudo_dtors` (the written qualifiers of pseudo-destructors, sorted
   by expression, §18.11.1, WP-5579, PCH `FORMAT_VERSION` 376, validated for
   strict ordering, range, roles and the name's `tilde` lead on restore);
+  and `elaborated_tags` (the `Type` rows without a route set that name the tag
+  of an elaborated-type-specifier, §18.16.5, WP-5689, PCH `FORMAT_VERSION`
+  408, validated for strict ordering, range, role and the absent route set on
+  restore);
   and the formed-type record of class and alias template-id rows
   (`formed_rows`, `formed_classes`, `formed_reasons`, §18.12.10, WP-5450,
   validated on restore: marks only on rows of a role that carries a
@@ -17090,7 +17094,9 @@ names to be carried.
   one the unit holds elsewhere, as in a type's expression,
   `decltype(p->B::~B())`, or in the body of a function that is not
   inline, or whose names are the preamble's, fails the image, so the
-  importer replays the unit: spec/modules.md §11.11, version 259). The
+  importer replays the unit: spec/modules.md §11.11, version 259), and
+  `elaborated_tags` (the carried entries of the same list as in the PCH,
+  §18.16.5, WP-5689, `IMAGE_VERSION` 286, validated as there on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
@@ -26278,30 +26284,23 @@ template specializations) — and every recorded failure row (`REF_UNRESOLVED`)
 of an unqualified/ADL call, operator, literal operator, or
 namespace-qualified lookup, as well as every in-scope token-less lookup
 row — has a route set.
-Whether a `Type` row is an elaborated-tag reference is not in the table. For
-the rows a unit records itself, the check uses what the parser noted when it
-recorded them, never the source text. A row carried in a PCH or module image
-has no such note, and the check reads the text before the name in the name's
-file, past whitespace, comments, and the directives `#define`, `#undef`,
-`#pragma`, `#line` and `#` (WP-5689):
-- the name stands in a file and after a tag keyword: the row needs no route
-  set;
-- the name stands in a file and after punctuation or another keyword that can
-  precede a type name: the row needs one, as in the unit that recorded it;
-- otherwise the text does not tell, and the row is not checked:
-  - the name comes from a macro;
-  - it stands after an identifier (which can be a macro's name), a `)`, or a
-    `]` or `:>` (which can end an attribute or a macro's arguments);
-  - any other directive stands between it and the token before it: a
-    conditional one (the text read may be a skipped group) or an `#include`
-    (the token may be in that file);
-  - it is the first token of its file (the token before it is in the
-    including file);
-  - comments, line splices or trigraphs before it leave open which text is
-    a comment, a directive or a whole word.
+Whether a `Type` row is an elaborated-tag reference is in the table, not read
+from the source text: `elaborated_tags` lists, in ascending order, the `Type`
+rows that name the tag of an elaborated-type-specifier and have no route set
+(`WrittenRefs::is_elaborated_tag`, WP-5689). An elaborated name that has a
+route set, found through a using-directive or written with a namespace
+qualifier, is not in the list, and neither is a friend class
+declaration, which has a role of its own. The parser notes the row when it
+records it, a row dropped with a tentative parse takes its note along, and a
+PCH and a module image carry the list (§18.10.1). So **P** holds a carried row
+to the same rule as the unit that recorded it, whatever the text before the
+name: a type name without a route set is a fault, unless the list has it.
 
-So a row without a route set can be carried unchecked, but not recorded
-unchecked: the unit that recorded it reports it, if that unit runs the check.
+One exception to **P** is still read from the text: a class qualifier that
+follows `.` or `->` (`p->N::v`) needs no route set, and the check looks for
+that token before the name in the name's file. Where a macro supplies the name
+or a comment ends there, the check does not find the token and reports a row
+that is right (WP-6473).
 
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
 are outside this invariant. A leading `::` on those keywords is part of
@@ -26873,9 +26872,15 @@ specializations.
   `crates/kiln_driver/tests/plain_scope_routes.rs`
   (`an_elaborated_tag_name_passes_invariant_p_however_it_is_written`,
   `a_carried_elaborated_tag_name_passes_invariant_p`,
-  `a_carried_name_apart_from_its_tag_keyword_passes_invariant_p`,
+  `an_elaborated_name_passes_invariant_p_whatever_text_stands_before_it`,
   `a_unit_reports_every_plain_name_that_it_recorded_without_routes`,
-  `the_user_of_a_pch_reports_a_lost_route_only_where_the_text_settles_it`));
+  `the_user_of_a_pch_reports_every_plain_name_that_lost_its_routes`,
+  `a_plain_name_without_routes_is_reported_after_any_word`,
+  `a_row_after_a_pch_is_noted_apart_from_the_carried_ones`,
+  `rows_of_module_images_keep_what_their_unit_noted`), with
+  `elaborated_tag_notes_go_with_their_rows` and
+  `elaborated_tags_round_trip_and_validate` in `crates/kiln_ast`, and a test of
+  the second name in `crates/kiln_sema/src/bmi_image/refs.rs`);
   `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
   ignored, the same over `<bits/stdc++.h>` or `KILN_REFS_TU` with the
   host's libstdc++; and

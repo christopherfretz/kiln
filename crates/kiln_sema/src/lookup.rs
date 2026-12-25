@@ -314,14 +314,6 @@ pub(crate) struct WrittenWalkScratch {
     /// referring to an existing tag (`struct S *p;`, role `Type`), which stays
     /// outside plain scope-walk route recording (WP-5497).
     pub in_elaborated_tag_ref: bool,
-    /// The rows recorded while [`Self::in_elaborated_tag_ref`] was set, with
-    /// the start of the name: invariant P asks this, not the source text, for
-    /// a row of the unit itself (WP-5689). The location tells a row from a
-    /// later one that got the id of a row dropped with a tentative parse.
-    pub elaborated_tag_rows: FxHashMap<kiln_ast::written_refs::WrittenRefId, kiln_source::Loc>,
-    /// The first row recorded in this session. Rows before it, and those of
-    /// module images, are carried and have no entry above (WP-5689).
-    pub first_own_row: Option<kiln_ast::written_refs::WrittenRefId>,
     /// Unqualified namespace-scope non-function rows whose parse-time scope
     /// walk did not resolve at namespace scope (for example, class-scope
     /// injected-class-name lookups inside an errored qualified declarator or

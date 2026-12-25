@@ -24,6 +24,7 @@
 //! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
+//! | `elaborated_tags` | state: the `Type` rows without a route set that name the tag of an elaborated-type-specifier (§18.16.5, WP-5689) |
 //! | `pseudo_dtors` | state: the written qualifier and destroyed type's name of each qualified `CXXPseudoDestructorExpr` (§18.11.1, WP-5579) |
 //! | `formed.rows`, `formed.classes`, `formed.reasons` (as `formed_rows`, `formed_classes`, `formed_reasons`) | state: what each class or alias template-id row formed (§18.12.10 (b), WP-5450) |
 //! | `formed.max_decl` | rebuilt from `formed.classes` |
@@ -118,6 +119,9 @@ pub struct WrittenRefsSection {
     /// `Member`/`Expr` rows, strictly sorted by `(companion, primary)` with
     /// `primary < companion` (§18.4, WP-4721).
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The `Type` rows without a route set that name the tag of an
+    /// elaborated-type-specifier, strictly sorted (§18.16.5, WP-5689).
+    elaborated_tags: Vec<WrittenRefId>,
     /// The written qualifier and destroyed type's name of each qualified
     /// `CXXPseudoDestructorExpr`, strictly sorted by expression
     /// (§18.11.1, WP-5579).
@@ -451,6 +455,7 @@ impl WrittenRefs {
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             dtor_companions: self.dtor_companions.clone(),
+            elaborated_tags: self.elaborated_tags.clone(),
             pseudo_dtors: self.pseudo_dtors.clone(),
             formed_rows: self.formed.rows.clone(),
             formed_classes: self.formed.classes.clone(),
@@ -1323,18 +1328,29 @@ impl WrittenRefs {
         Ok(())
     }
 
+    /// Whether entry `id` has a route set, by the carried side rows.
+    fn section_has_routes(s: &WrittenRefsSection, id: WrittenRefId) -> bool {
+        s.extra.binary_search_by_key(&id, |&(k, _)| k).is_ok_and(|i| s.extra[i].1.routes.is_some())
+    }
+
+    /// Only a `Type` row without a route set names an elaborated tag
+    /// (§18.16.5, WP-5689).
+    fn validate_elaborated_tags(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let ok = s.elaborated_tags.is_sorted_by(|a, b| a < b)
+            && s.elaborated_tags.iter().all(|&id| {
+                s.entries.get(id.index()).is_some_and(|r| r.role == RefRole::Type)
+                    && !Self::section_has_routes(s, id)
+            });
+        if ok { Ok(()) } else { Err("malformed elaborated tag names") }
+    }
+
     /// An entry with definition-only routes has no routes of its own
     /// (§18.16.9, WP-5764).
     fn validate_def_only(s: &WrittenRefsSection) -> Result<(), &'static str> {
-        let has_routes = |id: WrittenRefId| {
-            s.extra
-                .binary_search_by_key(&id, |&(k, _)| k)
-                .is_ok_and(|i| s.extra[i].1.routes.is_some())
-        };
         let ok = s.def_only.windows(2).all(|w| w[0].0 < w[1].0)
             && s.def_only.iter().all(|(id, set)| {
                 id.index() < s.entries.len()
-                    && !has_routes(*id)
+                    && !Self::section_has_routes(s, *id)
                     && WrittenRefs::def_only_well_formed(set)
             });
         if ok { Ok(()) } else { Err("malformed definition-only routes") }
@@ -1357,6 +1373,7 @@ impl WrittenRefs {
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
+        Self::validate_elaborated_tags(&s)?;
         if !links_ok(&s.pseudo_dtors, &s.entries, |id| Self::section_has_tilde(&s, id)) {
             return Err(
                 "a pseudo-destructor link out of order, out of range, or on an invalid written reference",
@@ -1467,6 +1484,7 @@ impl WrittenRefs {
             unrecorded: s.unrecorded,
             leads: s.leads,
             dtor_companions: s.dtor_companions,
+            elaborated_tags: s.elaborated_tags,
             pseudo_dtors: s.pseudo_dtors,
             formed,
             groups: s.groups,
@@ -4371,6 +4389,48 @@ mod tests {
         assert_eq!(reused, late);
         assert_eq!(refs.formed(reused), None, "a stale record after rollback");
         assert!(WrittenRefs::from_section(refs.section(), true).is_ok());
+    }
+
+    /// WP-5689: a note on anything but a `Type` row without a route set would
+    /// excuse that row from invariant P.
+    #[test]
+    fn elaborated_tags_round_trip_and_validate() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let mk = |role: RefRole| WrittenRef { role, ..entry(RefQualifier::NONE) };
+        let first = t.push(mk(RefRole::Type)).unwrap();
+        let plain = t.push(mk(RefRole::Type)).unwrap();
+        let nns = t.push(mk(RefRole::Nns)).unwrap();
+        let last = t.push(mk(RefRole::Type)).unwrap();
+        t.note_elaborated_tag(first);
+        t.note_elaborated_tag(last);
+        let routes = t.intern_routes(&[], &[], ROUTES_COMPLETE);
+        t.set_routes(plain, routes);
+
+        let section = t.section();
+        let mut restored = WrittenRefs::from_section(section.clone(), true).unwrap();
+        assert_eq!(restored.elaborated_tags(), [first, last]);
+        let own = restored.push(mk(RefRole::Type)).unwrap();
+        assert!(!restored.is_elaborated_tag(own));
+        restored.note_elaborated_tag(own);
+        assert_eq!(restored.elaborated_tags(), [first, last, own]);
+
+        let past = WrittenRefId::from_index(4);
+        for (why, tags) in [
+            ("out of order", vec![last, first]),
+            ("noted twice", vec![first, first]),
+            ("out of range", vec![first, past]),
+            ("another role", vec![first, nns]),
+            ("a route set", vec![first, plain]),
+        ] {
+            let mut bad = section.clone();
+            bad.elaborated_tags = tags;
+            assert_eq!(
+                WrittenRefs::from_section(bad, true).err(),
+                Some("malformed elaborated tag names"),
+                "{why}"
+            );
+        }
     }
 
     #[test]

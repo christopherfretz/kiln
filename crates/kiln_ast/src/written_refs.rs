@@ -1898,6 +1898,9 @@ pub struct WrittenRefs {
     /// (spec/ast.md §18.4, WP-4721). Empty (0 bytes) when recording is off or
     /// no class destructor call has a companion type row.
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The `Type` rows without a route set that name the tag of an
+    /// elaborated-type-specifier, ascending (§18.16.5, WP-5689).
+    elaborated_tags: Vec<WrittenRefId>,
     /// The written qualifier and destroyed type's name of each qualified
     /// `CXXPseudoDestructorExpr`, strictly sorted by expression (§18.11.1,
     /// WP-5579): empty, and never allocated, when off.
@@ -4613,6 +4616,25 @@ impl WrittenRefs {
         }
     }
 
+    /// Notes that entry `id`, newer than every entry noted before, names the
+    /// tag of an elaborated-type-specifier (`struct S *p;`) and therefore has
+    /// no route set (spec/ast.md §18.16.5, WP-5689).
+    pub fn note_elaborated_tag(&mut self, id: WrittenRefId) {
+        debug_assert!(self.elaborated_tags.last().is_none_or(|&last| last < id));
+        self.elaborated_tags.push(id);
+    }
+
+    /// Whether entry `id` was noted by [`Self::note_elaborated_tag`], in this
+    /// unit or in the one that a PCH or module image comes from.
+    pub fn is_elaborated_tag(&self, id: WrittenRefId) -> bool {
+        self.elaborated_tags.binary_search(&id).is_ok()
+    }
+
+    /// The entries of [`Self::is_elaborated_tag`], ascending.
+    pub fn elaborated_tags(&self) -> &[WrittenRefId] {
+        &self.elaborated_tags
+    }
+
     /// Whether `kind` can be a canonical text owner of a function-prototype
     /// `ParmVar` (spec/ast.md §18.3.2, WP-4702): a real declaration, never a
     /// `ParmVar` and never a non-owning lexical scope (`TranslationUnit`,
@@ -5120,6 +5142,12 @@ impl WrittenRefs {
         if !role.supports_formed() {
             self.forget_formed(id);
         }
+        // The friend `friend struct S;`: its role says that it is one.
+        if role != RefRole::Type
+            && let Ok(at) = self.elaborated_tags.binary_search(&id)
+        {
+            self.elaborated_tags.remove(at);
+        }
     }
 
     /// Sets what entry `id` names (a name recorded before it was
@@ -5542,6 +5570,7 @@ impl WrittenRefs {
             let had = self.def_only.remove(&id);
             debug_assert!(had.is_none(), "routes on a definition-only entry {id:?}");
         }
+        debug_assert!(!self.is_elaborated_tag(id), "routes on an elaborated tag name {id:?}");
         self.extra.entry(id).or_default().routes = Some(set);
     }
 
@@ -7442,6 +7471,8 @@ impl WrittenRefs {
             let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
             self.dtor_companions.truncate(k);
         }
+        let k = self.elaborated_tags.partition_point(|id| id.index() < n);
+        self.elaborated_tags.truncate(k);
         self.truncate_pseudo_dtors(n);
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
@@ -7686,6 +7717,7 @@ impl WrittenRefs {
         let desig = (size_of::<(Loc, WrittenRefId)>() as u64) * 2;
         let lead = size_of::<RefLead>() as u64;
         let dtor_comp = size_of::<(WrittenRefId, WrittenRefId)>() as u64;
+        let elab = size_of::<WrittenRefId>() as u64;
         let colon = size_of::<Loc>() as u64;
         let spec_ns = (size_of::<(usize, DeclId)>() as u64) * 2;
         let type_qual = (size_of::<RefQualifier>() as u64) * 2;
@@ -7708,6 +7740,7 @@ impl WrittenRefs {
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
                 + self.dtor_companions.len() as u64 * dtor_comp
+                + self.elaborated_tags.len() as u64 * elab
                 + self.colons.len() as u64 * colon
                 + (self.specifier_namespaces.len() + self.specifier_classes.len()) as u64 * spec_ns
                 + self.dependent_type_qualifiers.len() as u64 * type_qual
@@ -7728,6 +7761,7 @@ impl WrittenRefs {
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
                 + self.dtor_companions.capacity() as u64 * dtor_comp
+                + self.elaborated_tags.capacity() as u64 * elab
                 + self.colons.capacity() as u64 * colon
                 + (self.specifier_namespaces.capacity() + self.specifier_classes.capacity()) as u64
                     * spec_ns
@@ -10126,6 +10160,36 @@ mod tests {
         assert_eq!(t.dtor_primary(comp), Some(mem));
         assert_eq!(t.dtor_primary(expr_comp), None);
         assert_eq!(t.dtor_companions(), &[(comp, mem)]);
+    }
+
+    /// WP-5689: a dropped row takes its note along, so the row that gets the id
+    /// next starts without one; so does a row that gets another role.
+    #[test]
+    fn elaborated_tag_notes_go_with_their_rows() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let name = WrittenRef { role: RefRole::Type, ..entry(None) };
+        let first = t.push(name).unwrap();
+        let friend = t.push(name).unwrap();
+        let plain = t.push(name).unwrap();
+        let kept = t.push(name).unwrap();
+        for id in [first, friend, kept] {
+            t.note_elaborated_tag(id);
+        }
+        let mark = t.mark(0);
+        let dropped = t.push(name).unwrap();
+        t.note_elaborated_tag(dropped);
+        assert_eq!(t.elaborated_tags(), [first, friend, kept, dropped]);
+        assert!(t.is_elaborated_tag(kept) && !t.is_elaborated_tag(plain));
+
+        t.truncate(mark);
+        assert_eq!(t.elaborated_tags(), [first, friend, kept]);
+        assert_eq!(t.push(name), Some(dropped), "the id is given again");
+        assert!(!t.is_elaborated_tag(dropped));
+
+        t.set_role(first, RefRole::Type);
+        t.set_role(friend, RefRole::Elaborated);
+        assert_eq!(t.elaborated_tags(), [first, kept]);
     }
 
     #[test]

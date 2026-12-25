@@ -315,7 +315,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 261 (WP-5745) carries what a substitution key skipped
 /// (§18.14.15) and what its certificate leaves out (§18.14.11), behind two
 /// more key flags.
-pub const IMAGE_VERSION: u32 = 261;
+/// Version 286 (WP-5689) carries which `Type` entries name the tag of an
+/// elaborated-type-specifier (`elaborated_tags`, after `dtor_companions`) in
+/// `refs`.
+pub const IMAGE_VERSION: u32 = 286;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

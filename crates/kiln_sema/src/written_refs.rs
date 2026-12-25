@@ -7,7 +7,6 @@
 mod declarative_verify;
 mod inst_verify;
 mod selection_verify;
-mod tag_text;
 mod template_id;
 pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
@@ -1569,10 +1568,6 @@ impl Sema<'_, '_> {
         let id = self.push_written_ref(range, entity, found, role, q, flags);
         self.written_walk_prov.in_elaborated_tag_ref = prev_elab;
         let id = id?;
-        if is_elab_tag {
-            let at = self.ast.written_refs.get(id).range.lo;
-            self.written_walk_prov.elaborated_tag_rows.insert(id, at);
-        }
         if flags == REF_UNRESOLVED
             && let Some((name, Some(_))) = lookup
         {
@@ -1585,6 +1580,11 @@ impl Sema<'_, '_> {
             && let Some(t) = ty
         {
             self.note_written_type_pattern_node(id, t, range.lo);
+        }
+        // A tag found through a using-directive or written with a namespace
+        // qualifier has routes (spec/ast.md §18.16.1).
+        if is_elab_tag && self.ast.written_refs.route_set_id(id).is_none() {
+            self.ast.written_refs.note_elaborated_tag(id);
         }
         Some(id)
     }
@@ -2412,9 +2412,7 @@ impl Sema<'_, '_> {
                 && Self::is_plain_ns_nonfn_role(r.role, key_kind)
                 && !self.written_walk_prov.non_plain_walk_entries.contains(&w)
                 && !self.is_enclosing_spec_template(r.enclosing, key)
-                && !(r.role == RefRole::Type
-                    && crate::lookup::is_tag_kind(key_kind)
-                    && self.may_name_elaborated_tag(w, r.range.lo))
+                && !refs.is_elaborated_tag(w)
                 && !(r.role == RefRole::Nns && Self::preceded_by_member_access(sm, r.range.lo));
             if plain_ns_nonfn {
                 let at = sm.spelling_loc(r.range.lo);
@@ -5773,28 +5771,6 @@ impl Sema<'_, '_> {
         trimmed.ends_with('.') || trimmed.ends_with("->")
     }
 
-    /// Whether row `w`, a tag name at `at`, may be the name of an
-    /// elaborated-type-specifier (`struct S *p;`), which has no routes
-    /// (spec/ast.md §18.16.1). For a row of the unit itself, whether it is
-    /// one, as noted when it was recorded. A row carried in a PCH or module
-    /// image lost that: its source text decides, and where that does not tell
-    /// (a macro, an attribute, a conditional directive, another file) the row
-    /// passes (WP-5689).
-    fn may_name_elaborated_tag(&self, w: WrittenRefId, at: Loc) -> bool {
-        let prov = &self.written_walk_prov;
-        let in_image = |&(lo, hi): &(u32, u32)| (lo as usize..hi as usize).contains(&w.index());
-        let carried = prov.first_own_row.is_none_or(|first| w.index() < first.index())
-            || self.ast.written_refs.image_entry_ranges().iter().any(in_image);
-        if !carried {
-            return prov.elaborated_tag_rows.get(&w) == Some(&at);
-        }
-        let sm = self.diags.sm();
-        // A name from a macro has no place in a file.
-        sm.offset_of(at)
-            .and_then(|(file, off)| sm.text(file).get(..off as usize))
-            .is_none_or(|text| tag_text::ends_with_tag_keyword(text) != Some(false))
-    }
-
     /// The object when the component being recorded is a type name that
     /// gets definition-only routes (spec/ast.md §18.16.9, WP-5764).
     fn def_only_type_object(&self) -> Option<DefOnlyObject> {
@@ -7184,7 +7160,6 @@ impl Sema<'_, '_> {
             _ => self.take_lookup_mark(written.hi),
         };
         let id = self.ast.written_refs.push_marked(r, w)?;
-        self.written_walk_prov.first_own_row.get_or_insert(id);
         #[cfg(debug_assertions)]
         if let Some(d) = entity
             && flags & REF_DEPENDENT == 0
