@@ -68,6 +68,8 @@ DtorTypedef = "dtor-typedef" [];
 DynamicExceptionSpec = "dynamic-exception-spec" [];
 ElaboratedEnumClass = "elaborated-enum-class" [];
 EmptyBody = "empty-body" [];
+// WP-5906: kiln-only.
+EnumAlignmentChanged = "enum-alignment-changed" [];
 Exceptions = "exceptions" [];
 ExcessInitializers = "excess-initializers" [];
 ExcessiveRegsave = "excessive-regsave" [];

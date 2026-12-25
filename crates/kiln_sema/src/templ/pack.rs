@@ -16,8 +16,9 @@ use kiln_ast::QualType;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeKind, TypeView};
-use kiln_ast::{ArgListId, DeclId, ExprId, NnsId};
+use kiln_ast::types::{ArgView, Nns, TemplateArg, TemplateName, TypeFlags, TypeKind, TypeView};
+use kiln_ast::written_refs::SkipReason;
+use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, TemplateNameId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -74,6 +75,10 @@ pub struct PackState {
     pub sweep: bool,
     /// The sweep reached a pack of a level not substituted.
     pub sweep_retained: bool,
+    /// Why the elements after a failed one of the next expansion are left
+    /// out (spec/ast.md §18.14.15): set directly before it by the place that
+    /// knows what it expands.
+    pub cut_reason: SkipReason,
     /// The sweep reached a pack of another length: its length, name and
     /// where, diagnosed once the sweep ends.
     pub sweep_mismatch: Option<(u32, PackName, Loc)>,
@@ -363,6 +368,7 @@ impl Substituter<'_, '_, '_> {
         self.expand_pattern_impl(&[PackPattern::Expr(pat)], ellipsis, rewrap_ok, f)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one pass over the elements of an expansion")]
     fn expand_pattern_impl<T>(
         &mut self,
         patterns: &[PackPattern],
@@ -371,6 +377,7 @@ impl Substituter<'_, '_, '_> {
         mut f: impl FnMut(&mut Self) -> SubstResult<T>,
     ) -> SubstResult<Expansion<T>> {
         let mut rewrap = Vec::new();
+        let cut_reason = std::mem::take(&mut self.pack.cut_reason);
         let saved_state = std::mem::take(&mut self.pack);
         self.pack.ellipsis = ellipsis;
         self.pack.rewrap_ok = rewrap_ok;
@@ -456,6 +463,21 @@ impl Substituter<'_, '_, '_> {
                             }
                         }
                         Err(e) => {
+                            if track_elems && !self.pack.partial {
+                                let reason = if cut_reason == SkipReason::PackElement
+                                    && !self.expands_one_pack(patterns)
+                                {
+                                    SkipReason::Unknown
+                                } else {
+                                    cut_reason
+                                };
+                                self.sema.note_pack_cut(
+                                    key_mark,
+                                    &elem_starts,
+                                    (k + 1 < n).then(|| self.expansion_loc(patterns, ellipsis)),
+                                    reason,
+                                );
+                            }
                             res = Err(e);
                             break;
                         }
@@ -483,6 +505,15 @@ impl Substituter<'_, '_, '_> {
         self.pack.rewrap =
             if matches!(r, Ok(Expansion::Elements(_))) { rewrap } else { Vec::new() };
         r
+    }
+
+    /// Where the pattern of an expansion stands.
+    fn expansion_loc(&self, patterns: &[PackPattern], ellipsis: Option<Loc>) -> Loc {
+        match patterns.first() {
+            Some(&PackPattern::Type(_, loc)) => loc,
+            Some(&PackPattern::Expr(e)) => self.sema.begin_loc(e),
+            _ => ellipsis.unwrap_or(Loc::INVALID),
+        }
     }
 
     /// An expansion whose probe reached an empty pack first
@@ -536,9 +567,24 @@ impl Substituter<'_, '_, '_> {
     /// Substitutes into a list of types that may contain pack
     /// expansions.
     pub fn expand_types(&mut self, tys: &[QualType], loc: Loc) -> SubstResult<Vec<QualType>> {
+        self.expand_types_at(tys, loc, SkipReason::Unknown)
+    }
+
+    /// [`Self::expand_types`] for the parameter types of a function type.
+    pub fn expand_params(&mut self, tys: &[QualType], loc: Loc) -> SubstResult<Vec<QualType>> {
+        self.expand_types_at(tys, loc, SkipReason::PackElement)
+    }
+
+    fn expand_types_at(
+        &mut self,
+        tys: &[QualType],
+        loc: Loc,
+        cut_reason: SkipReason,
+    ) -> SubstResult<Vec<QualType>> {
         let mut out = Vec::with_capacity(tys.len());
         for &x in tys {
             if let Some(p) = type_pattern(self.sema, x) {
+                self.pack.cut_reason = cut_reason;
                 match self.expand_type_pattern(p, loc, None, true, |s| s.element_ty(p, loc))? {
                     Expansion::Elements(v) => {
                         let rw = self.take_rewrap();
@@ -832,6 +878,7 @@ impl Substituter<'_, '_, '_> {
         // names its pack: it stays a fold over that slice, combined with
         // the rest (clang `TransformCXXFoldExpr`, "retain a pack
         // expansion for this slice").
+        self.pack.cut_reason = SkipReason::FoldElement;
         let elems = match self
             .expand_expr_pattern(pattern, Some(ellipsis), true, |s| s.element_expr(pattern))?
         {
@@ -893,7 +940,9 @@ impl Substituter<'_, '_, '_> {
                 }
             };
         };
-        for (x, slice) in it {
+        let mark = self.sema.key_scope_mark();
+        let first = self.sema.key_scope_events_len(mark);
+        while let Some((x, slice)) = it.next() {
             self.check_stack(|_| loc)?;
             folded = slice;
             applied = true;
@@ -907,6 +956,8 @@ impl Substituter<'_, '_, '_> {
                 }
             });
             if self.sema.is_err_expr(acc) {
+                let more = it.next().map(|_| self.sema.begin_loc(pattern));
+                self.sema.note_pack_cut(mark, &[first], more, SkipReason::FoldElement);
                 return Err(SubstFail);
             }
         }
@@ -1708,11 +1759,12 @@ impl Sema<'_, '_> {
             // `C<Ts> auto`: the type-constraint's arguments.
             TypeView::Auto { args: Some(args), .. } => self.arg_list_packs(args, out, depth + 1),
             TypeView::DependentName { nns, .. } => self.nns_packs(nns, out, depth + 1),
-            TypeView::TemplateSpecialization { args, .. }
-            | TypeView::DependentTemplateSpecialization { args, .. } => {
-                if let TypeView::DependentTemplateSpecialization { nns, .. } = t.view(q.ty()) {
-                    self.nns_packs(nns, out, depth + 1);
-                }
+            TypeView::TemplateSpecialization { name, args, .. } => {
+                self.template_name_packs(name, out);
+                self.arg_list_packs(args, out, depth + 1);
+            }
+            TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                self.nns_packs(nns, out, depth + 1);
                 self.arg_list_packs(args, out, depth + 1);
             }
             TypeView::Decltype { expr, .. } => self.expr_packs(expr, out, depth + 1),
@@ -1735,8 +1787,20 @@ impl Sema<'_, '_> {
             match a.view() {
                 ArgView::Type(x) => self.type_packs(x, out, depth),
                 ArgView::Expr { expr, .. } => self.expr_packs(expr, out, depth),
+                ArgView::Template(n) => self.template_name_packs(n, out),
                 _ => {}
             }
+        }
+    }
+
+    /// The template template parameter pack `n` names (`C<int>...` of
+    /// `template <template <class> class... C>`).
+    fn template_name_packs(&self, n: TemplateNameId, out: &mut Vec<DeclId>) {
+        if let TemplateName::TemplateTemplateParm { decl, pack: true, .. } =
+            self.ast.types.template_name_view(n)
+            && !out.contains(&decl)
+        {
+            out.push(decl);
         }
     }
 

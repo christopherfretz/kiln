@@ -879,10 +879,10 @@ static_assert(q55::n == 1 && r61::n == 2 && r62::n == 2);
 
 // Known gap (WP-5834), one program in two versions, `s1` and `s2`. They differ
 // in the exception specification of the explicit specialization `Cl<long>`,
-// which no row or key names. The values differ (2 and 1), and every reader is
-// `cert=1` in both: through a concept (`R1`, `Q1`), a compound requirement
-// (`R2`, `Q2`), a trait (`R3`, `Q3`), and read directly by a variable of type
-// `int` (`Q4`). The direct read by a variable of type `T` is charged (`R4`),
+// which no row or key names. The values differ (2 and 1). `cert=1` in both: a
+// read through a trait (`R3`, `Q3`), and directly by a variable of type `int`
+// (`Q4`). Charged: a concept (`R1`, `Q1`) and a compound requirement (`R2`,
+// `Q2`), WP-5645, and the direct read by a variable of type `T` (`R4`),
 // but not one inside a template argument (`R5`) or an array bound under
 // `sizeof` (`R6`), nor a variable of type `int` it names (`R7`).
 namespace s1 {

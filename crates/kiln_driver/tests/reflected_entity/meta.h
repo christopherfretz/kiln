@@ -45,6 +45,8 @@ consteval vector<info> parameters_of(info r);
 consteval vector<info> annotations_of(info r);
 consteval info variable_of(info r);
 consteval info parent_of(info r);
+consteval info current_function();
+consteval info current_class();
 consteval info type_of(info r);
 consteval info dealias(info r);
 template<class T> consteval info reflect_constant(const T &v);

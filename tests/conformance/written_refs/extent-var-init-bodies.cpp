@@ -7,9 +7,9 @@
 // section 1 is `unaccounted=1`, whatever the declared type, the kind of
 // variable, or the form of the read in the body; its `int` twins agree.
 // Section 2 stays complete; section 3 is charged conservatively, as the
-// `int` twin is. Section 4: a concept-id with nothing to charge commits no
-// key, and its reader stays complete; one with something to charge is
-// either a key's own miss (`NW<long>`) or the reader's (`NC<W<long>>`).
+// `int` twin is. Section 4: a concept-id is charged, one over a plain class
+// too (`NC<X>`, a constraint about a type, WP-5645): as a key's own miss
+// (`NW<long>`) or as the reader's (`NC<W<long>>`).
 // Section 5: a function named without a call, and a default argument.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
@@ -142,7 +142,7 @@ template <class T> constexpr int e2 = k();
 template <class T> using E2 = IC<int, e2<T>>;
 using ee2 = E2<int>;
 
-// 4. A concept with nothing to charge (`NC<X>`) and its twin (`NW<long>`).
+// 4. A concept over a plain class (`NC<X>`) and its twin (`NW<long>`).
 template <class U> concept NC = noexcept(U());
 template <class U> concept NW = noexcept(W<U>());
 template <class T> constexpr T n1 = NC<X> ? 1 : 2;

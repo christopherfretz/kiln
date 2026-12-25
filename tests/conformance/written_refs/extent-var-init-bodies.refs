@@ -708,9 +708,10 @@ keys  key=alias:L9@106:26<X> rows=0 unaccounted=1 cert=0
 keys  key=alias:L9@106:26<X> place=written:nns@107:29
 keys  key=alias:L9@106:26<X> root[0]=IC<int, noexcept(X()) ? 1 : 2>
 keys  key=alias:L9@106:26<X> unaccounted-misses=1
-keys  key=alias:N1@149:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:N1@149:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:N1@149:26<int> place=written:template@150:13
 keys  key=alias:N1@149:26<int> root[0]=IC<int, n1>
+keys  key=alias:N1@149:26<int> unaccounted-misses=1
 keys  key=alias:N2@152:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:N2@152:26<int> place=written:template@153:13
 keys  key=alias:N2@152:26<int> root[0]=IC<int, n2>
@@ -960,7 +961,10 @@ keys  key=base-clause:P7@94:27<X> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:P7@94:27<X> place=written:nns@95:29
 keys  key=base-clause:P7@94:27<X> root[0]=IC<int, noexcept(X()) ? 1 : 2>
 keys  key=base-clause:P7@94:27<X> unaccounted-misses=1
-keys  key=partial:P8@101:8<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:P8@101:8<X, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:P8@101:8<X, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:P8@101:8<X, void> skipped-reason=unknown:1
+keys  key=partial:P8@101:8<X, void> skipped-at=101:11 reason=unknown
 keys  key=partial:P8@101:8<X, void> fail=mismatch
 keys  key=partial:P8@101:8<X, void> place=written:nns@102:29
 keys  key=partial:P8@101:8<X, void> place=unplaced reason=unrecorded-selection
@@ -980,6 +984,14 @@ keys  key=sat:C8@55:28<int> place=written:concept@56:21
 keys  key=sat:C8@55:28<int> made=spec:55:39-55:41 operator '==' -> (builtin) spec=C8@55:28 how=builtin routes=none
 keys  key=sat:C8@55:28<int> root[0]=v8<int> == 1
 keys  key=sat:C8@55:28<int> unaccounted-misses=1
+keys  key=sat:NC@146:28<W<long>> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:NC@146:28<W<long>> place=written:concept@154:37
+keys  key=sat:NC@146:28<W<long>> root[0]=noexcept(W<long>())
+keys  key=sat:NC@146:28<W<long>> unaccounted-misses=1
+keys  key=sat:NC@146:28<X> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:NC@146:28<X> place=written:concept@148:37
+keys  key=sat:NC@146:28<X> root[0]=noexcept(X())
+keys  key=sat:NC@146:28<X> unaccounted-misses=1
 keys  key=sat:NW@147:28<long> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:NW@147:28<long> place=written:concept@151:37
 keys  key=sat:NW@147:28<long> root[0]=noexcept(W<long>())

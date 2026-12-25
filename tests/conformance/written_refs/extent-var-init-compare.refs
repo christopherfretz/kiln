@@ -571,7 +571,7 @@
 278:40-278:42  type  'Op' -> enumeration::Op@278:8 in=(anonymous)@278:44 how=injected
 279:39-279:41  type  'Op' -> enumeration::Op@278:8 in=enumeration::i@279:34 routes=ord(enumeration@275:11->enumeration::Op@278:8)
 279:47-279:49  type  'Op' -> enumeration::Op@278:8 in=enumeration::i@279:34 routes=ord(enumeration@275:11->enumeration::Op@278:8)
-279:44-279:46  operator  '==' -> enumeration::Op::operator==@278:23 in=enumeration::i@279:34 how=member adl-ns=enumeration@275:11 adl-cls=enumeration::Op@278:8 adl-bring=enumeration@275:11<-enumeration::Op@278:8 routes=none search=operator==:member+member-rev+unqualified+adl(enumeration::operator==@277:16) ne-search=enumeration::Op@278:8,enumeration@275:11:()
+279:44-279:46  operator  '==' -> enumeration::Op::operator==@278:23 in=enumeration::i@279:34 how=member adl-ns=enumeration@275:11 adl-cls=enumeration::Op@278:8 adl-bring=enumeration@275:11<-enumeration::Op@278:8 routes=none search=operator==:member+member-rev+unqualified+adl(enumeration::operator==@277:16) ne-search=enumeration::Op@278:8,enumeration@275:11:() cand=ord(enumeration::operator==@277:16)
 280:30-280:31  type  'T' -> T@280:17 in=enumeration::t@280:32
 280:36-280:37  expr  'i' -> enumeration::i@279:34 found=enumeration::i@279:34 in=enumeration::t@280:32 routes=ord(enumeration@275:11->enumeration::i@279:34)
 281:35-281:36  type  'T' -> T@281:17 in=enumeration::RI@281:26
@@ -2890,7 +2890,7 @@ token-less  943:23  defaulted-cmp-member[0] -> inheritedu2::Ba::operator==@942:2
 token-less  959:32  defaulted-cmp-member[0] -> (builtin) in=friendne::operator==@959:32 how=builtin routes=none
 token-less  959:83  defaulted-cmp-member[0] -> friendne::operator==@959:32 in=friendne::Op::operator!=@959:83 rewritten how=adl adl-ns=friendne@958:11 adl-cls=friendne::Op@959:8 adl-bring=friendne@958:11<-friendne::Op@959:8 names=operator!=,operator== routes=adl-friend(friendne::Op@959:8->friendne::operator==@959:32)
 token-less  971:32  defaulted-cmp-member[0] -> (builtin) in=friendboth::operator==@971:32 how=builtin routes=none
-token-less  971:90  defaulted-cmp-member[0] -> friendboth::operator==@971:32 in=friendboth::operator!=@971:90 rewritten how=adl adl-ns=friendboth@970:11 adl-cls=friendboth::Op@971:8 adl-bring=friendboth@970:11<-friendboth::Op@971:8 names=operator!=,operator== routes=adl-friend(friendboth::Op@971:8->friendboth::operator==@971:32)
+token-less  971:90  defaulted-cmp-member[0] -> friendboth::operator==@971:32 in=friendboth::operator!=@971:90 rewritten how=adl adl-ns=friendboth@970:11 adl-cls=friendboth::Op@971:8 adl-bring=friendboth@970:11<-friendboth::Op@971:8 names=operator!=,operator== routes=adl-friend(friendboth::Op@971:8->friendboth::operator==@971:32) cand=ord()+adl(friendboth::operator!=@971:90,friendboth::operator==@971:32)
 token-less  983:48  defaulted-cmp-member[0] -> (builtin) in=friendless::operator<=>@983:48 how=builtin routes=none
 token-less  983:48  defaulted-cmp-member[0] -> (builtin) in=friendless::operator==@983:48 how=builtin routes=none
 token-less  983:100  defaulted-cmp-member[0] -> friendless::operator<=>@983:48 in=friendless::Op::operator<@983:100 rewritten how=adl adl-ns=friendless@982:11 adl-cls=friendless::Op@983:8 adl-bring=friendless@982:11<-friendless::Op@983:8 names=operator<,operator<=> routes=adl-friend(friendless::Op@983:8->friendless::operator<=>@983:48)

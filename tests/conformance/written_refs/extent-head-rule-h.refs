@@ -1330,24 +1330,28 @@ keys  key=alias:X8@89:26<char> made=spec:89:53-89:56 expr 'val' -> PS<char, Othe
 keys  key=alias:X8@89:26<char> root[0]=IC<int, PS<char, Other>::val>
 keys  key=alias:X8@89:26<char> unaccounted-misses=1
 keys  key=alias:X8c11@376:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c11@376:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8c11@376:26<char> delegation=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void>
 keys  key=alias:X8c11@376:26<char> place=written:template@377:15
 keys  key=alias:X8c11@376:26<char> made=spec:376:72-376:77 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c11@376:26 naming=IsC<P8c11<int>::I<char, Meta>>@356:41
 keys  key=alias:X8c11@376:26<char> root[0]=IC<bool, IsC<P8c11<int>::I<char, Meta>>::value>
 keys  key=alias:X8c11@376:26<char> unaccounted-misses=1
 keys  key=alias:X8c12@382:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c12@382:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8c12@382:26<char> delegation=partial:IsC@357:27<P8c12<char, Meta>, void>
 keys  key=alias:X8c12@382:26<char> place=written:template@383:15
 keys  key=alias:X8c12@382:26<char> made=spec:382:64-382:69 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c12@382:26 naming=IsC<P8c12<char, Meta>>@356:41
 keys  key=alias:X8c12@382:26<char> root[0]=IC<bool, IsC<P8c12<char, Meta>>::value>
 keys  key=alias:X8c12@382:26<char> unaccounted-misses=1
 keys  key=alias:X8c1@361:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c1@361:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8c1@361:26<char> delegation=partial:IsC@357:27<P8c1<char, Meta>, void>
 keys  key=alias:X8c1@361:26<char> place=written:template@362:14
 keys  key=alias:X8c1@361:26<char> made=spec:361:62-361:67 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c1@361:26 naming=IsC<P8c1<char, Meta>>@356:41
 keys  key=alias:X8c1@361:26<char> root[0]=IC<bool, IsC<P8c1<char, Meta>>::value>
 keys  key=alias:X8c1@361:26<char> unaccounted-misses=1
 keys  key=alias:X8c1b@363:26<char> rows=2 unaccounted=1 cert=0
+keys  key=alias:X8c1b@363:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8c1b@363:26<char> delegation=partial:IsC@357:27<P8c1<char, Meta>, void>
 keys  key=alias:X8c1b@363:26<char> place=written:template@364:15
 keys  key=alias:X8c1b@363:26<char> made=spec:363:63-363:68 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c1b@363:26 naming=IsC<P8c1<char, Meta>>@356:41
@@ -1355,18 +1359,21 @@ keys  key=alias:X8c1b@363:26<char> made=spec:363:69-363:71 operator '||' -> (bui
 keys  key=alias:X8c1b@363:26<char> root[0]=IC<bool, IsC<P8c1<char, Meta>>::value || sizeof(char) == 7>
 keys  key=alias:X8c1b@363:26<char> unaccounted-misses=1
 keys  key=alias:X8c6@367:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c6@367:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8c6@367:26<char> delegation=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void>
 keys  key=alias:X8c6@367:26<char> place=written:template@368:14
 keys  key=alias:X8c6@367:26<char> made=spec:367:88-367:93 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c6@367:26 naming=IsC<P8c6<int>::I<char, Meta>>@356:41
 keys  key=alias:X8c6@367:26<char> root[0]=IC<bool, IsC<P8c6<int>::template I<char, Meta>>::value>
 keys  key=alias:X8c6@367:26<char> unaccounted-misses=1
 keys  key=alias:X8c8@371:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c8@371:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8c8@371:26<char> delegation=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void>
 keys  key=alias:X8c8@371:26<char> place=written:template@372:14
 keys  key=alias:X8c8@371:26<char> made=spec:371:73-371:78 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c8@371:26 naming=IsC<P8c8<char, nullptr>>@356:41
 keys  key=alias:X8c8@371:26<char> root[0]=IC<bool, IsC<P8c8<char, (Meta *)nullptr>>::value>
 keys  key=alias:X8c8@371:26<char> unaccounted-misses=1
 keys  key=alias:X8d1@388:26<char> rows=1 unaccounted=0 cert=0
+keys  key=alias:X8d1@388:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8d1@388:26<char> delegation=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1
 keys  key=alias:X8d1@388:26<char> place=written:template@389:14
 keys  key=alias:X8d1@388:26<char> made=spec:388:42-388:46 expr 'g8d1' -> g8d1<char>@387:35 found=g8d1@387:35 spec=X8d1@388:26 adl-ns= routes=ord(::->g8d1@387:35)
@@ -1377,43 +1384,54 @@ keys  key=alias:X8d2@392:26<char> place=written:template@393:14
 keys  key=alias:X8d2@392:26<char> root[0]=IC<bool, __is_convertible(P8d2<char, Meta> *, Base8 *)>
 keys  key=alias:X8d2@392:26<char> unaccounted-misses=1
 keys  key=alias:X8d3@396:60<P8d3, char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8d3@396:60<P8d3, char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8d3@396:60<P8d3, char> delegation=partial:IsC@357:27<P8d3<char, Meta>, void>
 keys  key=alias:X8d3@396:60<P8d3, char> place=written:template@397:14
 keys  key=alias:X8d3@396:60<P8d3, char> made=spec:396:94-396:99 expr 'value' -> IC<bool, false>::value@23:56 spec=X8d3@396:60 naming=IsC<P8d3<char, Meta>>@356:41
 keys  key=alias:X8d3@396:60<P8d3, char> root[0]=IC<bool, IsC<P8d3<char, Meta>>::value>
 keys  key=alias:X8d3@396:60<P8d3, char> unaccounted-misses=1
 keys  key=alias:X8d6@401:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:X8d6@401:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8d6@401:26<char> delegation=default:DD8d6@400:61<char>#1
 keys  key=alias:X8d6@401:26<char> place=written:template@402:14
 keys  key=alias:X8d6@401:26<char> root[0]=IC<bool, __is_same(DD8d6<char>, DD8d6<char, true>)>
 keys  key=alias:X8d6@401:26<char> unaccounted-misses=1
 keys  key=alias:X8d7@407:26<char> rows=1 unaccounted=0 cert=0
+keys  key=alias:X8d7@407:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8d7@407:26<char> delegation=sat:g8d7@405:80<char>
 keys  key=alias:X8d7@407:26<char> place=written:template@408:14
 keys  key=alias:X8d7@407:26<char> made=spec:407:42-407:46 expr 'g8d7' -> g8d7<char>@406:35 found=g8d7@406:35 spec=X8d7@407:26 adl-ns= routes=ord(::->g8d7@406:35)
 keys  key=alias:X8d7@407:26<char> made=tokenless:407:50  builtin-conversion -> (builtin) in=X8d7@407:26 spec=X8d7@407:26 how=builtin
 keys  key=alias:X8d7@407:26<char> root[0]=IC<bool, g8d7<char>(0)>
 keys  key=alias:X8d8@412:26<P8d8<char, Meta>> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8d8@412:26<P8d8<char, Meta>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8d8@412:26<P8d8<char, Meta>> delegation=partial:IsC@357:27<P8d8<char, Meta>, void>
 keys  key=alias:X8d8@412:26<P8d8<char, Meta>> place=written:template@413:14
 keys  key=alias:X8d8@412:26<P8d8<char, Meta>> made=spec:412:50-412:55 expr 'value' -> IC<bool, false>::value@23:56 spec=X8d8@412:26 naming=IsC<P8d8<char, Meta>>@356:41
 keys  key=alias:X8d8@412:26<P8d8<char, Meta>> root[0]=IC<bool, IsC<P8d8<char, Meta>>::value>
 keys  key=alias:X8d8@412:26<P8d8<char, Meta>> unaccounted-misses=1
 keys  key=alias:X8d9@418:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8d9@418:26<char> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:X8d9@418:26<char> delegation=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1
 keys  key=alias:X8d9@418:26<char> place=written:template@419:14
 keys  key=alias:X8d9@418:26<char> made=spec:418:42-418:46 expr 'n8d9' -> n8d9<P8d9<char, Meta>>@416:35 found=n8d9@416:35 spec=X8d9@418:26 adl-ns= routes=ord(::->n8d9@416:35)
 keys  key=alias:X8d9@418:26<char> root[0]=IC<bool, n8d9<P8d9<char, Meta>>(0)>
 keys  key=alias:X8d9@418:26<char> unaccounted-misses=1
-keys  key=alias:X8k10@426:26<char> rows=2 unaccounted=0 cert=1
+keys  key=alias:X8k10@426:26<char> rows=2 unaccounted=1 cert=0
+keys  key=alias:X8k10@426:26<char> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=alias:X8k10@426:26<char> delegation=partial:IsC@357:27<P8k10<char, Meta>, void>
 keys  key=alias:X8k10@426:26<char> place=written:template@427:15
 keys  key=alias:X8k10@426:26<char> made=spec:426:43-426:44 operator '!' -> (builtin) spec=X8k10@426:26 how=builtin routes=none
 keys  key=alias:X8k10@426:26<char> made=spec:426:65-426:70 expr 'value' -> IC<bool, false>::value@23:56 spec=X8k10@426:26 naming=IsC<P8k10<char, Meta>>@356:41
 keys  key=alias:X8k10@426:26<char> root[0]=IC<bool, !IsC<P8k10<char, Meta>>::value>
-keys  key=alias:X8k1@422:26<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:X8k10@426:26<char> unaccounted-misses=1
+keys  key=alias:X8k1@422:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8k1@422:26<char> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=alias:X8k1@422:26<char> delegation=partial:IsC@357:27<P8k1<char, Meta>, void>
 keys  key=alias:X8k1@422:26<char> place=written:template@423:14
 keys  key=alias:X8k1@422:26<char> made=spec:422:62-422:67 expr 'value' -> IC<bool, false>::value@23:56 spec=X8k1@422:26 naming=IsC<P8k1<char, Meta>>@356:41
 keys  key=alias:X8k1@422:26<char> root[0]=IC<bool, IsC<P8k1<char, Meta>>::value>
+keys  key=alias:X8k1@422:26<char> unaccounted-misses=1
 keys  key=alias:X8n@97:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:X8n@97:26<char> place=written:template@98:13
 keys  key=alias:X8n@97:26<char> made=spec:97:51-97:54 expr 'val' -> PSn<char, 1>::val@95:61 spec=X8n@97:26
@@ -1506,17 +1524,24 @@ keys  key=base-clause:SN@42:27<long> root[0]=Pick<__is_same(typename TrB<long>::
 keys  key=base-clause:SN@42:27<long> unaccounted-misses=1
 keys  key=constexpr-body:od7@209:43<char, int> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:od7@209:43<char, int> place=spec:expr@210:40 in=O7a@210:26
-keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 rows=0 unaccounted=1 failed cert=0
+keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 rows=0 unaccounted=2 failed cert=0
+keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 skipped-reason=unknown:1
+keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 skipped-at=386:44 reason=unknown
 keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 fail=sema_template_implicit_instantiate_undefined
 keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 place=spec:expr@388:42 in=X8d1@388:26
 keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 discarded-only=candidate:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@386:76 for=spec:expr@388:42 in=X8d1@388:26@388:42
 keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 unaccounted-misses=1
-keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 rows=0 unaccounted=1 failed cert=0
+keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 rows=0 unaccounted=2 failed cert=0
+keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 skipped-at=417:60 reason=unknown
 keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 fail=sema_template_implicit_instantiate_undefined
 keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 place=spec:expr@418:42 in=X8d9@418:26
 keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 discarded-only=candidate:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0>@417:35 for=spec:expr@418:42 in=X8d9@418:26@418:42
 keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 unaccounted-misses=1
 keys  key=default:DD8d6@400:61<char>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:DD8d6@400:61<char>#1 skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=default:DD8d6@400:61<char>#1 delegation=partial:IsC@357:27<P8d6<char, Meta>, void>
 keys  key=default:DD8d6@400:61<char>#1 place=subst:alias:X8d6@401:26<char>
 keys  key=default:DD8d6@400:61<char>#1 made=spec:400:47-400:52 expr 'value' -> IC<bool, false>::value@23:56 spec=DD8d6@400:61 naming=IsC<P8d6<char, Meta>>@356:41
@@ -1548,65 +1573,107 @@ keys  key=default:In4@71:45<char>#1 place=subst:alias:X4b@72:26<char>
 keys  key=default:In4@71:45<char>#1 root[0]=AA1<char>
 keys  key=default:In4@71:45<char>#1 unaccounted-misses=1
 keys  key=default:In4@71:45<type-parameter-0-0>#1 rows=0 unaccounted=2 cert=0
+keys  key=default:In4@71:45<type-parameter-0-0>#1 skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=default:In4@71:45<type-parameter-0-0>#1 skipped-reason=unknown:1
 keys  key=default:In4@71:45<type-parameter-0-0>#1 place=written:template@72:40
 keys  key=default:In4@71:45<type-parameter-0-0>#1 root[0]=AA1<U>
 keys  key=default:In4@71:45<type-parameter-0-0>#1 unaccounted-delegation=alias:AA1@67:26<type-parameter-0-0>
 keys  key=default:In4@71:45<type-parameter-0-0>#1 unaccounted-misses=1
-keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> rows=0 unaccounted=2 failed cert=0
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> skipped-at=357:31 reason=unknown
 keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
 keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> place=subst:alias:X8c11@376:26<char>
 keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> root[0]=P8c11<int>::I<char, Meta>
 keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> root[1]=failed
 keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> unaccounted-misses=1
-keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> rows=0 unaccounted=2 failed cert=0
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> skipped-at=357:31 reason=unknown
 keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
 keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> place=subst:alias:X8c12@382:26<char>
 keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> root[0]=P8c12<char, Meta>
 keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> root[1]=failed
 keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> unaccounted-misses=1
-keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> rows=0 unaccounted=2 failed cert=0
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> skipped-at=357:31 reason=unknown
 keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
 keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> place=subst:alias:X8c1@361:26<char>
 keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> place=subst:alias:X8c1b@363:26<char>
 keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> root[0]=P8c1<char, Meta>
 keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> root[1]=failed
 keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> unaccounted-misses=1
-keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> rows=0 unaccounted=2 failed cert=0
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> skipped-at=357:31 reason=unknown
 keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
 keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> place=subst:alias:X8c6@367:26<char>
 keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> root[0]=P8c6<int>::I<char, Meta>
 keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> root[1]=failed
 keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> unaccounted-misses=1
-keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> rows=0 unaccounted=2 failed cert=0
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> skipped-at=357:31 reason=unknown
 keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> fail=sema_template_implicit_instantiate_undefined
 keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> place=subst:alias:X8c8@371:26<char>
 keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> root[0]=P8c8<char, nullptr>
 keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> root[1]=failed
 keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> unaccounted-misses=1
-keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> rows=0 unaccounted=2 failed cert=0
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> skipped-at=357:31 reason=unknown
 keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
 keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> place=subst:alias:X8d3@396:60<P8d3, char>
 keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> root[0]=P8d3<char, Meta>
 keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> root[1]=failed
 keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> unaccounted-misses=1
-keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> rows=0 unaccounted=2 failed cert=0
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> skipped-at=357:31 reason=unknown
 keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
 keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> place=subst:default:DD8d6@400:61<char>#1
 keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> root[0]=P8d6<char, Meta>
 keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> root[1]=failed
 keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> unaccounted-misses=1
-keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> rows=0 unaccounted=2 failed cert=0
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> skipped-at=357:31 reason=unknown
 keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
 keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> place=subst:alias:X8d8@412:26<P8d8<char, Meta>>
 keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> root[0]=P8d8<char, Meta>
 keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> root[1]=failed
 keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> unaccounted-misses=1
+keys  key=partial:IsC@357:27<P8k10<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8k10<char, Meta>, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:IsC@357:27<P8k10<char, Meta>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8k10<char, Meta>, void> skipped-at=357:31 reason=unknown
+keys  key=partial:IsC@357:27<P8k10<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8k10<char, Meta>, void> place=subst:alias:X8k10@426:26<char>
+keys  key=partial:IsC@357:27<P8k10<char, Meta>, void> root[0]=P8k10<char, Meta>
+keys  key=partial:IsC@357:27<P8k10<char, Meta>, void> root[1]=failed
+keys  key=partial:IsC@357:27<P8k1<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8k1<char, Meta>, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:IsC@357:27<P8k1<char, Meta>, void> skipped-reason=unknown:1
+keys  key=partial:IsC@357:27<P8k1<char, Meta>, void> skipped-at=357:31 reason=unknown
+keys  key=partial:IsC@357:27<P8k1<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8k1<char, Meta>, void> place=subst:alias:X8k1@422:26<char>
+keys  key=partial:IsC@357:27<P8k1<char, Meta>, void> root[0]=P8k1<char, Meta>
+keys  key=partial:IsC@357:27<P8k1<char, Meta>, void> root[1]=failed
 keys  key=partial:P8c12@379:27<char, Meta> rows=0 unaccounted=0 cert=1
 keys  key=partial:P8c12@379:27<char, Meta> place=subst:partial:IsC@357:27<P8c12<char, Meta>, void>
 keys  key=partial:P8c12@379:27<char, Meta> root[0]=char
 keys  key=partial:P8c12@379:27<char, Meta> root[1]=Meta
 keys  key=partial:P8k10@425:27<char, Meta> rows=0 unaccounted=0 cert=1
-keys  key=partial:P8k10@425:27<char, Meta> place=subst:alias:X8k10@426:26<char>
+keys  key=partial:P8k10@425:27<char, Meta> place=subst:partial:IsC@357:27<P8k10<char, Meta>, void>
 keys  key=partial:P8k10@425:27<char, Meta> root[0]=char
 keys  key=partial:P8k10@425:27<char, Meta> root[1]=Meta
 keys  key=partial:PS21@302:27<char, Other> rows=0 unaccounted=1 cert=0
@@ -1656,7 +1723,10 @@ keys  key=sat:HasBegin@263:28<RM> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasBegin@263:28<RM> place=written:concept@264:29
 keys  key=sat:HasBegin@263:28<RM> made=spec:263:57-263:62 member 'begin' -> RM::begin@262:18 spec=HasBegin@263:28
 keys  key=sat:HasBegin@263:28<RM> root[0]=requires (RM t) { }
-keys  key=sat:g8d7@405:80<char> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:g8d7@405:80<char> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:g8d7@405:80<char> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:g8d7@405:80<char> skipped-reason=unknown:1
+keys  key=sat:g8d7@405:80<char> skipped-at=405:47 reason=unknown
 keys  key=sat:g8d7@405:80<char> place=spec:expr@407:42 in=X8d7@407:26
 keys  key=sat:g8d7@405:80<char> discarded-only=candidate:g8d7(int) -> bool template<type-parameter-0-0> head requires(requires { sizeof(P8d7<type-parameter-0-0, Meta>); })@405:80 for=spec:expr@407:42 in=X8d7@407:26@407:42
 keys  key=sat:g8d7@405:80<char> root[0]=requires { }

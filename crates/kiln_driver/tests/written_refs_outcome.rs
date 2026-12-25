@@ -1159,7 +1159,7 @@ inline int pre_use(new_root::X x) {{
     );
 }
 
-/// Pins native BMI module declaration image carriage (`IMAGE_VERSION = 225`,
+/// Pins native BMI module declaration image carriage (`IMAGE_VERSION`,
 /// `DELEG_ATTEMPT = 0x40`): `DelegationRole`, `SubstKeyOutcome`, and
 /// `key_attempts` imported from a `.pcm` match the producer parse identically.
 #[test]
@@ -4595,7 +4595,7 @@ using r = DC<VC<long>>;
     // `DelegationRole::Produced` and its `key_membership` stays `InOutcome`.
     let src_var_init = "\
 template <class T, T> struct SameType;
-template <class T> struct fp;
+template <class T> struct fp {};
 struct Missing {};
 template <class T> class has_fp {
  public:
@@ -4664,33 +4664,36 @@ using r = UseWarm<Missing>;
     });
 }
 
-/// Pins the `subst_certified(k)` `true -> false` flip and summary-line `cert=`
-/// `1 -> 0` move (§18.14.12): when an `unaccounted == 0` receiving key
-/// `CleanCaller<M>` gains a promoted `DelegationRole::Attempt` edge to an
-/// uncertified child (`var-init:v<M>`, `unaccounted == 1`, `cert=0`) placed
-/// only at `SelectionPlace::Spec` (not `SelectionPlace::Subst(CleanCaller<M>)`),
-/// `subst_certified(CleanCaller<M>)` flips to `false` (`cert=0`), whereas a
-/// control program without `v<T>` in `g`'s signature leaves
-/// `subst_certified(CleanCaller<M>) == true` (`cert=1`).
+/// Two halves of one route (§18.14.12). A receiving key `CleanCaller<M>`
+/// gains a promoted `DelegationRole::Attempt` edge to `var-init:v<M>`, which
+/// is placed only at `SelectionPlace::Spec`. And a key whose own account is 0
+/// (`TA<M>`) has no certificate when a key it reads has none, without another
+/// change of its lines: here a default argument whose concept left an operand
+/// unchecked that counts (WP-5745).
 #[test]
-#[allow(clippy::too_many_lines, reason = "pins certified flip and control unit")]
-fn outcome_promoted_charged_child_flips_subst_certified_false() {
-    fn clean_caller_block(dump: &str) -> Vec<String> {
-        let out: Vec<String> = dump
-            .lines()
-            .filter(|line| line.starts_with("keys  key=alias:CleanCaller"))
-            .map(str::to_owned)
-            .collect();
-        assert!(!out.is_empty(), "missing CleanCaller block in dump:\n{dump}");
-        out
-    }
-    fn non_edge_lines(blk: &[String]) -> Vec<&str> {
-        blk[1..].iter().map(String::as_str).filter(|l| !l.contains(" delegation=")).collect()
-    }
+#[allow(clippy::too_many_lines, reason = "pins the edge, the certified flip and its control")]
+fn outcome_promoted_edge_and_uncertified_child_flip() {
+    let named = |fe: &FrontEnd<'_, '_>, kind: SubstKind, name: &str, dump: &str| {
+        fe.ast
+            .written_refs
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == kind
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == name)
+            })
+            .unwrap_or_else(|| panic!("missing {name} key\n{dump}"))
+            .0
+    };
 
-    let src_cert_flip = "\
+    let src_edge = "\
 template <class T, T> struct SameType;
-template <class T> struct fp;
+template <class T> struct fp {};
 struct M {};
 template <class T> class has_fp {
  public:
@@ -4701,64 +4704,22 @@ template <class T> class has_fp {
 };
 template <class T> constexpr bool v = has_fp<T>::value;
 static_assert(!v<M>);
-template <> struct fp<M> { static void format(const M &); };
-using late_div = decltype(has_fp<M>::template test<fp<M>>(0));
 template <class T> decltype(v<T>) *g(T);
 using warm_g = decltype(g(M{}));
 template <class T> using CleanCaller = decltype(g(T{}));
 using r = CleanCaller<M>;
 ";
-    let flip_block = parse_with_keys("promoted_cert_flip_uncertified_child", src_cert_flip, |fe| {
+    parse_with_keys("promoted_edge_to_var_init", src_edge, |fe| {
         let wr = &fe.ast.written_refs;
         let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
-        let cert = wr.subst_certified(fe.ast);
-        let caller_k = wr
-            .subst_keys()
-            .find(|(_, k)| {
-                k.kind == SubstKind::Alias
-                    && fe
-                        .ast
-                        .decls
-                        .get(k.template)
-                        .name()
-                        .as_ident()
-                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "CleanCaller")
-            })
-            .unwrap_or_else(|| panic!("missing CleanCaller key\n{dump}"))
-            .0;
-        let v_k = wr
-            .subst_keys()
-            .find(|(_, k)| {
-                k.kind == SubstKind::VarInit
-                    && fe
-                        .ast
-                        .decls
-                        .get(k.template)
-                        .name()
-                        .as_ident()
-                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "v")
-            })
-            .unwrap_or_else(|| panic!("missing var-init:v key\n{dump}"))
-            .0;
-        assert_eq!(
-            wr.subst_key(caller_k).unaccounted(),
-            Some(0),
-            "CleanCaller<M> itself must have unaccounted == 0\n{dump}"
-        );
-        assert!(!cert[v_k.index()], "child var-init:v<M> must be uncertified\n{dump}");
-        assert!(
-            !cert[caller_k.index()],
-            "promoted edge to uncertified var-init:v<M> must flip subst_certified(CleanCaller<M>) to false\n{dump}"
-        );
-        let role_in_deleg = wr
+        let caller_k = named(fe, SubstKind::Alias, "CleanCaller", &dump);
+        let v_k = named(fe, SubstKind::VarInit, "v", &dump);
+        assert_eq!(wr.subst_key(caller_k).unaccounted(), Some(0), "{dump}");
+        let role = wr
             .subst_delegations_with_roles(caller_k)
             .find(|&(d, _)| wr.subst_delegation_key(d) == Some(v_k))
             .map(|(_, role)| role);
-        assert_eq!(
-            role_in_deleg,
-            Some(DelegationRole::Attempt),
-            "CleanCaller<M> must gain a promoted DelegationRole::Attempt edge to var-init:v<M>\n{dump}"
-        );
+        assert_eq!(role, Some(DelegationRole::Attempt), "CleanCaller<M> -> var-init:v<M>\n{dump}");
         assert!(
             wr.subst_attempt_places_with_roles(v_k).any(|(p, r)| {
                 matches!(p, SelectionPlace::Spec(_)) && r == DelegationRole::Produced
@@ -4770,101 +4731,47 @@ using r = CleanCaller<M>;
                 .any(|(p, _)| p == SelectionPlace::Subst(caller_k)),
             "var-init:v<M> must not carry a Subst(CleanCaller<M>) link\n{dump}"
         );
-        assert!(
-            dump.lines().any(|l| {
-                l.contains("key=alias:CleanCaller") && l.contains("rows=1 unaccounted=0 cert=0")
-            }),
-            "dump summary line for CleanCaller<M> must show unaccounted=0 cert=0\n{dump}"
-        );
-        clean_caller_block(&dump)
-    });
-
-    // Control: removing `v<T>` from `g`'s signature removes the placement and
-    // promoted edge, leaving `CleanCaller<M>` certified (`cert=1`).
-    let src_cert_control = "\
-template <class T, T> struct SameType;
-template <class T> struct fp;
-struct M {};
-template <class T> class has_fp {
- public:
-  typedef void (*Sig)(const T &);
-  template <class U> static char test(SameType<Sig, &U::format> *);
-  template <class U> static double test(...);
-  static bool const value = (sizeof(test<fp<T>>(0)) == 1);
-};
-template <class T> constexpr bool v = has_fp<T>::value;
-static_assert(!v<M>);
-template <> struct fp<M> { static void format(const M &); };
-using late_div = decltype(has_fp<M>::template test<fp<M>>(0));
-template <class T> bool           *g(T);
-using warm_g = decltype(g(M{}));
-template <class T> using CleanCaller = decltype(g(T{}));
-using r = CleanCaller<M>;
-";
-    let control_block = parse_with_keys("promoted_cert_flip_control", src_cert_control, |fe| {
-        let wr = &fe.ast.written_refs;
-        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
         let cert = wr.subst_certified(fe.ast);
-        let caller_k = wr
-            .subst_keys()
-            .find(|(_, k)| {
-                k.kind == SubstKind::Alias
-                    && fe
-                        .ast
-                        .decls
-                        .get(k.template)
-                        .name()
-                        .as_ident()
-                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "CleanCaller")
-            })
-            .unwrap_or_else(|| panic!("missing CleanCaller key in control\n{dump}"))
-            .0;
-        assert_eq!(
-            wr.subst_key(caller_k).unaccounted(),
-            Some(0),
-            "control CleanCaller<M> must have unaccounted == 0\n{dump}"
-        );
-        assert!(
-            cert[caller_k.index()],
-            "control CleanCaller<M> without child placement must be certified\n{dump}"
-        );
-        assert!(
-            dump.lines().any(|l| {
-                l.contains("key=alias:CleanCaller") && l.contains("rows=1 unaccounted=0 cert=1")
-            }),
-            "control dump summary line for CleanCaller<M> must show unaccounted=0 cert=1\n{dump}"
-        );
-        clean_caller_block(&dump)
+        assert!(cert[caller_k.index()] && cert[v_k.index()], "{dump}");
     });
 
-    // Compare the CleanCaller<M> dump blocks between promoted-edge and control:
-    // no role token is printed, the summary line prefix before `cert=` is
-    // identical (only `cert=0` vs `cert=1` flips), and every non-`place=` /
-    // non-`delegation=` line (rows, `unaccounted=`, `root`, `fail=`) stays
-    // identical.
-    for (label, blk) in [("flip", &flip_block), ("control", &control_block)] {
-        for line in blk {
-            assert!(
-                !line.contains("role=") && !line.contains("Attempt") && !line.contains("Produced"),
-                "{label} CleanCaller block must not print any role token: {line}"
-            );
-        }
-    }
-    let flip_prefix = flip_block[0]
-        .strip_suffix("cert=0")
-        .unwrap_or_else(|| panic!("expected cert=0 summary: {}", flip_block[0]));
-    let ctrl_prefix = control_block[0]
-        .strip_suffix("cert=1")
-        .unwrap_or_else(|| panic!("expected cert=1 summary: {}", control_block[0]));
-    assert_eq!(
-        flip_prefix, ctrl_prefix,
-        "every summary token before cert= must be identical between promoted and control"
-    );
-    assert_eq!(
-        non_edge_lines(&flip_block),
-        non_edge_lines(&control_block),
-        "every non-place/non-delegation line inside CleanCaller must stay identical"
-    );
+    // The control differs in the operand that is not checked.
+    let block = |tag: &str, either: &str, certified: bool| -> Vec<String> {
+        let source = format!(
+            "\
+struct M {{}};
+template <class T> concept Any = sizeof(T) > 0;
+template <class T> concept Either = {either};
+template <class T, bool B = Either<T>> struct Box {{ using type = int; }};
+template <class T> using TA = typename Box<T>::type;
+using r = TA<M>;
+"
+        );
+        parse_with_keys(tag, &source, |fe| {
+            let wr = &fe.ast.written_refs;
+            let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+            let ta_k = named(fe, SubstKind::Alias, "TA", &dump);
+            assert_eq!(wr.subst_key(ta_k).unaccounted(), Some(0), "{dump}");
+            assert_eq!(wr.subst_certified(fe.ast)[ta_k.index()], certified, "{dump}");
+            let child = wr
+                .subst_delegations(ta_k)
+                .iter()
+                .find_map(|&d| wr.subst_delegation_key(d))
+                .unwrap_or_else(|| panic!("TA<M> reads no key\n{dump}"));
+            assert_eq!(wr.subst_certified(fe.ast)[child.index()], certified, "{dump}");
+            dump.lines()
+                .filter(|l| l.starts_with("keys  key=alias:TA@") && !l.contains(" skipped="))
+                .map(str::to_owned)
+                .collect()
+        })
+    };
+    let flip = block("uncertified_child_flip", "sizeof(T *) > 0 || Any<T>", false);
+    let control = block("uncertified_child_control", "sizeof(T *) > 0", true);
+    let (Some(a), Some(b)) = (flip[0].strip_suffix("cert=0"), control[0].strip_suffix("cert=1"))
+    else {
+        panic!("{flip:?}\n{control:?}")
+    };
+    assert_eq!((a, &flip[1..]), (b, &control[1..]));
 }
 
 /// Pins the remaining §18.14.12 promoted-edge clauses (WP-5519):
@@ -5293,4 +5200,68 @@ using r = decltype(try_rej(0));
             );
         },
     );
+}
+
+/// The rows of the qualifier of a destructor name that the object's class
+/// supplies, `p->N::W<int>::~W<int>()`, in the key of a deduction that fails
+/// after it: each component names its own part, `N` what the class calls `N`
+/// (WP-6189).
+#[test]
+fn failed_deduction_keys_each_qualifier_component_of_a_destructor_name() {
+    let src = r"
+template <class T> T dv() noexcept;
+struct Z {};
+namespace N {
+template <class X> struct W {};
+namespace M { template <class X> struct W {}; }
+}
+struct S : Z {
+  struct N {
+    template <class X> using W = Z;
+    struct M { template <class X> using W = Z; };
+  };
+};
+template <class T> auto two(int) -> decltype(dv<T *>()->N::template W<int>::~W<int>(), T::nope);
+template <class T> char two(...);
+template <class T>
+auto three(int) -> decltype(dv<T *>()->N::M::template W<int>::~W<int>(), T::nope);
+template <class T> char three(...);
+static_assert(sizeof(two<S>(0)) == 1 && sizeof(three<S>(0)) == 1);
+";
+    parse_with_keys("failed_deduction_dtor_qualifier", src, |fe| {
+        let ast = fe.ast;
+        let wr = &ast.written_refs;
+        let name = |d| match ast.decls.get(d).name().as_ident() {
+            Some(s) => s.as_str(ast.symbols()).to_owned(),
+            None => String::new(),
+        };
+        let rows = |function: &str| {
+            let (id, _) = wr
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::Deduction && name(k.template) == function)
+                .unwrap_or_else(|| panic!("no deduction key of {function}"));
+            let mut rows: Vec<_> = wr
+                .subst_rows(id)
+                .iter()
+                .filter(|r| matches!(wr.get(r.entry).role, RefRole::Nns | RefRole::Type))
+                .map(|r| {
+                    let e = wr.get(r.entry);
+                    let mut path = r.entity.map(name).unwrap_or_default();
+                    let mut up = r.entity.and_then(|d| ast.semantic_parent(d));
+                    while let Some(p) = up.filter(|&p| !name(p).is_empty()) {
+                        path = format!("{}::{path}", name(p));
+                        up = ast.semantic_parent(p);
+                    }
+                    (e.range.lo, format!("{} -> {path}", fe.sm.span_text(e.range).unwrap()))
+                })
+                .collect();
+            rows.sort();
+            rows.into_iter().map(|(_, r)| r).collect::<Vec<_>>()
+        };
+        assert_eq!(rows("two"), ["N -> S::N", "W -> S::N::W", "W -> S::N::W"]);
+        assert_eq!(
+            rows("three"),
+            ["N -> S::N", "M -> S::N::M", "W -> S::N::M::W", "W -> S::N::M::W"]
+        );
+    });
 }
