@@ -1,0 +1,96 @@
+10:20-10:21  type  'T' -> T@10:17 in=dv@10:22
+13:66-13:67  type  'T' -> T@13:17 in=al@13:26
+13:63-13:65  expr  'dv' -> (dependent) in=al@13:26 held def=1+adl
+13:63-13:65  expr  'dv' def=dv@10:22
+13:63-13:65  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=al@13:26 adl-ns= routes=ord(::->dv@10:22)
+13:63-13:65  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=alias:al@13:26<S> adl-ns= routes=ord(::->dv@10:22)
+13:74-13:75  nns  'T' -> T@13:17 in=al@13:26
+13:77-13:81  type  'nope' -> (dependent) q=13:74 in=al@13:26 dep-lookup=type-member
+13:77-13:81  type  'nope' -> (unresolved) key=alias:al@13:26<S>
+13:84-13:88  type  'nope' -> (dependent) q=13:74 tilde=13:83 in=al@13:26 dep-lookup=type-member
+13:72-13:74  operator  '->' -> (dependent) in=al@13:26 search=operator->:per-instantiation(member)
+14:4-14:5  type  'S' -> S@11:8 in=x@14:7 routes=ord(::->S@11:8)
+14:1-14:3  template  'al' -> al@13:26 in=x@14:7 routes=ord(::->al@13:26)
+15:4-15:5  type  'S' -> S@11:8 in=y@15:7 routes=ord(::->S@11:8)
+15:1-15:3  template  'al' -> al@13:26 in=y@15:7 routes=ord(::->al@13:26)
+17:65-17:66  type  'T' -> T@17:17 in=def@18:8
+17:62-17:64  expr  'dv' -> (dependent) in=def@18:8 held def=1+adl
+17:62-17:64  expr  'dv' def=dv@10:22
+17:62-17:64  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=def@18:8 adl-ns= routes=ord(::->dv@10:22)
+17:62-17:64  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=default:def@18:8<S>#1 adl-ns= routes=ord(::->dv@10:22)
+17:73-17:74  nns  'T' -> T@17:17 in=def@18:8
+17:76-17:80  type  'nope' -> (dependent) q=17:73 in=def@18:8 dep-lookup=type-member
+17:76-17:80  type  'nope' -> (unresolved) key=default:def@18:8<S>#1
+17:83-17:87  type  'nope' -> (dependent) q=17:73 tilde=17:82 in=def@18:8 dep-lookup=type-member
+17:71-17:73  operator  '->' -> (dependent) in=def@18:8 search=operator->:per-instantiation(member)
+19:5-19:6  type  'S' -> S@11:8 in=d@19:8 routes=ord(::->S@11:8)
+19:1-19:4  template  'def' -> def@18:8 in=d@19:8 routes=ord(::->def@18:8)
+21:55-21:56  type  'T' -> T@21:17 in=par@22:8
+21:52-21:54  expr  'dv' -> (dependent) in=par@22:8 held def=1+adl
+21:52-21:54  expr  'dv' def=dv@10:22
+21:52-21:54  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=par@22:8 adl-ns= routes=ord(::->dv@10:22)
+21:52-21:54  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=nttp-type:par@22:8<S>#1 adl-ns= routes=ord(::->dv@10:22)
+21:63-21:64  nns  'T' -> T@21:17 in=par@22:8
+21:66-21:70  type  'nope' -> (dependent) q=21:63 in=par@22:8 dep-lookup=type-member
+21:66-21:70  type  'nope' -> (unresolved) key=nttp-type:par@22:8<S>#1
+21:73-21:77  type  'nope' -> (dependent) q=21:63 tilde=21:72 in=par@22:8 dep-lookup=type-member
+21:61-21:63  operator  '->' -> (dependent) in=par@22:8 search=operator->:per-instantiation(member)
+23:5-23:6  type  'S' -> S@11:8 in=p@23:11 routes=ord(::->S@11:8)
+23:1-23:4  template  'par' -> par@22:8 in=p@23:11 routes=ord(::->par@22:8)
+27:29-27:30  type  'T' -> T@27:17 in=P@27:27
+27:50-27:51  type  'T' -> T@27:17 in=P@27:27
+27:47-27:49  template  'al' -> al@13:26 in=P@27:27 routes=ord(::->al@13:26)
+27:27-27:28  spec-target  'P' -> P@26:41 in=P@27:27
+28:17-28:18  type  'S' -> S@11:8 in=static_assert@28:1 routes=ord(::->S@11:8)
+28:15-28:16  nns  'P' -> P@26:41 in=static_assert@28:1 routes=ord(::->P@26:41)
+28:21-28:22  expr  'v' -> P<S>::v@27:80 q=28:15 in=static_assert@28:1
+29:36-29:37  type  'T' -> T@29:17 in=(anonymous)@29:37
+29:42-29:43  type  'T' -> T@29:17 in=(anonymous)@29:45
+29:39-29:41  template  'al' -> al@13:26 in=(anonymous)@29:45 routes=ord(::->al@13:26)
+30:15-30:16  expr  'f' -> f<S>@29:34 found=f@29:34 in=static_assert@30:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->f@29:34),adl-ns(::->f@29:34)
+30:17-30:18  type  'S' -> S@11:8 in=static_assert@30:1 routes=ord(::->S@11:8)
+keys  key=alias:al@13:26<S> rows=2 unaccounted=3 cert=0
+keys  key=alias:al@13:26<S> skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=alias:al@13:26<S> skipped-reason=unknown:2
+keys  key=alias:al@13:26<S> skipped-at=13:72 reason=unknown
+keys  key=alias:al@13:26<S> skipped-at=13:84 reason=unknown
+keys  key=alias:al@13:26<S> place=subst:partial:P@27:27<S, void>
+keys  key=alias:al@13:26<S> place=written:expr@30:15
+keys  key=alias:al@13:26<S> place=written:template@14:1
+keys  key=alias:al@13:26<S> place=written:template@15:1
+keys  key=alias:al@13:26<S> made=spec:13:63-13:65 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=al@13:26 adl-ns= routes=ord(::->dv@10:22)
+keys  key=alias:al@13:26<S> root[0]=decltype(sizeof(int[1]))
+keys  key=alias:al@13:26<S> unaccounted-silent=13:84 type 'nope'
+keys  key=alias:al@13:26<S> unaccounted-silent=13:72 operator '->'
+keys  key=alias:al@13:26<S> unaccounted-misses=1
+keys  key=default:def@18:8<S>#1 rows=2 unaccounted=3 cert=0
+keys  key=default:def@18:8<S>#1 skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=default:def@18:8<S>#1 skipped-reason=unknown:2
+keys  key=default:def@18:8<S>#1 skipped-at=17:71 reason=unknown
+keys  key=default:def@18:8<S>#1 skipped-at=17:83 reason=unknown
+keys  key=default:def@18:8<S>#1 place=written:template@19:1
+keys  key=default:def@18:8<S>#1 made=spec:17:62-17:64 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=def@18:8 adl-ns= routes=ord(::->dv@10:22)
+keys  key=default:def@18:8<S>#1 root[0]=decltype(sizeof(int[1]))
+keys  key=default:def@18:8<S>#1 unaccounted-silent=17:83 type 'nope'
+keys  key=default:def@18:8<S>#1 unaccounted-silent=17:71 operator '->'
+keys  key=default:def@18:8<S>#1 unaccounted-misses=1
+keys  key=nttp-type:par@22:8<S>#1 rows=2 unaccounted=3 cert=0
+keys  key=nttp-type:par@22:8<S>#1 skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=nttp-type:par@22:8<S>#1 skipped-reason=unknown:2
+keys  key=nttp-type:par@22:8<S>#1 skipped-at=21:61 reason=unknown
+keys  key=nttp-type:par@22:8<S>#1 skipped-at=21:73 reason=unknown
+keys  key=nttp-type:par@22:8<S>#1 place=written:template@23:1
+keys  key=nttp-type:par@22:8<S>#1 made=spec:21:52-21:54 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=par@22:8 adl-ns= routes=ord(::->dv@10:22)
+keys  key=nttp-type:par@22:8<S>#1 root[0]=decltype(sizeof(int[1]))
+keys  key=nttp-type:par@22:8<S>#1 unaccounted-silent=21:73 type 'nope'
+keys  key=nttp-type:par@22:8<S>#1 unaccounted-silent=21:61 operator '->'
+keys  key=nttp-type:par@22:8<S>#1 unaccounted-misses=1
+keys  key=partial:P@27:27<S, void> rows=0 unaccounted=0 cert=0
+keys  key=partial:P@27:27<S, void> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=partial:P@27:27<S, void> delegation=alias:al@13:26<S>
+keys  key=partial:P@27:27<S, void> place=written:nns@28:15
+keys  key=partial:P@27:27<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@27:27<S, void> root[0]=S
+keys  key=partial:P@27:27<S, void> root[1]=decltype((void)al<S>())
+token-less  23:8  builtin-conversion -> (builtin) in=p@23:11 how=builtin
+token-less  29:47  builtin-conversion -> (builtin) in=f@29:34 spec=f<S>@29:34 how=builtin

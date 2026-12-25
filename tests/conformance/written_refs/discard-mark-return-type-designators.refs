@@ -35,7 +35,7 @@ discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10
 13:38-13:43  expr  'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 naming=B<dm::Str>@11:27 failed
 13:20-13:31  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=f@13:50 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::enable_if_t@discard_mark.h:7:41)
 13:52-13:53  type  'T' -> T@13:17 in=(anonymous)@13:53
-15:12-15:13  expr  'f' -> f@14:6 in=a@15:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->f@14:6)
+15:12-15:13  expr  'f' -> f@14:6 in=a@15:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->f@14:6) cand=ord(f@12:45,f@13:50,f@14:6)+adl()
 15:14-15:17  type  'Str' -> dm::Str@discard_mark.h:11:8 in=a@15:6 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, int> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, int> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
