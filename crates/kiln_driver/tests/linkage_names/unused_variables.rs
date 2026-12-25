@@ -137,7 +137,7 @@ fn an_unused_member_of_a_class_template_instance_is_not_retained() {
 
 /// An instance of a variable template is in its namespace's member list: it is
 /// started also where no use hands it over. A thread-local instance has a
-/// wrapper only where a use instantiated it.
+/// wrapper only where a use instantiated it or needs another unit's.
 #[test]
 fn an_unused_instance_of_a_variable_template_is_retained() {
     let dir = scratch::scratch("abi-unused-variable-templates");
@@ -150,8 +150,10 @@ fn an_unused_instance_of_a_variable_template_is_retained() {
          template <class T> inline RD destroyed(1);\n\
          template <class T> thread_local int named = 1;\n\
          template <class T> thread_local int measured = 1;\n\
+         template <class T> extern thread_local int away;\n\
          inline void use() {{\n\
          (void)&call<int>; (void)&capture<int>; (void)&destroyed<int>; (void)&named<int>;\n\
+         (void)&away<int>;\n\
          }}\n\
          int size = sizeof(measured<int>);\n"
     );
@@ -183,6 +185,7 @@ fn an_unused_instance_of_a_variable_template_is_retained() {
             }
         }
         assert!(names(row(&tu, "named")).contains("_ZTW5namedIiE"));
+        assert!(names(row(&tu, "away")).contains("_ZTW4awayIiE"));
         assert!(!names(row(&tu, "measured")).contains("_ZTW8measuredIiE"));
     }
 }
@@ -465,7 +468,8 @@ fn an_instance_is_retained_where_the_object_has_it() {
                         );
                     }
                 }
-                // A guard the object lacks can be listed for a use to come.
+                // A guard the object lacks can be listed for a use to come,
+                // but not as retained (above).
                 assert!(
                     names(entity).contains(&*guard) || !defined.contains_key(&guard),
                     "guard at {compat} {target}:\n{source}"
