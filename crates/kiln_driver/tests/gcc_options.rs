@@ -661,136 +661,140 @@ fn stores_around_a_replaced_functions_lifetime() {
     }
 }
 
+/// What the programs of [`STORAGE_PROGRAMS`] share.
+const STORAGE: &str = r#"
+    extern "C" int printf(const char *, ...);
+    struct T {
+        int v[8];
+        T(int x) { for (int &i : v) i = x; }
+        const int *p() const { return v; }
+    };
+    struct S : T { S(int x) : T(x) {} ~S() {} };
+    __attribute__((noinline)) void use(const int *p) { asm volatile("" : : "r"(p) : "memory"); }
+    const int *g;
+    __attribute__((always_inline)) inline void inlined(int x, bool keep) {
+        S s(x);
+        if (keep) g = s.v;
+        use(s.v);
+    }
+    __attribute__((always_inline)) inline void inlined_temporary(int x, bool keep) {
+        const int *p = T(x).p();
+        if (keep) g = p;
+        use(p);
+    }
+    static void again(int x) { T t(x); use(t.v); }
+    // No compiler sees which function this is, and nothing else hides
+    // what the programs below read.
+    void set(int *p, int x) { for (int i = 0; i < 8; i++) p[i] = x; }
+    void (*volatile fill)(int *, int) = set;
+    struct F { int v[8]; F(int x) { fill(v, x); } };
+    __attribute__((always_inline)) inline void filled(int x, const int **p) {
+        int v[8];
+        fill(v, x);
+        *p = v;
+    }
+    __attribute__((always_inline)) inline void hold(const F &f, const int **p) { *p = f.v; }
+    __attribute__((always_inline)) inline void filled_temporary(int x, const int **p) {
+        hold(F(x), p);
+    }
+"#;
+
+/// A name, the body of `main`, what it prints, and whether
+/// `-fstack-reuse=named_vars` is enough.
+const STORAGE_PROGRAMS: [(&str, &str, &str, bool); 12] = [
+    (
+        "variable",
+        "const int *p; { S s(7); use(p = s.v); } { T t(9); use(t.v); } printf(\"%d\\n\", p[3]);",
+        "7\n",
+        false,
+    ),
+    (
+        "temporary",
+        "const int *p = T(7).p(); use(p); const int *q = S(9).p(); use(q); \
+         { T t(5); use(t.v); } printf(\"%d %d\\n\", p[3], q[3]);",
+        "7 9\n",
+        true,
+    ),
+    (
+        "conditional",
+        "const int *p = argc ? T(7).p() : nullptr; use(p); { T t(9); use(t.v); } \
+         printf(\"%d\\n\", p[3]);",
+        "7\n",
+        true,
+    ),
+    (
+        "extended",
+        "const int *p; { const T &r = T(7); use(p = r.v); } { T t(9); use(t.v); } \
+         printf(\"%d\\n\", p[3]);",
+        "7\n",
+        false,
+    ),
+    (
+        "jump",
+        "const int *p = nullptr; \
+         for (int i = 0; i < 2; i++) { S s(i + 7); use(p = s.v); if (i) goto out; } \
+         out: { T t(9); use(t.v); } printf(\"%d\\n\", p[3]);",
+        "8\n",
+        false,
+    ),
+    (
+        "exception",
+        "const int *p; try { S s(7); use(p = s.v); throw 1; } catch (int) {} \
+         { T t(9); use(t.v); } printf(\"%d\\n\", p[3]);",
+        "7\n",
+        false,
+    ),
+    // The inlined function's variables are the caller's.
+    ("inlined", "inlined(7, true); inlined(9, false); printf(\"%d\\n\", g[3]);", "7\n", false),
+    (
+        "inlined-temporary",
+        "inlined_temporary(7, true); inlined_temporary(9, false); { T t(5); use(t.v); } \
+         printf(\"%d\\n\", g[3]);",
+        "7\n",
+        true,
+    ),
+    (
+        "inlined-after",
+        "const int *p; { S s(7); use(p = s.v); } again(9); printf(\"%d\\n\", p[3]);",
+        "7\n",
+        false,
+    ),
+    // The read is an ordinary one, and no call may have changed the object.
+    (
+        "filled",
+        "const int *p, *q; { filled(7, &p); } { filled(9, &q); } \
+         printf(\"%d %d\\n\", p[3], q[3]);",
+        "7 9\n",
+        false,
+    ),
+    (
+        "filled-loop",
+        "const int *p = nullptr; int all = 0; \
+         for (int i = 1; i < 4; i++) { if (p) all = all * 10 + p[3]; filled(i, &p); } \
+         printf(\"%d %d\\n\", all, p[3]);",
+        "12 3\n",
+        false,
+    ),
+    (
+        "filled-temporary",
+        "const int *p, *q; filled_temporary(7, &p); filled_temporary(9, &q); \
+         printf(\"%d %d\\n\", p[3], q[3]);",
+        "7 9\n",
+        true,
+    ),
+];
+
 /// `-fstack-reuse=none` gives no object's storage to another one before the
 /// end of the function, `named_vars` that of temporaries. Each program reads an object
 /// after its lifetime, when another one of its size has been written.
 #[test]
 fn storage_after_a_lifetime() {
-    const COMMON: &str = r#"
-        extern "C" int printf(const char *, ...);
-        struct T {
-            int v[8];
-            T(int x) { for (int &i : v) i = x; }
-            const int *p() const { return v; }
-        };
-        struct S : T { S(int x) : T(x) {} ~S() {} };
-        __attribute__((noinline)) void use(const int *p) { asm volatile("" : : "r"(p) : "memory"); }
-        const int *g;
-        __attribute__((always_inline)) inline void inlined(int x, bool keep) {
-            S s(x);
-            if (keep) g = s.v;
-            use(s.v);
-        }
-        __attribute__((always_inline)) inline void inlined_temporary(int x, bool keep) {
-            const int *p = T(x).p();
-            if (keep) g = p;
-            use(p);
-        }
-        static void again(int x) { T t(x); use(t.v); }
-        // No compiler sees which function this is, and nothing else hides
-        // what the programs below read.
-        void set(int *p, int x) { for (int i = 0; i < 8; i++) p[i] = x; }
-        void (*volatile fill)(int *, int) = set;
-        struct F { int v[8]; F(int x) { fill(v, x); } };
-        __attribute__((always_inline)) inline void filled(int x, const int **p) {
-            int v[8];
-            fill(v, x);
-            *p = v;
-        }
-        __attribute__((always_inline)) inline void hold(const F &f, const int **p) { *p = f.v; }
-        __attribute__((always_inline)) inline void filled_temporary(int x, const int **p) {
-            hold(F(x), p);
-        }
-    "#;
-    // The body of `main`, what it prints, and whether `named_vars` is enough.
-    let programs = [
-        (
-            "variable",
-            "const int *p; { S s(7); use(p = s.v); } { T t(9); use(t.v); } printf(\"%d\\n\", p[3]);",
-            "7\n",
-            false,
-        ),
-        (
-            "temporary",
-            "const int *p = T(7).p(); use(p); const int *q = S(9).p(); use(q); \
-             { T t(5); use(t.v); } printf(\"%d %d\\n\", p[3], q[3]);",
-            "7 9\n",
-            true,
-        ),
-        (
-            "conditional",
-            "const int *p = argc ? T(7).p() : nullptr; use(p); { T t(9); use(t.v); } \
-             printf(\"%d\\n\", p[3]);",
-            "7\n",
-            true,
-        ),
-        (
-            "extended",
-            "const int *p; { const T &r = T(7); use(p = r.v); } { T t(9); use(t.v); } \
-             printf(\"%d\\n\", p[3]);",
-            "7\n",
-            false,
-        ),
-        (
-            "jump",
-            "const int *p = nullptr; \
-             for (int i = 0; i < 2; i++) { S s(i + 7); use(p = s.v); if (i) goto out; } \
-             out: { T t(9); use(t.v); } printf(\"%d\\n\", p[3]);",
-            "8\n",
-            false,
-        ),
-        (
-            "exception",
-            "const int *p; try { S s(7); use(p = s.v); throw 1; } catch (int) {} \
-             { T t(9); use(t.v); } printf(\"%d\\n\", p[3]);",
-            "7\n",
-            false,
-        ),
-        // The inlined function's variables are the caller's.
-        ("inlined", "inlined(7, true); inlined(9, false); printf(\"%d\\n\", g[3]);", "7\n", false),
-        (
-            "inlined-temporary",
-            "inlined_temporary(7, true); inlined_temporary(9, false); { T t(5); use(t.v); } \
-             printf(\"%d\\n\", g[3]);",
-            "7\n",
-            true,
-        ),
-        (
-            "inlined-after",
-            "const int *p; { S s(7); use(p = s.v); } again(9); printf(\"%d\\n\", p[3]);",
-            "7\n",
-            false,
-        ),
-        // The read is an ordinary one, and no call may have changed the object.
-        (
-            "filled",
-            "const int *p, *q; { filled(7, &p); } { filled(9, &q); } \
-             printf(\"%d %d\\n\", p[3], q[3]);",
-            "7 9\n",
-            false,
-        ),
-        (
-            "filled-loop",
-            "const int *p = nullptr; int all = 0; \
-             for (int i = 1; i < 4; i++) { if (p) all = all * 10 + p[3]; filled(i, &p); } \
-             printf(\"%d %d\\n\", all, p[3]);",
-            "12 3\n",
-            false,
-        ),
-        (
-            "filled-temporary",
-            "const int *p, *q; filled_temporary(7, &p); filled_temporary(9, &q); \
-             printf(\"%d %d\\n\", p[3], q[3]);",
-            "7 9\n",
-            true,
-        ),
-    ];
     if !have_linker() {
         return;
     }
     let host = host("gcc-options-storage");
-    for (name, body, printed, temporary) in programs {
-        let source = format!("{COMMON} int main(int argc, char **) {{ {body} }}\n");
+    for (name, body, printed, temporary) in STORAGE_PROGRAMS {
+        let source = format!("{STORAGE} int main(int argc, char **) {{ {body} }}\n");
         fs::write(host.root.join(format!("{name}.cpp")), source).unwrap();
         for level in ["-fclang-compat=22", "-fclang-compat=19"] {
             for optimize in ["-O0", "-O1", "-O2", "-O3"] {
