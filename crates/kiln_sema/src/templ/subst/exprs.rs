@@ -211,6 +211,129 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    fn cnt_transparent(k: ExprKind) -> bool {
+        matches!(
+            k,
+            ExprKind::ParenExpr
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::ConstantExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ExprWithCleanups
+        )
+    }
+
+    fn cnt_label(&self, p: ExprId) -> String {
+        let ex = &self.sema.ast.exprs;
+        let k = ex.get(p).kind();
+        if k == ExprKind::BinaryOperator {
+            format!("{k:?}[{}]", ex.binary_op(p).spelling())
+        } else if k == ExprKind::UnaryOperator {
+            format!("{k:?}[{:?}]", ex.unary_op(p))
+        } else if self.sema.ast.types.is_void(self.sema.ety(p)) {
+            format!("{k:?}[void]")
+        } else {
+            format!("{k:?}")
+        }
+    }
+
+    /// The use of pattern node `e` in its parent pattern node.
+    fn cnt_use(&self, e: ExprId) -> String {
+        let (ex, lists) = (&self.sema.ast.exprs, &self.sema.ast.lists);
+        let stack = kiln_ast::written_refs::cnt6350::STACK.with_borrow(Clone::clone);
+        let mut st = stack.iter().rev().copied().peekable();
+        while st.peek().is_some_and(|&p| Self::cnt_transparent(ex.get(p).kind())) {
+            st.next();
+        }
+        let Some(p) = st.next() else { return "root".into() };
+        for (i, c) in ex.children(p, lists).into_iter().enumerate() {
+            let mut c = c;
+            for _ in 0..8 {
+                if c == e {
+                    return format!("{}#{i}", self.cnt_label(p));
+                }
+                if !Self::cnt_transparent(ex.get(c).kind()) {
+                    break;
+                }
+                let Some(x) = ex.first_child(c, lists) else { break };
+                c = x;
+            }
+        }
+        format!("in:{}", self.cnt_label(p))
+    }
+
+    fn cnt_note_form(&self, r: ExprId, form: impl FnOnce(&Self) -> String, nondep: bool) {
+        if self.sema.is_err_expr(r) || Self::cnt_transparent(self.sema.ast.exprs.get(r).kind()) {
+            return;
+        }
+        let q = self.sema.ety(r);
+        if self.sema.cnt_trivial().is_some() || self.sema.written_key_scope().is_some() {
+            let seen = &kiln_ast::written_refs::cnt6350::SEEN;
+            let o = std::sync::atomic::Ordering::Relaxed;
+            seen[2].fetch_add(1, o);
+            let t = &self.sema.ast.types;
+            if t.as_record(q).is_some() {
+                seen[0].fetch_add(1, o);
+            } else if t.is_pointer(q)
+                && self.sema.pointee_sugared(q).is_some_and(|p| t.as_record(p).is_some())
+            {
+                seen[1].fetch_add(1, o);
+            }
+        }
+        let (class, ptr) = match self.sema.undefined_spec(q) {
+            Some(c) => (c, false),
+            None if self.sema.ast.types.is_pointer(q) => {
+                let Some(c) = self.sema.pointee_sugared(q).and_then(|t| self.sema.undefined_spec(t))
+                else {
+                    return;
+                };
+                (c, true)
+            }
+            None => return,
+        };
+        let key = match (self.sema.cnt_trivial(), self.sema.written_key_scope()) {
+            (Some(d), _) => d,
+            (None, Some(id)) => self.sema.key_scopes.scopes[id.0 as usize].cnt_identity(),
+            (None, None) => return,
+        };
+        let node = self.sema.ast.exprs.get(r);
+        let form = format!("{}/{:?}/{:?}", form(self), node.kind(), node.value_category());
+        kiln_ast::written_refs::cnt6350::NOTES.lock().unwrap().insert(
+            kiln_ast::written_refs::cnt6350::Note {
+                key,
+                class: self.sema.ast.first(class),
+                ptr,
+                nondep,
+                form,
+                at: node.loc(),
+            },
+        );
+    }
+
+    fn cnt_note(&self, e: ExprId, r: ExprId) {
+        self.cnt_note_form(r, |s| s.cnt_use(e), false);
+    }
+
+    /// Every node of a shared (non-dependent) operand.
+    fn cnt_shared(&self, e: ExprId) {
+        self.cnt_note_form(e, |s| s.cnt_use(e), true);
+        let mut work = vec![e];
+        while let Some(p) = work.pop() {
+            let kids = self.sema.ast.exprs.children(p, &self.sema.ast.lists);
+            for (i, c) in kids.into_iter().enumerate() {
+                let mut c = c;
+                while Self::cnt_transparent(self.sema.ast.exprs.get(c).kind()) {
+                    let Some(x) = self.sema.ast.exprs.first_child(c, &self.sema.ast.lists) else {
+                        break;
+                    };
+                    c = x;
+                }
+                self.cnt_note_form(c, |s| format!("{}#{i}", s.cnt_label(p)), true);
+                work.push(c);
+            }
+        }
+    }
+
     /// Substitutes into `e`.
     #[allow(
         clippy::too_many_lines,
@@ -242,6 +365,9 @@ impl Substituter<'_, '_, '_> {
             self.sema.note_shared_throws(e);
             self.sema.reissue_designator_warnings(e);
             self.sema.note_shared_temporaries(e);
+            if kiln_ast::written_refs::cnt6350::on() {
+                self.cnt_shared(e);
+            }
             return Ok(e);
         }
         self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
@@ -271,6 +397,10 @@ impl Substituter<'_, '_, '_> {
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let saved_callee_noted = self.callee_noted.take();
         let saved_arrow = std::mem::take(&mut self.sema.written_walk_prov.applied_arrow);
+        let cnt = kiln_ast::written_refs::cnt6350::on();
+        if cnt {
+            kiln_ast::written_refs::cnt6350::STACK.with_borrow_mut(|s| s.push(e));
+        }
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -280,6 +410,12 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.expr_node(e)
         };
+        if cnt {
+            kiln_ast::written_refs::cnt6350::STACK.with_borrow_mut(|s| s.pop());
+            if let Ok(r) = r {
+                self.cnt_note(e, r);
+            }
+        }
         let expr_nns = if written.is_some() {
             let n = self.subst_expr_nns.take().filter(|(p, _)| *p == e).map(|(_, n)| n);
             self.subst_expr_nns = saved_expr_nns;

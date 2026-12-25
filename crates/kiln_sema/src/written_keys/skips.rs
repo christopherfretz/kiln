@@ -558,6 +558,14 @@ impl Sema<'_, '_> {
                     from.filter(|&p| range.lo <= p && p <= range.hi),
                 ) {
                     operands.push(SkippedName::operand(at, reason));
+                } else {
+                    self.cnt_members(
+                        s,
+                        self.region_names(s, |_, _| true)
+                            .map(|x| x.0)
+                            .filter(|&w| within(w) && open(w)),
+                        from.filter(|&p| range.lo <= p && p <= range.hi),
+                    );
                 }
             }
         }
@@ -830,7 +838,10 @@ impl Sema<'_, '_> {
             let first = |names: &[WrittenRefId]| {
                 self.parameter_behind(names.iter().copied(), Some((own, given)), from)
             };
-            let Some(mut at) = first(&names) else { continue };
+            let Some(mut at) = first(&names) else {
+                self.cnt_members(s, names.iter().copied(), from);
+                continue;
+            };
             // What a lookup needed is no open place, wherever it stands.
             let done = needed.get_or_insert_with(|| {
                 self.needed_by_lookups(s, &self.pattern_exprs(region), None, failure)
@@ -893,6 +904,46 @@ impl Sema<'_, '_> {
                 }
                 TypeView::CanonTemplateTypeParm { depth, .. } => return depth == u32::from(own),
                 _ => return false,
+            }
+        }
+    }
+
+    /// Counts the names of a skipped operand without a template parameter
+    /// that are members of an enclosing class template (WP-6348).
+    fn cnt_members(
+        &self,
+        s: &KeyScope,
+        names: impl Iterator<Item = WrittenRefId>,
+        from: Option<Loc>,
+    ) {
+        if !kiln_ast::written_refs::cnt6350::on() {
+            return;
+        }
+        for w in names {
+            let r = self.ast.written_refs.get(w);
+            let Some(d) = r.entity else { continue };
+            if from.is_some_and(|f| f > r.range.lo) || matches!(
+                    self.kind_of(d),
+                    DeclKind::ParmVar
+                        | DeclKind::TemplateTypeParm
+                        | DeclKind::NonTypeTemplateParm
+                        | DeclKind::TemplateTemplateParm
+                )
+            {
+                continue;
+            }
+            let mut cur = self.ast.decls.get(d).ctx();
+            while let Some(c) = cur {
+                if self.ast.described_template(c).is_some()
+                    || self.kind_of(c) == DeclKind::ClassTemplatePartialSpecialization
+                {
+                    kiln_ast::written_refs::cnt6350::MEMBERS
+                        .lock()
+                        .unwrap()
+                        .insert((s.cnt_identity(), d, r.range.lo));
+                    break;
+                }
+                cur = self.ast.decls.get(c).ctx();
             }
         }
     }

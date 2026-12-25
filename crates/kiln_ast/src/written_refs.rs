@@ -10196,3 +10196,157 @@ mod tests {
         }
     }
 }
+
+/// Scratch counter (WP-6350, never committed).
+#[allow(missing_docs)]
+pub mod cnt6350 {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fmt::Write as _;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    use kiln_source::Loc;
+
+    use super::SubstDelegation;
+    use crate::types::TypeNames as _;
+    use crate::DeclId;
+
+    static ON: AtomicU8 = AtomicU8::new(2);
+    pub fn on() -> bool {
+        match ON.load(Ordering::Relaxed) {
+            2 => {
+                let v = std::env::var_os("KILN_CNT6350").is_some();
+                ON.store(u8::from(v), Ordering::Relaxed);
+                v
+            }
+            v => v == 1,
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    pub struct Note {
+        pub key: SubstDelegation,
+        pub class: DeclId,
+        pub ptr: bool,
+        pub nondep: bool,
+        pub form: String,
+        pub at: Loc,
+    }
+    /// Class-typed expressions looked at, pointers to a class, expressions.
+    pub static SEEN: [std::sync::atomic::AtomicU64; 3] =
+        [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+    pub static NOTES: Mutex<BTreeSet<Note>> = Mutex::new(BTreeSet::new());
+    /// Skipped operands of a key that name no template parameter but a member
+    /// of an enclosing class template (WP-6348).
+    pub static MEMBERS: Mutex<BTreeSet<(SubstDelegation, DeclId, Loc)>> = Mutex::new(BTreeSet::new());
+    thread_local! {
+        pub static STACK: std::cell::RefCell<Vec<crate::ExprId>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    pub static EDGES: Mutex<BTreeSet<(SubstDelegation, SubstDelegation)>> = Mutex::new(BTreeSet::new());
+
+    fn completable(ast: &crate::Ast, c: DeclId) -> bool {
+        if let Some((_, i)) = ast.spec_info(c) {
+            let t = i.template;
+            let own = std::iter::once(t).chain(ast.redecls_of(t)).any(|t| {
+                ast.template_info(t)
+                    .and_then(|i| i.pattern)
+                    .is_some_and(|p| ast.definition_unaudited(p).is_some())
+            });
+            return own || !ast.templates.partials_of(ast.first(t)).is_empty();
+        }
+        ast.instantiated_from(c).is_some_and(|p| ast.definition_unaudited(p).is_some())
+    }
+
+    pub fn dump(ast: &crate::Ast, sm: &kiln_source::SourceManager, main: Option<kiln_source::FileId>, out: &mut String) {
+        let refs = &ast.written_refs;
+        let cert = refs.subst_certified(ast);
+        let notes = NOTES.lock().unwrap();
+        let edges = EDGES.lock().unwrap();
+        let _ = writeln!(out, "cnt6350-total class-exprs={} pointer-exprs={} exprs={} keys={} certified={} notes={}", SEEN[0].load(Ordering::Relaxed), SEEN[1].load(Ordering::Relaxed), SEEN[2].load(Ordering::Relaxed), cert.len(), cert.iter().filter(|&&c| c).count(), notes.len());
+        let names = super::dump_names(ast, sm);
+        let loc = |l: Loc| -> String {
+            let l = if sm.is_macro_loc(l) { sm.expansion_loc(l) } else { l };
+            let (f, lc) = super::dump_position(sm, main, l);
+            f + &lc
+        };
+        let subst_names = (refs.subst_key_len() != 0)
+            .then(|| crate::diag_names::SubstKeyNames::new(ast, main));
+        let canon = names.canonical_args().with_subst_names(subst_names.as_ref());
+        let headers = refs.subst_headers(ast, &canon, &loc);
+        let head = |id: Option<crate::written_refs::SubstKeyId>| {
+            id.map_or("-", |i| headers[i.index()].as_str())
+        };
+        let name = |d: DeclId| {
+            let mut s = String::new();
+            canon.write_decl_name(d, true, &mut s);
+            format!("{s}@{}", loc(ast.decls.get(d).loc()))
+        };
+        let mut open: BTreeSet<SubstDelegation> = BTreeSet::new();
+        let mut seeds: BTreeSet<SubstDelegation> = BTreeSet::new();
+        for n in notes.iter() {
+            let id = refs.subst_key_of(n.key.kind, n.key.template, n.key.args, n.key.extra);
+            let late = ast.definition_unaudited(n.class).is_some();
+            let cov = id.is_some_and(|id| {
+                refs.subst_rows(id).iter().any(|r| {
+                    refs.subst_adl_set(r).is_some_and(|s| s.classes().contains(&ast.first(n.class)))
+                })
+            });
+            let c = id.map(|i| cert[i.index()]);
+            let comp = completable(ast, n.class);
+            if !late && !cov && comp {
+                seeds.insert(n.key);
+                if id.is_none() {
+                    open.insert(n.key);
+                }
+            }
+            let _ = writeln!(
+                out,
+                "cnt6350 key={:?}:{}:{}:{} cert={} late={} cov={} comp={} ptr={} nondep={} form={} cls={}#{} at={} tmpl={} head={}",
+                n.key.kind, crate::RawId::raw(n.key.template), crate::RawId::raw(n.key.args), n.key.extra,
+                c.map_or("-", |c| if c { "1" } else { "0" }),
+                u8::from(late), u8::from(cov), u8::from(comp), u8::from(n.ptr), u8::from(n.nondep),
+                n.form, name(n.class), crate::RawId::raw(n.class), loc(n.at), name(n.key.template), head(id),
+            );
+        }
+        for &(k, d, at) in MEMBERS.lock().unwrap().iter() {
+            let id = refs.subst_key_of(k.kind, k.template, k.args, k.extra);
+            let c = id.map(|i| cert[i.index()]);
+            let _ = writeln!(
+                out,
+                "cnt6348 key={:?}:{}:{}:{} cert={} member={} at={} tmpl={} head={}",
+                k.kind, crate::RawId::raw(k.template), crate::RawId::raw(k.args), k.extra,
+                c.map_or("-", |c| if c { "1" } else { "0" }),
+                name(d), loc(at), name(k.template), head(id),
+            );
+        }
+        // Keys over a noted substitution that has no key of its own, and every
+        // certified key that reaches a noted one.
+        let mut back: BTreeMap<SubstDelegation, Vec<SubstDelegation>> = BTreeMap::new();
+        for &(f, t) in edges.iter() {
+            back.entry(t).or_default().push(f);
+        }
+        for (label, start, through_unkeyed) in [("over-unkeyed", &open, true), ("reaches", &seeds, false)] {
+            let mut seen: BTreeSet<SubstDelegation> = start.clone();
+            let mut work: Vec<SubstDelegation> = start.iter().copied().collect();
+            let mut hit = 0usize;
+            while let Some(t) = work.pop() {
+                for &f in back.get(&t).map_or(&[][..], Vec::as_slice) {
+                    if !seen.insert(f) {
+                        continue;
+                    }
+                    let id = refs.subst_key_of(f.kind, f.template, f.args, f.extra);
+                    let certified = id.is_some_and(|i| cert[i.index()]);
+                    if certified {
+                        hit += 1;
+                        if through_unkeyed {
+                            let _ = writeln!(out, "cnt6350-over under-key={:?}:{}:{}:{} key={:?}:{}:{}:{} tmpl={} under={} head={}", t.kind, crate::RawId::raw(t.template), crate::RawId::raw(t.args), t.extra, f.kind, crate::RawId::raw(f.template), crate::RawId::raw(f.args), f.extra, name(f.template), name(t.template), head(id));
+                        }
+                    }
+                    if !through_unkeyed || id.is_none() {
+                        work.push(f);
+                    }
+                }
+            }
+            let _ = writeln!(out, "cnt6350-{label} certified={hit}");
+        }
+    }
+}

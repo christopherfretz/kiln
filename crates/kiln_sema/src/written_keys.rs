@@ -705,6 +705,29 @@ impl PurityWalk {
     }
 }
 
+thread_local! {
+    pub(crate) static CNT_TRIVIAL: std::cell::RefCell<Vec<(SubstDelegation, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Sema<'_, '_> {
+    /// The concept or constraint without a lookup whose pattern is being
+    /// substituted, which opens no key scope.
+    pub(crate) fn cnt_trivial(&self) -> Option<SubstDelegation> {
+        let (d, depth) = CNT_TRIVIAL.with_borrow(|t| t.last().copied())?;
+        self.inst.stack.frames[depth.min(self.inst.stack.frames.len())..]
+            .iter()
+            .all(|f| {
+                f.kind.is_constraint_substitution()
+                    || matches!(
+                        f.kind,
+                        FrameKind::LambdaSubstitution | FrameKind::RequirementInstantiation
+                    )
+            })
+            .then_some(d)
+    }
+}
+
 /// An open key scope: its index on the scope stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeyScopeId(pub(crate) u32);
@@ -1543,7 +1566,20 @@ impl KeyScope {
     /// if not already present, switching to `self.delegation_set` above 16 entries
     /// for O(1) dedup (WP-4999). If `deleg` is already present, merges roles with
     /// lattice join `Produced | Attempt == Produced` (never downgrades; WP-5479).
+    pub(crate) fn cnt_identity(&self) -> SubstDelegation {
+        let extra = if self.kind == SubstKind::PartialMatch {
+            self.payload.map_or(0, RawId::raw)
+        } else {
+            self.extra
+        };
+        SubstDelegation { kind: self.kind, template: self.template, args: self.args, extra }
+    }
+
     pub(crate) fn push_delegation(&mut self, deleg: SubstDelegation, role: DelegationRole) {
+        if kiln_ast::written_refs::cnt6350::on() {
+            let me = self.cnt_identity();
+            kiln_ast::written_refs::cnt6350::EDGES.lock().unwrap().insert((me, deleg));
+        }
         if self.delegation_set.is_empty() {
             if let Some(pos) = self.delegations.iter().position(|&d| d == deleg) {
                 if role == DelegationRole::Produced {
@@ -20739,6 +20775,12 @@ impl Sema<'_, '_> {
             let identity = SubstDelegation { kind, template, args, extra };
             let key = self.ast.written_refs.subst_key_of(kind, template, args, extra);
             self.conserve_child_key(key, identity);
+        }
+        if kiln_ast::written_refs::cnt6350::on()
+            && let Some(d) = self.cnt_trivial()
+        {
+            let to = SubstDelegation { kind, template, args, extra: 0 };
+            kiln_ast::written_refs::cnt6350::EDGES.lock().unwrap().insert((d, to));
         }
         if self.key_scopes.scopes.is_empty() {
             return;

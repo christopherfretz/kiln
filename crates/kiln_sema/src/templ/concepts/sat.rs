@@ -514,6 +514,11 @@ impl Sema<'_, '_> {
                 let written = usize::from(sp.written);
                 s.key_scope_set_spelling(id, sp.args, written, sp.formed, sp.rest);
             }
+            let cnt = key.is_none() && identity.is_some() && kiln_ast::written_refs::cnt6350::on();
+            if cnt && let Some(d) = identity {
+                let depth = s.inst.stack.frames.len();
+                crate::written_keys::CNT_TRIVIAL.with_borrow_mut(|t| t.push((d, depth)));
+            }
             let errors = s.errors_so_far();
             let mut roots = key.filter(|&id| s.key_scope_records(id)).map(|_| Vec::new());
             let mut records = Vec::new();
@@ -527,6 +532,9 @@ impl Sema<'_, '_> {
                         break;
                     }
                 }
+            }
+            if cnt {
+                crate::written_keys::CNT_TRIVIAL.with_borrow_mut(|t| t.pop());
             }
             let completed = (ok || !records.is_empty()) && s.errors_so_far() == errors;
             if let Some(id) = key {

@@ -765,6 +765,9 @@ impl SyntaxJob<'_> {
             tu.ast.written_refs.set_entity_dump(a.dump_key_entities);
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
+        if kiln_ast::written_refs::cnt6350::on() {
+            kiln_ast::written_refs::cnt6350::dump(&tu.ast, sm, main_id, &mut result.output);
+        }
         if a.dump_selection_coverage {
             result
                 .output
