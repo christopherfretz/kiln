@@ -586,8 +586,8 @@ each selected constructor or destructor whose access waits for an
 instantiation, where a row with `repeat` and `reflected` set but no object
 class is a held one (spec/sema-templates.md §4.8). An older reader would check
 such a row as an error of the class. The schema hash changes only by the names
-of the transient fields `Sema::held_part` and `Sema::formed_once`, which are not
-written.
+of `Sema::held_part`, `Sema::formed_once` and `Sema::held_index`, which are not
+written; the last one is an index that a reader makes anew when it needs it.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -382,6 +382,7 @@ fn token_order_across_expansions_and_inclusions() {
     for (i, &a) in tokens.iter().enumerate() {
         for (j, &b) in tokens.iter().enumerate() {
             assert_eq!(sm.token_order(a, b), i.cmp(&j), "{i} {j}");
+            assert_eq!(sm.token_place(a).cmp(&sm.token_place(b)), i.cmp(&j), "{i} {j}");
         }
         assert_eq!(sm.token_in(a, two, one), (3..=5).contains(&i));
         assert!(!sm.token_in(a, Loc::INVALID, after) && !sm.token_in(Loc::INVALID, a, after));

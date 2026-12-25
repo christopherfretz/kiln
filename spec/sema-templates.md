@@ -4164,7 +4164,10 @@ reports a dropped statement, part or declaration lookup.
   location, in the order of the tokens after preprocessing
   (`SourceManager::token_order`): raw locations and expansion locations do
   not tell two constraints of one macro apart. When macro locations run
-  short, two tokens can share one; then no row is found and none checked. A held
+  short, two tokens can share one; then no row is found and none checked. The
+  held rows of a list are kept sorted by that order (`Sema::held_index`), and
+  rows that came later are entered at the next question, so that a class with
+  many constrained members does not read its whole list for each. A held
   selection in an atomic constraint is checked while the atom is substituted
   (`Sema::replay_constraint_access`): a failure leaves it unsatisfied, never
   an error of the class. This is not done for a function template other than

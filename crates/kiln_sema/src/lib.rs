@@ -1310,6 +1310,9 @@ pub struct Sema<'a, 'sm> {
     /// `RequiresExprBody` and re-run where it is evaluated
     /// ([`Sema::replay_requires_access`]).
     pub(crate) dependent_access: kiln_source::fx::FxHashMap<DeclId, Vec<class::AccessCheck>>,
+    /// The held selections of a list of [`Sema::dependent_access`] in token
+    /// order, entered when asked for.
+    pub(crate) held_index: kiln_source::fx::FxHashMap<DeclId, class::HeldIndex>,
     /// Set by the access check when friendship came only from such a
     /// befriended specialization.
     pub(crate) speculative_friend: std::cell::Cell<bool>,
@@ -2081,6 +2084,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             explicit_conv: false,
             cast_ignores_base_access: false,
             dependent_access: kiln_source::fx::FxHashMap::default(),
+            held_index: kiln_source::fx::FxHashMap::default(),
             speculative_friend: std::cell::Cell::new(false),
             std_meta_ns: std::cell::Cell::new(None),
             access_failed: kiln_source::fx::FxHashSet::default(),

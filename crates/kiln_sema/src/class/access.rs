@@ -10,9 +10,9 @@ use kiln_ast::decl::{Access, DeclKind, FriendKind};
 use kiln_ast::written_refs::{DefOnlySite, DependentBaseAnswer};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
-use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
+use kiln_source::{Loc, TokenPlace};
 
 use super::{AccessCheck, HeldPart};
 use crate::Sema;
@@ -91,6 +91,36 @@ impl PathState {
 /// The [`PathState`]s some path from a class reaches, each with the first
 /// such path, as base-clause positions from that class.
 type PathStates = Vec<(PathState, Vec<usize>)>;
+
+/// The held selections of one list of [`Sema::dependent_access`] in the
+/// order of their tokens. A class with many constrained members asks once
+/// for each member, also while its list still grows.
+#[derive(Debug, Default)]
+pub(crate) struct HeldIndex {
+    /// The rows of the list before this one are entered.
+    seen: usize,
+    /// The place of a held row and its number, by place.
+    rows: Vec<(TokenPlace, usize)>,
+}
+
+impl HeldIndex {
+    /// Enters row `i`: mostly the last, as rows are recorded while the
+    /// tokens are parsed.
+    fn insert(&mut self, place: TokenPlace, i: usize) {
+        let last = self.rows.last().is_none_or(|r| r.0 <= place);
+        let at = if last { self.rows.len() } else { self.rows.partition_point(|r| r.0 <= place) };
+        self.rows.insert(at, (place, i));
+    }
+
+    /// The rows at the tokens `lo..=hi`, in the order they were recorded.
+    fn between(&self, lo: &TokenPlace, hi: &TokenPlace) -> Vec<usize> {
+        let from = self.rows.partition_point(|r| r.0 < *lo);
+        let rows = self.rows[from..].iter().take_while(|r| r.0 <= *hi);
+        let mut found: Vec<usize> = rows.map(|r| r.1).collect();
+        found.sort_unstable();
+        found
+    }
+}
 
 impl Sema<'_, '_> {
     /// The class that declares member `d` (enumerators of an unscoped
@@ -1306,11 +1336,16 @@ impl Sema<'_, '_> {
     pub fn hold_declarator_selections(&mut self, mark: usize) {
         let k = self.ast.first(self.ctx);
         let Some(mut checks) = self.dependent_access.remove(&k) else { return };
-        for c in checks.iter_mut().skip(mark) {
-            if self.is_selection(c) {
+        let mut index = self.held_index.remove(&k).unwrap_or_default();
+        for (i, c) in checks.iter_mut().enumerate().skip(mark) {
+            if self.is_selection(c) && !self.is_held(c) {
                 c.object_class = None;
+                if i < index.seen {
+                    index.insert(self.diags.sm().token_place(c.loc), i);
+                }
             }
         }
+        self.held_index.insert(k, index);
         self.dependent_access.insert(k, checks);
     }
 
@@ -1323,13 +1358,29 @@ impl Sema<'_, '_> {
             return Vec::new();
         };
         let ec = self.effective_context_at(ctx);
-        let Some(all) = self.dependent_access_key(&ec).and_then(|k| self.dependent_access.get(&k))
-        else {
-            return Vec::new();
-        };
+        let Some(key) = self.dependent_access_key(&ec) else { return Vec::new() };
         let sm = self.diags.sm();
-        let held = |c: &&AccessCheck| self.is_held(c) && sm.token_in(c.loc, lo, hi);
-        all.iter().filter(held).map(|&c| self.released(c)).collect()
+        if !lo.is_valid() || !sm.token_places_differ() || !self.dependent_access.contains_key(&key)
+        {
+            return Vec::new();
+        }
+        let mut index = self.held_index.remove(&key).unwrap_or_default();
+        let all = &self.dependent_access[&key];
+        for (i, c) in all.iter().enumerate().skip(index.seen) {
+            if self.is_held(c) {
+                index.insert(sm.token_place(c.loc), i);
+            }
+        }
+        index.seen = all.len();
+        let found = index.between(&sm.token_place(lo), &sm.token_place(hi));
+        debug_assert!(
+            found.iter().copied().eq((0..all.len())
+                .filter(|&i| self.is_held(&all[i]) && sm.token_in(all[i].loc, lo, hi))),
+            "the index of held selections misses one"
+        );
+        let checks = found.into_iter().map(|i| self.released(all[i])).collect();
+        self.held_index.insert(key, index);
+        checks
     }
 
     /// Check `c` as it is run: a held one with the object class of any
@@ -2163,10 +2214,18 @@ impl Sema<'_, '_> {
         // does for other members, which kiln leaves out at that level.
         if self.diags.clang_compat() < 22 {
             let sm = self.diags.sm();
-            for e in clauses.into_iter().flatten() {
-                let (lo, hi) = (self.begin_loc(e), self.expr_end_loc(e));
-                checks.retain(|c| !sm.token_in(c.loc, lo, hi));
-            }
+            let place = |l: Loc| sm.token_place(l);
+            let clauses: Vec<_> = clauses
+                .into_iter()
+                .flatten()
+                .map(|e| (self.begin_loc(e), self.expr_end_loc(e)))
+                .filter(|x| x.0.is_valid())
+                .map(|(lo, hi)| place(lo)..=place(hi))
+                .collect();
+            checks.retain(|c| {
+                let at = place(c.loc);
+                !clauses.iter().any(|x| x.contains(&at))
+            });
         }
         checks
     }

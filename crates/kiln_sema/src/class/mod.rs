@@ -179,7 +179,7 @@ pub(crate) use special::{
     CtorCall, DeletedAs, DiagSites, InitEntity, SpecialState, SynthContext, SynthKind,
 };
 // WP-074: the builtin type traits select special members.
-pub(crate) use access::AccessScope;
+pub(crate) use access::{AccessScope, HeldIndex};
 pub(crate) use special::{Selected, SpecialKind};
 pub(crate) use r#virtual::{AbstractUse, VirtualSite, ensure_virtuals, is_virtual};
 

@@ -74,6 +74,7 @@
 //! | `inst.limits`, `inst.report.format` (inside the state `inst`) | configuration | `-ftemplate-depth=`, `-ftemplate-backtrace-limit=`, `-fkiln-instantiation-report=`: kept from the consumer's `Sema` |
 //! | `spare_oven` | rebuilt | the placeholder of an Oven loan, allocated on demand |
 //! | `classify_memo` | rebuilt | name classification memo, valid only for one lookup stamp |
+//! | `held_index` | rebuilt | the held rows of the `dependent_access` lists in token order, entered when asked for |
 //! | `begin_memo` | rebuilt | the last four `Sema::begin_loc` answers, valid only for one size of `expr_begin` |
 //! | `imported_bodies_walked` | rebuilt | imported bodies already walked for `used` functions; a walk again hands nothing new (the handed ones are in the AST) |
 //! | `cfg_body`, `uninit_scratch` | scratch | the flow graph and analysis buffers of the body being finished |
@@ -311,7 +312,7 @@ macro_rules! sema_fields {
                 written_walk_prov, lmarks, emitted_failures, trait_oper_lookups, trait_oper_sites,
                 trait_oper_watch, trait_oper_places, delayed_diag_seq, lexical_text,
                 lexical_fault],
-            rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
+            rebuilt: [spare_oven, classify_memo, begin_memo, held_index, imported_bodies_walked],
             reference: [diags],
             owned_root: [ast, oven],
         }

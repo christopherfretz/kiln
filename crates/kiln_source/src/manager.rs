@@ -32,8 +32,13 @@ const SCRATCH: &str = "<scratch space>";
 /// Exclusive end of the macro-location space (`[2^31, 2^32)`).
 const MACRO_SPACE_END: u64 = 1 << 32;
 
-/// Macro locations left below which [`SourceManager::token_in`] answers
-/// no: an expansion that finds none keeps its spelling locations, which
+/// The place of a token among those of its translation unit
+/// ([`SourceManager::token_place`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TokenPlace(Vec<Loc>);
+
+/// Macro locations left below which [`SourceManager::token_places_differ`]
+/// answers no: an expansion that finds none keeps its spelling locations, which
 /// every expansion of the same macro then shares.
 const MACRO_SPACE_RESERVE: u64 = 1 << 24;
 
@@ -3284,32 +3289,41 @@ impl SourceManager {
         if a == b || self.same_entry(a, b) {
             return a.cmp(&b);
         }
+        self.token_place(a).cmp(&self.token_place(b))
+    }
+
+    /// The place of token `loc` in the order of
+    /// [`token_order`](Self::token_order), for many comparisons.
+    pub fn token_place(&self, mut loc: Loc) -> TokenPlace {
         // From the main file inwards. At one place, the entries (the runs
         // of a macro argument) are in creation order, so the raw values of
         // the first difference compare.
-        let path = |mut l: Loc| {
-            let mut v = Vec::new();
-            while l.is_valid() {
-                v.push(l);
-                l = if l.is_macro() {
-                    self.find_expansion(l).map_or(Loc::INVALID, |e| e.expansion.lo)
-                } else {
-                    self.include_loc(l)
-                };
-            }
-            v.reverse();
-            v
-        };
-        path(a).cmp(&path(b))
+        let mut path = Vec::new();
+        while loc.is_valid() {
+            path.push(loc);
+            loc = if loc.is_macro() {
+                self.find_expansion(loc).map_or(Loc::INVALID, |e| e.expansion.lo)
+            } else {
+                self.include_loc(loc)
+            };
+        }
+        path.reverse();
+        TokenPlace(path)
+    }
+
+    /// Whether two tokens have the same [place](Self::token_place) only if
+    /// they are one token. The locations of different ones are equal when
+    /// the space of macro locations is used up: no from shortly before.
+    pub fn token_places_differ(&self) -> bool {
+        lock(&self.alloc).next_macro <= MACRO_SPACE_END - MACRO_SPACE_RESERVE
     }
 
     /// Whether token `t` is one of the tokens `lo..=hi`, in the order of
-    /// [`token_order`](Self::token_order). Two tokens have the same place
-    /// only if their locations are equal, which happens when the space of
-    /// macro locations is used up: the answer is no from shortly before.
+    /// [`token_order`](Self::token_order); no when
+    /// [`token_places_differ`](Self::token_places_differ) says no.
     pub fn token_in(&self, t: Loc, lo: Loc, hi: Loc) -> bool {
         lo.is_valid()
-            && lock(&self.alloc).next_macro <= MACRO_SPACE_END - MACRO_SPACE_RESERVE
+            && self.token_places_differ()
             && self.token_order(lo, t).is_le()
             && self.token_order(t, hi).is_le()
     }
