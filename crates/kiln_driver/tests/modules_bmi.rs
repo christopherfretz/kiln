@@ -2299,6 +2299,50 @@ fn member_constant_dependence_is_not_read_from_an_older_file() {
     ok(&d, &["-fsyntax-only", "-fmodule-file=im=plain.pcm", "u.cpp"]);
 }
 
+/// [temp.param]/4: a placeholder that a replayed module holds, and one of the
+/// importer of which the module holds an equal one, are checked with the
+/// arguments that they are written with (WP-6030): the first placeholder of
+/// the unit stands on line 3, where `Since` is not satisfied. Not from a
+/// declaration image, which cannot give `__builtin_LINE()` back in a
+/// type-constraint (WP-6512).
+#[test]
+fn a_placeholder_of_a_replayed_module_reads_its_own_line() {
+    let d = scratch("placeholder-own-line");
+    std::fs::write(
+        d.join("route.cppm"),
+        "export module route;\n\
+         export template <class T, int N> concept Since = N >= 4;\n\
+         export template <class Z> Since<__builtin_LINE()> auto unused(Z z) { return z; }\n\
+         export template <class Z> Since<__builtin_LINE()> auto returned(Z z) { return z; }\n\
+         export template <class Z> auto trailing(Z z) -> Since<__builtin_LINE()> auto { return z; }\n\
+         export template <class Z> int local(Z z) { Since<__builtin_LINE()> auto r = z; return r; }\n\
+         export template <class Z> int allocated(Z z) { return *new Since<__builtin_LINE()> auto(z); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import route;\n\
+         int all = returned(1) + trailing(2) + local(3) + allocated(4);\n\
+         template <class Z> Since<__builtin_LINE()> auto here(Z z) { return z; }\n\
+         Since<__builtin_LINE()> auto variable = 1;\n\
+         Since<__builtin_LINE()> auto function() { return 2; }\n\
+         auto trail() -> Since<__builtin_LINE()> auto { return 3; }\n\
+         auto *pointer = new Since<__builtin_LINE()> auto(4);\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("low.cpp"), "import route;\nint low = unused(1);\n").unwrap();
+    for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2"] {
+        ok(&d, &[kind, "--precompile", "route.cppm", "-o", "route.pcm"]);
+        ok(&d, &["-fsyntax-only", "-fmodule-file=route=route.pcm", "u.cpp"]);
+        let o = kiln(&d, &["-fsyntax-only", "-fmodule-file=route=route.pcm", "low.cpp"]);
+        assert!(
+            o.code == 1 && o.stderr.contains("deduced type 'int' does not satisfy"),
+            "{}",
+            o.stderr
+        );
+    }
+}
+
 /// A damaged image section behind a valid checksum is the corrupt-file
 /// error (or, for a flip that still decodes, at worst a different
 /// module), never a panic.

@@ -861,7 +861,8 @@ canonical form of a dependent type must identify *equivalent* types:
   the errors and rows are at its position, and the `__builtin_LINE()` of
   `C<__builtin_LINE()> auto v` has the value of its own line (tests
   `temp.param/p4-type-constraint-argument-repeated*.cpp`,
-  `written_refs/type-constraint-argument-repeated.cpp`). In a template-head, two
+  `written_refs/type-constraint-argument-repeated.cpp`;
+  `a_placeholder_of_a_replayed_module_reads_its_own_line`). In a template-head, two
   parameters `C<1> auto V` and `C<2 - 1> auto V` are one: their types
   compare as `auto` (`TypeContext::same_auto_but_constraint`, clang's
   `getUnconstrainedType`), and the constraint that each adds to the head
