@@ -1580,8 +1580,8 @@ int main() {
         assert_eq!(lines, want);
     }
 
-    /// WP-5560: a snapshot of format 362 or before says nothing of the
-    /// operands of `^^` (362 is the last one written without them). It is
+    /// WP-5560: a snapshot of format 400 or before says nothing of the
+    /// operands of `^^` (400 is the last one written without them). It is
     /// refused, and the header processed again has their entries.
     #[test]
     fn snapshot_without_reflection_operands_is_refused() {
