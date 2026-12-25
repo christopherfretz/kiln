@@ -12,8 +12,8 @@ use kiln_snap::{from_bytes, schema_hash, to_bytes, to_bytes_canonical};
 use kiln_source::hash::content_hash;
 use kiln_source::symbol::Interner;
 use kiln_source::{
-    ExpansionKind, FileId, FileKind, LazyFile, LazyOutcome, Loc, SourceManager, SourcePathStyle,
-    SourcePathUse, Span,
+    ExpansionKind, FileId, FileKind, InclusionRoot, LazyFile, LazyOutcome, Loc, SourceManager,
+    SourcePathStyle, SourcePathUse, Span,
 };
 
 struct TempDir(PathBuf);
@@ -276,6 +276,40 @@ fn source_manager_keeps_recorded_include_spellings() {
         assert_eq!(sm.builtin_presumed_file_name(&p, after_line), "redirected.h");
     }
     assert!(restored.source_path_uses(file).next().is_none());
+}
+
+// spec: source.md "Inclusion chains" (WP-6058): a main file the restored
+// prefix had read too is told apart from the prefix's inclusions, unless one
+// of these may have found no location space left.
+#[test]
+fn a_main_file_the_prefix_had_read_ends_its_own_chains() {
+    for full in [false, true] {
+        let sm = SourceManager::new();
+        let stub = sm.add_virtual("stub", "#include \"h.h\"\n".into()).unwrap();
+        let h = sm.add_virtual("h.h", "int a;\n".into()).unwrap();
+        let entered = sm.add_inclusion(h, sm.loc(stub, 9)).unwrap();
+        sm.set_main_file(stub);
+        sm.set_inclusion_directive(entered, sm.loc(stub, 0));
+        if full {
+            let big = sm.add_virtual("big", " ".repeat((1 << 20) - 1)).unwrap();
+            while sm.add_inclusion(big, sm.loc(stub, 9)).is_ok() {}
+            let empty = sm.add_virtual("empty", String::new()).unwrap();
+            while sm.add_inclusion(h, sm.loc(stub, 9)).is_ok() {}
+            while sm.add_inclusion(empty, sm.loc(stub, 9)).is_ok() {}
+        }
+        let sm: SourceManager = from_bytes(&to_bytes(&sm)).unwrap();
+        let main = sm.loc(h, 0);
+        // What the run was told is not in the snapshot; the `#` is read back.
+        assert_eq!(sm.inclusion_chain(sm.loc(stub, 0)), (vec![], InclusionRoot::Unknown));
+        assert_eq!(sm.inclusion_chain(main), (vec![], InclusionRoot::Unknown));
+        sm.set_main_file(h);
+        assert_eq!(sm.inclusion_chain(entered), (vec![sm.loc(stub, 0)], InclusionRoot::Unknown));
+        let want = if full { InclusionRoot::Unknown } else { InclusionRoot::MainFile };
+        assert_eq!(sm.inclusion_chain(main), (vec![], want));
+        // A module file's image made this range: the run did not enter it.
+        sm.mark_partial_entries(&[main]);
+        assert_eq!(sm.inclusion_chain(main), (vec![], InclusionRoot::Unknown));
+    }
 }
 
 #[test]

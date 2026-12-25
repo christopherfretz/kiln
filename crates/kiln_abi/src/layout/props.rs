@@ -24,13 +24,10 @@ pub(crate) fn attrs(ast: &Ast, d: DeclId) -> impl Iterator<Item = &AttrNode> + '
 }
 
 /// `d` or any redeclaration of it carries an attribute of `kind`
-/// (clang merges inheritable attributes onto later declarations).
+/// (clang merges inheritable attributes onto later declarations), as far
+/// as its declarations are merged ([`Ast::attr_redecls`]).
 pub(crate) fn has_attr(ast: &Ast, d: DeclId, kind: AttrKind) -> bool {
-    redecls(ast, d).any(|r| attrs(ast, r).any(|a| a.kind == kind))
-}
-
-fn redecls(ast: &Ast, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
-    ast.redecls_of(d)
+    ast.attr_redecls(d).any(|r| attrs(ast, r).any(|a| a.kind == kind))
 }
 
 /// Evaluates an integral constant expression already checked by sema:
@@ -86,7 +83,7 @@ pub(crate) fn max_align_attr(
     type_align_bits: &mut dyn FnMut(QualType) -> u64,
 ) -> u64 {
     let mut best = 0u64;
-    for r in ast.self_and_prev(d) {
+    for r in ast.attr_self_and_prev(d) {
         for a in attrs(ast, r) {
             if a.kind != AttrKind::ALIGNED {
                 continue;
@@ -176,7 +173,7 @@ pub(crate) fn class_desc(ast: &Ast, def: DeclId) -> ClassDesc {
     let data = ast.decls.record(def);
     let defn = data.map_or(DefinitionBits::empty(), |r| r.defn);
     let has_virtual_fn = ast
-        .members(def)
+        .own_members(def)
         .any(|m| ast.decls.function(m).is_some_and(|f| f.spec.is_virtual() || f.spec.is_pure()));
     ClassDesc {
         is_union: data.is_some_and(|r| r.tag == TagKind::Union),
@@ -288,7 +285,7 @@ pub(crate) fn is_pod(
         }
     }
     let record_ty = ast.decls.get(def).ty();
-    for m in ast.members(def) {
+    for m in ast.own_members(def) {
         let node = ast.decls.get(m);
         let user = !node.has(DeclFlags::IMPLICIT);
         match node.kind() {

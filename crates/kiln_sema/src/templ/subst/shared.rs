@@ -17,13 +17,66 @@
 //! are replayed. Lambda bodies are handled as their own functions.
 
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::{ExprFlags, ExprKind, NonOdrUse};
-use kiln_ast::types::{ArgView, TemplateArg};
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::expr::{CastKind, ExprFlags, ExprKind, NonOdrUse};
+use kiln_ast::names::OverloadedOperator;
+use kiln_ast::types::{ArgView, TemplateArg, TypeFlags};
+use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
+
+/// A use that a shared expression makes after its operands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SharedUse {
+    /// What the expression uses itself ([`Sema::make_uses_after_kids`]).
+    Own(ExprId),
+    /// The destructor of the class of this element of an initializer list
+    /// ([dcl.init.aggr]/8).
+    ElementDtor(ExprId),
+}
+
+/// Where a shared expression stands in the expression around it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SharedPlace {
+    /// It initializes something.
+    Initializer,
+    /// It is an operand that initializes nothing (`first_initializer`).
+    Operand,
+    /// It is the callee of a call that is formed again and uses a member
+    /// function template specialization then, after its arguments.
+    Callee,
+}
+
+impl SharedUse {
+    fn own(self) -> Option<ExprId> {
+        match self {
+            Self::Own(x) => Some(x),
+            Self::ElementDtor(_) => None,
+        }
+    }
+}
+
+/// The first child of an expression of `kind` that initializes something:
+/// clang's `TransformInitializer` forms its temporary again, so that its
+/// destructor is used after its operands. That of any other child is used
+/// before them (`TransformCXXBindTemporaryExpr`).
+pub(super) fn first_initializer(kind: ExprKind) -> usize {
+    match kind {
+        ExprKind::CallExpr
+        | ExprKind::CXXMemberCallExpr
+        | ExprKind::BinaryOperator
+        | ExprKind::CompoundAssignOperator
+        | ExprKind::CXXOperatorCallExpr => 1,
+        ExprKind::CXXConstructExpr
+        | ExprKind::CXXTemporaryObjectExpr
+        | ExprKind::CXXUnresolvedConstructExpr
+        | ExprKind::CXXParenListInitExpr
+        | ExprKind::CXXNewExpr => 0,
+        k if k.is_cast() => 0,
+        _ => usize::MAX,
+    }
+}
 
 impl Sema<'_, '_> {
     /// Marks the declaration a shared `DeclRefExpr` or `MemberExpr` `x`
@@ -74,6 +127,9 @@ impl Sema<'_, '_> {
                 self.odr_implicit_refs.insert(x);
             }
             self.pending_odr.push(x);
+            // The definition's reference instantiated nothing
+            // ([`Sema::note_var_referenced`], WP-5674).
+            self.use_var_named_before(d, loc);
         } else if kind == ExprKind::DeclRefExpr
             && self.ast.decls.get(d).kind() == DeclKind::Binding
             && self.ast.exprs.get(x).has(ExprFlags::REFERS_TO_ENCLOSING)
@@ -86,24 +142,21 @@ impl Sema<'_, '_> {
     }
 
     /// The shared name `x` used again ([`Self::reference_shared_decl`]),
-    /// with the expressions among its explicit template arguments pushed
-    /// for [`Self::mark_shared_expr_referenced`]'s walk: they are used
-    /// again too (`f<&C::g>()` kept from a generic lambda's pattern, whose
-    /// `&C::g` was formed in a dependent context; clang's
-    /// `TransformDeclRefExpr` transforms them).
+    /// after the expressions among its explicit template arguments: they
+    /// are used again too (`f<&C::g>()` kept from a generic lambda's
+    /// pattern, whose `&C::g` was formed in a dependent context; clang's
+    /// `TransformDeclRefExpr` transforms them), and first, as where the name
+    /// is written: a variable they name is then instantiated, and
+    /// initialized, first (`v<&w<int>>`, WP-5674).
     fn reference_shared_name(
         &mut self,
         x: ExprId,
         kind: ExprKind,
         loc: Loc,
         defer_ule: Option<ExprId>,
-        stack: &mut Vec<ExprId>,
     ) {
-        self.reference_shared_decl(x, kind, loc, defer_ule);
-        let Some(l) = self.ast.exprs.decl_ref_extra(x).and_then(|r| r.template_args) else {
-            return;
-        };
-        let args = self.ast.types.args(l).to_vec();
+        let args = self.ast.exprs.decl_ref_extra(x).and_then(|r| r.template_args);
+        let args = args.map_or_else(Vec::new, |l| self.ast.types.args(l).to_vec());
         for a in args {
             if let ArgView::Expr { expr, .. } = a.view() {
                 // `&fn` as a non-type template argument points to the `&`
@@ -117,13 +170,14 @@ impl Sema<'_, '_> {
                         if ik == ExprKind::DeclRefExpr {
                             self.recheck_shared_ref(inner);
                         }
-                        self.reference_shared_name(inner, ik, self.eloc(expr), None, stack);
+                        self.reference_shared_name(inner, ik, self.eloc(expr), None);
                         continue;
                     }
                 }
-                stack.push(expr);
+                self.mark_shared_expr_referenced(expr);
             }
         }
+        self.reference_shared_decl(x, kind, loc, defer_ule);
     }
 
     /// Only an early-resolved template-id at the root of `e` (possibly
@@ -149,37 +203,35 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Replays default arguments/member initializers and collects vararg and
-    /// `diagnose_if` rechecks on the direct children `kids` of a shared call,
-    /// construction, or initializer list `x`.
+    /// Collects the vararg and `diagnose_if` rechecks on the direct children
+    /// `kids` of a shared call or construction `x`.
     fn note_shared_call_kids(
         &mut self,
         x: ExprId,
         kind: ExprKind,
-        loc: Loc,
         kids: &[ExprId],
         varargs: &mut Vec<(ExprId, ExprId, u8)>,
         diagnose_ifs: &mut Vec<ExprId>,
     ) {
-        let at = match kind {
-            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
-                Some(self.begin_loc(self.ast.exprs.callee(x)))
-            }
-            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => Some(loc),
-            ExprKind::InitListExpr => self.ast.exprs.end_loc(x),
-            _ => None,
-        };
-        let Some(at) = at else { return };
-        if !self.vararg_recheck.is_empty() && kind != ExprKind::InitListExpr {
+        if !matches!(
+            kind,
+            ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+        ) {
+            return;
+        }
+        if !self.vararg_recheck.is_empty() {
             varargs.extend(
                 kids.iter().filter_map(|k| self.vararg_recheck.get(k).map(|&c| (x, *k, c))),
             );
         }
-        if !self.diagnose_if_recheck.is_empty() && kind != ExprKind::InitListExpr {
+        if !self.diagnose_if_recheck.is_empty() {
             diagnose_ifs
                 .extend(kids.iter().copied().filter(|k| self.diagnose_if_recheck.contains_key(k)));
         }
-        self.note_default_uses(kids, at);
     }
 
     /// Marks the variables that the shared expression `e` names and that
@@ -244,8 +296,30 @@ impl Sema<'_, '_> {
     /// again about its null dereferences ([`Sema::reissue_null_derefs`]),
     /// and checks the variadic arguments of its calls that the template
     /// definition recorded ([`Sema::check_variadic_args`]).
+    /// The walk goes in written order, so that what it instantiates, and the
+    /// initializers of the variables among it, follow the source as in clang
+    /// (WP-5674).
     pub(crate) fn mark_shared_expr_referenced(&mut self, e: ExprId) {
-        if self.in_template() {
+        self.mark_shared_referenced(e, SharedPlace::Initializer);
+    }
+
+    /// [`Self::mark_shared_expr_referenced`] for an operand that initializes
+    /// nothing, of `typeid` and `sizeof`.
+    pub(crate) fn mark_shared_operand_referenced(&mut self, e: ExprId) {
+        self.mark_shared_referenced(e, SharedPlace::Operand);
+    }
+
+    /// [`Self::mark_shared_expr_referenced`] for `e` at `place` in the
+    /// expression that is formed again around it.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one walk with its stacks: the arms add to them by the kind of the node"
+    )]
+    pub(super) fn mark_shared_referenced(&mut self, e: ExprId, place: SharedPlace) {
+        // In the head of a member template of the class being instantiated
+        // the declaration context is not dependent: the uses of its default
+        // template arguments are made.
+        if self.in_dependent_definition() {
             return;
         }
         if self.unevaluated > 0 {
@@ -272,8 +346,43 @@ impl Sema<'_, '_> {
         let mut compares = Vec::new();
         let recompare = !self.null_compare_rewarn.is_empty();
         let retargetable = self.retargetable_root_template_id(e);
+        // The uses an expression makes itself after those of its operands,
+        // `(stack_len_below, expr)`, and the expressions among
+        // them that wait for an enclosing one's operands.
+        let mut after_kids: Vec<(usize, SharedUse)> = Vec::new();
+        let mut later: FxHashSet<ExprId> = FxHashSet::default();
+        let mut implicit = Vec::new();
+        // The right operands of rewritten comparisons, as written.
+        let mut rewritten_rhs: FxHashSet<ExprId> = FxHashSet::default();
+        // The bound written temporaries that initialize something.
+        let mut initializers: FxHashSet<ExprId> = FxHashSet::default();
+        match place {
+            SharedPlace::Initializer => initializers.extend(self.bound_temporary(e)),
+            SharedPlace::Operand => {}
+            SharedPlace::Callee => later.extend(self.member_template_named(e)),
+        }
+        self.implicit_uses(e, &mut implicit);
+        for &y in implicit.iter().rev() {
+            later.extend(y.own());
+            after_kids.push((0, y));
+        }
         let mut stack = self.take_walk_stack(e);
-        while let Some(x) = stack.pop() {
+        loop {
+            while let Some(&(len, x)) = after_kids.last()
+                && stack.len() <= len
+            {
+                after_kids.pop();
+                match x {
+                    SharedUse::Own(x) => {
+                        self.make_uses_after_kids(x, retargetable, &mut stack);
+                    }
+                    SharedUse::ElementDtor(x) => {
+                        let ty = self.ast.exprs.get(x).ty();
+                        self.mark_replayed_element_dtor(ty, self.eloc(x));
+                    }
+                }
+            }
+            let Some(x) = stack.pop() else { break };
             while imm_ctx_below.last().is_some_and(|&len| stack.len() < len) {
                 imm_ctx_below.pop();
             }
@@ -296,15 +405,10 @@ impl Sema<'_, '_> {
                 | ExprKind::RequiresExpr
                 | ExprKind::ConceptSpecializationExpr
                 | ExprKind::LambdaExpr => continue,
-                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                ExprKind::DeclRefExpr => {
                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
-                    self.reference_shared_name(x, kind, loc, defer_ule, &mut stack);
-                    if track_imm
-                        && kind == ExprKind::DeclRefExpr
-                        && !in_imm_ctx
-                        && !callees.contains(&x)
-                        && defer_ule.is_none()
-                    {
+                    self.reference_shared_name(x, kind, loc, defer_ule);
+                    if track_imm && !in_imm_ctx && !callees.contains(&x) && defer_ule.is_none() {
                         self.check_shared_immediate_ref(x);
                     }
                 }
@@ -329,12 +433,26 @@ impl Sema<'_, '_> {
                         call_ctx_below.push((stack.len(), idx));
                     }
                 }
-                ExprKind::CXXConstructExpr
+                // The operands first, the object expression of a member too.
+                ExprKind::MemberExpr
+                | ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
                 | ExprKind::CXXInheritedCtorInitExpr
-                | ExprKind::CXXBindTemporaryExpr
                 | ExprKind::CXXNewExpr
-                | ExprKind::CXXDeleteExpr => self.reference_shared_special(x, kind, loc),
+                | ExprKind::CXXDeleteExpr => {
+                    if !later.contains(&x) {
+                        after_kids.push((stack.len(), SharedUse::Own(x)));
+                    }
+                }
+                // clang's `TransformCXXBindTemporaryExpr` uses the destructor
+                // first; `TransformInitializer` and a cast skip the node.
+                ExprKind::CXXBindTemporaryExpr if !later.contains(&x) => {
+                    if initializers.contains(&x) {
+                        after_kids.push((stack.len(), SharedUse::Own(x)));
+                    } else {
+                        self.reference_shared_special(x, kind, loc);
+                    }
+                }
                 ExprKind::UnaryOperator if rewarn => derefs.push(x),
                 // A failed immediate invocation is reported again.
                 ExprKind::ConstantExpr => {
@@ -343,21 +461,284 @@ impl Sema<'_, '_> {
                 }
                 _ => {}
             }
-            // The children, pushed onto the stack: `stack[base..]`.
+            // The children, pushed onto the stack: `stack[base..]`, after
+            // the variable length array bounds of a type written here.
             let base = stack.len();
+            if let Some(ty) = self.evaluated_vla_type(x, kind) {
+                stack.extend(self.vla_bounds_in(ty));
+            }
             self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
-            self.note_shared_call_kids(
-                x,
-                kind,
-                loc,
-                &stack[base..],
-                &mut varargs,
-                &mut diagnose_ifs,
-            );
+            let kids = &stack[base..];
+            self.note_shared_call_kids(x, kind, kids, &mut varargs, &mut diagnose_ifs);
+            // The default arguments after the written ones; a constructor has
+            // its entry already.
+            let own_defaults = self.default_uses_loc(x, kind, loc).is_some()
+                && !matches!(kind, ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr)
+                && kids.iter().any(|&k| self.is_default_use(k))
+                && !later.contains(&x);
+            // Those of a parenthesized list before its elements' conversions.
+            let paren_defaults = own_defaults && kind == ExprKind::CXXParenListInitExpr;
+            if own_defaults && !paren_defaults {
+                after_kids.push((base, SharedUse::Own(x)));
+            }
+            self.order_shared_operands(x, kind, &mut stack[base..], &mut rewritten_rhs);
+            for &k in stack[base..].iter().skip(first_initializer(kind)) {
+                initializers.extend(self.bound_temporary(k));
+            }
+            // The operands' implicit conversions, in their order, after all
+            // the operands and before what `x` itself uses.
+            let implicit_node = match kind {
+                ExprKind::ImplicitCastExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXStdInitializerListExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::CXXConstructExpr
+                | ExprKind::InitListExpr => true,
+                ExprKind::CXXMemberCallExpr => later.contains(&self.ast.exprs.callee(x)),
+                _ => false,
+            };
+            if !implicit_node {
+                implicit.clear();
+                for &k in &stack[base..] {
+                    self.implicit_uses(k, &mut implicit);
+                    // Parenthesized aggregate initialization uses the
+                    // destructor of an element after its conversion.
+                    if kind == ExprKind::CXXParenListInitExpr
+                        && !self.ast.exprs.get(k).value_category().is_glvalue()
+                    {
+                        implicit.push(SharedUse::ElementDtor(k));
+                    }
+                }
+                // `operator()` is used before the conversions, any other
+                // operator function after them.
+                let after = kind == ExprKind::CXXOperatorCallExpr
+                    && self.ast.exprs.operator_call_op(x) != OverloadedOperator::Call;
+                let at = base + usize::from(after);
+                for &y in implicit.iter().rev() {
+                    later.extend(y.own());
+                    after_kids.push((at, y));
+                }
+                if let Some(m) = self.member_template_callee(x, kind) {
+                    later.insert(m);
+                    after_kids.push((base, SharedUse::Own(m)));
+                }
+            }
+            if paren_defaults {
+                after_kids.push((base, SharedUse::Own(x)));
+            }
+            stack[base..].reverse();
         }
         self.put_walk_stack(stack);
         self.recheck_shared_calls(&shared_calls);
         self.flush_shared_rechecks(&derefs, &compares, &varargs, &diagnose_ifs);
+    }
+
+    /// Puts the children `operands` of `x` into the order in which they are
+    /// visited: as written, an operator function after its operands.
+    /// `rewritten_rhs` holds the right operands of the rewritten comparisons
+    /// around `x`.
+    fn order_shared_operands(
+        &self,
+        x: ExprId,
+        kind: ExprKind,
+        operands: &mut [ExprId],
+        rewritten_rhs: &mut FxHashSet<ExprId>,
+    ) {
+        match kind {
+            ExprKind::CXXOperatorCallExpr if !operands.is_empty() => {
+                operands.rotate_left(1);
+                // A comparison with a reversed candidate.
+                if operands.len() == 3 && rewritten_rhs.contains(&self.ignore_implicit(operands[0]))
+                {
+                    operands.swap(0, 1);
+                }
+            }
+            ExprKind::CXXRewrittenBinaryOperator => {
+                let (_, written) = self.ast.exprs.rewritten_written(x);
+                let rhs = self.ast.lists.iter::<ExprId>(written).nth(1);
+                rewritten_rhs.extend(rhs.map(|e| self.ignore_implicit(e)));
+            }
+            // The initializer after the placement arguments.
+            ExprKind::CXXNewExpr => {
+                if let Some(init) = self.ast.exprs.new_extra(x).init
+                    && let Some(i) = operands.iter().position(|&k| k == init)
+                {
+                    operands[i..].rotate_left(1);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Appends the expressions in operand `e` that make the uses of its
+    /// implicit conversion, a braced one's too: the conversion function, the
+    /// constructor, the destructor of the temporary; not that of a temporary
+    /// which is written. clang's `TreeTransform` drops these nodes and builds
+    /// them again with the expression that has `e` as an operand.
+    fn implicit_uses(&self, mut e: ExprId, out: &mut Vec<SharedUse>) {
+        let x = &self.ast.exprs;
+        let mut outer = Vec::new();
+        loop {
+            match x.get(e).kind() {
+                ExprKind::ImplicitCastExpr
+                    if x.cast_kind(e) == CastKind::UserDefinedConversion
+                        && x.get(x.operand(e)).kind() == ExprKind::CXXMemberCallExpr =>
+                {
+                    let m = x.callee(x.operand(e));
+                    outer.push(m);
+                    e = x.operand(m);
+                }
+                ExprKind::ImplicitCastExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXStdInitializerListExpr => {
+                    e = x.operand(e);
+                }
+                ExprKind::CXXBindTemporaryExpr => {
+                    outer.push(e);
+                    e = x.operand(e);
+                }
+                kind @ (ExprKind::CXXConstructExpr | ExprKind::InitListExpr) => {
+                    let mut kids = Vec::new();
+                    x.children_into(e, &self.ast.lists, &mut kids);
+                    // A list's default member initializers after the
+                    // conversions of its elements.
+                    if kind == ExprKind::CXXConstructExpr
+                        || kids.iter().any(|&k| self.is_default_use(k))
+                    {
+                        outer.push(e);
+                    }
+                    // Aggregate initialization uses the destructor of a
+                    // member before its initializer, that of a base after
+                    // (clang `checkDestructorReference`).
+                    let bases = self.init_list_bases(e);
+                    for (i, k) in kids.into_iter().enumerate() {
+                        let dtor = (kind == ExprKind::InitListExpr
+                            && !self.ast.exprs.get(k).value_category().is_glvalue())
+                        .then_some(SharedUse::ElementDtor(k));
+                        out.extend(dtor.filter(|_| i >= bases));
+                        self.implicit_uses(k, out);
+                        out.extend(dtor.filter(|_| i < bases));
+                    }
+                    break;
+                }
+                _ => {
+                    while let Some(&y) = outer.last()
+                        && x.get(y).kind() == ExprKind::CXXBindTemporaryExpr
+                    {
+                        outer.pop();
+                    }
+                    break;
+                }
+            }
+        }
+        out.extend(outer.into_iter().rev().map(SharedUse::Own));
+    }
+
+    /// How many elements of `e`, if it is an initializer list, initialize
+    /// bases.
+    fn init_list_bases(&self, e: ExprId) -> usize {
+        if self.ast.exprs.get(e).kind() != ExprKind::InitListExpr {
+            return 0;
+        }
+        let record = self.ast.types.as_record(self.ast.exprs.get(e).ty());
+        record
+            .and_then(|r| self.ast.definition(r))
+            .map_or(0, |d| self.ast.decls.bases(d, &self.ast.lists).count())
+    }
+
+    /// The binding of the temporary that `e` is, if it is one.
+    fn bound_temporary(&self, mut e: ExprId) -> Option<ExprId> {
+        while self.ast.exprs.get(e).kind() == ExprKind::MaterializeTemporaryExpr {
+            e = self.ast.exprs.operand(e);
+        }
+        (self.ast.exprs.get(e).kind() == ExprKind::CXXBindTemporaryExpr).then_some(e)
+    }
+
+    /// The member function template specialization that the call `x` of
+    /// `kind` names through an object: clang uses it after the arguments, a
+    /// member function that is not a template before them.
+    fn member_template_callee(&self, x: ExprId, kind: ExprKind) -> Option<ExprId> {
+        if !matches!(kind, ExprKind::CallExpr | ExprKind::CXXMemberCallExpr) {
+            return None;
+        }
+        self.member_template_named(self.ast.exprs.callee(x))
+    }
+
+    /// The access through an object to a member function template
+    /// specialization that the callee `m` is.
+    fn member_template_named(&self, mut m: ExprId) -> Option<ExprId> {
+        while matches!(
+            self.ast.exprs.get(m).kind(),
+            ExprKind::ParenExpr | ExprKind::ImplicitCastExpr
+        ) {
+            m = self.ast.exprs.operand(m);
+        }
+        (self.ast.exprs.get(m).kind() == ExprKind::MemberExpr
+            && self.ast.spec_info(self.ast.exprs.decl(m)).is_some())
+        .then_some(m)
+    }
+
+    /// The use that [`SharedPlace::Callee`] leaves out, made after the
+    /// arguments of the call: `callee` is what the pattern's callee `pattern`
+    /// became, and shares its access to the member.
+    pub(super) fn use_shared_member_template(&mut self, pattern: ExprId, callee: ExprId) {
+        let Some(named) = self.member_template_named(callee) else { return };
+        if self.member_template_named(pattern) == Some(named)
+            && self.unevaluated == 0
+            && !self.in_dependent_definition()
+        {
+            self.reference_shared_name(named, ExprKind::MemberExpr, self.eloc(named), None);
+        }
+    }
+
+    /// The uses that the shared expression `x`, whose operands
+    /// [`Self::mark_shared_referenced`] has visited, makes itself:
+    /// the member it names, the constructor, destructor or allocation
+    /// function it calls, and its default arguments and member initializers.
+    /// `stack` is the walk's, as scratch space.
+    fn make_uses_after_kids(
+        &mut self,
+        x: ExprId,
+        retargetable: Option<(ExprId, ExprId)>,
+        stack: &mut Vec<ExprId>,
+    ) {
+        let kind = self.ast.exprs.get(x).kind();
+        let loc = self.eloc(x);
+        if kind == ExprKind::MemberExpr {
+            let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
+            self.reference_shared_name(x, kind, loc, defer_ule);
+            return;
+        }
+        if let Some(at) = self.default_uses_loc(x, kind, loc) {
+            let base = stack.len();
+            self.ast.exprs.children_into(x, &self.ast.lists, stack);
+            self.note_default_uses(&stack[base..], at);
+            stack.truncate(base);
+        }
+        self.reference_shared_special(x, kind, loc);
+    }
+
+    /// Where the call, construction, `new` or initializer list `x` uses its
+    /// default arguments and member initializers.
+    fn default_uses_loc(&self, x: ExprId, kind: ExprKind, loc: Loc) -> Option<Loc> {
+        match kind {
+            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
+                Some(self.begin_loc(self.ast.exprs.callee(x)))
+            }
+            ExprKind::CXXConstructExpr
+            | ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXNewExpr => Some(loc),
+            ExprKind::InitListExpr => self.ast.exprs.end_loc(x),
+            ExprKind::CXXParenListInitExpr => Some(self.ast.exprs.end_loc(x).unwrap_or(loc)),
+            _ => None,
+        }
+    }
+
+    fn is_default_use(&self, k: ExprId) -> bool {
+        matches!(
+            self.ast.exprs.get(k).kind(),
+            ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr
+        )
     }
 
     /// Marks the constructor, bound destructor, or allocation/deallocation
@@ -440,14 +821,32 @@ impl Sema<'_, '_> {
     /// Replays defaults in an unevaluated operand and tells the reference
     /// walk to skip its children.
     fn replay_unevaluated_operand_defaults(&mut self, e: ExprId, kind: ExprKind) -> bool {
-        let unevaluated =
-            matches!(kind, ExprKind::UnaryExprOrTypeTraitExpr | ExprKind::CXXNoexceptExpr)
-                || kind == ExprKind::CXXTypeidExpr
-                    && !self.ast.exprs.typeid_potentially_evaluated(e);
+        let unevaluated = kind == ExprKind::CXXNoexceptExpr
+            || kind == ExprKind::UnaryExprOrTypeTraitExpr
+                && self.evaluated_vla_type(e, kind).is_none()
+            || kind == ExprKind::CXXTypeidExpr && !self.ast.exprs.typeid_potentially_evaluated(e);
         if unevaluated {
             self.replay_shared_unevaluated_defaults(e);
         }
         unevaluated
+    }
+
+    /// The variably modified type whose array bounds `e` evaluates (a GNU
+    /// extension): that of a type operand, of the operand of a `sizeof`,
+    /// which is then evaluated too, or the target of an explicit cast.
+    fn evaluated_vla_type(&self, e: ExprId, kind: ExprKind) -> Option<QualType> {
+        let x = &self.ast.exprs;
+        let ty = if kind == ExprKind::UnaryExprOrTypeTraitExpr {
+            match x.trait_type_arg(e) {
+                Some(ty) => ty,
+                None => x.get(ExprId::new(x.get(e).a())).ty(),
+            }
+        } else if kind.is_explicit_cast() {
+            x.get(e).ty()
+        } else {
+            return None;
+        };
+        self.ast.types.qflags(ty).contains(TypeFlags::VARIABLY_MODIFIED).then_some(ty)
     }
 
     /// [`Sema::mark_shared_expr_referenced`] for a shared expression that
@@ -500,6 +899,24 @@ impl Sema<'_, '_> {
         }
         self.put_walk_stack(stack);
         params
+    }
+
+    /// The default arguments of the constructor that the cast of a template,
+    /// with the checked operand `o`, calls are used before the constructor
+    /// when the cast is formed again.
+    pub(crate) fn use_cast_defaults(&mut self, o: ExprId) {
+        let mut x = o;
+        while matches!(
+            self.ast.exprs.get(x).kind(),
+            ExprKind::ImplicitCastExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+        ) {
+            x = self.ast.exprs.operand(x);
+        }
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXConstructExpr {
+            self.replay_shared_unevaluated_defaults(x);
+        }
     }
 
     /// The default arguments and member initializers among `kids` are

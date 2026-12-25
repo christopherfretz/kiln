@@ -74,7 +74,10 @@ use crate::mangle::AnonIds;
 /// coroutine lambda's wrapped body, a tuple-like binding's holding
 /// variable, a local's `cleanup(f)`, and `offsetof`'s operand type and
 /// resolved designator.
-pub const ODR_DEF_SCHEME: &str = "kiln-odr-2";
+/// `kiln-odr-3` (WP-6087): the braces of a `T{y}` that is its element `y`
+/// itself (bit 7 of the cast's value category byte; `kiln-odr-2` hashed
+/// `y` alone).
+pub const ODR_DEF_SCHEME: &str = "kiln-odr-3";
 
 // Tags. Statement kinds are `1 + StmtKind`, expression kinds
 // `0x21 + ExprKind` (both enums' numbering is stable); the rest follow.

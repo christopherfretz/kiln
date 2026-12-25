@@ -124,7 +124,7 @@ impl Sema<'_, '_> {
         let discarded = self.default_use_discarded();
         self.in_inst_context(f, |s| {
             let saved = s.lambda_mangle.default_arg.replace(p);
-            s.instantiating_default(p, discarded, |s| {
+            s.in_default_context(p, discarded, |s| {
                 let mut sub = Substituter::new(s, &args);
                 sub.entity = Some(entity);
                 sub.map_contexts(&pairs);

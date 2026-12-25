@@ -474,7 +474,12 @@ oracle's major (spec/harness.md "Two-oracle policy"). At level 22:
   name), and under 22 the spelling as written (`'gnu::warn_unused_result'`,
   `'__gnu__::warn_unused_result'`, `'_Clang::warn_unused_result'`;
   `nodiscard_shown`). A discarded temporary is diagnosed for every
-  spelling under 22, for `[[nodiscard]]` alone under 19. Attributes on a block-scope
+  spelling under 22, for `[[nodiscard]]` alone under 19. A discarded `T{y}`
+  with a prvalue `y` of the class is reported at `T` as a value returned, for
+  the class's attribute only, as clang asks its `InitListExpr` (WP-6087,
+  `unused_through_cast`,
+  `tests/conformance/dcl.attr.nodiscard/braced-temporary-of-the-class-clang22.cpp`).
+  Attributes on a block-scope
   using-declaration or using-directive are diagnosed as statement
   attributes (`act_on_decl_stmt_attrs`).
 - **Template notes** (WP-377). A conversion error in a non-type template
@@ -627,11 +632,18 @@ translation unit that fails costs about what it costs clang:
   A discarded-value expression gets the same checks wherever it is: an
   expression statement and a for-statement's increment both go through
   `stmt.rs` `discarded_value_checks` (clang's `ActOnFinishFullExpr`
-  with `DiscardedValue`), and an operand of a conditional expression
-  that is still an overload set after single-candidate resolution is
-  "reference to overloaded function could not be resolved" (the first
-  operand only, as clang; [over.over]/1 lists no conditional operand as
-  a target, so `fp = b ? g : g;` is an error too, as in clang and GCC)
+  with `DiscardedValue`). The increment is a full-expression of its own
+  and is completed (`act_on_for_increment`) before the body is parsed or
+  substituted, as clang's `ParseForStatement` and `TransformForStmt` do:
+  what it leaves pending (immediate invocations §5.10, potential
+  odr-uses §5.2, temporaries) would otherwise be taken by the first
+  full-expression of the body, and its warnings come before the body's
+  (WP-6206, `stmt.for/increment-*.cpp`). An operand of a conditional
+  expression that is still an overload set after single-candidate
+  resolution is "reference to overloaded function could not be resolved"
+  (the first operand only, as clang; [over.over]/1 lists no conditional
+  operand as a target, so `fp = b ? g : g;` is an error too, as in clang
+  and GCC)
   (WP-1630). `over.over/p1-no-target-for-increment-conditional.cpp`.
 - **Nothing fails silently** (WP-1054). A declaration kiln cannot form
   produces an error, a SFINAE failure or a "not yet implemented" note,
@@ -1934,7 +1946,22 @@ Redeclaration and linkage rules:
   another namespace (or at global scope) merges only the default
   arguments of the declarations in the same namespace
   (`merge_default_args_in` with the declaring context; WP-1537,
-  `dcl.fct.default/extern-c-scopes-{run,neg}.cpp`).
+  `dcl.fct.default/extern-c-scopes-{run,neg}.cpp`). A block-scope
+  declaration merges only with a declaration of its own block
+  (`redecl_in_block`, WP-5894). The block is found on the scope stack: the
+  declaration context is the enclosing function for every block of it. A
+  template's instantiation and a lambda's body open the same scopes, so they
+  need no rule of their own. clang differs in two places, where kiln follows
+  the standard, as GCC does (docs/status/deviations.md): clang takes the
+  init-statement of an `if`, `for` or `switch` and the block under it as one
+  scope; and in an instantiated body a declaration, dependent or not, takes
+  the default arguments of the function's first declaration when that one is
+  in a block, so not when a namespace-scope declaration precedes the
+  instantiation. Open: the search is linear in the names of the block
+  (WP-6173); two declarations of a placement `operator new` in one block do
+  not merge without a namespace-scope declaration (WP-6171); two that become
+  one function only by substitution stay two (WP-6172). Tests:
+  `dcl.fct.default/block-scopes-*.cpp`, `ast/dcl.fct.default/block-scopes.cpp`.
 - **Erroneous default arguments** (WP-293; clang's
   `ActOnParamDefaultArgumentError`). A default argument parsed in place
   whose expression is erroneous — including an explicit cast that fails
@@ -5307,7 +5334,8 @@ instantiation unless stated.
     inherits the strictest. A class redeclaration that names an existing
     class (`struct alignas(8) S;`) is checked against it
     (`merge_aligned_folded_redecl`). A dependent request skips the
-    check. The earlier definition (`definition_before`, a walk back
+    check, and so does an explicit or partial specialization of a class
+    template (`Ast::class_keeps_own_attrs`, WP-5800). The earlier definition (`definition_before`, a walk back
     along the chain) is looked up only when the new declaration has an
     `alignas` of its own, the one case it matters (WP-1076). Test:
     `tests/conformance/dcl.align/redecl-alignment-diag.cpp`;
@@ -8008,12 +8036,6 @@ accounted for in the translation unit that instantiates the definition.
   `USED`. The inventory lists the extracted function and its callees
   when their definitions are unavailable. GCC 16.1 can link the pinned
   example without those definitions.
-- **Static data member initialization in template patterns (WP-4539).**
-  Naming a concrete specialization's static data member, such as
-  `SD<int>::s`, in a never-instantiated template can instantiate the
-  member's initializer in Kiln. Its callee is marked `USED` and is
-  listed if undefined. Clang leaves the callee `referenced` in the
-  pinned case.
 - **Library builtin exclusion (WP-4539).** The inventory excludes a
   first declaration that carries a compiler builtin ID or a recorded
   library builtin ID. Kiln records the latter when sema recognizes a
@@ -8028,10 +8050,9 @@ accounted for in the translation unit that instantiates the definition.
   implicit copy constructor `USED` when its only use is in a
   never-instantiated template.
 
-The `o`, `c`, and `s` markers in
-`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting,
-defaulted comparisons, and static data member initialization,
-respectively. The reflection case is pinned in
+The `o` and `c` markers in
+`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting and
+defaulted comparisons, respectively. The reflection case is pinned in
 `crates/kiln_driver/tests/used_undefined.rs`.
 
 #### Recording references
@@ -8202,7 +8223,7 @@ respectively. The reflection case is pinned in
   of deferred definitions in
   `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
 - Instantiating a default argument or default member initializer
-  (`instantiating_default`, WP-5852) is a potentially evaluated context of
+  (`in_default_context`, WP-5852) is a potentially evaluated context of
   its own ([temp.inst]/11; clang's `SubstDefaultArgument` and
   `InstantiateInClassInitializer`): what it names is used at once, also
   when the use that instantiates it is written in another default argument
@@ -14621,8 +14642,9 @@ template-declaration or explicit instantiation and gets clang's errors
     is "invalid operands to binary expression" at the range, and an index
     whose type is not `std::ptrdiff_t` is the braced cast
     `D{i}` (`expansion_index`). `__end` is built for counting only (the
-    draft's consteval lambda declares its own `e`) and is not in the
-    prelude. A `__range` or `begin`/`end` call that fails stops the
+    draft's consteval lambda declares its own `e`), is not in the
+    prelude, and is retired once N is known (*Retired variables*, below).
+    A `__range` or `begin`/`end` call that fails stops the
     statement (captured, `stash_has_error`), so no element is built
     after the first error. *Implicit variables in constant evaluation*:
     `__range`, `__begin`, `__end` and `__iter` (`Sema::expansion_vars`,
@@ -14729,12 +14751,13 @@ template-declaration or explicit instantiation and gets clang's errors
     first and the count tests `__iter != __end` (i = 0 tests `__begin !=
     __end`, so an empty range never builds `__begin + 0`), so `__begin + i`
     is resolved and evaluated once per element, not once for the count and
-    again for the element; the `__iter` built for i = N is dropped. The
+    again for the element; the `__iter` built for i = N is retired. The
     left operand of `!=` is then a `const` lvalue, as the wording's `i !=
     end` names a variable, rather than the prvalue `__begin + i`. The pass
     runs with its diagnostics captured; on any error (or a non-constant
-    test) it is discarded and the separate count and element loop above
-    run and diagnose, so diagnostics are unchanged. Per element it still
+    test) it is discarded, every `__iter` it built is retired, and the
+    separate count and element loop above run and diagnose, so
+    diagnostics are unchanged. Per element it still
     resolves `+`, `!=` and unary `*` and evaluates `__iter`, the test and
     the element (docs/status/perf-history.md "WP-467";
     `tests/stress/expansion-iterating-user-iterator.cpp` budgets the
@@ -14778,6 +14801,31 @@ template-declaration or explicit instantiation and gets clang's errors
     copy. A dependent temporary is rebuilt per instantiation
     (`shared-pattern-temporaries-run.cpp`, GCC oracle, run time and
     constant evaluation).
+- **Retired variables** (WP-5619). A variable that the statement does not
+  declare keeps no initializer once it has served
+  (`DeclArena::retire_init`, spec/ast.md §2.4, §5.1): `__end`, every
+  `__iter` that is no element's, the structured binding declaration of an
+  abandoned `expansion_fallback` attempt with the variables holding its
+  `__u` ([dcl.struct.bind]/7), and, when the statement fails, every
+  variable that sema made for it (the for-range-declaration, which the
+  source wrote, keeps its initializer). `__b`, the variable of `++b`,
+  never has one and is retired too. Its odr-use records go too
+  (`Sema::forget_odr_uses`; those made in a default member initializer at
+  the end of the outermost one, `Sema::end_odr_dmi`, in one pass over the
+  marks made in it), with the uses that wait for the end of a
+  full-expression (`Sema::forget_queued_odr_uses`; a discarded body's are
+  gone with the body's own queue), and none is made later: a member's
+  default argument marks what it names again at each call that uses it
+  (`Sema::queue_default_arg_uses`), and `Sema::mark_used_on` refuses a
+  retired variable. Nor is one diagnosed as used without a definition
+  (`Sema::entity_defined`): in a local class it would pass for a static
+  data member. What the count called stays with the
+  statement (`ExpansionData::count`, spec/ast.md §5.1 "Counting probes").
+  So in a unit without errors a function's initialized variables are all
+  declared by its statements (spec/ast.md §5.1 "Held variables"). Nothing reads the initializer afterwards: N
+  is a number by then, the evaluator's compiled constants hold values, and
+  of the statement only the `count` list names the variable. Test:
+  `crates/kiln_parse/tests/expansion_held.rs`.
 - **Binding a constexpr destructuring range** (`expansion_fallback`,
   `RangeBind`; the iterating form does not use it since WP-1483).
   The range is never copied. A prvalue initializer is bound as the

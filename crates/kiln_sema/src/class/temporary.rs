@@ -102,16 +102,24 @@ impl Sema<'_, '_> {
         // The call of a conversion function is bound when it is built, so
         // its `UserDefinedConversion` cast (or a no-op cast of that) is
         // already a bound temporary: binding it again destroys the object
-        // twice (`S{tl}` with `TL::operator S()`, CWG2327; WP-811).
+        // twice (`S{tl}` with `TL::operator S()`, CWG2327; WP-811). So is
+        // the no-op functional cast that keeps the written extent of
+        // `T{T{}}` (`finish_list_construct`), where a list `{T{T{}}}`
+        // passes it on (WP-6087).
         let mut inner = e;
-        while self.ast.exprs.get(inner).kind() == ExprKind::ImplicitCastExpr
-            && matches!(
+        while match self.ast.exprs.get(inner).kind() {
+            ExprKind::ImplicitCastExpr => matches!(
                 self.ast.exprs.cast_kind(inner),
                 CastKind::UserDefinedConversion | CastKind::NoOp
-            )
-        {
+            ),
+            ExprKind::CXXFunctionalCastExpr => self.ast.exprs.cast_kind(inner) == CastKind::NoOp,
+            _ => false,
+        } {
+            // The element of an elided list is always a bound temporary
+            // (one in parentheses, or the result of a `?:`, too).
+            let elided = self.ast.exprs.elided_list_element(inner).is_some();
             inner = self.ast.exprs.operand(inner);
-            if self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
+            if elided || self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
                 return e;
             }
         }
@@ -245,8 +253,10 @@ impl Sema<'_, '_> {
                 self.note_odr_pattern(f, loc, kind);
             }
             self.define_constexpr_special_in_template(f, loc);
+            self.note_use_in_template_head(f, loc);
             return;
         }
+        self.make_template_arg_uses_before(loc);
         let first = self.ast.first(f);
         if self.func.as_ref().is_some_and(|s| self.ast.first(s.decl) == first) {
             // A recursive use from the function's own body: recorded,
@@ -289,6 +299,15 @@ impl Sema<'_, '_> {
         // A member function of a class template specialization is
         // instantiated ([temp.inst]/5).
         self.mark_used_at(f, loc, kind);
+    }
+
+    /// A potentially evaluated use of function `f` in a template: made here,
+    /// as in clang, in the initializer of a variable template or a default
+    /// template argument ([`Sema::in_dependent_definition`], WP-5674).
+    pub(crate) fn note_use_in_template_head(&mut self, f: DeclId, loc: Loc) {
+        if !self.in_dependent_definition() && !self.in_discarded_statement() {
+            self.note_used_for_instantiation(f, loc);
+        }
     }
 
     /// Defines and marks a constexpr defaulted special member of a

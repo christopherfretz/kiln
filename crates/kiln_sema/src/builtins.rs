@@ -2907,6 +2907,7 @@ impl Sema<'_, '_> {
         e: ExprId,
         ty: QualType,
         ty_loc: Loc,
+        place: Option<crate::performer::Performer>,
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
@@ -2940,7 +2941,7 @@ impl Sema<'_, '_> {
         }
         let mut erroneous = false;
         if !self.ast.types.is_dependent(ty) {
-            if !self.require_complete(ty, ty_loc) {
+            if !self.completing_in(place, loc, |s| s.require_complete(ty, ty_loc)) {
                 let msg = self.diag(DiagId::sema_va_arg_incomplete, ty_loc).arg(self.ty_arg(ty));
                 self.emit(self.incomplete_note(msg, ty));
                 return self.recover_err(&[list], loc);

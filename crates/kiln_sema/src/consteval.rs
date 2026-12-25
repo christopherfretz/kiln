@@ -83,9 +83,12 @@ pub(crate) struct ImmPending {
     /// `EK_TemplateArgument` context; [`Sema::in_template_argument`]).
     template_arg: u32,
     /// The expression is a default argument or default member initializer
-    /// being instantiated ([`Sema::instantiating_default`]); whether for a
+    /// being instantiated ([`Sema::in_default_context`]); whether for a
     /// use in a discarded statement ([`Sema::in_discarded_default`]).
     default_inst: Option<bool>,
+    /// The `const_eval` depth of the requires-clause being parsed, 0 for none
+    /// ([`Sema::enter_requires_clause`]).
+    requires_clause: u32,
     /// The variable whose initializer the next full-expression is.
     var_init: Option<DeclId>,
     /// Its failed invocations are reported after its constant
@@ -438,7 +441,7 @@ impl Sema<'_, '_> {
 
     /// Whether the expression being built is directly in a default argument
     /// or default member initializer that is instantiated for a use in a
-    /// discarded statement ([`Sema::instantiating_default`]): not in a
+    /// discarded statement ([`Sema::in_default_context`]): not in a
     /// function, nor in what else is instantiated for it. A variable
     /// template's initializer is instantiated once for all its uses, so
     /// what it names is used even then. (clang 22 discards it: a later use
@@ -466,6 +469,30 @@ impl Sema<'_, '_> {
     pub(crate) fn in_template_argument(&self) -> bool {
         let p = &self.imm.pending;
         p.template_arg != 0 && p.template_arg == p.const_eval
+    }
+
+    /// Enters a requires-clause ([temp.pre]/9): a constant-evaluated context
+    /// whose uses are made only where the constraint is checked (clang parses
+    /// it as an unevaluated operand). Returns the state for
+    /// [`Sema::exit_requires_clause`].
+    pub fn enter_requires_clause(&mut self) -> u32 {
+        self.enter_constant_evaluated();
+        let p = &mut self.imm.pending;
+        std::mem::replace(&mut p.requires_clause, p.const_eval)
+    }
+
+    /// Leaves a requires-clause entered with [`Sema::enter_requires_clause`].
+    pub fn exit_requires_clause(&mut self, saved: u32) {
+        self.imm.pending.requires_clause = saved;
+        self.exit_constant_evaluated(None);
+    }
+
+    /// Whether the expression being built is directly in a requires-clause:
+    /// not in a constant-expression, lambda body or other nested context
+    /// inside it.
+    pub(crate) fn in_requires_clause(&self) -> bool {
+        let p = &self.imm.pending;
+        p.requires_clause != 0 && p.requires_clause == p.const_eval
     }
 
     /// Leaves a context entered with [`Sema::enter_constant_evaluated`];

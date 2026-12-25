@@ -610,7 +610,9 @@ impl Sema<'_, '_> {
             let t = self.ast.exprs.get(e).ty();
             if self.ast.types.as_record(t).is_some() && !self.is_complete(t) {
                 let loc = self.ast.exprs.get(e).loc();
-                if !self.instantiation_fails(t, loc) && !self.is_complete(t) {
+                let place = self.expr_row_performer(e);
+                let fails = self.completing_in(place, loc, |s| s.instantiation_fails(t, loc));
+                if !fails && !self.is_complete(t) {
                     let msg =
                         self.diag(DiagId::sema_incomplete_type_required, loc).arg(self.ty_arg(t));
                     self.emit(msg);
@@ -1250,7 +1252,20 @@ impl Sema<'_, '_> {
         self.builder().do_stmt(body, cond, loc, rparen)
     }
 
-    /// `for (init; cond; inc) body` ([stmt.for]).
+    /// The increment `e` of a `for`, before its body: a discarded-value
+    /// expression ([stmt.for]/1) and a full-expression of its own
+    /// ([intro.execution]/5). It must be complete before the body is
+    /// analyzed: a full-expression of the body would take what `e` left
+    /// pending (its immediate invocations, temporaries and potential
+    /// odr-uses) for its own (clang's `MakeFullDiscardedValueExpr` in
+    /// `ParseForStatement` and `TransformForStmt`; WP-6206).
+    pub fn act_on_for_increment(&mut self, e: ExprId) -> ExprId {
+        let e = self.discarded_value_checks(e);
+        self.act_on_full_expr(e)
+    }
+
+    /// `for (init; cond; inc) body` ([stmt.for]); `inc` as returned by
+    /// [`Sema::act_on_for_increment`].
     pub fn act_on_for(
         &mut self,
         init: Option<StmtId>,
@@ -1260,10 +1275,6 @@ impl Sema<'_, '_> {
         body: StmtId,
         loc: Loc,
     ) -> StmtId {
-        let inc = inc.map(|e| {
-            let e = self.discarded_value_checks(e);
-            self.act_on_full_expr(e)
-        });
         self.check_for_loop_analysis(cond_var, cond, inc, body);
         let data = LoopData { init, cond_var, cond, inc, body: Some(body) };
         self.builder().for_stmt(data, loc)

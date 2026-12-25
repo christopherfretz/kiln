@@ -161,7 +161,8 @@ pub enum CoverageGap {
         /// Its index in `spec_misses()`.
         index: u32,
     },
-    /// A committed key over a part of the group has an open account.
+    /// A committed key over a part of the group has an open account, beyond
+    /// the charge of a bare missing place (§18.14.12).
     KeyAccount {
         /// The key.
         key: SubstKeyId,
@@ -398,9 +399,15 @@ impl SelectionCoverageIndex {
             _ if is_template_parm(ast, p.decl) => 3,
             _ => 4,
         };
+        // An invented parameter `C auto x` has one written extent for its
+        // type and its type-constraint ([dcl.fct]/22). Its names are the
+        // constraint's, as in a written head: a `Satisfaction` key reads
+        // them.
+        let is_constraint = |s: RegionSpan| s.part == RegionPart::Constraint;
         spans.sort_by_key(|p| {
             let s = p.span;
-            (std::cmp::Reverse(s.hi - s.lo), s.lo, priority(p), p.decl, s.part, s.index)
+            let extent = (std::cmp::Reverse(s.hi - s.lo), s.lo);
+            (extent, priority(p), p.decl, is_constraint(s), s.part, s.index)
         });
         self.shared.resize(spans.len(), false);
         let mut start = 0;
@@ -1240,6 +1247,10 @@ impl WrittenRefs {
         let mut parts = FxHashMap::default();
         let mut member_args: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
         for (decl, list) in self.subst_regions() {
+            // The region of a declaration no one wrote repeats another's.
+            if fn_of(ast, decl).is_some_and(|f| ast.decls.get(f).has(DeclFlags::IMPLICIT)) {
+                continue;
+            }
             let decl_parts = Self::parts_of_decl(decl, list);
             spans.extend_from_slice(&decl_parts);
             if !decl_parts.is_empty() {
@@ -1308,12 +1319,7 @@ impl WrittenRefs {
             }
         }
         let (unrecorded, unrecorded_all) = self.unrecorded_entries(sm);
-        let mut open_keys: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>> = FxHashMap::default();
-        for (key, k) in self.subst_keys() {
-            if k.unaccounted() != Some(0) {
-                open_keys.entry(self.subst_region_decl(ast, key)).or_default().push((k.kind, key));
-            }
-        }
+        let open_keys = self.open_keys(ast, &spans);
         let mut misses_at = FxHashMap::default();
         let mut misses_of = FxHashMap::default();
         let mut unit_miss = None;
@@ -1496,6 +1502,54 @@ impl WrittenRefs {
             return None;
         }
         ix.spans.get(n).copied()
+    }
+
+    /// The committed keys without a closed account, under the declaration
+    /// whose region they answer for. The region of a declaration that no one
+    /// wrote (an implicit guide) repeats the `Constraint` spans of others and
+    /// is no part of `parts`: its keys are open for the declarations that
+    /// wrote those spans.
+    fn open_keys(
+        &self,
+        ast: &Ast,
+        parts: &[PatternPart],
+    ) -> FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>> {
+        let mut open: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>> = FxHashMap::default();
+        let mut writers: Option<FxHashMap<(u32, u32), Vec<DeclId>>> = None;
+        for (key, k) in self.subst_keys() {
+            if self.subst_rows_accounted(key) {
+                continue;
+            }
+            let decl = self.subst_region_decl(ast, key);
+            open.entry(decl).or_default().push((k.kind, key));
+            // Only the region of an implicit guide repeats spans, and it has
+            // `Constraint` spans alone: a key of another kind would find no
+            // other writer. The test saves the search.
+            if k.kind != SubstKind::Satisfaction {
+                continue;
+            }
+            let writers = writers.get_or_insert_with(|| {
+                let mut of: FxHashMap<(u32, u32), Vec<DeclId>> = FxHashMap::default();
+                for p in parts.iter().filter(|p| p.span.part == RegionPart::Constraint) {
+                    of.entry((p.span.lo, p.span.hi)).or_default().push(p.decl);
+                }
+                of
+            });
+            let repeated = self
+                .subst_region_spans(decl)
+                .iter()
+                // `writers` has the spans of no other part.
+                .filter(|s| s.part == RegionPart::Constraint)
+                .filter_map(|s| writers.get(&(s.lo, s.hi)))
+                .flatten()
+                // Filed above. A second time would change no answer: a site
+                // names the first key it finds.
+                .filter(|&&writer| writer != decl);
+            for &writer in repeated {
+                open.entry(writer).or_default().push((k.kind, key));
+            }
+        }
+        open
     }
 
     /// The AST root of a twin part. An unestablished root leaves its group

@@ -374,7 +374,7 @@ impl Sema<'_, '_> {
     /// The first user-declared member of kind `k` of class `c`.
     fn find_user_declared(&self, c: DeclId, k: SpecialKind) -> Option<DeclId> {
         self.ast
-            .members(c)
+            .own_members(c)
             .find(|&m| self.special_kind_of(m) == Some(k) && self.is_user_declared(m))
     }
 
