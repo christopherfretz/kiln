@@ -477,6 +477,7 @@ sema_module_gmf_not_first = Error (0) "'module;' introducing a global module fra
 sema_module_import_not_file_scope = Error (2) "import of module '{0}' appears within {1}";
 sema_module_import_not_first = Error (0) "imports must immediately follow the module declaration";
 sema_module_multiple_decls = Error (0) "translation unit contains multiple module declarations";
+sema_module_not_exported_friend = Error (2) "'{0}' is declared in module '{1}' but is not exported: a friend declaration does not export it";
 sema_module_partition_import_outside = Error (0) "module partition imports must be within a module purview";
 sema_module_private_in_impl = Error (0) "private module fragment in module implementation unit";
 sema_module_private_no_module = Error (0) "private module fragment declaration with no preceding module declaration";

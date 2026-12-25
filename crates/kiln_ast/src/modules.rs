@@ -338,20 +338,35 @@ impl crate::Ast {
         if !o.purview {
             return false;
         }
-        o.exported || same.get(u).copied().unwrap_or(false) || self.entity_is_exported(d)
+        same.get(u).copied().unwrap_or(false)
+            || self.decl_is_exported(d, o)
+            || self.entity_is_exported(d)
     }
 
-    /// Whether `d`'s entity was exported by a non-block-scope declaration
-    /// ([module.interface]/2, /6). A block-scope `extern` inside an exported
-    /// function body does not itself export the entity it names.
+    /// Whether the declaration `d` with owner `o` is exported
+    /// ([module.interface]/2): written in an `export` and inhabiting a
+    /// namespace scope. A friend declaration inhabits its class, so it
+    /// exports nothing, although an owner is kept for every declaration
+    /// made while an `export` is open, an instantiated friend's too
+    /// (WP-6408).
+    #[inline]
+    pub fn decl_is_exported(&self, d: DeclId, o: Owner) -> bool {
+        o.exported && !crate::ns_lookup::is_friend_decl(self, d)
+    }
+
+    /// Whether `d`'s entity was exported by a declaration at namespace
+    /// scope ([module.interface]/2, /6). Neither a block-scope `extern`
+    /// inside an exported function body nor a friend declaration in an
+    /// exported class itself exports the entity it names.
     #[inline]
     pub fn entity_is_exported(&self, d: DeclId) -> bool {
         let first = self.first(d);
-        if !self.is_block_scope_extern(first) {
-            return self.modules.owner(first).exported;
+        let exporting =
+            |r| !self.is_block_scope_extern(r) && self.decl_is_exported(r, self.modules.owner(r));
+        if !self.is_block_scope_extern(first) && !crate::ns_lookup::is_friend_decl(self, first) {
+            return exporting(first);
         }
-        self.redecls_of(first)
-            .any(|r| !self.is_block_scope_extern(r) && self.modules.owner(r).exported)
+        self.redecls_of(first).any(exporting)
     }
 
     /// `raw` when `is_visible(raw)` holds, else a visible redeclaration of its

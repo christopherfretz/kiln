@@ -20214,7 +20214,7 @@ Only for a friend: when the lookups found the befriended function already,
 no mark is set. The other causes are marked whether or not the unsearched
 place holds a function of the name.
 
-**Limits.** In four known shapes a candidate is missing and the row has no
+**Limits.** In three known shapes a candidate is missing and the row has no
 mark (WP-6193). Each has an `xfail(kiln)` test in `written_refs/` whose golden
 states the mark the row should have:
 
@@ -20231,11 +20231,10 @@ states the mark the row should have:
 - That closure type is an explicit template argument of the function named
   as the argument, `f(h<C>)`. g++ 13, 14 and 16.1 search the namespace;
   clang 19 and 22 do not (`call-candidates-limit-closure-argument.cpp`).
-- An exported class of a module befriends a function that is not exported,
-  in an associated namespace: the class's own, or one that another argument
-  associates. clang 22 finds it, clang 19 does not; g++ 14 and 16.1 try it
-  when the namespace is the class's own, and g++ 16.1 also in the other
-  case (`call-candidates-limit-module-friend.cpp`).
+
+A function that is not exported and that a class of a module befriends, in an
+associated namespace, is found since WP-6408
+(`call-candidates-limit-module-friend.cpp`).
 
 `incomplete_candidate_rows()` counts the rows per cause
 (`FOUND_INCOMPLETE_CAUSES`). The flags of a found set are one byte, and
