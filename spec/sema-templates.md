@@ -3838,9 +3838,14 @@ reports a dropped statement, part or declaration lookup.
   expression (`InstState::deferred_default_uses`). The next use of the default
   argument makes these uses, before the function's own; in the template's
   instantiation that is the cast (`use_cast_defaults`). `static_cast`, `T{...}`
-  and `T(a, b)` make them in the definition, as in clang. Tests:
+  and `T(a, b)` make them in the definition, as in clang. This decides when the
+  uses are made (`Sema::instantiating_default`); whose they are, the
+  initializer's own or a discarded statement's (spec/sema.md, WP-5852), is
+  decided around it (`Sema::in_default_context`), and a use that both leave
+  waits for a later one (WP-6439). A variable named as a template argument
+  waits with the others. Tests:
   `temp.inst/var-template-cast-order-run.cpp`, `var-template-cast-use-run.cpp`,
-  `var-template-cast-not-used.cpp`.
+  `var-template-cast-not-used.cpp`, `discarded-or-cast-default-init-run.cpp`.
   The recorded template arguments are used where they stand among the
   body's other uses
   (`begin_template_arg_uses`, `make_template_arg_uses_before`), not after the
