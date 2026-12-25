@@ -1530,19 +1530,12 @@ impl Sema<'_, '_> {
                 }
                 if let Some((_, args)) = self.var_ref_args_to_substitute(e) {
                     self.arg_list_packs(args, out, depth + 1);
-                } else if self.clang_compat < 22
-                    && let Some(x) = self.ast.exprs.decl_ref_extra(e)
-                {
-                    // See `build_decl_ref_extra` (WP-6382).
-                    if let Some(q) = x.qualifier {
-                        self.nns_packs(q, out, depth + 1);
-                    }
-                    if let Some(args) = x.template_args {
-                        self.arg_list_packs(args, out, depth + 1);
-                    }
+                } else {
+                    self.written_ref_packs(e, out, depth);
                 }
                 return;
             }
+            ExprKind::MemberExpr => self.written_ref_packs(e, out, depth),
             // `Cs<T>` / `Vs<T>` naming a concept or variable template
             // template parameter pack (P2841R7, §2.1.1): the pack, then
             // the arguments' packs below.
@@ -1642,6 +1635,19 @@ impl Sema<'_, '_> {
         if out.len() == before {
             // A written type the node keeps as its own (`Ts()`).
             self.type_packs(n.ty(), out, depth + 1);
+        }
+    }
+
+    /// The packs only the written template arguments or the qualifier of
+    /// reference or member access `e` name (see `Sema::mark_written_pack`).
+    fn written_ref_packs(&self, e: ExprId, out: &mut Vec<DeclId>, depth: u32) {
+        let extra = self.ast.exprs.decl_ref_extra(e);
+        let Some(x) = extra.filter(|_| self.clang_compat < 22) else { return };
+        if let Some(q) = x.qualifier {
+            self.nns_packs(q, out, depth + 1);
+        }
+        if let Some(args) = x.template_args {
+            self.arg_list_packs(args, out, depth + 1);
         }
     }
 

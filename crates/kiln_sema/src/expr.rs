@@ -3348,19 +3348,7 @@ impl Sema<'_, '_> {
         // template arguments or the qualifier holds the pack (clang's
         // `computeDependence(DeclRefExpr *)`); its own arguments show it no
         // more when they are the values of an alias (WP-5845, WP-6382).
-        if self.clang_compat < 22
-            && extra.is_some_and(|x| {
-                let types = &self.ast.types;
-                let args = x.template_args.map(|l| types.arg_list_flags(l));
-                let scope = x.qualifier.map(|q| types.nns_flags(q));
-                [args, scope]
-                    .into_iter()
-                    .flatten()
-                    .any(|f| f.contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK))
-            })
-        {
-            self.ast.exprs.mark_unexpanded_pack(e);
-        }
+        self.mark_written_pack(e, extra);
         if (flags == ExprFlags::REFERS_TO_ENCLOSING
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar)
             && self.captured_by_copy_in_dependent_object_lambda(d))
@@ -7146,6 +7134,7 @@ impl Sema<'_, '_> {
         // The reference a one-candidate overload set resolved to, whose
         // written reference waits for the argument conversions.
         let mut single = None;
+        let mut kept_pack = false;
         let callee = if !self.expr_is_type_dependent(callee)
             && !args_dep
             && let Some((ule, addr)) = self.overload_operand(callee)
@@ -7156,6 +7145,20 @@ impl Sema<'_, '_> {
             use crate::overload::call::UnresolvedCall;
             match self.resolve_unresolved_call(callee, args, &braced) {
                 Some(UnresolvedCall::Dependent(dep)) => self.rebuild_parens(callee, dep),
+                // The function's type still names the pack of its written
+                // arguments: nothing substitutes the type of a resolved
+                // specialization, so the call stays as written and each
+                // element resolves it. Below 22, where the reference is
+                // marked (`mark_written_pack`).
+                Some(UnresolvedCall::Resolved(e, _))
+                    if self.clang_compat < 22 && {
+                        let pack = kiln_ast::types::TypeFlags::UNEXPANDED_PACK;
+                        self.ast.types.qflags(self.ety(e)).contains(pack)
+                    } =>
+                {
+                    kept_pack = true;
+                    callee
+                }
                 Some(UnresolvedCall::Resolved(e, adl)) if !self.is_err_expr(e) => {
                     adl_winner = adl;
                     single = (!addr).then_some(e);
@@ -7200,7 +7203,7 @@ impl Sema<'_, '_> {
         } else {
             callee
         };
-        if self.expr_is_type_dependent(callee) || args_dep {
+        if self.expr_is_type_dependent(callee) || args_dep || kept_pack {
             // A braced-init-list argument is kept as written (nested
             // lists included) and list-initializes its parameter at
             // instantiation ([dcl.init.list]/1, [temp.dep.expr]/3).
@@ -8566,6 +8569,24 @@ impl Sema<'_, '_> {
         self.build_member_expr(base, f, ty, arrow, loc, extra)
     }
 
+    /// Marks the reference or member access `e` as containing an unexpanded
+    /// pack when its written template arguments or its qualifier do, below
+    /// clang compat 22 (WP-6382).
+    pub(crate) fn mark_written_pack(
+        &mut self,
+        e: ExprId,
+        extra: Option<kiln_ast::expr::DeclRefExtra>,
+    ) {
+        let Some(x) = extra.filter(|_| self.clang_compat < 22) else { return };
+        let types = &self.ast.types;
+        let args = x.template_args.map(|l| types.arg_list_flags(l));
+        let scope = x.qualifier.map(|q| types.nns_flags(q));
+        let pack = kiln_ast::types::TypeFlags::UNEXPANDED_PACK;
+        if args.into_iter().chain(scope).any(|f| f.contains(pack)) {
+            self.ast.exprs.mark_unexpanded_pack(e);
+        }
+    }
+
     /// Builds the `MemberExpr` `base.m`; one built in an unevaluated operand
     /// is not an odr-use (clang's `getNonOdrUseReasonInCurrentContext` in
     /// `BuildMemberExpr`).
@@ -8579,6 +8600,7 @@ impl Sema<'_, '_> {
         extra: Option<kiln_ast::expr::DeclRefExtra>,
     ) -> ExprId {
         let e = self.builder().member(base, m, ty, arrow, loc, extra);
+        self.mark_written_pack(e, extra);
         if self.unevaluated > 0 {
             let _ = self.ast.exprs.set_non_odr_use(e, NonOdrUse::Unevaluated);
         } else if self.reflection {
@@ -9014,6 +9036,7 @@ impl Sema<'_, '_> {
         let extra = self.ast.exprs.decl_ref_extra(inner).copied();
         let odr = self.ast.exprs.non_odr_use(inner);
         let r = self.builder().decl_ref(def, dty, n.loc(), extra, odr, ExprFlags::NONE);
+        self.mark_written_pack(r, extra);
         if let Some(end) = self.ast.exprs.end_loc(inner) {
             let _ = self.ast.exprs.cold.end_loc.insert(r, end);
         }

@@ -8411,13 +8411,21 @@ template argument outside an expansion context is checked. A violation is
 "expression contains unexpanded parameter pack 'T'" (or "declaration
 type …", or "base type …"). The check walks the node, pruning on the
 flag, to name the first pack. Below clang compat 22 a reference to a
-specialization has the bit when only its written template arguments or its
-qualifier hold the pack (`f<Ct<sizeof(void_t<decltype(T::x)> *) != 0, A, B>>`
-names `f<A>`; clang `computeDependence(DeclRefExpr *)`), the walks look there
-too, and a substitution that leaves the pack unexpanded keeps those arguments
-on the rebuilt reference (`Substituter::written_args_with_pack`); at 22 it
-does not have the bit (WP-6028, WP-6382; test
-`temp.alias/inst-dependent-value-pack-named-spec-run.cpp`).
+specialization, or a member access, has the bit when only its written template
+arguments or its qualifier hold the pack
+(`f<Ct<sizeof(void_t<decltype(T::x)> *) != 0, A, B>>` names `f<A>`; clang
+`computeDependence(DeclRefExpr *)`; `Sema::mark_written_pack`), the walks look
+there too, and a substitution that leaves the pack unexpanded keeps those
+arguments on the rebuilt reference (`Substituter::written_args_with_pack`). A
+call that resolves to a specialization whose own type still names the pack
+(`template <bool B> enable_if_t<B, long> f(int)` called as
+`f<__is_same(void_t<decltype(T::x)>, void)>(0)`) stays as written and each
+element resolves it, because substitution does not form the type of a resolved
+specialization again (`Sema::act_on_call`). At 22 the reference does not have
+the bit (WP-6028, WP-6382; tests
+`temp.alias/inst-dependent-value-pack-named-spec-run.cpp`,
+`inst-dependent-value-pack-places-run.cpp`,
+`inst-dependent-value-pack-places-call-run.cpp`).
 
 In a template definition outside any lambda (WP-367),
 `Sema::diagnose_unexpanded_written` checks an expression statement, a

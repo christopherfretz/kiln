@@ -449,6 +449,7 @@ impl Sema<'_, '_> {
         let extra = (shadow.is_some() || nns.is_some() || targs.is_some())
             .then_some(DeclRefExtra { qualifier: nns, template_args: targs, found_decl: shadow });
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, ExprFlags::NONE);
+        self.mark_written_pack(e, extra);
         if nns.is_some_and(|q| {
             self.nns_traverses_dependent_base_inherited(q, self.ast.decls.get(d).name())
         }) {
@@ -3923,6 +3924,7 @@ impl Sema<'_, '_> {
                     .then_some(*x)
             });
             let x = self.builder().decl_ref(d, declared, at, extra, nou, ExprFlags::NONE);
+            self.mark_written_pack(x, extra);
             // The qualifier's begin and template-id's end: recorded on the
             // pending reference, or on the access an overload set resolved to
             // (`&B::f` / `&B::mt<int>` of an overloaded or templated member),
