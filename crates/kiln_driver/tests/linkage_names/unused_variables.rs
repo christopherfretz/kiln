@@ -200,7 +200,10 @@ fn an_importer_retains_the_members_the_interface_instantiated() {
     let obj = dir.join("client.o");
     let lambda = "static inline auto a = [q = G{}] { return 0; };
                   static inline auto b = [] { return e(); }();";
-    for (members, image) in [(lambda, false), ("", false), ("", true)] {
+    let plain = "static inline auto a = e(); static inline auto b = e() + 1;";
+    for (members, image) in
+        [(lambda, false), (plain, false), (plain, true), ("", false), ("", true)]
+    {
         let (uses, all) = if members.is_empty() {
             ("", &["h"][..])
         } else {
@@ -245,7 +248,9 @@ fn an_importer_retains_the_members_the_interface_instantiated() {
                     let defined = object
                         .get(&format!("_ZNW1m1{class}IiE1{member}E"))
                         .is_some_and(|&k| k != 'U');
-                    let expected = member == "h" && (class == "U" || named);
+                    // What the interface uses is defined, whether the type is
+                    // written or comes from the initializer (WP-6511).
+                    let expected = class == "U" || named && member == "h";
                     assert_eq!(
                         (defined, retained),
                         (expected, expected),

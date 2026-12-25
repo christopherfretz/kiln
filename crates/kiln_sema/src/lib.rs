@@ -1400,6 +1400,8 @@ pub struct Sema<'a, 'sm> {
     /// [`Sema::note_imported_body_used`] walked: a memo, walking one again
     /// hands nothing new (spec/modules.md §7, WP-1832).
     pub(crate) imported_bodies_walked: kiln_source::fx::FxHashSet<DeclId>,
+    /// The definitions handed to codegen so far ([`Sema::handed`]).
+    pub(crate) handed_defs: imported_used::HandedDefs,
     /// Inside [`Sema::in_inst_context`]: the [`Sema::parse_anchor`] of
     /// the context the outermost switch left, where a definition handed
     /// to codegen from inside the instantiation goes (`None` outside).
@@ -2101,6 +2103,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             classify_memo: std::cell::RefCell::default(),
             begin_memo: std::cell::Cell::default(),
             imported_bodies_walked: kiln_source::fx::FxHashSet::default(),
+            handed_defs: imported_used::HandedDefs::default(),
             inst_outer_anchor: None,
             conv_walk_stack: Vec::new(),
             equiv_scratch: std::cell::RefCell::default(),

@@ -452,6 +452,13 @@ impl Sema<'_, '_> {
                 return Some(p.decl);
             }
         }
+        if is_var && self.is_implicit_var_typed_by_init(p.decl) {
+            // Its initializer was instantiated for its type: only its place
+            // among the definitions is due (clang finds the definition and
+            // hands it over; WP-6511). A later explicit instantiation or
+            // specialization has a place of its own.
+            return Some(p.decl);
+        }
         if is_var && self.inst.deferred_inits.contains(&p.decl) {
             // A deferred inline static data member (WP-186).
             self.instantiate_static_member_init(p.decl, p.poi);

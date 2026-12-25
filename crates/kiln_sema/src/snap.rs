@@ -76,6 +76,7 @@
 //! | `classify_memo` | rebuilt | name classification memo, valid only for one lookup stamp |
 //! | `begin_memo` | rebuilt | the last four `Sema::begin_loc` answers, valid only for one size of `expr_begin` |
 //! | `imported_bodies_walked` | rebuilt | imported bodies already walked for `used` functions; a walk again hands nothing new (the handed ones are in the AST) |
+//! | `handed_defs` | rebuilt | the definitions handed to codegen, read again from the tables in the AST |
 //! | `cfg_body`, `uninit_scratch` | scratch | the flow graph and analysis buffers of the body being finished |
 //! | `walk_stack`, `conv_walk_stack`, `equiv_scratch`, `cand_scratch`, `deduce_scratch` | scratch | reused walk and deduction buffers |
 //! | `complex_div_unmet` | scratch | the prefix's own end-of-TU warning list: clang does not serialize `ExcessPrecisionNotSatisfied`, so the consumer warns only about its own divisions (WP-1795) |
@@ -311,7 +312,7 @@ macro_rules! sema_fields {
                 written_walk_prov, lmarks, emitted_failures, trait_oper_lookups, trait_oper_sites,
                 trait_oper_watch, trait_oper_places, delayed_diag_seq, lexical_text,
                 lexical_fault],
-            rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
+            rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked, handed_defs],
             reference: [diags],
             owned_root: [ast, oven],
         }

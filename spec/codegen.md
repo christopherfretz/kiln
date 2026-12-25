@@ -327,7 +327,8 @@ clang's `CodeGenModule` pipeline:
    tests/conformance/temp.inst/var-template-named-only*.cpp).
 
    **A specialization whose type has a placeholder** (`template <class T>
-   inline auto v = e();`, `decltype(auto)`, `auto &`, a constrained `auto`)
+   inline auto v = e();`, `decltype(auto)`, `auto &`, a constrained `auto`, a
+   class template's name without its arguments, `inline W v(T(1));`)
    has its initializer from the first naming on, because the type comes from
    it. `var_must_emit` therefore asks `Ast::is_only_named_var_spec`, which
    wants a use besides (WP-6004): `DeclFlags::USED`, or an entry in the tables
@@ -341,11 +342,24 @@ clang's `CodeGenModule` pipeline:
    neither `constexpr` nor a reference adds no entry before. So
    `decltype(v<int>)` starts nothing, nor does, for the other types, a
    discarded statement, an unused default argument or default member
-   initializer, or a template that is never instantiated. This holds for
+   initializer, or the body of a template that is never instantiated. The rest
+   of a template is another matter: an odr-use that depends on no parameter is
+   made where it is written, in a signature, a template's head, a constraint, an
+   alias, a default template argument, a deduction guide or a variable
+   template's initializer, whether or not the template is ever instantiated
+   (`template <class T> void f(X<&v<int>>);`,
+   `template <auto &R = reg<int>> struct Plugin {};`). It sets no `USED`, so
+   Sema queues the variable. The initializer of a specialization that is only
+   named is instantiated all the same, for the type, and what it odr-uses is
+   defined: with `inline auto w = reg(&S<T>::v)`, `decltype(w<int>)` starts
+   `S<int>::v` and not `w<int>`. No code is generated for that reference, so
+   Sema hands over what it instantiates there (`record_ref_var_inst`, at the
+   anchor of the outermost reference). This holds for
    `[[gnu::used]]` too: the attribute keeps a definition, it does not ask for
    one. A reference that code generation makes still finds the initializer, so
    no program can fail at the link through this rule
-   (tests/conformance/temp.inst/var-template-auto-named-only*.cpp,
+   (tests/conformance/temp.inst/var-template-auto-{named-only*,template-use-run,initializer-use-run,uses-*}.cpp,
+   var-template-deduced-class-named-only-run.cpp,
    tests/codegen/var_template_auto_named_only.cpp).
 
    The answer is the same for a unit's text, a precompiled header, a named
@@ -353,6 +367,23 @@ clang's `CodeGenModule` pipeline:
    between them: they start `v<int>` when the naming comes from one of these
    files, and not when it is in the unit's text. GCC's precompiled
    header behaves as its text (docs/status/deviations.md).
+
+   Such a variable that cannot be constant is an end-of-TU instantiation at its
+   first odr-use, as one with a written type is, although its initializer is
+   there already (WP-6511; `Sema::is_implicit_var_typed_by_init`). The drain
+   instantiates nothing for it and hands it over: what the initializer reads was
+   queued when the initializer was made, so before the variable, and starts
+   first. The walk alone would start the variables in the order in which they
+   were first named, a reader before what it reads:
+   `template <class T> inline auto v = e(1); template <class T> inline auto w =
+   v<T>;` with a use of `w<int>` gave `w<int>` the value 0. The same holds for a
+   static data member of a class template instance, and for a type that takes a
+   class template's arguments or an array's bound from the initializer. An
+   explicit specialization or instantiation keeps the place where it is
+   written. Clang hands a variable over again at each use, and one whose
+   initializer has no side effect then moves behind the later use; kiln hands
+   it over once.
+   (tests/conformance/temp.inst/var-template-auto-order-run.cpp)
 
    Inside a top-level namespace, linkage specification or export block
    these parse-time handovers (the variables above and the explicit
@@ -7028,7 +7059,8 @@ or `[[clang::uninitialized]]`.
   §4.6 "Points of instantiation"): an implicitly instantiated variable
   template specialization is recorded in `end_of_tu_defs` like a
   static data member, after the instantiations its initializer requires
-  (post-order). Its global, its
+  (post-order), also if the initializer was instantiated before, for the
+  type (§2a, WP-6511). Its global, its
   `__cxx_global_var_init.N` and its `@llvm.global_ctors` entry follow
   everything else in the TU, in clang's order, at both compat levels
   (`tests/codegen/var_template_init_order.cpp`,

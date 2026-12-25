@@ -1,12 +1,7 @@
 //@ expect: run
 //@ std: c++20
-//@ stdout: 1 1 1 1 1 1
-//@ skip(clang): the order is unspecified; clang 19/22 print 0 0 0 0 0 0
-// WP-6511: pins the order of today, not a decision. A `const auto`
-// specialization reads an `auto` one ([basic.start.dynamic]/1: unordered).
-// clang 19/22 start the reader first, each of the six reads 0. kiln starts the
-// other one at its first naming, too early, so each reads 1, as with
-// g++ 14 and 16.1. A change of the order turns these values.
+//@ stdout: 0 0 0 0 0 0
+// WP-6004: clang 19/22: 0; g++ 14/16.1 and kiln before: 1 ([basic.start.dynamic]/1 leaves the order open).
 extern "C" int printf(const char *, ...);
 int e(int i) { return i; }
 template <int I> inline auto a = e(1);

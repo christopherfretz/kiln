@@ -72,3 +72,16 @@ void used() { MOST(2) }
 // Used in a function that is not emitted.
 inline void not_called() { (void)&inl<8>; }
 auto generic = [](auto) { return &kept<8>; };
+// A constant of a `used` template where only its type or its size is wanted.
+template <int I> [[gnu::used]] inline const auto unwanted = I;
+using Unwanted = decltype(unwanted<1>);
+int unwanted_size = sizeof(unwanted<2>);
+template <int I> [[gnu::used]] constexpr auto unwanted_constexpr = I;
+using UnwantedConstexpr = decltype(unwanted_constexpr<1>);
+struct Members { template <int I> [[gnu::used]] static constexpr auto unwanted = I; };
+using UnwantedMember = decltype(Members::unwanted<1>);
+template <class T> struct Of { template <int I> [[gnu::used]] static constexpr auto unwanted = I; };
+template <class T> using Unwanted2 = decltype(Of<T>::template unwanted<1>);
+Unwanted2<int> *unwanted_pointer;
+template <class T> void unwanted_noexcept() noexcept(noexcept(Of<T>::template unwanted<2>)) {}
+template void unwanted_noexcept<int>();
