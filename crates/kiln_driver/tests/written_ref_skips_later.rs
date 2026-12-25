@@ -971,7 +971,7 @@ const DUMP: [&str; 2] = ["-fsyntax-only", "-fkiln-dump-written-refs"];
 
 /// The sorted lines about skipped places that kiln prints for `args`, and
 /// its messages.
-fn run(dir: &std::path::Path, level: &str, args: &[&[&str]]) -> (Vec<String>, String) {
+fn run(dir: &Path, level: &str, args: &[&[&str]]) -> (Vec<String>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
         .current_dir(dir)
         .args(["--driver-mode=g++", "--target=aarch64-unknown-linux-gnu", "-std=c++20", "-w"])
@@ -991,7 +991,7 @@ fn run(dir: &std::path::Path, level: &str, args: &[&[&str]]) -> (Vec<String>, St
     (lines, messages)
 }
 
-fn skip_lines(dir: &std::path::Path, level: &str, args: &[&[&str]]) -> Vec<String> {
+fn skip_lines(dir: &Path, level: &str, args: &[&[&str]]) -> Vec<String> {
     run(dir, level, args).0
 }
 
