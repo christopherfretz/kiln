@@ -211,9 +211,16 @@ fn a_class_written_in_another_part_is_listed() {
             );
             for level in ["22", "19"] {
                 let [before, after] = [false, true].map(|edit| dump(&dir, level, edit, &source));
-                for text in [&before, &after] {
-                    if elsewhere && certified(text, "alias:K") && readers(text, "X").is_empty() {
+                // `Hid::pick` reads `X` in its own body, too: that line does not
+                // say what the key relies on. After the edit a row for the
+                // constructor names `X`.
+                let other = |r: &&str| !r.starts_with("in=Hid::");
+                if elsewhere && certified(&before, "alias:K") {
+                    if !readers(&before, "X").iter().any(other) {
                         faults.push(format!("{name}, level {level}: certified, X on no list"));
+                    }
+                    if readers(&after, "X").is_empty() {
+                        faults.push(format!("{name}, level {level}, after the edit: no list"));
                     }
                 }
             }
