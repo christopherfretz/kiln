@@ -23523,8 +23523,10 @@ no key when it names nothing.
   `extent_miss`) and charges the holder that requests it, also when the request does not look at the
   value, as a call outside `noexcept` does not (WP-5829): the computation instantiates the
   specifications of the members it calls, and that can complete an array's type or define a friend that the
-  holder reads next. A specification written on the member is charged only when its value is looked
-  at, unless it has an operand. Every overload candidate, selected destructor and cached inheriting constructor is
+  holder reads next. The computation visits every such member and every default member initializer that applies,
+  also after one that may throw, as clang does. A specification written on a constructor or a destructor
+  is charged only when its value is looked at, unless it has an operand; that of any other member is charged by a call too
+  (`noexcept = default` on an assignment operator or `==` included). Every overload candidate, selected destructor and cached inheriting constructor is
   probed, so reuse charges as the first formation did, and a computed specification is proved only when
   it is not in `exc_spec_miss`. A T2 evaluation also walks its built operation expression (unevaluated
   operands skipped, at most 4096 nodes, else a charge): each default argument and default member

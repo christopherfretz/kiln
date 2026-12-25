@@ -209,10 +209,19 @@ impl Sema<'_, '_> {
         inherited: &[crate::class::inhctor::InheritedBase],
         depth: usize,
     ) -> bool {
-        self.visit_implicit_callees(f, class, k, inherited, &mut |s, c| match c {
-            Callee::Member(m, at) => s.resolve_exc(m, depth + 1, at),
-            Callee::ThrowingInit => false,
-        })
+        // Every callee is visited, also after one that may throw: clang and
+        // g++ instantiate the specification of each, so what a later
+        // subobject reads, completes or defines is part of the computation
+        // (WP-5829).
+        let mut nothrow = true;
+        let _ = self.visit_implicit_callees(f, class, k, inherited, &mut |s, c| {
+            nothrow &= match c {
+                Callee::Member(m, at) => s.resolve_exc(m, depth + 1, at),
+                Callee::ThrowingInit => false,
+            };
+            true
+        });
+        nothrow
     }
 
     /// The exceptions the implicit (or defaulted-on-first-declaration)

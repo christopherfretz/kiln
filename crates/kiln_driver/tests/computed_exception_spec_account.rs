@@ -197,6 +197,69 @@ fn a_call_is_charged_for_a_default_member_initializer() {
     check_pair("friend-init", (FRIEND, FRIEND_OTHER, FRIEND_READER), classes, "M<T>()", types);
 }
 
+/// A callee that may throw does not end the computation: the specification
+/// or the initializer of a later subobject is instantiated and charged too.
+/// `P` is the subobject that may throw, `B<T>` the one that reads.
+#[test]
+fn a_call_is_charged_for_what_a_callee_after_one_that_may_throw_reads() {
+    // The members of `P`, those of `B<T>`, and a call.
+    let default = ["P() noexcept(false);", "B() noexcept(@);", "M<T>()"];
+    let init = ["P() noexcept(false);", "bool b = @;", "M<T>()"];
+    let copy =
+        ["P(const P &) noexcept(false);", "B(const B &) noexcept(@);", "M<T>(dv<const M<T>>())"];
+    let mover = [
+        "P(P &&) noexcept(false);",
+        "B(B &&) noexcept(@);",
+        "M<T>(static_cast<M<T> &&>(dv<M<T>>()))",
+    ];
+    let dtor = ["~P() noexcept(false);", "~B() noexcept(@);", "dv<M<T>>().~M()"];
+    let assign = [
+        "P &operator=(const P &) noexcept(false);",
+        "B &operator=(const B &) noexcept(@);",
+        "dv<M<T>>() = dv<const M<T>>()",
+    ];
+    let inherit = ["P(int) noexcept(false); P();", "B() noexcept(@);", "M<T>(1)"];
+    let forms = [
+        ("default-member", default, "struct M { P a; B<T> t; };"),
+        ("default-member-last", default, "struct M { B<T> t; P a; };"),
+        ("default-base", default, "struct M : P, B<T> {};"),
+        ("default-base-then-member", default, "struct M : P { B<T> t; };"),
+        ("default-virtual-base", default, "struct M : B<T>, virtual P {};"),
+        ("default-defaulted", default, "struct M { P a; B<T> t; M() = default; };"),
+        ("init-member", init, "struct M { P a; B<T> t; };"),
+        ("init-member-last", init, "struct M { B<T> t; P a; };"),
+        ("init-base", init, "struct M : P, B<T> {};"),
+        ("init-own", default, "struct M { P a; bool b = Tr<T>::value; };"),
+        ("throwing-init", default, "struct M { static int f(); int i = f(); B<T> t; };"),
+        ("copy-member", copy, "struct M { P a; B<T> t; };"),
+        ("copy-member-last", copy, "struct M { B<T> t; P a; };"),
+        ("copy-base", copy, "struct M : P, B<T> {};"),
+        ("move-member", mover, "struct M { P a; B<T> t; };"),
+        ("move-base", mover, "struct M : P, B<T> {};"),
+        ("destructor-member", dtor, "struct M { P a; B<T> t; };"),
+        ("destructor-member-last", dtor, "struct M { B<T> t; P a; };"),
+        ("destructor-base", dtor, "struct M : P, B<T> {};"),
+        ("destructor-overrider", dtor, "struct M : V { B<T> t; };"),
+        ("copy-assignment-member", assign, "struct M { P a; B<T> t; };"),
+        ("copy-assignment-member-last", assign, "struct M { B<T> t; P a; };"),
+        ("copy-assignment-base", assign, "struct M : P, B<T> {};"),
+        ("inherited-base", inherit, "struct M : P { using P::P; B<T> t; };"),
+    ];
+    for (name, [first, later, call], class) in forms {
+        let classes = format!(
+            "struct P {{ {first} }};\nstruct V {{ virtual ~V() noexcept(false); }};\n\
+             template <class T> struct B {{ {} }};\ntemplate <class T> {class}\n",
+            later.replace('@', "Tr<T>::value")
+        );
+        let types = ["!__is_same(S<X>, int[])", "__is_same(S<X>, int[])"];
+        let form = (ARRAY, ARRAY_OTHER, ARRAY_READER);
+        check_pair(&format!("throws-array-{name}"), form, &classes, call, types);
+        let types = ["__is_same(S<X>, int)", "__is_same(S<X>, long)"];
+        let form = (FRIEND, FRIEND_OTHER, FRIEND_READER);
+        check_pair(&format!("throws-friend-{name}"), form, &classes, call, types);
+    }
+}
+
 /// A written specification that depends on a template parameter keeps its
 /// charge: nothing records what it read.
 #[test]
