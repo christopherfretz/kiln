@@ -2531,17 +2531,17 @@ impl Ast {
         };
         // The last parameter of an assignment operator: the first can be an
         // explicit object parameter.
-        let p = match (node.kind(), params) {
+        let param = match (node.kind(), params) {
             (DeclKind::CXXConstructor, [p, rest @ ..]) if rest.iter().all(has_default) => p,
             (DeclKind::CXXMethod, [.., p]) if assign => p,
             _ => return false,
         };
-        let Some(q) = self.decls.get(DeclId::new(*p)).ty() else { return false };
-        let of = match self.types.canonical_view(q) {
-            TypeView::LValueRef(t) | TypeView::RValueRef(t) => t,
-            _ => q,
+        let Some(ty) = self.decls.get(DeclId::new(*param)).ty() else { return false };
+        let of = match self.types.canonical_view(ty) {
+            TypeView::LValueRef(to) | TypeView::RValueRef(to) => to,
+            _ => ty,
         };
-        self.types.as_record(of).is_some_and(|r| self.first(r) == self.first(class))
+        self.types.as_record(of).is_some_and(|record| self.first(record) == self.first(class))
     }
 
     /// Whether `d` belongs to a failed silent substitution of one of the
