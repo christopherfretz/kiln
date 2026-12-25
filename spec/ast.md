@@ -18583,10 +18583,17 @@ These collisions include edited programs that are valid and mean the same.
 The plan does not judge calls. One example is a header that names a function
 of the destination between two of its overloads (WP-6683).
 
+The answer is about the entities that the using-declaration names when each
+selected declaration is at its new place and every other one where it was. A
+written component that names a selected entity is read as its new name; the
+name of an entity that stays is kept, also in moved text. So `using old::h;`
+reads `neu::h` if `h` is selected, and stays as it is written if not.
+
 The first name that the using-declaration writes (`third` in
 `using third::f;`, `D` in `using enum D;`) is looked up from its new place:
 among what the destination and the namespaces around it have, and what moves
-with it ([basic.lookup.unqual]). `::` needs no lookup.
+with it ([basic.lookup.unqual]). `::` needs no lookup. This is done only where
+the whole qualifier is written with identifiers and `::`.
 
 - If it finds another declaration, or another one beside the one it named,
   that is a collision, also where the destination has nothing under the name
@@ -18597,9 +18604,11 @@ with it ([basic.lookup.unqual]). `::` needs no lookup.
   any kind counts.
 - The exemption for targets that the destination has already holds only if
   the name is certain to find the declaration it named. It is not if nothing
-  is found, if a using-directive brings it, if the name has template
-  arguments, which are not looked up, or if positions do not say what comes
-  first: within one macro expansion, or for a declaration of another unit.
+  is found, if a using-directive brings it, or if positions do not say what
+  comes first, as for a declaration of another unit. Nor does it hold if the
+  qualifier has anything but identifiers and `::` in the text: template
+  arguments, `template`, `decltype`, a splice, a comment, or any part that a
+  macro writes. Those are not read.
   The same holds for the order of a target and the using-declaration.
 - A declaration that certainly comes after the using-declaration is not
   found. What a using-directive or an import brings counts as found, wherever
@@ -18612,9 +18621,12 @@ Some answers are `Ok` although the edited text means something else, or does
 not compile. The known ones, which need not be all:
 
 - a using-declaration in a class that moves: its names are not looked up;
-- a first name with template arguments of which the destination captures one,
-  or a first name that is not found any more, where the destination has
+- a qualifier that is not read (above) of which the destination captures a
+  name, or a first name that is not found any more, where the destination has
   nothing under the name of the target;
+- a selected function, not the using-declaration, that lands in a namespace
+  that the qualifier names or reaches: the using-declaration names it too,
+  or, if it was one of several that were named, does not name it any more;
 - a function or another declaration that moves beside an overload (WP-6684):
   a call can choose the other one.
 

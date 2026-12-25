@@ -61,6 +61,11 @@ fn after(f: &Form) -> String {
     format!("{}\nnamespace acme {{\n{}\n}}\n{}\n", f.world, rename(&f.moved), rename(&f.tail))
 }
 
+/// Splices need C++26, which most of the compilers beside kiln do not have.
+fn is_spliced(text: &str) -> bool {
+    text.contains("[:")
+}
+
 fn front_end<T: Send>(
     path: &Path,
     text: &str,
@@ -68,12 +73,15 @@ fn front_end<T: Send>(
     check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
 ) -> (Option<T>, bool) {
     std::fs::write(path, text).unwrap();
-    let args = [
+    let mut args = vec![
         "-std=c++20".to_owned(),
         "-fsyntax-only".to_owned(),
         format!("-fclang-compat={compat}"),
         path.to_str().unwrap().to_owned(),
     ];
+    if is_spliced(text) {
+        args.extend(["-std=c++26", "-freflection"].map(String::from));
+    }
     let mut opts = FrontEndOptions::default();
     opts.written_refs = true;
     let report = run_front_end("kiln++", &args, opts, check).unwrap();
@@ -564,7 +572,7 @@ fn refusal(path: &Path, text: &str, compat: u8) -> Option<String> {
 
 fn compiles(path: &Path, text: &str) -> bool {
     let clean = [19, 22].map(|compat| front_end(path, text, compat, |_| ()).1);
-    for compiler in compilers() {
+    for compiler in compilers().iter().filter(|_| !is_spliced(text)) {
         assert_eq!(accepts(compiler, path), clean[0], "{compiler}\n{text}");
     }
     assert_eq!(clean[0], clean[1]);
@@ -2126,21 +2134,107 @@ namespace o { inline int E = 3; namespace acme { using enum ::E; } }",
     }
 }
 
-// The arguments of a template are looked up from the destination too.
+// A qualifier with more than identifiers and `::` names more than its first
+// name: the answer is the one without a look at the text.
 #[test]
-fn a_first_name_with_template_arguments_does_not_excuse_a_collision() {
-    let s = "constexpr int N = 1;\ntemplate <int I> struct S { enum E { A = I }; };";
-    let has = format!("{s}\nnamespace acme {{ using ::S<N>::A; constexpr int N = 5; }}");
-    let test = "static_assert(int($::A) == 1);";
-    let form = moves(&has, "using S<N>::A;", test);
-    assert_eq!(form.ask("first-name-arguments"), (Some(collision("S::E::A")), false));
-    let al = "template <class T> struct S { enum E { A = 1 }; };
-template <class T> struct S2 { enum E { A = 2 }; };\ntemplate <class T> using Al = S<T>;";
-    for (has, existing) in [("using ::S<int>::A;", "S::E::A"), ("", "acme::Al")] {
-        let world =
-            format!("{al}\nnamespace acme {{ {has} template <class T> using Al = S2<T>; }}");
-        let form = moves(&world, "using Al<int>::A;", test);
-        assert_eq!(form.ask("first-name-arguments"), (Some(collision(existing)), false));
+fn a_qualifier_with_template_arguments_does_not_excuse_a_collision() {
+    let body = "enum { A = I }; enum class E { B = I };";
+    let s = format!(
+        "constexpr int N = 1;\ntemplate <int I> struct S {{ {body} }};
+namespace third {{ template <int I> struct S {{ {body} }}; }}"
+    );
+    let later = "third::S::A";
+    let enumeration = "using enum third::S<1>::E; using E = third::S<1>::E;";
+    for (macros, has, moved, existing) in [
+        ("", "using ::S<1>::A;", "using S<N>::A;", "S::A"),
+        ("", "using third::S<1>::A;", "using third::S<N>::A;", later),
+        ("", "using third::S<1>::A;", "using ::third::S<N>::A;", later),
+        ("", "using third::S<1>::A;", "using ::S, third::S<N>::A;", later),
+        ("", enumeration, "using enum third::S<N>::E;", "acme::E"),
+        // The arguments come from a macro, or the whole declaration does.
+        ("#define S S<N>", "using third::S<1>::A;", "using third::S::A;", later),
+        ("#define Q S<N>", "using third::S<1>::A;", "using third::Q::A;", later),
+        ("#define Q <N>", "using third::S<1>::A;", "using third::S Q::A;", later),
+        ("#define U using third::S<N>::A;", "using third::S<1>::A;", "U", later),
+    ] {
+        let test = if moved.contains("enum") {
+            "static_assert(int($::B) == 1);"
+        } else {
+            "static_assert(int($::A) == 1);"
+        };
+        // Limit: refused as well where the destination has no other `N`.
+        for (n, right) in [("constexpr int N = 5;", false), ("", true)] {
+            let world = format!("{s}\nnamespace acme {{ {has} {n} }}\n{macros}");
+            let form = moves(&world, moved, test);
+            let answer = (Some(collision(existing)), right);
+            assert_eq!(form.ask("qualifier-arguments"), answer, "{}", form.text(form.from));
+        }
+    }
+}
+
+#[test]
+fn a_qualifier_with_decltype_does_not_excuse_a_collision() {
+    let s = "struct K { enum { A = 1 }; };\nstruct K2 { enum { A = 2 }; };\nconstexpr K k{};
+namespace acme { using ::K::A; constexpr K2 k{}; }";
+    for (macros, moved) in [
+        ("", "using decltype(k)::A;"),
+        ("#define K decltype(k)", "using K::A;"),
+        // What seems to be the declaration is in a comment.
+        ("", "using decltype(k) // using K\n::A;"),
+        ("", "using decltype(k) // K,\n::A;"),
+        ("", "using decltype(k) // \\\n using K\n::A;"),
+    ] {
+        let world = format!("{s}\n{macros}");
+        let form = moves(&world, moved, "static_assert(int($::A) == 1);");
+        let answer = (Some(collision("K::A")), false);
+        assert_eq!(form.ask("qualifier-decltype"), answer, "{}", form.text(form.from));
+    }
+}
+
+// A splice is stored as what it designates. That name is not in the text: the
+// destination can have another reflection, and what has the name is no matter.
+#[test]
+fn a_qualifier_with_a_splice_is_not_read() {
+    let third = "namespace third { constexpr int f(int) { return 1; } struct S { enum { A = 1 }; };
+enum class E { B = 1 }; }
+namespace fourth { constexpr int f(int) { return 2; } struct S { enum { A = 2 }; };
+enum class E { B = 2 }; }";
+    let f = "static_assert($::f(1) == 1);";
+    let a = "static_assert(int($::A) == 1);";
+    let b = "static_assert(int($::B) == 1);";
+    for (r, has, moved, test, existing) in [
+        ("third", "using third::f;", "using [: R :]::f;", f, "third::f"),
+        ("third", "using third::S::A;", "using [: R :]::S::A;", a, "third::S::A"),
+        ("third::S", "using third::S::A;", "using [: R :]::A;", a, "third::S::A"),
+        ("third::E", "using third::E::B;", "using [: R :]::B;", b, "third::E::B"),
+        (
+            "third::E",
+            "using enum third::E; using E = third::E;",
+            "using enum [: R :];",
+            b,
+            "acme::E",
+        ),
+        (
+            "third",
+            "using enum third::E; using E = third::E;",
+            "using enum [: R :]::E;",
+            b,
+            "acme::E",
+        ),
+    ] {
+        let world = format!("{third}\nconstexpr auto R = ^^{r};");
+        let fourth = r.replace("third", "fourth");
+        for (r, right) in [(format!("constexpr auto R = ^^{fourth};"), false), (String::new(), true)]
+        {
+            let world = format!("{world}\nnamespace acme {{ {has} {r} }}");
+            let form = moves(&world, moved, test);
+            let answer = (Some(collision(existing)), right);
+            assert_eq!(form.ask("qualifier-splice"), answer, "{}", form.text(form.from));
+        }
+        // Another entity with the name of the designated one.
+        let world = format!("{world}\nnamespace acme {{ namespace third {{}} struct S; }}");
+        let form = moves(&world, moved, test);
+        assert_eq!(form.ask("qualifier-splice"), (None, true), "{}", form.text(form.from));
     }
 }
 

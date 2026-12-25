@@ -1,5 +1,6 @@
 //! Selective namespace placement for cross-parse declaration identities.
 
+use std::cell::OnceCell;
 use std::fmt;
 
 use kiln_ast::decl::{DeclKind, FriendKind, PayloadClass};
@@ -11,8 +12,8 @@ use kiln_ast::lookup::{
 use kiln_ast::names::DeclName;
 use kiln_ast::types::{Nns, TypeView};
 use kiln_ast::{Ast, DeclId, NnsId};
-use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::{ExpansionKind, Loc, SourceManager};
 
 use super::super::MAX_DEPTH;
 use super::{
@@ -36,16 +37,15 @@ enum FirstName {
     Unknown,
 }
 
-/// The first name that a using-declaration writes.
+/// The first name that a using-declaration writes with identifiers and `::`.
 enum Written {
     /// `::`, which every place reads alike.
     Global,
     /// A name for this declaration.
     Name(DeclId),
-    /// A template of this declaration, with arguments that name more.
-    Template(DeclId),
     /// The operand of `using enum` without a qualifier.
     Enumeration(DeclName),
+    /// Anything else is written, and can name more in the destination.
     Unreadable,
 }
 
@@ -98,6 +98,8 @@ pub struct DeclIdentityMove<'a> {
     moved: FxHashSet<DeclId>,
     retained: FxHashSet<DeclId>,
     block_stays: FxHashSet<DeclId>,
+    /// Where the text calls a macro, in order.
+    macro_calls: OnceCell<Vec<Loc>>,
 }
 
 impl fmt::Debug for DeclIdentityMove<'_> {
@@ -202,6 +204,7 @@ impl<'a> DeclIdentityMove<'a> {
             moved: sel.moved,
             retained: sel.retained,
             block_stays: FxHashSet::default(),
+            macro_calls: OnceCell::new(),
         };
         plan.place_block_externs()?;
         plan.validate_destinations()?;
@@ -556,16 +559,15 @@ impl<'a> DeclIdentityMove<'a> {
         let to = self.rename.to.len();
         let mut source: Vec<_> = enclosing(ast, ast.enclosing_namespace_by_ctx(u)).collect();
         source.reverse();
-        let (first, name, kind, arguments) = match written_first(ast, self.sm, u) {
+        let (first, name, kind) = match self.written_first(u) {
             Written::Global => return FirstName::Same,
             Written::Unreadable => return FirstName::Unknown,
-            Written::Name(d) => (d, ast.decls.get(d).name(), LookupKind::Nested, false),
-            Written::Template(d) => (d, ast.decls.get(d).name(), LookupKind::Nested, true),
+            Written::Name(d) => (d, ast.decls.get(d).name(), LookupKind::Nested),
             Written::Enumeration(name) => {
                 let levels: Vec<Level> = source.iter().map(|&ns| vec![(ns, None)]).collect();
                 let found = self.nearest(u, name, LookupKind::All, &levels);
                 let [(first, _)] = found[..] else { return FirstName::Unknown };
-                (first, name, LookupKind::All, false)
+                (first, name, LookupKind::All)
             }
         };
         let Some(path) = self.destination_path(u) else { return FirstName::Unknown };
@@ -580,11 +582,84 @@ impl<'a> DeclIdentityMove<'a> {
         let first = written_entity(ast, first);
         if let Some(&(other, _)) = found.iter().find(|(d, _)| *d != first) {
             FirstName::Other(other)
-        } else if !arguments && found.iter().any(|&(_, before)| before) {
+        } else if found.iter().any(|&(_, before)| before) {
             FirstName::Same
         } else {
             FirstName::Unknown
         }
+    }
+
+    fn written_first(&self, u: DeclId) -> Written {
+        let ast = self.ast;
+        let Some(last) = self.plain_name(u) else { return Written::Unreadable };
+        let Some(mut first) = ast.decl_qualifier(u) else {
+            let name = ast.symbols().get(last).map(DeclName::ident);
+            return name.map_or(Written::Unreadable, Written::Enumeration);
+        };
+        while let Some(prefix) = ast.types.nns_prefix(first) {
+            first = prefix;
+        }
+        match ast.types.nns_view(first) {
+            Nns::Global => Written::Global,
+            Nns::Namespace { ns, .. } => Written::Name(ns),
+            Nns::NamespaceAlias { alias, .. } => Written::Name(alias),
+            Nns::Type { ty, .. } => match ast.types.view(ty.ty()) {
+                TypeView::Typedef { decl, .. } => Written::Name(decl),
+                TypeView::Record(d) | TypeView::Enum(d) => Written::Name(d),
+                _ => Written::Unreadable,
+            },
+            _ => Written::Unreadable,
+        }
+    }
+
+    // The last name in the text of using-declaration `u` if nothing but
+    // identifiers and `::` is written there. Only the first of those is looked
+    // up from the place of `u`. Template arguments, `decltype` or a splice name
+    // more, and the stored qualifier does not always show them. So does what
+    // a macro can stand for. A comment is not read either.
+    fn plain_name(&self, u: DeclId) -> Option<&'a str> {
+        let node = self.ast.decls.get(u);
+        let loc = node.loc();
+        let (file, at) = self.sm.offset_of(loc).filter(|_| loc.is_file())?;
+        let (before, after) = self.sm.text(file).split_at_checked(at as usize)?;
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let rest = after.trim_start_matches(is_word);
+        if node.kind() == DeclKind::UsingEnum && !rest.trim_start().starts_with(';') {
+            return None;
+        }
+        let mut start = before;
+        loop {
+            start = start.trim_end_matches(|c: char| c.is_whitespace() || c == ':');
+            let next = start.trim_end_matches(is_word);
+            match &start[next.len()..] {
+                "using" | "enum" | "typename" => break,
+                "" if start.ends_with(',') => break,
+                "" | "template" => return None,
+                _ => start = next,
+            }
+        }
+        // Where the declaration seems to start can be in a line comment.
+        let mut lines = start.rsplit('\n');
+        let commented = lines.next().is_some_and(|line| line.contains("//"));
+        let continued = lines.next().is_some_and(|line| line.trim_end().ends_with(['\\', '/']));
+        if commented || continued {
+            return None;
+        }
+        let calls = self.macro_calls.get_or_init(|| {
+            let entries = self.sm.expansion_entries(0);
+            let mut calls: Vec<_> = entries
+                .filter_map(|entry| match entry.info.kind {
+                    ExpansionKind::Macro { name } => Some(name.lo).filter(|lo| lo.is_file()),
+                    _ => None,
+                })
+                .collect();
+            calls.sort_unstable();
+            calls
+        });
+        let last_call = calls[..calls.partition_point(|&call| call < loc)].last();
+        let distance = last_call.and_then(|&call| self.sm.same_entry_distance(call, loc));
+        let is_expanded = distance.is_some_and(|d| d as usize <= before.len() - start.len());
+        (!is_expanded).then(|| &after[..after.len() - rest.len()])
     }
 
     // What `name` finds from the innermost of `levels`, and whether each is
@@ -880,43 +955,6 @@ fn enclosing(ast: &Ast, ns: DeclId) -> impl Iterator<Item = DeclId> + '_ {
 // names.
 fn written_entity(ast: &Ast, d: DeclId) -> DeclId {
     canonical_selection(ast, ast.strip_shadow(d))
-}
-
-fn written_first(ast: &Ast, sm: &SourceManager, u: DeclId) -> Written {
-    let Some(mut first) = ast.decl_qualifier(u) else {
-        return written_name(ast, sm, u).map_or(Written::Unreadable, Written::Enumeration);
-    };
-    while let Some(prefix) = ast.types.nns_prefix(first) {
-        first = prefix;
-    }
-    match ast.types.nns_view(first) {
-        Nns::Global => Written::Global,
-        Nns::Namespace { ns, .. } => Written::Name(ns),
-        Nns::NamespaceAlias { alias, .. } => Written::Name(alias),
-        Nns::Type { ty, .. } => match ast.types.view(ty.ty()) {
-            TypeView::Typedef { decl, .. } => Written::Name(decl),
-            TypeView::Using { shadow, .. } => Written::Name(ast.strip_shadow(shadow)),
-            TypeView::TemplateSpecialization { name, .. } => {
-                ast.types.template_decl(name).map_or(Written::Unreadable, Written::Template)
-            }
-            TypeView::Record(d) | TypeView::Enum(d) => ast
-                .spec_info(d)
-                .map_or(Written::Name(d), |(_, spec)| Written::Template(spec.template)),
-            _ => Written::Unreadable,
-        },
-        _ => Written::Unreadable,
-    }
-}
-
-// The name in the text at `u`, a `using enum` declaration. Its own name is
-// that of the enumeration, also where a typedef is written.
-fn written_name(ast: &Ast, sm: &SourceManager, u: DeclId) -> Option<DeclName> {
-    let (file, at) = sm.offset_of(sm.spelling_loc(ast.decls.get(u).loc()))?;
-    let text = sm.text(file).get(at as usize..)?;
-    let end = text.find(|c: char| !c.is_alphanumeric() && c != '_')?;
-    let (name, rest) = text.split_at(end);
-    let name = ast.symbols().get(name).filter(|_| !rest.starts_with('\\'))?;
-    Some(DeclName::ident(name))
 }
 
 fn lookup_in(
